@@ -173,9 +173,9 @@ is ported on top of them.
 
 | Crate | Content |
 |---|---|
-| `parties-nvcodec` | Bindings generated from the NVIDIA Video Codec SDK headers (`nvEncodeAPI.h`, `nvcuvid.h`, `cuviddec.h`, the CUDA driver subset); run-time loading of the NVIDIA libraries; safe types for encoder sessions, registered input resources, bitstream locks, the decoder and its parser, and CUDA context guards |
+| `parties-nvcodec` | Bindings generated from the NVIDIA Video Codec SDK headers (`nvEncodeAPI.h`, `nvcuvid.h`, `cuviddec.h`) and checked in, the CUDA driver subset written by hand; run-time loading of the NVIDIA libraries; safe types for encoder sessions, registered input resources, bitstream locks, the decoder and its parser, and CUDA contexts; decoding to system memory and into Direct3D 12 textures, with the sequence policy (`nvdec_sequence_policy.h`) they both apply |
 | `parties-amf` | Bindings for AMF core and the encoder and decoder components; run-time loading of the AMF runtime; safe types for the factory, contexts (DX11 and DX12), components, surfaces, buffers and property access, with AMF's reference counting mapped to `Clone` and `Drop`; low-latency encoder and decoder sessions, with the decoder's reading of AMF result codes (`amf_decode_state.h`) |
-| `parties-encdec` | The port of `encdec/`: the encoder and decoder traits below, backend selection and fallback order (`factory.cpp`), rate control (`rate_control.h`), the NVDEC decoder state machines (`nvdec_sequence_policy.h`, `nvdec_surface_wait.h`), Media Foundation and VideoToolbox backends, and software AV1 decoding |
+| `parties-encdec` | The port of `encdec/`: the encoder and decoder traits below, backend selection and fallback order (`factory.cpp`), rate control (`rate_control.h`), what is left of the decoder state machines (`nvdec_surface_wait.h`, if the decoder still needs it), Media Foundation and VideoToolbox backends, and software AV1 decoding |
 
 ```rust
 pub trait VideoEncoder: Send {
@@ -200,6 +200,18 @@ Rules for the two wrappers:
    registered input; NVDEC output is mapped into a D3D12 texture as it is
    today; AMF takes and returns DX11 or DX12 surfaces. The wrappers expose
    those paths first and a system-memory path only as a fallback.
+
+One protection of the C++ does not port: its NVDEC decoder wraps the parser
+call in a structured exception handler, so that a driver that faults after a
+device reset costs a decoder and not the process. Rust has no such handler;
+`parties-nvcodec` reports a lost device through the status codes only.
+
+One thing the wrapper's tests measured concerns the pipeline around it: fed a
+BGRA texture at 1280 × 720, NVENC converts to YUV with the BT.709 matrix
+(54 dB against a BT.709 reference, 30 dB against BT.601, for all three
+codecs), while the conversion kernel of the decoder's fallback path, taken
+over from the C++, converts back with BT.601. Whatever turns a decoded frame
+into RGB has to use the matrix the encoder used.
 
 The ported tests come along: the decoder state machines and sequence policy
 as plain unit tests, and the hardware suites (`nvdec_d3d12_interop_test`,

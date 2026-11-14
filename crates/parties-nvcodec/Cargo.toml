@@ -1,0 +1,54 @@
+[package]
+name = "parties-nvcodec"
+description = "Rust wrapper for the NVIDIA Video Codec SDK: NVENC encoding and NVDEC (cuvid) decoding, loaded at run time, with types that own every handle. Usable without Parties."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# A platform crate (docs/rust-rewrite/02-target-architecture.md section 3):
+# it talks to a C ABI, so it cannot take the workspace table, which forbids
+# `unsafe`. Everything else of that table is repeated here, and the rule that
+# replaces the ban is enforced by a lint: every `unsafe` block states the
+# invariant it relies on.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
+
+[dependencies]
+# Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
+thiserror = { version = "2", default-features = false, features = ["std"] }
+
+# The Direct3D types the SDK shares surfaces with, and the loader of the
+# NVIDIA libraries (MIT OR Apache-2.0). Nothing else of Win32 is enabled.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", default-features = false, features = [
+    "std",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Security",
+    "Win32_System_LibraryLoader",
+] }
+
+# The hardware tests create the Direct3D devices they hand to the crate and
+# read the process counters the leak test watches.
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.62", default-features = false, features = [
+    "std",
+    "Win32_Graphics_Dxgi",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }
