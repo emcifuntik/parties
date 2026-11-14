@@ -24,7 +24,7 @@ use crate::{
 #[derive(Debug)]
 pub struct FixtureCore {
     parked_chats: HashMap<ChannelId, Chat>,
-    next_message: u32,
+    next_message: u64,
     admin: AdminCore,
 }
 

@@ -27,7 +27,7 @@ pub(super) struct AdminCore {
     /// The overrides of the channels that are not in the editor.
     parked_overrides: HashMap<AdminChannel, Vec<ChannelOverride>>,
     /// How many things the fixture has created: codes, roles, channels.
-    created: u32,
+    created: u64,
     /// How loud each member is for the user, and whether they are muted
     /// for them: what the card of a member sets.
     heard: HashMap<UserId, (i32, bool)>,
@@ -213,7 +213,7 @@ impl AdminCore {
         })
     }
 
-    fn next(&mut self) -> u32 {
+    fn next(&mut self) -> u64 {
         self.created += 1;
         self.created
     }

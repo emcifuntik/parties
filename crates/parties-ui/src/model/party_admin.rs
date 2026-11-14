@@ -11,7 +11,7 @@ use super::{Avatar, ChannelId, Presence, RoomId, UserId, permission_copy::copy_o
 
 /// A role of the party in view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct RoleId(pub u32);
+pub struct RoleId(pub u64);
 
 /// The pages of the party settings, in the order of their navigation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

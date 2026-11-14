@@ -78,7 +78,7 @@ pub(crate) fn new_join_code(id: u32, role: RoleId, code: &str) -> NewJoinCode {
     created
 }
 
-fn holder(pictures: &Pictures, user: u32, name: &str) -> RoleHolder {
+fn holder(pictures: &Pictures, user: u64, name: &str) -> RoleHolder {
     RoleHolder {
         user: UserId(user),
         name: name.to_owned(),
@@ -164,7 +164,7 @@ fn roles(pictures: &Pictures) -> Vec<Role> {
 )]
 fn member_row(
     pictures: &Pictures,
-    user: u32,
+    user: u64,
     name: &str,
     presence: Presence,
     role: RoleId,

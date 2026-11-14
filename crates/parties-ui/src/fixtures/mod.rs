@@ -102,13 +102,13 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
     let oleg = Avatar::monogram("Oleg");
     let kai = Avatar::monogram("Kai");
 
-    let room_member = |id: u32, name: &str, avatar: &Avatar, activity| RoomMember {
+    let room_member = |id: u64, name: &str, avatar: &Avatar, activity| RoomMember {
         user: UserId(id),
         name: name.to_owned(),
         avatar: avatar.clone(),
         activity,
     };
-    let member = |id: u32, name: &str, avatar: &Avatar, presence, status: &str| Member {
+    let member = |id: u64, name: &str, avatar: &Avatar, presence, status: &str| Member {
         user: UserId(id),
         name: name.to_owned(),
         avatar: avatar.clone(),
@@ -463,7 +463,7 @@ pub fn glass_streams(pictures: &Pictures) -> ShellState {
     let mut state = glass_room(pictures);
     state.me.streams.camera = true;
     let user = state.me.user;
-    let stream = |owner: u32, source, quality: &str, watching| RoomStream {
+    let stream = |owner: u64, source, quality: &str, watching| RoomStream {
         owner: UserId(owner),
         source,
         quality: quality.to_owned(),
@@ -843,7 +843,7 @@ fn text_channel(id: ChannelId, name: &str, unread: bool) -> TextChannel {
     }
 }
 
-fn message(id: u32, author: &str, avatar: &Avatar, time: &str, text: &str) -> Message {
+fn message(id: u64, author: &str, avatar: &Avatar, time: &str, text: &str) -> Message {
     Message {
         id: MessageId(id),
         author: author.to_owned(),
