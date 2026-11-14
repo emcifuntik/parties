@@ -15,7 +15,9 @@ use lurq::{
 
 use super::{
     icon::{Icon, icon},
-    icon_button, party_audit, party_channels, party_codes, party_members, party_roles,
+    icon_button,
+    list_popup::opens_list,
+    party_audit, party_channels, party_codes, party_members, party_roles,
     settings::card,
     settings_voice::{caption, field_label},
     surface::{FILL, glass, scrollbar, surfaced},
@@ -24,7 +26,10 @@ use super::{
 };
 use crate::{
     commands::{AdminCommand, Command},
-    model::{PartyAdmin, PartyHeader, PartyIcon, PartySettingsPage, PartyStats, Role, RoleColor},
+    model::{
+        ListField, PartyAdmin, PartyHeader, PartyIcon, PartySettingsPage, PartyStats, Role,
+        RoleColor,
+    },
     theme::{
         Surface, TextRole, Tokens,
         metrics::{PANEL_GAP, PANEL_PADDING, SIDE_PANEL_WIDTH},
@@ -834,13 +839,21 @@ fn access_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Stack
             copy_button(tokens, "party-copy-key", FIELD)
                 .on_click(model.command(Command::CopyPartyKey)),
         );
-    let join_policy =
-        list_field(tokens, "party-join-policy", None, admin.join_policy.label()).width(LIST_WIDTH);
-    let default_channel = list_field(
-        tokens,
-        "party-default-channel",
-        Some(Icon::Speaker),
-        &admin.default_channel,
+    let join_policy = opens_list(
+        model,
+        ListField::JoinPolicy,
+        list_field(tokens, "party-join-policy", None, admin.join_policy.label()),
+    )
+    .width(LIST_WIDTH);
+    let default_channel = opens_list(
+        model,
+        ListField::DefaultChannel,
+        list_field(
+            tokens,
+            "party-default-channel",
+            Some(Icon::Speaker),
+            &admin.default_channel,
+        ),
     )
     .width(LIST_WIDTH);
 

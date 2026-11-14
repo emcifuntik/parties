@@ -6,8 +6,23 @@ use common::{Harness, close};
 use lurq::app::events::MouseButton;
 use parties_ui::{
     Command,
-    model::{ListField, OpenList, SettingsPage, ShellState},
+    commands::AdminCommand,
+    fixtures::{self, Pictures, ROLE_MEMBER},
+    model::{JoinPolicy, ListField, OpenList, PartySettingsPage, Prompt, SettingsPage, ShellState},
 };
+
+/// The fields of the pages of Settings.
+const SETTINGS_FIELDS: [ListField; 9] = [
+    ListField::InputDevice,
+    ListField::OutputDevice,
+    ListField::Camera,
+    ListField::CameraResolution,
+    ListField::CameraFrameRate,
+    ListField::ShareResolution,
+    ListField::ShareFrameRate,
+    ListField::NotificationSound,
+    ListField::Language,
+];
 
 fn open(shell: &Harness) -> Option<OpenList> {
     shell.model.snapshot().open_list
@@ -25,6 +40,7 @@ fn value(state: &ShellState, field: ListField) -> &str {
         ListField::ShareFrameRate => &state.video.share_frame_rate,
         ListField::NotificationSound => &state.app.notification_sound,
         ListField::Language => &state.app.language,
+        other => panic!("{other:?} is not a field of Settings"),
     }
 }
 
@@ -135,7 +151,7 @@ fn one_list_is_open_at_a_time() {
 #[test]
 fn every_field_lists_its_value_among_its_choices() {
     let shell = Harness::settings(SettingsPage::VoiceAndAudio);
-    for field in ListField::ALL {
+    for field in SETTINGS_FIELDS {
         shell.model.dispatch(Command::OpenList(field));
         let state = shell.model.snapshot();
         let list = state.open_list.clone().expect("a list for every field");
@@ -186,5 +202,226 @@ fn the_fields_of_the_other_pages_open_their_lists() {
             assert!(close(popup.2, anchor.2), "{id}: as wide as its field");
             assert!(close(popup.0, anchor.0), "{id}: under its field");
         }
+    }
+}
+
+/// Opens the list of the field with `id`, checks that it is the list of
+/// `field` with the value in use marked, and takes the choice at `index`.
+/// Gives the label that was chosen.
+fn choose(shell: &mut Harness, id: &str, field: ListField, index: usize) -> String {
+    shell.click(id);
+    let list = open(shell).unwrap_or_else(|| panic!("{id} opens no list"));
+    assert_eq!(list.field, field, "{id}");
+    assert_eq!(
+        list.options.iter().filter(|option| option.selected).count(),
+        1,
+        "{id} marks the value in use"
+    );
+    // The list hangs from its field, below or above it.
+    let anchor = shell.bounds(id);
+    let popup = shell.bounds("list-popup");
+    assert!(close(popup.0, anchor.0) && close(popup.2, anchor.2), "{id}");
+    assert!(
+        close(popup.1, anchor.1 + anchor.3 + 4.0) || close(popup.1 + popup.3 + 4.0, anchor.1),
+        "{id}: the list is at {popup:?}, the field at {anchor:?}"
+    );
+    shell.click(&format!("list-option-{index}"));
+    assert_eq!(open(shell), None, "{id}: a choice closes the list");
+    list.options[index].label.clone()
+}
+
+#[test]
+fn the_overview_of_a_party_chooses_who_joins_and_where_they_land() {
+    let mut shell = Harness::party_settings(PartySettingsPage::Overview);
+    assert_eq!(
+        shell.model.snapshot().party_admin.join_policy,
+        JoinPolicy::JoinCode
+    );
+    let chosen = choose(&mut shell, "party-join-policy", ListField::JoinPolicy, 0);
+    assert_eq!(chosen, JoinPolicy::Open.label());
+    assert_eq!(
+        shell.model.snapshot().party_admin.join_policy,
+        JoinPolicy::Open
+    );
+
+    // The rooms of the party are what a new member can land in.
+    let rooms: Vec<_> = shell
+        .model
+        .snapshot()
+        .voice_rooms
+        .iter()
+        .map(|room| room.name.clone())
+        .collect();
+    let chosen = choose(
+        &mut shell,
+        "party-default-channel",
+        ListField::DefaultChannel,
+        rooms.len() - 1,
+    );
+    assert_eq!(Some(&chosen), rooms.last());
+    assert_eq!(shell.model.snapshot().party_admin.default_channel, chosen);
+}
+
+#[test]
+fn the_channels_page_chooses_the_bitrate_and_the_limit_of_a_room() {
+    let mut shell = Harness::party_settings(PartySettingsPage::Channels);
+    let bitrate = choose(
+        &mut shell,
+        "admin-channel-bitrate",
+        ListField::ChannelBitrate,
+        0,
+    );
+    let limit = choose(
+        &mut shell,
+        "admin-channel-limit",
+        ListField::ChannelUserLimit,
+        3,
+    );
+    let channels = shell.model.snapshot().party_admin.channels;
+    assert_eq!((bitrate.as_str(), limit.as_str()), ("32 kbps", "10"));
+    assert_eq!((channels.bitrate, channels.user_limit), (bitrate, limit));
+}
+
+#[test]
+fn the_join_codes_page_chooses_its_defaults_and_what_a_new_code_gives() {
+    let mut shell = Harness::party_settings(PartySettingsPage::JoinCodes);
+    let expiry = choose(
+        &mut shell,
+        "codes-default-expiry",
+        ListField::CodeDefaultExpiry,
+        4,
+    );
+    let per_member = choose(&mut shell, "codes-per-member", ListField::CodesPerMember, 0);
+    let codes = shell.model.snapshot().party_admin.join_codes;
+    assert_eq!((expiry.as_str(), per_member.as_str()), ("Never", "1 code"));
+    assert_eq!(
+        (codes.default_expiry, codes.unused_per_member),
+        (expiry, per_member)
+    );
+
+    // The code that was just created: its role and how long it lives.
+    if codes.created.is_none() {
+        shell
+            .model
+            .dispatch(Command::Admin(AdminCommand::CreateJoinCode));
+        shell.pass();
+    }
+    let created = |shell: &Harness| {
+        shell
+            .model
+            .snapshot()
+            .party_admin
+            .join_codes
+            .created
+            .expect("a code was just created")
+    };
+    let before = created(&shell).role;
+    let role = choose(&mut shell, "new-code-role", ListField::NewCodeRole, 0);
+    let after = created(&shell);
+    assert_ne!(after.role, before, "{role} is another role");
+    let lifetime = choose(&mut shell, "new-code-expires", ListField::NewCodeExpires, 2);
+    let after = created(&shell);
+    assert_eq!(lifetime, "7 days");
+    assert_eq!(after.expires, lifetime);
+    assert_eq!(after.summary, "Single use, expires in 7 days");
+}
+
+#[test]
+fn the_small_dialogs_open_their_lists_over_themselves() {
+    let mut shell = Harness::new();
+    shell
+        .model
+        .dispatch(Command::AskCreateChannel { voice: true });
+    shell.pass();
+    let limit = choose(
+        &mut shell,
+        "prompt-user-limit",
+        ListField::NewRoomUserLimit,
+        2,
+    );
+    let Some(Prompt::CreateChannel(create)) = shell.model.snapshot().prompt else {
+        panic!("the dialog stays open under its list");
+    };
+    assert_eq!(create.user_limit, limit);
+    shell.model.dispatch(Command::CancelPrompt);
+
+    shell.model.dispatch(Command::CreatePartyJoinCode);
+    shell.pass();
+    let code = |shell: &Harness| match shell.model.snapshot().prompt {
+        Some(Prompt::JoinCode(code)) => code,
+        other => panic!("the join code dialog is open, not {other:?}"),
+    };
+    let before = code(&shell);
+    assert_eq!(before.role, ROLE_MEMBER);
+    choose(&mut shell, "prompt-code-role", ListField::PromptCodeRole, 0);
+    assert_ne!(code(&shell).role, before.role);
+    let lifetime = choose(
+        &mut shell,
+        "prompt-code-expires",
+        ListField::PromptCodeExpires,
+        0,
+    );
+    assert_eq!(code(&shell).expires, lifetime);
+    // The code itself is the same code.
+    assert_eq!(code(&shell).code, before.code);
+}
+
+#[test]
+fn share_your_screen_chooses_how_the_share_goes_out() {
+    let mut shell = Harness::with(fixtures::glass_share(&Pictures::none()));
+    let resolution = choose(
+        &mut shell,
+        "share-resolution",
+        ListField::PickerResolution,
+        2,
+    );
+    let frame_rate = choose(
+        &mut shell,
+        "share-frame-rate",
+        ListField::PickerFrameRate,
+        1,
+    );
+    let codec = choose(&mut shell, "share-codec", ListField::PickerCodec, 3);
+    let share = shell.model.snapshot().share.expect("the dialog is open");
+    assert_eq!(
+        (share.resolution, share.frame_rate, share.codec),
+        (resolution, frame_rate, codec)
+    );
+
+    // Whose sound is a choice only while the sound is shared.
+    if !share.share_audio {
+        shell.model.dispatch(Command::SetShareWithAudio(true));
+        shell.pass();
+    }
+    let scope = choose(
+        &mut shell,
+        "share-audio-scope",
+        ListField::PickerAudioScope,
+        1,
+    );
+    assert_eq!(
+        shell.model.snapshot().share.map(|share| share.audio_scope),
+        Some(scope)
+    );
+    shell.model.dispatch(Command::SetShareWithAudio(false));
+    shell.pass();
+    assert!(shell.has_class("share-audio-scope", "inert"));
+    shell.click("share-audio-scope");
+    assert_eq!(open(&shell), None);
+}
+
+#[test]
+fn a_list_needs_what_its_field_belongs_to() {
+    // No dialog is open: its lists have nothing to show.
+    let shell = Harness::new();
+    for field in [
+        ListField::NewRoomUserLimit,
+        ListField::PromptCodeRole,
+        ListField::PromptCodeExpires,
+        ListField::PickerResolution,
+        ListField::PickerAudioScope,
+    ] {
+        shell.model.dispatch(Command::OpenList(field));
+        assert_eq!(open(&shell), None, "{field:?}");
     }
 }

@@ -15,6 +15,7 @@ use lurq::{
 use super::{
     icon::{Icon, icon},
     icon_button,
+    list_popup::opens_list,
     party_settings::{BUTTON, list_field, plain_button, primary_button},
     settings::switch,
     settings_voice::field_label,
@@ -22,7 +23,9 @@ use super::{
 };
 use crate::{
     commands::{AdminCommand, Command},
-    model::{AdminChannel, Confirm, CreateChannel, NewJoinCode, Prompt, RenameChannel, Role},
+    model::{
+        AdminChannel, Confirm, CreateChannel, ListField, NewJoinCode, Prompt, RenameChannel, Role,
+    },
     theme::{
         Surface, TextRole, Tokens,
         tokens::{RADIUS_CHIP, RADIUS_CONTROL},
@@ -179,9 +182,13 @@ fn create_channel(
         column.child(labelled(
             tokens,
             "User limit",
-            list_field(tokens, "prompt-user-limit", None, &create.user_limit)
-                .width(FILL)
-                .height(FIELD),
+            opens_list(
+                model,
+                ListField::NewRoomUserLimit,
+                list_field(tokens, "prompt-user-limit", None, &create.user_limit),
+            )
+            .width(FILL)
+            .height(FIELD),
         ))
     } else {
         let row = Row::new()
@@ -353,9 +360,13 @@ fn join_code(
                     labelled(
                         tokens,
                         "Role",
-                        list_field(tokens, "prompt-code-role", None, role)
-                            .width(FILL)
-                            .height(FIELD),
+                        opens_list(
+                            model,
+                            ListField::PromptCodeRole,
+                            list_field(tokens, "prompt-code-role", None, role),
+                        )
+                        .width(FILL)
+                        .height(FIELD),
                     )
                     .flex(1.0),
                 )
@@ -363,9 +374,13 @@ fn join_code(
                     labelled(
                         tokens,
                         "Expires in",
-                        list_field(tokens, "prompt-code-expires", None, &code.expires)
-                            .width(FILL)
-                            .height(FIELD),
+                        opens_list(
+                            model,
+                            ListField::PromptCodeExpires,
+                            list_field(tokens, "prompt-code-expires", None, &code.expires),
+                        )
+                        .width(FILL)
+                        .height(FIELD),
                     )
                     .flex(1.0),
                 ),

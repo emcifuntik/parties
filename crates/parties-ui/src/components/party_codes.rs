@@ -12,6 +12,7 @@ use super::{
     avatar::{AvatarLook, avatar},
     icon::{Icon, icon},
     icon_button,
+    list_popup::opens_list,
     party_settings::{
         Tall, divider, filter_chip, list_field, primary_button, role_badge, role_color, setting,
     },
@@ -21,7 +22,9 @@ use super::{
 };
 use crate::{
     commands::AdminCommand,
-    model::{CodeFilter, CodeStatus, JoinCodeRow, JoinCodes, NewJoinCode, PartyAdmin, Roles},
+    model::{
+        CodeFilter, CodeStatus, JoinCodeRow, JoinCodes, ListField, NewJoinCode, PartyAdmin, Roles,
+    },
     theme::{
         Surface, TextRole, Tokens,
         metrics::PANEL_GAP,
@@ -61,7 +64,7 @@ pub(crate) fn page(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> R
                 .spacing(PANEL_GAP)
                 .overflow_visible()
                 .child(codes_card(tokens, model, codes, &admin.roles))
-                .child(defaults_card(tokens, codes)),
+                .child(defaults_card(tokens, model, codes)),
         );
     if let Some(created) = &codes.created {
         page = page.child(new_code_panel(tokens, model, created, &admin.roles));
@@ -264,9 +267,9 @@ fn codes_card(tokens: &Tokens, model: &ShellModel, codes: &JoinCodes, roles: &Ro
 
 /// "Defaults and limits": what a new code gets when its creator does not
 /// choose.
-fn defaults_card(tokens: &Tokens, codes: &JoinCodes) -> Stack {
-    let list = |id: &'static str, value: &str| {
-        list_field(tokens, id, None, value)
+fn defaults_card(tokens: &Tokens, model: &ShellModel, codes: &JoinCodes) -> Stack {
+    let list = |id: &'static str, field: ListField, value: &str| {
+        opens_list(model, field, list_field(tokens, id, None, value))
             .width(SETTING_LIST)
             .height(SETTING)
     };
@@ -282,7 +285,11 @@ fn defaults_card(tokens: &Tokens, codes: &JoinCodes) -> Stack {
             .child(setting(
                 tokens,
                 ("Default expiry", "Used when the creator does not pick one"),
-                list("codes-default-expiry", &codes.default_expiry),
+                list(
+                    "codes-default-expiry",
+                    ListField::CodeDefaultExpiry,
+                    &codes.default_expiry,
+                ),
                 SETTING,
             ))
             .child(divider(tokens, (11.0, 12.0)))
@@ -292,7 +299,11 @@ fn defaults_card(tokens: &Tokens, codes: &JoinCodes) -> Stack {
                     "Unused codes per member",
                     "Keeps one person from handing out too many at once",
                 ),
-                list("codes-per-member", &codes.unused_per_member),
+                list(
+                    "codes-per-member",
+                    ListField::CodesPerMember,
+                    &codes.unused_per_member,
+                ),
                 SETTING,
             )),
     )
@@ -344,13 +355,23 @@ fn new_code_panel(
                 )
                 .child(text(TextRole::Body, tokens.text, &role.name));
         }
-        field
-            .child(Spacer::new().flex(1.0))
-            .child(icon(Icon::CaretDown, 13.0, tokens.text_muted))
+        opens_list(
+            model,
+            ListField::NewCodeRole,
+            field.child(Spacer::new().flex(1.0)).child(icon(
+                Icon::CaretDown,
+                13.0,
+                tokens.text_muted,
+            )),
+        )
     };
-    let expires = list_field(tokens, "new-code-expires", None, &created.expires)
-        .flex(1.0)
-        .height(FIELD);
+    let expires = opens_list(
+        model,
+        ListField::NewCodeExpires,
+        list_field(tokens, "new-code-expires", None, &created.expires),
+    )
+    .flex(1.0)
+    .height(FIELD);
 
     let content = Tall::new()
         .gap(2.0)

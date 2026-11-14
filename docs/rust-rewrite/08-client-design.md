@@ -406,9 +406,8 @@ hardware key" on the Keys page open them. What starts them during the first
 run and during a sign-in is the core's to decide and is not wired; choosing a
 key file needs the system's file dialog. The "Screen" and "Camera" rows of the Stream menu open "Share your
 screen" before anything goes out: screens, windows and cameras in tabs, the
-source to share, and how (the lists for resolution, frame rate, codec and the
-audio scope show a value and do not open yet); the same row stops a share
-that is live. A double click on the user's own name in the channel list turns it
+source to share, and how (resolution, frame rate, codec and whose sound);
+the same row stops a share that is live. A double click on the user's own name in the channel list turns it
 into a field (Enter saves, Escape keeps the old name): the new name is
 theirs in that party only. A click on a member of the
 members panel opens their card next to the panel: who they are in the party,
@@ -422,18 +421,20 @@ built yet in the settings of a party: drag to reorder
 roles and channels, the pickers behind "Add member", "Add" (a role to
 override), "Change roles" and the member the effective permission is shown
 for, the role preview, the QR code of a join link, and the notification
-settings of a party. A field of Settings that shows one of several choices
-(the devices, the camera and its format, the format of a share, the sound,
-the language) opens its list under itself: one layer of the shell draws
+settings of a party. A field that shows one of several choices (in Settings:
+the devices, the camera and its format, the format of a share, the sound,
+the language; in a party: who can join, the default room, the bitrate and
+the limit of a room, the defaults of join codes, the role and the lifetime
+of a new code; and the lists of the small dialogs and of "Share your
+screen") opens its list under itself: one layer of the shell draws
 whichever list is open, anchored to its field, and the core supplies the
 choices when the list opens (`OpenList`), so a device that was plugged in a
 moment ago is on it. "Change picture" opens "Adjust your picture": the
 picture is dragged under a round frame and zoomed, the window keeps only
 which square is kept (`PictureCrop`), and cutting, scaling and storing the
-256 px square is the core's. Not built yet elsewhere: the lists of the
-settings of a party, of the small dialogs and of "Share your screen" (they
-show a value and do not open), reading the keys of a new shortcut (the page
-shows the capture; the keys come from the core), asking the address typed
+256 px square is the core's. Not built yet elsewhere: reading the keys of a
+new shortcut (the page shows the capture; the keys come from the core),
+asking the address typed
 into the join dialog (the fixture knows one party), a picture for a party,
 and the other flows a button starts: show the recovery phrase, pop a stream
 out or to full screen.

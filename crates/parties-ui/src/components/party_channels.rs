@@ -13,6 +13,7 @@ use super::{
     avatar::{AvatarLook, avatar},
     icon::{Icon, icon},
     icon_button,
+    list_popup::opens_list,
     party_roles::{COLUMN_GAP, column_height, permission_line, section_head},
     party_settings::{Tall, list_field, role_color},
     settings_voice::field_label,
@@ -21,8 +22,8 @@ use super::{
 use crate::{
     commands::{AdminCommand, Command},
     model::{
-        AdminChannel, ChannelOverride, ChannelSettings, EffectiveCheck, OverrideState, PartyAdmin,
-        Role, RoleKind, TextChannel, VoiceRoom,
+        AdminChannel, ChannelOverride, ChannelSettings, EffectiveCheck, ListField, OverrideState,
+        PartyAdmin, Role, RoleKind, TextChannel, VoiceRoom,
         permission_copy::{
             PermissionCopy, PermissionSection, TEXT_CHANNEL_COLUMNS, VOICE_ROOM_COLUMNS,
             channel_entries,
@@ -377,9 +378,13 @@ fn editor_card(tokens: &Tokens, model: &ShellModel, settings: &ChannelSettings) 
                 labelled(
                     tokens,
                     "Bitrate",
-                    list_field(tokens, "admin-channel-bitrate", None, &settings.bitrate)
-                        .width(FILL)
-                        .height(FIELD),
+                    opens_list(
+                        model,
+                        ListField::ChannelBitrate,
+                        list_field(tokens, "admin-channel-bitrate", None, &settings.bitrate),
+                    )
+                    .width(FILL)
+                    .height(FIELD),
                 )
                 .width(140.0),
             )
@@ -387,9 +392,13 @@ fn editor_card(tokens: &Tokens, model: &ShellModel, settings: &ChannelSettings) 
                 labelled(
                     tokens,
                     "User limit",
-                    list_field(tokens, "admin-channel-limit", None, &settings.user_limit)
-                        .width(FILL)
-                        .height(FIELD),
+                    opens_list(
+                        model,
+                        ListField::ChannelUserLimit,
+                        list_field(tokens, "admin-channel-limit", None, &settings.user_limit),
+                    )
+                    .width(FILL)
+                    .height(FIELD),
                 )
                 .width(140.0),
             );

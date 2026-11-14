@@ -20,10 +20,35 @@ pub enum ListField {
     NotificationSound,
     /// The language of the interface.
     Language,
+    /// Who can join, and the room new members land in, on the Overview
+    /// page of a party's settings.
+    JoinPolicy,
+    DefaultChannel,
+    /// The bitrate and the user limit of the voice room on the Channels
+    /// page.
+    ChannelBitrate,
+    ChannelUserLimit,
+    /// What a new join code gets when its creator does not choose.
+    CodeDefaultExpiry,
+    CodesPerMember,
+    /// The role and the lifetime of the code that was just created, on
+    /// the Join codes page.
+    NewCodeRole,
+    NewCodeExpires,
+    /// The user limit in "Create a voice room".
+    NewRoomUserLimit,
+    /// The role and the lifetime of the code the party menu created.
+    PromptCodeRole,
+    PromptCodeExpires,
+    /// How a share goes out, in "Share your screen".
+    PickerResolution,
+    PickerFrameRate,
+    PickerCodec,
+    PickerAudioScope,
 }
 
 impl ListField {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 24] = [
         Self::InputDevice,
         Self::OutputDevice,
         Self::Camera,
@@ -33,6 +58,21 @@ impl ListField {
         Self::ShareFrameRate,
         Self::NotificationSound,
         Self::Language,
+        Self::JoinPolicy,
+        Self::DefaultChannel,
+        Self::ChannelBitrate,
+        Self::ChannelUserLimit,
+        Self::CodeDefaultExpiry,
+        Self::CodesPerMember,
+        Self::NewCodeRole,
+        Self::NewCodeExpires,
+        Self::NewRoomUserLimit,
+        Self::PromptCodeRole,
+        Self::PromptCodeExpires,
+        Self::PickerResolution,
+        Self::PickerFrameRate,
+        Self::PickerCodec,
+        Self::PickerAudioScope,
     ];
 
     /// The place of the field in [`Self::ALL`].

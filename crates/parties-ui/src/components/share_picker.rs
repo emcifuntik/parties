@@ -13,6 +13,7 @@ use lurq::{
 use super::{
     icon::{Icon, icon},
     icon_button,
+    list_popup::opens_list,
     party_settings::{list_field, plain_button, primary_button},
     settings::switch,
     settings_voice::field_label,
@@ -20,7 +21,7 @@ use super::{
 };
 use crate::{
     commands::Command,
-    model::{ShareKind, SharePicker, ShareSource},
+    model::{ListField, ShareKind, SharePicker, ShareSource},
     theme::{
         Surface, TextRole, Tokens,
         tokens::{RADIUS_CHIP, RADIUS_CONTROL},
@@ -228,10 +229,13 @@ fn labelled(tokens: &Tokens, label: &str, width: f32, control: impl Into<Element
 
 /// What the dialog holds.
 pub(crate) fn content(tokens: &Tokens, model: &ShellModel, picker: &SharePicker) -> Column {
-    let list = |id: &'static str, glyph: Option<Icon>, value: &str| {
+    let closed = |id: &'static str, glyph: Option<Icon>, value: &str| {
         list_field(tokens, id, glyph, value)
             .width(FILL)
             .height(FIELD)
+    };
+    let list = |id: &'static str, field: ListField, value: &str| {
+        opens_list(model, field, closed(id, None, value))
     };
     let audio = Row::new()
         .width(FILL)
@@ -250,16 +254,19 @@ pub(crate) fn content(tokens: &Tokens, model: &ShellModel, picker: &SharePicker)
                 toggle
             }
         })
-        .child(
-            Row::new().flex(1.0).child(
-                list(
-                    "share-audio-scope",
-                    Some(Icon::Speaker),
-                    &picker.audio_scope,
-                )
-                .opacity(if picker.share_audio { 1.0 } else { 0.45 }),
-            ),
-        );
+        .child(Row::new().flex(1.0).child({
+            let scope = closed(
+                "share-audio-scope",
+                Some(Icon::Speaker),
+                &picker.audio_scope,
+            );
+            // Without the sound there is nothing to choose.
+            if picker.share_audio {
+                opens_list(model, ListField::PickerAudioScope, scope)
+            } else {
+                scope.opacity(0.45).class("inert")
+            }
+        }));
     let can_start = picker.chosen().is_some();
     let start = primary_button(tokens, "share-start", Some(Icon::Sharing), "Start sharing")
         .height(FIELD)
@@ -333,19 +340,27 @@ pub(crate) fn content(tokens: &Tokens, model: &ShellModel, picker: &SharePicker)
                     tokens,
                     "Resolution",
                     108.0,
-                    list("share-resolution", None, &picker.resolution),
+                    list(
+                        "share-resolution",
+                        ListField::PickerResolution,
+                        &picker.resolution,
+                    ),
                 ))
                 .child(labelled(
                     tokens,
                     "Frame rate",
                     108.0,
-                    list("share-frame-rate", None, &picker.frame_rate),
+                    list(
+                        "share-frame-rate",
+                        ListField::PickerFrameRate,
+                        &picker.frame_rate,
+                    ),
                 ))
                 .child(labelled(
                     tokens,
                     "Codec",
                     172.0,
-                    list("share-codec", None, &picker.codec),
+                    list("share-codec", ListField::PickerCodec, &picker.codec),
                 ))
                 .child(
                     Column::new()
