@@ -1,0 +1,365 @@
+//! The registry of backend constructors, and the walk over the candidates
+//! of a selection. With [`crate::selection`], the port of
+//! `encdec/src/factory.cpp`.
+//!
+//! The C++ factory names every backend class and calls `init` on each in
+//! turn. Here a backend is a trait object ([`EncoderFactory`],
+//! [`DecoderFactory`]) that is registered, and the factory is the walk:
+//!
+//! 1. [`Registry::machine`] asks every registered backend which codecs it
+//!    reports, which gives the [`Machine`] description.
+//! 2. [`crate::selection`] turns that into the ordered candidates.
+//! 3. [`Registry::create_encoder`] and [`Registry::create_decoder`] call
+//!    the constructors in that order and return the first that works, with
+//!    the list of what failed before it.
+//!
+//! A backend that is not registered is not present, so it is never tried:
+//! there are no placeholders. [`Registry::with_builtin`] registers what
+//! this crate implements, which in this pass is the software AV1 decoder
+//! (feature `software-av1`); the hardware backends register themselves in
+//! the passes that bring them ([`crate::backends`]).
+//!
+//! One difference from the C++ walk: there, a backend's `init` tries its
+//! codecs itself and gives up as a whole when a later step fails (NVENC
+//! finds AV1, then fails to configure it, and the factory moves on to
+//! AMF). Here every `(backend, codec)` pair is its own candidate, so after
+//! such a failure the same backend is tried with its next codec before
+//! the next backend. The order of the successful cases is the same.
+
+use core::fmt;
+
+use thiserror::Error;
+
+use crate::codec::{Backend, Codec, CodecSet};
+use crate::config::{DecoderConfig, EncoderConfig};
+use crate::decoder::VideoDecoder;
+use crate::encoder::VideoEncoder;
+use crate::error::{ConfigError, CreateError};
+use crate::selection::{
+    Candidate, Direction, Machine, Plan, Platform, Skipped, decoder_order, decoder_plan,
+    encoder_order, encoder_plan, handled_codecs,
+};
+
+/// Makes encoders of one backend.
+pub trait EncoderFactory: Send + Sync {
+    /// The backend.
+    fn backend(&self) -> Backend;
+
+    /// The codecs the backend reports for this machine, or `None` when it
+    /// is not present (its library is not installed, no device of the
+    /// vendor). This may load the vendor's library and ask the device, so
+    /// an implementation caches the answer.
+    ///
+    /// The answer may be optimistic: [`create`](Self::create) has the last
+    /// word, and a refusal there moves the selection on.
+    fn codecs(&self) -> Option<CodecSet>;
+
+    /// Makes an encoder of `codec` for `config`, which is already
+    /// normalized ([`EncoderConfig::normalized`]).
+    ///
+    /// # Errors
+    ///
+    /// Why the backend cannot do it; the selection tries the next
+    /// candidate.
+    fn create(
+        &self,
+        config: &EncoderConfig,
+        codec: Codec,
+    ) -> Result<Box<dyn VideoEncoder>, CreateError>;
+}
+
+/// Makes decoders of one backend.
+pub trait DecoderFactory: Send + Sync {
+    /// The backend.
+    fn backend(&self) -> Backend;
+
+    /// The codecs the backend reports for this machine, or `None` when it
+    /// is not present. See [`EncoderFactory::codecs`].
+    fn codecs(&self) -> Option<CodecSet>;
+
+    /// Makes a decoder for `config`.
+    ///
+    /// # Errors
+    ///
+    /// Why the backend cannot do it; the selection tries the next
+    /// candidate.
+    fn create(&self, config: &DecoderConfig) -> Result<Box<dyn VideoDecoder>, CreateError>;
+}
+
+/// Why a backend cannot be registered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+pub enum RegistryError {
+    /// A constructor of this backend is registered already.
+    #[error("{backend} is already registered")]
+    Duplicate {
+        /// The backend.
+        backend: Backend,
+    },
+    /// The backend is not in the chain of the registry's platform for this
+    /// direction ([`encoder_order`], [`decoder_order`]), so it would never
+    /// be tried: NVDEC registered as an encoder, VideoToolbox on Windows.
+    #[error("{backend} is not in the selection order of this platform")]
+    NotInChain {
+        /// The backend.
+        backend: Backend,
+    },
+}
+
+/// A candidate that was tried and failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attempt {
+    /// What was tried.
+    pub candidate: Candidate,
+    /// Why it failed.
+    pub error: CreateError,
+}
+
+/// An encoder or decoder that a selection produced.
+pub struct Created<T: ?Sized> {
+    /// The backend and codec that won. For an encoder the codec may differ
+    /// from the preferred one.
+    pub candidate: Candidate,
+    /// The candidates that were tried before it and failed, in order.
+    pub failed: Vec<Attempt>,
+    /// The encoder or decoder.
+    pub instance: Box<T>,
+}
+
+impl<T: ?Sized> fmt::Debug for Created<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Created")
+            .field("candidate", &self.candidate)
+            .field("failed", &self.failed)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Why a selection produced nothing.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum SelectionError {
+    /// The configuration is invalid, so no backend was asked.
+    #[error("invalid configuration: {0}")]
+    Config(#[from] ConfigError),
+    /// No candidate worked ("No encoder available", "No decoder available
+    /// for ..." in the C++ log).
+    #[error(
+        "no backend is available: {} candidates failed, {} were skipped",
+        failed.len(),
+        skipped.len()
+    )]
+    NoBackend {
+        /// Every candidate with the reason it failed, in the order tried.
+        failed: Vec<Attempt>,
+        /// What the selection left out, with the reasons.
+        skipped: Vec<Skipped>,
+    },
+}
+
+/// The registered backends of one platform.
+pub struct Registry {
+    platform: Platform,
+    /// At most one per backend, so at most [`Backend::COUNT`].
+    encoders: Vec<Box<dyn EncoderFactory>>,
+    /// At most one per backend, so at most [`Backend::COUNT`].
+    decoders: Vec<Box<dyn DecoderFactory>>,
+}
+
+impl Registry {
+    /// A registry for `platform` with nothing registered.
+    #[must_use]
+    pub const fn new(platform: Platform) -> Self {
+        Self {
+            platform,
+            encoders: Vec::new(),
+            decoders: Vec::new(),
+        }
+    }
+
+    /// A registry for the platform this crate was compiled for, with every
+    /// backend this crate implements. In this pass: the software AV1
+    /// decoder, when the feature `software-av1` is on.
+    #[must_use]
+    pub fn with_builtin() -> Self {
+        #[allow(unused_mut)]
+        let mut registry = Self::new(Platform::current());
+        #[cfg(feature = "software-av1")]
+        registry
+            .decoders
+            .push(Box::new(crate::backends::software_av1::SoftwareAv1Factory));
+        registry
+    }
+
+    /// The platform the registry selects for.
+    #[must_use]
+    pub const fn platform(&self) -> Platform {
+        self.platform
+    }
+
+    /// Registers a constructor of encoders.
+    ///
+    /// # Errors
+    ///
+    /// [`RegistryError::NotInChain`] when the backend is never tried for
+    /// encoding on this platform; [`RegistryError::Duplicate`] when one of
+    /// this backend is registered already.
+    pub fn register_encoder(
+        &mut self,
+        factory: Box<dyn EncoderFactory>,
+    ) -> Result<(), RegistryError> {
+        let backend = factory.backend();
+        if !encoder_order(self.platform).contains(&backend)
+            || handled_codecs(backend, Direction::Encode).is_empty()
+        {
+            return Err(RegistryError::NotInChain { backend });
+        }
+        if self.encoders.iter().any(|known| known.backend() == backend) {
+            return Err(RegistryError::Duplicate { backend });
+        }
+        self.encoders.push(factory);
+        Ok(())
+    }
+
+    /// Registers a constructor of decoders.
+    ///
+    /// # Errors
+    ///
+    /// [`RegistryError::NotInChain`] when the backend is never tried for
+    /// decoding on this platform; [`RegistryError::Duplicate`] when one of
+    /// this backend is registered already.
+    pub fn register_decoder(
+        &mut self,
+        factory: Box<dyn DecoderFactory>,
+    ) -> Result<(), RegistryError> {
+        let backend = factory.backend();
+        if !decoder_order(self.platform).contains(&backend)
+            || handled_codecs(backend, Direction::Decode).is_empty()
+        {
+            return Err(RegistryError::NotInChain { backend });
+        }
+        if self.decoders.iter().any(|known| known.backend() == backend) {
+            return Err(RegistryError::Duplicate { backend });
+        }
+        self.decoders.push(factory);
+        Ok(())
+    }
+
+    /// The description of the machine: what every registered backend
+    /// reports. This asks the backends, which may load vendor libraries.
+    #[must_use]
+    pub fn machine(&self) -> Machine {
+        let mut machine = Machine::new(self.platform);
+        for factory in &self.encoders {
+            if let Some(codecs) = factory.codecs() {
+                machine = machine.with_encoder(factory.backend(), codecs);
+            }
+        }
+        for factory in &self.decoders {
+            if let Some(codecs) = factory.codecs() {
+                machine = machine.with_decoder(factory.backend(), codecs);
+            }
+        }
+        machine
+    }
+
+    /// Makes the best available encoder for `config`
+    /// (`create_encoder`): the candidates of
+    /// [`encoder_plan`] in order, the
+    /// first that works.
+    ///
+    /// # Errors
+    ///
+    /// [`SelectionError::Config`] when the configuration is invalid;
+    /// [`SelectionError::NoBackend`] when no candidate worked.
+    pub fn create_encoder(
+        &self,
+        config: &EncoderConfig,
+    ) -> Result<Created<dyn VideoEncoder>, SelectionError> {
+        let config = config.normalized()?;
+        let plan = encoder_plan(
+            &self.machine(),
+            config.preferred_codec,
+            config.allowed_codecs,
+        );
+        walk(plan, |candidate| {
+            let factory = self
+                .encoders
+                .iter()
+                .find(|factory| factory.backend() == candidate.backend)
+                .ok_or(not_registered(candidate.backend))?;
+            factory.create(&config, candidate.codec)
+        })
+    }
+
+    /// Makes the best available decoder for `config` (`create_decoder`,
+    /// and `create_software_decoder` when `config.hardware` is
+    /// [`Disabled`](crate::config::HardwareDecode::Disabled)): the
+    /// candidates of [`decoder_plan`] in
+    /// order, the first that works.
+    ///
+    /// # Errors
+    ///
+    /// [`SelectionError::Config`] when the configuration is invalid;
+    /// [`SelectionError::NoBackend`] when no candidate worked.
+    pub fn create_decoder(
+        &self,
+        config: &DecoderConfig,
+    ) -> Result<Created<dyn VideoDecoder>, SelectionError> {
+        config.validate()?;
+        let plan = decoder_plan(&self.machine(), config.codec, config.hardware);
+        walk(plan, |candidate| {
+            let factory = self
+                .decoders
+                .iter()
+                .find(|factory| factory.backend() == candidate.backend)
+                .ok_or(not_registered(candidate.backend))?;
+            factory.create(config)
+        })
+    }
+}
+
+impl fmt::Debug for Registry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let encoders: Vec<Backend> = self.encoders.iter().map(|f| f.backend()).collect();
+        let decoders: Vec<Backend> = self.decoders.iter().map(|f| f.backend()).collect();
+        f.debug_struct("Registry")
+            .field("platform", &self.platform)
+            .field("encoders", &encoders)
+            .field("decoders", &decoders)
+            .finish()
+    }
+}
+
+/// The error for a candidate whose backend is not registered. The plan is
+/// made from what the registered backends report, so this cannot happen;
+/// it is an error value instead of a panic all the same.
+const fn not_registered(backend: Backend) -> CreateError {
+    CreateError::Unavailable {
+        backend,
+        reason: "no constructor is registered",
+    }
+}
+
+/// Tries the candidates of `plan` in order and returns the first that
+/// `create` makes.
+fn walk<T: ?Sized>(
+    plan: Plan,
+    mut create: impl FnMut(Candidate) -> Result<Box<T>, CreateError>,
+) -> Result<Created<T>, SelectionError> {
+    let mut failed = Vec::with_capacity(plan.candidates.len());
+    for candidate in plan.candidates {
+        match create(candidate) {
+            Ok(instance) => {
+                return Ok(Created {
+                    candidate,
+                    failed,
+                    instance,
+                });
+            }
+            Err(error) => failed.push(Attempt { candidate, error }),
+        }
+    }
+    Err(SelectionError::NoBackend {
+        failed,
+        skipped: plan.skipped,
+    })
+}

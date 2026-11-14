@@ -155,7 +155,7 @@ of simultaneous hardware decoders capped per device class.
 | Decoder | Windows | Apple |
 |---|---|---|
 | Hardware | Media Foundation / D3D; NVDEC and AMF directly where they are faster | VideoToolbox |
-| Software | AV1 (dav1d or its Rust port), H.264 | AV1 |
+| Software | AV1 (`rav1d`, the Rust port of dav1d), H.264 | AV1 (`rav1d`) |
 
 ### 5.3 Codec choice
 
@@ -217,6 +217,15 @@ The ported tests come along: the decoder state machines and sequence policy
 as plain unit tests, and the hardware suites (`nvdec_d3d12_interop_test`,
 `amf_decoder_hardware_test`, `dx12_video_converter_test`) on machines with
 the matching GPUs.
+
+Three things in `encdec/` are not ported. `nvdec_surface_wait.h` is dead
+code: the C++ decoder no longer calls it, only its test does. The libhevc
+decoder is not needed (section 5.3). And dav1d itself is replaced: software
+AV1 decoding is `rav1d`, the Rust port of dav1d, which builds with cargo
+alone; the hand-written assembly it inherits from dav1d needs `nasm` on x86
+and a C toolchain on ARM, so it is a feature of `parties-encdec`
+(`software-av1-asm`) that release builds turn on. On one desktop machine a
+1080p delta frame took about 26 ms without the assembly and 8 ms with it.
 
 The wrappers do not depend on anything else in the workspace, so they start
 in Phase 0 and run in parallel with the server and voice work; the video

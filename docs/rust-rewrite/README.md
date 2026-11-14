@@ -3,7 +3,7 @@
 > Status: first draft, 2026-11-10. Decisions are proposals unless
 > [12-decisions.md](12-decisions.md) marks them as decided by the project
 > owner. Implementation started on 2026-11-12; as of 2026-11-14 the Cargo
-> workspace holds eleven crates:
+> workspace holds twelve crates:
 > `parties-perm` (the permission engine), `parties-identity` (keys, recovery
 > phrases, handshake proofs, server trust), `parties-proto` (the wire schema:
 > handshake, state, voice, chat, moderation, bulk pages, transfers, the
@@ -15,6 +15,9 @@
 > the jitter buffers and the mixer, the capture and playback chains, devices
 > through cpal, and the worker that runs them), `parties-amf` and `parties-nvcodec`
 > (wrappers for the video encoders and decoders of AMD and NVIDIA),
+> `parties-encdec` (the video codec library without its hardware back
+> ends yet: the traits, the choice of back end, rate control, bitstream
+> helpers and software AV1 decoding),
 > `parties-testkit` (a link that loses, delays and throttles packets, a
 > forwarding test server and synthetic peers, with the network scenarios of
 > the C++ tests), `parties-store` (what the client keeps

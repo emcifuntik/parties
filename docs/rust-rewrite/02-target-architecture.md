@@ -85,7 +85,7 @@ xtask/                     packaging, signing, iOS archive, schema checks
 | `parties-media` | `parties-proto` | Forbidden | Ports of `common/src/video_*`, `datagram_backlog.h` |
 | `parties-audio` | cpal, opus, DSP crates, `parties-proto` | Allowed, not used | Real-time rules in section 6. Holds the port of the voice mixer and of its jitter buffers, next to the decoders they drive. Everything it needs has a safe interface, so it keeps `unsafe` forbidden |
 | `parties-amf`, `parties-nvcodec` | Vendor headers, loaded at run time | Allowed | Thin, complete, reusable outside Parties; each owns its handles through RAII types. Decision D-12 |
-| `parties-encdec` | the two wrappers, windows, objc2-*, software decoders | Allowed | Port of `encdec/`: same factory order, fallbacks and rate control |
+| `parties-encdec` | `parties-proto`, the two wrappers, windows, objc2-*, software decoders | Allowed | Port of `encdec/`: same factory order, fallbacks and rate control |
 | `parties-video` | `parties-encdec`, wgpu, windows, objc2-* | Allowed | Capture and pipelines; see [08](08-client-design.md) |
 | `parties-store` | rusqlite, keyring | Forbidden | |
 | `parties-core` | all client crates except UI | Forbidden | Headless-capable |
@@ -252,6 +252,7 @@ CallKit, push registration). See [08](08-client-design.md) section 7.
 | SQLite | Bundled C library through `rusqlite` |
 | OS frameworks | Win32/WinRT, AppKit/UIKit, AVFoundation, VideoToolbox, ScreenCaptureKit |
 | GPU vendor SDKs | NVENC/NVDEC and AMF are C ABIs loaded at run time |
+| AV1 decoder assembly | `rav1d` is Rust, but release builds turn on the hand-written assembly it inherits from dav1d, which makes it about three times faster |
 | WebRTC audio processing (if chosen in D-16) | C++ library behind a Rust crate |
 | iOS host shell | A small amount of Swift |
 
