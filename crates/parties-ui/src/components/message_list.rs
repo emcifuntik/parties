@@ -28,7 +28,7 @@ use crate::{
     commands::Command,
     model::{
         Attachment, Chat, ChatItem, Delivery, Message, MessageId, Picture, Reaction, ReactionKind,
-        ReplyReference, SystemLine, SystemPart,
+        ReplyReference, SystemLine, SystemPart, Transfer,
     },
     theme::{
         TextRole, Tokens,
@@ -215,14 +215,19 @@ fn message(
             .selection_color(tokens.accent_line)
             .width(FILL),
     );
-    if let Some(attachment) = &entry.attachment {
+    for attachment in &entry.attachments {
         body = body.child(Row::new().padding_top(5.0).child(match attachment {
             Attachment::Image {
                 name,
                 size,
                 picture,
             } => image_attachment(tokens, name, size, picture.as_ref()),
-            Attachment::File { name, size } => Column::new().child(file_card(tokens, name, size)),
+            Attachment::File {
+                id,
+                name,
+                size,
+                download,
+            } => Column::new().child(file_card(tokens, model, *id, (name, size), *download)),
         }));
     }
     if !entry.reactions.is_empty() {
@@ -339,9 +344,53 @@ fn image_attachment(tokens: &Tokens, name: &str, size: &str, picture: Option<&Pi
     )
 }
 
-fn file_card(tokens: &Tokens, name: &str, size: &str) -> Row {
+/// A file of a message: what it is, and the button that saves it to this
+/// device, which shows how far that got.
+fn file_card(
+    tokens: &Tokens,
+    model: &ShellModel,
+    id: u64,
+    (name, size): (&str, &str),
+    download: Transfer,
+) -> Row {
+    let button = |glyph: Icon, color| {
+        icon_button(
+            glyph,
+            18.0,
+            color,
+            (32.0, 32.0),
+            RADIUS_CHIP,
+            tokens.tile.fill,
+        )
+        .id(format!("attachment-{id}-download"))
+    };
+    let (detail, action) = match download {
+        Transfer::Idle => (
+            size.to_owned(),
+            button(Icon::Download, tokens.text_secondary)
+                .on_click(model.command(Command::DownloadAttachment(id))),
+        ),
+        // A press stops it.
+        Transfer::Running(percent) => (
+            format!("{size} \u{b7} {percent}%"),
+            button(Icon::Close, tokens.text_secondary)
+                .class("running")
+                .on_click(model.command(Command::CancelDownload(id))),
+        ),
+        Transfer::Done => (
+            format!("{size} \u{b7} on this device"),
+            button(Icon::Check, tokens.accent).class("done"),
+        ),
+        Transfer::Failed => (
+            format!("{size} \u{b7} not saved"),
+            button(Icon::Retry, tokens.danger_icon)
+                .class("failed")
+                .on_click(model.command(Command::DownloadAttachment(id))),
+        ),
+    };
     surfaced!(
         Row::new()
+            .id(format!("attachment-{id}"))
             .class("file-attachment")
             .width(FILE_CARD)
             .padding(8.0)
@@ -363,19 +412,12 @@ fn file_card(tokens: &Tokens, name: &str, size: &str) -> Row {
             .flex(1.0)
             .spacing(1.0)
             .child(text(TextRole::Label, tokens.text, name))
-            .child(text(TextRole::Caption, tokens.text_muted, size)),
+            .child(
+                text(TextRole::Caption, tokens.text_muted, &detail)
+                    .id(format!("attachment-{id}-detail")),
+            ),
     )
-    .child(
-        icon_button(
-            Icon::Download,
-            18.0,
-            tokens.text_secondary,
-            (32.0, 32.0),
-            RADIUS_CHIP,
-            tokens.tile.fill,
-        )
-        .class("download"),
-    )
+    .child(action)
 }
 
 const fn reaction_icon(kind: ReactionKind) -> Icon {

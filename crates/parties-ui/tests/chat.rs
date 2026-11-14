@@ -6,10 +6,10 @@ use common::{Harness, close};
 use lurq::app::events::MouseButton;
 use parties_ui::{
     Command,
-    fixtures::MESSAGE_SARA,
+    fixtures::{ATTACHMENT_CAPTURE, MESSAGE_SARA},
     model::{
-        Chat, ChatItem, ConfirmAction, Delivery, Message, MessageId, Prompt, ReactionKind,
-        ToastKind,
+        Attachment, Chat, ChatItem, ConfirmAction, Delivery, Message, MessageId, Prompt,
+        ReactionKind, ToastKind, Transfer,
     },
     view_model::ComposerMode,
 };
@@ -356,4 +356,151 @@ fn copying_a_message_says_so() {
         Some("Message copied")
     );
     assert_eq!(state.chat.menu, None);
+}
+
+/// How far saving the fixture's file got.
+fn capture(shell: &Harness) -> Transfer {
+    message(shell, MessageId(2))
+        .attachments
+        .into_iter()
+        .find_map(|attachment| match attachment {
+            Attachment::File { id, download, .. } if id == ATTACHMENT_CAPTURE => Some(download),
+            _ => None,
+        })
+        .expect("the message has the file")
+}
+
+#[test]
+fn a_file_of_a_message_is_saved_with_its_button() {
+    let mut shell = Harness::new();
+    assert_eq!(capture(&shell), Transfer::Idle);
+    assert_eq!(shell.text("attachment-1-detail"), "4.2 KB");
+
+    shell.click("attachment-1-download");
+    assert_eq!(capture(&shell), Transfer::Done);
+    assert_eq!(
+        shell.text("attachment-1-detail"),
+        "4.2 KB \u{b7} on this device"
+    );
+    assert!(shell.has_class("attachment-1-download", "done"));
+    assert_eq!(
+        shell
+            .model
+            .snapshot()
+            .toasts
+            .last()
+            .map(|toast| toast.text.clone()),
+        Some("Saved to Downloads".to_owned())
+    );
+    // It is there: another press asks for nothing.
+    let toasts = shell.model.snapshot().toasts.len();
+    shell.click("attachment-1-download");
+    assert_eq!(shell.model.snapshot().toasts.len(), toasts);
+
+    // On its way the card says how far, and a press stops it.
+    let set = |shell: &mut Harness, transfer: Transfer| {
+        let mut state = shell.model.snapshot();
+        for attachment in &mut state
+            .chat
+            .message_mut(MessageId(2))
+            .expect("the message is there")
+            .attachments
+        {
+            if let Attachment::File { download, .. } = attachment {
+                *download = transfer;
+            }
+        }
+        shell.model.apply(state);
+        shell.pass();
+    };
+    set(&mut shell, Transfer::Running(35));
+    assert_eq!(shell.text("attachment-1-detail"), "4.2 KB \u{b7} 35%");
+    assert!(shell.has_class("attachment-1-download", "running"));
+    shell.click("attachment-1-download");
+    assert_eq!(capture(&shell), Transfer::Idle);
+
+    // Broken off, it can be asked for again.
+    set(&mut shell, Transfer::Failed);
+    assert_eq!(shell.text("attachment-1-detail"), "4.2 KB \u{b7} not saved");
+    shell.click("attachment-1-download");
+    assert_eq!(capture(&shell), Transfer::Done);
+}
+
+#[test]
+fn files_are_attached_to_the_message_being_written() {
+    let mut shell = Harness::new();
+    let field = shell.bounds("composer");
+    assert!(!shell.exists("composer-uploads"));
+
+    shell.click("composer-attach");
+    let uploads = chat(&shell).uploads;
+    assert_eq!(uploads.len(), 1);
+    assert_eq!(uploads[0].state, Transfer::Done);
+    let first = uploads[0].id;
+    // The files stand above the field, which stays where it was.
+    let row = shell.bounds("composer-uploads");
+    assert!(close(row.1 + row.3 + 8.0, field.1));
+    assert_eq!(shell.bounds("composer"), field);
+    assert_eq!(
+        shell.text(&format!("upload-{first}-detail")),
+        uploads[0].size
+    );
+    assert!(shell.has_class("composer-send", "ready"));
+
+    // A file still on its way holds the message back.
+    shell.click("composer-attach");
+    let uploads = chat(&shell).uploads;
+    let second = uploads[1].id;
+    assert_eq!(uploads[1].state, Transfer::Running(40));
+    assert_eq!(shell.text(&format!("upload-{second}-detail")), "40%");
+    assert!(shell.has_class("composer-send", "inert"));
+    let count = messages(&shell).len();
+    shell.model.draft_signal().set("Two files".to_owned());
+    shell.model.dispatch(Command::SendDraft);
+    assert_eq!(messages(&shell).len(), count);
+    assert_eq!(shell.model.snapshot().draft, "Two files");
+
+    // Taken off, the rest goes out with the text.
+    shell.click(&format!("upload-{second}-remove"));
+    assert_eq!(chat(&shell).uploads.len(), 1);
+    let sent = send(&mut shell, "One file");
+    let entry = message(&shell, sent);
+    assert_eq!(entry.attachments.len(), 1);
+    assert!(matches!(
+        &entry.attachments[0],
+        Attachment::File { id, download: Transfer::Done, .. } if *id == first
+    ));
+    assert!(chat(&shell).uploads.is_empty());
+    assert!(!shell.exists("composer-uploads"));
+
+    // A file alone is a message.
+    shell.click("composer-attach");
+    let count = messages(&shell).len();
+    shell.model.dispatch(Command::SendDraft);
+    assert_eq!(messages(&shell).len(), count + 1);
+    let last = *messages(&shell).last().unwrap();
+    assert_eq!(message(&shell, last).text, "");
+    assert_eq!(message(&shell, last).attachments.len(), 1);
+}
+
+#[test]
+fn a_message_takes_ten_files_at_most() {
+    let shell = Harness::new();
+    for _ in 0..Chat::MAX_UPLOADS {
+        shell.model.dispatch(Command::AttachFile);
+    }
+    assert_eq!(chat(&shell).uploads.len(), Chat::MAX_UPLOADS);
+    let toasts = shell.model.snapshot().toasts.len();
+    shell.model.dispatch(Command::AttachFile);
+    assert_eq!(chat(&shell).uploads.len(), Chat::MAX_UPLOADS);
+    let state = shell.model.snapshot();
+    assert_eq!(state.toasts.len().min(3), (toasts + 1).min(3));
+    assert_eq!(
+        state.toasts.last().map(|toast| &toast.kind),
+        Some(&ToastKind::Failed)
+    );
+    // Every file got an id of its own.
+    let mut ids: Vec<_> = state.chat.uploads.iter().map(|upload| upload.id).collect();
+    ids.dedup();
+    assert_eq!(ids.len(), Chat::MAX_UPLOADS);
 }

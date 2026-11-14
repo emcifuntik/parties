@@ -48,6 +48,15 @@ pub enum Command {
     RetryMessage(MessageId),
     /// Load the messages before the first one listed.
     LoadOlderMessages,
+    /// Choose a file to attach to the message being written.
+    AttachFile,
+    /// Take a file off the message being written, by its id.
+    RemoveUpload(u64),
+    /// Save a file of a message to this device, or ask for it again
+    /// after it broke off. By the id of the attachment.
+    DownloadAttachment(u64),
+    /// Stop saving a file.
+    CancelDownload(u64),
     /// Join a voice room, leaving the current one.
     JoinRoom(RoomId),
     /// Leave the current voice room.

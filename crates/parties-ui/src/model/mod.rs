@@ -26,7 +26,7 @@ pub use self::{
     account::{KeyEntry, KeyKind, Keys, PartyName, Profile},
     chat::{
         Attachment, Chat, ChatItem, Delivery, Message, Reaction, ReactionKind, ReplyDraft,
-        ReplyReference, SystemLine, SystemPart,
+        ReplyReference, SystemLine, SystemPart, Transfer, Upload,
     },
     home::{
         Home, IdentityCard, JoinDialog, JoinServer, KeyStorage, PartyCard, PartyLink, RoomPreview,

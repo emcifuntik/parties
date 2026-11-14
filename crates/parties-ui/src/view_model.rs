@@ -21,8 +21,8 @@ use crate::{
         IdentityCard, JoinDialog, KeyDialog, Keys, ListField, MemberList, Onboarding, OpenList,
         PartyAdmin, PartyCard, PartyHeader, PartySettingsPage, PictureCrop, Profile, ProfileCard,
         Prompt, Reconnecting, ReplyDraft, RestoreIdentity, SelfState, SettingsPage, SharePicker,
-        ShellState, StreamView, Switcher, TextChannel, Toast, TrustDialog, UpdateNotice, UserId,
-        VideoSettings, VoiceBlockMenu, VoiceRoom, VoiceSettings,
+        ShellState, StreamView, Switcher, TextChannel, Toast, TrustDialog, UpdateNotice, Upload,
+        UserId, VideoSettings, VoiceBlockMenu, VoiceRoom, VoiceSettings,
     },
     theme::LightId,
 };
@@ -89,6 +89,7 @@ struct Signals {
     /// What the composer answers or edits: a slice of the chat of its own,
     /// so that a new message does not redraw the composer.
     composer_mode: Signal<ComposerMode>,
+    uploads: Signal<Vec<Upload>>,
     draft: Signal<String>,
     members: Signal<MemberList>,
     member_search: Signal<String>,
@@ -423,6 +424,7 @@ impl ShellModel {
             stream_view: Signal::new(state.stream_view),
             message_menu_open: Signal::new(state.chat.menu.is_some()),
             composer_mode: Signal::new(ComposerMode::of(&state.chat)),
+            uploads: Signal::new(state.chat.uploads.clone()),
             chat: Signal::new(state.chat),
             draft: Signal::new(state.draft),
             members: Signal::new(state.members),
@@ -672,6 +674,7 @@ impl ShellModel {
         }
         set_if_changed(&signals.stream_view, state.stream_view);
         set_if_changed(&signals.composer_mode, ComposerMode::of(&state.chat));
+        set_if_changed(&signals.uploads, state.chat.uploads.clone());
         // Close before the state says whose menu it is, open after.
         let message_menu_open = state.chat.menu.is_some();
         if !message_menu_open {
@@ -887,6 +890,11 @@ impl ShellModel {
     /// What the composer answers or edits.
     pub fn composer_mode(&self) -> ComposerMode {
         self.inner.signals.composer_mode.get()
+    }
+
+    /// The files attached to the message being written.
+    pub fn uploads(&self) -> Vec<Upload> {
+        self.inner.signals.uploads.get()
     }
 
     pub fn members(&self) -> MemberList {

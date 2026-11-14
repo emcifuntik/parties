@@ -459,9 +459,16 @@ one (a bar above the field names it) or changes one (the draft is its
 text; sending saves the change, Escape gives it up). A line under the
 messages says who is typing, a row above the first message loads the
 older ones, and a message the party did not take says so and offers to
-send it again. Not built yet in the chat: attaching and downloading
-files, the emoji picker, the lists behind "Pinned" and "Search" in the
-header, mentions, and a list that draws only the rows in view.
+send it again. The paperclip attaches files to the message being written
+(up to ten, as the protocol allows): each stands above the field with how
+far the party has it and a cross, and the message goes out once all of
+them arrived; files alone are a message. The card of a file in a message
+saves it to this device, shows how far that got, stops it, and asks again
+after it broke off. The system's file dialog is the shell's, and moving
+the bytes is the core's. Not built yet in the chat: the emoji picker, the
+lists behind "Pinned" and "Search" in the header, mentions, opening an
+image, dropping files onto the window, and a list that draws only the
+rows in view.
 
 #### Text rendering
 

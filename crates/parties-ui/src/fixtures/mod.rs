@@ -26,7 +26,7 @@ use crate::{
         ReplyReference, RestoreIdentity, RestoreMethod, RoomActivity, RoomId, RoomMember,
         RoomPreview, RoomRef, RoomStream, SelfState, SettingsPage, ShareKind, SharePicker,
         ShareSource, ShellState, StreamSource, StreamStats, StreamView, Streams, Switcher,
-        SystemLine, SystemPart, TextChannel, Toast, ToastKind, TrustDialog, TrustKind,
+        SystemLine, SystemPart, TextChannel, Toast, ToastKind, Transfer, TrustDialog, TrustKind,
         UpdateChannel, UpdateNotice, UserId, VideoSettings, View, VoiceRoom, VoiceSettings,
     },
     theme::LightId,
@@ -42,6 +42,8 @@ pub const ROOM_LATE_NIGHT: RoomId = RoomId(2);
 pub const ROOM_QUIET_FOCUS: RoomId = RoomId(3);
 pub const USER_TUXICK: UserId = UserId(1);
 pub const MESSAGE_SARA: MessageId = MessageId(3);
+/// The file attached to ivan's message in the fixture chat.
+pub const ATTACHMENT_CAPTURE: u64 = 1;
 
 /// Where the fixture finds pictures. The design's avatars are files that
 /// Pencil generated into the repository's `images/` folder; they are not
@@ -902,7 +904,7 @@ fn message(id: u64, author: &str, avatar: &Avatar, time: &str, text: &str) -> Me
         time: time.to_owned(),
         text: text.to_owned(),
         reply_to: None,
-        attachment: None,
+        attachments: Vec::new(),
         reactions: Vec::new(),
         // The user of the fixture is tuxick.
         mine: author == "tuxick",
@@ -924,11 +926,11 @@ fn clips_chat(
     let items = vec![
         ChatItem::DayDivider("Today".to_owned()),
         ChatItem::from(Message {
-            attachment: Some(Attachment::Image {
+            attachments: vec![Attachment::Image {
                 name: "scoreboard-final.png".to_owned(),
                 size: "1.4 MB".to_owned(),
                 picture: pictures.load("graphite-scoreboard.png"),
-            }),
+            }],
             ..message(1, "IceTroll", ice_troll, "18:41", scoreboard)
         }),
         ChatItem::from(Message {
@@ -937,10 +939,12 @@ fn clips_chat(
                 avatar: ice_troll.clone(),
                 excerpt: scoreboard.to_owned(),
             }),
-            attachment: Some(Attachment::File {
+            attachments: vec![Attachment::File {
+                id: ATTACHMENT_CAPTURE,
                 name: "capture-1440p60-av1.json".to_owned(),
                 size: "4.2 KB".to_owned(),
-            }),
+                download: Transfer::Idle,
+            }],
             ..message(
                 2,
                 "ivan",

@@ -29,6 +29,8 @@ use crate::{
 pub struct FixtureCore {
     parked_chats: HashMap<ChannelId, Chat>,
     next_message: u64,
+    /// The id the last attached file got.
+    next_upload: u64,
     admin: AdminCore,
 }
 
@@ -43,6 +45,7 @@ impl FixtureCore {
         Self {
             parked_chats: HashMap::new(),
             next_message: 1000,
+            next_upload: 100,
             admin: AdminCore::default(),
         }
     }
@@ -369,6 +372,14 @@ impl FixtureCore {
             }
             Command::RetryMessage(message) => chat::retry(state, message),
             Command::LoadOlderMessages => chat::load_older(state),
+            Command::AttachFile => {
+                if chat::attach(state, self.next_upload + 1) {
+                    self.next_upload += 1;
+                }
+            }
+            Command::RemoveUpload(id) => state.chat.uploads.retain(|upload| upload.id != id),
+            Command::DownloadAttachment(id) => chat::download(state, id),
+            Command::CancelDownload(id) => chat::cancel_download(state, id),
             Command::RetryParty(party) => retry_party(state, party),
             Command::JoinWithCode => {
                 let code = state.home.join_code.clone();

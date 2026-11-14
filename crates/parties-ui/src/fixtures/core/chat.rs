@@ -3,8 +3,9 @@
 
 use super::toast;
 use crate::model::{
-    Avatar, ChatItem, Confirm, ConfirmAction, Delivery, Message, MessageId, Prompt, Reaction,
-    ReactionKind, ReplyDraft, ReplyReference, ShellState, ToastKind,
+    Attachment, Avatar, Chat, ChatItem, Confirm, ConfirmAction, Delivery, Message, MessageId,
+    Prompt, Reaction, ReactionKind, ReplyDraft, ReplyReference, ShellState, ToastKind, Transfer,
+    Upload,
 };
 
 /// Opens the menu of a message that is in the chat.
@@ -47,7 +48,10 @@ pub(super) fn cancel_edit(state: &mut ShellState) {
 /// says so. `id` is the id a new message gets.
 pub(super) fn send(state: &mut ShellState, id: MessageId) -> bool {
     let text = state.draft.trim().to_owned();
-    if text.is_empty() {
+    let editing = state.chat.editing.is_some();
+    // Files alone are a message; a file still on its way holds it back.
+    let with_files = !editing && !state.chat.uploads.is_empty();
+    if (text.is_empty() && !with_files) || (with_files && !state.chat.uploads_ready()) {
         return false;
     }
     state.draft.clear();
@@ -60,6 +64,16 @@ pub(super) fn send(state: &mut ShellState, id: MessageId) -> bool {
         }
         return false;
     }
+    let attachments = std::mem::take(&mut state.chat.uploads)
+        .into_iter()
+        .map(|upload| Attachment::File {
+            id: upload.id,
+            name: upload.name,
+            size: upload.size,
+            // The user has the file: it came from this device.
+            download: Transfer::Done,
+        })
+        .collect();
     let reply_to = state.chat.replying.take().map(|reply| ReplyReference {
         avatar: state.chat.message(reply.message).map_or_else(
             || Avatar::monogram(&reply.author),
@@ -75,7 +89,7 @@ pub(super) fn send(state: &mut ShellState, id: MessageId) -> bool {
         time: "now".to_owned(),
         text,
         reply_to,
-        attachment: None,
+        attachments,
         reactions: Vec::new(),
         mine: true,
         edited: false,
@@ -196,7 +210,7 @@ pub(super) fn load_older(state: &mut ShellState) {
             time: time.to_owned(),
             text: text.to_owned(),
             reply_to: None,
-            attachment: None,
+            attachments: Vec::new(),
             reactions: Vec::new(),
             mine: false,
             edited: false,
@@ -221,3 +235,70 @@ pub(super) fn load_older(state: &mut ShellState) {
 
 /// The ids of the two messages a fixture chat loads from before its first.
 pub const OLDER_MESSAGES: [u64; 2] = [9_001, 9_002];
+
+/// The files a fixture attaches, one after the other: it has no file
+/// dialog. The second one is still on its way to the party.
+const SAMPLE_FILES: [(&str, &str, Transfer); 3] = [
+    ("callouts-dust.pdf", "1.2 MB", Transfer::Done),
+    ("clip-0412.mp4", "48 MB", Transfer::Running(40)),
+    ("notes.txt", "2.1 KB", Transfer::Done),
+];
+
+/// Attaches the next sample file to the message being written. `id` is
+/// the id it gets. A message takes no more than its limit of files.
+pub(super) fn attach(state: &mut ShellState, id: u64) -> bool {
+    let uploads = &mut state.chat.uploads;
+    if uploads.len() >= Chat::MAX_UPLOADS {
+        toast(
+            state,
+            ToastKind::Failed,
+            "A message takes ten files at most",
+        );
+        return false;
+    }
+    let (name, size, transfer) = SAMPLE_FILES[uploads.len() % SAMPLE_FILES.len()];
+    uploads.push(Upload {
+        id,
+        name: name.to_owned(),
+        size: size.to_owned(),
+        state: transfer,
+    });
+    true
+}
+
+fn file_mut(state: &mut ShellState, attachment: u64) -> Option<&mut Transfer> {
+    state
+        .chat
+        .items
+        .iter_mut()
+        .filter_map(|item| match item {
+            ChatItem::Message(entry) => Some(entry),
+            _ => None,
+        })
+        .flat_map(|entry| entry.attachments.iter_mut())
+        .find_map(|entry| match entry {
+            Attachment::File { id, download, .. } if *id == attachment => Some(download),
+            _ => None,
+        })
+}
+
+/// Saves a file of a message to this device. A fixture's party answers at
+/// once: the file is there.
+pub(super) fn download(state: &mut ShellState, attachment: u64) {
+    let Some(transfer) = file_mut(state, attachment) else {
+        return;
+    };
+    if matches!(transfer, Transfer::Idle | Transfer::Failed) {
+        *transfer = Transfer::Done;
+        toast(state, ToastKind::Done, "Saved to Downloads");
+    }
+}
+
+/// Stops saving a file: what arrived of it is dropped.
+pub(super) fn cancel_download(state: &mut ShellState, attachment: u64) {
+    if let Some(transfer) = file_mut(state, attachment)
+        && matches!(transfer, Transfer::Running(_))
+    {
+        *transfer = Transfer::Idle;
+    }
+}

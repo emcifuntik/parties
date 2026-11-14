@@ -20,6 +20,8 @@ pub struct Chat {
     pub can_moderate: bool,
     /// The message whose menu is open. Never together with another menu.
     pub menu: Option<MessageId>,
+    /// The files attached to the message being written.
+    pub uploads: Vec<Upload>,
 }
 
 impl Chat {
@@ -37,7 +39,19 @@ impl Chat {
             typing: Vec::new(),
             can_moderate: false,
             menu: None,
+            uploads: Vec::new(),
         }
+    }
+
+    /// The most files one message takes.
+    pub const MAX_UPLOADS: usize = 10;
+
+    /// Whether what the composer holds can go out: every attached file
+    /// has arrived at the party.
+    pub fn uploads_ready(&self) -> bool {
+        self.uploads
+            .iter()
+            .all(|upload| upload.state == Transfer::Done)
     }
 
     pub fn message(&self, id: MessageId) -> Option<&Message> {
@@ -133,7 +147,8 @@ pub struct Message {
     pub time: String,
     pub text: String,
     pub reply_to: Option<ReplyReference>,
-    pub attachment: Option<Attachment>,
+    /// The files that came with it, in the order they were attached.
+    pub attachments: Vec<Attachment>,
     pub reactions: Vec<Reaction>,
     /// The user wrote it.
     pub mine: bool,
@@ -159,9 +174,39 @@ pub enum Attachment {
         picture: Option<Picture>,
     },
     File {
+        /// What a download of it is asked for by.
+        id: u64,
         name: String,
         size: String,
+        /// How far saving it to this device got.
+        download: Transfer,
     },
+}
+
+/// How far a file got on its way to the party, or from it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Transfer {
+    /// Not asked for.
+    #[default]
+    Idle,
+    /// On its way, this far in percent.
+    Running(u8),
+    /// All of it arrived.
+    Done,
+    /// It broke off; it can be asked for again.
+    Failed,
+}
+
+/// A file attached to the message being written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Upload {
+    pub id: u64,
+    pub name: String,
+    /// "1.2 MB".
+    pub size: String,
+    /// How far the party has it. A message goes out once all of its files
+    /// are there.
+    pub state: Transfer,
 }
 
 #[derive(Clone, Debug, PartialEq)]
