@@ -22,12 +22,12 @@ use crate::{
         KeyLinkState, KeyPin, KeyProblem, KeyStorage, KeyWait, Keys, Member, MemberGroup,
         MemberList, Message, MessageId, Onboarding, PHRASE_WORDS, PartyCard, PartyHeader,
         PartyIcon, PartyId, PartyLink, PartyLinkLine, PartyName, PartySettingsPage, PartyTab,
-        Picture, Presence, Profile, Reaction, ReactionKind, Reconnecting, ReplyReference,
-        RestoreIdentity, RestoreMethod, RoomActivity, RoomId, RoomMember, RoomPreview, RoomRef,
-        RoomStream, SelfState, SettingsPage, ShareKind, SharePicker, ShareSource, ShellState,
-        StreamSource, StreamStats, StreamView, Streams, Switcher, SystemLine, SystemPart,
-        TextChannel, Toast, ToastKind, TrustDialog, TrustKind, UpdateChannel, UpdateNotice, UserId,
-        VideoSettings, View, VoiceRoom, VoiceSettings,
+        Picture, PictureCrop, Presence, Profile, Reaction, ReactionKind, Reconnecting,
+        ReplyReference, RestoreIdentity, RestoreMethod, RoomActivity, RoomId, RoomMember,
+        RoomPreview, RoomRef, RoomStream, SelfState, SettingsPage, ShareKind, SharePicker,
+        ShareSource, ShellState, StreamSource, StreamStats, StreamView, Streams, Switcher,
+        SystemLine, SystemPart, TextChannel, Toast, ToastKind, TrustDialog, TrustKind,
+        UpdateChannel, UpdateNotice, UserId, VideoSettings, View, VoiceRoom, VoiceSettings,
     },
     theme::LightId,
 };
@@ -423,6 +423,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
         profile_card: None,
         reconnecting: None,
         toasts: Vec::new(),
+        crop: None,
     }
 }
 
@@ -630,6 +631,55 @@ pub(crate) fn hardware_key_wait() -> KeyWait {
         note: "Signing in to Night Shift".to_owned(),
         another_key: false,
     }
+}
+
+/// A picture that is always there, pictures folder or not: a low sun in
+/// a night sky, wider than tall, so that a crop of it has something to
+/// leave out.
+pub fn sample_picture() -> Picture {
+    Picture::from_bytes(include_bytes!("sample-picture.png").as_slice())
+}
+
+/// The size a PNG file says it has; a square for anything else, which a
+/// fixture has no decoder for.
+fn picture_size(picture: &Picture) -> (u32, u32) {
+    const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+    let bytes = &picture.bytes;
+    let field = |at: usize| {
+        bytes
+            .get(at..at + 4)
+            .and_then(|field| field.try_into().ok())
+            .map(u32::from_be_bytes)
+    };
+    // The header chunk is the first one: its length and name, then the
+    // width and the height.
+    if bytes.starts_with(SIGNATURE)
+        && bytes.get(12..16) == Some(b"IHDR".as_slice())
+        && let (Some(width), Some(height)) = (field(16), field(20))
+    {
+        return (width, height);
+    }
+    (PictureCrop::SAVED_SIDE, PictureCrop::SAVED_SIDE)
+}
+
+/// The dialog that adjusts `source`, on the whole picture.
+pub(crate) fn crop_of(source: Picture) -> PictureCrop {
+    let size = picture_size(&source);
+    PictureCrop::new(source, size)
+}
+
+/// The "Adjust your picture" dialog of the Glass design over the Profile
+/// page: the user's picture, zoomed in a little.
+pub fn glass_crop(pictures: &Pictures) -> ShellState {
+    let mut state = glass_settings(pictures, SettingsPage::Profile);
+    let source = state
+        .me
+        .avatar
+        .picture
+        .clone()
+        .unwrap_or_else(sample_picture);
+    state.crop = Some(crop_of(source).at(160, (0.5, 0.45)));
+    state
 }
 
 /// One of the dialogs about keys of the Glass design over Home, by the

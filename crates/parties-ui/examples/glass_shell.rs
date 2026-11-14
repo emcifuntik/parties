@@ -543,6 +543,11 @@ fn open_at_start(model: &ShellModel, what: &str) {
             ROOM_LATE_NIGHT,
         ))),
         "kick" => model.dispatch(Command::Admin(AdminCommand::KickMember(UserId(5)))),
+        "crop" => {
+            model.dispatch(Command::ChangePicture);
+            model.crop_zoom_signal().set(160);
+            model.crop_center_signal().set((0.5, 0.45));
+        }
         // "key-unlock", "key-pin" and the others: a dialog about a key.
         key if key.starts_with("key-") => {
             let name = &key["key-".len()..];
@@ -556,7 +561,7 @@ fn open_at_start(model: &ShellModel, what: &str) {
             }
         }
         other => usage(&format!(
-            "unknown --open {other}: use party-menu, create-room, create-channel, rename, join-code or kick"
+            "unknown --open {other}: use party-menu, channel-menu, profile, create-room, create-channel, rename, join-code, kick, crop or key-<name>"
         )),
     }
 }

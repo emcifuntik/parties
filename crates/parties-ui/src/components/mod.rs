@@ -11,6 +11,7 @@
 //!   dialogs of a party (a new channel, a new name, a join code, a
 //!   question). [`share_picker`]: "Share your screen". [`key_dialog`]: a
 //!   passkey or a hardware key being made, asked for or named.
+//!   [`picture_crop`]: "Adjust your picture".
 //! - [`settings`]: the Settings view; its navigation, the Appearance page
 //!   and what its pages are built from. The other pages: [`settings_account`]
 //!   (Profile and Keys), [`settings_voice`], [`settings_video`],
@@ -56,6 +57,7 @@ pub mod party_codes;
 pub mod party_members;
 pub mod party_roles;
 pub mod party_settings;
+pub mod picture_crop;
 pub mod profile_card;
 pub mod prompts;
 pub mod room_stage;

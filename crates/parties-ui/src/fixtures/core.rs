@@ -7,16 +7,19 @@
 use std::collections::HashMap;
 
 use self::admin::AdminCore;
-use super::{FIXTURE_PHRASE, Pictures, hardware_key_wait, other_chat, passkey_links, share_picker};
+use super::{
+    FIXTURE_PHRASE, Pictures, crop_of, hardware_key_wait, other_chat, passkey_links,
+    sample_picture, share_picker,
+};
 use crate::{
     commands::{AdminCommand, Command},
     model::{
         Avatar, BackupPhrase, CenterView, ChannelId, Chat, ChatItem, CreateIdentity,
         HardwareKeyName, Hotkeys, JoinDialog, JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind,
         KeyProblem, MAX_TOASTS, Message, MessageId, Onboarding, PHRASE_WORDS, PartyId, PartyLink,
-        PartySettingsPage, Presence, Prompt, RestoreIdentity, RestoreMethod, RoomActivity, RoomId,
-        RoomMember, RoomRef, ShareKind, ShellState, StreamSource, StreamView, Streams, Toast,
-        ToastKind, TrustDialog, TrustKind, View, VoiceBlockMenu,
+        PartySettingsPage, PictureCrop, Presence, Prompt, RestoreIdentity, RestoreMethod,
+        RoomActivity, RoomId, RoomMember, RoomRef, ShareKind, ShellState, StreamSource, StreamView,
+        Streams, Toast, ToastKind, TrustDialog, TrustKind, View, VoiceBlockMenu,
     },
 };
 
@@ -253,8 +256,32 @@ impl FixtureCore {
                 set_presence(state, presence);
                 state.open_menu = None;
             }
-            // The picture crop flow is not built yet: the row only closes the menu.
-            Command::ChangePicture => state.open_menu = None,
+            // A fixture has no files to choose from: the picture the user
+            // has is the one to adjust, or the sample when they have none.
+            Command::ChangePicture => {
+                state.open_menu = None;
+                let source = state
+                    .me
+                    .avatar
+                    .picture
+                    .clone()
+                    .unwrap_or_else(sample_picture);
+                state.crop = Some(crop_of(source));
+            }
+            Command::ChooseAnotherPicture => choose_another_picture(state),
+            Command::NudgeCropZoom(by) => {
+                if let Some(crop) = state.crop.take() {
+                    let (zoom, center) = (crop.zoom.saturating_add(by), crop.center);
+                    state.crop = Some(crop.at(zoom, center));
+                }
+            }
+            Command::ResetCrop => {
+                if let Some(crop) = state.crop.take() {
+                    state.crop = Some(PictureCrop::new(crop.source, (crop.width, crop.height)));
+                }
+            }
+            Command::CancelCrop => state.crop = None,
+            Command::SaveCrop => save_crop(state),
             Command::SetLight(light) => state.light = light,
             Command::SetBackdropBlur(blur) => state.backdrop_blur = blur,
             Command::ShowSettingsPage(page) => state.settings_page = page,
@@ -687,6 +714,40 @@ fn leave_room(state: &mut ShellState) {
 }
 
 /// Shows `avatar` wherever the user appears.
+/// The other picture of the two a fixture has: the sample, or back to
+/// the user's own.
+fn choose_another_picture(state: &mut ShellState) {
+    let Some(crop) = &state.crop else {
+        return;
+    };
+    let sample = sample_picture();
+    let other = if crop.source == sample {
+        state.me.avatar.picture.clone().unwrap_or(sample)
+    } else {
+        sample
+    };
+    state.crop = Some(crop_of(other));
+}
+
+/// The picture in the frame becomes the user's picture everywhere. A
+/// fixture cuts no pixels: the avatar gets the whole file, which an
+/// avatar draws from its middle.
+fn save_crop(state: &mut ShellState) {
+    let Some(crop) = state.crop.take() else {
+        return;
+    };
+    let avatar = Avatar {
+        initials: state.me.avatar.initials.clone(),
+        picture: Some(crop.source),
+    };
+    set_own_avatar(state, avatar);
+    state.profile.picture = Some(format!(
+        "{side} \u{d7} {side}, PNG",
+        side = PictureCrop::SAVED_SIDE
+    ));
+    toast(state, ToastKind::Done, "Picture saved");
+}
+
 fn set_own_avatar(state: &mut ShellState, avatar: Avatar) {
     let user = state.me.user;
     for member in state

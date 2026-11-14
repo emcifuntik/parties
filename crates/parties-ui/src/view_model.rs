@@ -16,7 +16,7 @@ use crate::{
     model::{
         AdminChannel, AppSettings, CenterView, ChannelId, Chat, CreateIdentity, Home, Hotkeys,
         IdentityCard, JoinDialog, KeyDialog, Keys, MemberList, Onboarding, PartyAdmin, PartyCard,
-        PartyHeader, PartySettingsPage, Profile, ProfileCard, Prompt, Reconnecting,
+        PartyHeader, PartySettingsPage, PictureCrop, Profile, ProfileCard, Prompt, Reconnecting,
         RestoreIdentity, SelfState, SettingsPage, SharePicker, ShellState, StreamView, Switcher,
         TextChannel, Toast, TrustDialog, UpdateNotice, UserId, VideoSettings, VoiceBlockMenu,
         VoiceRoom, VoiceSettings,
@@ -110,6 +110,11 @@ struct Signals {
     /// input owns it.
     key_dialog: Signal<Option<KeyDialog>>,
     key_dialog_text: Signal<String>,
+    /// The picture being adjusted; its zoom and its middle are stale
+    /// here, the slider and the drag own them.
+    crop: Signal<Option<PictureCrop>>,
+    crop_zoom: Signal<i32>,
+    crop_center: Signal<(f32, f32)>,
 }
 
 /// The texts of the party's settings that a text input owns, one value per
@@ -221,6 +226,12 @@ fn onboarding_now(stored: Option<Onboarding>, name: String, phrase: String) -> O
 /// The stored card with the volume its slider holds.
 fn card_now(stored: Option<ProfileCard>, volume: i32) -> Option<ProfileCard> {
     stored.map(|card| ProfileCard { volume, ..card })
+}
+
+/// The stored picture being adjusted, at the zoom its slider holds and
+/// around the middle it was dragged to.
+fn crop_now(stored: Option<PictureCrop>, zoom: i32, center: (f32, f32)) -> Option<PictureCrop> {
+    stored.map(|crop| crop.at(zoom, center))
 }
 
 /// The stored dialog about a key with the text its field holds.
@@ -400,6 +411,14 @@ impl ShellModel {
                     .to_owned(),
             ),
             key_dialog: Signal::new(state.key_dialog),
+            crop_zoom: Signal::new(
+                state
+                    .crop
+                    .as_ref()
+                    .map_or(PictureCrop::ZOOM_MIN, |crop| crop.zoom),
+            ),
+            crop_center: Signal::new(state.crop.as_ref().map_or((0.5, 0.5), |crop| crop.center)),
+            crop: Signal::new(state.crop),
         };
         Self {
             inner: Arc::new(Inner { signals, handler }),
@@ -523,6 +542,11 @@ impl ShellModel {
                 signals.key_dialog.get_untracked(),
                 signals.key_dialog_text.get_untracked(),
             ),
+            crop: crop_now(
+                signals.crop.get_untracked(),
+                signals.crop_zoom.get_untracked(),
+                signals.crop_center.get_untracked(),
+            ),
         }
     }
 
@@ -631,6 +655,11 @@ impl ShellModel {
             set_if_changed(&signals.key_dialog_text, text.to_owned());
         }
         set_if_changed(&signals.key_dialog, state.key_dialog);
+        if let Some(crop) = &state.crop {
+            set_if_changed(&signals.crop_zoom, crop.zoom);
+            set_if_changed(&signals.crop_center, crop.center);
+        }
+        set_if_changed(&signals.crop, state.crop);
     }
 
     // --- Slices. Reading one during `render` subscribes the component. ---
@@ -892,6 +921,32 @@ impl ShellModel {
             || signals
                 .key_dialog
                 .with(|dialog: &Option<KeyDialog>| dialog.is_some())
+            || signals
+                .crop
+                .with(|crop: &Option<PictureCrop>| crop.is_some())
+    }
+
+    /// The picture being adjusted, as its slider and the drag have it
+    /// right now.
+    pub fn crop(&self) -> Option<PictureCrop> {
+        let signals = &self.inner.signals;
+        crop_now(
+            signals.crop.get(),
+            signals.crop_zoom.get(),
+            signals.crop_center.get(),
+        )
+    }
+
+    /// How far the picture being adjusted is zoomed in, in percent. The
+    /// slider edits it in place.
+    pub fn crop_zoom_signal(&self) -> Signal<i32> {
+        self.inner.signals.crop_zoom.clone()
+    }
+
+    /// The middle of the frame in the picture being adjusted. Dragging
+    /// the picture edits it in place.
+    pub fn crop_center_signal(&self) -> Signal<(f32, f32)> {
+        self.inner.signals.crop_center.clone()
     }
 
     /// The dialog about a key, with the text its field holds right now.

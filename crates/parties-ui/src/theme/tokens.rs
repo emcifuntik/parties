@@ -198,6 +198,11 @@ pub struct Tokens {
 
     /// What dims the window under a dialog.
     pub scrim: Color,
+    /// The picture being adjusted: what is behind it, what dims the part
+    /// the round frame leaves out, and the line of the frame.
+    pub crop_backdrop: Color,
+    pub crop_dim: Color,
+    pub crop_ring: Color,
 
     // Lines.
     pub hairline: Color,
@@ -334,6 +339,9 @@ impl Tokens {
             presence_ring: rgba(0x1217_1DFF),
 
             scrim: rgba(0x0507_0A99),
+            crop_backdrop: rgba(0x080B_0FFF),
+            crop_dim: rgba(0x0507_0A8C),
+            crop_ring: rgba(0xFFFF_FFF2),
 
             hairline: rgba(0xFFFF_FF14),
             divider: rgba(0xFFFF_FF24),

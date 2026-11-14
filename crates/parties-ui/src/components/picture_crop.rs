@@ -1,0 +1,275 @@
+//! The "Adjust your picture" dialog: the chosen picture under a round
+//! frame, a zoom slider, what the result looks like at the sizes the window
+//! draws avatars in, and the ways out.
+//!
+//! [`SIZE`] and [`content`] give the dialog layer what it needs. The slider
+//! and the drag edit the zoom and the middle of the frame in place
+//! ([`ShellModel::crop_zoom_signal`], [`ShellModel::crop_center_signal`]);
+//! everything else is a command.
+
+use lurq::{
+    app::events::DragEvent,
+    components::{Column, Image, Rect, Row, Spacer, Stack},
+    images::{ImageKey, ImageSource},
+    layout::{Alignment, layout_kind::Justify},
+    node::{CursorIcon, Element},
+};
+
+use super::{
+    icon::{Icon, icon},
+    icon_button,
+    party_settings::{BUTTON, plain_button, primary_button},
+    settings_voice::slider,
+    surface::{FILL, surfaced},
+};
+use crate::{
+    commands::Command,
+    model::PictureCrop,
+    theme::{
+        TextRole, Tokens,
+        tokens::RADIUS_CONTROL,
+        typography::{paragraph, text},
+    },
+    view_model::ShellModel,
+};
+
+const WIDTH: f32 = 440.0;
+const PADDING: f32 = 24.0;
+const TITLE: f32 = 24.0;
+/// The square the picture is adjusted in.
+const FRAME: f32 = WIDTH - PADDING * 2.0;
+/// The round frame inside it: what is kept.
+pub(crate) const CIRCLE: f32 = 320.0;
+/// The line that draws the round frame.
+const RING: f32 = 2.0;
+/// The minus and the plus at the ends of the slider.
+const STEP_BUTTON: f32 = 20.0;
+/// The sizes the result is shown in: the identity card, a row of the
+/// members panel, a member of a voice room.
+const PREVIEWS: [f32; 3] = [72.0, 40.0, 24.0];
+/// The longest side, in pixels, the picture is decoded at. One decode
+/// serves the frame and the previews; twice the frame keeps it sharp on a
+/// 200% display until it is zoomed in far.
+const DECODE: u32 = 1024;
+
+/// The size of the dialog.
+pub(crate) const SIZE: (f32, f32) = (
+    WIDTH,
+    PADDING * 2.0 + TITLE + 16.0 + FRAME + 16.0 + BUTTON + 16.0 + PREVIEWS[0] + 20.0 + BUTTON,
+);
+
+/// What the dialog holds.
+pub(crate) fn content(tokens: &Tokens, model: &ShellModel, crop: &PictureCrop) -> Column {
+    Column::new()
+        .width(FILL)
+        .height(FILL)
+        .padding(PADDING)
+        .child(
+            Row::new()
+                .width(FILL)
+                .height(TITLE)
+                .align_items(Alignment::Center)
+                .child(
+                    text(TextRole::HeadingPage, tokens.text, "Adjust your picture")
+                        .id("crop-title"),
+                ),
+        )
+        .child(Spacer::new().height(16.0))
+        .child(frame(tokens, model, crop))
+        .child(Spacer::new().height(16.0))
+        .child(zoom_row(tokens, model, crop))
+        .child(Spacer::new().height(16.0))
+        .child(previews(tokens, crop))
+        .child(Spacer::new().height(20.0))
+        .child(
+            Row::new()
+                .width(FILL)
+                .height(BUTTON)
+                .spacing(8.0)
+                .child(
+                    plain_button(tokens, "crop-choose-another", "Choose another")
+                        .on_click(model.command(Command::ChooseAnotherPicture)),
+                )
+                .child(Spacer::new().flex(1.0))
+                .child(
+                    plain_button(tokens, "crop-cancel", "Cancel")
+                        .on_click(model.command(Command::CancelCrop)),
+                )
+                .child(
+                    primary_button(tokens, "crop-save", None, "Save picture")
+                        .on_click(model.command(Command::SaveCrop)),
+                ),
+        )
+}
+
+/// The picture drawn so that the kept square of `crop` is `square` wide
+/// and starts `origin` right of and below the corner of its parent.
+fn picture(crop: &PictureCrop, square: f32, origin: f32) -> Image {
+    let region = crop.region();
+    let scale = square / region.side;
+    Image::from_source(
+        ImageSource::Bytes(crop.source.bytes.clone()),
+        ImageKey::new(crop.source.key),
+    )
+    .downscale_to(DECODE, DECODE)
+    .stretch()
+    .absolute(
+        origin - region.x * scale,
+        origin - region.y * scale,
+        crop.width as f32 * scale,
+        crop.height as f32 * scale,
+    )
+    .pointer_events_none()
+}
+
+/// The picture under the round frame. What the frame leaves out is dimmed,
+/// so the picture is drawn twice: dimmed in the square, and as it is in
+/// the circle. Dragging moves the picture under the frame.
+fn frame(tokens: &Tokens, model: &ShellModel, crop: &PictureCrop) -> Stack {
+    let inset = (FRAME - CIRCLE) / 2.0;
+    let (zoom, center) = (model.crop_zoom_signal(), model.crop_center_signal());
+    let dragged = crop.clone();
+    Stack::new()
+        .id("crop-frame")
+        .size(FRAME, FRAME)
+        .rounded(RADIUS_CONTROL)
+        .background(tokens.crop_backdrop)
+        .clip()
+        .cursor(CursorIcon::Move)
+        .on_drag_move(move |event: DragEvent| {
+            // The render that captured `dragged` may be a move behind: the
+            // signals say where the picture is now.
+            let now = dragged
+                .clone()
+                .at(zoom.get_untracked(), center.get_untracked());
+            center.set(now.dragged((event.delta_x, event.delta_y), CIRCLE));
+        })
+        .child(picture(crop, CIRCLE, inset))
+        .child(
+            Rect::new(FRAME, FRAME)
+                .absolute(0.0, 0.0, FRAME, FRAME)
+                .background(tokens.crop_dim)
+                .pointer_events_none(),
+        )
+        .child(
+            Stack::new()
+                .id("crop-circle")
+                .absolute(inset, inset, CIRCLE, CIRCLE)
+                .rounded(CIRCLE / 2.0)
+                .clip()
+                .pointer_events_none()
+                .child(picture(crop, CIRCLE, 0.0).id("crop-picture")),
+        )
+        .child(
+            Rect::new(CIRCLE, CIRCLE)
+                .absolute(inset, inset, CIRCLE, CIRCLE)
+                .rounded(CIRCLE / 2.0)
+                .border_inside(RING, tokens.crop_ring)
+                .pointer_events_none(),
+        )
+        .child(
+            Rect::new(FRAME, FRAME)
+                .absolute(0.0, 0.0, FRAME, FRAME)
+                .rounded(RADIUS_CONTROL)
+                .border_inside(1.0, tokens.image_border)
+                .pointer_events_none(),
+        )
+}
+
+/// The zoom: a step out, the slider, a step in, and back to the whole
+/// picture.
+fn zoom_row(tokens: &Tokens, model: &ShellModel, crop: &PictureCrop) -> Row {
+    let step = |id: &'static str, glyph: Icon, by: i32| {
+        icon_button(
+            glyph,
+            14.0,
+            tokens.text_muted,
+            (STEP_BUTTON, STEP_BUTTON),
+            STEP_BUTTON / 2.0,
+            tokens.control_hover.fill,
+        )
+        .id(id)
+        .on_click(model.command(Command::NudgeCropZoom(by)))
+    };
+    let adjusted = crop.adjusted();
+    let reset = surfaced!(
+        Row::new()
+            .id("crop-reset")
+            .size(BUTTON, BUTTON)
+            .align_items(Alignment::Center)
+            .justify(Justify::Center),
+        tokens.control
+    )
+    .opacity(if adjusted { 1.0 } else { 0.45 })
+    .child(icon(Icon::ArrowClockwise, 16.0, tokens.text));
+    let reset: Element = if adjusted {
+        let hover = tokens.control_hover.fill;
+        reset
+            .cursor(CursorIcon::Pointer)
+            .hovered(move |style| style.background(hover))
+            .on_click(model.command(Command::ResetCrop))
+            .into()
+    } else {
+        // Nothing was adjusted: nothing to take back.
+        reset.class("inert").into()
+    };
+    Row::new()
+        .width(FILL)
+        .height(BUTTON)
+        .align_items(Alignment::Center)
+        .child(step("crop-zoom-out", Icon::Minus, -PictureCrop::ZOOM_STEP))
+        .child(Spacer::new().width(8.0))
+        .child(
+            slider(
+                tokens,
+                "crop-zoom",
+                model.crop_zoom_signal(),
+                (PictureCrop::ZOOM_MIN, PictureCrop::ZOOM_MAX),
+            )
+            .flex(1.0),
+        )
+        .child(Spacer::new().width(8.0))
+        .child(step("crop-zoom-in", Icon::Plus, PictureCrop::ZOOM_STEP))
+        .child(Spacer::new().width(10.0))
+        .child(reset)
+}
+
+/// The result at the sizes the window draws avatars in, and what is done
+/// with it.
+fn previews(tokens: &Tokens, crop: &PictureCrop) -> Row {
+    let mut row = Row::new()
+        .width(FILL)
+        .height(PREVIEWS[0])
+        .spacing(10.0)
+        .align_items(Alignment::End);
+    for size in PREVIEWS {
+        row = row.child(
+            Stack::new()
+                .id(format!("crop-preview-{size}"))
+                .size(size, size)
+                .rounded(size / 2.0)
+                .background(tokens.crop_backdrop)
+                .clip()
+                .child(picture(crop, size, 0.0)),
+        );
+    }
+    let side = PictureCrop::SAVED_SIDE;
+    row.child(Spacer::new().width(6.0)).child(
+        Row::new()
+            .flex(1.0)
+            .height(FILL)
+            .align_items(Alignment::Center)
+            .child(
+                paragraph(
+                    TextRole::Caption,
+                    tokens.text_muted,
+                    &format!(
+                        "Saved as {side} \u{d7} {side} on this device. Each party downloads \
+                         it once, and again only when it changes."
+                    ),
+                )
+                .id("crop-note")
+                .width(FILL),
+            ),
+    )
+}

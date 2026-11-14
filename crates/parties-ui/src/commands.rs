@@ -60,6 +60,17 @@ pub enum Command {
     ShowSettingsPage(SettingsPage),
     /// Go back to having no picture.
     RemovePicture,
+    /// Choose another file in place of the picture being adjusted.
+    ChooseAnotherPicture,
+    /// Zoom the picture being adjusted in (a positive number of percent)
+    /// or out. The slider itself is edited in place.
+    NudgeCropZoom(i32),
+    /// Show the whole picture again, around its middle.
+    ResetCrop,
+    /// Take what is in the frame as the user's picture.
+    SaveCrop,
+    /// Close the dialog and keep the picture the user had.
+    CancelCrop,
     /// Take the text of the display name field as the user's name.
     CommitDisplayName,
     /// Change the name the user goes by in one party.

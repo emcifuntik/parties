@@ -4,7 +4,8 @@
 //! The title bar under the scrim keeps working (the window can still be
 //! moved and closed); a press on the scrim over the rest sends the dialog's
 //! way out. One dialog is open at a time: the join dialog, the check of a
-//! party's key that follows it, or one of the small dialogs of a party.
+//! party's key that follows it, a dialog about a key, the picture being
+//! adjusted, the share dialog, or one of the small dialogs of a party.
 
 use lurq::{
     app::{component::Component, ctx::Ctx, events::MouseEvent},
@@ -13,7 +14,7 @@ use lurq::{
 };
 
 use super::{
-    join_dialog, key_dialog, prompts, share_picker,
+    join_dialog, key_dialog, picture_crop, prompts, share_picker,
     surface::{FILL, glass},
     tokens, trust_dialog,
 };
@@ -69,6 +70,15 @@ impl Component for DialogLayer {
                 ("key-dialog", key_dialog::size(&dialog)),
                 key_dialog::content(&tokens, &model, &dialog),
                 Command::KeyDialogCancel,
+            )
+        } else if let Some(crop) = model.crop() {
+            layer(
+                &tokens,
+                &model,
+                window,
+                ("picture-crop", picture_crop::SIZE),
+                picture_crop::content(&tokens, &model, &crop),
+                Command::CancelCrop,
             )
         } else if let Some(share) = model.share() {
             layer(

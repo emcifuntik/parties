@@ -14,6 +14,7 @@ mod onboarding;
 mod party_admin;
 pub mod permission_copy;
 mod picture;
+mod picture_crop;
 mod profile_card;
 mod prompt;
 mod settings;
@@ -46,6 +47,7 @@ pub use self::{
         RoleId, RoleKind, Roles,
     },
     picture::{Avatar, Picture},
+    picture_crop::{CropRegion, PictureCrop},
     profile_card::ProfileCard,
     prompt::{Confirm, ConfirmAction, CreateChannel, Prompt, RenameChannel},
     settings::{
@@ -165,6 +167,8 @@ pub struct ShellState {
     pub reconnecting: Option<Reconnecting>,
     /// Short notices of what just happened, oldest first.
     pub toasts: Vec<Toast>,
+    /// The "Adjust your picture" dialog, while it is open.
+    pub crop: Option<PictureCrop>,
 }
 
 // --- Title bar ---

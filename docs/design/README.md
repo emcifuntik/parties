@@ -41,12 +41,13 @@ the `glass_shell_party_settings_*.png` pictures with the
 `cargo run -p parties-ui --example glass_shell -- --capture <file>` (options
 `--view home|settings|party|room|stream|join|trust|key-changed|notices|share|streams|welcome|restore|backup`, `--page <settings page>`,
 `--party-page <party settings page>`,
-`--open party-menu|channel-menu|profile|create-room|create-channel|rename|join-code|kick`
+`--open party-menu|channel-menu|profile|create-room|create-channel|rename|join-code|kick|crop`
 (and `--open key-unlock|key-intro|key-linked|key-problem|key-touch|key-pin|key-name|key-no-key`
 for the dialogs about keys of `pages/flow-passkey.png` and
-`pages/flow-hardware-key.png`; those and the grid of streams of
-`pages/party-streams-grid.png` (`--view streams`) are built and tested but
-have no capture here yet), `--position <x>,<y>` to keep the window off the monitor someone is
+`pages/flow-hardware-key.png`; those, the grid of streams of
+`pages/party-streams-grid.png` (`--view streams`) and "Adjust your picture"
+of `pages/flow-picture-crop.png` (`--open crop` on `--view settings --page
+profile`) are built and tested but have no capture here yet), `--position <x>,<y>` to keep the window off the monitor someone is
 using,
 `--menu stream|presence`, `--light <name>`, `--size WxH`). The window takes
 the pointer like any other: keep it away while a capture runs, or a row under
@@ -90,6 +91,15 @@ others under its red border so that it reads over text. The card of a member
 members panel; it has "Ban" where the frame has "Move" (there is no list
 of rooms to move someone to yet), and it takes the place of the separate
 member menu of the sheet, whose rows it holds.
+
+"Adjust your picture" follows `pages/flow-picture-crop.png`: the picture is
+dragged under the round frame and zoomed with the slider or its two steps.
+The round button next to the slider, which the frame does not name, puts the
+whole picture back; it does not turn it. The "Upload states" of the frame
+are not drawn yet: saving shows a short notice, and the progress of sending
+the picture to each party waits for the part of the core that sends it. The
+picture of a party has no dialog, because a party has only the built-in
+tiles so far.
 
 The pictures inside `design.pen` (avatars, party covers, attachments) are files
 in the repository's `images/` folder, where Pencil writes what it generates.

@@ -20,6 +20,8 @@ pub enum Icon {
     PartyShield,
     PartyServer,
     Plus,
+    Minus,
+    ArrowClockwise,
     CaretDown,
     CaretUp,
     // Window buttons.
@@ -129,6 +131,8 @@ impl Icon {
             Self::PartyShield => regular::SHIELD,
             Self::PartyServer => regular::HARD_DRIVES,
             Self::Plus => regular::PLUS,
+            Self::Minus => regular::MINUS,
+            Self::ArrowClockwise => regular::ARROW_CLOCKWISE,
             Self::CaretDown => regular::CARET_DOWN,
             Self::CaretUp => regular::CARET_UP,
             Self::Minimise => regular::MINUS,
