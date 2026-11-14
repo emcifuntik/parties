@@ -66,7 +66,7 @@ pub(crate) fn stream_menu(tokens: &Tokens, model: &ShellModel, streams: Streams)
         let live = streams.is_live(source);
         let id = format!("stream-{}", source.label().to_lowercase());
         let mut row = menu_row(tokens, id)
-            .on_click(model.command(Command::ToggleStream(source)))
+            .on_click(model.command(Command::ChooseShare(source)))
             .child(icon(
                 stream_icon(source),
                 MARK,

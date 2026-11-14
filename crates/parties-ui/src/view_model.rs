@@ -16,9 +16,9 @@ use crate::{
     model::{
         AdminChannel, AppSettings, CenterView, ChannelId, Chat, Home, Hotkeys, IdentityCard,
         JoinDialog, Keys, MemberList, PartyAdmin, PartyCard, PartyHeader, PartySettingsPage,
-        Profile, ProfileCard, Prompt, Reconnecting, SelfState, SettingsPage, ShellState,
-        StreamView, Switcher, TextChannel, Toast, TrustDialog, UpdateNotice, UserId, VideoSettings,
-        VoiceBlockMenu, VoiceRoom, VoiceSettings,
+        Profile, ProfileCard, Prompt, Reconnecting, SelfState, SettingsPage, SharePicker,
+        ShellState, StreamView, Switcher, TextChannel, Toast, TrustDialog, UpdateNotice, UserId,
+        VideoSettings, VoiceBlockMenu, VoiceRoom, VoiceSettings,
     },
     theme::LightId,
 };
@@ -95,6 +95,7 @@ struct Signals {
     /// input owns it.
     prompt: Signal<Option<Prompt>>,
     prompt_name: Signal<String>,
+    share: Signal<Option<SharePicker>>,
 }
 
 /// The texts of the party's settings that a text input owns, one value per
@@ -339,6 +340,7 @@ impl ShellModel {
                     .to_owned(),
             ),
             prompt: Signal::new(state.prompt),
+            share: Signal::new(state.share),
         };
         Self {
             inner: Arc::new(Inner { signals, handler }),
@@ -448,6 +450,7 @@ impl ShellModel {
                 signals.prompt.get_untracked(),
                 signals.prompt_name.get_untracked(),
             ),
+            share: signals.share.get_untracked(),
         }
     }
 
@@ -537,6 +540,7 @@ impl ShellModel {
             set_if_changed(&signals.prompt_name, name.to_owned());
         }
         set_if_changed(&signals.prompt, state.prompt);
+        set_if_changed(&signals.share, state.share);
     }
 
     // --- Slices. Reading one during `render` subscribes the component. ---
@@ -762,6 +766,14 @@ impl ShellModel {
             || signals
                 .prompt
                 .with(|prompt: &Option<Prompt>| prompt.is_some())
+            || signals
+                .share
+                .with(|share: &Option<SharePicker>| share.is_some())
+    }
+
+    /// The share dialog, while it is open.
+    pub fn share(&self) -> Option<SharePicker> {
+        self.inner.signals.share.get()
     }
 
     /// The small dialog with the text its name field holds right now.

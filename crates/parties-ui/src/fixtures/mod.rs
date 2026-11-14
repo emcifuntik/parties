@@ -22,9 +22,10 @@ use crate::{
         PartyCard, PartyHeader, PartyIcon, PartyId, PartyLink, PartyName, PartySettingsPage,
         PartyTab, Picture, Presence, Profile, Reaction, ReactionKind, Reconnecting, ReplyReference,
         RoomActivity, RoomId, RoomMember, RoomPreview, RoomRef, RoomStream, SelfState,
-        SettingsPage, ShellState, StreamSource, StreamStats, StreamView, Streams, Switcher,
-        SystemLine, SystemPart, TextChannel, Toast, ToastKind, TrustDialog, TrustKind,
-        UpdateChannel, UpdateNotice, UserId, VideoSettings, View, VoiceRoom, VoiceSettings,
+        SettingsPage, ShareKind, SharePicker, ShareSource, ShellState, StreamSource, StreamStats,
+        StreamView, Streams, Switcher, SystemLine, SystemPart, TextChannel, Toast, ToastKind,
+        TrustDialog, TrustKind, UpdateChannel, UpdateNotice, UserId, VideoSettings, View,
+        VoiceRoom, VoiceSettings,
     },
     theme::LightId,
 };
@@ -412,6 +413,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
         open_menu: None,
         party_menu_open: false,
         prompt: None,
+        share: None,
         channel_menu: None,
         profile_card: None,
         reconnecting: None,
@@ -513,6 +515,66 @@ pub fn glass_party_settings(pictures: &Pictures, page: PartySettingsPage) -> She
         | PartySettingsPage::Bans
         | PartySettingsPage::AuditLog => {}
     }
+    state
+}
+
+/// What the fixture can share: six windows, two screens and a camera. The
+/// dialog opens on `tab`, with the window of the frame chosen.
+pub(crate) fn share_picker(pictures: &Pictures, room: &str, tab: ShareKind) -> SharePicker {
+    let source = |id, kind, title: &str, detail: &str, preview: Option<Picture>| ShareSource {
+        id,
+        kind,
+        title: title.to_owned(),
+        detail: detail.to_owned(),
+        preview,
+    };
+    let window = ShareKind::Window;
+    let sources = vec![
+        source(1, window, "Orbit Browser", "Photo board", None),
+        source(
+            2,
+            window,
+            "Skyline Arena",
+            "Full-screen game, 2560 x 1440",
+            pictures.load("graphite-scoreboard.png"),
+        ),
+        source(3, window, "Tern Editor", "parties, main.rs", None),
+        source(4, window, "Relay Studio", "Preview", None),
+        source(5, window, "Files", "Downloads", None),
+        source(6, window, "Lumen Player", "Karaoke mix", None),
+        source(7, ShareKind::Screen, "Display 1", "2560 x 1440, main", None),
+        source(8, ShareKind::Screen, "Display 2", "1920 x 1080", None),
+        source(
+            9,
+            ShareKind::Camera,
+            "Integrated camera",
+            "1280 x 720",
+            None,
+        ),
+    ];
+    let selected = match tab {
+        ShareKind::Window => Some(2),
+        ShareKind::Screen => Some(7),
+        ShareKind::Camera => Some(9),
+    };
+    SharePicker {
+        room: room.to_owned(),
+        tab,
+        sources,
+        selected,
+        resolution: "1440p".to_owned(),
+        frame_rate: "60 fps".to_owned(),
+        codec: "Automatic (AV1)".to_owned(),
+        share_audio: true,
+        audio_scope: "This window only".to_owned(),
+    }
+}
+
+/// The share dialog of the Glass design: the voice room with "Share your
+/// screen" over it, on its windows.
+pub fn glass_share(pictures: &Pictures) -> ShellState {
+    let mut state = glass_room(pictures);
+    state.share = Some(share_picker(pictures, "General", ShareKind::Window));
     state
 }
 

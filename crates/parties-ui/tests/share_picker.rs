@@ -1,0 +1,143 @@
+//! Headless tests of the "Share your screen" dialog.
+
+mod common;
+
+use common::{Harness, close};
+use parties_ui::{
+    Command,
+    fixtures::{self, Pictures},
+    model::{ShareKind, StreamSource, VoiceBlockMenu},
+};
+
+fn share(shell: &Harness) -> Option<parties_ui::model::SharePicker> {
+    shell.model.snapshot().share
+}
+
+#[test]
+fn the_share_dialog_shows_the_windows_in_two_rows_of_three() {
+    let mut shell = Harness::with(fixtures::glass_share(&Pictures::none()));
+    assert_eq!(shell.bounds("share-dialog"), (360.0, 100.0, 720.0, 660.0));
+    assert_eq!(shell.text("share-title"), "Share your screen");
+    assert!(shell.has_class("share-tab-windows", "current"));
+    assert_eq!(shell.text("share-count"), "6 windows open");
+
+    let tiles: Vec<_> = (1..=6)
+        .map(|id| shell.bounds(&format!("share-source-{id}")))
+        .collect();
+    for (index, tile) in tiles.iter().enumerate() {
+        let (column, row) = ((index % 3) as f32, (index / 3) as f32);
+        assert!(close(tile.0, 384.0 + column * 228.0));
+        assert!(close(tile.1, tiles[0].1 + row * 184.0));
+        assert_eq!((tile.2, tile.3), (216.0, 172.0));
+    }
+    // The window of the frame is chosen.
+    assert!(shell.has_class("share-source-2", "current"));
+    assert!(!shell.has_class("share-source-1", "current"));
+    assert!(shell.has_class("share-audio", "on"));
+
+    // The buttons end the dialog, 24 px above its edge.
+    let dialog = shell.bounds("share-dialog");
+    let start = shell.bounds("share-start");
+    assert!(close(start.1 + start.3, dialog.1 + dialog.3 - 24.0));
+    assert!(close(start.0 + start.2, dialog.0 + dialog.2 - 24.0));
+}
+
+#[test]
+fn the_stream_menu_asks_what_to_share_before_a_screen_goes_out() {
+    let mut shell = Harness::room();
+    shell.click("stream-button");
+    shell.click("stream-screen");
+    let state = shell.model.snapshot();
+    // The dialog takes the place of the menu, and nothing is shared yet.
+    assert_eq!(state.open_menu, None);
+    assert!(!state.me.streams.is_live(StreamSource::Screen));
+    let picker = state.share.expect("the dialog is open");
+    assert_eq!(picker.room, "General");
+    assert_eq!(picker.tab, ShareKind::Window);
+
+    shell.click("share-source-5");
+    assert!(shell.has_class("share-source-5", "current"));
+    shell.click("share-start");
+    let state = shell.model.snapshot();
+    assert_eq!(state.share, None);
+    assert!(state.me.streams.is_live(StreamSource::Screen));
+    assert!(!shell.exists("share-dialog"));
+
+    // The same row stops it, without asking.
+    shell.click("stream-button");
+    assert_eq!(
+        shell.model.snapshot().open_menu,
+        Some(VoiceBlockMenu::Stream)
+    );
+    assert!(shell.has_class("stream-screen", "live"));
+    shell.click("stream-screen");
+    let state = shell.model.snapshot();
+    assert!(!state.me.streams.is_live(StreamSource::Screen));
+    assert_eq!(state.share, None);
+}
+
+#[test]
+fn the_tabs_list_one_kind_and_the_choice_follows_them() {
+    let mut shell = Harness::with(fixtures::glass_share(&Pictures::none()));
+    shell.click("share-tab-screens");
+    assert!(shell.has_class("share-tab-screens", "current"));
+    assert_eq!(shell.text("share-count"), "2 screens");
+    assert!(shell.exists("share-source-7") && shell.exists("share-source-8"));
+    assert!(!shell.exists("share-source-2"));
+    assert_eq!(share(&shell).unwrap().selected, Some(7));
+
+    // A source of another kind cannot be chosen from here.
+    shell.model.dispatch(Command::SelectShareSource(2));
+    assert_eq!(share(&shell).unwrap().selected, Some(7));
+
+    // A camera goes out as the camera.
+    shell.click("share-tab-camera");
+    assert_eq!(shell.text("share-count"), "1 camera");
+    shell.click("share-start");
+    let streams = shell.model.snapshot().me.streams;
+    assert!(streams.is_live(StreamSource::Camera));
+    assert!(!streams.is_live(StreamSource::Screen));
+}
+
+#[test]
+fn the_camera_row_opens_the_dialog_on_cameras_and_cancel_shares_nothing() {
+    let mut shell = Harness::room();
+    shell
+        .model
+        .dispatch(Command::ChooseShare(StreamSource::Camera));
+    shell.pass();
+    assert!(shell.has_class("share-tab-camera", "current"));
+
+    shell.click("share-audio");
+    assert!(!shell.has_class("share-audio", "on"));
+    assert!(!share(&shell).unwrap().share_audio);
+
+    shell.click("share-cancel");
+    let state = shell.model.snapshot();
+    assert_eq!(state.share, None);
+    assert_eq!(state.me.streams.live_count(), 0);
+
+    // Outside a voice room there is nothing to share into.
+    shell.model.dispatch(Command::LeaveRoom);
+    shell
+        .model
+        .dispatch(Command::ChooseShare(StreamSource::Screen));
+    assert_eq!(shell.model.snapshot().share, None);
+}
+
+#[test]
+fn nothing_is_shared_while_nothing_is_chosen() {
+    let mut state = fixtures::glass_share(&Pictures::none());
+    if let Some(picker) = &mut state.share {
+        picker.selected = None;
+    }
+    let mut shell = Harness::with(state);
+    assert!(shell.has_class("share-start", "inert"));
+    shell.model.dispatch(Command::StartSharing);
+    shell.pass();
+    assert!(shell.exists("share-dialog"), "the dialog stays");
+    assert_eq!(shell.model.snapshot().me.streams.live_count(), 0);
+
+    shell.click("share-source-3");
+    assert!(!shell.has_class("share-start", "inert"));
+}

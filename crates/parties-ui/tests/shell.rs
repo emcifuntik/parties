@@ -142,12 +142,14 @@ fn the_stream_menu_opens_upwards_and_marks_what_is_live() {
     assert_eq!((x, width), (button_x, button_width));
     assert_eq!(y + height, button_y - 6.0);
 
-    // Choosing a source starts it and leaves the menu open.
-    shell.click("stream-screen");
+    // Music starts at once and leaves the menu open, so that several
+    // sources can be switched in one go. A screen and a camera ask first
+    // (tests/share_picker.rs).
+    shell.click("stream-music");
     let state = shell.model.snapshot();
-    assert!(state.me.streams.is_live(StreamSource::Screen));
+    assert!(state.me.streams.is_live(StreamSource::Music));
     assert_eq!(state.open_menu, Some(VoiceBlockMenu::Stream));
-    assert!(shell.has_class("stream-screen", "live"));
+    assert!(shell.has_class("stream-music", "live"));
     assert!(!shell.has_class("stream-camera", "live"));
 
     // The button closes it again.

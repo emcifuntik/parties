@@ -13,7 +13,7 @@ use lurq::{
 };
 
 use super::{
-    join_dialog, prompts,
+    join_dialog, prompts, share_picker,
     surface::{FILL, glass},
     tokens, trust_dialog,
 };
@@ -60,6 +60,15 @@ impl Component for DialogLayer {
                 ("trust-dialog", trust_dialog::size(&trust)),
                 trust_dialog::content(&tokens, &model, &trust),
                 Command::CancelTrust,
+            )
+        } else if let Some(share) = model.share() {
+            layer(
+                &tokens,
+                &model,
+                window,
+                ("share-dialog", share_picker::SIZE),
+                share_picker::content(&tokens, &model, &share),
+                Command::CancelShare,
             )
         } else if let Some(prompt) = model.prompt() {
             let roles = model.party_admin().roles.list;

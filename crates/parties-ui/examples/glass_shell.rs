@@ -336,6 +336,7 @@ enum StartView {
     KeyChanged,
     PartySettings,
     Notices,
+    Share,
 }
 
 struct Options {
@@ -401,6 +402,7 @@ fn parse_options() -> Options {
                     "trust" => StartView::Trust,
                     "key-changed" => StartView::KeyChanged,
                     "notices" => StartView::Notices,
+                    "share" => StartView::Share,
                     other => usage(&format!(
                         "unknown view {other}: use home, settings, party, room, stream, join, trust or key-changed"
                     )),
@@ -545,6 +547,7 @@ fn main() {
         StartView::Trust => fixtures::glass_trust(&pictures),
         StartView::KeyChanged => fixtures::glass_key_changed(&pictures),
         StartView::Notices => fixtures::glass_notices(&pictures),
+        StartView::Share => fixtures::glass_share(&pictures),
         StartView::PartySettings => fixtures::glass_party_settings(&pictures, options.party_page),
     };
     state.light = options.light;

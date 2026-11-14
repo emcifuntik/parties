@@ -108,6 +108,7 @@ pub enum Icon {
     Clock,
     Inherit,
     Effective,
+    Window,
 }
 
 impl Icon {
@@ -202,6 +203,7 @@ impl Icon {
             Self::Clock => regular::CLOCK,
             Self::Inherit => regular::MINUS,
             Self::Effective => regular::SCAN,
+            Self::Window => regular::APP_WINDOW,
         }
     }
 }

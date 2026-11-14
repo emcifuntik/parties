@@ -7,7 +7,7 @@
 //!   [`join_dialog`]: "Join a party", which Home opens. [`trust_dialog`]:
 //!   the check of a party's key, which follows it. [`prompts`]: the small
 //!   dialogs of a party (a new channel, a new name, a join code, a
-//!   question).
+//!   question). [`share_picker`]: "Share your screen".
 //! - [`settings`]: the Settings view; its navigation, the Appearance page
 //!   and what its pages are built from. The other pages: [`settings_account`]
 //!   (Profile and Keys), [`settings_voice`], [`settings_video`],
@@ -60,6 +60,7 @@ pub mod settings_app;
 pub mod settings_hotkeys;
 pub mod settings_video;
 pub mod settings_voice;
+pub mod share_picker;
 pub mod shell;
 pub mod stream_view;
 pub mod surface;

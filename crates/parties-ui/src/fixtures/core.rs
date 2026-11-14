@@ -7,14 +7,14 @@
 use std::collections::HashMap;
 
 use self::admin::AdminCore;
-use super::other_chat;
+use super::{Pictures, other_chat, share_picker};
 use crate::{
     commands::{AdminCommand, Command},
     model::{
         Avatar, CenterView, ChannelId, Chat, ChatItem, Hotkeys, JoinDialog, JoinServer, MAX_TOASTS,
         Message, MessageId, PartyId, PartyLink, PartySettingsPage, Presence, Prompt, RoomActivity,
-        RoomId, RoomMember, RoomRef, ShellState, StreamView, Streams, Toast, ToastKind,
-        TrustDialog, TrustKind, View, VoiceBlockMenu,
+        RoomId, RoomMember, RoomRef, ShareKind, ShellState, StreamSource, StreamView, Streams,
+        Toast, ToastKind, TrustDialog, TrustKind, View, VoiceBlockMenu,
     },
 };
 
@@ -137,6 +137,30 @@ impl FixtureCore {
                     toast(state, ToastKind::Done, "Fingerprint copied");
                 }
             }
+            Command::ChooseShare(source) => choose_share(state, source),
+            Command::SetShareKind(kind) => {
+                if let Some(share) = &mut state.share {
+                    share.tab = kind;
+                    // The choice follows the tab: the first of its kind.
+                    share.selected = share.listed().first().map(|source| source.id);
+                }
+            }
+            Command::SelectShareSource(id) => {
+                if let Some(share) = &mut state.share
+                    && share.listed().iter().any(|source| source.id == id)
+                {
+                    share.selected = Some(id);
+                }
+            }
+            Command::SetShareWithAudio(on) => {
+                if let Some(share) = &mut state.share {
+                    share.share_audio = on;
+                }
+            }
+            // A fixture has nothing new to find.
+            Command::RefreshShareSources => {}
+            Command::StartSharing => start_sharing(state),
+            Command::CancelShare => state.share = None,
             // A fixture reconnects to nothing: giving up takes the banner
             // away.
             Command::CancelReconnect => state.reconnecting = None,
@@ -308,6 +332,51 @@ impl FixtureCore {
             reactions: Vec::new(),
         }));
         state.draft.clear();
+    }
+}
+
+/// The row of the Stream menu for `source`: stop it when it is live; else
+/// ask what to share (a screen, a camera) or start at once (music).
+fn choose_share(state: &mut ShellState, source: StreamSource) {
+    // Streams go to a voice room; outside one there is nothing to start.
+    let Some(room) = state.me.room.as_ref().map(|room| room.name.clone()) else {
+        return;
+    };
+    if state.me.streams.is_live(source) {
+        state.me.streams.set(source, false);
+        return;
+    }
+    let tab = match source {
+        StreamSource::Screen => ShareKind::Window,
+        StreamSource::Camera => ShareKind::Camera,
+        StreamSource::Music => {
+            state.me.streams.set(source, true);
+            return;
+        }
+    };
+    close_menus(state);
+    // The fixture's pictures are loaded when the window starts; the dialog
+    // opened from a click has none.
+    state.share = Some(share_picker(&Pictures::none(), &room, tab));
+}
+
+/// Shares what the dialog has chosen: a camera goes out as the camera,
+/// a screen or a window as the screen.
+fn start_sharing(state: &mut ShellState) {
+    let Some(share) = &state.share else {
+        return;
+    };
+    let Some(chosen) = share.chosen() else {
+        // Nothing is chosen: the dialog stays.
+        return;
+    };
+    let source = match chosen.kind {
+        ShareKind::Camera => StreamSource::Camera,
+        ShareKind::Screen | ShareKind::Window => StreamSource::Screen,
+    };
+    state.share = None;
+    if state.me.room.is_some() {
+        state.me.streams.set(source, true);
     }
 }
 

@@ -15,6 +15,7 @@ mod picture;
 mod profile_card;
 mod prompt;
 mod settings;
+mod share;
 
 pub use self::{
     account::{KeyEntry, KeyKind, Keys, PartyName, Profile},
@@ -42,6 +43,7 @@ pub use self::{
         AppSettings, AppSwitch, CodecChoice, InputMode, SettingsGroup, SettingsPage, UpdateChannel,
         VideoSettings, VoiceSettings,
     },
+    share::{ShareKind, SharePicker, ShareSource},
 };
 use crate::theme::LightId;
 
@@ -134,6 +136,8 @@ pub struct ShellState {
     pub party_menu_open: bool,
     /// The small dialog over the window, if one is open.
     pub prompt: Option<Prompt>,
+    /// The "Share your screen" dialog, while it is open.
+    pub share: Option<SharePicker>,
     /// The channel whose menu is open in the channel list. Never together
     /// with another menu.
     pub channel_menu: Option<AdminChannel>,

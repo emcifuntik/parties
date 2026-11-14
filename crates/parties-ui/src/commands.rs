@@ -11,7 +11,8 @@ use crate::{
     model::{
         AdminChannel, AppSwitch, AuditFilter, ChannelId, CodeFilter, CodecChoice, HotkeyAction,
         InputMode, MemberFilter, MessageId, OverrideState, PartyId, PartySettingsPage, Presence,
-        RoleColor, RoleId, RoomId, SettingsPage, StreamSource, UpdateChannel, UserId, View,
+        RoleColor, RoleId, RoomId, SettingsPage, ShareKind, StreamSource, UpdateChannel, UserId,
+        View,
     },
     theme::LightId,
 };
@@ -171,6 +172,21 @@ pub enum Command {
     CancelReconnect,
     /// Send a short notice away, by its id.
     DismissToast(u32),
+    /// Start sharing a source after asking what exactly, or stop sharing
+    /// it. A screen and a camera ask; music starts at once.
+    ChooseShare(StreamSource),
+    /// Show the sources of one kind in the share dialog.
+    SetShareKind(ShareKind),
+    /// Choose a source in the share dialog, by its id.
+    SelectShareSource(u32),
+    /// Whether the sound of what is shared goes with it.
+    SetShareWithAudio(bool),
+    /// Look again for what can be shared.
+    RefreshShareSources,
+    /// Share the chosen source into the room.
+    StartSharing,
+    /// Close the share dialog without sharing.
+    CancelShare,
     /// Go through with what the small dialog holds.
     AcceptPrompt,
     /// Close the small dialog and change nothing.

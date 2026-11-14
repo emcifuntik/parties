@@ -321,7 +321,11 @@ from rows and rectangles. The button in the header of a party opens its menu (a 
 code shown once, the settings, the address, and for a member the way out),
 and small dialogs over the scrim name a new room or channel, rename one, and
 ask before a kick, a ban, leaving, or deleting a role or a channel. A press
-of the right button on a channel opens its menu. A click on a member of the
+of the right button on a channel opens its menu. The "Screen" and "Camera" rows of the Stream menu open "Share your
+screen" before anything goes out: screens, windows and cameras in tabs, the
+source to share, and how (the lists for resolution, frame rate, codec and the
+audio scope show a value and do not open yet); the same row stops a share
+that is live. A click on a member of the
 members panel opens their card next to the panel: who they are in the party,
 their volume for the user and "Mute for me" (kept per member), and for a
 moderator server mute, kick and ban. The card is a layer of the shell and not

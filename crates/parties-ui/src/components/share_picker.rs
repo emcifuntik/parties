@@ -1,0 +1,372 @@
+//! "Share your screen": the dialog that asks what to share into the voice
+//! room, a screen, a window or a camera, and how.
+//!
+//! [`SIZE`] and [`content`] give the dialog layer what it needs.
+
+use lurq::{
+    components::{Column, Image, Rect, Row, Spacer, Stack},
+    images::{ImageKey, ImageSource},
+    layout::{Alignment, layout_kind::Justify},
+    node::{CursorIcon, Element},
+};
+
+use super::{
+    icon::{Icon, icon},
+    icon_button,
+    party_settings::{list_field, plain_button, primary_button},
+    settings::switch,
+    settings_voice::field_label,
+    surface::{FILL, surfaced},
+};
+use crate::{
+    commands::Command,
+    model::{ShareKind, SharePicker, ShareSource},
+    theme::{
+        Surface, TextRole, Tokens,
+        tokens::{RADIUS_CHIP, RADIUS_CONTROL},
+        typography::text,
+    },
+    view_model::ShellModel,
+};
+
+/// The dialog. Its grid always has room for two rows of three sources.
+pub(crate) const SIZE: (f32, f32) = (720.0, 660.0);
+const PADDING: f32 = 24.0;
+const GAP: f32 = 12.0;
+/// A source: its picture, its name and what it shows.
+const TILE: (f32, f32) = (216.0, 172.0);
+const PREVIEW: f32 = 112.0;
+/// The side of a picture as it is decoded.
+const PREVIEW_DECODE: u32 = 432;
+const FIELD: f32 = 40.0;
+/// How many sources the grid shows.
+const GRID: usize = 6;
+
+const fn kind_icon(kind: ShareKind) -> Icon {
+    match kind {
+        ShareKind::Screen => Icon::Screen,
+        ShareKind::Window => Icon::Window,
+        ShareKind::Camera => Icon::Camera,
+    }
+}
+
+/// The three kinds of source, as one control.
+fn tabs(tokens: &Tokens, model: &ShellModel, current: ShareKind) -> Row {
+    let mut tabs = surfaced!(
+        Row::new()
+            .id("share-tabs")
+            .height(36.0)
+            .padding(3.0)
+            .spacing(2.0)
+            .align_items(Alignment::Center),
+        tokens.field
+    );
+    for kind in ShareKind::ALL {
+        let chosen = kind == current;
+        let color = if chosen {
+            tokens.text
+        } else {
+            tokens.text_secondary
+        };
+        let tab = Row::new()
+            .id(format!("share-tab-{}", kind.slug()))
+            .height(30.0)
+            .padding_horizontal(10.0)
+            .spacing(8.0)
+            .align_items(Alignment::Center)
+            .cursor(CursorIcon::Pointer)
+            .on_click(model.command(Command::SetShareKind(kind)))
+            .child(icon(kind_icon(kind), 15.0, color))
+            .child(text(TextRole::Label, color, kind.label()));
+        tabs = tabs.child(if chosen {
+            surfaced!(
+                tab,
+                Surface {
+                    radius: RADIUS_CONTROL - 3.0,
+                    ..tokens.control_lit
+                }
+            )
+            .class("current")
+        } else {
+            tab.rounded(RADIUS_CONTROL - 3.0)
+        });
+    }
+    tabs
+}
+
+/// What stands where a source has no picture: the outline of a window.
+fn placeholder(tokens: &Tokens) -> Column {
+    let bar = |width: f32, color| Rect::new(width, 4.0).rounded(2.0).background(color);
+    Column::new()
+        .width(FILL)
+        .height(FILL)
+        .padding(14.0)
+        .spacing(8.0)
+        .background(tokens.well.fill)
+        .child(bar(64.0, tokens.accent_line))
+        .child(bar(112.0, tokens.switch_track))
+        .child(bar(88.0, tokens.switch_track))
+        .child(bar(128.0, tokens.switch_track))
+        .child(bar(56.0, tokens.accent_line))
+}
+
+fn tile(tokens: &Tokens, model: &ShellModel, source: &ShareSource, chosen: bool) -> Stack {
+    let picture: Element = match &source.preview {
+        Some(picture) => Image::from_source(
+            ImageSource::Bytes(picture.bytes.clone()),
+            ImageKey::new(picture.key),
+        )
+        .downscale_to(PREVIEW_DECODE, PREVIEW_DECODE)
+        .cover()
+        .width(FILL)
+        .height(FILL)
+        .into(),
+        None => placeholder(tokens).into(),
+    };
+    let hover = tokens.control_hover.fill;
+    let surface = if chosen {
+        tokens.control_lit
+    } else {
+        tokens.control
+    };
+    let card = surfaced!(
+        Column::new()
+            .width(FILL)
+            .height(FILL)
+            .padding(6.0)
+            .cursor(CursorIcon::Pointer)
+            .on_click(model.command(Command::SelectShareSource(source.id))),
+        surface
+    )
+    .child(
+        Row::new()
+            .width(FILL)
+            .height(PREVIEW)
+            .rounded(RADIUS_CHIP)
+            .clip()
+            .child(picture),
+    )
+    .child(Spacer::new().height(10.0))
+    .child(
+        Column::new()
+            .width(FILL)
+            .padding_horizontal(6.0)
+            .spacing(2.0)
+            .child(text(TextRole::Label, tokens.text, &source.title))
+            .child(text(TextRole::Caption, tokens.text_muted, &source.detail)),
+    );
+    let card = if chosen {
+        card
+    } else {
+        card.hovered(move |style| style.background(hover))
+    };
+    let mut tile = Stack::new()
+        .id(format!("share-source-{}", source.id))
+        .size(TILE.0, TILE.1)
+        .child(card);
+    if chosen {
+        // The mark of the choice, in the corner of the picture.
+        tile = tile.class("current").child(
+            Row::new()
+                .absolute(TILE.0 - 34.0, 12.0, 22.0, 22.0)
+                .align_items(Alignment::Center)
+                .justify(Justify::Center)
+                .rounded(11.0)
+                .background(tokens.accent)
+                .pointer_events_none()
+                .child(icon(Icon::Check, 12.0, tokens.on_accent)),
+        );
+    }
+    tile
+}
+
+/// Two rows of three sources; what is missing leaves its place empty.
+fn grid(tokens: &Tokens, model: &ShellModel, picker: &SharePicker) -> Column {
+    let listed = picker.listed();
+    let mut grid = Column::new()
+        .id("share-grid")
+        .width(FILL)
+        .height(TILE.1 * 2.0 + GAP)
+        .spacing(GAP);
+    if listed.is_empty() {
+        return grid.child(
+            Row::new()
+                .id("share-empty")
+                .width(FILL)
+                .height(FILL)
+                .align_items(Alignment::Center)
+                .justify(Justify::Center)
+                .child(text(
+                    TextRole::Detail,
+                    tokens.text_muted,
+                    "Nothing of this kind to share.",
+                )),
+        );
+    }
+    for row in listed.chunks(3).take(GRID / 3) {
+        let mut line = Row::new().width(FILL).height(TILE.1).spacing(GAP);
+        for source in row {
+            line = line.child(tile(
+                tokens,
+                model,
+                source,
+                picker.selected == Some(source.id),
+            ));
+        }
+        grid = grid.child(line);
+    }
+    grid
+}
+
+fn labelled(tokens: &Tokens, label: &str, width: f32, control: impl Into<Element>) -> Column {
+    Column::new()
+        .width(width)
+        .child(field_label(tokens, label))
+        .child(Spacer::new().height(8.0))
+        .child(control)
+}
+
+/// What the dialog holds.
+pub(crate) fn content(tokens: &Tokens, model: &ShellModel, picker: &SharePicker) -> Column {
+    let list = |id: &'static str, glyph: Option<Icon>, value: &str| {
+        list_field(tokens, id, glyph, value)
+            .width(FILL)
+            .height(FIELD)
+    };
+    let audio = Row::new()
+        .width(FILL)
+        .height(FIELD)
+        .spacing(12.0)
+        .align_items(Alignment::Center)
+        .child({
+            let toggle = Row::new()
+                .id("share-audio")
+                .cursor(CursorIcon::Pointer)
+                .on_click(model.command(Command::SetShareWithAudio(!picker.share_audio)))
+                .child(switch(tokens, picker.share_audio));
+            if picker.share_audio {
+                toggle.class("on")
+            } else {
+                toggle
+            }
+        })
+        .child(
+            Row::new().flex(1.0).child(
+                list(
+                    "share-audio-scope",
+                    Some(Icon::Speaker),
+                    &picker.audio_scope,
+                )
+                .opacity(if picker.share_audio { 1.0 } else { 0.45 }),
+            ),
+        );
+    let can_start = picker.chosen().is_some();
+    let start = primary_button(tokens, "share-start", Some(Icon::Sharing), "Start sharing")
+        .height(FIELD)
+        .opacity(if can_start { 1.0 } else { 0.45 });
+    let start = if can_start {
+        start.on_click(model.command(Command::StartSharing))
+    } else {
+        start.class("inert")
+    };
+
+    Column::new()
+        .width(FILL)
+        .height(FILL)
+        .padding(PADDING)
+        .child(
+            Row::new()
+                .height(24.0)
+                .align_items(Alignment::Center)
+                .child(
+                    text(TextRole::HeadingPage, tokens.text, "Share your screen").id("share-title"),
+                ),
+        )
+        .child(Spacer::new().height(6.0))
+        .child(
+            Row::new()
+                .height(20.0)
+                .align_items(Alignment::Center)
+                .child(text(
+                    TextRole::Body,
+                    tokens.text_secondary,
+                    &format!(
+                        "Pick what everyone in {} will see. Only what you select is shared.",
+                        picker.room
+                    ),
+                )),
+        )
+        .child(Spacer::new().height(14.0))
+        .child(
+            Row::new()
+                .width(FILL)
+                .height(36.0)
+                .spacing(8.0)
+                .align_items(Alignment::Center)
+                .child(tabs(tokens, model, picker.tab))
+                .child(Spacer::new().flex(1.0))
+                .child(
+                    text(TextRole::Caption, tokens.text_muted, &picker.count_line())
+                        .id("share-count"),
+                )
+                .child(
+                    icon_button(
+                        Icon::Refresh,
+                        15.0,
+                        tokens.text_secondary,
+                        (28.0, 28.0),
+                        RADIUS_CHIP,
+                        tokens.row_hover.fill,
+                    )
+                    .id("share-refresh")
+                    .on_click(model.command(Command::RefreshShareSources)),
+                ),
+        )
+        .child(Spacer::new().height(16.0))
+        .child(grid(tokens, model, picker))
+        .child(Spacer::new().height(16.0))
+        .child(
+            Row::new()
+                .width(FILL)
+                .spacing(GAP)
+                .child(labelled(
+                    tokens,
+                    "Resolution",
+                    108.0,
+                    list("share-resolution", None, &picker.resolution),
+                ))
+                .child(labelled(
+                    tokens,
+                    "Frame rate",
+                    108.0,
+                    list("share-frame-rate", None, &picker.frame_rate),
+                ))
+                .child(labelled(
+                    tokens,
+                    "Codec",
+                    172.0,
+                    list("share-codec", None, &picker.codec),
+                ))
+                .child(
+                    Column::new()
+                        .flex(1.0)
+                        .child(field_label(tokens, "Share audio"))
+                        .child(Spacer::new().height(8.0))
+                        .child(audio),
+                ),
+        )
+        .child(Spacer::new().height(20.0))
+        .child(
+            Row::new()
+                .width(FILL)
+                .height(FIELD)
+                .spacing(11.0)
+                .justify(Justify::End)
+                .child(
+                    plain_button(tokens, "share-cancel", "Cancel")
+                        .height(FIELD)
+                        .on_click(model.command(Command::CancelShare)),
+                )
+                .child(start),
+        )
+}
