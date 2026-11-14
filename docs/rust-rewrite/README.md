@@ -3,7 +3,7 @@
 > Status: first draft, 2026-11-10. Decisions are proposals unless
 > [12-decisions.md](12-decisions.md) marks them as decided by the project
 > owner. Implementation started on 2026-11-12; as of 2026-11-14 the Cargo
-> workspace holds fourteen crates and the server's executable:
+> workspace holds fifteen crates and the server's executable:
 > `parties-perm` (the permission engine), `parties-identity` (keys, recovery
 > phrases, handshake proofs, server trust), `parties-proto` (the wire schema:
 > handshake, state, voice, chat, moderation, bulk pages, transfers, the
@@ -21,6 +21,11 @@
 > Media Foundation, NVENC and NVDEC, and AMF in both directions, which are
 > written and compiled but have never run: their 38 tests need the GPU and
 > wait for it; there is no software H.265 decoder),
+> `parties-video` (the send and receive pipelines of a stream on top of
+> the codec library and the ported flow control, verified end to end on
+> the software codecs with a synthetic source and a lossy test link; screen,
+> window and camera capture and the GPU path are written and compiled but
+> have never run),
 > `parties-testkit` (a link that loses, delays and throttles packets, a
 > forwarding test server and synthetic peers, with the network scenarios of
 > the C++ tests), `parties-core` (the client engine: sessions, the mirrored

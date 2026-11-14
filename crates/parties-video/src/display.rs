@@ -1,0 +1,272 @@
+//! What a receive pipeline hands the window.
+//!
+//! A [`DisplayFrame`] is one decoded picture with its place in the stream.
+//! Its pixels are whatever the decoder produced, never copied
+//! (`02-target-architecture.md` section 10, "Decoder output to the screen:
+//! none"): planes in system memory from the software decoders, a Direct3D
+//! 12 resource with its fence from the vendor decoders, a pixel buffer on
+//! Apple platforms ([`parties_encdec::Surface`]). The frame is shared as an
+//! [`Arc`]: the renderer keeps the picture it draws alive as long as it
+//! draws it, which is also what returns a decoder's surface to its pool
+//! ([`parties_encdec::NativeHandle`]).
+//!
+//! Two ways out of a pipeline:
+//!
+//! - [`LatestFrame`]: the slot a renderer reads on each draw. Reading never
+//!   waits for the pipeline beyond an [`Arc`] clone under a lock that the
+//!   pipeline holds for a pointer swap. Once the slot has a reader, a
+//!   picture replaced before it was read is counted
+//!   ([`ReceiveDrop::PictureSuperseded`]); before that, nothing watches it.
+//! - [`PictureQueue`]: every picture, in order, for a consumer that wants
+//!   all of them (tests, a recorder); bounded, oldest out first.
+//!
+//! # Colour
+//!
+//! The decoders output BT.709 limited range for what the encoders of
+//! Parties produce (NVENC converts with BT.709: `08-client-design.md`
+//! section 5.4); whatever turns a picture into RGB uses that matrix.
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use parties_encdec::{GpuFrame, I420Frame, Surface};
+use parties_proto::ids::TrackId;
+
+use crate::limits::MAX_PICTURE_QUEUE;
+use crate::stats::ReceiveDrop;
+use crate::sync::lock;
+
+/// One decoded picture, ready to be shown.
+#[derive(Debug)]
+pub struct DisplayFrame {
+    /// The track it belongs to.
+    pub track: TrackId,
+    /// The sequence number of the frame it was decoded from.
+    pub frame_seq: u32,
+    /// The capture time the sender stamped, in its milliseconds (wraps).
+    pub capture_ts_ms: u32,
+    /// Whether it was decoded from a keyframe.
+    pub keyframe: bool,
+    /// When the playout clock released the frame, on [`crate::clock`]: the
+    /// time it is meant to be shown from.
+    pub due_us: i64,
+    /// When the decoder produced it, on [`crate::clock`].
+    pub decoded_at_us: i64,
+    /// The picture.
+    pub picture: GpuFrame,
+}
+
+impl DisplayFrame {
+    /// The visible width.
+    #[must_use]
+    pub const fn width(&self) -> u32 {
+        self.picture.width
+    }
+
+    /// The visible height.
+    #[must_use]
+    pub const fn height(&self) -> u32 {
+        self.picture.height
+    }
+
+    /// The planes, when the picture is in system memory.
+    #[must_use]
+    pub const fn planes(&self) -> Option<&I420Frame> {
+        self.picture.as_i420()
+    }
+
+    /// Where the pixels live.
+    #[must_use]
+    pub const fn surface(&self) -> &Surface {
+        &self.picture.surface
+    }
+}
+
+/// The latest picture of one stream. See the [module documentation](self).
+#[derive(Debug, Default)]
+pub struct LatestFrame {
+    slot: Mutex<Latest>,
+    /// Pictures published, the first included.
+    generation: AtomicU64,
+}
+
+#[derive(Debug, Default)]
+struct Latest {
+    frame: Option<Arc<DisplayFrame>>,
+    /// Whether anyone read the frame in the slot.
+    read: bool,
+    /// Whether anyone ever read the slot: a slot without a reader misses
+    /// nothing.
+    has_reader: bool,
+}
+
+impl LatestFrame {
+    /// An empty slot.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The newest picture, if there is one. Marks it read.
+    #[must_use]
+    pub fn latest(&self) -> Option<Arc<DisplayFrame>> {
+        let mut slot = lock(&self.slot);
+        slot.read = true;
+        slot.has_reader = true;
+        slot.frame.clone()
+    }
+
+    /// The newest picture if it is newer than generation `seen`, with its
+    /// generation. A renderer that keeps the generation it drew uploads
+    /// each picture once.
+    #[must_use]
+    pub fn newer_than(&self, seen: u64) -> Option<(u64, Arc<DisplayFrame>)> {
+        let mut slot = lock(&self.slot);
+        slot.has_reader = true;
+        let generation = self.generation.load(Ordering::Acquire);
+        if generation <= seen {
+            return None;
+        }
+        slot.read = true;
+        slot.frame.clone().map(|frame| (generation, frame))
+    }
+
+    /// How many pictures were published.
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
+    }
+
+    /// Publishes a picture. Returns whether the one it replaced was never
+    /// read by the slot's reader.
+    pub(crate) fn publish(&self, frame: Arc<DisplayFrame>) -> bool {
+        let mut slot = lock(&self.slot);
+        let unread = slot.has_reader && slot.frame.is_some() && !slot.read;
+        slot.frame = Some(frame);
+        slot.read = false;
+        self.generation.fetch_add(1, Ordering::AcqRel);
+        unread
+    }
+
+    /// Empties the slot: the stream stopped.
+    pub(crate) fn clear(&self) {
+        let mut slot = lock(&self.slot);
+        slot.frame = None;
+        slot.read = true;
+    }
+}
+
+/// Every picture of one stream, in order, bounded. See the
+/// [module documentation](self).
+#[derive(Debug)]
+pub struct PictureQueue {
+    queue: Mutex<VecDeque<Arc<DisplayFrame>>>,
+    capacity: usize,
+}
+
+impl PictureQueue {
+    /// A queue of at most `capacity` pictures (clamped to
+    /// [`MAX_PICTURE_QUEUE`]). The storage is reserved now.
+    #[must_use]
+    pub fn new(capacity: usize) -> Self {
+        let capacity = capacity.min(MAX_PICTURE_QUEUE);
+        Self {
+            queue: Mutex::new(VecDeque::with_capacity(capacity)),
+            capacity,
+        }
+    }
+
+    /// The bound.
+    #[must_use]
+    pub const fn capacity(&self) -> usize {
+        self.capacity
+    }
+
+    /// The oldest picture, if any.
+    #[must_use]
+    pub fn pop(&self) -> Option<Arc<DisplayFrame>> {
+        lock(&self.queue).pop_front()
+    }
+
+    /// Every picture queued now, oldest first.
+    #[must_use]
+    pub fn drain(&self) -> Vec<Arc<DisplayFrame>> {
+        lock(&self.queue).drain(..).collect()
+    }
+
+    /// Queues a picture. Returns the drop it caused, if it pushed the
+    /// oldest out.
+    pub(crate) fn push(&self, frame: Arc<DisplayFrame>) -> Option<ReceiveDrop> {
+        if self.capacity == 0 {
+            return None;
+        }
+        let mut queue = lock(&self.queue);
+        let dropped = if queue.len() >= self.capacity {
+            queue.pop_front();
+            Some(ReceiveDrop::PictureQueueFull)
+        } else {
+            None
+        };
+        queue.push_back(frame);
+        dropped
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use parties_proto::ids::TrackId;
+
+    fn frame(seq: u32) -> Arc<DisplayFrame> {
+        let picture = crate::source::synthetic::render(seq, 128, 64).unwrap();
+        Arc::new(DisplayFrame {
+            track: TrackId(1),
+            frame_seq: seq,
+            capture_ts_ms: 0,
+            keyframe: false,
+            due_us: 0,
+            decoded_at_us: 0,
+            picture: parties_encdec::GpuFrame::from_i420(picture, 0),
+        })
+    }
+
+    #[test]
+    fn the_latest_slot_shares_and_counts_unread_pictures() {
+        let latest = LatestFrame::new();
+        assert!(!latest.publish(frame(0)));
+        assert!(!latest.publish(frame(1)), "no reader yet: nothing missed");
+        assert_eq!(latest.latest().unwrap().frame_seq, 1);
+        assert!(!latest.publish(frame(1)));
+        assert!(latest.publish(frame(2)), "1 was never read");
+        let shown = latest.latest().unwrap();
+        assert_eq!(shown.frame_seq, 2);
+        assert!(!latest.publish(frame(3)), "2 was read");
+        assert_eq!(latest.generation(), 5);
+        let (generation, newest) = latest.newer_than(4).unwrap();
+        assert_eq!((generation, newest.frame_seq), (5, 3));
+        assert!(latest.newer_than(5).is_none());
+        // Shared, not copied: the renderer's handle is the slot's picture.
+        let again = latest.latest().unwrap();
+        assert!(Arc::ptr_eq(&newest, &again));
+        latest.clear();
+        assert!(latest.latest().is_none());
+        assert_eq!(shown.frame_seq, 2, "a reader's picture outlives the slot");
+    }
+
+    #[test]
+    fn the_picture_queue_is_bounded_and_drops_the_oldest() {
+        let queue = PictureQueue::new(2);
+        assert_eq!(queue.push(frame(1)), None);
+        assert_eq!(queue.push(frame(2)), None);
+        assert_eq!(queue.push(frame(3)), Some(ReceiveDrop::PictureQueueFull));
+        let seqs: Vec<u32> = queue.drain().iter().map(|f| f.frame_seq).collect();
+        assert_eq!(seqs, [2, 3]);
+        assert!(queue.pop().is_none());
+
+        let none = PictureQueue::new(0);
+        assert_eq!(none.push(frame(1)), None);
+        assert!(none.pop().is_none());
+        assert_eq!(PictureQueue::new(usize::MAX).capacity(), MAX_PICTURE_QUEUE);
+    }
+}

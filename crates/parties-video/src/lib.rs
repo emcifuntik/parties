@@ -1,0 +1,76 @@
+//! Video of Parties 2.0: capture, the send and receive pipelines, frames for
+//! display, per-stream statistics.
+//!
+//! The design is `docs/rust-rewrite/08-media-pipeline.md` (the video half)
+//! with the threading rules of `02-target-architecture.md` section 6. This
+//! crate owns threads and the codecs' lifetimes; the decisions it acts on
+//! are the ported flow control of `parties-media` (the send controller, the
+//! receive router), and the codecs are `parties-encdec`'s. It does not know
+//! the network: a send pipeline hands framed frames to a
+//! [`FrameTransport`], and a receive pipeline is fed by the transport
+//! through a [`ReceiveInput`].
+//!
+//! # Sending
+//!
+//! ```text
+//!  source ─► capture thread ─► [latest slot, 1] ─► encode thread ─► FrameTransport
+//!             (pacing)                              (admission, encoder, keyframes,
+//!                                                    bitrate, fallback, framing)
+//! ```
+//!
+//! [`SendPipeline::start`] takes a [`VideoSource`], the [`Codecs`] and a
+//! [`FrameTransport`]; the clonable [`SendHandle`] changes the bitrate,
+//! frame rate, scale and codecs, takes keyframe requests (paced at one a
+//! second) and the connection's statistics, and reads [`SendStats`].
+//!
+//! # Receiving
+//!
+//! ```text
+//!  ReceiveInput ─► router thread ─► [decode queue] ─► decode thread ─► LatestFrame / PictureQueue
+//!                  (reorder, playout,                  (backlog rules,
+//!                   keyframe requests)                  decoder, recovery)
+//! ```
+//!
+//! [`ReceivePipeline::start`] takes the [`Codecs`] and a
+//! [`KeyframeRequestSink`]; pictures come out as shared [`DisplayFrame`]s.
+//!
+//! # Bounds
+//!
+//! Every queue has a named bound in [`limits`], with what happens when it
+//! is reached; every drop is counted by reason ([`SendDrop`],
+//! [`ReceiveDrop`]).
+//!
+//! # `unsafe`
+//!
+//! The pipelines have none. The Windows capture modules
+//! (`source::windows`) call Direct3D, Windows Graphics Capture, Media
+//! Foundation and the window list; each block is allowed one at a time and
+//! carries a `SAFETY:` comment.
+
+#![warn(missing_docs)]
+
+pub mod clock;
+pub mod codecs;
+pub mod display;
+pub mod keyframe;
+pub mod limits;
+pub mod meter;
+pub mod pacing;
+pub mod receive;
+pub mod send;
+pub mod sizing;
+pub mod source;
+pub mod stats;
+pub mod stream_audio;
+mod sync;
+pub mod transport;
+
+pub use codecs::Codecs;
+pub use display::{DisplayFrame, LatestFrame, PictureQueue};
+pub use keyframe::KeyframeDecision;
+pub use receive::{ReceiveConfig, ReceiveInput, ReceivePipeline};
+pub use send::{SendConfig, SendHandle, SendPipeline, StartError};
+pub use source::{CapturedFrame, SourceError, SourceKind, SourceRequest, VideoSource};
+pub use stats::{ReceiveDrop, ReceiveDrops, ReceiveStats, SendDrop, SendDrops, SendStats};
+pub use sync::live_threads;
+pub use transport::{FrameCompletion, FrameTransport, KeyframeRequestSink, OutgoingFrame};

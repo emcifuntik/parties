@@ -2753,6 +2753,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "parties-video"
+version = "0.0.0"
+dependencies = [
+ "bytes",
+ "parties-encdec",
+ "parties-media",
+ "parties-proto",
+ "rav1e",
+ "thiserror 2.0.21",
+ "windows",
+]
+
+[[package]]
 name = "password-hash"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

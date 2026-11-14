@@ -1,0 +1,902 @@
+//! The send pipeline of one published track: source, pacing, admission,
+//! scaling, encoder, packetisation, transport.
+//!
+//! ```text
+//!  capture thread                        encode thread
+//!  ──────────────                        ─────────────
+//!  source.next_frame ─► pacer ─► [latest frame slot] ─► admission (VideoSendController)
+//!                                                       ─► scale (system memory)
+//!                                                       ─► encoder (made, re-made, fallen back)
+//!                                                       ─► frame stream ─► FrameTransport
+//!  completions of the transport ─────────────────────► controller accounting, keyframes
+//! ```
+//!
+//! Two threads, as in the C++ (the capture callback and `App::encode_loop`):
+//! the capture thread never waits for the encoder, it replaces the frame the
+//! encoder has not taken yet ("latest frame wins"); the encode thread owns
+//! the encoder and the send controller and does everything else.
+//!
+//! # The rules carried over from the C++
+//!
+//! - **Admission before encode** (`docs/video-pipeline.md`): a frame the
+//!   controller does not admit is skipped before any work; `frame_seq` is
+//!   stamped after encode, so the encoder's reference chain stays intact and
+//!   no keyframe is needed. This is what fixed the slow motion of 1.1: an
+//!   encoder fed faster than the link drains queues without bound.
+//! - **Bitrate** follows the controller's published updates, clamped to
+//!   [`VIDEO_MIN_BITRATE`]..=[`VIDEO_MAX_BITRATE`], in place
+//!   ([`VideoEncoder::set_bitrate`]); an encoder that asks to be made anew
+//!   for it ([`VideoEncoder::needs_reinit`]) is, at most every
+//!   [`ENCODER_REINIT_MIN_INTERVAL_US`]. A new encoder starts at the
+//!   controller's adapted bitrate, so a decrease survives a re-creation.
+//! - **Keyframes** are forced for a new encoder, after a frame was lost on
+//!   the sender's side (a failed encode, a refused send: the controller's
+//!   request), and for viewers' requests, at most one per second
+//!   ([`crate::keyframe`]). The encoders send no periodic keyframes beyond
+//!   the long safety interval.
+//! - **`frame_seq`** starts at 0 with the pipeline and is never reset while
+//!   it runs: a re-created encoder continues the sequence (a reset would
+//!   look like a backward jump to every viewer's reorder buffer). A frame
+//!   that was encoded but cannot be sent keeps its number, so viewers see
+//!   the gap and wait for the keyframe that follows.
+//! - **Resolution changes** (the captured size, the scale setting) make a
+//!   new encoder at the new size; so do frame-rate changes, because the
+//!   encoder interface has no way to change the rate in place and the rate
+//!   control sizes its buffer in frame intervals.
+//! - **A lost device** makes the next encoder come from the software codecs
+//!   ([`crate::codecs`]); so do [`MAX_CONSECUTIVE_ENCODE_FAILURES`] failures
+//!   in a row, and an encoder that cannot take the frames the source gives.
+//!
+//! # Departures from the C++
+//!
+//! - The capture time in the frame header is the time the frame was
+//!   captured, carried through the encoder in the frame timestamp. The C++
+//!   stamps the send time after encode ("the encode latency is steady");
+//!   2.0 names the field the capture time, and an encoder that holds a frame
+//!   would otherwise shift the viewers' playout.
+//! - Admission is asked on the encode thread when it takes a frame, not in
+//!   the capture callback: the controller is a plain value owned by one
+//!   thread here. A frame the encoder is too slow for is replaced in the
+//!   slot before admission sees it, which costs nothing either.
+//! - Scaling of frames in system memory is done here, on the CPU
+//!   ([`crate::sizing::scale_i420`]). Frames on the GPU are not scaled by
+//!   this crate yet: they are encoded at their captured size (rounded to
+//!   even), and the scale setting does not apply to them. The C++ scales
+//!   them with a shader before the encoder.
+
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+
+use bytes::Bytes;
+use parties_encdec::{
+    Codec, CodecSet, EncodeError, EncodedFrame, EncoderConfig, EncoderInfo, GpuFrame, NativeHandle,
+    Surface, VideoEncoder,
+};
+use parties_media::{
+    ConnectionStatsSample, VIDEO_ADAPT_MIN_BITRATE, VIDEO_DEFAULT_BITRATE, VIDEO_MAX_BITRATE,
+    VIDEO_MIN_BITRATE, VideoSendController, VideoSendControllerConfig,
+};
+use parties_proto::ids::TrackId;
+use parties_proto::media::{VideoCodecId, VideoFlags, VideoFrameHeader, VideoLayer};
+use thiserror::Error;
+
+use crate::clock::{now_us, wire_ms};
+use crate::codecs::Codecs;
+use crate::keyframe::{KeyframeDecision, KeyframeRequestGate};
+use crate::limits::{
+    ENCODE_TICK, ENCODER_REINIT_MIN_INTERVAL_US, ENCODER_RETRY_INTERVAL_US,
+    MAX_CONSECUTIVE_ENCODE_FAILURES, MAX_FPS, MAX_SOURCE_WAIT, MIN_ENCODE_DIMENSION, MIN_FPS,
+    RATE_WINDOW_US, STATS_INTERVAL_US,
+};
+use crate::meter::{DurationMeter, RateMeter};
+use crate::pacing::FramePacer;
+use crate::sizing::{Scale, encode_size, even, scale_i420};
+use crate::source::{CapturedFrame, SourceError, SourceRequest, VideoSource};
+use crate::stats::{SendDrop, SendDrops, SendStats};
+use crate::sync::{LatestSlot, lock, spawn_counted};
+use crate::transport::{
+    CompletionCounters, FrameCompletion, FrameTransport, OutgoingFrame, pack_prefix,
+};
+
+/// The floor of a camera's adapted bitrate: a webcam stays watchable far
+/// below the screen-share floor (no text to read), so congestion may push
+/// it lower before frames are dropped (`reset_video_sender`,
+/// `client/src/app_core.cpp`).
+pub const CAMERA_MIN_BITRATE_BPS: u32 = 250_000;
+
+/// How a send pipeline starts.
+#[derive(Clone, Debug)]
+pub struct SendConfig {
+    /// The published track.
+    pub track: TrackId,
+    /// Frames per second, clamped to [`MIN_FPS`]..=[`MAX_FPS`].
+    pub fps: u32,
+    /// The user's ceiling, in bits per second, clamped to
+    /// [`VIDEO_MIN_BITRATE`]..=[`VIDEO_MAX_BITRATE`].
+    pub target_bitrate_bps: u32,
+    /// The floor of the adaptation, in bits per second
+    /// ([`VIDEO_ADAPT_MIN_BITRATE`] for a screen,
+    /// [`CAMERA_MIN_BITRATE_BPS`] for a camera); lowered to the target when
+    /// above it.
+    pub min_bitrate_bps: u32,
+    /// The codec to try first.
+    pub preferred_codec: Codec,
+    /// The codecs every viewer in the room can decode
+    /// (`08-client-design.md` section 5.3).
+    pub allowed_codecs: CodecSet,
+    /// The scale setting.
+    pub scale: Scale,
+    /// The largest encode size, if any (a camera preset).
+    pub max_size: Option<(u32, u32)>,
+    /// The Direct3D 11 device the source's textures live on, for the
+    /// encoders that take textures (Windows).
+    pub device: Option<NativeHandle>,
+    /// Overrides of the send controller's settings; the target and the
+    /// floor above win over the ones in it.
+    pub controller: VideoSendControllerConfig,
+}
+
+impl SendConfig {
+    /// A screen share of `track` with the defaults of the C++: 30 frames per
+    /// second, 2 Mbps, AV1 preferred, every codec allowed, full scale.
+    #[must_use]
+    pub fn new(track: TrackId) -> Self {
+        Self {
+            track,
+            fps: 30,
+            target_bitrate_bps: VIDEO_DEFAULT_BITRATE,
+            min_bitrate_bps: VIDEO_ADAPT_MIN_BITRATE,
+            preferred_codec: Codec::Av1,
+            allowed_codecs: CodecSet::ALL,
+            scale: Scale::Full,
+            max_size: None,
+            device: None,
+            controller: VideoSendControllerConfig::default(),
+        }
+    }
+
+    /// The controller's settings for this configuration
+    /// (`AppCore::reset_video_sender`).
+    #[must_use]
+    pub fn controller_config(&self) -> VideoSendControllerConfig {
+        let target = self
+            .target_bitrate_bps
+            .clamp(VIDEO_MIN_BITRATE, VIDEO_MAX_BITRATE);
+        VideoSendControllerConfig {
+            target_bitrate_bps: target,
+            min_bitrate_bps: self.min_bitrate_bps.min(target),
+            ..self.controller
+        }
+    }
+}
+
+/// Why a send pipeline could not start.
+#[derive(Debug, Error)]
+pub enum StartError {
+    /// The source refused to start.
+    #[error("the source did not start: {0}")]
+    Source(#[from] SourceError),
+    /// A thread could not be made.
+    #[error("a pipeline thread could not be started: {0}")]
+    Thread(#[from] std::io::Error),
+}
+
+/// What the pipeline's threads share with its handles.
+#[derive(Debug)]
+struct SendShared {
+    track: TrackId,
+    stop: AtomicBool,
+    slot: LatestSlot<CapturedFrame>,
+    counters: Arc<CompletionCounters>,
+
+    fps: AtomicU32,
+    /// Bumped when the size settings or the codecs change.
+    settings_generation: AtomicU64,
+    settings: Mutex<Settings>,
+    pending_target_bps: Mutex<Option<u32>>,
+    connection_stats: Mutex<Option<ConnectionStatsSample>>,
+
+    keyframe_gate: Mutex<KeyframeRequestGate>,
+    keyframe_wanted: AtomicBool,
+    keyframe_requests: AtomicU64,
+    keyframe_requests_coalesced: AtomicU64,
+
+    // The capture thread's counters.
+    frames_paced: AtomicU64,
+    drops_pacing: AtomicU64,
+    drops_too_small: AtomicU64,
+    drops_superseded: AtomicU64,
+    source_error: Mutex<Option<SourceError>>,
+
+    stats: Mutex<SendStats>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Settings {
+    scale: Scale,
+    max_size: Option<(u32, u32)>,
+    preferred_codec: Codec,
+    allowed_codecs: CodecSet,
+}
+
+/// A clonable handle to a running send pipeline: what the engine and the
+/// transport call from any thread. Nothing here waits for the pipeline.
+#[derive(Clone, Debug)]
+pub struct SendHandle {
+    shared: Arc<SendShared>,
+}
+
+impl SendHandle {
+    /// The published track.
+    #[must_use]
+    pub fn track(&self) -> TrackId {
+        self.shared.track
+    }
+
+    /// A viewer asked for a keyframe (a datagram of type `0x02` from the
+    /// server). Forced on the next frame unless one was forced less than a
+    /// second ago ([`crate::keyframe`]).
+    pub fn request_keyframe(&self) -> KeyframeDecision {
+        self.shared.keyframe_requests.fetch_add(1, Ordering::AcqRel);
+        let decision = lock(&self.shared.keyframe_gate).offer(now_us());
+        match decision {
+            KeyframeDecision::Accepted => {
+                self.shared.keyframe_wanted.store(true, Ordering::Release)
+            }
+            KeyframeDecision::Coalesced => {
+                self.shared
+                    .keyframe_requests_coalesced
+                    .fetch_add(1, Ordering::AcqRel);
+            }
+        }
+        decision
+    }
+
+    /// The user moved the bitrate ceiling, in bits per second (clamped to
+    /// [`VIDEO_MIN_BITRATE`]..=[`VIDEO_MAX_BITRATE`]). A lower ceiling
+    /// reaches the encoder on its next frame.
+    pub fn set_target_bitrate(&self, bps: u32) {
+        *lock(&self.shared.pending_target_bps) =
+            Some(bps.clamp(VIDEO_MIN_BITRATE, VIDEO_MAX_BITRATE));
+        self.shared.slot.wake();
+    }
+
+    /// Changes the frame rate (clamped to [`MIN_FPS`]..=[`MAX_FPS`]). The
+    /// encoder is made anew at the new rate.
+    pub fn set_frame_rate(&self, fps: u32) {
+        self.shared
+            .fps
+            .store(fps.clamp(MIN_FPS, MAX_FPS), Ordering::Release);
+    }
+
+    /// Changes the scale setting and the largest encode size. A change of
+    /// the encode size makes a new encoder.
+    pub fn set_scale(&self, scale: Scale, max_size: Option<(u32, u32)>) {
+        let mut settings = lock(&self.shared.settings);
+        settings.scale = scale;
+        settings.max_size = max_size;
+        self.shared
+            .settings_generation
+            .fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Changes the codecs: the room's members changed what they can decode
+    /// (`03-protocol-v2.md` section 6.3). The encoder is made anew, and the
+    /// switch happens at its first frame, a keyframe.
+    pub fn set_codecs(&self, preferred: Codec, allowed: CodecSet) {
+        let mut settings = lock(&self.shared.settings);
+        settings.preferred_codec = preferred;
+        settings.allowed_codecs = allowed;
+        self.shared
+            .settings_generation
+            .fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// A reading of the connection's statistics (round-trip time, loss):
+    /// give one per tick of the engine while the share runs.
+    pub fn on_connection_stats(&self, sample: ConnectionStatsSample) {
+        *lock(&self.shared.connection_stats) = Some(sample);
+    }
+
+    /// The last published statistics.
+    #[must_use]
+    pub fn stats(&self) -> SendStats {
+        *lock(&self.shared.stats)
+    }
+
+    /// Why the source stopped, if it did. The share is over then; the
+    /// engine stops the pipeline.
+    #[must_use]
+    pub fn source_error(&self) -> Option<SourceError> {
+        lock(&self.shared.source_error).clone()
+    }
+}
+
+/// A running send pipeline. Stopping it, or dropping it, joins its threads.
+#[derive(Debug)]
+pub struct SendPipeline {
+    handle: SendHandle,
+    capture: Option<JoinHandle<()>>,
+    encode: Option<JoinHandle<()>>,
+}
+
+impl SendPipeline {
+    /// Starts `source` and the pipeline's two threads.
+    ///
+    /// # Errors
+    ///
+    /// [`StartError`] when the source refuses to start or a thread cannot
+    /// be made. Nothing keeps running then.
+    pub fn start(
+        config: SendConfig,
+        mut source: Box<dyn VideoSource>,
+        codecs: Codecs,
+        transport: Box<dyn FrameTransport>,
+    ) -> Result<Self, StartError> {
+        let fps = config.fps.clamp(MIN_FPS, MAX_FPS);
+        source.start(&SourceRequest {
+            fps,
+            max_size: config.max_size,
+        })?;
+        let shared = Arc::new(SendShared {
+            track: config.track,
+            stop: AtomicBool::new(false),
+            slot: LatestSlot::new(),
+            counters: Arc::new(CompletionCounters::default()),
+            fps: AtomicU32::new(fps),
+            settings_generation: AtomicU64::new(0),
+            settings: Mutex::new(Settings {
+                scale: config.scale,
+                max_size: config.max_size,
+                preferred_codec: config.preferred_codec,
+                allowed_codecs: config.allowed_codecs,
+            }),
+            pending_target_bps: Mutex::new(None),
+            connection_stats: Mutex::new(None),
+            keyframe_gate: Mutex::new(KeyframeRequestGate::new()),
+            keyframe_wanted: AtomicBool::new(false),
+            keyframe_requests: AtomicU64::new(0),
+            keyframe_requests_coalesced: AtomicU64::new(0),
+            frames_paced: AtomicU64::new(0),
+            drops_pacing: AtomicU64::new(0),
+            drops_too_small: AtomicU64::new(0),
+            drops_superseded: AtomicU64::new(0),
+            source_error: Mutex::new(None),
+            stats: Mutex::new(SendStats::default()),
+        });
+
+        let encode_shared = Arc::clone(&shared);
+        let core = SendCore::new(&config, Arc::clone(&shared.counters), codecs, transport);
+        let encode = spawn_counted("video-encode", move || encode_loop(&encode_shared, core))?;
+
+        let capture_shared = Arc::clone(&shared);
+        let capture = match spawn_counted("video-capture", move || {
+            capture_loop(&capture_shared, source);
+        }) {
+            Ok(capture) => capture,
+            Err(error) => {
+                shared.stop.store(true, Ordering::Release);
+                shared.slot.close();
+                let _ = encode.join();
+                return Err(StartError::Thread(error));
+            }
+        };
+
+        Ok(Self {
+            handle: SendHandle { shared },
+            capture: Some(capture),
+            encode: Some(encode),
+        })
+    }
+
+    /// A handle for other threads.
+    #[must_use]
+    pub fn handle(&self) -> SendHandle {
+        self.handle.clone()
+    }
+
+    /// Stops capturing and encoding and joins the threads. Frames already
+    /// handed to the transport stay with it. Idempotent.
+    pub fn stop(&mut self) {
+        let shared = &self.handle.shared;
+        shared.stop.store(true, Ordering::Release);
+        shared.slot.close();
+        // A thread that panicked has nothing left to clean up.
+        if let Some(capture) = self.capture.take() {
+            let _ = capture.join();
+        }
+        if let Some(encode) = self.encode.take() {
+            let _ = encode.join();
+        }
+    }
+}
+
+impl core::ops::Deref for SendPipeline {
+    type Target = SendHandle;
+
+    fn deref(&self) -> &SendHandle {
+        &self.handle
+    }
+}
+
+impl Drop for SendPipeline {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The capture thread
+// ---------------------------------------------------------------------------
+
+/// Pulls frames from the source, paces them and puts them in the slot.
+fn capture_loop(shared: &SendShared, mut source: Box<dyn VideoSource>) {
+    let mut fps = shared.fps.load(Ordering::Acquire);
+    let mut pacer = FramePacer::new(fps);
+    while !shared.stop.load(Ordering::Acquire) {
+        let wanted = shared.fps.load(Ordering::Acquire);
+        if wanted != fps {
+            fps = wanted;
+            pacer.set_fps(fps);
+            source.set_rate(fps);
+        }
+        match source.next_frame(MAX_SOURCE_WAIT) {
+            Ok(Some(frame)) => {
+                if frame.frame.width < MIN_ENCODE_DIMENSION
+                    || frame.frame.height < MIN_ENCODE_DIMENSION
+                {
+                    shared.drops_too_small.fetch_add(1, Ordering::AcqRel);
+                    continue;
+                }
+                if !pacer.admit(frame.capture_us) {
+                    shared.drops_pacing.fetch_add(1, Ordering::AcqRel);
+                    continue;
+                }
+                shared.frames_paced.fetch_add(1, Ordering::AcqRel);
+                if shared.slot.put(frame).is_some() {
+                    shared.drops_superseded.fetch_add(1, Ordering::AcqRel);
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                *lock(&shared.source_error) = Some(error);
+                break;
+            }
+        }
+    }
+    source.stop();
+}
+
+// ---------------------------------------------------------------------------
+// The encode thread
+// ---------------------------------------------------------------------------
+
+fn encode_loop(shared: &SendShared, mut core: SendCore) {
+    while !shared.stop.load(Ordering::Acquire) {
+        let frame = shared.slot.take(ENCODE_TICK);
+        if shared.stop.load(Ordering::Acquire) {
+            break;
+        }
+        let now = now_us();
+        core.feedback(shared, now);
+        if let Some(frame) = frame {
+            core.process(shared, frame, now);
+        }
+        core.publish_stats(shared, now_us(), false);
+    }
+    // The encoder and the transport are dropped here, on the thread that
+    // owned them.
+    core.publish_stats(shared, now_us(), true);
+}
+
+/// The encoder that is in use, with what it was made for.
+struct ActiveEncoder {
+    encoder: Box<dyn VideoEncoder>,
+    info: EncoderInfo,
+    /// The size frames are scaled to before the encoder.
+    width: u32,
+    height: u32,
+    fps: u32,
+    settings_generation: u64,
+}
+
+/// Everything the encode thread owns.
+struct SendCore {
+    track: TrackId,
+    counters: Arc<CompletionCounters>,
+    codecs: Codecs,
+    transport: Box<dyn FrameTransport>,
+    device: Option<NativeHandle>,
+    controller: VideoSendController,
+
+    encoder: Option<ActiveEncoder>,
+    /// Make encoders from the software codecs from now on.
+    use_software: bool,
+    /// No encoder creation before then.
+    retry_after_us: Option<i64>,
+    /// The last re-creation for a bitrate change.
+    last_reinit_us: Option<i64>,
+    consecutive_failures: u32,
+    /// The next encoded frame must be a keyframe.
+    force_keyframe: bool,
+    /// The bitrate the encoder runs at, as last published by the controller.
+    bitrate_bps: u32,
+    frame_seq: u32,
+
+    drops: SendDrops,
+    frames_sent: u64,
+    keyframes_sent: u64,
+    encoders_created: u64,
+    peak_outstanding: i64,
+    sent: RateMeter,
+    encode_time: DurationMeter,
+    last_stats_us: Option<i64>,
+    paced_at: Option<(i64, u64)>,
+    fps_captured: f64,
+}
+
+impl SendCore {
+    fn new(
+        config: &SendConfig,
+        counters: Arc<CompletionCounters>,
+        codecs: Codecs,
+        transport: Box<dyn FrameTransport>,
+    ) -> Self {
+        let mut controller = VideoSendController::new(config.controller_config());
+        let bitrate_bps = controller
+            .take_bitrate_update()
+            .unwrap_or_else(|| controller.bitrate_bps())
+            .clamp(VIDEO_MIN_BITRATE, VIDEO_MAX_BITRATE);
+        Self {
+            track: config.track,
+            counters,
+            codecs,
+            transport,
+            device: config.device.clone(),
+            controller,
+            encoder: None,
+            use_software: false,
+            retry_after_us: None,
+            last_reinit_us: None,
+            consecutive_failures: 0,
+            force_keyframe: true,
+            bitrate_bps,
+            frame_seq: 0,
+            drops: SendDrops::default(),
+            frames_sent: 0,
+            keyframes_sent: 0,
+            encoders_created: 0,
+            peak_outstanding: 0,
+            sent: RateMeter::new(),
+            encode_time: DurationMeter::new(),
+            last_stats_us: None,
+            paced_at: None,
+            fps_captured: 0.0,
+        }
+    }
+
+    /// Takes what the transport and the engine reported, ticks the
+    /// controller and applies its bitrate decision.
+    fn feedback(&mut self, shared: &SendShared, now: i64) {
+        let (completed, failed) = shared.counters.take();
+        if completed > 0 {
+            self.controller
+                .on_completed(usize::try_from(completed).unwrap_or(usize::MAX));
+        }
+        for _ in 0..failed {
+            self.controller.on_send_failed();
+        }
+        self.drops.add_n(SendDrop::SendFailed, failed);
+        if let Some(sample) = lock(&shared.connection_stats).take() {
+            self.controller.on_connection_stats(now, &sample);
+        }
+        if let Some(target) = lock(&shared.pending_target_bps).take() {
+            self.controller.set_target_bitrate(target);
+        }
+        self.controller.tick(now);
+        self.peak_outstanding = self
+            .peak_outstanding
+            .max(self.controller.outstanding_bytes());
+        if let Some(update) = self.controller.take_bitrate_update() {
+            self.bitrate_bps = update.clamp(VIDEO_MIN_BITRATE, VIDEO_MAX_BITRATE);
+            if let Some(active) = &mut self.encoder {
+                active.encoder.set_bitrate(self.bitrate_bps);
+            }
+        }
+        // An encoder that cannot reach the new bitrate in place is made
+        // anew, not more often than every two seconds.
+        if self
+            .encoder
+            .as_ref()
+            .is_some_and(|active| active.encoder.needs_reinit())
+            && self
+                .last_reinit_us
+                .is_none_or(|last| now.saturating_sub(last) >= ENCODER_REINIT_MIN_INTERVAL_US)
+        {
+            self.last_reinit_us = Some(now);
+            self.encoder = None;
+        }
+    }
+
+    /// One captured frame, from admission to the transport.
+    fn process(&mut self, shared: &SendShared, captured: CapturedFrame, now: i64) {
+        if !self.controller.admit_frame() {
+            self.drops.add(SendDrop::Admission);
+            return;
+        }
+        let settings = *lock(&shared.settings);
+        let generation = shared.settings_generation.load(Ordering::Acquire);
+        let fps = shared.fps.load(Ordering::Acquire);
+        let frame = captured.frame;
+        // Frames in memory are scaled here; frames on the GPU go at their
+        // captured size (see the module documentation).
+        let (width, height) = if matches!(frame.surface, Surface::I420(_)) {
+            encode_size(frame.width, frame.height, settings.scale, settings.max_size)
+        } else {
+            (
+                even(frame.width).max(MIN_ENCODE_DIMENSION),
+                even(frame.height).max(MIN_ENCODE_DIMENSION),
+            )
+        };
+
+        let stale = self.encoder.as_ref().is_none_or(|active| {
+            active.width != width
+                || active.height != height
+                || active.fps != fps
+                || active.settings_generation != generation
+        });
+        if stale && !self.make_encoder(&frame, width, height, fps, settings, generation, now) {
+            self.drops.add(SendDrop::NoEncoder);
+            return;
+        }
+
+        let input = match prepare(frame, width, height) {
+            Some(input) => input,
+            None => {
+                self.drops.add(SendDrop::Convert);
+                return;
+            }
+        };
+
+        let force = core::mem::take(&mut self.force_keyframe)
+            | self.controller.take_keyframe_request()
+            | shared.keyframe_wanted.swap(false, Ordering::AcqRel);
+        let Some(active) = &mut self.encoder else {
+            return;
+        };
+        let started = now_us();
+        let result = active.encoder.encode(&input, force);
+        let finished = now_us();
+        self.encode_time
+            .add(finished, finished.saturating_sub(started));
+
+        match result {
+            Ok(Some(encoded)) => {
+                self.consecutive_failures = 0;
+                let info = active.info;
+                self.send(encoded, info, finished);
+            }
+            Ok(None) => {
+                self.consecutive_failures = 0;
+                // Rate control skipped it (a forced keyframe stays pending
+                // in the encoder), or the encoder holds it.
+                self.drops.add(SendDrop::EncoderSkipped);
+            }
+            Err(error) => self.on_encode_error(&error),
+        }
+    }
+
+    /// Makes an encoder for the frame. `false` when none could be made.
+    #[allow(clippy::too_many_arguments)]
+    fn make_encoder(
+        &mut self,
+        frame: &GpuFrame,
+        width: u32,
+        height: u32,
+        fps: u32,
+        settings: Settings,
+        generation: u64,
+        now: i64,
+    ) -> bool {
+        if self.retry_after_us.is_some_and(|after| now < after) {
+            return false;
+        }
+        // The old one goes first: hardware encoders are a scarce resource.
+        self.encoder = None;
+        let mut config = EncoderConfig::new(width, height);
+        config.input_width = frame.width;
+        config.input_height = frame.height;
+        if matches!(frame.surface, Surface::I420(_)) {
+            // Scaled here, so the encoder sees frames of its own size.
+            config.input_width = width;
+            config.input_height = height;
+        }
+        config.fps = fps;
+        config.bitrate = self.bitrate_bps;
+        config.preferred_codec = settings.preferred_codec;
+        config.allowed_codecs = settings.allowed_codecs;
+        if !config.allowed_codecs.contains(config.preferred_codec) {
+            // A preferred codec outside the room's set: the best allowed.
+            if let Some(best) = config.allowed_codecs.iter().next() {
+                config.preferred_codec = best;
+            }
+        }
+        config.device = self.device.clone();
+        match self.codecs.create_encoder(&config, self.use_software) {
+            Ok(created) => {
+                let info = created.instance.info();
+                self.encoder = Some(ActiveEncoder {
+                    encoder: created.instance,
+                    info,
+                    width,
+                    height,
+                    fps,
+                    settings_generation: generation,
+                });
+                self.encoders_created = self.encoders_created.saturating_add(1);
+                self.retry_after_us = None;
+                self.consecutive_failures = 0;
+                self.force_keyframe = true;
+                true
+            }
+            Err(_) => {
+                if !self.use_software {
+                    // Nothing in the primary chain worked: the software
+                    // codecs are the last resort.
+                    self.use_software = true;
+                    return self.make_encoder(frame, width, height, fps, settings, generation, now);
+                }
+                self.retry_after_us = Some(now.saturating_add(ENCODER_RETRY_INTERVAL_US));
+                false
+            }
+        }
+    }
+
+    fn on_encode_error(&mut self, error: &EncodeError) {
+        self.drops.add(SendDrop::EncodeFailed);
+        self.controller.on_encoder_drop();
+        self.force_keyframe = true;
+        match error {
+            EncodeError::DeviceLost { .. } | EncodeError::UnsupportedSurface { .. } => {
+                self.encoder = None;
+                self.use_software = true;
+            }
+            EncodeError::FrameSize { .. } => self.encoder = None,
+            _ => {
+                self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+                if self.consecutive_failures >= MAX_CONSECUTIVE_ENCODE_FAILURES {
+                    self.encoder = None;
+                    self.use_software = true;
+                }
+            }
+        }
+    }
+
+    /// Packs an encoded frame into its stream and hands it over.
+    fn send(&mut self, encoded: EncodedFrame, info: EncoderInfo, now: i64) {
+        let frame_seq = self.frame_seq;
+        // Stamped after encode; a frame that cannot be sent keeps its
+        // number, so that viewers see the gap.
+        self.frame_seq = self.frame_seq.wrapping_add(1);
+        // The encoder carried the capture time in units of 100 ns.
+        let capture_us = encoded.timestamp.div_euclid(10);
+        let header = VideoFrameHeader {
+            frame_seq,
+            capture_ts_ms: wire_ms(capture_us),
+            flags: if encoded.keyframe {
+                VideoFlags::KEYFRAME
+            } else {
+                VideoFlags::EMPTY
+            },
+            layer: VideoLayer::BASE,
+            codec: VideoCodecId::from(encoded.codec),
+            width: u16::try_from(info.width).unwrap_or(u16::MAX),
+            height: u16::try_from(info.height).unwrap_or(u16::MAX),
+        };
+        let prefix = match pack_prefix(self.track, &header, encoded.data.len()) {
+            Ok(prefix) => prefix,
+            Err(_) => {
+                self.drops.add(SendDrop::TooLarge);
+                self.controller.on_encoder_drop();
+                self.force_keyframe = true;
+                return;
+            }
+        };
+        let keyframe = encoded.keyframe;
+        // The encoder's buffer becomes the payload without a copy.
+        let payload = Bytes::from(encoded.data);
+        let len = prefix.len() + payload.len();
+        self.controller.on_enqueued(len);
+        self.peak_outstanding = self
+            .peak_outstanding
+            .max(self.controller.outstanding_bytes());
+        let completion = FrameCompletion::new(Arc::clone(&self.counters), len as u64);
+        self.transport.send_frame(OutgoingFrame {
+            track: self.track,
+            header,
+            prefix,
+            payload,
+            completion,
+        });
+        self.frames_sent = self.frames_sent.saturating_add(1);
+        if keyframe {
+            self.keyframes_sent = self.keyframes_sent.saturating_add(1);
+        }
+        self.sent.add(now, len);
+    }
+
+    fn publish_stats(&mut self, shared: &SendShared, now: i64, force: bool) {
+        if !force
+            && self
+                .last_stats_us
+                .is_some_and(|last| now.saturating_sub(last) < STATS_INTERVAL_US)
+        {
+            return;
+        }
+        self.last_stats_us = Some(now);
+        self.sent.roll(now);
+        self.encode_time.roll(now);
+        let paced = shared.frames_paced.load(Ordering::Acquire);
+        match self.paced_at {
+            Some((at, count)) if now.saturating_sub(at) >= RATE_WINDOW_US => {
+                self.fps_captured =
+                    paced.saturating_sub(count) as f64 * 1e6 / now.saturating_sub(at) as f64;
+                self.paced_at = Some((now, paced));
+            }
+            Some(_) => {}
+            None => self.paced_at = Some((now, paced)),
+        }
+        let mut drops = self.drops;
+        drops.add_n(
+            SendDrop::Pacing,
+            shared.drops_pacing.load(Ordering::Acquire),
+        );
+        drops.add_n(
+            SendDrop::TooSmall,
+            shared.drops_too_small.load(Ordering::Acquire),
+        );
+        drops.add_n(
+            SendDrop::Superseded,
+            shared.drops_superseded.load(Ordering::Acquire),
+        );
+        let (width, height) = self
+            .encoder
+            .as_ref()
+            .map_or((0, 0), |active| (active.info.width, active.info.height));
+        let stats = SendStats {
+            at_us: now,
+            width,
+            height,
+            target_fps: shared.fps.load(Ordering::Acquire),
+            fps_captured: self.fps_captured,
+            fps_sent: self.sent.events_per_s(),
+            bitrate_sent_bps: self.sent.bits_per_s(),
+            encoder: self.encoder.as_ref().map(|active| active.info),
+            software_fallback: self.use_software,
+            encoders_created: self.encoders_created,
+            frames_sent: self.frames_sent,
+            keyframes_sent: self.keyframes_sent,
+            keyframe_requests: shared.keyframe_requests.load(Ordering::Acquire),
+            keyframe_requests_coalesced: shared.keyframe_requests_coalesced.load(Ordering::Acquire),
+            drops,
+            encode_mean_us: self.encode_time.mean_us(),
+            encode_max_us: self.encode_time.max_us(),
+            controller: self.controller.stats(),
+            peak_outstanding_bytes: self.peak_outstanding,
+        };
+        *lock(&shared.stats) = stats;
+    }
+}
+
+/// The frame as the encoder takes it: scaled to the encode size when it is
+/// in memory, as it is otherwise. `None` when it cannot be scaled.
+fn prepare(frame: GpuFrame, width: u32, height: u32) -> Option<GpuFrame> {
+    match &frame.surface {
+        Surface::I420(planes) if planes.width() != width || planes.height() != height => {
+            let scaled = scale_i420(planes, width, height).ok()?;
+            Some(GpuFrame::from_i420(scaled, frame.timestamp))
+        }
+        _ => Some(frame),
+    }
+}

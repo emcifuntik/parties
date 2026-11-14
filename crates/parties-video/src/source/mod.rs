@@ -1,0 +1,120 @@
+//! Video sources: what a send pipeline captures from.
+//!
+//! A [`VideoSource`] yields [`CapturedFrame`]s, each with its capture time
+//! on the pipelines' clock ([`crate::clock`]). It captures at its own rate
+//! (a display's refresh rate, a camera format's frame rate); the pipeline
+//! owns the pacing and thins that down to the share's frame rate
+//! ([`crate::pacing`]). A source may use the rate it is told as a hint to
+//! capture less ([`VideoSource::set_rate`]).
+//!
+//! | Source | Module | Platform | State |
+//! |---|---|---|---|
+//! | Moving test pattern | [`synthetic`] | All | Complete, tested; for tests and a headless client |
+//! | Screen or window | `windows::screen` | Windows | Windows Graphics Capture; written and compiled, never run (it needs the screen) |
+//! | Camera | `windows::camera` | Windows | Media Foundation; written and compiled, never run (it needs a camera) |
+//! | What can be shared | [`targets`], `windows::enumerate` | Windows | The picker's lists; the filters are pure and tested on scripted lists, the enumeration itself is never run |
+//!
+//! The sound of a shared screen or window is not captured here: see
+//! [`crate::stream_audio`].
+
+pub mod camera_format;
+pub mod synthetic;
+pub mod targets;
+#[cfg(windows)]
+pub mod windows;
+
+use core::time::Duration;
+
+use parties_encdec::GpuFrame;
+use thiserror::Error;
+
+/// What kind of thing a source captures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SourceKind {
+    /// A whole display.
+    Screen,
+    /// One window.
+    Window,
+    /// A camera.
+    Camera,
+    /// A generated pattern.
+    Synthetic,
+}
+
+/// What a pipeline asks of its source when it starts it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SourceRequest {
+    /// The frame rate of the share. A source may capture faster; the
+    /// pipeline drops the excess.
+    pub fps: u32,
+    /// The largest size the share will be encoded at, when the source can
+    /// choose (a camera's format). Larger frames are scaled down by the
+    /// pipeline.
+    pub max_size: Option<(u32, u32)>,
+}
+
+/// One captured picture.
+#[derive(Clone, Debug)]
+pub struct CapturedFrame {
+    /// The picture: a Direct3D 11 texture from Windows capture, planes in
+    /// memory from the synthetic source.
+    pub frame: GpuFrame,
+    /// When it was captured, on [`crate::clock::now_us`].
+    pub capture_us: i64,
+}
+
+/// Why a source cannot go on.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[non_exhaustive]
+pub enum SourceError {
+    /// What was captured is gone: the window was closed, the display
+    /// unplugged, the camera removed. The share ends.
+    #[error("the captured {0:?} is gone")]
+    Closed(SourceKind),
+    /// The capture device is lost (a driver reset). The share may be
+    /// restarted with a new source.
+    #[error("the capture device is lost")]
+    DeviceLost,
+    /// The source cannot be used on this machine or now.
+    #[error("the source is not available: {0}")]
+    Unavailable(&'static str),
+    /// A call into the operating system failed.
+    #[error("{operation} failed with code {code:#x}")]
+    Platform {
+        /// The call, by its name in the platform's documentation.
+        operation: &'static str,
+        /// The status it returned (an `HRESULT` on Windows).
+        code: i64,
+    },
+}
+
+/// A source of video. See the [module documentation](self).
+///
+/// One thread owns a source at a time: the pipeline's capture thread.
+pub trait VideoSource: Send {
+    /// What it captures.
+    fn kind(&self) -> SourceKind;
+
+    /// Starts capturing.
+    ///
+    /// # Errors
+    ///
+    /// Why the source cannot capture.
+    fn start(&mut self, request: &SourceRequest) -> Result<(), SourceError>;
+
+    /// The next captured frame, waiting up to `timeout` for one.
+    /// `Ok(None)`: nothing was captured within it (a static screen gives
+    /// nothing new).
+    ///
+    /// # Errors
+    ///
+    /// Why the source cannot go on; the pipeline stops capturing.
+    fn next_frame(&mut self, timeout: Duration) -> Result<Option<CapturedFrame>, SourceError>;
+
+    /// The share's frame rate changed. A hint; the pipeline paces anyway.
+    fn set_rate(&mut self, _fps: u32) {}
+
+    /// Stops capturing and releases what the source holds. Called once by
+    /// the pipeline; dropping the source must do the same.
+    fn stop(&mut self) {}
+}

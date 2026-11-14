@@ -1,0 +1,245 @@
+//! The lists of the share picker on Windows: displays, windows, cameras.
+//!
+//! **Written and compiled, never run** (see the [parent module](super)).
+//! The window filters are pure and tested
+//! ([`filter_windows`](crate::source::targets::filter_windows)); this
+//! module only reads what the system reports. Thumbnails are not taken
+//! here: they are captures, and belong to the picker's own use of
+//! [`super::screen`].
+
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows::Win32::Graphics::Gdi::{
+    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
+};
+use windows::Win32::Media::MediaFoundation::{
+    IMFActivate, MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
+    MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID,
+    MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK, MFCreateAttributes,
+    MFEnumDeviceSources,
+};
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::Threading::{
+    GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    QueryFullProcessImageNameW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GWL_EXSTYLE, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
+    GetWindowThreadProcessId, IsWindowVisible, WS_EX_TOOLWINDOW,
+};
+use windows::core::{BOOL, GUID, PWSTR};
+
+use super::camera::ensure_media_foundation;
+use super::platform_error;
+use crate::limits::MAX_SHARE_TARGETS;
+use crate::source::SourceError;
+use crate::source::targets::{
+    CameraTarget, ScreenTarget, WindowInfo, WindowTarget, filter_windows,
+};
+
+/// `MONITORINFOF_PRIMARY`.
+const MONITOR_PRIMARY: u32 = 1;
+
+/// The displays, in the system's order.
+#[must_use]
+pub fn screens() -> Vec<ScreenTarget> {
+    extern "system" fn each(monitor: HMONITOR, _dc: HDC, _rect: *mut RECT, data: LPARAM) -> BOOL {
+        // SAFETY: `data` is the address of the vector `screens` passes,
+        // alive and not otherwise borrowed during the enumeration.
+        #[allow(unsafe_code)]
+        let list = unsafe { &mut *(data.0 as *mut Vec<ScreenTarget>) };
+        if list.len() >= MAX_SHARE_TARGETS {
+            return BOOL::from(false);
+        }
+        let mut info = MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = core::mem::size_of::<MONITORINFOEXW>() as u32;
+        // SAFETY: `info` is a MONITORINFOEXW with its size set, which the
+        // call accepts in place of a MONITORINFO.
+        #[allow(unsafe_code)]
+        let ok = unsafe { GetMonitorInfoW(monitor, (&raw mut info).cast::<MONITORINFO>()) };
+        if ok.as_bool() {
+            let rect = info.monitorInfo.rcMonitor;
+            let name_len = info
+                .szDevice
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(info.szDevice.len());
+            list.push(ScreenTarget {
+                id: monitor.0 as usize as u64,
+                name: String::from_utf16_lossy(&info.szDevice[..name_len]),
+                width: (rect.right - rect.left).unsigned_abs(),
+                height: (rect.bottom - rect.top).unsigned_abs(),
+                primary: info.monitorInfo.dwFlags & MONITOR_PRIMARY != 0,
+            });
+        }
+        BOOL::from(true)
+    }
+
+    let mut list: Vec<ScreenTarget> = Vec::new();
+    // SAFETY: the callback matches `MONITORENUMPROC` and uses `data` only
+    // as the vector passed here, which outlives the synchronous call.
+    #[allow(unsafe_code)]
+    let _ = unsafe { EnumDisplayMonitors(None, None, Some(each), LPARAM(&raw mut list as isize)) };
+    list
+}
+
+/// What the system reports of one window.
+fn window_info(window: HWND) -> WindowInfo {
+    // SAFETY: every call below takes any window handle and only reads; the
+    // buffers are sized as the calls are told.
+    #[allow(unsafe_code)]
+    unsafe {
+        let visible = IsWindowVisible(window).as_bool();
+        let mut cloaked = 0_u32;
+        let cloaked = DwmGetWindowAttribute(
+            window,
+            DWMWA_CLOAKED,
+            (&raw mut cloaked).cast(),
+            core::mem::size_of::<u32>() as u32,
+        )
+        .is_ok()
+            && cloaked != 0;
+        let length = GetWindowTextLengthW(window).max(0) as usize;
+        let mut title = vec![0_u16; length.min(1024) + 1];
+        let copied = GetWindowTextW(window, &mut title).max(0) as usize;
+        let ex_style = GetWindowLongPtrW(window, GWL_EXSTYLE) as u32;
+        let mut process_id = 0_u32;
+        GetWindowThreadProcessId(window, Some(&mut process_id));
+        WindowInfo {
+            id: window.0 as usize as u64,
+            title: String::from_utf16_lossy(&title[..copied.min(title.len())]),
+            process_name: process_name(process_id),
+            process_id,
+            visible,
+            cloaked,
+            tool_window: ex_style & WS_EX_TOOLWINDOW.0 != 0,
+        }
+    }
+}
+
+/// The file name of a process's executable, when it can be read.
+fn process_name(process_id: u32) -> Option<String> {
+    // SAFETY: the process handle is opened for a limited query, used for
+    // one call with a buffer of the size it is told, and closed.
+    #[allow(unsafe_code)]
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id).ok()?;
+        let mut buffer = [0_u16; 1024];
+        let mut length = buffer.len() as u32;
+        let result = QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            PWSTR(buffer.as_mut_ptr()),
+            &mut length,
+        );
+        let _ = CloseHandle(process);
+        result.ok()?;
+        let path = String::from_utf16_lossy(&buffer[..(length as usize).min(buffer.len())]);
+        path.rsplit(['\\', '/']).next().map(str::to_owned)
+    }
+}
+
+/// The windows the picker offers, front to back, filtered
+/// ([`filter_windows`]).
+#[must_use]
+pub fn windows() -> Vec<WindowTarget> {
+    extern "system" fn each(window: HWND, data: LPARAM) -> BOOL {
+        // SAFETY: `data` is the address of the vector `windows` passes,
+        // alive and not otherwise borrowed during the enumeration.
+        #[allow(unsafe_code)]
+        let list = unsafe { &mut *(data.0 as *mut Vec<WindowInfo>) };
+        list.push(window_info(window));
+        // A bound on what is read; the filter keeps fewer.
+        BOOL::from(list.len() < 8 * MAX_SHARE_TARGETS)
+    }
+
+    let mut all: Vec<WindowInfo> = Vec::new();
+    // SAFETY: the callback matches `WNDENUMPROC` and uses `data` only as
+    // the vector passed here, which outlives the synchronous call.
+    #[allow(unsafe_code)]
+    let _ = unsafe { EnumWindows(Some(each), LPARAM(&raw mut all as isize)) };
+    // SAFETY: no arguments.
+    #[allow(unsafe_code)]
+    let own = unsafe { GetCurrentProcessId() };
+    filter_windows(all, own)
+}
+
+/// Reads a string attribute of a device.
+fn device_string(device: &IMFActivate, key: &GUID) -> Option<String> {
+    let mut value = PWSTR::null();
+    let mut length = 0_u32;
+    // SAFETY: a live activation object; the outputs are valid to write to,
+    // and the string it allocates is freed below.
+    #[allow(unsafe_code)]
+    unsafe {
+        device
+            .GetAllocatedString(key, &mut value, &mut length)
+            .ok()?;
+        let text = value.to_string().ok();
+        CoTaskMemFree(Some(value.0.cast()));
+        text
+    }
+}
+
+/// The video capture devices.
+///
+/// # Errors
+///
+/// [`SourceError::Platform`] when Media Foundation cannot list them.
+pub fn cameras() -> Result<Vec<CameraTarget>, SourceError> {
+    ensure_media_foundation()?;
+    let mut attributes = None;
+    // SAFETY: `attributes` is valid to write the new store to.
+    #[allow(unsafe_code)]
+    unsafe { MFCreateAttributes(&mut attributes, 1) }
+        .map_err(|error| platform_error("MFCreateAttributes", &error))?;
+    let attributes = attributes.ok_or(SourceError::Unavailable("no attribute store"))?;
+    // SAFETY: valid key and value.
+    #[allow(unsafe_code)]
+    unsafe {
+        attributes.SetGUID(
+            &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
+            &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID,
+        )
+    }
+    .map_err(|error| platform_error("IMFAttributes::SetGUID", &error))?;
+    let mut devices: *mut Option<IMFActivate> = core::ptr::null_mut();
+    let mut count = 0_u32;
+    // SAFETY: the outputs are valid to write to; the array the call
+    // allocates is read and freed below.
+    #[allow(unsafe_code)]
+    unsafe { MFEnumDeviceSources(&attributes, &mut devices, &mut count) }
+        .map_err(|error| platform_error("MFEnumDeviceSources", &error))?;
+    let mut list = Vec::new();
+    if devices.is_null() {
+        return Ok(list);
+    }
+    for index in 0..count as usize {
+        // SAFETY: `devices` holds `count` entries; each is taken out once,
+        // which moves its reference here to be released on drop.
+        #[allow(unsafe_code)]
+        let device = unsafe { (*devices.add(index)).take() };
+        let Some(device) = device else { continue };
+        if list.len() >= MAX_SHARE_TARGETS {
+            continue;
+        }
+        let id = device_string(
+            &device,
+            &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
+        );
+        let name = device_string(&device, &MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME);
+        if let Some(id) = id {
+            list.push(CameraTarget {
+                name: name.unwrap_or_else(|| id.clone()),
+                id,
+            });
+        }
+    }
+    // SAFETY: the array was allocated by the call above; every entry was
+    // taken out.
+    #[allow(unsafe_code)]
+    unsafe {
+        CoTaskMemFree(Some(devices.cast()));
+    }
+    Ok(list)
+}

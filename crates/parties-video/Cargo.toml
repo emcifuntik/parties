@@ -1,0 +1,91 @@
+[package]
+name = "parties-video"
+description = "Video of Parties 2.0: capture sources, the send and receive pipelines around the codec library and the ported flow control, frames for display and per-stream statistics."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# This is one of the platform crates that may use `unsafe`
+# (docs/rust-rewrite/02-target-architecture.md section 3,
+# docs/rust-rewrite/11-quality-and-release.md section 3), so it declares its
+# own lint table instead of `workspace = true`: the workspace table with
+# `unsafe_code` lowered from `forbid` to `deny`. Every block that needs it is
+# in the Windows capture modules, carries `#[allow(unsafe_code)]` and a
+# `SAFETY:` comment that states the invariant; `undocumented_unsafe_blocks`
+# keeps the comment mandatory. The pipelines themselves have none.
+[lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+# OpenH264's build (through `parties-encdec`) archives objects of the same
+# name from several directories, and the MSVC linker says so on every link of
+# a test binary (LNK4255). The message is about the dependency's archive.
+linker_messages = "allow"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+undocumented_unsafe_blocks = "deny"
+
+[dependencies]
+# The codec library: encoder and decoder traits, frames, the registry.
+parties-encdec = { path = "../parties-encdec" }
+# The ported flow control: the send controller, the receive router with its
+# reorder buffers and playout clocks.
+parties-media = { path = "../parties-media" }
+# The wire: the video stream header, keyframe requests, track ids, limits.
+parties-proto = { path = "../parties-proto" }
+# Reference-counted byte buffers: an encoded frame goes to the transport and
+# a received one to the decoder without a copy (the transport's own type).
+bytes = { version = "1", default-features = false, features = ["std"] }
+# Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
+thiserror = { version = "2", default-features = false, features = ["std"] }
+
+# Capture on Windows (MIT OR Apache-2.0): Windows Graphics Capture for screens
+# and windows, Media Foundation for cameras, the window list for the picker.
+# The version is the one `parties-encdec` uses, so that the Direct3D 11
+# texture a capture hands over is the type its encoders take.
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.62"
+default-features = false
+features = [
+    "std",
+    "Foundation",
+    "Graphics",
+    "Graphics_Capture",
+    "Graphics_DirectX",
+    "Graphics_DirectX_Direct3D11",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+    "Win32_System_WinRT",
+    "Win32_System_WinRT_Direct3D11",
+    "Win32_System_WinRT_Graphics_Capture",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+[dev-dependencies]
+# Makes the AV1 bitstreams of the AV1 round trip in code (BSD-2-Clause), as
+# `parties-encdec`'s tests do: no software AV1 encoder is registered, and
+# none touches a GPU. Without its assembly, binaries and threading it builds
+# with cargo alone.
+rav1e = { version = "0.8", default-features = false }
+
+# The ignored GPU tests (`tests/capture.rs`) make a Direct3D 12 device for the
+# decoders that hand out GPU surfaces: the same crate and version as above.
+[target.'cfg(windows)'.dev-dependencies.windows]
+version = "0.62"
+default-features = false
+features = ["std", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D12"]

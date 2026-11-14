@@ -1,0 +1,268 @@
+//! The statistics of a stream, as plain data: what the stream's card of the
+//! diagnostics overlay shows. A pipeline publishes them at most every
+//! [`STATS_INTERVAL_US`](crate::limits::STATS_INTERVAL_US); reading them
+//! never waits for the pipeline's threads beyond copying the last snapshot.
+
+use parties_encdec::{DecoderInfo, EncoderInfo};
+use parties_media::{VideoReceiveStats, VideoSendStats};
+
+/// Why the send pipeline dropped a frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SendDrop {
+    /// Captured earlier than the frame rate allows (the pacer).
+    Pacing,
+    /// Smaller than [`MIN_ENCODE_DIMENSION`](crate::limits::MIN_ENCODE_DIMENSION).
+    TooSmall,
+    /// Replaced by a newer capture before the encoder took it.
+    Superseded,
+    /// Skipped by the send controller's admission: too much is outstanding.
+    Admission,
+    /// No encoder could be made.
+    NoEncoder,
+    /// The frame could not be scaled or converted for the encoder.
+    Convert,
+    /// The encoder failed on it.
+    EncodeFailed,
+    /// The encoder took it and gave nothing back (its rate control skipped
+    /// it).
+    EncoderSkipped,
+    /// The encoded frame is longer than a frame stream may be.
+    TooLarge,
+    /// The transport could not send it (reported when it says so).
+    SendFailed,
+}
+
+impl SendDrop {
+    /// Every reason, in the order of [`SendDrops`].
+    pub const ALL: [Self; 10] = [
+        Self::Pacing,
+        Self::TooSmall,
+        Self::Superseded,
+        Self::Admission,
+        Self::NoEncoder,
+        Self::Convert,
+        Self::EncodeFailed,
+        Self::EncoderSkipped,
+        Self::TooLarge,
+        Self::SendFailed,
+    ];
+
+    const fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// Frames dropped by the send pipeline, by reason, since it started.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct SendDrops([u64; SendDrop::ALL.len()]);
+
+impl SendDrops {
+    /// The count of one reason.
+    #[must_use]
+    pub const fn get(&self, reason: SendDrop) -> u64 {
+        self.0[reason.index()]
+    }
+
+    /// Counts one more.
+    pub const fn add(&mut self, reason: SendDrop) {
+        self.0[reason.index()] = self.0[reason.index()].saturating_add(1);
+    }
+
+    /// Counts `count` more.
+    pub const fn add_n(&mut self, reason: SendDrop, count: u64) {
+        self.0[reason.index()] = self.0[reason.index()].saturating_add(count);
+    }
+
+    /// All reasons together.
+    #[must_use]
+    pub fn total(&self) -> u64 {
+        self.0.iter().fold(0_u64, |sum, n| sum.saturating_add(*n))
+    }
+}
+
+/// Why the receive pipeline dropped a frame or a picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ReceiveDrop {
+    /// The router thread's event queue was full.
+    EventQueueFull,
+    /// A delta frame arrived while the decoder waited for a keyframe.
+    AwaitingKeyframe,
+    /// Queued frames thrown away at a discontinuity of the sequence.
+    Discontinuity,
+    /// Queued frames before the newest keyframe, dropped by the backlog
+    /// rule.
+    BacklogTrimmed,
+    /// Queued frames thrown away because the backlog was too long or too
+    /// old with no keyframe to jump to.
+    BacklogFlushed,
+    /// Queued frames thrown away because the decode queue reached
+    /// [`DECODE_QUEUE_MAX_FRAMES`](crate::limits::DECODE_QUEUE_MAX_FRAMES).
+    DecodeQueueFull,
+    /// The decoder refused a frame (and the frames queued behind it).
+    DecodeFailed,
+    /// No decoder could be made.
+    NoDecoder,
+    /// A frame of a codec this library does not know.
+    UnknownCodec,
+    /// A picture replaced in the latest picture slot before anyone read it.
+    PictureSuperseded,
+    /// A picture pushed out of a full picture queue.
+    PictureQueueFull,
+}
+
+impl ReceiveDrop {
+    /// Every reason, in the order of [`ReceiveDrops`].
+    pub const ALL: [Self; 11] = [
+        Self::EventQueueFull,
+        Self::AwaitingKeyframe,
+        Self::Discontinuity,
+        Self::BacklogTrimmed,
+        Self::BacklogFlushed,
+        Self::DecodeQueueFull,
+        Self::DecodeFailed,
+        Self::NoDecoder,
+        Self::UnknownCodec,
+        Self::PictureSuperseded,
+        Self::PictureQueueFull,
+    ];
+
+    const fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// Frames and pictures dropped by the receive pipeline, by reason, since it
+/// started.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ReceiveDrops([u64; ReceiveDrop::ALL.len()]);
+
+impl ReceiveDrops {
+    /// The count of one reason.
+    #[must_use]
+    pub const fn get(&self, reason: ReceiveDrop) -> u64 {
+        self.0[reason.index()]
+    }
+
+    /// Counts one more.
+    pub const fn add(&mut self, reason: ReceiveDrop) {
+        self.add_n(reason, 1);
+    }
+
+    /// Counts `count` more.
+    pub const fn add_n(&mut self, reason: ReceiveDrop, count: u64) {
+        self.0[reason.index()] = self.0[reason.index()].saturating_add(count);
+    }
+
+    /// All reasons together.
+    #[must_use]
+    pub fn total(&self) -> u64 {
+        self.0.iter().fold(0_u64, |sum, n| sum.saturating_add(*n))
+    }
+
+    /// Adds every count of `other`.
+    pub fn merge(&mut self, other: &Self) {
+        for (mine, theirs) in self.0.iter_mut().zip(other.0) {
+            *mine = mine.saturating_add(theirs);
+        }
+    }
+}
+
+/// The statistics of a send pipeline.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SendStats {
+    /// When the snapshot was taken ([`crate::clock::now_us`]).
+    pub at_us: i64,
+    /// The size frames are encoded at, 0 by 0 before the first.
+    pub width: u32,
+    /// See [`width`](Self::width).
+    pub height: u32,
+    /// The frame rate asked for.
+    pub target_fps: u32,
+    /// Frames per second the source delivered.
+    pub fps_captured: f64,
+    /// Frames per second handed to the transport.
+    pub fps_sent: f64,
+    /// Bits per second handed to the transport, stream headers included.
+    pub bitrate_sent_bps: f64,
+    /// The encoder in use, if there is one.
+    pub encoder: Option<EncoderInfo>,
+    /// Whether the encoder came from the software codecs after the
+    /// hardware failed.
+    pub software_fallback: bool,
+    /// Encoders made since the start (the first included).
+    pub encoders_created: u64,
+    /// Frames handed to the transport.
+    pub frames_sent: u64,
+    /// Keyframes among them.
+    pub keyframes_sent: u64,
+    /// Keyframe requests of viewers that arrived.
+    pub keyframe_requests: u64,
+    /// Those that were dropped by the cooldown.
+    pub keyframe_requests_coalesced: u64,
+    /// Frames dropped, by reason.
+    pub drops: SendDrops,
+    /// The mean encode time of the last window, in microseconds.
+    pub encode_mean_us: i64,
+    /// The longest encode of the last window, in microseconds.
+    pub encode_max_us: i64,
+    /// The send controller's own view: adapted bitrate, outstanding bytes,
+    /// round-trip time, queueing delay, goodput, loss.
+    pub controller: VideoSendStats,
+    /// The most bytes that were outstanding at once since the start.
+    pub peak_outstanding_bytes: i64,
+}
+
+/// The statistics of a receive pipeline.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ReceiveStats {
+    /// When the snapshot was taken ([`crate::clock::now_us`]).
+    pub at_us: i64,
+    /// The size of the last picture, 0 by 0 before the first.
+    pub width: u32,
+    /// See [`width`](Self::width).
+    pub height: u32,
+    /// Complete frames per second that arrived.
+    pub fps_received: f64,
+    /// Pictures per second the decoder produced.
+    pub fps_decoded: f64,
+    /// Bits per second of the frames that arrived (payloads).
+    pub bitrate_received_bps: f64,
+    /// The decoder in use, if there is one.
+    pub decoder: Option<DecoderInfo>,
+    /// Whether the vendor GPU decoders are off for this stream after a lost
+    /// device.
+    pub hardware_disabled: bool,
+    /// Decoders made since the start.
+    pub decoders_created: u64,
+    /// Complete frames that arrived.
+    pub frames_received: u64,
+    /// Keyframes among them.
+    pub keyframes_received: u64,
+    /// Pictures decoded.
+    pub pictures_decoded: u64,
+    /// Frames whose payload had to be copied into the decoder's buffer
+    /// (`parties-encdec` takes an owned `Vec`; see
+    /// [`crate::receive`]).
+    pub payload_copies: u64,
+    /// Frames and pictures dropped, by reason.
+    pub drops: ReceiveDrops,
+    /// The router's counters: frames delivered, keyframe requests sent and
+    /// paced, the playout delay.
+    pub router: VideoReceiveStats,
+    /// The mean decode time of the last window, in microseconds.
+    pub decode_mean_us: i64,
+    /// The longest decode of the last window, in microseconds.
+    pub decode_max_us: i64,
+    /// The mean time from capture to picture of the last window, in
+    /// microseconds, on the sender's clock as the header carries it. Only
+    /// meaningful when sender and receiver share a clock (tests) or after
+    /// the engine corrects for the offset.
+    pub latency_mean_us: i64,
+    /// Freezes (gaps of at least [`FREEZE_US`](crate::limits::FREEZE_US)
+    /// between pictures) that ended.
+    pub freezes: u64,
+    /// The longest of them, in microseconds.
+    pub longest_freeze_us: i64,
+    /// Whether the stream is frozen now.
+    pub frozen: bool,
+}

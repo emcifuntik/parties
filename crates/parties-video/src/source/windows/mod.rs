@@ -1,0 +1,84 @@
+//! Capture on Windows: Windows Graphics Capture for screens and windows
+//! ([`screen`]), Media Foundation for cameras ([`camera`]), and the lists
+//! of what can be shared ([`enumerate`]).
+//!
+//! **Written and compiled, never run**: the work this crate was written in
+//! could not touch the screen, a camera or a GPU. The tests that would run
+//! them are `#[ignore]`d (`tests/capture.rs`).
+//!
+//! Every `unsafe` block here calls into the operating system and states,
+//! in its `SAFETY:` comment, why its arguments are valid.
+
+pub mod camera;
+pub mod enumerate;
+pub mod screen;
+
+use windows::Win32::Foundation::HMODULE;
+use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device,
+};
+use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+
+use super::SourceError;
+
+/// A failed call as a [`SourceError`].
+pub(crate) fn platform_error(operation: &'static str, error: &windows::core::Error) -> SourceError {
+    let code = error.code();
+    // DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET.
+    if code.0 as u32 == 0x887A_0005 || code.0 as u32 == 0x887A_0007 {
+        return SourceError::DeviceLost;
+    }
+    SourceError::Platform {
+        operation,
+        code: i64::from(code.0),
+    }
+}
+
+/// Joins this thread to the multithreaded COM apartment, once per thread.
+/// A thread already in an apartment keeps it.
+pub(crate) fn ensure_com() {
+    thread_local! {
+        static JOINED: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+    }
+    JOINED.with(|joined| {
+        if !joined.get() {
+            // SAFETY: no reserved argument is passed; the call only sets the
+            // apartment of this thread. Its result is ignored: S_FALSE (already
+            // joined) and RPC_E_CHANGED_MODE (a single-threaded apartment)
+            // both leave a usable apartment, and the thread never leaves it.
+            #[allow(unsafe_code)]
+            let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+            joined.set(true);
+        }
+    });
+}
+
+/// A hardware Direct3D 11 device on the default adapter, with the BGRA
+/// support capture needs.
+///
+/// # Errors
+///
+/// [`SourceError::Platform`] when no device can be made.
+pub fn create_d3d11_device() -> Result<ID3D11Device, SourceError> {
+    let mut device = None;
+    // SAFETY: no adapter and no software module are passed, which the API
+    // allows with a hardware driver type; `device` is valid to write the new
+    // device to; the feature level and context outputs are not asked for.
+    #[allow(unsafe_code)]
+    unsafe {
+        D3D11CreateDevice(
+            None,
+            D3D_DRIVER_TYPE_HARDWARE,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            None,
+        )
+    }
+    .map_err(|error| platform_error("D3D11CreateDevice", &error))?;
+    device.ok_or(SourceError::Unavailable("no Direct3D 11 device"))
+}
