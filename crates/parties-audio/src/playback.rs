@@ -1,0 +1,484 @@
+//! The playback chain: audio packets in, stereo frames for the speakers
+//! out. A port of `AudioEngine::process_playback`
+//! (`client/src/audio_engine.cpp`) as a plain value.
+//!
+//! ```text
+//! packets -> jitter buffer and decoder per track -> voice mix (mono, make-up gain)
+//!              -> optional normalisation -> both channels -+
+//! packets -> jitter buffer and decoder per track -> auxiliary mix ---+-> limiter -> echo hook -> out
+//! cues ---------------------------------------------------------------+
+//! ```
+//!
+//! The chain owns no device, thread or clock. Whoever drives it pushes the
+//! packets that arrived and asks for the frames the device will need next;
+//! each 20 ms of output asked for is one tick of every jitter buffer, as in
+//! the C++, where the playback callback pulled the mixers.
+//!
+//! # Where this differs from the C++
+//!
+//! - The auxiliary mix may be stereo.
+//! - The cues are a source of this chain; the C++ played them on a device
+//!   of their own. They are heard while deafened.
+//! - Screen-share audio (`StreamAudioPlayer`) is not here: it comes with
+//!   the video work.
+//! - Normalisation works on blocks of at most 10 ms; the C++ worked on
+//!   whatever the device callback asked for.
+//! - A packet marked as end-to-end encrypted is dropped, as
+//!   `docs/rust-rewrite/03-protocol-v2.md` section 6.1 requires of a
+//!   receiver without a key.
+
+use std::sync::Arc;
+
+use parties_proto::media::{AudioFlags, AudioHeader};
+
+use crate::codec::ChannelLayout;
+use crate::constants::{FRAME_SIZE, SILENCE_RMS, clamp_position};
+use crate::echo::EchoCanceller;
+use crate::level::rms;
+use crate::mixer::{MixerConfig, MixerPush, VoiceMixer};
+use crate::sounds::{CuePlayer, SoundBank};
+
+/// The normalisation target of a new client, as a slider position
+/// (`normalize_target_{0.8f}`).
+pub const DEFAULT_NORMALIZE_TARGET: f32 = 0.8;
+
+/// How fast the normalisation gain follows the level, per block
+/// (`alpha = 0.05f`).
+const NORMALIZE_SMOOTHING: f32 = 0.05;
+
+/// The range of the normalisation gain (`std::clamp(desired_gain, 0.1f,
+/// 10.0f)`).
+const NORMALIZE_GAIN_RANGE: (f32, f32) = (0.1, 10.0);
+
+/// Which mix a track belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MixKind {
+    /// A microphone: the voice mix.
+    Voice,
+    /// Music, a sound board, a plugin: the auxiliary mix.
+    Aux,
+}
+
+/// What became of a packet given to [`PlaybackChain::push`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaybackPush {
+    /// The mixer took it and says what it did.
+    Mixer(MixerPush),
+    /// The packet is marked as end-to-end encrypted and there is no key.
+    Encrypted,
+}
+
+impl PlaybackPush {
+    /// Whether the packet created the source of its track: the caller
+    /// applies the saved volume of that member now.
+    #[must_use]
+    pub const fn created(self) -> bool {
+        matches!(self, Self::Mixer(push) if push.created())
+    }
+
+    /// Whether the packet is queued for playing.
+    #[must_use]
+    pub const fn is_queued(self) -> bool {
+        matches!(self, Self::Mixer(push) if push.is_queued())
+    }
+}
+
+/// The playback chain. See the module documentation.
+#[derive(Debug)]
+pub struct PlaybackChain {
+    voice: VoiceMixer,
+    aux: VoiceMixer,
+    cues: Option<CuePlayer>,
+    deafened: bool,
+    normalize_enabled: bool,
+    normalize_target: f32,
+    /// The smoothed normalisation gain (`current_gain_`).
+    normalize_gain: f32,
+    voice_block: [f32; FRAME_SIZE],
+    aux_block: [f32; FRAME_SIZE * 2],
+    encrypted_dropped: u64,
+}
+
+impl PlaybackChain {
+    /// A chain with an empty voice mix and an empty auxiliary mix of the
+    /// given layout, without cues.
+    #[must_use]
+    pub fn new(aux_channels: ChannelLayout) -> Self {
+        Self {
+            voice: VoiceMixer::new(MixerConfig::VOICE),
+            aux: VoiceMixer::new(MixerConfig {
+                apply_makeup: false,
+                channels: aux_channels,
+            }),
+            cues: None,
+            deafened: false,
+            normalize_enabled: false,
+            normalize_target: DEFAULT_NORMALIZE_TARGET,
+            normalize_gain: 1.0,
+            voice_block: [0.0; FRAME_SIZE],
+            aux_block: [0.0; FRAME_SIZE * 2],
+            encrypted_dropped: 0,
+        }
+    }
+
+    /// Adds the cues of `bank` as a source.
+    #[must_use]
+    pub fn with_cues(mut self, bank: Arc<SoundBank>) -> Self {
+        self.cues = Some(CuePlayer::new(bank));
+        self
+    }
+
+    /// The voice mix, for volumes, compression, levels and counters.
+    #[must_use]
+    pub const fn voice(&self) -> &VoiceMixer {
+        &self.voice
+    }
+
+    /// The voice mix.
+    pub fn voice_mut(&mut self) -> &mut VoiceMixer {
+        &mut self.voice
+    }
+
+    /// The auxiliary mix.
+    #[must_use]
+    pub const fn aux(&self) -> &VoiceMixer {
+        &self.aux
+    }
+
+    /// The auxiliary mix.
+    pub fn aux_mut(&mut self) -> &mut VoiceMixer {
+        &mut self.aux
+    }
+
+    /// The mix of a kind.
+    pub fn mixer_mut(&mut self, kind: MixKind) -> &mut VoiceMixer {
+        match kind {
+            MixKind::Voice => &mut self.voice,
+            MixKind::Aux => &mut self.aux,
+        }
+    }
+
+    /// The cue player, when the chain has one.
+    pub fn cues_mut(&mut self) -> Option<&mut CuePlayer> {
+        self.cues.as_mut()
+    }
+
+    /// Turns all received sound off or on (`set_deafened`). While deafened
+    /// the mixers are not pulled, so their jitter buffers stand still.
+    pub fn set_deafened(&mut self, deafened: bool) {
+        self.deafened = deafened;
+    }
+
+    /// Whether received sound is off.
+    #[must_use]
+    pub const fn deafened(&self) -> bool {
+        self.deafened
+    }
+
+    /// Turns the normalisation of the voice mix on or off and sets its
+    /// target as a slider position between 0 and 1
+    /// (`set_normalize_enabled`, `set_normalize_target`). A target that is
+    /// not a number is ignored.
+    pub fn set_normalize(&mut self, enabled: bool, target: f32) {
+        self.normalize_enabled = enabled;
+        if let Some(target) = clamp_position(target, 1.0) {
+            self.normalize_target = target;
+        }
+    }
+
+    /// Packets dropped because they were marked as encrypted.
+    #[must_use]
+    pub const fn encrypted_dropped(&self) -> u64 {
+        self.encrypted_dropped
+    }
+
+    /// Takes an audio packet as it arrives: the header of its datagram and
+    /// its Opus payload. `kind` says which mix its track belongs to; the
+    /// control plane knows.
+    pub fn push(&mut self, kind: MixKind, header: &AudioHeader, payload: &[u8]) -> PlaybackPush {
+        if header.flags.contains(AudioFlags::ENCRYPTED) {
+            self.encrypted_dropped = self.encrypted_dropped.wrapping_add(1);
+            return PlaybackPush::Encrypted;
+        }
+        PlaybackPush::Mixer(
+            self.mixer_mut(kind)
+                .push_packet(header.track, header.seq, payload),
+        )
+    }
+
+    /// Renders the next frames for the speakers into `output`: interleaved
+    /// stereo at 48 kHz, any whole number of frames. `output` is
+    /// overwritten. `now_us` is a reading of a monotonic clock in
+    /// microseconds. `echo` gets what was rendered, as its reference.
+    pub fn render(&mut self, output: &mut [f32], now_us: i64, echo: &mut dyn EchoCanceller) {
+        output.fill(0.0);
+        for block in output.chunks_mut(FRAME_SIZE * 2) {
+            let frames = block.len() / 2;
+            if !self.deafened {
+                self.render_voice(block, frames, now_us);
+                self.render_aux(block, frames, now_us);
+            }
+            if let Some(cues) = &mut self.cues {
+                cues.mix_into(&mut block[..frames * 2], 2);
+            }
+            // The sources each stay within full scale; their sum may not.
+            for sample in block.iter_mut() {
+                *sample = sample.clamp(-1.0, 1.0);
+            }
+        }
+        echo.push_far_end(output);
+    }
+
+    /// The voice mix: mono, optionally normalised, onto both channels.
+    fn render_voice(&mut self, block: &mut [f32], frames: usize, now_us: i64) {
+        let mono = &mut self.voice_block[..frames];
+        self.voice.mix_output(mono, now_us);
+
+        if self.normalize_enabled {
+            let level = rms(mono);
+            if level > SILENCE_RMS {
+                // A power curve, so that the slider feels even.
+                let target = self.normalize_target.powi(3);
+                let desired =
+                    (target / level).clamp(NORMALIZE_GAIN_RANGE.0, NORMALIZE_GAIN_RANGE.1);
+                self.normalize_gain += NORMALIZE_SMOOTHING * (desired - self.normalize_gain);
+                for sample in mono.iter_mut() {
+                    *sample = (*sample * self.normalize_gain).clamp(-1.0, 1.0);
+                }
+            }
+        }
+
+        for (frame, &sample) in block.chunks_exact_mut(2).zip(mono.iter()) {
+            frame[0] = sample;
+            frame[1] = sample;
+        }
+    }
+
+    /// The auxiliary mix, added on top: no normalisation, no make-up gain.
+    fn render_aux(&mut self, block: &mut [f32], frames: usize, now_us: i64) {
+        match self.aux.config().channels {
+            ChannelLayout::Mono => {
+                let mono = &mut self.aux_block[..frames];
+                self.aux.mix_output(mono, now_us);
+                for (frame, &sample) in block.chunks_exact_mut(2).zip(mono.iter()) {
+                    frame[0] += sample;
+                    frame[1] += sample;
+                }
+            }
+            ChannelLayout::Stereo => {
+                let stereo = &mut self.aux_block[..frames * 2];
+                self.aux.mix_output(stereo, now_us);
+                for (mixed, &sample) in block.iter_mut().zip(stereo.iter()) {
+                    *mixed += sample;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use parties_proto::ids::TrackId;
+
+    use super::*;
+    use crate::codec::{Encoder, EncoderConfig};
+    use crate::constants::{MAX_OPUS_PACKET, OPUS_FRAME_SIZE, VOICE_OUTPUT_GAIN_DB, db_to_gain};
+    use crate::echo::NoEchoCanceller;
+    use crate::sounds::Cue;
+
+    /// Remembers what it was given as the far end.
+    #[derive(Default)]
+    struct RecordingEcho {
+        far_end: Vec<f32>,
+    }
+
+    impl EchoCanceller for RecordingEcho {
+        fn process_capture(&mut self, _block: &mut [f32; FRAME_SIZE]) -> bool {
+            false
+        }
+
+        fn push_far_end(&mut self, stereo: &[f32]) {
+            self.far_end.extend_from_slice(stereo);
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    fn encode(config: EncoderConfig, frames: usize, amplitude: f32) -> Vec<Vec<u8>> {
+        let mut encoder = Encoder::new(config).expect("encoder");
+        let channels = config.channels.count();
+        let mut packet = [0u8; MAX_OPUS_PACKET];
+        (0..frames)
+            .map(|frame| {
+                let mut pcm = vec![0.0; config.channels.frame_len()];
+                for i in 0..OPUS_FRAME_SIZE {
+                    let n = (frame * OPUS_FRAME_SIZE + i) as f32;
+                    let sample =
+                        amplitude * (n * 2.0 * std::f32::consts::PI * 330.0 / 48_000.0).sin();
+                    // Stereo: left only.
+                    pcm[i * channels] = sample;
+                }
+                let len = encoder.encode(&pcm, &mut packet).expect("encode");
+                packet[..len].to_vec()
+            })
+            .collect()
+    }
+
+    fn header(track: u32, seq: usize) -> AudioHeader {
+        AudioHeader {
+            track: TrackId(track),
+            seq: seq as u16,
+            timestamp: (seq * OPUS_FRAME_SIZE) as u32,
+            flags: AudioFlags::EMPTY,
+            level: 20,
+        }
+    }
+
+    /// Pushes one packet per 20 ms and renders in 10 ms blocks. Returns the
+    /// energy of the left and of the right channel after `skip` frames.
+    fn play(
+        chain: &mut PlaybackChain,
+        kind: MixKind,
+        packets: &[Vec<u8>],
+        skip: usize,
+    ) -> (f64, f64) {
+        let mut echo = NoEchoCanceller;
+        let mut output = [0.0_f32; FRAME_SIZE * 2];
+        let (mut left, mut right) = (0.0, 0.0);
+        for (seq, packet) in packets.iter().enumerate() {
+            chain.push(kind, &header(1, seq), packet);
+            for _ in 0..2 {
+                chain.render(&mut output, 0, &mut echo);
+                assert!(output.iter().all(|sample| (-1.0..=1.0).contains(sample)));
+                if seq >= skip {
+                    for frame in output.chunks_exact(2) {
+                        left += f64::from(frame[0]) * f64::from(frame[0]);
+                        right += f64::from(frame[1]) * f64::from(frame[1]);
+                    }
+                }
+            }
+        }
+        (left, right)
+    }
+
+    #[test]
+    fn voice_plays_on_both_channels_with_make_up_gain() {
+        let packets = encode(EncoderConfig::VOICE, 60, 0.1);
+        let mut chain = PlaybackChain::new(ChannelLayout::Mono);
+        let (left, right) = play(&mut chain, MixKind::Voice, &packets, 10);
+        assert!(left > 0.0);
+        assert_eq!(left, right);
+        // 50 frames of a sine of amplitude 0.1, times the make-up gain.
+        let gain = f64::from(db_to_gain(VOICE_OUTPUT_GAIN_DB));
+        let expected = 50.0 * 960.0 * 0.005 * gain * gain;
+        assert!(
+            (left / expected - 1.0).abs() < 0.3,
+            "{left} against {expected}"
+        );
+    }
+
+    #[test]
+    fn stereo_auxiliary_audio_keeps_its_sides_and_gets_no_make_up_gain() {
+        let packets = encode(EncoderConfig::AUX_STEREO, 60, 0.1);
+        let mut chain = PlaybackChain::new(ChannelLayout::Stereo);
+        let (left, right) = play(&mut chain, MixKind::Aux, &packets, 10);
+        let expected = 50.0 * 960.0 * 0.005;
+        assert!(
+            (left / expected - 1.0).abs() < 0.3,
+            "{left} against {expected}"
+        );
+        assert!(right < left * 0.01);
+    }
+
+    #[test]
+    fn mono_auxiliary_audio_plays_on_both_channels() {
+        let packets = encode(EncoderConfig::AUX_MONO, 60, 0.1);
+        let mut chain = PlaybackChain::new(ChannelLayout::Mono);
+        let (left, right) = play(&mut chain, MixKind::Aux, &packets, 10);
+        assert!(left > 1.0);
+        assert_eq!(left, right);
+    }
+
+    #[test]
+    fn deafened_is_silent_and_holds_the_jitter_buffers() {
+        let packets = encode(EncoderConfig::VOICE, 20, 0.1);
+        let mut chain = PlaybackChain::new(ChannelLayout::Mono);
+        chain.set_deafened(true);
+        assert!(chain.deafened());
+        let (left, right) = play(&mut chain, MixKind::Voice, &packets, 0);
+        assert_eq!((left, right), (0.0, 0.0));
+        assert_eq!(chain.voice().decode_stats().normal, 0);
+        chain.set_deafened(false);
+        let mut output = [0.0_f32; FRAME_SIZE * 2];
+        chain.render(&mut output, 0, &mut NoEchoCanceller);
+        assert_eq!(chain.voice().decode_stats().normal, 1);
+    }
+
+    #[test]
+    fn normalisation_brings_a_quiet_voice_up() {
+        let packets = encode(EncoderConfig::VOICE, 200, 0.02);
+        let mut plain = PlaybackChain::new(ChannelLayout::Mono);
+        let (unchanged, _) = play(&mut plain, MixKind::Voice, &packets, 150);
+        let mut normalised = PlaybackChain::new(ChannelLayout::Mono);
+        normalised.set_normalize(true, 0.8);
+        let (raised, _) = play(&mut normalised, MixKind::Voice, &packets, 150);
+        assert!(raised > unchanged * 9.0, "{raised} against {unchanged}");
+    }
+
+    #[test]
+    fn an_encrypted_packet_never_reaches_a_decoder() {
+        let mut chain = PlaybackChain::new(ChannelLayout::Mono);
+        let mut encrypted = header(1, 0);
+        encrypted.flags = AudioFlags::ENCRYPTED;
+        assert_eq!(
+            chain.push(MixKind::Voice, &encrypted, &[1, 2, 3]),
+            PlaybackPush::Encrypted
+        );
+        assert_eq!(chain.voice().source_count(), 0);
+        assert_eq!(chain.encrypted_dropped(), 1);
+        let pushed = chain.push(MixKind::Voice, &header(1, 0), &[]);
+        assert!(pushed.created() && pushed.is_queued());
+    }
+
+    #[test]
+    fn cues_play_while_deafened_and_the_sum_is_limited() {
+        let bank = Arc::new(SoundBank::embedded().expect("cues"));
+        let mut chain = PlaybackChain::new(ChannelLayout::Mono).with_cues(Arc::clone(&bank));
+        chain.set_deafened(true);
+        let cues = chain.cues_mut().expect("a cue player");
+        cues.set_volume(2.0);
+        for _ in 0..8 {
+            cues.play(Cue::JoinChannel);
+        }
+        let mut output = vec![0.0_f32; 48_000 * 2];
+        chain.render(&mut output, 0, &mut NoEchoCanceller);
+        assert!(output.iter().all(|sample| (-1.0..=1.0).contains(sample)));
+        let peak = output
+            .iter()
+            .fold(0.0_f32, |max, &sample| max.max(sample.abs()));
+        assert_eq!(
+            peak, 1.0,
+            "eight cues at twice their level reach the limiter"
+        );
+        for frame in output.chunks_exact(2) {
+            assert_eq!(frame[0], frame[1]);
+        }
+    }
+
+    #[test]
+    fn the_echo_hook_gets_exactly_what_is_played() {
+        let packets = encode(EncoderConfig::VOICE, 10, 0.1);
+        let mut chain = PlaybackChain::new(ChannelLayout::Mono);
+        let mut echo = RecordingEcho::default();
+        let mut played = Vec::new();
+        // Lengths that do not line up with the 10 ms blocks.
+        let mut output = [0.0_f32; 2 * 777];
+        for (seq, packet) in packets.iter().enumerate() {
+            chain.push(MixKind::Voice, &header(1, seq), packet);
+            chain.render(&mut output, 0, &mut echo);
+            played.extend_from_slice(&output);
+        }
+        assert_eq!(echo.far_end, played);
+        assert!(played.iter().any(|&sample| sample != 0.0));
+    }
+}

@@ -1,0 +1,900 @@
+//! The jitter buffer of one source: the sequence logic of
+//! `client/src/voice_mixer.cpp` (`VoiceMixer::push_packet`,
+//! `VoiceMixer::decode_frame`), without the decoder.
+//!
+//! A buffer takes the packets of one track as they arrive
+//! ([`JitterBuffer::push`]) and is asked once per 20 ms of output what to
+//! play ([`JitterBuffer::next_frame`]). The answer is a [`Playout`]: decode
+//! this packet, rebuild the frame from the forward error correction of the
+//! next packet, conceal, or stay silent. The mixer does what it says with
+//! an Opus decoder ([`crate::mixer`]).
+//!
+//! It is a plain value: no clock, no lock, no I/O. Its only clock is the
+//! call of `next_frame`, one per frame of output, as in the C++, where the
+//! playback device drove it.
+//!
+//! # The rules, as in the C++
+//!
+//! `next_seq` is the sequence number owed to the next output frame.
+//!
+//! 1. **Prime.** Nothing plays until [`JITTER_PRE_BUFFER`] packets are
+//!    queued; then the clock starts at the oldest of them. That depth is
+//!    what lets the successor of a lost packet arrive in time for FEC.
+//! 2. **Underrun.** With nothing queued the frame is concealed, at most
+//!    [`PLC_MAX_FRAMES`] times in a row; then the source goes silent and
+//!    primes again. A pause of the sender's gate takes this path: sequence
+//!    numbers have no gap across a pause.
+//! 3. **Stale fronts** (older than the frame owed) are dropped unplayed.
+//!    The clock never goes back.
+//! 4. **Resync.** A gap of [`RESYNC_GAP`] frames or more is not loss; the
+//!    clock snaps to the packet.
+//! 5. **In order.** The packet owed is at the front: decode it.
+//! 6. **One lost.** The successor of the frame owed is at the front:
+//!    rebuild the frame from its FEC and leave it queued; it is decoded
+//!    normally on the next frame.
+//! 7. **A longer gap.** Conceal and advance; the last missing frame is
+//!    then rebuilt by rule 6. After more than [`PLC_MAX_FRAMES`]
+//!    concealed frames in a row the clock snaps to the front.
+//!
+//! On arrival: a packet older than the frame owed is late and dropped; a
+//! sequence number that is already queued is a duplicate and dropped; the
+//! queue is kept in order; beyond [`MAX_JITTER_PACKETS`] the oldest packet
+//! is evicted and, once playing, the clock moves to the new front. Such an
+//! eviction is catching up after a stall, not loss, so nothing is
+//! concealed for it.
+//!
+//! # Where this differs from the C++
+//!
+//! Each of these is outside what the C++ tests pin down.
+//!
+//! - **Packets do not wait for ever to be primed.** In the C++ fewer than
+//!   four packets stay queued until more arrive, so the end of a short
+//!   utterance could play seconds later, glued to the next one. Here a
+//!   queue that has not reached the pre-buffer depth after
+//!   [`PRIME_TIMEOUT_FRAMES`] frames is played as it is. That bounds the
+//!   time a packet can spend in the buffer.
+//! - **A straggler cannot restart the clock in the past.** After an
+//!   underrun the C++ takes the next packet as the new base whatever its
+//!   number, so a delayed copy of a packet that already played would play
+//!   again. Here a packet within [`RESYNC_GAP`] frames *behind* the last
+//!   packet played is dropped as late; anything else is a sender that
+//!   started over and is accepted.
+//! - **Memory is fixed.** The C++ allocates a vector per packet. Here a
+//!   buffer owns [`MAX_JITTER_PACKETS`] + 1 slots of
+//!   [`MAX_PACKET_LEN`] bytes, allocated when it is created, and a packet
+//!   longer than a slot is refused.
+//!
+//! # Known weaknesses kept from the C++
+//!
+//! - After an underrun, while concealment is still running (up to 200 ms),
+//!   the clock runs ahead of the sender, so the first packets of speech
+//!   that resumes within that time are late and dropped.
+//! - Nothing shortens the delay after a stall: a queue that filled up
+//!   stays up to [`MAX_JITTER_PACKETS`] frames deep until the next pause.
+//!
+//! Both can be fixed with the timestamp protocol 2.0 carries; this pass
+//! does not read it.
+
+use parties_proto::limits::MAX_AUDIO_PAYLOAD_LEN;
+
+/// The most packets a source keeps queued: about 200 ms
+/// (`VoiceMixer::MAX_JITTER_PACKETS`).
+pub const MAX_JITTER_PACKETS: usize = 10;
+
+/// How many packets are queued before a source starts to play: about
+/// 80 ms (`VoiceMixer::JITTER_PRE_BUFFER`).
+pub const JITTER_PRE_BUFFER: usize = 4;
+
+/// After this many concealed frames in a row a source goes silent
+/// (`VoiceMixer::PLC_MAX_FRAMES`).
+pub const PLC_MAX_FRAMES: u32 = 10;
+
+/// A forward gap of this many frames, about 640 ms, is a restarted
+/// sequence or a pathological burst, not loss (`VoiceMixer::RESYNC_GAP`).
+pub const RESYNC_GAP: i16 = 32;
+
+/// How many frames a queue below the pre-buffer depth waits before it is
+/// played as it is: 200 ms. Not in the C++; see the module documentation.
+pub const PRIME_TIMEOUT_FRAMES: u32 = 10;
+
+/// The longest packet a buffer stores: the limit of the audio datagram.
+pub const MAX_PACKET_LEN: usize = MAX_AUDIO_PAYLOAD_LEN;
+
+/// The most frames a packet can stay in a buffer that is asked for a frame
+/// regularly, whatever a peer sends: the wait to prime, then every packet
+/// queued before it taking a full concealment run.
+pub const MAX_RESIDENCE_FRAMES: u32 =
+    PRIME_TIMEOUT_FRAMES + (MAX_JITTER_PACKETS as u32) * (PLC_MAX_FRAMES + 2);
+
+/// One slot more than the bound: a packet is inserted before the oldest is
+/// evicted.
+const SLOTS: usize = MAX_JITTER_PACKETS + 1;
+
+/// The signed distance from `a` to `b` in sequence space: positive when
+/// `b` is ahead of `a` (`seq_diff`).
+#[must_use]
+pub const fn seq_diff(a: u16, b: u16) -> i16 {
+    b.wrapping_sub(a) as i16
+}
+
+/// How frames were produced, summed over the life of a buffer or of a
+/// mixer (`VoiceMixer::DecodeStats`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DecodeStats {
+    /// Frames decoded from their own packet, in order.
+    pub normal: u64,
+    /// Lost frames rebuilt from the FEC of the next packet.
+    pub fec: u64,
+    /// Frames concealed: no packet and no successor.
+    pub plc: u64,
+    /// Times the clock jumped forward: after an overrun, a large gap, or a
+    /// concealment run that ended.
+    pub resync: u64,
+}
+
+impl DecodeStats {
+    /// Adds the counts of `other`.
+    pub fn add(&mut self, other: &Self) {
+        self.normal = self.normal.wrapping_add(other.normal);
+        self.fec = self.fec.wrapping_add(other.fec);
+        self.plc = self.plc.wrapping_add(other.plc);
+        self.resync = self.resync.wrapping_add(other.resync);
+    }
+}
+
+/// Packets a buffer did not play, by reason.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DropStats {
+    /// Arrived after the frame they belong to.
+    pub late: u64,
+    /// Arrived twice.
+    pub duplicate: u64,
+    /// Longer than [`MAX_PACKET_LEN`].
+    pub oversized: u64,
+    /// Evicted from a full queue, or found stale at the front.
+    pub evicted: u64,
+}
+
+impl DropStats {
+    /// Adds the counts of `other`.
+    pub fn add(&mut self, other: &Self) {
+        self.late = self.late.wrapping_add(other.late);
+        self.duplicate = self.duplicate.wrapping_add(other.duplicate);
+        self.oversized = self.oversized.wrapping_add(other.oversized);
+        self.evicted = self.evicted.wrapping_add(other.evicted);
+    }
+}
+
+/// What became of a packet given to [`JitterBuffer::push`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PushOutcome {
+    /// The packet is queued.
+    Queued,
+    /// The packet is queued and the queue was full: its oldest packet was
+    /// evicted.
+    QueuedEvicting {
+        /// The sequence number of the evicted packet. It can be the packet
+        /// just pushed, when that one is the oldest.
+        evicted_seq: u16,
+        /// Whether the clock moved forward to the new front.
+        resynced: bool,
+    },
+    /// The frame the packet belongs to has been played or skipped.
+    Late,
+    /// A packet with this sequence number is queued already.
+    Duplicate,
+    /// The payload is longer than [`MAX_PACKET_LEN`].
+    TooLong,
+}
+
+impl PushOutcome {
+    /// Whether the packet was accepted.
+    #[must_use]
+    pub const fn is_queued(self) -> bool {
+        matches!(self, Self::Queued | Self::QueuedEvicting { .. })
+    }
+}
+
+/// What to play for one 20 ms frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Playout<'a> {
+    /// Nothing: the source is not playing. Output silence and leave the
+    /// decoder alone.
+    Silence,
+    /// Decode this packet: it is the one owed.
+    Normal {
+        /// Its sequence number.
+        seq: u16,
+        /// Its payload.
+        payload: &'a [u8],
+    },
+    /// The packet owed is lost and its successor is here: rebuild the frame
+    /// from the successor's forward error correction. The successor stays
+    /// queued and comes back as [`Playout::Normal`] on the next frame.
+    Fec {
+        /// The sequence number of the lost frame.
+        seq: u16,
+        /// The payload of the packet after it.
+        next_payload: &'a [u8],
+    },
+    /// Conceal: no packet for this frame and no successor.
+    Conceal {
+        /// The sequence number of the frame.
+        seq: u16,
+    },
+}
+
+#[derive(Clone, Copy)]
+struct Slot {
+    seq: u16,
+    len: u16,
+    data: [u8; MAX_PACKET_LEN],
+}
+
+impl Slot {
+    const EMPTY: Self = Self {
+        seq: 0,
+        len: 0,
+        data: [0; MAX_PACKET_LEN],
+    };
+
+    fn payload(&self) -> &[u8] {
+        &self.data[..usize::from(self.len)]
+    }
+}
+
+/// The jitter buffer of one source. See the module documentation.
+///
+/// Creating one allocates its slots, about 11 KiB; nothing else does.
+#[derive(Clone)]
+pub struct JitterBuffer {
+    slots: Box<[Slot]>,
+    /// A permutation of the slot indices. The first `len` entries are the
+    /// queued packets, oldest first; the rest are free slots.
+    order: [u8; SLOTS],
+    len: usize,
+    /// Enough packets were buffered and the clock is running (`primed`).
+    primed: bool,
+    /// A packet has set the base of the sequence (`has_seq`).
+    has_seq: bool,
+    /// The sequence number owed to the next frame (`next_seq`).
+    next_seq: u16,
+    /// Frames without a packet in a row (`consecutive_empty`).
+    consecutive_empty: u32,
+    /// Frames a non-empty queue has waited to reach the pre-buffer depth.
+    prime_wait: u32,
+    /// One past the last packet that was decoded, if any.
+    played_until: Option<u16>,
+    stats: DecodeStats,
+    drops: DropStats,
+}
+
+impl core::fmt::Debug for JitterBuffer {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("JitterBuffer")
+            .field("queued", &self.len)
+            .field("primed", &self.primed)
+            .field("next_seq", &self.next_seq)
+            .field("consecutive_empty", &self.consecutive_empty)
+            .field("stats", &self.stats)
+            .field("drops", &self.drops)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Default for JitterBuffer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl JitterBuffer {
+    /// An empty buffer.
+    #[must_use]
+    pub fn new() -> Self {
+        let mut order = [0u8; SLOTS];
+        for (index, entry) in order.iter_mut().enumerate() {
+            // SLOTS is 11.
+            *entry = index as u8;
+        }
+        Self {
+            slots: vec![Slot::EMPTY; SLOTS].into_boxed_slice(),
+            order,
+            len: 0,
+            primed: false,
+            has_seq: false,
+            next_seq: 0,
+            consecutive_empty: 0,
+            prime_wait: 0,
+            played_until: None,
+            stats: DecodeStats::default(),
+            drops: DropStats::default(),
+        }
+    }
+
+    /// How many packets are queued: at most [`MAX_JITTER_PACKETS`].
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.len
+    }
+
+    /// Whether no packet is queued.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Whether the source is playing: it has buffered enough and has not
+    /// run dry since.
+    #[must_use]
+    pub const fn is_primed(&self) -> bool {
+        self.primed
+    }
+
+    /// The sequence numbers queued, oldest first.
+    pub fn queued(&self) -> impl Iterator<Item = u16> + '_ {
+        self.order[..self.len]
+            .iter()
+            .map(|&slot| self.slots[usize::from(slot)].seq)
+    }
+
+    /// How frames were produced so far.
+    #[must_use]
+    pub const fn stats(&self) -> DecodeStats {
+        self.stats
+    }
+
+    /// Packets that were not played, so far.
+    #[must_use]
+    pub const fn drops(&self) -> DropStats {
+        self.drops
+    }
+
+    /// The bytes a buffer holds for packets, queued or not: a constant.
+    #[must_use]
+    pub const fn capacity_bytes() -> usize {
+        SLOTS * MAX_PACKET_LEN
+    }
+
+    fn slot_at(&self, position: usize) -> &Slot {
+        &self.slots[usize::from(self.order[position])]
+    }
+
+    fn front_seq(&self) -> u16 {
+        self.slot_at(0).seq
+    }
+
+    /// Removes the front of the queue and returns the index of its slot,
+    /// which stays intact until the next packet is stored.
+    fn pop_front(&mut self) -> usize {
+        debug_assert!(self.len > 0);
+        let slot = self.order[0];
+        self.order[..self.len].rotate_left(1);
+        self.len -= 1;
+        usize::from(slot)
+    }
+
+    /// Takes a packet as it arrives (`VoiceMixer::push_packet`).
+    pub fn push(&mut self, seq: u16, payload: &[u8]) -> PushOutcome {
+        let Ok(payload_len) = u16::try_from(payload.len()) else {
+            self.drops.oversized += 1;
+            return PushOutcome::TooLong;
+        };
+        if payload.len() > MAX_PACKET_LEN {
+            self.drops.oversized += 1;
+            return PushOutcome::TooLong;
+        }
+
+        // The first packet sets the base of the sequence.
+        if !self.has_seq {
+            // Not in the C++: a straggler from before the underrun must not
+            // become the base.
+            if let Some(played_until) = self.played_until {
+                let behind = seq_diff(played_until, seq);
+                if behind < 0 && behind > -RESYNC_GAP {
+                    self.drops.late += 1;
+                    return PushOutcome::Late;
+                }
+            }
+            self.next_seq = seq;
+            self.has_seq = true;
+        }
+
+        // Too old: its frame has been played or skipped.
+        if seq_diff(self.next_seq, seq) < 0 {
+            self.drops.late += 1;
+            return PushOutcome::Late;
+        }
+
+        // Find where it goes, from the back: packets mostly arrive in
+        // order.
+        let mut insert_at = self.len;
+        for position in (1..=self.len).rev() {
+            let distance = seq_diff(self.slot_at(position - 1).seq, seq);
+            if distance == 0 {
+                self.drops.duplicate += 1;
+                return PushOutcome::Duplicate;
+            }
+            if distance > 0 {
+                insert_at = position;
+                break;
+            }
+            insert_at = position - 1;
+        }
+
+        // Store it in the first free slot and move that slot into place.
+        let slot_index = self.order[self.len];
+        let slot = &mut self.slots[usize::from(slot_index)];
+        slot.seq = seq;
+        slot.len = payload_len;
+        slot.data[..payload.len()].copy_from_slice(payload);
+        self.order[insert_at..=self.len].rotate_right(1);
+        self.len += 1;
+
+        // Keep the newest window. An eviction is catching up, not loss:
+        // concealing the evicted frame would leave the queue full, and every
+        // later arrival would evict the next packet owed.
+        if self.len > MAX_JITTER_PACKETS {
+            let evicted = self.pop_front();
+            let evicted_seq = self.slots[evicted].seq;
+            self.drops.evicted += 1;
+            let front = self.front_seq();
+            let mut resynced = false;
+            if self.primed && seq_diff(self.next_seq, front) > 0 {
+                self.next_seq = front;
+                self.consecutive_empty = 0;
+                self.stats.resync += 1;
+                resynced = true;
+            }
+            return PushOutcome::QueuedEvicting {
+                evicted_seq,
+                resynced,
+            };
+        }
+        PushOutcome::Queued
+    }
+
+    /// Says what to play for the next 20 ms frame and advances the clock
+    /// (`VoiceMixer::decode_frame`). The payload it returns is borrowed
+    /// from the buffer until the next call.
+    pub fn next_frame(&mut self) -> Playout<'_> {
+        // 1. Prime: buffer packets before the first frame, then start the
+        //    clock at the oldest of them.
+        if !self.primed {
+            if self.len < JITTER_PRE_BUFFER {
+                if self.len == 0 {
+                    self.prime_wait = 0;
+                    return Playout::Silence;
+                }
+                // Not in the C++: do not hold a few packets for ever.
+                self.prime_wait += 1;
+                if self.prime_wait <= PRIME_TIMEOUT_FRAMES {
+                    return Playout::Silence;
+                }
+            }
+            self.primed = true;
+            self.prime_wait = 0;
+            self.next_seq = self.front_seq();
+        }
+
+        // 2. Underrun: nothing to rebuild from. Conceal for a while, then
+        //    go silent and prime again.
+        if self.len == 0 {
+            self.consecutive_empty = self.consecutive_empty.saturating_add(1);
+            if self.consecutive_empty <= PLC_MAX_FRAMES {
+                return self.conceal();
+            }
+            self.primed = false;
+            self.has_seq = false;
+            return Playout::Silence;
+        }
+
+        // 3. Drop fronts older than the frame owed, unplayed.
+        while self.len > 0 && seq_diff(self.next_seq, self.front_seq()) < 0 {
+            self.pop_front();
+            self.drops.evicted += 1;
+        }
+        if self.len == 0 {
+            self.consecutive_empty = self.consecutive_empty.saturating_add(1);
+            return self.conceal();
+        }
+
+        let front = self.front_seq();
+        // 0: the frame owed is here. More: frames are missing before it.
+        let mut gap = seq_diff(self.next_seq, front);
+
+        // 4. Resync: a gap this large is not loss.
+        if gap >= RESYNC_GAP {
+            self.next_seq = front;
+            gap = 0;
+            self.stats.resync += 1;
+        }
+
+        // 5. In order.
+        if gap == 0 {
+            return self.decode_front();
+        }
+
+        // 6. One frame lost, its successor is at the front: rebuild it from
+        //    the successor's FEC. The successor is not consumed.
+        if gap == 1 {
+            let seq = self.next_seq;
+            self.next_seq = self.next_seq.wrapping_add(1);
+            self.consecutive_empty = 0;
+            self.stats.fec += 1;
+            return Playout::Fec {
+                seq,
+                next_payload: self.slot_at(0).payload(),
+            };
+        }
+
+        // 7. A longer gap: conceal and advance. Bound the run, then snap to
+        //    the front.
+        self.consecutive_empty = self.consecutive_empty.saturating_add(1);
+        if self.consecutive_empty > PLC_MAX_FRAMES {
+            self.next_seq = front;
+            self.stats.resync += 1;
+            return self.decode_front();
+        }
+        self.conceal()
+    }
+
+    /// Rules 5 and the end of 7: consume the front.
+    fn decode_front(&mut self) -> Playout<'_> {
+        let slot = self.pop_front();
+        let seq = self.slots[slot].seq;
+        self.next_seq = seq.wrapping_add(1);
+        self.played_until = Some(self.next_seq);
+        self.consecutive_empty = 0;
+        self.stats.normal += 1;
+        Playout::Normal {
+            seq,
+            payload: self.slots[slot].payload(),
+        }
+    }
+
+    fn conceal(&mut self) -> Playout<'_> {
+        let seq = self.next_seq;
+        self.next_seq = self.next_seq.wrapping_add(1);
+        self.stats.plc += 1;
+        Playout::Conceal { seq }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn payload(seq: u16) -> [u8; 3] {
+        let [low, high] = seq.to_le_bytes();
+        [low, high, 0xAB]
+    }
+
+    fn push(buffer: &mut JitterBuffer, seq: u16) -> PushOutcome {
+        buffer.push(seq, &payload(seq))
+    }
+
+    /// Queues `seqs` and primes the buffer.
+    fn primed(seqs: core::ops::Range<u16>) -> JitterBuffer {
+        let mut buffer = JitterBuffer::new();
+        for seq in seqs {
+            assert_eq!(push(&mut buffer, seq), PushOutcome::Queued);
+        }
+        buffer
+    }
+
+    fn expect_normal(buffer: &mut JitterBuffer, seq: u16) {
+        match buffer.next_frame() {
+            Playout::Normal {
+                seq: got,
+                payload: bytes,
+            } => {
+                assert_eq!(got, seq);
+                assert_eq!(bytes, &payload(seq)[..]);
+            }
+            other => panic!("expected packet {seq}, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn sequence_distance_wraps() {
+        assert_eq!(seq_diff(0, 1), 1);
+        assert_eq!(seq_diff(1, 0), -1);
+        assert_eq!(seq_diff(65_535, 0), 1);
+        assert_eq!(seq_diff(0, 65_535), -1);
+        assert_eq!(seq_diff(100, 100), 0);
+        assert_eq!(seq_diff(0, 32_767), 32_767);
+        assert_eq!(seq_diff(0, 32_768), -32_768);
+    }
+
+    #[test]
+    fn nothing_plays_before_the_pre_buffer_is_full() {
+        let mut buffer = JitterBuffer::new();
+        assert_eq!(buffer.next_frame(), Playout::Silence);
+        for seq in 0..3 {
+            push(&mut buffer, seq);
+            assert_eq!(buffer.next_frame(), Playout::Silence);
+            assert!(!buffer.is_primed());
+        }
+        push(&mut buffer, 3);
+        expect_normal(&mut buffer, 0);
+        assert!(buffer.is_primed());
+        expect_normal(&mut buffer, 1);
+        assert_eq!(buffer.stats().normal, 2);
+    }
+
+    #[test]
+    fn a_short_burst_plays_after_the_prime_timeout() {
+        let mut buffer = JitterBuffer::new();
+        push(&mut buffer, 7);
+        push(&mut buffer, 8);
+        for _ in 0..PRIME_TIMEOUT_FRAMES {
+            assert_eq!(buffer.next_frame(), Playout::Silence);
+        }
+        expect_normal(&mut buffer, 7);
+        expect_normal(&mut buffer, 8);
+        assert!(matches!(buffer.next_frame(), Playout::Conceal { seq: 9 }));
+    }
+
+    #[test]
+    fn packets_are_put_in_order_and_duplicates_dropped() {
+        let mut buffer = JitterBuffer::new();
+        for seq in [10, 13, 11, 12] {
+            assert_eq!(push(&mut buffer, seq), PushOutcome::Queued);
+        }
+        assert_eq!(push(&mut buffer, 12), PushOutcome::Duplicate);
+        assert_eq!(push(&mut buffer, 10), PushOutcome::Duplicate);
+        assert_eq!(buffer.queued().collect::<Vec<_>>(), [10, 11, 12, 13]);
+        for seq in 10..14 {
+            expect_normal(&mut buffer, seq);
+        }
+        assert_eq!(buffer.drops().duplicate, 2);
+    }
+
+    #[test]
+    fn a_packet_older_than_the_first_one_is_late_even_before_playing() {
+        // The first packet is the base of the sequence in the C++.
+        let mut buffer = JitterBuffer::new();
+        push(&mut buffer, 5);
+        assert_eq!(push(&mut buffer, 4), PushOutcome::Late);
+        assert_eq!(buffer.drops().late, 1);
+    }
+
+    #[test]
+    fn a_packet_for_a_played_frame_is_late() {
+        let mut buffer = primed(0..4);
+        expect_normal(&mut buffer, 0);
+        assert_eq!(push(&mut buffer, 0), PushOutcome::Late);
+        assert_eq!(push(&mut buffer, 4), PushOutcome::Queued);
+    }
+
+    #[test]
+    fn one_lost_packet_is_rebuilt_from_its_successor() {
+        let mut buffer = JitterBuffer::new();
+        for seq in [0, 1, 3, 4] {
+            push(&mut buffer, seq);
+        }
+        expect_normal(&mut buffer, 0);
+        expect_normal(&mut buffer, 1);
+        match buffer.next_frame() {
+            Playout::Fec { seq, next_payload } => {
+                assert_eq!(seq, 2);
+                assert_eq!(next_payload, &payload(3)[..]);
+            }
+            other => panic!("expected FEC, got {other:?}"),
+        }
+        // The successor was not consumed.
+        expect_normal(&mut buffer, 3);
+        expect_normal(&mut buffer, 4);
+        let stats = buffer.stats();
+        assert_eq!(
+            (stats.normal, stats.fec, stats.plc, stats.resync),
+            (4, 1, 0, 0)
+        );
+    }
+
+    #[test]
+    fn a_burst_is_concealed_and_its_last_frame_rebuilt() {
+        let mut buffer = JitterBuffer::new();
+        for seq in [0, 1, 5, 6] {
+            push(&mut buffer, seq);
+        }
+        expect_normal(&mut buffer, 0);
+        expect_normal(&mut buffer, 1);
+        assert_eq!(buffer.next_frame(), Playout::Conceal { seq: 2 });
+        assert_eq!(buffer.next_frame(), Playout::Conceal { seq: 3 });
+        assert!(matches!(buffer.next_frame(), Playout::Fec { seq: 4, .. }));
+        expect_normal(&mut buffer, 5);
+        let stats = buffer.stats();
+        assert_eq!(
+            (stats.normal, stats.fec, stats.plc, stats.resync),
+            (3, 1, 2, 0)
+        );
+    }
+
+    #[test]
+    fn an_underrun_is_concealed_ten_times_then_silent() {
+        let mut buffer = primed(0..4);
+        for seq in 0..4 {
+            expect_normal(&mut buffer, seq);
+        }
+        for frame in 0..PLC_MAX_FRAMES {
+            assert_eq!(
+                buffer.next_frame(),
+                Playout::Conceal {
+                    seq: 4 + frame as u16
+                }
+            );
+        }
+        assert_eq!(buffer.next_frame(), Playout::Silence);
+        assert!(!buffer.is_primed());
+        assert_eq!(buffer.next_frame(), Playout::Silence);
+        assert_eq!(buffer.stats().plc, u64::from(PLC_MAX_FRAMES));
+    }
+
+    #[test]
+    fn speech_that_resumes_during_concealment_is_late_as_in_the_c_plus_plus() {
+        let mut buffer = primed(0..4);
+        for seq in 0..4 {
+            expect_normal(&mut buffer, seq);
+        }
+        // Three frames of underrun, then the sender continues at 4.
+        for _ in 0..3 {
+            assert!(matches!(buffer.next_frame(), Playout::Conceal { .. }));
+        }
+        assert_eq!(push(&mut buffer, 4), PushOutcome::Late);
+    }
+
+    #[test]
+    fn after_the_silence_the_sender_continues_where_it_stopped() {
+        let mut buffer = primed(0..4);
+        for seq in 0..4 {
+            expect_normal(&mut buffer, seq);
+        }
+        for _ in 0..=PLC_MAX_FRAMES {
+            buffer.next_frame();
+        }
+        assert!(!buffer.is_primed());
+        // Sequence numbers have no gap across a pause.
+        for seq in 4..8 {
+            assert_eq!(push(&mut buffer, seq), PushOutcome::Queued);
+        }
+        expect_normal(&mut buffer, 4);
+    }
+
+    #[test]
+    fn a_straggler_after_the_silence_does_not_replay() {
+        let mut buffer = primed(0..4);
+        for seq in 0..4 {
+            expect_normal(&mut buffer, seq);
+        }
+        for _ in 0..=PLC_MAX_FRAMES {
+            buffer.next_frame();
+        }
+        // A delayed copy of packet 2, which has played.
+        assert_eq!(push(&mut buffer, 2), PushOutcome::Late);
+        assert_eq!(buffer.len(), 0);
+        // A sender that started over far away is taken as it is.
+        assert_eq!(push(&mut buffer, 40_000), PushOutcome::Queued);
+    }
+
+    #[test]
+    fn a_large_gap_snaps_the_clock() {
+        let mut buffer = primed(0..4);
+        expect_normal(&mut buffer, 0);
+        for seq in 1..4 {
+            expect_normal(&mut buffer, seq);
+        }
+        // The next packet is 32 frames ahead of the one owed (4).
+        push(&mut buffer, 36);
+        expect_normal(&mut buffer, 36);
+        assert_eq!(buffer.stats().resync, 1);
+        assert_eq!(buffer.stats().plc, 0);
+    }
+
+    #[test]
+    fn a_long_gap_is_concealed_ten_times_then_skipped() {
+        let mut buffer = primed(0..4);
+        for seq in 0..4 {
+            expect_normal(&mut buffer, seq);
+        }
+        // 20 frames are missing: fewer than the resync gap.
+        push(&mut buffer, 24);
+        for frame in 0..PLC_MAX_FRAMES {
+            assert_eq!(
+                buffer.next_frame(),
+                Playout::Conceal {
+                    seq: 4 + frame as u16
+                }
+            );
+        }
+        expect_normal(&mut buffer, 24);
+        let stats = buffer.stats();
+        assert_eq!((stats.plc, stats.resync), (10, 1));
+    }
+
+    #[test]
+    fn a_full_queue_keeps_the_newest_and_moves_the_clock() {
+        let mut buffer = primed(0..4);
+        expect_normal(&mut buffer, 0);
+        // A stall: ten more packets arrive with no frame asked for.
+        for seq in 4..11 {
+            assert_eq!(push(&mut buffer, seq), PushOutcome::Queued);
+        }
+        assert_eq!(buffer.len(), MAX_JITTER_PACKETS);
+        assert_eq!(
+            push(&mut buffer, 11),
+            PushOutcome::QueuedEvicting {
+                evicted_seq: 1,
+                resynced: true
+            }
+        );
+        assert_eq!(buffer.len(), MAX_JITTER_PACKETS);
+        expect_normal(&mut buffer, 2);
+        let stats = buffer.stats();
+        assert_eq!((stats.fec, stats.plc, stats.resync), (0, 0, 1));
+        assert_eq!(buffer.drops().evicted, 1);
+    }
+
+    #[test]
+    fn a_full_queue_before_playing_evicts_without_a_resync() {
+        // More than the bound arrives before the first frame is asked for.
+        let mut buffer = JitterBuffer::new();
+        for seq in 0..10 {
+            push(&mut buffer, seq);
+        }
+        assert_eq!(
+            push(&mut buffer, 10),
+            PushOutcome::QueuedEvicting {
+                evicted_seq: 0,
+                resynced: false
+            }
+        );
+        expect_normal(&mut buffer, 1);
+        assert_eq!(buffer.stats().resync, 0);
+    }
+
+    #[test]
+    fn the_sequence_wraps_without_a_hitch() {
+        let mut buffer = JitterBuffer::new();
+        let base = 65_533_u16;
+        for offset in 0..8u16 {
+            push(&mut buffer, base.wrapping_add(offset));
+        }
+        for offset in 0..8u16 {
+            expect_normal(&mut buffer, base.wrapping_add(offset));
+        }
+        let stats = buffer.stats();
+        assert_eq!(
+            (stats.normal, stats.fec, stats.plc, stats.resync),
+            (8, 0, 0, 0)
+        );
+    }
+
+    #[test]
+    fn an_oversized_packet_is_refused() {
+        let mut buffer = JitterBuffer::new();
+        let long = vec![0u8; MAX_PACKET_LEN + 1];
+        assert_eq!(buffer.push(0, &long), PushOutcome::TooLong);
+        assert_eq!(buffer.push(0, &long[..MAX_PACKET_LEN]), PushOutcome::Queued);
+        let huge = vec![0u8; 70_000];
+        assert_eq!(buffer.push(1, &huge), PushOutcome::TooLong);
+        assert_eq!(buffer.drops().oversized, 2);
+        assert_eq!(JitterBuffer::capacity_bytes(), 11_000);
+    }
+
+    #[test]
+    fn an_empty_payload_is_a_packet() {
+        let mut buffer = JitterBuffer::new();
+        for seq in 0..4 {
+            assert_eq!(buffer.push(seq, &[]), PushOutcome::Queued);
+        }
+        assert_eq!(
+            buffer.next_frame(),
+            Playout::Normal {
+                seq: 0,
+                payload: &[]
+            }
+        );
+    }
+}

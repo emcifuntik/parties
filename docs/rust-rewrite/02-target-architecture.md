@@ -82,8 +82,8 @@ xtask/                     packaging, signing, iOS archive, schema checks
 | `parties-perm` | `parties-proto` | Forbidden | Pure functions; property-tested. See [05](05-permissions-and-roles.md) |
 | `parties-identity` | ed25519-dalek, sha2, hkdf, hmac, pbkdf2, argon2, zeroize | Forbidden | Secrets are `Zeroize` types that do not implement `Debug`. Holds the handshake labels and proofs; depends on no workspace crate |
 | `parties-transport` | quinn, rustls, rcgen, tokio, `parties-proto`, `parties-identity` | Forbidden | The only crate that names the QUIC library |
-| `parties-media` | `parties-proto` | Forbidden | Ports of `common/src/video_*`, `datagram_backlog.h`, mixer logic |
-| `parties-audio` | cpal, opus, DSP crates | Allowed | Real-time rules in section 6 |
+| `parties-media` | `parties-proto` | Forbidden | Ports of `common/src/video_*`, `datagram_backlog.h` |
+| `parties-audio` | cpal, opus, DSP crates, `parties-proto` | Allowed, not used | Real-time rules in section 6. Holds the port of the voice mixer and of its jitter buffers, next to the decoders they drive. Everything it needs has a safe interface, so it keeps `unsafe` forbidden |
 | `parties-amf`, `parties-nvcodec` | Vendor headers, loaded at run time | Allowed | Thin, complete, reusable outside Parties; each owns its handles through RAII types. Decision D-12 |
 | `parties-encdec` | the two wrappers, windows, objc2-*, software decoders | Allowed | Port of `encdec/`: same factory order, fallbacks and rate control |
 | `parties-video` | `parties-encdec`, wgpu, windows, objc2-* | Allowed | Capture and pipelines; see [08](08-client-design.md) |
@@ -98,6 +98,7 @@ graph TD
     proto[parties-proto] --> perm[parties-perm]
     proto --> transport[parties-transport]
     proto --> media[parties-media]
+    proto --> audio[parties-audio]
     identity[parties-identity] --> transport
     perm --> server[parties-server]
     transport --> server
@@ -140,7 +141,7 @@ policy (see [11](11-quality-and-release.md)).
 | Crash reports | sentry-native, sentry-cocoa | `sentry` crate; sentry-cocoa stays in the iOS host | |
 | Profiling | Tracy | `tracing-tracy` (opt-in feature) | |
 | Audio devices | miniaudio | `cpal`; custom VoiceProcessingIO backend on Apple | D-16 |
-| Opus | libopus | libopus through `opus`/`audiopus` | The one C dependency that stays for certain |
+| Opus | libopus | libopus through `opus` | The one C dependency that stays for certain. The crate builds libopus 1.5 from bundled sources with CMake and a C compiler. Built with `cl.exe` on Windows, that build was found to fall back to a scratch buffer shared by all threads; with `clang-cl` (`CC=clang-cl`) it does not. `parties-audio` holds a process-wide lock around libopus so that it is right either way: see its `codec` module |
 | Noise suppression | RNNoise | `nnnoiseless` (pure Rust RNNoise port) | DeepFilterNet as a later quality option |
 | Echo cancellation | speexdsp | WebRTC audio processing on desktop, VoiceProcessingIO on Apple | D-16 |
 | Screen capture | WGC / ScreenCaptureKit | `windows` crate / `objc2-screen-capture-kit` | |

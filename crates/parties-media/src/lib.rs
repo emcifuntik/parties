@@ -18,9 +18,8 @@
 //! | [`video_receive_router`] | `video_receive_router.h`, `common/src/video_receive_router.cpp` | The viewer's reorder buffers, keyframe-request pacing and playout queue |
 //! | [`video_send_controller`] | `video_send_controller.h`, `common/src/video_send_controller.cpp` | The publisher's admission and bitrate adaptation |
 //!
-//! The mixer logic that `docs/rust-rewrite/02-target-architecture.md`
-//! section 3 also lists for this crate is not here yet; it comes with the
-//! audio work.
+//! The voice mixer and its jitter buffers are in `parties-audio`, next to the
+//! decoder they feed.
 //!
 //! # Shape
 //!

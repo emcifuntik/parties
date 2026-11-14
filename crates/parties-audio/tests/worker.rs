@@ -1,0 +1,605 @@
+//! The audio worker against the virtual devices: step by step with
+//! simulated time, and once on its own thread in real time.
+
+mod common;
+
+use std::time::{Duration, Instant};
+
+use common::{Packet, encode_all, energy, make_reference};
+use parties_audio::constants::{FRAME_SIZE, OPUS_FRAME_SIZE};
+use parties_audio::device::manager::{DeviceManager, Switch};
+use parties_audio::device::virtual_device::VirtualBackend;
+use parties_audio::device::{DeviceChoice, Direction};
+use parties_audio::playback::MixKind;
+use parties_audio::ring::AudioPacket;
+use parties_audio::sounds::{Cue, SoundBank};
+use parties_audio::worker::{
+    AudioWorker, Command, IncomingPacket, WorkerConfig, WorkerCore, WorkerEvent, WorkerHandles,
+};
+use parties_proto::ids::TrackId;
+use parties_proto::media::{AudioFlags, AudioHeader};
+
+const MIC: TrackId = TrackId(1);
+const OTHER: TrackId = TrackId(50);
+
+/// A worker with both streams of `backend` open and started.
+fn connect(
+    backend: &VirtualBackend,
+    config: WorkerConfig,
+) -> (WorkerCore, WorkerHandles, DeviceManager<VirtualBackend>) {
+    let mut manager = DeviceManager::new(backend.clone());
+    let Switch::Switched(capture) = manager.switch_capture(DeviceChoice::Default) else {
+        panic!("the capture device opens");
+    };
+    let Switch::Switched(playback) = manager.switch_playback(DeviceChoice::Default) else {
+        panic!("the playback device opens");
+    };
+    manager.start().expect("the streams start");
+    let (core, mut handles) = WorkerCore::new(config).expect("the worker");
+    handles
+        .commands
+        .push(Command::SetCapture(Some(capture)))
+        .expect("room for a command");
+    handles
+        .commands
+        .push(Command::SetPlayback(Some(playback)))
+        .expect("room for a command");
+    (core, handles, manager)
+}
+
+/// Lets `ms` milliseconds pass: the devices run at `rate` and the worker
+/// steps every 2 ms. What the worker sends is taken off its queue as the
+/// network would, and appended to `sent`.
+fn run_for(
+    backend: &VirtualBackend,
+    core: &mut WorkerCore,
+    handles: &mut WorkerHandles,
+    sent: &mut Vec<AudioPacket>,
+    now_us: &mut i64,
+    ms: usize,
+    rate: u32,
+) {
+    let mut advanced = 0;
+    for step in 1..=ms / 2 {
+        let due = step * 2 * rate as usize / 1_000;
+        backend.advance(due - advanced);
+        advanced = due;
+        *now_us += 2_000;
+        core.step(*now_us);
+        while let Some(packet) = handles.outgoing.pop() {
+            sent.push(packet);
+        }
+    }
+}
+
+fn speech(frames: usize) -> Vec<f32> {
+    make_reference(frames).concat()
+}
+
+fn header(track: TrackId, seq: u16) -> AudioHeader {
+    AudioHeader {
+        track,
+        seq,
+        timestamp: u32::from(seq) * OPUS_FRAME_SIZE as u32,
+        flags: AudioFlags::EMPTY,
+        level: 20,
+    }
+}
+
+fn incoming(track: TrackId, packet: &Packet) -> IncomingPacket {
+    IncomingPacket {
+        kind: MixKind::Voice,
+        packet: AudioPacket::new(header(track, packet.seq), &packet.bytes).expect("a packet"),
+    }
+}
+
+fn drain_events(handles: &mut WorkerHandles) -> Vec<WorkerEvent> {
+    std::iter::from_fn(|| handles.events.pop()).collect()
+}
+
+#[test]
+fn the_microphone_becomes_packets() {
+    let backend = VirtualBackend::null();
+    let (mut core, mut handles, _manager) = connect(&backend, WorkerConfig::new(MIC));
+    backend.feed_capture(&speech(100));
+    let mut now_us = 0;
+    let mut sent: Vec<AudioPacket> = Vec::new();
+    run_for(
+        &backend,
+        &mut core,
+        &mut handles,
+        &mut sent,
+        &mut now_us,
+        2_000,
+        48_000,
+    );
+
+    let packets = std::mem::take(&mut sent);
+    // 2 s of speech: 100 packets, less what the gate needs to open, and
+    // none after the speech and the hold of the gate.
+    assert!(
+        (95..=100).contains(&packets.len()),
+        "{} packets",
+        packets.len()
+    );
+    for (index, packet) in packets.iter().enumerate() {
+        assert_eq!(packet.header.track, MIC);
+        assert_eq!(usize::from(packet.header.seq), index);
+        assert_eq!(packet.header.timestamp % FRAME_SIZE as u32, 0);
+        assert!(!packet.payload().is_empty());
+        assert!(packet.header.level < 60, "level {}", packet.header.level);
+    }
+    // Timestamps are capture time: 960 apart while speech runs.
+    for pair in packets.windows(2) {
+        assert_eq!(
+            pair[1]
+                .header
+                .timestamp
+                .wrapping_sub(pair[0].header.timestamp),
+            OPUS_FRAME_SIZE as u32
+        );
+    }
+    assert_eq!(handles.shared.packets_sent(), packets.len() as u64);
+    assert_eq!(handles.shared.capture_blocks(), 200);
+    assert_eq!(core.capture().stats().blocks, 200);
+    let events = drain_events(&mut handles);
+    assert_eq!(events.first(), Some(&WorkerEvent::Transmitting(true)));
+    assert!(handles.shared.transmitting());
+    assert!(handles.shared.input_level().rms > 0.0);
+
+    // The speech is over; after the hold the worker stops sending.
+    run_for(
+        &backend,
+        &mut core,
+        &mut handles,
+        &mut sent,
+        &mut now_us,
+        1_000,
+        48_000,
+    );
+    let after = std::mem::take(&mut sent);
+    assert!(
+        after.len() <= 16,
+        "{} packets after the speech",
+        after.len()
+    );
+    assert!(
+        after
+            .last()
+            .is_some_and(|packet| packet.header.flags.contains(AudioFlags::END_OF_TALKSPURT))
+    );
+    assert!(!handles.shared.transmitting());
+    assert_eq!(
+        drain_events(&mut handles),
+        [WorkerEvent::Transmitting(false)]
+    );
+    assert!(handles.shared.input_level().rms < 1e-4);
+}
+
+#[test]
+fn packets_become_sound_at_the_speakers() {
+    let backend = VirtualBackend::null();
+    backend.record_playback(true);
+    let (mut core, mut handles, _manager) = connect(&backend, WorkerConfig::new(MIC));
+    let (packets, _) = encode_all(&make_reference(100));
+    let mut now_us = 0;
+    let mut sent: Vec<AudioPacket> = Vec::new();
+    for packet in &packets {
+        handles
+            .incoming
+            .push(incoming(OTHER, packet))
+            .expect("room for a packet");
+        run_for(
+            &backend,
+            &mut core,
+            &mut handles,
+            &mut sent,
+            &mut now_us,
+            20,
+            48_000,
+        );
+    }
+    run_for(
+        &backend,
+        &mut core,
+        &mut handles,
+        &mut sent,
+        &mut now_us,
+        1_000,
+        48_000,
+    );
+
+    let played = backend.take_played();
+    // 3 s of device time, in stereo.
+    assert_eq!(played.len(), 3 * 48_000 * 2);
+    for frame in played.chunks_exact(2) {
+        assert_eq!(frame[0], frame[1]);
+    }
+    let left: Vec<f32> = played.chunks_exact(2).map(|frame| frame[0]).collect();
+    // The reference is 100 frames of a signal with an energy of about 24
+    // per frame; the voice mix adds 6 dB.
+    let total = energy(&left);
+    assert!(
+        (2_000.0..12_000.0).contains(&total),
+        "played energy {total}"
+    );
+    // The end of the recording is silence: the stream is over.
+    assert_eq!(energy(&left[left.len() - 24_000..]), 0.0);
+
+    let stats = core.playback().voice().decode_stats();
+    assert_eq!((stats.normal, stats.fec, stats.resync), (100, 0, 0));
+    assert_eq!(
+        drain_events(&mut handles),
+        [
+            WorkerEvent::TrackCreated {
+                kind: MixKind::Voice,
+                track: OTHER
+            },
+            WorkerEvent::Speaking {
+                kind: MixKind::Voice,
+                track: OTHER,
+                speaking: true
+            },
+            WorkerEvent::Speaking {
+                kind: MixKind::Voice,
+                track: OTHER,
+                speaking: false
+            },
+        ]
+    );
+    // Rendering follows the device: 3 s are 300 blocks, and the fill the
+    // worker keeps ahead.
+    let blocks = handles.shared.playback_blocks();
+    assert!((300..=303).contains(&blocks), "{blocks} blocks rendered");
+}
+
+#[test]
+fn commands_reach_the_chains() {
+    let backend = VirtualBackend::null();
+    backend.record_playback(true);
+    let bank = std::sync::Arc::new(SoundBank::embedded().expect("the cues"));
+    let mut config = WorkerConfig::new(MIC);
+    config.cues = Some(bank);
+    let (mut core, mut handles, _manager) = connect(&backend, config);
+    backend.feed_capture(&speech(200));
+    let mut now_us = 0;
+    let mut sent: Vec<AudioPacket> = Vec::new();
+
+    // Muted: nothing is sent, the meter is at zero.
+    handles
+        .commands
+        .push(Command::SetMuted(true))
+        .expect("room");
+    handles
+        .commands
+        .push(Command::SetTrack(TrackId(9)))
+        .expect("room");
+    run_for(
+        &backend,
+        &mut core,
+        &mut handles,
+        &mut sent,
+        &mut now_us,
+        500,
+        48_000,
+    );
+    assert!(sent.is_empty());
+    assert_eq!(handles.shared.input_level().rms, 0.0);
+
+    // Unmuted, without the gate: everything is sent, on the new track.
+    handles
+        .commands
+        .push(Command::SetMuted(false))
+        .expect("room");
+    handles
+        .commands
+        .push(Command::SetVoiceActivation {
+            enabled: false,
+            threshold: 0.4,
+        })
+        .expect("room");
+    handles
+        .commands
+        .push(Command::SetDenoise(false))
+        .expect("room");
+    run_for(
+        &backend,
+        &mut core,
+        &mut handles,
+        &mut sent,
+        &mut now_us,
+        500,
+        48_000,
+    );
+    let unmuted = std::mem::take(&mut sent);
+    assert_eq!(unmuted.len(), 25);
+    assert!(
+        unmuted
+            .iter()
+            .all(|packet| packet.header.track == TrackId(9))
+    );
+    assert_eq!(unmuted[0].header.seq, 0);
+    // The capture clock ran while muted.
+    assert_eq!(unmuted[0].header.timestamp, 24_000);
+
+    // A cue is heard; nothing else is playing.
+    assert_eq!(energy(&backend.take_played()), 0.0);
+    handles
+        .commands
+        .push(Command::PlayCue(Cue::Deafen))
+        .expect("room");
+    handles
+        .commands
+        .push(Command::SetCueVolume(1.0))
+        .expect("room");
+    run_for(
+        &backend,
+        &mut core,
+        &mut handles,
+        &mut sent,
+        &mut now_us,
+        200,
+        48_000,
+    );
+    assert!(energy(&backend.take_played()) > 0.1);
+
+    // Volumes, compression and removal find their track.
+    let (packets, _) = encode_all(&make_reference(10));
+    for packet in &packets {
+        handles
+            .incoming
+            .push(incoming(OTHER, packet))
+            .expect("room");
+    }
+    for command in [
+        Command::SetTrackVolume {
+            kind: MixKind::Voice,
+            track: OTHER,
+            position: 0.5,
+        },
+        Command::SetTrackCompression {
+            kind: MixKind::Voice,
+            track: OTHER,
+            enabled: true,
+            target: 0.6,
+        },
+        Command::SetMasterVolume {
+            kind: MixKind::Aux,
+            position: 1.5,
+        },
+        Command::SetNormalize {
+            enabled: true,
+            target: 0.7,
+        },
+        Command::SetDeafened(true),
+    ] {
+        handles.commands.push(command).expect("room");
+    }
+    // Commands are applied before packets in a step, so the track must
+    // exist first.
+    core.step(now_us);
+    assert_eq!(core.playback().voice().source_count(), 1);
+    assert_eq!(core.playback().voice().track_volume(OTHER), 1.0);
+    for command in [
+        Command::SetTrackVolume {
+            kind: MixKind::Voice,
+            track: OTHER,
+            position: 0.5,
+        },
+        Command::SetTrackCompression {
+            kind: MixKind::Voice,
+            track: OTHER,
+            enabled: true,
+            target: 0.6,
+        },
+    ] {
+        handles.commands.push(command).expect("room");
+    }
+    core.step(now_us);
+    assert_eq!(core.playback().voice().track_volume(OTHER), 0.5);
+    assert!(core.playback().voice().track_compression(OTHER));
+    assert_eq!(core.playback().aux().master_volume(), 1.5);
+    assert!(core.playback().deafened());
+
+    handles
+        .commands
+        .push(Command::RemoveTrack {
+            kind: MixKind::Voice,
+            track: OTHER,
+        })
+        .expect("room");
+    handles.commands.push(Command::ResetSequence).expect("room");
+    handles.commands.push(Command::ClearTracks).expect("room");
+    core.step(now_us);
+    assert_eq!(core.playback().voice().source_count(), 0);
+    assert_eq!(core.capture().next_seq(), 0);
+}
+
+#[test]
+fn devices_at_another_rate_are_converted() {
+    let backend = VirtualBackend::null();
+    backend.set_rates(44_100, 44_100);
+    backend.record_playback(true);
+    let (mut core, mut handles, _manager) = connect(&backend, WorkerConfig::new(MIC));
+    handles
+        .commands
+        .push(Command::SetVoiceActivation {
+            enabled: false,
+            threshold: 0.4,
+        })
+        .expect("room");
+    // A tone at 44.1 kHz for the microphone.
+    let tone: Vec<f32> = (0..88_200)
+        .map(|n| 0.3 * (n as f32 * 2.0 * std::f32::consts::PI * 300.0 / 44_100.0).sin())
+        .collect();
+    backend.feed_capture(&tone);
+    let (packets, _) = encode_all(&make_reference(100));
+
+    let mut now_us = 0;
+    let mut sent: Vec<AudioPacket> = Vec::new();
+    assert_eq!(packets.len(), 100);
+    for packet in &packets {
+        handles
+            .incoming
+            .push(incoming(OTHER, packet))
+            .expect("room for a packet");
+        run_for(
+            &backend,
+            &mut core,
+            &mut handles,
+            &mut sent,
+            &mut now_us,
+            20,
+            44_100,
+        );
+    }
+
+    // 2 s of the device are 2 s of packets, whatever its rate: 100, less
+    // the delay of the converter.
+    assert!((98..=100).contains(&sent.len()), "{} packets", sent.len());
+    let blocks = handles.shared.capture_blocks();
+    assert!((198..=200).contains(&blocks), "{blocks} capture blocks");
+
+    // And 2 s of playback at 44.1 kHz were fed without running dry after
+    // the start.
+    let played = backend.take_played();
+    assert_eq!(played.len(), 88_200 * 2);
+    let left: Vec<f32> = played.chunks_exact(2).map(|frame| frame[0]).collect();
+    assert!(energy(&left) > 1_000.0, "played energy {}", energy(&left));
+    let rendered = handles.shared.playback_blocks();
+    assert!(
+        (200..=203).contains(&rendered),
+        "{rendered} blocks rendered"
+    );
+}
+
+#[test]
+fn a_rate_the_converter_cannot_take_is_refused() {
+    let backend = VirtualBackend::null();
+    backend.set_rates(4_000, 1_000_000);
+    let (mut core, mut handles, _manager) = connect(&backend, WorkerConfig::new(MIC));
+    core.step(0);
+    assert_eq!(
+        drain_events(&mut handles),
+        [
+            WorkerEvent::StreamRefused {
+                direction: Direction::Capture,
+                sample_rate: 4_000
+            },
+            WorkerEvent::StreamRefused {
+                direction: Direction::Playback,
+                sample_rate: 1_000_000
+            },
+        ]
+    );
+}
+
+#[test]
+fn what_a_full_capture_ring_dropped_still_counts_as_time() {
+    let backend = VirtualBackend::null();
+    let (mut core, mut handles, _manager) = connect(&backend, WorkerConfig::new(MIC));
+    handles
+        .commands
+        .push(Command::SetVoiceActivation {
+            enabled: false,
+            threshold: 0.4,
+        })
+        .expect("room");
+    core.step(0);
+    // The worker stalls for 300 ms: the ring holds 100 ms, 200 ms are
+    // dropped.
+    backend.advance(14_400);
+    let mut now_us = 300_000;
+    let mut sent: Vec<AudioPacket> = Vec::new();
+    core.step(now_us);
+    run_for(
+        &backend,
+        &mut core,
+        &mut handles,
+        &mut sent,
+        &mut now_us,
+        100,
+        48_000,
+    );
+    let packets = std::mem::take(&mut sent);
+    assert_eq!(packets.len(), 10);
+    // The 100 ms the ring kept are stamped as captured; what follows is
+    // stamped 200 ms later, the time of the 9600 samples that were
+    // dropped.
+    assert_eq!(packets[0].header.timestamp, 0);
+    assert_eq!(packets[4].header.timestamp, 4 * 960);
+    assert_eq!(packets[5].header.timestamp, 4_800 + 9_600);
+    assert_eq!(packets[9].header.timestamp, 4_800 + 9_600 + 4 * 960);
+}
+
+#[test]
+fn the_loopback_device_closes_the_loop() {
+    // What is played is captured: the voice of another member comes back
+    // out of the microphone, as it would without echo cancellation.
+    let backend = VirtualBackend::loopback();
+    let (mut core, mut handles, _manager) = connect(&backend, WorkerConfig::new(MIC));
+    let (packets, _) = encode_all(&make_reference(150));
+    let mut now_us = 0;
+    let mut sent: Vec<AudioPacket> = Vec::new();
+    for packet in &packets {
+        handles
+            .incoming
+            .push(incoming(OTHER, packet))
+            .expect("room for a packet");
+        run_for(
+            &backend,
+            &mut core,
+            &mut handles,
+            &mut sent,
+            &mut now_us,
+            20,
+            48_000,
+        );
+    }
+    assert!(sent.len() > 100, "{} packets came back", sent.len());
+    assert!(sent.iter().all(|packet| packet.header.track == MIC));
+    let loud = sent
+        .iter()
+        .filter(|packet| packet.header.level < 40)
+        .count();
+    assert!(loud > 80, "{loud} loud packets");
+}
+
+/// The worker on its own thread, in real time, for half a second. The
+/// devices are advanced by this thread every 2 ms.
+#[test]
+fn the_worker_runs_on_its_thread() {
+    let backend = VirtualBackend::null();
+    let (core, mut handles, _manager) = connect(&backend, WorkerConfig::new(MIC));
+    backend.feed_capture(&speech(100));
+    let worker = AudioWorker::spawn(core).expect("a thread");
+
+    let start = Instant::now();
+    let mut advanced = 0usize;
+    let mut received = 0usize;
+    while start.elapsed() < Duration::from_millis(500) {
+        // As many frames as real time has passed.
+        let due = (start.elapsed().as_micros() as usize * 48) / 1_000;
+        backend.advance(due - advanced);
+        advanced = due;
+        while handles.outgoing.pop().is_some() {
+            received += 1;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let core = worker.stop().expect("the worker thread ended well");
+    while handles.outgoing.pop().is_some() {
+        received += 1;
+    }
+
+    // Half a second of speech is 25 packets. The scheduler of a busy test
+    // machine may hold either thread back, so the bounds are loose.
+    assert!((10..=26).contains(&received), "{received} packets");
+    assert!(
+        handles.shared.steps() > 50,
+        "{} steps",
+        handles.shared.steps()
+    );
+    assert_eq!(core.capture().stats().packets as usize, received);
+    assert!(handles.shared.playback_blocks() >= 20);
+}

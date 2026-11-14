@@ -1,0 +1,46 @@
+[package]
+name = "parties-audio"
+description = "The client's voice path of Parties 2.0: devices, noise suppression, gate, Opus, jitter buffers and mixers, and the audio worker that drives them."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# A platform crate may declare its own lint table to allow `unsafe`
+# (docs/rust-rewrite/02-target-architecture.md section 2, principle 5). This
+# one needs none: every device, codec and thread call goes through a safe
+# API of a dependency, so it keeps the workspace table and `unsafe` stays
+# forbidden.
+[lints]
+workspace = true
+
+[dependencies]
+# `TrackId`, the header of the audio datagram and the limits of the media
+# plane.
+parties-proto = { path = "../parties-proto" }
+# libopus: the encoder, the decoder with in-band FEC and concealment. The
+# crate builds libopus 1.5 from the C sources it bundles (through
+# `opusic-sys`); that needs CMake and a C compiler on the build machine.
+opus = "0.4"
+# RNNoise in pure Rust: the noise suppressor and its speech probability. No
+# default features: they pull in a command-line tool.
+nnnoiseless = { version = "0.5", default-features = false }
+# Audio devices: WASAPI on Windows, CoreAudio on Apple systems.
+cpal = "0.18"
+# The lock-free single-producer single-consumer ring buffer between a device
+# callback and the audio worker.
+rtrb = "0.4"
+# Raises the priority of the audio worker and of the device callback
+# threads, as `parties::set_current_thread_highest_priority` did.
+thread-priority = "3"
+# Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
+thiserror = { version = "2", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+# Property tests of the jitter buffer.
+proptest = { version = "1", default-features = false, features = ["std"] }
+# A global allocator that counts the allocations made inside a marked
+# region: the check that the per-frame path does not allocate
+# (`tests/no_alloc.rs`). `warn_debug` makes it count instead of aborting.
+assert_no_alloc = { version = "1.1", features = ["warn_debug"] }
