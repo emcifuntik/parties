@@ -15,12 +15,13 @@ use lurq::{
 
 use super::{
     icon::{Icon, icon},
+    list_popup::opens_list,
     settings::{card, switch},
     surface::{FILL, surfaced},
 };
 use crate::{
     commands::Command,
-    model::{InputMode, VoiceSettings},
+    model::{InputMode, ListField, VoiceSettings},
     theme::{Surface, TextRole, Tokens, tokens::RADIUS_CONTROL, typography::text},
     view_model::ShellModel,
 };
@@ -291,11 +292,10 @@ fn input_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> Sta
         .flex(1.0)
         .child(field_label(tokens, "Input device"))
         .child(Spacer::new().height(LABEL_GAP))
-        .child(device_field(
-            tokens,
-            "voice-input-device",
-            Icon::Mic,
-            &voice.input_device,
+        .child(opens_list(
+            model,
+            ListField::InputDevice,
+            device_field(tokens, "voice-input-device", Icon::Mic, &voice.input_device),
         ))
         .child(Spacer::new().height(46.0))
         .child(labelled(tokens, "Input level", detected))
@@ -421,11 +421,15 @@ fn output_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> St
                     .flex(1.0)
                     .child(field_label(tokens, "Output device"))
                     .child(Spacer::new().height(LABEL_GAP))
-                    .child(device_field(
-                        tokens,
-                        "voice-output-device",
-                        Icon::Speaker,
-                        &voice.output_device,
+                    .child(opens_list(
+                        model,
+                        ListField::OutputDevice,
+                        device_field(
+                            tokens,
+                            "voice-output-device",
+                            Icon::Speaker,
+                            &voice.output_device,
+                        ),
                     )),
             )
             .child(

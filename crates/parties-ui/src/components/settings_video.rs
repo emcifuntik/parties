@@ -14,6 +14,7 @@ use lurq::{
 
 use super::{
     icon::{Icon, icon},
+    list_popup::opens_list,
     settings::card,
     settings_voice::{
         caption, field_label, icon_text_button, labelled, radio_mark, slider, switch_row,
@@ -22,7 +23,7 @@ use super::{
 };
 use crate::{
     commands::Command,
-    model::{CodecChoice, VideoSettings},
+    model::{CodecChoice, ListField, VideoSettings},
     theme::{
         Surface, TextRole, Tokens,
         tokens::{RADIUS_BLOCK, RADIUS_CONTROL},
@@ -147,39 +148,51 @@ fn camera_card(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) -> St
         .child(labelled_field(
             tokens,
             "Camera",
-            field(
-                tokens,
-                "video-camera",
-                Some(Icon::Camera),
-                TextRole::Body,
-                &video.camera,
-                true,
+            opens_list(
+                model,
+                ListField::Camera,
+                field(
+                    tokens,
+                    "video-camera",
+                    Some(Icon::Camera),
+                    TextRole::Body,
+                    &video.camera,
+                    true,
+                ),
             ),
         ))
         .child(Spacer::new().height(FIELD_GAP))
         .child(labelled_field(
             tokens,
             "Resolution",
-            field(
-                tokens,
-                "video-camera-resolution",
-                None,
-                TextRole::Body,
-                &video.camera_resolution,
-                true,
+            opens_list(
+                model,
+                ListField::CameraResolution,
+                field(
+                    tokens,
+                    "video-camera-resolution",
+                    None,
+                    TextRole::Body,
+                    &video.camera_resolution,
+                    true,
+                ),
             ),
         ))
         .child(Spacer::new().height(FIELD_GAP))
         .child(labelled_field(
             tokens,
             "Frame rate",
-            field(
-                tokens,
-                "video-camera-frame-rate",
-                None,
-                TextRole::Body,
-                &video.camera_frame_rate,
-                true,
+            opens_list(
+                model,
+                ListField::CameraFrameRate,
+                field(
+                    tokens,
+                    "video-camera-frame-rate",
+                    None,
+                    TextRole::Body,
+                    &video.camera_frame_rate,
+                    true,
+                ),
             ),
         ))
         .child(Spacer::new().height(FIELD_GAP))
@@ -283,13 +296,17 @@ fn sharing_card(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) -> S
                     labelled_field(
                         tokens,
                         "Resolution",
-                        field(
-                            tokens,
-                            "video-share-resolution",
-                            None,
-                            TextRole::Body,
-                            &video.share_resolution,
-                            true,
+                        opens_list(
+                            model,
+                            ListField::ShareResolution,
+                            field(
+                                tokens,
+                                "video-share-resolution",
+                                None,
+                                TextRole::Body,
+                                &video.share_resolution,
+                                true,
+                            ),
                         ),
                     )
                     .flex(1.0),
@@ -298,13 +315,17 @@ fn sharing_card(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) -> S
                     labelled_field(
                         tokens,
                         "Frame rate",
-                        field(
-                            tokens,
-                            "video-share-frame-rate",
-                            None,
-                            TextRole::Body,
-                            &video.share_frame_rate,
-                            true,
+                        opens_list(
+                            model,
+                            ListField::ShareFrameRate,
+                            field(
+                                tokens,
+                                "video-share-frame-rate",
+                                None,
+                                TextRole::Body,
+                                &video.share_frame_rate,
+                                true,
+                            ),
                         ),
                     )
                     .width(FRAME_RATE_WIDTH),

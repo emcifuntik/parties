@@ -8,18 +8,21 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use lurq::{app::events::MouseEvent, core::Signal};
+use lurq::{
+    app::events::MouseEvent,
+    core::{ElementRef, Signal},
+};
 
 use crate::{
     commands::{AdminCommand, Command},
     fixtures::FixtureCore,
     model::{
         AdminChannel, AppSettings, CenterView, ChannelId, Chat, CreateIdentity, Home, Hotkeys,
-        IdentityCard, JoinDialog, KeyDialog, Keys, MemberList, Onboarding, PartyAdmin, PartyCard,
-        PartyHeader, PartySettingsPage, PictureCrop, Profile, ProfileCard, Prompt, Reconnecting,
-        RestoreIdentity, SelfState, SettingsPage, SharePicker, ShellState, StreamView, Switcher,
-        TextChannel, Toast, TrustDialog, UpdateNotice, UserId, VideoSettings, VoiceBlockMenu,
-        VoiceRoom, VoiceSettings,
+        IdentityCard, JoinDialog, KeyDialog, Keys, ListField, MemberList, Onboarding, OpenList,
+        PartyAdmin, PartyCard, PartyHeader, PartySettingsPage, PictureCrop, Profile, ProfileCard,
+        Prompt, Reconnecting, RestoreIdentity, SelfState, SettingsPage, SharePicker, ShellState,
+        StreamView, Switcher, TextChannel, Toast, TrustDialog, UpdateNotice, UserId, VideoSettings,
+        VoiceBlockMenu, VoiceRoom, VoiceSettings,
     },
     theme::LightId,
 };
@@ -115,6 +118,10 @@ struct Signals {
     crop: Signal<Option<PictureCrop>>,
     crop_zoom: Signal<i32>,
     crop_center: Signal<(f32, f32)>,
+    /// The list that is open under its field, and whether it still is: a
+    /// popup closes by writing `false`.
+    open_list: Signal<Option<OpenList>>,
+    list_open: Signal<bool>,
 }
 
 /// The texts of the party's settings that a text input owns, one value per
@@ -263,6 +270,8 @@ fn admin_now(stored: PartyAdmin, texts: AdminTexts<String>, menu_open: bool) -> 
 struct Inner {
     signals: Signals,
     handler: CommandHandler,
+    /// What the list of each field hangs from, by [`ListField::index`].
+    list_anchors: [ElementRef; ListField::ALL.len()],
 }
 
 /// A cheap handle to the window's state; clones share it.
@@ -419,9 +428,15 @@ impl ShellModel {
             ),
             crop_center: Signal::new(state.crop.as_ref().map_or((0.5, 0.5), |crop| crop.center)),
             crop: Signal::new(state.crop),
+            list_open: Signal::new(state.open_list.is_some()),
+            open_list: Signal::new(state.open_list),
         };
         Self {
-            inner: Arc::new(Inner { signals, handler }),
+            inner: Arc::new(Inner {
+                signals,
+                handler,
+                list_anchors: std::array::from_fn(|_| ElementRef::new()),
+            }),
         }
     }
 
@@ -547,6 +562,10 @@ impl ShellModel {
                 signals.crop_zoom.get_untracked(),
                 signals.crop_center.get_untracked(),
             ),
+            open_list: signals
+                .open_list
+                .get_untracked()
+                .filter(|_| signals.list_open.get_untracked()),
         }
     }
 
@@ -660,6 +679,13 @@ impl ShellModel {
             set_if_changed(&signals.crop_center, crop.center);
         }
         set_if_changed(&signals.crop, state.crop);
+        // Close before the state says whose list it is, open after.
+        let list_open = state.open_list.is_some();
+        if !list_open {
+            set_if_changed(&signals.list_open, false);
+        }
+        set_if_changed(&signals.open_list, state.open_list);
+        set_if_changed(&signals.list_open, list_open);
     }
 
     // --- Slices. Reading one during `render` subscribes the component. ---
@@ -924,6 +950,32 @@ impl ShellModel {
             || signals
                 .crop
                 .with(|crop: &Option<PictureCrop>| crop.is_some())
+    }
+
+    /// The list that is open under its field, if any.
+    pub fn open_list(&self) -> Option<OpenList> {
+        let signals = &self.inner.signals;
+        signals.open_list.get().filter(|_| signals.list_open.get())
+    }
+
+    /// Whether a list was opened and its layer has something to follow.
+    /// Cheaper to follow than the list.
+    pub fn list_shown(&self) -> bool {
+        self.inner
+            .signals
+            .open_list
+            .with(|list: &Option<OpenList>| list.is_some())
+    }
+
+    /// Whether the list is open; see [`Self::stream_menu_signal`].
+    pub fn list_open_signal(&self) -> Signal<bool> {
+        self.inner.signals.list_open.clone()
+    }
+
+    /// What the list of `field` hangs from: the field gives itself this
+    /// reference, the list finds the field by it.
+    pub fn list_anchor(&self, field: ListField) -> ElementRef {
+        self.inner.list_anchors[field.index()].clone()
     }
 
     /// The picture being adjusted, as its slider and the drag have it

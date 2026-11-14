@@ -47,6 +47,7 @@ pub mod home;
 pub mod icon;
 pub mod join_dialog;
 pub mod key_dialog;
+pub mod list_popup;
 pub mod member_list;
 pub mod message_list;
 pub mod notices;

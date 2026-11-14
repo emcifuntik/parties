@@ -10,9 +10,9 @@ use parties_perm::Permissions;
 use crate::{
     model::{
         AdminChannel, AppSwitch, AuditFilter, ChannelId, CodeFilter, CodecChoice, HotkeyAction,
-        InputMode, KeyHome, MemberFilter, MessageId, OverrideState, PartyId, PartySettingsPage,
-        Presence, RestoreMethod, RoleColor, RoleId, RoomId, SettingsPage, ShareKind, StreamSource,
-        UpdateChannel, UserId, View,
+        InputMode, KeyHome, ListField, MemberFilter, MessageId, OverrideState, PartyId,
+        PartySettingsPage, Presence, RestoreMethod, RoleColor, RoleId, RoomId, SettingsPage,
+        ShareKind, StreamSource, UpdateChannel, UserId, View,
     },
     theme::LightId,
 };
@@ -60,6 +60,10 @@ pub enum Command {
     ShowSettingsPage(SettingsPage),
     /// Go back to having no picture.
     RemovePicture,
+    /// Open the list of a field that shows one of several choices.
+    OpenList(ListField),
+    /// Take a choice of the open list, by its place in it.
+    ChooseListOption(usize),
     /// Choose another file in place of the picture being adjusted.
     ChooseAnotherPicture,
     /// Zoom the picture being adjusted in (a positive number of percent)

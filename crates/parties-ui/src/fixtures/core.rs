@@ -16,10 +16,11 @@ use crate::{
     model::{
         Avatar, BackupPhrase, CenterView, ChannelId, Chat, ChatItem, CreateIdentity,
         HardwareKeyName, Hotkeys, JoinDialog, JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind,
-        KeyProblem, MAX_TOASTS, Message, MessageId, Onboarding, PHRASE_WORDS, PartyId, PartyLink,
-        PartySettingsPage, PictureCrop, Presence, Prompt, RestoreIdentity, RestoreMethod,
-        RoomActivity, RoomId, RoomMember, RoomRef, ShareKind, ShellState, StreamSource, StreamView,
-        Streams, Toast, ToastKind, TrustDialog, TrustKind, View, VoiceBlockMenu,
+        KeyProblem, ListField, MAX_TOASTS, Message, MessageId, Onboarding, OpenList, PHRASE_WORDS,
+        PartyId, PartyLink, PartySettingsPage, PictureCrop, Presence, Prompt, RestoreIdentity,
+        RestoreMethod, RoomActivity, RoomId, RoomMember, RoomRef, ShareKind, ShellState,
+        StreamSource, StreamView, Streams, Toast, ToastKind, TrustDialog, TrustKind, View,
+        VoiceBlockMenu,
     },
 };
 
@@ -269,6 +270,22 @@ impl FixtureCore {
                 state.crop = Some(crop_of(source));
             }
             Command::ChooseAnotherPicture => choose_another_picture(state),
+            Command::OpenList(field) => {
+                close_menus(state);
+                let current = list_value(state, field).clone();
+                state.open_list = Some(OpenList::new(
+                    field,
+                    list_choices(field).iter().copied(),
+                    &current,
+                ));
+            }
+            Command::ChooseListOption(index) => {
+                if let Some(list) = state.open_list.take()
+                    && let Some(option) = list.options.into_iter().nth(index)
+                {
+                    *list_value(state, list.field) = option.label;
+                }
+            }
             Command::NudgeCropZoom(by) => {
                 if let Some(crop) = state.crop.take() {
                     let (zoom, center) = (crop.zoom.saturating_add(by), crop.center);
@@ -583,8 +600,58 @@ fn start_sharing(state: &mut ShellState) {
 }
 
 /// Closes whichever menu is open.
+/// What the list of `field` chooses between on the machine of the
+/// design.
+fn list_choices(field: ListField) -> &'static [&'static str] {
+    match field {
+        ListField::InputDevice => &[
+            "Default device",
+            "Microphone (fifine SC3)",
+            "Microphone (Arctis Nova 7)",
+            "Line In (Realtek Audio)",
+        ],
+        ListField::OutputDevice => &[
+            "Default device",
+            "Speakers (fifine SC3)",
+            "Headphones (Arctis Nova 7)",
+            "LG UltraGear (NVIDIA High Definition Audio)",
+        ],
+        ListField::Camera => &["Logitech C920 HD Pro", "OBS Virtual Camera"],
+        ListField::CameraResolution => &[
+            "640 \u{d7} 360 (360p)",
+            "1280 \u{d7} 720 (720p)",
+            "1920 \u{d7} 1080 (1080p)",
+        ],
+        ListField::ShareResolution => &[
+            "Same as source (2560 \u{d7} 1440)",
+            "1920 \u{d7} 1080 (1080p)",
+            "1280 \u{d7} 720 (720p)",
+        ],
+        ListField::CameraFrameRate | ListField::ShareFrameRate => &["15 fps", "30 fps", "60 fps"],
+        ListField::NotificationSound => &["Soft chime", "Knock", "Pop", "None"],
+        // The one language there is until the interface is translated.
+        ListField::Language => &["English"],
+    }
+}
+
+/// The value the field `field` shows.
+fn list_value(state: &mut ShellState, field: ListField) -> &mut String {
+    match field {
+        ListField::InputDevice => &mut state.voice.input_device,
+        ListField::OutputDevice => &mut state.voice.output_device,
+        ListField::Camera => &mut state.video.camera,
+        ListField::CameraResolution => &mut state.video.camera_resolution,
+        ListField::CameraFrameRate => &mut state.video.camera_frame_rate,
+        ListField::ShareResolution => &mut state.video.share_resolution,
+        ListField::ShareFrameRate => &mut state.video.share_frame_rate,
+        ListField::NotificationSound => &mut state.app.notification_sound,
+        ListField::Language => &mut state.app.language,
+    }
+}
+
 fn close_menus(state: &mut ShellState) {
     state.open_menu = None;
+    state.open_list = None;
     state.party_menu_open = false;
     state.channel_menu = None;
     state.profile_card = None;

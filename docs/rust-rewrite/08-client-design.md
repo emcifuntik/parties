@@ -422,12 +422,21 @@ built yet in the settings of a party: drag to reorder
 roles and channels, the pickers behind "Add member", "Add" (a role to
 override), "Change roles" and the member the effective permission is shown
 for, the role preview, the QR code of a join link, and the notification
-settings of a party. Not built yet elsewhere: the lists behind the device, format,
-sound and language fields, reading the keys of a new shortcut (the page shows
-the capture; the keys come from the core), asking the address typed into the
-join dialog (the fixture knows one party), and the other flows
-a button starts: change the picture, rename in a party, add a passkey or a
-hardware key, show the recovery phrase, pop a stream out or to full screen.
+settings of a party. A field of Settings that shows one of several choices
+(the devices, the camera and its format, the format of a share, the sound,
+the language) opens its list under itself: one layer of the shell draws
+whichever list is open, anchored to its field, and the core supplies the
+choices when the list opens (`OpenList`), so a device that was plugged in a
+moment ago is on it. "Change picture" opens "Adjust your picture": the
+picture is dragged under a round frame and zoomed, the window keeps only
+which square is kept (`PictureCrop`), and cutting, scaling and storing the
+256 px square is the core's. Not built yet elsewhere: the lists of the
+settings of a party, of the small dialogs and of "Share your screen" (they
+show a value and do not open), reading the keys of a new shortcut (the page
+shows the capture; the keys come from the core), asking the address typed
+into the join dialog (the fixture knows one party), a picture for a party,
+and the other flows a button starts: show the recovery phrase, pop a stream
+out or to full screen.
 
 #### Text rendering
 

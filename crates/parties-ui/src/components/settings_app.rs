@@ -14,13 +14,14 @@ use lurq::{
 
 use super::{
     icon::Icon,
+    list_popup::opens_list,
     settings::{card, switch},
     settings_voice::{device_field, icon_text_button, radio_mark},
     surface::{FILL, surfaced},
 };
 use crate::{
     commands::Command,
-    model::{AppSettings, AppSwitch, UpdateChannel},
+    model::{AppSettings, AppSwitch, ListField, UpdateChannel},
     theme::{
         Surface, TextRole, Tokens, metrics::PANEL_GAP, tokens::RADIUS_CONTROL, typography::text,
     },
@@ -66,7 +67,7 @@ pub(crate) fn app_cards(tokens: &Tokens, model: &ShellModel) -> Row {
                 .spacing(PANEL_GAP)
                 .overflow_visible()
                 .child(start_up(tokens, model, &app))
-                .child(language(tokens, &app))
+                .child(language(tokens, model, &app))
                 .child(diagnostics(tokens, model, &app)),
         )
 }
@@ -137,14 +138,19 @@ fn switch_setting(
 /// A setting whose value comes from a list.
 fn list_setting(
     tokens: &Tokens,
-    id: &'static str,
+    model: &ShellModel,
+    (id, field): (&'static str, ListField),
     labels: (&str, &str),
     glyph: Icon,
     value: &str,
 ) -> Setting {
-    let list = device_field(tokens, id, glyph, value)
-        .width(LIST_WIDTH)
-        .height(TALL_ROW);
+    let list = opens_list(
+        model,
+        field,
+        device_field(tokens, id, glyph, value)
+            .width(LIST_WIDTH)
+            .height(TALL_ROW),
+    );
     (
         setting(tokens, labels, TextRole::Caption, list, TALL_ROW).into(),
         TALL_ROW,
@@ -162,7 +168,8 @@ fn notifications(tokens: &Tokens, model: &ShellModel, app: &AppSettings) -> Stac
             switch_setting(tokens, model, app, AppSwitch::NotifyStreams),
             list_setting(
                 tokens,
-                "app-sound",
+                model,
+                ("app-sound", ListField::NotificationSound),
                 ("Sound", "Played with notifications."),
                 Icon::Speaker,
                 &app.notification_sound,
@@ -296,14 +303,15 @@ fn start_up(tokens: &Tokens, model: &ShellModel, app: &AppSettings) -> Stack {
     )
 }
 
-fn language(tokens: &Tokens, app: &AppSettings) -> Stack {
+fn language(tokens: &Tokens, model: &ShellModel, app: &AppSettings) -> Stack {
     settings_card(
         tokens,
         "settings-language",
         "Language",
         vec![list_setting(
             tokens,
-            "app-language",
+            model,
+            ("app-language", ListField::Language),
             ("App language", "Applies right away."),
             Icon::Globe,
             &app.language,

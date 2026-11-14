@@ -424,6 +424,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
         reconnecting: None,
         toasts: Vec::new(),
         crop: None,
+        open_list: None,
     }
 }
 

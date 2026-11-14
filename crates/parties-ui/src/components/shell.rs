@@ -16,6 +16,7 @@ use super::{
     chat_panel::ChatPanel,
     dialog::DialogLayer,
     home::Home,
+    list_popup::ListLayer,
     member_list::MemberList,
     notices::Notices,
     onboarding::OnboardingView,
@@ -122,8 +123,14 @@ impl Component for Shell {
             root
         };
         // A dialog lies over everything, the title bar included.
-        if model.dialog_open() {
+        let root = if model.dialog_open() {
             root.child(ctx.mount::<DialogLayer>(model.clone()))
+        } else {
+            root
+        };
+        // The list of a field hangs under it, wherever the field is.
+        if model.list_shown() {
+            root.child(ctx.mount::<ListLayer>(model.clone()))
         } else {
             root
         }

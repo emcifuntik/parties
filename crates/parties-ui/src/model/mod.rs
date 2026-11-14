@@ -9,6 +9,7 @@ mod chat;
 mod home;
 mod hotkeys;
 mod key_dialog;
+mod list;
 mod notice;
 mod onboarding;
 mod party_admin;
@@ -34,6 +35,7 @@ pub use self::{
     key_dialog::{
         HardwareKeyName, KeyDialog, KeyLinkState, KeyPin, KeyProblem, KeyWait, PartyLinkLine,
     },
+    list::{ListField, ListOption, OpenList},
     notice::{MAX_TOASTS, Reconnecting, Toast, ToastKind},
     onboarding::{
         BackupPhrase, CreateIdentity, KeyHome, Onboarding, PHRASE_WORDS, RestoreIdentity,
@@ -169,6 +171,9 @@ pub struct ShellState {
     pub toasts: Vec<Toast>,
     /// The "Adjust your picture" dialog, while it is open.
     pub crop: Option<PictureCrop>,
+    /// The list that is open under its field, if any. Never together with
+    /// a menu.
+    pub open_list: Option<OpenList>,
 }
 
 // --- Title bar ---
