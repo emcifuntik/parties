@@ -307,7 +307,9 @@ identity card, "Add a party", the update notice in the title bar) and
 Settings with its navigation and its seven pages (Profile, Keys, Voice and
 audio, Video and sharing, Hotkeys, App and notifications, Appearance), and
 the voice room in the middle panel of a party (a tile for everyone in the
-room and for every stream, in lurq's grid), with the view of a watched stream
+room and for every stream, in lurq's grid; from two streams on, a grid of
+two columns of stream tiles in the shape of a picture, in the middle of the
+panel, where a click watches a stream and the header says what is live), with the view of a watched stream
 (the stream over the panel, its diagnostics card and bar of controls, the
 people in a strip under it; the picture is a still until video exists).
 Home's two buttons open the "Join a party" dialog over a scrim (address, the

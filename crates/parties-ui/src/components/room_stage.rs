@@ -5,6 +5,10 @@
 //! takes two columns and stands in for its owner, who gets no tile of their
 //! own. Whoever is speaking comes first, then the streams, then the others
 //! in the order of the room.
+//!
+//! From two streams on the stage belongs to them: a grid of two columns of
+//! stream tiles in the shape of a picture, in the middle of the panel. The
+//! people without a stream are in the channel list and the members panel.
 
 use lurq::{
     app::{component::Component, ctx::Ctx},
@@ -27,6 +31,7 @@ use crate::{
     model::{RoomActivity, RoomMember, RoomStream, StreamSource, UserId, VoiceRoom},
     theme::{
         Surface, TextRole, Tokens,
+        metrics::{PANEL_GAP, TITLE_BAR_HEIGHT},
         tokens::{RADIUS_CHIP, RADIUS_CONTROL, RADIUS_MENU},
         typography::text,
     },
@@ -47,6 +52,17 @@ const STREAM_SPAN: usize = 2;
 const AVATAR: f32 = 96.0;
 /// Height of the line under a stream's picture: who shares, and "Watch".
 const STREAM_FOOTER: f32 = 58.0;
+/// From this many streams on, the stage shows a grid of streams.
+const GRID_FROM: usize = 2;
+/// Columns of the grid of streams.
+const GRID_COLUMNS: usize = 2;
+/// The tallest a tile of the grid gets, and the line under its picture.
+const GRID_TILE: f32 = 285.0;
+const GRID_FOOTER: f32 = 56.0;
+/// What stands above and below the grid besides the stage itself: the
+/// title bar, the header, the padding of the stage and the gap under the
+/// panel.
+const GRID_CHROME: f32 = TITLE_BAR_HEIGHT + HEADER + PADDING * 2.0 + PANEL_GAP;
 
 /// One tile of the stage.
 enum Tile<'a> {
@@ -126,6 +142,7 @@ impl Component for RoomStage {
             return stage;
         };
         stage = stage.child(header(&tokens, &model, room, model.members_panel_open()));
+        let window_height = ctx.window().logical_height();
 
         // A stream that is watched takes the place of the tiles.
         let watched = model.stream_view().and_then(|view| {
@@ -137,6 +154,9 @@ impl Component for RoomStage {
         let body: Element = match watched {
             Some((stream, view)) => {
                 stream_view(&tokens, &model, room, stream, &view, me.user).into()
+            }
+            None if room.streams.len() >= GRID_FROM => {
+                streams_grid(&tokens, &model, room, me.user, window_height).into()
             }
             None => {
                 let tiles = tiles(room);
@@ -208,9 +228,14 @@ fn header(tokens: &Tokens, model: &ShellModel, room: &VoiceRoom, members_open: b
         .child(text(TextRole::HeadingPage, tokens.text, &room.name).id("room-title"))
         .child(Rect::new(1.0, 16.0).background(tokens.divider))
         .child(
-            text(TextRole::Detail, tokens.text_muted, &room.topic)
-                .text_overflow(TextOverflow::Elipsis)
-                .flex(1.0),
+            text(
+                TextRole::Detail,
+                tokens.text_muted,
+                &live_line(room).unwrap_or_else(|| room.topic.clone()),
+            )
+            .id("room-topic")
+            .text_overflow(TextOverflow::Elipsis)
+            .flex(1.0),
         )
         .child(
             Row::new()
@@ -445,6 +470,243 @@ fn stream_tile(
     )
     .child(picture)
     .child(footer)
+}
+
+// --- The grid of streams ---
+
+/// "2 screens and 2 cameras live": what the header says while the stage
+/// shows streams. `None` below that.
+fn live_line(room: &VoiceRoom) -> Option<String> {
+    if room.streams.len() < GRID_FROM {
+        return None;
+    }
+    let count = |source: StreamSource, one: &str, many: &str| {
+        let count = room
+            .streams
+            .iter()
+            .filter(|stream| stream.source == source)
+            .count();
+        match count {
+            0 => None,
+            1 => Some(format!("1 {one}")),
+            count => Some(format!("{count} {many}")),
+        }
+    };
+    let parts: Vec<String> = [
+        count(StreamSource::Screen, "screen", "screens"),
+        count(StreamSource::Camera, "camera", "cameras"),
+        count(StreamSource::Music, "music stream", "music streams"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let listed = match parts.as_slice() {
+        [] => return None,
+        [only] => only.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    };
+    Some(format!("{listed} live"))
+}
+
+/// The height of a row of the grid: a picture-shaped tile, or less when
+/// the window is too low for that many rows.
+fn grid_row(rows: usize, window_height: f32) -> f32 {
+    let rows = rows.max(1) as f32;
+    let room = window_height - GRID_CHROME - GAP * (rows - 1.0);
+    (room / rows).clamp(GRID_FOOTER + 60.0, GRID_TILE)
+}
+
+/// One stream of the grid. A click watches it full size; the user's own
+/// camera is only shown.
+fn grid_tile(
+    tokens: &Tokens,
+    model: &ShellModel,
+    stream: &RoomStream,
+    owner: &RoomMember,
+    is_self: bool,
+) -> Column {
+    let speaking = owner.activity == RoomActivity::Speaking;
+    let mut picture = Stack::new()
+        .width(FILL)
+        .flex(1.0)
+        .background(tokens.well.fill);
+    if let Some(preview) = &stream.preview {
+        picture = picture.child(
+            Image::from_source(
+                ImageSource::Bytes(preview.bytes.clone()),
+                ImageKey::new(preview.key),
+            )
+            .cover()
+            .width(FILL)
+            .height(FILL),
+        );
+    }
+    // What the stream is, at the top left of its picture.
+    let kind = if stream.source == StreamSource::Camera {
+        badge(
+            tokens.overlay_chip,
+            Rect::new(6.0, 6.0).rounded(3.0).background(tokens.accent),
+        )
+        .child(text(TextRole::CaptionStrong, tokens.text, "Camera"))
+    } else {
+        badge(
+            Surface {
+                fill: tokens.accent,
+                border: tokens.accent,
+                radius: RADIUS_CHIP,
+            },
+            Rect::new(6.0, 6.0)
+                .rounded(3.0)
+                .background(tokens.on_accent),
+        )
+        .child(text(TextRole::CaptionStrong, tokens.on_accent, "Live"))
+    };
+    // Who sees it, at the top right.
+    let (glyph, audience) = if is_self {
+        (
+            Icon::Members,
+            if stream.watching == 1 {
+                "Visible to 1 person".to_owned()
+            } else {
+                format!("Visible to {} people", stream.watching)
+            },
+        )
+    } else {
+        (Icon::Watching, format!("{} watching", stream.watching))
+    };
+    let picture = picture
+        .child(
+            Row::new()
+                .absolute(12.0, 12.0, FILL, 22.0)
+                .spacing(8.0)
+                .pointer_events_none()
+                .child(kind)
+                .child(badge(
+                    tokens.overlay_chip,
+                    text(TextRole::Code, tokens.text, &stream.quality),
+                )),
+        )
+        .child(
+            Row::new()
+                .absolute(0.0, 12.0, FILL, 22.0)
+                .padding_right(12.0)
+                .justify(Justify::End)
+                .pointer_events_none()
+                .child(
+                    badge(
+                        tokens.overlay_chip,
+                        icon(glyph, 13.0, tokens.text_secondary),
+                    )
+                    .child(text(TextRole::Caption, tokens.text, &audience)),
+                ),
+        );
+
+    let (state, state_color, mark) = if speaking {
+        ("Speaking", tokens.accent, Icon::Speaking)
+    } else if is_self && stream.source == StreamSource::Camera {
+        ("Your camera", tokens.text_muted, Icon::Camera)
+    } else if stream.source == StreamSource::Camera {
+        (sharing(stream.source), tokens.text_muted, Icon::Camera)
+    } else {
+        (sharing(stream.source), tokens.text_muted, Icon::Speaker)
+    };
+    let mut name = Row::new()
+        .spacing(6.0)
+        .align_items(Alignment::Center)
+        .child(text(TextRole::Label, tokens.text, &owner.name));
+    if is_self {
+        name = name.child(text(TextRole::Caption, tokens.text_muted, "you"));
+    }
+    let footer = Row::new()
+        .width(FILL)
+        .height(GRID_FOOTER)
+        .padding_custom(Padding::new().right(14.0).left(12.0))
+        .spacing(10.0)
+        .align_items(Alignment::Center)
+        .child(avatar(
+            tokens,
+            &owner.avatar,
+            AvatarLook::plain(28.0).speaking(speaking),
+        ))
+        .child(Column::new().flex(1.0).spacing(1.0).child(name).child(text(
+            TextRole::Caption,
+            state_color,
+            state,
+        )))
+        .child(icon(
+            mark,
+            16.0,
+            if speaking {
+                tokens.accent
+            } else {
+                tokens.text_secondary
+            },
+        ));
+
+    let surface = Surface {
+        radius: RADIUS_MENU,
+        ..if speaking {
+            tokens.block_lit
+        } else {
+            tokens.block
+        }
+    };
+    let tile = surfaced!(
+        Column::new()
+            .id(format!("stage-stream-{}", stream.owner.0))
+            .clip(),
+        surface
+    )
+    .child(picture)
+    .child(footer);
+    let tile = if speaking {
+        tile.class("speaking")
+    } else {
+        tile
+    };
+    if is_self {
+        tile
+    } else {
+        tile.cursor(CursorIcon::Pointer)
+            .on_click(model.command(Command::WatchStream(stream.owner)))
+    }
+}
+
+/// Every stream of the room in two columns, in the middle of the stage.
+fn streams_grid(
+    tokens: &Tokens,
+    model: &ShellModel,
+    room: &VoiceRoom,
+    me: UserId,
+    window_height: f32,
+) -> Column {
+    let shown: Vec<(&RoomStream, &RoomMember)> = room
+        .streams
+        .iter()
+        .filter_map(|stream| {
+            room.members
+                .iter()
+                .find(|member| member.user == stream.owner)
+                .map(|owner| (stream, owner))
+        })
+        .collect();
+    let rows = shown.len().div_ceil(GRID_COLUMNS);
+    let row = grid_row(rows, window_height);
+    let height = rows as f32 * row + GAP * (rows.max(1) - 1) as f32;
+    let mut grid = Grid::with_columns(GRID_COLUMNS)
+        .rows(vec![GridTrack::Px(row); rows])
+        .gap(GAP)
+        .id("streams-grid")
+        .width(FILL)
+        .height(height);
+    for (stream, owner) in shown {
+        grid = grid.child(grid_tile(tokens, model, stream, owner, owner.user == me));
+    }
+    Column::new()
+        .width(FILL)
+        .flex(1.0)
+        .justify(Justify::Center)
+        .child(grid)
 }
 
 #[cfg(test)]

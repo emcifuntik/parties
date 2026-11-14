@@ -456,6 +456,36 @@ pub fn glass_room(pictures: &Pictures) -> ShellState {
     state
 }
 
+/// The streams grid of the Glass design: two screens and two cameras live
+/// in the room, the user's own camera among them.
+pub fn glass_streams(pictures: &Pictures) -> ShellState {
+    let mut state = glass_room(pictures);
+    state.me.streams.camera = true;
+    let user = state.me.user;
+    let stream = |owner: u32, source, quality: &str, watching| RoomStream {
+        owner: UserId(owner),
+        source,
+        quality: quality.to_owned(),
+        watching,
+        preview: None,
+    };
+    if let Some(room) = state
+        .voice_rooms
+        .iter_mut()
+        .find(|room| room.id == ROOM_GENERAL)
+    {
+        // ivan's screen is there already; Sara shares one too, and tuxick
+        // and IceTroll have their cameras on.
+        room.streams
+            .push(stream(3, StreamSource::Screen, "1080p, 30 fps, AV1", 1));
+        room.streams
+            .push(stream(user.0, StreamSource::Camera, "720p, 30 fps", 4));
+        room.streams
+            .push(stream(2, StreamSource::Camera, "1080p, 30 fps", 4));
+    }
+    state
+}
+
 /// The numbers the stream frame of the design shows.
 pub(crate) fn stream_stats() -> StreamStats {
     StreamStats {
