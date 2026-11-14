@@ -241,6 +241,23 @@ pub fn text_input(
         .single_line()
 }
 
+/// A text input of several lines whose text and placeholder use `role`. It
+/// wraps to its width and scrolls inside its height.
+pub fn text_area(
+    role: TextRole,
+    color: Color,
+    placeholder: Color,
+    value: Signal<String>,
+) -> TextInput {
+    let mut style = role.style();
+    style.color = color;
+    let mut placeholder_style = role.style();
+    placeholder_style.color = placeholder;
+    TextInput::styled(value, style)
+        .placeholder_style(placeholder_style)
+        .multiline()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

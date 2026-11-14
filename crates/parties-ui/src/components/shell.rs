@@ -17,6 +17,7 @@ use super::{
     dialog::DialogLayer,
     home::Home,
     member_list::MemberList,
+    party_settings::PartySettings,
     room_stage::RoomStage,
     settings::Settings,
     surface::{FILL, glass},
@@ -67,6 +68,9 @@ impl Component for Shell {
         let body: Element = match model.switcher().view {
             View::Home => ctx.mount::<Home>(model.clone()),
             View::Settings => ctx.mount::<Settings>(model.clone()),
+            View::Party(_) if model.party_settings().is_some() => {
+                ctx.mount::<PartySettings>(model.clone())
+            }
             View::Party(_) => party_view(ctx, &tokens, &model).into(),
         };
 

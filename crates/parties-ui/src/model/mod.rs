@@ -8,6 +8,8 @@ mod account;
 mod chat;
 mod home;
 mod hotkeys;
+mod party_admin;
+pub mod permission_copy;
 mod picture;
 mod settings;
 
@@ -22,6 +24,13 @@ pub use self::{
         TrustDialog, TrustKind, UpdateNotice,
     },
     hotkeys::{HotkeyAction, Hotkeys, Shortcut},
+    party_admin::{
+        AdminChannel, AuditActor, AuditCategory, AuditEntry, AuditFilter, AuditLog, AuditPart, Ban,
+        ChannelOverride, ChannelSettings, CodeFilter, CodeStatus, EffectiveCheck, JoinCodeRow,
+        JoinCodes, JoinPolicy, MemberFilter, MemberKey, MemberRow, NewJoinCode, OverrideState,
+        PartyAdmin, PartyMembers, PartySettingsPage, PartyStats, Role, RoleColor, RoleHolder,
+        RoleId, RoleKind, Roles,
+    },
     picture::{Avatar, Picture},
     settings::{
         AppSettings, AppSwitch, CodecChoice, InputMode, SettingsGroup, SettingsPage, UpdateChannel,
@@ -91,6 +100,11 @@ pub struct ShellState {
     /// What the App and notifications page edits.
     pub app: AppSettings,
     pub party: PartyHeader,
+    /// The page of the party's settings that is open in place of its
+    /// channels and chat, if any.
+    pub party_settings: Option<PartySettingsPage>,
+    /// What the party's settings show and edit.
+    pub party_admin: PartyAdmin,
     pub voice_rooms: Vec<VoiceRoom>,
     pub text_channels: Vec<TextChannel>,
     pub selected_channel: ChannelId,

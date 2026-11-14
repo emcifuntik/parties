@@ -17,6 +17,9 @@
 //! - `--page <name>`: the page Settings is on: profile, keys,
 //!   voice-and-audio, video-and-sharing, hotkeys, app-and-notifications or
 //!   appearance. It implies `--view settings`.
+//! - `--party-page <name>`: open the settings of the party on a page:
+//!   overview, channels, roles, members, join-codes, bans or audit-log, each
+//!   as its frame of the design draws it.
 //! - `--menu stream|presence`: start with that menu open above the voice block.
 //! - `--light <name>`: Night, Ember, Smoke, Ocean, Dusk, Rose, Honey or Moss.
 //! - `--profile`: print the timings of every presented frame, and a summary
@@ -60,7 +63,7 @@ use lurq::{
 use parties_ui::{
     Command, Shell, ShellModel,
     fixtures::{self, CHANNEL_CLIPS, CHANNEL_GENERAL, Pictures},
-    model::{SettingsPage, VoiceBlockMenu},
+    model::{PartySettingsPage, SettingsPage, VoiceBlockMenu},
     theme::LightId,
     window,
 };
@@ -326,12 +329,14 @@ enum StartView {
     Join,
     Trust,
     KeyChanged,
+    PartySettings,
 }
 
 struct Options {
     capture: Option<PathBuf>,
     view: StartView,
     page: SettingsPage,
+    party_page: PartySettingsPage,
     menu: Option<VoiceBlockMenu>,
     light: LightId,
     profile: bool,
@@ -346,7 +351,7 @@ struct Options {
 fn usage(problem: &str) -> ! {
     eprintln!("{problem}");
     eprintln!(
-        "usage: glass_shell [--capture <path>] [--view home|settings|party|room|stream|join|trust|key-changed] [--page <settings page>] [--menu \
+        "usage: glass_shell [--capture <path>] [--view home|settings|party|room|stream|join|trust|key-changed] [--page <settings page>] [--party-page <party settings page>] [--menu \
          stream|presence] [--light <name>] [--profile] [--seconds <n>] [--exercise] [--sweep] [--no-blur] \
          [--renderer wgpu|dx12] [--size <width>x<height>]"
     );
@@ -358,6 +363,7 @@ fn parse_options() -> Options {
         capture: None,
         view: StartView::Party,
         page: SettingsPage::default(),
+        party_page: PartySettingsPage::default(),
         menu: None,
         light: LightId::Night,
         profile: false,
@@ -398,6 +404,14 @@ fn parse_options() -> Options {
                     .find(|page| page.slug() == name)
                     .unwrap_or_else(|| usage(&format!("unknown settings page {name}")));
                 options.view = StartView::Settings;
+            }
+            "--party-page" => {
+                let name = value("--party-page");
+                options.party_page = PartySettingsPage::ALL
+                    .into_iter()
+                    .find(|page| page.slug() == name)
+                    .unwrap_or_else(|| usage(&format!("unknown party settings page {name}")));
+                options.view = StartView::PartySettings;
             }
             "--menu" => {
                 options.menu = Some(match value("--menu").as_str() {
@@ -492,6 +506,7 @@ fn main() {
         StartView::Join => fixtures::glass_join(&pictures),
         StartView::Trust => fixtures::glass_trust(&pictures),
         StartView::KeyChanged => fixtures::glass_key_changed(&pictures),
+        StartView::PartySettings => fixtures::glass_party_settings(&pictures, options.party_page),
     };
     state.light = options.light;
     state.open_menu = options.menu;

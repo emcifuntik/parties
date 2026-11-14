@@ -2030,6 +2030,7 @@ name = "parties-ui"
 version = "0.0.0"
 dependencies = [
  "lurq",
+ "parties-perm",
  "phosphor-svgs",
 ]
 

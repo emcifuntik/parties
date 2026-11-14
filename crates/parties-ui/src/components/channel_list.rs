@@ -18,8 +18,8 @@ use super::{
 use crate::{
     commands::Command,
     model::{
-        CenterView, PartyHeader, PartyIcon, RoomActivity, RoomMember, TextChannel, UserId,
-        VoiceRoom,
+        CenterView, PartyHeader, PartyIcon, PartySettingsPage, RoomActivity, RoomMember,
+        TextChannel, UserId, VoiceRoom,
     },
     theme::{TextRole, Tokens, tokens::RADIUS_CONTROL, typography::text},
     view_model::ShellModel,
@@ -75,7 +75,7 @@ impl Component for ChannelList {
             .width(FILL)
             .flex(1.0)
             .spacing(2.0)
-            .child(party_header(&tokens, &model.party()))
+            .child(party_header(&tokens, &model, &model.party()))
             .child(
                 ScrollVertical::new(list)
                     .scrollbar(scrollbar(&tokens))
@@ -94,7 +94,7 @@ const fn party_icon(icon: PartyIcon) -> Icon {
     }
 }
 
-fn party_header(tokens: &Tokens, party: &PartyHeader) -> Row {
+fn party_header(tokens: &Tokens, model: &ShellModel, party: &PartyHeader) -> Row {
     let mut name_row = Row::new()
         .spacing(6.0)
         .align_items(Alignment::Center)
@@ -138,7 +138,10 @@ fn party_header(tokens: &Tokens, party: &PartyHeader) -> Row {
                 RADIUS_CONTROL,
                 tokens.row_hover.fill,
             )
-            .id("party-menu"),
+            .id("party-menu")
+            // The party menu is not built yet: its button leads straight to
+            // the settings of the party.
+            .on_click(model.command(Command::ShowPartySettings(PartySettingsPage::Overview))),
         )
 }
 

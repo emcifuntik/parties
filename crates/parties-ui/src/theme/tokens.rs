@@ -259,6 +259,11 @@ pub struct Tokens {
     /// The thumb of a slider. Its track is `switch_track`, its fill the accent.
     pub slider_thumb: Color,
 
+    /// The colours a role can take, in the order of the swatches of the
+    /// role editor: amber, pink, blue, violet, teal, green, red, grey. The
+    /// same in every light: a role keeps its colour.
+    pub role_colors: [Color; 8],
+
     // Monogram avatars (a member without a picture).
     pub monogram_top: Color,
     pub monogram_bottom: Color,
@@ -399,6 +404,17 @@ impl Tokens {
             meter_below: accent.alpha(0x73),
             meter_above: accent.opaque(),
             slider_thumb: rgba(0xF4F4_F6FF),
+
+            role_colors: [
+                rgba(0xF5B9_42FF),
+                rgba(0xF472_B6FF),
+                rgba(0x60A5_FAFF),
+                rgba(0xA78B_FAFF),
+                rgba(0x2DD4_BFFF),
+                rgba(0x4ADE_80FF),
+                rgba(0xF871_71FF),
+                rgba(0x9CA3_AFFF),
+            ],
 
             monogram_top: rgba(0xFFFF_FF33),
             monogram_bottom: rgba(0xFFFF_FF14),

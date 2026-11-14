@@ -6,18 +6,22 @@
 //! same [`ShellState`] and this module stays for tests and screenshots.
 
 mod core;
+mod party_admin;
 
 use std::path::{Path, PathBuf};
 
-pub use self::core::{FixtureCore, REFUSED_JOIN_CODE};
+pub use self::{
+    core::{FixtureCore, REFUSED_JOIN_CODE},
+    party_admin::{ROLE_ADMIN, ROLE_EVERYONE, ROLE_MEMBER, ROLE_MODERATOR, ROLE_OWNER},
+};
 use crate::{
     model::{
         AppSettings, AppSwitch, Attachment, Avatar, CenterView, ChannelId, Chat, ChatItem,
         CodecChoice, Home, HotkeyAction, Hotkeys, IdentityCard, InputMode, JoinDialog, JoinServer,
         KeyEntry, KeyKind, KeyStorage, Keys, Member, MemberGroup, MemberList, Message, MessageId,
-        PartyCard, PartyHeader, PartyIcon, PartyId, PartyLink, PartyName, PartyTab, Picture,
-        Presence, Profile, Reaction, ReactionKind, ReplyReference, RoomActivity, RoomId,
-        RoomMember, RoomPreview, RoomRef, RoomStream, SelfState, SettingsPage, ShellState,
+        PartyCard, PartyHeader, PartyIcon, PartyId, PartyLink, PartyName, PartySettingsPage,
+        PartyTab, Picture, Presence, Profile, Reaction, ReactionKind, ReplyReference, RoomActivity,
+        RoomId, RoomMember, RoomPreview, RoomRef, RoomStream, SelfState, SettingsPage, ShellState,
         StreamSource, StreamStats, StreamView, Streams, Switcher, SystemLine, SystemPart,
         TextChannel, TrustDialog, TrustKind, UpdateChannel, UpdateNotice, UserId, VideoSettings,
         View, VoiceRoom, VoiceSettings,
@@ -286,6 +290,8 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
             online: 12,
             capacity: 64,
         },
+        party_settings: None,
+        party_admin: party_admin::party_admin(pictures),
         voice_rooms: vec![
             VoiceRoom {
                 id: ROOM_GENERAL,
@@ -471,6 +477,35 @@ pub fn glass_settings(pictures: &Pictures, page: SettingsPage) -> ShellState {
     let mut state = glass_shell(pictures);
     state.switcher.view = View::Settings;
     state.settings_page = page;
+    state
+}
+
+/// The settings of the party, as their frames of the Glass design draw
+/// them: on `page`, with what each frame has open.
+pub fn glass_party_settings(pictures: &Pictures, page: PartySettingsPage) -> ShellState {
+    let mut state = glass_shell(pictures);
+    state.party_settings = Some(page);
+    let admin = &mut state.party_admin;
+    match page {
+        // The Roles frame: Ban members turned on for Moderator, not saved.
+        PartySettingsPage::Roles => {
+            admin.roles.draft.permissions |= parties_perm::Permissions::BAN_MEMBERS;
+        }
+        // The Members frame: the menu of Maks is open.
+        PartySettingsPage::Members => admin.members.menu = Some(UserId(5)),
+        // The Join codes frame: a code was just created.
+        PartySettingsPage::JoinCodes => {
+            admin.join_codes.created = Some(party_admin::new_join_code(
+                7,
+                ROLE_MEMBER,
+                party_admin::FIXTURE_NEW_CODE,
+            ));
+        }
+        PartySettingsPage::Overview
+        | PartySettingsPage::Channels
+        | PartySettingsPage::Bans
+        | PartySettingsPage::AuditLog => {}
+    }
     state
 }
 

@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use self::admin::AdminCore;
 use super::other_chat;
 use crate::{
     commands::Command,
@@ -21,6 +22,7 @@ use crate::{
 pub struct FixtureCore {
     parked_chats: HashMap<ChannelId, Chat>,
     next_message: u32,
+    admin: AdminCore,
 }
 
 impl Default for FixtureCore {
@@ -34,6 +36,7 @@ impl FixtureCore {
         Self {
             parked_chats: HashMap::new(),
             next_message: 1000,
+            admin: AdminCore::default(),
         }
     }
 
@@ -180,6 +183,16 @@ impl FixtureCore {
             Command::RestartToUpdate => state.update = None,
             // The clipboard belongs to the shell.
             Command::CopyFingerprint | Command::CopyPartyKey => {}
+            Command::ShowPartySettings(page) => {
+                // The settings belong to the party in view.
+                if matches!(state.switcher.view, View::Party(_)) {
+                    state.party_settings = Some(page);
+                    state.open_menu = None;
+                    state.party_admin.members.menu = None;
+                }
+            }
+            Command::ClosePartySettings => state.party_settings = None,
+            Command::Admin(command) => self.admin.handle(state, command),
         }
     }
 
@@ -488,5 +501,6 @@ fn toggle_reaction(state: &mut ShellState, message: MessageId, index: usize) {
     }
 }
 
+mod admin;
 #[cfg(test)]
 mod tests;

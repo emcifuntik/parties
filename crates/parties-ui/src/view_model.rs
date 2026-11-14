@@ -11,13 +11,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use lurq::{app::events::MouseEvent, core::Signal};
 
 use crate::{
-    commands::Command,
+    commands::{AdminCommand, Command},
     fixtures::FixtureCore,
     model::{
         AppSettings, CenterView, ChannelId, Chat, Home, Hotkeys, IdentityCard, JoinDialog, Keys,
-        MemberList, PartyCard, PartyHeader, Profile, SelfState, SettingsPage, ShellState,
-        StreamView, Switcher, TextChannel, TrustDialog, UpdateNotice, VideoSettings,
-        VoiceBlockMenu, VoiceRoom, VoiceSettings,
+        MemberList, PartyAdmin, PartyCard, PartyHeader, PartySettingsPage, Profile, SelfState,
+        SettingsPage, ShellState, StreamView, Switcher, TextChannel, TrustDialog, UpdateNotice,
+        VideoSettings, VoiceBlockMenu, VoiceRoom, VoiceSettings,
     },
     theme::LightId,
 };
@@ -57,6 +57,14 @@ struct Signals {
     hotkeys: Signal<Hotkeys>,
     app: Signal<AppSettings>,
     party: Signal<PartyHeader>,
+    party_settings: Signal<Option<PartySettingsPage>>,
+    /// The party's settings; the name and the description are stale here,
+    /// their inputs own them.
+    party_admin: Signal<PartyAdmin>,
+    admin_texts: AdminTexts<Signal<String>>,
+    /// Whether the menu of a member is open on the Members page. The
+    /// stored settings say whose; a popup closes by writing `false` here.
+    member_menu_open: Signal<bool>,
     voice_rooms: Signal<Vec<VoiceRoom>>,
     text_channels: Signal<Vec<TextChannel>>,
     selected_channel: Signal<ChannelId>,
@@ -72,6 +80,105 @@ struct Signals {
     me: Signal<SelfState>,
     stream_menu_open: Signal<bool>,
     presence_menu_open: Signal<bool>,
+}
+
+/// The texts of the party's settings that a text input owns, one value per
+/// field: the strings themselves, or the signals that hold them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AdminTexts<T> {
+    /// The party name and description of Overview.
+    pub name: T,
+    pub description: T,
+    /// The name of the role in the role editor.
+    pub role_name: T,
+    /// The search of the Members page.
+    pub member_search: T,
+    /// The note of the join code that was just created.
+    pub code_note: T,
+    /// The name and topic of the channel in the channel editor.
+    pub channel_name: T,
+    pub channel_topic: T,
+}
+
+impl AdminTexts<String> {
+    fn of(admin: &PartyAdmin) -> Self {
+        Self {
+            name: admin.name.clone(),
+            description: admin.description.clone(),
+            role_name: admin.roles.draft.name.clone(),
+            member_search: admin.members.search.clone(),
+            code_note: admin
+                .join_codes
+                .created
+                .as_ref()
+                .map(|created| created.note.clone())
+                .unwrap_or_default(),
+            channel_name: admin.channels.name.clone(),
+            channel_topic: admin.channels.topic.clone(),
+        }
+    }
+
+    /// `admin` with these texts in their fields.
+    fn write_to(self, mut admin: PartyAdmin) -> PartyAdmin {
+        admin.name = self.name;
+        admin.description = self.description;
+        admin.roles.draft.name = self.role_name;
+        admin.members.search = self.member_search;
+        if let Some(created) = &mut admin.join_codes.created {
+            created.note = self.code_note;
+        }
+        admin.channels.name = self.channel_name;
+        admin.channels.topic = self.channel_topic;
+        admin
+    }
+}
+
+impl<T> AdminTexts<T> {
+    fn as_ref(&self) -> AdminTexts<&T> {
+        AdminTexts {
+            name: &self.name,
+            description: &self.description,
+            role_name: &self.role_name,
+            member_search: &self.member_search,
+            code_note: &self.code_note,
+            channel_name: &self.channel_name,
+            channel_topic: &self.channel_topic,
+        }
+    }
+
+    fn map<U>(self, mut f: impl FnMut(T) -> U) -> AdminTexts<U> {
+        AdminTexts {
+            name: f(self.name),
+            description: f(self.description),
+            role_name: f(self.role_name),
+            member_search: f(self.member_search),
+            code_note: f(self.code_note),
+            channel_name: f(self.channel_name),
+            channel_topic: f(self.channel_topic),
+        }
+    }
+
+    fn zip<U>(self, other: AdminTexts<U>) -> AdminTexts<(T, U)> {
+        AdminTexts {
+            name: (self.name, other.name),
+            description: (self.description, other.description),
+            role_name: (self.role_name, other.role_name),
+            member_search: (self.member_search, other.member_search),
+            code_note: (self.code_note, other.code_note),
+            channel_name: (self.channel_name, other.channel_name),
+            channel_topic: (self.channel_topic, other.channel_topic),
+        }
+    }
+}
+
+/// The stored settings with what the toolkit holds itself: the texts of
+/// the fields, and whether the menu of a member is still open.
+fn admin_now(stored: PartyAdmin, texts: AdminTexts<String>, menu_open: bool) -> PartyAdmin {
+    let mut admin = texts.write_to(stored);
+    if !menu_open {
+        admin.members.menu = None;
+    }
+    admin
 }
 
 struct Inner {
@@ -170,6 +277,10 @@ impl ShellModel {
             hotkeys: Signal::new(state.hotkeys),
             app: Signal::new(state.app),
             party: Signal::new(state.party),
+            party_settings: Signal::new(state.party_settings),
+            admin_texts: AdminTexts::of(&state.party_admin).map(Signal::new),
+            member_menu_open: Signal::new(state.party_admin.members.menu.is_some()),
+            party_admin: Signal::new(state.party_admin),
             voice_rooms: Signal::new(state.voice_rooms),
             text_channels: Signal::new(state.text_channels),
             selected_channel: Signal::new(state.selected_channel),
@@ -204,6 +315,11 @@ impl ShellModel {
             event.stop_propagation();
             model.dispatch(command.clone());
         }
+    }
+
+    /// A click handler for a control of the party's settings.
+    pub fn admin(&self, command: AdminCommand) -> impl Fn(MouseEvent) + Send + Sync + 'static {
+        self.command(Command::Admin(command))
     }
 
     /// The whole state as it is now. Does not subscribe the caller.
@@ -246,6 +362,12 @@ impl ShellModel {
             hotkeys: signals.hotkeys.get_untracked(),
             app: signals.app.get_untracked(),
             party: signals.party.get_untracked(),
+            party_settings: signals.party_settings.get_untracked(),
+            party_admin: admin_now(
+                signals.party_admin.get_untracked(),
+                signals.admin_texts.as_ref().map(Signal::get_untracked),
+                signals.member_menu_open.get_untracked(),
+            ),
             voice_rooms: signals.voice_rooms.get_untracked(),
             text_channels: signals.text_channels.get_untracked(),
             selected_channel: signals.selected_channel.get_untracked(),
@@ -299,6 +421,19 @@ impl ShellModel {
         set_if_changed(&signals.hotkeys, state.hotkeys);
         set_if_changed(&signals.app, state.app);
         set_if_changed(&signals.party, state.party);
+        set_if_changed(&signals.party_settings, state.party_settings);
+        signals
+            .admin_texts
+            .as_ref()
+            .zip(AdminTexts::of(&state.party_admin))
+            .map(|(signal, text)| set_if_changed(signal, text));
+        // Close before the settings say whose menu it is, open after.
+        let menu_open = state.party_admin.members.menu.is_some();
+        if !menu_open {
+            set_if_changed(&signals.member_menu_open, false);
+        }
+        set_if_changed(&signals.party_admin, state.party_admin);
+        set_if_changed(&signals.member_menu_open, menu_open);
         set_if_changed(&signals.voice_rooms, state.voice_rooms);
         set_if_changed(&signals.text_channels, state.text_channels);
         set_if_changed(&signals.selected_channel, state.selected_channel);
@@ -372,6 +507,33 @@ impl ShellModel {
 
     pub fn party(&self) -> PartyHeader {
         self.inner.signals.party.get()
+    }
+
+    /// The page of the party's settings that is open, if any.
+    pub fn party_settings(&self) -> Option<PartySettingsPage> {
+        self.inner.signals.party_settings.get()
+    }
+
+    /// The party's settings, with the texts their fields hold right now.
+    pub fn party_admin(&self) -> PartyAdmin {
+        let signals = &self.inner.signals;
+        admin_now(
+            signals.party_admin.get(),
+            signals.admin_texts.as_ref().map(Signal::get),
+            signals.member_menu_open.get(),
+        )
+    }
+
+    /// Whether the menu of a member is open. lurq closes a popup by writing
+    /// `false` here when the user presses outside it or presses Escape.
+    pub fn member_menu_signal(&self) -> Signal<bool> {
+        self.inner.signals.member_menu_open.clone()
+    }
+
+    /// The text fields of the party's settings. Their inputs edit them in
+    /// place.
+    pub fn admin_texts(&self) -> &AdminTexts<Signal<String>> {
+        &self.inner.signals.admin_texts
     }
 
     pub fn voice_rooms(&self) -> Vec<VoiceRoom> {

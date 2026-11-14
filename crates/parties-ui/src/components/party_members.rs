@@ -1,0 +1,481 @@
+//! The Members page of the party settings: everyone who has joined, with
+//! their role, how they joined, when they were last seen and where they keep
+//! their key; and the menu of what a moderator can do to one of them.
+
+use lurq::{
+    components::{Column, Placement, Popup, Rect, Row, Spacer, Stack},
+    core::ElementRef,
+    layout::{Alignment, layout_kind::Justify},
+    node::{CursorIcon, Element, color::Color, padding::Padding},
+};
+
+use super::{
+    avatar::{AvatarLook, avatar},
+    icon::{Icon, icon},
+    icon_button,
+    party_settings::{Tall, filter_chip, role_badge},
+    surface::{FILL, glass, surfaced},
+};
+use crate::{
+    commands::AdminCommand,
+    model::{MemberFilter, MemberKey, MemberRow, PartyAdmin, PartyMembers, Presence, Roles},
+    theme::{
+        Surface, TextRole, Tokens,
+        tokens::RADIUS_CHIP,
+        typography::{text, text_input},
+    },
+    view_model::ShellModel,
+};
+
+const PADDING: f32 = 28.0;
+/// Height of the search field and of the line it stands on.
+const TOOLBAR: f32 = 36.0;
+const SEARCH_WIDTH: f32 = 300.0;
+/// Height of a member: the hairline above and the row.
+const ROW: f32 = 48.0;
+/// Height of the button under the table.
+const FOOTER: f32 = 32.0;
+/// The columns. The member and how they joined share the width that is
+/// left, in this proportion; the others are as wide as their widest value.
+const MEMBER_FLEX: f32 = 264.0;
+const JOINED_FLEX: f32 = 306.0;
+const ROLE_WIDTH: f32 = 166.0;
+const SEEN_WIDTH: f32 = 146.0;
+const KEY_WIDTH: f32 = 174.0;
+const MORE: f32 = 28.0;
+/// The menu of a member.
+const MENU_WIDTH: f32 = 200.0;
+const MENU_ROW: f32 = 34.0;
+const MENU_PADDING: f32 = 6.0;
+const MENU_RULE: f32 = 9.0;
+
+/// The page: one card with the search, the filters and the table. `anchor`
+/// is the reference the open menu hangs from.
+pub(crate) fn page(
+    tokens: &Tokens,
+    model: &ShellModel,
+    admin: &PartyAdmin,
+    anchor: &ElementRef,
+) -> Stack {
+    let members = &admin.members;
+    let visible = members.visible();
+
+    let mut table = Tall::new()
+        .push(toolbar(tokens, model, admin), TOOLBAR)
+        .gap(26.0)
+        .push(header(tokens), 16.0)
+        .gap(9.0);
+    for row in &visible {
+        let open = members.menu == Some(row.user);
+        table = table.push(
+            member_row(tokens, model, &admin.roles, row, open.then_some(anchor)),
+            ROW,
+        );
+    }
+    if visible.is_empty() {
+        table = table.push(
+            Column::new()
+                .width(FILL)
+                .height(ROW)
+                .child(Rect::new(FILL, 1.0).background(tokens.hairline))
+                .child(
+                    Row::new()
+                        .id("members-empty")
+                        .width(FILL)
+                        .flex(1.0)
+                        .align_items(Alignment::Center)
+                        .justify(Justify::Center)
+                        .child(text(
+                            TextRole::Detail,
+                            tokens.text_muted,
+                            "Nobody the page has loaded matches.",
+                        )),
+                ),
+            ROW,
+        );
+    }
+    table = table
+        .push(Rect::new(FILL, 1.0).background(tokens.hairline), 1.0)
+        .gap(14.0)
+        .push(footer(tokens, model, members, visible.len()), FOOTER);
+
+    let (column, height) = table.finish();
+    let mut column = column.padding(PADDING);
+    // The menu hangs from the button of its row, under it, flush right.
+    if let Some(row) = members
+        .menu
+        .and_then(|user| members.rows.iter().find(|row| row.user == user))
+    {
+        column = column.child(
+            Popup::new(anchor.clone(), member_menu(tokens, model, row))
+                .open_signal(model.member_menu_signal())
+                .placement(Placement::BottomEnd)
+                .offset(0.0, 6.0),
+        );
+    }
+    glass(&tokens.panel_reading, column)
+        .id("members-card")
+        .width(FILL)
+        .height(PADDING * 2.0 + height)
+}
+
+fn toolbar(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Row {
+    let members = &admin.members;
+    let search = surfaced!(
+        Row::new()
+            .id("members-search")
+            .width(SEARCH_WIDTH)
+            .height(TOOLBAR)
+            .padding_horizontal(12.0)
+            .spacing(9.0)
+            .align_items(Alignment::Center),
+        tokens.field
+    )
+    .child(icon(Icon::Search, 15.0, tokens.text_muted))
+    .child(
+        text_input(
+            TextRole::Detail,
+            tokens.text,
+            tokens.text_muted,
+            model.admin_texts().member_search.clone(),
+        )
+        .id("members-search-input")
+        .placeholder("Search by name or fingerprint")
+        .caret_color(tokens.accent)
+        .selection_color(tokens.accent_line)
+        .flex(1.0),
+    );
+
+    let mut row = Row::new()
+        .width(FILL)
+        .height(TOOLBAR)
+        .spacing(8.0)
+        .align_items(Alignment::Center)
+        .child(search)
+        .child(Spacer::new().width(4.0));
+    for filter in MemberFilter::ALL {
+        let count = match filter {
+            MemberFilter::All => members.total,
+            MemberFilter::Online => members.online,
+            MemberFilter::Offline => members.total.saturating_sub(members.online),
+        };
+        row = row.child(
+            filter_chip(
+                tokens,
+                format!("members-filter-{}", filter.slug()),
+                filter.label(),
+                Some(count),
+                members.filter == filter,
+            )
+            .on_click(model.admin(AdminCommand::SetMemberFilter(filter))),
+        );
+    }
+
+    // The role the list is narrowed to. The list of roles behind the chip
+    // is not built: a click moves to the next role.
+    let role = members.role_filter.and_then(|id| admin.roles.get(id));
+    let hover = tokens.control_hover.fill;
+    let lit = role.is_some();
+    let surface = Surface {
+        radius: 10.0,
+        ..if lit {
+            tokens.control_lit
+        } else {
+            tokens.control
+        }
+    };
+    let chip = surfaced!(
+        Row::new()
+            .id("members-filter-role")
+            .height(32.0)
+            .padding_horizontal(10.0)
+            .spacing(7.0)
+            .align_items(Alignment::Center)
+            .cursor(CursorIcon::Pointer)
+            .on_click(model.admin(AdminCommand::CycleMemberRoleFilter)),
+        surface
+    )
+    .child(icon(Icon::PartyShield, 14.0, tokens.text_secondary))
+    .child(text(
+        TextRole::Label,
+        tokens.text,
+        role.map_or("Any role", |role| role.name.as_str()),
+    ))
+    .child(icon(Icon::CaretDown, 12.0, tokens.text_muted));
+    let chip = if lit {
+        chip.class("current")
+    } else {
+        chip.hovered(move |style| style.background(hover))
+    };
+
+    row.child(chip).child(Spacer::new().flex(1.0)).child(
+        Row::new()
+            .spacing(7.0)
+            .align_items(Alignment::Center)
+            .child(icon(Icon::Sort, 14.0, tokens.text_secondary))
+            .child(text(
+                TextRole::Control,
+                tokens.text_secondary,
+                "Sorted by role",
+            )),
+    )
+}
+
+fn header(tokens: &Tokens) -> Row {
+    let head = |title: &str| text(TextRole::Control, tokens.text_muted, title);
+    Row::new()
+        .width(FILL)
+        .height(16.0)
+        .align_items(Alignment::Center)
+        .child(Row::new().flex(MEMBER_FLEX).child(head("Member")))
+        .child(Row::new().width(ROLE_WIDTH).child(head("Role")))
+        .child(Row::new().flex(JOINED_FLEX).child(head("Joined")))
+        .child(Row::new().width(SEEN_WIDTH).child(head("Last seen")))
+        .child(Row::new().width(KEY_WIDTH).child(head("Key")))
+        .child(Spacer::new().width(MORE))
+}
+
+/// One member. `anchor` is given to the row whose menu is open.
+fn member_row(
+    tokens: &Tokens,
+    model: &ShellModel,
+    roles: &Roles,
+    row: &MemberRow,
+    anchor: Option<&ElementRef>,
+) -> Column {
+    let offline = row.presence == Presence::Offline;
+    let (name_color, text_color): (Color, Color) = if offline {
+        (tokens.text_secondary, tokens.text_muted)
+    } else {
+        (tokens.text, tokens.text_body)
+    };
+    let id = row.user.0;
+
+    let mut who = Row::new()
+        .flex(MEMBER_FLEX)
+        .spacing(10.0)
+        .align_items(Alignment::Center)
+        .child(avatar(
+            tokens,
+            &row.avatar,
+            AvatarLook::plain(28.0)
+                .presence(row.presence)
+                .dimmed(offline),
+        ))
+        .child(text(TextRole::Label, name_color, &row.name).id(format!("member-row-{id}-name")));
+    if row.is_self {
+        who = who.child(text(TextRole::Caption, tokens.text_muted, "you"));
+    }
+    if row.server_muted {
+        who = who.child(Row::new().id(format!("member-row-{id}-muted")).child(icon(
+            Icon::MicOff,
+            14.0,
+            tokens.danger_icon,
+        )));
+    }
+
+    let role: Element = match roles.get(row.role) {
+        Some(role) => role_badge(tokens, role, offline).into(),
+        None => Spacer::new().into(),
+    };
+    let (key_icon, key_color) = match row.key {
+        MemberKey::Hardware => (Icon::ShieldCheck, tokens.accent),
+        MemberKey::Software => (Icon::Key, tokens.text_muted),
+    };
+
+    let hover = tokens.row_hover.fill;
+    let more = icon_button(
+        Icon::More,
+        16.0,
+        tokens.text_muted,
+        (MORE, MORE),
+        RADIUS_CHIP,
+        hover,
+    )
+    .id(format!("member-row-{id}-more"))
+    .on_click(model.admin(AdminCommand::ToggleMemberMenu(row.user)));
+    let more = match anchor {
+        Some(anchor) => more
+            .background(tokens.control.fill)
+            .class("open")
+            .ref_element(anchor.clone()),
+        None => more,
+    };
+
+    Column::new()
+        .width(FILL)
+        .height(ROW)
+        .child(Rect::new(FILL, 1.0).background(tokens.hairline))
+        .child(
+            Row::new()
+                .id(format!("member-row-{id}"))
+                .width(FILL)
+                .flex(1.0)
+                .align_items(Alignment::Center)
+                .child(who)
+                .child(Row::new().width(ROLE_WIDTH).child(role))
+                .child(Row::new().flex(JOINED_FLEX).child(text(
+                    TextRole::Detail,
+                    text_color,
+                    &row.joined,
+                )))
+                .child(Row::new().width(SEEN_WIDTH).child(text(
+                    TextRole::Detail,
+                    text_color,
+                    &row.last_seen,
+                )))
+                .child(
+                    Row::new()
+                        .width(KEY_WIDTH)
+                        .spacing(9.0)
+                        .align_items(Alignment::Center)
+                        .child(icon(key_icon, 14.0, key_color))
+                        .child(text(TextRole::Detail, text_color, row.key.label())),
+                )
+                .child(more),
+        )
+}
+
+fn footer(tokens: &Tokens, model: &ShellModel, members: &PartyMembers, visible: usize) -> Row {
+    let loaded = members.rows.len();
+    let summary = if members.narrowed() {
+        format!("{visible} of the {loaded} loaded members match")
+    } else {
+        format!("Showing {loaded} of {} members", members.total)
+    };
+    let mut row = Row::new()
+        .width(FILL)
+        .height(FOOTER)
+        .align_items(Alignment::Center)
+        .child(text(TextRole::Caption, tokens.text_muted, &summary).id("members-summary"))
+        .child(Spacer::new().flex(1.0));
+    let more = (members.total as usize).saturating_sub(loaded);
+    if more > 0 {
+        let hover = tokens.control_hover.fill;
+        row = row.child(
+            surfaced!(
+                Row::new()
+                    .id("members-load-more")
+                    .height(FOOTER)
+                    .padding_horizontal(10.0)
+                    .spacing(7.0)
+                    .align_items(Alignment::Center)
+                    .cursor(CursorIcon::Pointer)
+                    .hovered(move |style| style.background(hover))
+                    .on_click(model.admin(AdminCommand::LoadMoreMembers)),
+                Surface {
+                    radius: 10.0,
+                    ..tokens.control
+                }
+            )
+            .child(text(
+                TextRole::Control,
+                tokens.text,
+                &format!("Show {more} more"),
+            ))
+            .child(icon(Icon::CaretDown, 12.0, tokens.text_muted)),
+        );
+    }
+    row
+}
+
+// --- The menu of a member ---
+
+fn menu_row(tokens: &Tokens, id: String, glyph: Icon, label: &str, danger: bool) -> Row {
+    let hover = tokens.menu_row_current.fill;
+    let (icon_color, label_color) = if danger {
+        (tokens.danger_icon, tokens.danger_label)
+    } else {
+        (tokens.text_secondary, tokens.text)
+    };
+    Row::new()
+        .id(id)
+        .width(FILL)
+        .height(MENU_ROW)
+        .padding_horizontal(10.0)
+        .spacing(10.0)
+        .align_items(Alignment::Center)
+        .rounded(tokens.menu_row_current.radius)
+        .cursor(CursorIcon::Pointer)
+        .hovered(move |style| style.background(hover))
+        .child(icon(glyph, 16.0, icon_color))
+        .child(text(TextRole::Label, label_color, label))
+}
+
+/// What a moderator can do to `row`. The user's own row offers only what
+/// one does to oneself.
+fn member_menu(tokens: &Tokens, model: &ShellModel, row: &MemberRow) -> Stack {
+    let user = row.user;
+    let mut rows = Column::new().width(FILL).padding(MENU_PADDING);
+    let mut height = MENU_PADDING * 2.0;
+    if !row.is_self {
+        rows = rows.child(
+            menu_row(
+                tokens,
+                "member-menu-roles".to_owned(),
+                Icon::PartyShield,
+                "Change roles",
+                false,
+            )
+            .on_click(model.admin(AdminCommand::ChangeMemberRoles(user))),
+        );
+        height += MENU_ROW;
+    }
+    rows = rows.child(
+        menu_row(
+            tokens,
+            "member-menu-nickname".to_owned(),
+            Icon::Edit,
+            "Change nickname",
+            false,
+        )
+        .on_click(model.admin(AdminCommand::ChangeMemberNickname(user))),
+    );
+    height += MENU_ROW;
+    if !row.is_self {
+        let (label, mute) = if row.server_muted {
+            ("Remove server mute", false)
+        } else {
+            ("Server mute", true)
+        };
+        rows = rows
+            .child(
+                menu_row(
+                    tokens,
+                    "member-menu-mute".to_owned(),
+                    Icon::MicOff,
+                    label,
+                    false,
+                )
+                .on_click(model.admin(AdminCommand::SetServerMute(user, mute))),
+            )
+            .child(
+                Row::new()
+                    .width(FILL)
+                    .height(MENU_RULE)
+                    .padding_custom(Padding::new().top(4.0).right(4.0).left(4.0))
+                    .child(Rect::new(FILL, 1.0).background(tokens.hairline)),
+            )
+            .child(
+                menu_row(
+                    tokens,
+                    "member-menu-kick".to_owned(),
+                    Icon::Kick,
+                    "Kick",
+                    false,
+                )
+                .on_click(model.admin(AdminCommand::KickMember(user))),
+            )
+            .child(
+                menu_row(tokens, "member-menu-ban".to_owned(), Icon::Ban, "Ban", true)
+                    .on_click(model.admin(AdminCommand::BanMember(user))),
+            );
+        height += MENU_ROW * 3.0 + MENU_RULE;
+    }
+    // A popup is measured without a height limit, so the glass needs its
+    // height spelled out.
+    glass(&tokens.menu, rows)
+        .id("member-menu")
+        .width(MENU_WIDTH)
+        .height(height)
+}

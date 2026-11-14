@@ -94,6 +94,20 @@ pub enum Icon {
     ShieldCheck,
     ShieldWarning,
     CheckCircle,
+    // Party settings.
+    Back,
+    Overview,
+    Ban,
+    AuditLog,
+    Storage,
+    Drag,
+    Trash,
+    Qr,
+    Sort,
+    Kick,
+    Clock,
+    Inherit,
+    Effective,
 }
 
 impl Icon {
@@ -175,6 +189,19 @@ impl Icon {
             Self::ShieldCheck => regular::SHIELD_CHECK,
             Self::ShieldWarning => regular::SHIELD_WARNING,
             Self::CheckCircle => regular::CHECK_CIRCLE,
+            Self::Back => regular::ARROW_LEFT,
+            Self::Overview => regular::SQUARES_FOUR,
+            Self::Ban => regular::PROHIBIT,
+            Self::AuditLog => regular::SCROLL,
+            Self::Storage => regular::HARD_DRIVES,
+            Self::Drag => regular::DOTS_SIX_VERTICAL,
+            Self::Trash => regular::TRASH,
+            Self::Qr => regular::QR_CODE,
+            Self::Sort => regular::ARROWS_DOWN_UP,
+            Self::Kick => regular::USER_MINUS,
+            Self::Clock => regular::CLOCK,
+            Self::Inherit => regular::MINUS,
+            Self::Effective => regular::SCAN,
         }
     }
 }

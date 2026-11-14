@@ -18,6 +18,10 @@
 //!   in it and for every stream. [`stream_view`]: the same panel while a
 //!   stream is watched.
 //! - [`member_list`]: the members panel.
+//! - [`party_settings`]: the settings of a party, shown in place of its
+//!   channels and chat; its navigation and the Overview page. The other
+//!   pages: [`party_channels`], [`party_roles`], [`party_members`],
+//!   [`party_codes`], [`party_audit`].
 //! - [`surface`], [`avatar`], [`icon`]: the pieces they are built from.
 //!
 //! Views hold no state of their own beyond element references: everything
@@ -35,6 +39,12 @@ pub mod icon;
 pub mod join_dialog;
 pub mod member_list;
 pub mod message_list;
+pub mod party_audit;
+pub mod party_channels;
+pub mod party_codes;
+pub mod party_members;
+pub mod party_roles;
+pub mod party_settings;
 pub mod room_stage;
 pub mod settings;
 pub mod settings_account;

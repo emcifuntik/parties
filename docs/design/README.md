@@ -15,8 +15,14 @@ captures of the real window, built with lurq in `crates/parties-ui` from
 fixture data (the chat window, the same with the presence menu and with the
 Stream menu open, the Ember light, the window at 1020 × 640, the voice room,
 a watched stream, Home, the join dialog, the check of a party's key in its
-two forms, and the seven pages of Settings).
+two forms, the seven pages of Settings, and the settings of a party:
+Overview, Channels, Roles, Members, Join codes, Bans, and the audit log with
+the bans under it).
 Compare `glass_shell.png` there with `glass-2026-11/chat-night.png`,
+the `glass_shell_party_settings_*.png` pictures with the
+`pages/party-settings-*.png` frames (`channels` with
+`party-settings-channel-permissions.png`, `audit_log` with
+`party-settings-audit-log-and-bans.png`),
 `glass_shell_room.png` with `pages/party-voice-room.png`,
 `glass_shell_stream.png` with `pages/party-stream-focus.png`,
 `glass_shell_join.png` with `pages/flow-enter-a-join-code.png`,
@@ -27,6 +33,7 @@ Compare `glass_shell.png` there with `glass-2026-11/chat-night.png`,
 `pages/settings-*.png` frames of the same names. Refresh them with
 `cargo run -p parties-ui --example glass_shell -- --capture <file>` (options
 `--view home|settings|party|room|stream|join|trust|key-changed`, `--page <settings page>`,
+`--party-page <party settings page>`,
 `--menu stream|presence`, `--light <name>`, `--size WxH`). The window takes
 the pointer like any other: keep it away while a capture runs, or a row under
 it is drawn hovered.
@@ -38,6 +45,18 @@ are the system's until the three typefaces are bundled. The dialog of a
 changed key has no "Trust the new key": the frame draws that link, the
 security design forbids it on the connect path (question Q17 in
 `docs/rust-rewrite/12-decisions.md`).
+
+The settings of a party depart from their frames in four places. The role
+editor and the channel overrides list every permission of the catalogue
+(38, and the 18 or 13 a voice room or a text channel can override), where the
+frames draw twelve as a sample; both cards are taller than the window and the
+page scrolls, with the bar of unsaved changes staying in view. A row of the
+Join codes list has no copy button: the party keeps a code only hashed, so
+there is nothing to copy after the panel of a new code is closed. The
+navigation has both "Bans" and "Audit log", and the frame draws them on one
+page: "Audit log" is that page, "Bans" shows the bans alone. The roles of the
+fixture add up (no member holds Admin, 28 hold Member), where the frame's
+counts do not match its own Members page.
 
 The pictures inside `design.pen` (avatars, party covers, attachments) are files
 in the repository's `images/` folder, where Pencil writes what it generates.

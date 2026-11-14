@@ -17,6 +17,9 @@ default = ["window"]
 window = ["lurq/winit", "lurq/wgpu"]
 
 [dependencies]
+# The permission sets of roles and channel overrides, and the catalogue
+# the party settings list them from.
+parties-perm = { path = "../parties-perm" }
 # 0.61 is the first release with `backdrop_blur`, which the glass of the
 # menus uses.
 lurq = { version = "0.61", features = ["svg", "image"] }

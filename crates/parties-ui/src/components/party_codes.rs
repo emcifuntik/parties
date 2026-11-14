@@ -1,0 +1,548 @@
+//! The Join codes page of the party settings: the codes with what became of
+//! them, the defaults for new ones, and the panel that shows a code in full
+//! once, right after it was created.
+
+use lurq::{
+    components::{Column, Rect, Row, Spacer, Stack},
+    layout::{Alignment, layout_kind::Justify},
+    node::{CursorIcon, Element, padding::Padding},
+};
+
+use super::{
+    avatar::{AvatarLook, avatar},
+    icon::{Icon, icon},
+    icon_button,
+    party_settings::{
+        Tall, divider, filter_chip, list_field, primary_button, role_badge, role_color, setting,
+    },
+    settings::card,
+    settings_voice::field_label,
+    surface::{FILL, glass, surfaced},
+};
+use crate::{
+    commands::AdminCommand,
+    model::{CodeFilter, CodeStatus, JoinCodeRow, JoinCodes, NewJoinCode, PartyAdmin, Roles},
+    theme::{
+        Surface, TextRole, Tokens,
+        metrics::PANEL_GAP,
+        tokens::{RADIUS_CHIP, RADIUS_CONTROL},
+        typography::{paragraph, text, text_input},
+    },
+    view_model::ShellModel,
+};
+
+const PADDING: f32 = 28.0;
+const TOOLBAR: f32 = 36.0;
+/// Height of a code: the hairline above and the row.
+const ROW: f32 = 48.0;
+/// The columns: the status takes the width that is left.
+const CODE_WIDTH: f32 = 162.0;
+const CREATOR_WIDTH: f32 = 120.0;
+const ROLE_WIDTH: f32 = 128.0;
+const EXPIRES_WIDTH: f32 = 98.0;
+/// Width of the panel of a new code.
+const PANEL_WIDTH: f32 = 340.0;
+const FIELD: f32 = 44.0;
+/// Height of a setting of "Defaults and limits" and of its list.
+const SETTING: f32 = 40.0;
+const SETTING_LIST: f32 = 160.0;
+
+/// The page: the codes and the defaults, and the new code next to them
+/// while there is one.
+pub(crate) fn page(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Row {
+    let codes = &admin.join_codes;
+    let mut page = Row::new()
+        .width(FILL)
+        .spacing(PANEL_GAP)
+        .overflow_visible()
+        .child(
+            Column::new()
+                .flex(1.0)
+                .spacing(PANEL_GAP)
+                .overflow_visible()
+                .child(codes_card(tokens, model, codes, &admin.roles))
+                .child(defaults_card(tokens, codes)),
+        );
+    if let Some(created) = &codes.created {
+        page = page.child(new_code_panel(tokens, model, created, &admin.roles));
+    }
+    page
+}
+
+// --- The list ---
+
+/// The first half of a code and dots for the half the party does not keep.
+fn masked(prefix: &str) -> String {
+    format!("{prefix}-\u{b7}\u{b7}\u{b7}\u{b7}\u{b7}")
+}
+
+fn status_chip(tokens: &Tokens, status: CodeStatus) -> Row {
+    let (surface, color) = match status {
+        CodeStatus::Unused => (tokens.chip_mine, tokens.accent_text),
+        CodeStatus::Used | CodeStatus::Expired => (tokens.control, tokens.text_secondary),
+        CodeStatus::Revoked => (tokens.control_danger, tokens.danger_label),
+    };
+    surfaced!(
+        Row::new()
+            .height(18.0)
+            .padding_horizontal(6.0)
+            .align_items(Alignment::Center),
+        Surface {
+            radius: 5.0,
+            ..surface
+        }
+    )
+    .child(text(TextRole::MicroStrong, color, status.label()))
+}
+
+fn code_row(tokens: &Tokens, model: &ShellModel, roles: &Roles, code: &JoinCodeRow) -> Column {
+    let live = code.status == CodeStatus::Unused;
+    let (strong, plain) = if live {
+        (tokens.text, tokens.text_body)
+    } else {
+        (tokens.text_muted, tokens.text_muted)
+    };
+    let id = code.id;
+
+    let role: Element = match roles.get(code.role) {
+        Some(role) => role_badge(tokens, role, !live).into(),
+        None => Spacer::new().into(),
+    };
+    let mut row = Row::new()
+        .id(format!("code-{id}"))
+        .width(FILL)
+        .flex(1.0)
+        .align_items(Alignment::Center)
+        .child(Row::new().width(CODE_WIDTH).child(text(
+            TextRole::CodeBody,
+            strong,
+            &masked(&code.prefix),
+        )))
+        .child(
+            Row::new()
+                .width(CREATOR_WIDTH)
+                .spacing(10.0)
+                .align_items(Alignment::Center)
+                .child(avatar(
+                    tokens,
+                    &code.creator_avatar,
+                    AvatarLook::plain(20.0).dimmed(!live),
+                ))
+                .child(text(TextRole::Detail, plain, &code.creator)),
+        )
+        .child(Row::new().width(ROLE_WIDTH).child(role))
+        .child(
+            Row::new()
+                .width(EXPIRES_WIDTH)
+                .child(text(TextRole::Detail, plain, &code.expires)),
+        )
+        .child(
+            Column::new()
+                .flex(1.0)
+                .spacing(3.0)
+                .child(
+                    Row::new()
+                        .id(format!("code-{id}-status"))
+                        .child(status_chip(tokens, code.status)),
+                )
+                .child(text(TextRole::Caption, tokens.text_muted, &code.note)),
+        );
+    if live {
+        let hover = tokens.control_hover.fill;
+        row = row.child(
+            surfaced!(
+                Row::new()
+                    .id(format!("code-{id}-revoke"))
+                    .height(28.0)
+                    .padding_horizontal(10.0)
+                    .align_items(Alignment::Center)
+                    .cursor(CursorIcon::Pointer)
+                    .hovered(move |style| style.background(hover))
+                    .on_click(model.admin(AdminCommand::RevokeJoinCode(id))),
+                Surface {
+                    radius: RADIUS_CHIP,
+                    ..tokens.control
+                }
+            )
+            .child(text(TextRole::Control, tokens.text, "Revoke")),
+        );
+    }
+    Column::new()
+        .width(FILL)
+        .height(ROW)
+        .child(Rect::new(FILL, 1.0).background(tokens.hairline))
+        .child(row)
+}
+
+/// The codes: the filters, the button that creates one, and the table.
+fn codes_card(tokens: &Tokens, model: &ShellModel, codes: &JoinCodes, roles: &Roles) -> Stack {
+    let mut toolbar = Row::new()
+        .width(FILL)
+        .height(TOOLBAR)
+        .spacing(8.0)
+        .align_items(Alignment::Center);
+    for filter in CodeFilter::ALL {
+        let count = filter.counted().then(|| codes.count(filter) as u32);
+        toolbar = toolbar.child(
+            filter_chip(
+                tokens,
+                format!("codes-filter-{}", filter.slug()),
+                filter.label(),
+                count,
+                codes.filter == filter,
+            )
+            .on_click(model.admin(AdminCommand::SetCodeFilter(filter))),
+        );
+    }
+    toolbar = toolbar.child(Spacer::new().flex(1.0)).child(
+        primary_button(tokens, "codes-create", Some(Icon::Plus), "Create join code")
+            .on_click(model.admin(AdminCommand::CreateJoinCode)),
+    );
+
+    let head = |title: &str| text(TextRole::Control, tokens.text_muted, title);
+    let header = Row::new()
+        .width(FILL)
+        .height(16.0)
+        .align_items(Alignment::Center)
+        .child(Row::new().width(CODE_WIDTH).child(head("Code")))
+        .child(Row::new().width(CREATOR_WIDTH).child(head("Created by")))
+        .child(Row::new().width(ROLE_WIDTH).child(head("Grants role")))
+        .child(Row::new().width(EXPIRES_WIDTH).child(head("Expires")))
+        .child(Row::new().flex(1.0).child(head("Status")));
+
+    let visible = codes.visible();
+    let mut table = Tall::new()
+        .push(toolbar, TOOLBAR)
+        .gap(20.0)
+        .push(header, 16.0)
+        .gap(9.0);
+    for code in &visible {
+        table = table.push(code_row(tokens, model, roles, code), ROW);
+    }
+    if visible.is_empty() {
+        table = table.push(
+            Column::new()
+                .width(FILL)
+                .height(ROW)
+                .child(Rect::new(FILL, 1.0).background(tokens.hairline))
+                .child(
+                    Row::new()
+                        .id("codes-empty")
+                        .width(FILL)
+                        .flex(1.0)
+                        .align_items(Alignment::Center)
+                        .justify(Justify::Center)
+                        .child(text(TextRole::Detail, tokens.text_muted, "No such codes.")),
+                ),
+            ROW,
+        );
+    }
+    table = table
+        .push(Rect::new(FILL, 1.0).background(tokens.hairline), 1.0)
+        .gap(14.0)
+        .push(
+            Row::new()
+                .width(FILL)
+                .height(16.0)
+                .spacing(8.0)
+                .align_items(Alignment::Center)
+                .child(icon(Icon::Lock, 13.0, tokens.text_muted))
+                .child(text(
+                    TextRole::Caption,
+                    tokens.text_muted,
+                    "Codes are stored hashed. The full code is shown once, when it is created.",
+                )),
+            16.0,
+        );
+
+    let (column, height) = table.finish();
+    glass(&tokens.panel_reading, column.padding(PADDING))
+        .id("codes-card")
+        .width(FILL)
+        .height(PADDING * 2.0 + height)
+}
+
+/// "Defaults and limits": what a new code gets when its creator does not
+/// choose.
+fn defaults_card(tokens: &Tokens, codes: &JoinCodes) -> Stack {
+    let list = |id: &'static str, value: &str| {
+        list_field(tokens, id, None, value)
+            .width(SETTING_LIST)
+            .height(SETTING)
+    };
+    card(
+        tokens,
+        "codes-defaults",
+        "Defaults and limits",
+        None,
+        None,
+        SETTING * 2.0 + 24.0,
+        Column::new()
+            .width(FILL)
+            .child(setting(
+                tokens,
+                ("Default expiry", "Used when the creator does not pick one"),
+                list("codes-default-expiry", &codes.default_expiry),
+                SETTING,
+            ))
+            .child(divider(tokens, (11.0, 12.0)))
+            .child(setting(
+                tokens,
+                (
+                    "Unused codes per member",
+                    "Keeps one person from handing out too many at once",
+                ),
+                list("codes-per-member", &codes.unused_per_member),
+                SETTING,
+            )),
+    )
+}
+
+// --- The new code ---
+
+/// A field of the panel that shows a value in the code face.
+fn code_box(tokens: &Tokens, id: &'static str, height: f32) -> Column {
+    surfaced!(
+        Column::new()
+            .id(id)
+            .width(FILL)
+            .height(height)
+            .padding_horizontal(12.0)
+            .justify(Justify::Center),
+        tokens.field
+    )
+}
+
+/// The code in full, its link, and what it was created with. Closing the
+/// panel is the last time the code is seen.
+fn new_code_panel(
+    tokens: &Tokens,
+    model: &ShellModel,
+    created: &NewJoinCode,
+    roles: &Roles,
+) -> Stack {
+    let hover = tokens.control_hover.fill;
+    let (link_head, link_tail) = created.link_lines();
+
+    let role: Row = {
+        let mut field = surfaced!(
+            Row::new()
+                .id("new-code-role")
+                .flex(1.0)
+                .height(FIELD)
+                .padding_horizontal(12.0)
+                .spacing(8.0)
+                .align_items(Alignment::Center),
+            tokens.field
+        );
+        if let Some(role) = roles.get(created.role) {
+            field = field
+                .child(
+                    Rect::new(8.0, 8.0)
+                        .rounded(4.0)
+                        .background(role_color(tokens, role.color)),
+                )
+                .child(text(TextRole::Body, tokens.text, &role.name));
+        }
+        field
+            .child(Spacer::new().flex(1.0))
+            .child(icon(Icon::CaretDown, 13.0, tokens.text_muted))
+    };
+    let expires = list_field(tokens, "new-code-expires", None, &created.expires)
+        .flex(1.0)
+        .height(FIELD);
+
+    let content = Tall::new()
+        .gap(2.0)
+        .push(
+            Row::new()
+                .width(FILL)
+                .height(24.0)
+                .spacing(9.0)
+                .align_items(Alignment::Center)
+                .child(icon(Icon::CheckCircle, 17.0, tokens.accent))
+                .child(text(TextRole::HeadingPage, tokens.text, "New join code"))
+                .child(Spacer::new().flex(1.0))
+                .child(
+                    icon_button(
+                        Icon::Close,
+                        13.0,
+                        tokens.text_muted,
+                        (28.0, 28.0),
+                        RADIUS_CHIP,
+                        tokens.row_hover.fill,
+                    )
+                    .id("new-code-close")
+                    .on_click(model.admin(AdminCommand::CloseNewJoinCode)),
+                ),
+            24.0,
+        )
+        .gap(11.0)
+        .push(
+            paragraph(
+                TextRole::Caption,
+                tokens.text_secondary,
+                "Send it to the person privately. The full code is shown only once.",
+            )
+            .width(FILL)
+            .height(32.0),
+            32.0,
+        )
+        .gap(21.0)
+        .push(
+            code_box(tokens, "new-code-box", 56.0)
+                .align_items(Alignment::Center)
+                .child(
+                    text(TextRole::CodeLarge, tokens.text, &created.grouped()).id("new-code-text"),
+                ),
+            56.0,
+        )
+        .gap(10.0)
+        .push(
+            Row::new()
+                .id("new-code-copy")
+                .width(FILL)
+                .height(40.0)
+                .spacing(8.0)
+                .align_items(Alignment::Center)
+                .justify(Justify::Center)
+                .rounded(RADIUS_CONTROL)
+                .background(tokens.accent)
+                .cursor(CursorIcon::Pointer)
+                .on_click(model.admin(AdminCommand::CopyNewJoinCode))
+                .child(icon(Icon::Copy, 14.0, tokens.on_accent))
+                .child(text(TextRole::LabelStrong, tokens.on_accent, "Copy code")),
+            40.0,
+        )
+        .gap(20.0)
+        .push(field_label(tokens, "Join link"), 16.0)
+        .gap(9.0)
+        .push(
+            code_box(tokens, "new-code-link", 56.0)
+                .spacing(2.0)
+                .child(text(TextRole::Code, tokens.text_body, &link_head))
+                .child(text(TextRole::Code, tokens.text_body, &link_tail)),
+            56.0,
+        )
+        .gap(8.0)
+        .push(
+            Row::new()
+                .width(FILL)
+                .height(40.0)
+                .spacing(8.0)
+                .child(
+                    surfaced!(
+                        Row::new()
+                            .id("new-code-copy-link")
+                            .flex(1.0)
+                            .height(40.0)
+                            .spacing(8.0)
+                            .align_items(Alignment::Center)
+                            .justify(Justify::Center)
+                            .cursor(CursorIcon::Pointer)
+                            .hovered(move |style| style.background(hover))
+                            .on_click(model.admin(AdminCommand::CopyJoinLink)),
+                        tokens.control
+                    )
+                    .child(icon(Icon::Link, 14.0, tokens.text))
+                    .child(text(TextRole::Label, tokens.text, "Copy link")),
+                )
+                .child(surfaced!(
+                    icon_button(
+                        Icon::Qr,
+                        16.0,
+                        tokens.text,
+                        (40.0, 40.0),
+                        RADIUS_CONTROL,
+                        hover,
+                    )
+                    .id("new-code-qr")
+                    .on_click(model.admin(AdminCommand::ShowJoinQr)),
+                    tokens.control
+                )),
+            40.0,
+        )
+        .gap(21.0)
+        .push(Rect::new(FILL, 1.0).background(tokens.hairline), 1.0)
+        .gap(19.0)
+        .push(
+            Row::new()
+                .height(16.0)
+                .align_items(Alignment::Center)
+                .child(text(TextRole::Control, tokens.text_muted, "Settings used")),
+            16.0,
+        )
+        .gap(12.0)
+        .push(
+            Row::new()
+                .width(FILL)
+                .height(16.0)
+                .spacing(10.0)
+                .child(Row::new().flex(1.0).child(field_label(tokens, "Role")))
+                .child(Row::new().flex(1.0).child(field_label(tokens, "Expires"))),
+            16.0,
+        )
+        .gap(9.0)
+        .push(
+            Row::new()
+                .width(FILL)
+                .height(FIELD)
+                .spacing(10.0)
+                .child(role)
+                .child(expires),
+            FIELD,
+        )
+        .gap(12.0)
+        .push(field_label(tokens, "Note"), 16.0)
+        .gap(9.0)
+        .push(
+            surfaced!(
+                Row::new()
+                    .id("new-code-note")
+                    .width(FILL)
+                    .height(FIELD)
+                    .padding_horizontal(12.0)
+                    .align_items(Alignment::Center),
+                tokens.field
+            )
+            .child(
+                text_input(
+                    TextRole::Body,
+                    tokens.text,
+                    tokens.text_muted,
+                    model.admin_texts().code_note.clone(),
+                )
+                .placeholder("Who this code is for")
+                .caret_color(tokens.accent)
+                .selection_color(tokens.accent_line)
+                .flex(1.0),
+            ),
+            FIELD,
+        )
+        .gap(20.0)
+        .push(
+            Row::new()
+                .width(FILL)
+                .height(16.0)
+                .spacing(8.0)
+                .align_items(Alignment::Center)
+                .child(icon(Icon::Clock, 13.0, tokens.text_muted))
+                .child(text(TextRole::Caption, tokens.text_muted, &created.summary)),
+            16.0,
+        );
+
+    let (column, height) = content.finish();
+    glass(
+        &tokens.panel_reading,
+        column.padding_custom(
+            Padding::new()
+                .top(PADDING)
+                .right(PADDING)
+                .bottom(PADDING - 1.0)
+                .left(PADDING),
+        ),
+    )
+    .id("new-code")
+    .width(PANEL_WIDTH)
+    .height(PADDING * 2.0 - 1.0 + height)
+}

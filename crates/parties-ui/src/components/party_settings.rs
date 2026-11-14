@@ -1,0 +1,889 @@
+//! The settings of a party: its own navigation in the left panel, with the
+//! voice block under it, and the page it is on.
+//!
+//! A page is built like a page of the user's settings: a title on the
+//! backdrop and glass cards that scroll to the bottom edge of the window.
+//! Built so far: Overview. The other pages show their title only.
+
+use lurq::{
+    app::{component::Component, ctx::Ctx, events::KeyboardEvent},
+    components::{Column, Rect, Row, ScrollVertical, Spacer, Stack},
+    core::ElementRef,
+    layout::{Alignment, layout_kind::Justify},
+    node::{CursorIcon, Element, color::Color, dimension::Dimension, padding::Padding},
+};
+
+use super::{
+    icon::{Icon, icon},
+    icon_button, party_audit, party_channels, party_codes, party_members, party_roles,
+    settings::card,
+    settings_voice::{caption, field_label},
+    surface::{FILL, glass, scrollbar, surfaced},
+    tokens,
+    voice_block::VoiceBlock,
+};
+use crate::{
+    commands::{AdminCommand, Command},
+    model::{PartyAdmin, PartyHeader, PartyIcon, PartySettingsPage, PartyStats, Role, RoleColor},
+    theme::{
+        Surface, TextRole, Tokens,
+        metrics::{PANEL_GAP, PANEL_PADDING, SIDE_PANEL_WIDTH},
+        tokens::RADIUS_CONTROL,
+        typography::{paragraph, text, text_area, text_input},
+    },
+    view_model::ShellModel,
+};
+
+/// Height of a row of the navigation.
+const NAV_ROW: f32 = 36.0;
+/// Height of a button of a page.
+pub(crate) const BUTTON: f32 = 36.0;
+/// Height of a tile of numbers at the top of Overview.
+const STAT_TILE: f32 = 76.0;
+/// Height of a field and of the description box.
+const FIELD: f32 = 44.0;
+const DESCRIPTION: f32 = 110.0;
+/// Side of the party picture on the Profile card.
+const PICTURE: f32 = 64.0;
+/// Height of a setting on the Access card: two lines of text, or a list.
+const ROW: f32 = 36.0;
+const TALL_ROW: f32 = 44.0;
+/// Width of a list at the end of a setting.
+const LIST_WIDTH: f32 = 220.0;
+/// Space above and below the hairline between two settings.
+const DIVIDER_GAP: (f32, f32) = (15.0, 16.0);
+
+/// A column that knows how tall it is: a glass card needs its height
+/// given, so its content is stacked with the height of every piece.
+pub(crate) struct Tall {
+    column: Column,
+    height: f32,
+}
+
+impl Tall {
+    pub(crate) fn new() -> Self {
+        Self {
+            column: Column::new().width(FILL),
+            height: 0.0,
+        }
+    }
+
+    /// Adds `child`, which is `height` tall.
+    pub(crate) fn push(mut self, child: impl Into<Element>, height: f32) -> Self {
+        self.column = self.column.child(child);
+        self.height += height;
+        self
+    }
+
+    pub(crate) fn gap(self, height: f32) -> Self {
+        self.push(Spacer::new().height(height), height)
+    }
+
+    /// The column and its height.
+    pub(crate) fn finish(self) -> (Column, f32) {
+        (self.column, self.height)
+    }
+}
+
+/// The colour of a role.
+pub(crate) fn role_color(tokens: &Tokens, color: RoleColor) -> Color {
+    let index = RoleColor::ALL
+        .iter()
+        .position(|entry| *entry == color)
+        .unwrap_or(0);
+    tokens.role_colors[index]
+}
+
+/// A chip that narrows a list: its name, and how many it admits. The one
+/// in use is lit.
+pub(crate) fn filter_chip(
+    tokens: &Tokens,
+    id: String,
+    label: &str,
+    count: Option<u32>,
+    current: bool,
+) -> Row {
+    let surface = Surface {
+        radius: 10.0,
+        ..if current {
+            tokens.control_lit
+        } else {
+            tokens.control
+        }
+    };
+    let mut chip = surfaced!(
+        Row::new()
+            .id(id)
+            .height(32.0)
+            .padding_horizontal(10.0)
+            .spacing(8.0)
+            .align_items(Alignment::Center)
+            .cursor(CursorIcon::Pointer),
+        surface
+    )
+    .child(text(TextRole::Label, tokens.text, label));
+    if let Some(count) = count {
+        let color = if current {
+            tokens.accent_text
+        } else {
+            tokens.text_muted
+        };
+        chip = chip.child(text(TextRole::Caption, color, &count.to_string()));
+    }
+    if current {
+        chip.class("current")
+    } else {
+        let hover = tokens.control_hover.fill;
+        chip.hovered(move |style| style.background(hover))
+    }
+}
+
+/// The name of a role with its colour, as a small chip.
+pub(crate) fn role_badge(tokens: &Tokens, role: &Role, dimmed: bool) -> Row {
+    let name = if dimmed {
+        tokens.text_muted
+    } else {
+        tokens.text
+    };
+    surfaced!(
+        Row::new()
+            .height(24.0)
+            .padding_horizontal(8.0)
+            .spacing(6.0)
+            .align_items(Alignment::Center),
+        Surface {
+            radius: 8.0,
+            ..tokens.control
+        }
+    )
+    .child(
+        Rect::new(8.0, 8.0)
+            .rounded(4.0)
+            .background(role_color(tokens, role.color))
+            .opacity(if dimmed { 0.55 } else { 1.0 }),
+    )
+    .child(text(TextRole::Control, name, &role.name))
+}
+
+/// A neutral button with a label.
+pub(crate) fn plain_button(tokens: &Tokens, id: impl Into<String>, label: &str) -> Row {
+    let hover = tokens.control_hover.fill;
+    surfaced!(
+        Row::new()
+            .id(id.into())
+            .height(BUTTON)
+            .padding_horizontal(14.0)
+            .align_items(Alignment::Center)
+            .cursor(CursorIcon::Pointer)
+            .hovered(move |style| style.background(hover)),
+        tokens.control
+    )
+    .child(text(TextRole::Label, tokens.text, label))
+}
+
+/// The button a page recommends: it takes the accent.
+pub(crate) fn primary_button(
+    tokens: &Tokens,
+    id: &'static str,
+    glyph: Option<Icon>,
+    label: &str,
+) -> Row {
+    let mut button = Row::new()
+        .id(id)
+        .height(BUTTON)
+        .padding_horizontal(14.0)
+        .spacing(8.0)
+        .align_items(Alignment::Center)
+        .rounded(RADIUS_CONTROL)
+        .background(tokens.accent)
+        .cursor(CursorIcon::Pointer);
+    if let Some(glyph) = glyph {
+        button = button.child(icon(glyph, 14.0, tokens.on_accent));
+    }
+    button.child(text(TextRole::LabelStrong, tokens.on_accent, label))
+}
+
+pub(crate) struct PartySettings {
+    /// The button the menu of a member hangs from, on the Members page.
+    member_menu: ElementRef,
+}
+
+impl Component for PartySettings {
+    type Props = ShellModel;
+
+    fn create(_ctx: &mut Ctx) -> Self {
+        Self {
+            member_menu: ElementRef::new(),
+        }
+    }
+
+    fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
+        let tokens = tokens(ctx);
+        let model = ctx.props::<ShellModel>().clone();
+        let page = model.party_settings().unwrap_or_default();
+
+        let navigation = glass(
+            &tokens.panel,
+            Column::new()
+                .width(FILL)
+                .height(FILL)
+                .padding(PANEL_PADDING)
+                .spacing(PANEL_PADDING)
+                .child(navigation(&tokens, &model, &model.party(), page))
+                .child(ctx.mount::<VoiceBlock>(model.clone())),
+        )
+        .id("party-settings-nav")
+        .width(SIDE_PANEL_WIDTH)
+        .height(FILL);
+
+        let mut content = Column::new()
+            .id("party-settings-page")
+            .width(FILL)
+            .padding_custom(Padding::new().right(PANEL_GAP).bottom(PANEL_GAP))
+            .spacing(PANEL_GAP)
+            // The shadow of the last card reaches past the end of the column.
+            .overflow_visible()
+            .child(page_header(&tokens, page));
+        let admin = model.party_admin();
+        let mut bar: Option<Stack> = None;
+        match page {
+            PartySettingsPage::Overview => {
+                content = content.child(stat_tiles(&tokens, &admin.stats)).child(
+                    Row::new()
+                        .width(FILL)
+                        .spacing(PANEL_GAP)
+                        .overflow_visible()
+                        .child(
+                            Column::new()
+                                .flex(1.0)
+                                .overflow_visible()
+                                .child(profile_card(&tokens, &model, &admin)),
+                        )
+                        .child(
+                            Column::new()
+                                .flex(1.0)
+                                .overflow_visible()
+                                .child(access_card(&tokens, &model, &admin)),
+                        ),
+                );
+            }
+            PartySettingsPage::Roles => {
+                content = content.child(party_roles::page(&tokens, &model, &admin.roles));
+                bar = party_roles::unsaved_bar(&tokens, &model, &admin.roles);
+            }
+            PartySettingsPage::Members => {
+                content = content.child(party_members::page(
+                    &tokens,
+                    &model,
+                    &admin,
+                    &self.member_menu,
+                ));
+            }
+            PartySettingsPage::JoinCodes => {
+                content = content.child(party_codes::page(&tokens, &model, &admin));
+            }
+            PartySettingsPage::Bans => {
+                content = content.child(party_audit::bans_card(&tokens, &model, &admin.bans));
+            }
+            // The log, and under it the bans it keeps mentioning.
+            PartySettingsPage::AuditLog => {
+                content = content
+                    .child(party_audit::audit_card(&tokens, &model, &admin.audit))
+                    .child(party_audit::bans_card(&tokens, &model, &admin.bans));
+            }
+            PartySettingsPage::Channels => {
+                content = content.child(party_channels::page(
+                    &tokens,
+                    &model,
+                    &admin,
+                    &model.voice_rooms(),
+                    &model.text_channels(),
+                ));
+            }
+        }
+
+        // The page scrolls; a bar under it stays in view.
+        let mut page_column = Column::new().flex(1.0).height(FILL).child(
+            ScrollVertical::new(content)
+                .scrollbar(scrollbar(&tokens))
+                .width(FILL)
+                .flex(1.0),
+        );
+        if let Some(bar) = bar {
+            page_column = page_column.child(
+                Column::new()
+                    .width(FILL)
+                    .padding_custom(
+                        Padding::new()
+                            .top(PANEL_GAP)
+                            .right(PANEL_GAP)
+                            .bottom(PANEL_GAP),
+                    )
+                    .overflow_visible()
+                    .child(bar),
+            );
+        }
+
+        Row::new()
+            .width(FILL)
+            .height(FILL)
+            .padding_left(PANEL_GAP)
+            .spacing(PANEL_GAP)
+            .child(
+                Column::new()
+                    .height(FILL)
+                    .padding_bottom(PANEL_GAP)
+                    .child(navigation),
+            )
+            .child(page_column)
+    }
+}
+
+const fn party_icon(icon: PartyIcon) -> Icon {
+    match icon {
+        PartyIcon::Moon => Icon::PartyMoon,
+        PartyIcon::Film => Icon::PartyFilm,
+        PartyIcon::Shield => Icon::PartyShield,
+        PartyIcon::Server => Icon::PartyServer,
+    }
+}
+
+const fn page_icon(page: PartySettingsPage) -> Icon {
+    match page {
+        PartySettingsPage::Overview => Icon::Overview,
+        PartySettingsPage::Channels => Icon::Hash,
+        PartySettingsPage::Roles => Icon::PartyShield,
+        PartySettingsPage::Members => Icon::Members,
+        PartySettingsPage::JoinCodes => Icon::Ticket,
+        PartySettingsPage::Bans => Icon::Ban,
+        PartySettingsPage::AuditLog => Icon::AuditLog,
+    }
+}
+
+/// The party, the way back to its channels, and the pages.
+fn navigation(
+    tokens: &Tokens,
+    model: &ShellModel,
+    party: &PartyHeader,
+    current: PartySettingsPage,
+) -> Column {
+    let hover = tokens.row_hover.fill;
+    let mut list = Column::new()
+        .width(FILL)
+        .flex(1.0)
+        .spacing(2.0)
+        .child(
+            Row::new()
+                .width(FILL)
+                .padding_custom(Padding::new().top(6.0).right(4.0).bottom(10.0).left(8.0))
+                .spacing(10.0)
+                .align_items(Alignment::Center)
+                .child(
+                    surfaced!(
+                        Row::new()
+                            .size(36.0, 36.0)
+                            .align_items(Alignment::Center)
+                            .justify(Justify::Center),
+                        tokens.tile_party
+                    )
+                    .child(icon(party_icon(party.icon), 18.0, tokens.text)),
+                )
+                .child(
+                    Column::new()
+                        .flex(1.0)
+                        .spacing(1.0)
+                        .child(text(TextRole::Title, tokens.text, &party.name))
+                        .child(text(TextRole::Caption, tokens.text_muted, "Party settings")),
+                ),
+        )
+        .child(
+            Row::new()
+                .id("party-settings-back")
+                .width(FILL)
+                .height(NAV_ROW)
+                .padding_horizontal(10.0)
+                .spacing(10.0)
+                .align_items(Alignment::Center)
+                .rounded(RADIUS_CONTROL)
+                .cursor(CursorIcon::Pointer)
+                .hovered(move |style| style.background(hover))
+                .on_click(model.command(Command::ClosePartySettings))
+                .child(icon(Icon::Back, 16.0, tokens.text_secondary))
+                .child(text(TextRole::Label, tokens.text, "Back to channels")),
+        )
+        .child(
+            Column::new()
+                .width(FILL)
+                .padding_custom(Padding::new().top(6.0).bottom(7.0))
+                .child(Rect::new(FILL, 1.0).background(tokens.hairline)),
+        );
+    for page in PartySettingsPage::ALL {
+        list = list.child(nav_row(tokens, model, page, page == current));
+    }
+    list
+}
+
+fn nav_row(tokens: &Tokens, model: &ShellModel, page: PartySettingsPage, current: bool) -> Row {
+    let (icon_color, label_color) = if current {
+        (tokens.accent, tokens.text)
+    } else {
+        (tokens.text_secondary, tokens.text_secondary)
+    };
+    let row = Row::new()
+        .id(format!("party-settings-{}", page.slug()))
+        .width(FILL)
+        .height(NAV_ROW)
+        .padding_horizontal(10.0)
+        .spacing(10.0)
+        .align_items(Alignment::Center)
+        .cursor(CursorIcon::Pointer)
+        .on_click(model.command(Command::ShowPartySettings(page)))
+        .child(icon(page_icon(page), 16.0, icon_color))
+        .child(text(TextRole::Label, label_color, page.label()));
+    if current {
+        surfaced!(row, tokens.row_selected).class("current")
+    } else {
+        let hover = tokens.row_hover.fill;
+        row.rounded(RADIUS_CONTROL)
+            .hovered(move |style| style.background(hover))
+    }
+}
+
+/// The title of a page and the line under it, on the backdrop.
+fn page_header(tokens: &Tokens, page: PartySettingsPage) -> Column {
+    Column::new()
+        .width(FILL)
+        .padding_custom(Padding::new().top(22.0).bottom(21.0).left(10.0))
+        .spacing(3.0)
+        .child(text(TextRole::HeadingLarge, tokens.text, page.title()).id("party-settings-title"))
+        .child(text(TextRole::Body, tokens.text_secondary, page.summary()))
+}
+
+// --- Overview ---
+
+/// One tile of numbers: what it counts, the number, and a line about it.
+fn stat_tile(
+    tokens: &Tokens,
+    id: &'static str,
+    label: impl Into<Element>,
+    name: &str,
+    value: &str,
+    detail: impl Into<Element>,
+) -> Stack {
+    glass(
+        &tokens.panel_reading,
+        Column::new()
+            .width(FILL)
+            .height(FILL)
+            .padding_custom(Padding::new().top(14.0).right(18.0).bottom(12.0).left(18.0))
+            .spacing(6.0)
+            .child(
+                Row::new()
+                    .height(16.0)
+                    .spacing(8.0)
+                    .align_items(Alignment::Center)
+                    .child(label)
+                    .child(text(TextRole::Control, tokens.text_secondary, name)),
+            )
+            .child(
+                Row::new()
+                    .width(FILL)
+                    .height(28.0)
+                    .spacing(10.0)
+                    .align_items(Alignment::Center)
+                    .child(text(TextRole::HeadingLarge, tokens.text, value))
+                    .child(detail),
+            ),
+    )
+    .id(id)
+    .flex(1.0)
+    .height(STAT_TILE)
+}
+
+/// The four tiles at the top of Overview.
+fn stat_tiles(tokens: &Tokens, stats: &PartyStats) -> Row {
+    let line = |content: String| -> Element {
+        text(TextRole::Caption, tokens.text_muted, &content).into()
+    };
+    let glyph = |glyph: Icon| -> Element { icon(glyph, 14.0, tokens.text_secondary).into() };
+    let storage: Element = Row::new()
+        .flex(1.0)
+        .spacing(10.0)
+        .align_items(Alignment::Center)
+        .child(text(
+            TextRole::Caption,
+            tokens.text_muted,
+            &format!("of {}", stats.storage_total),
+        ))
+        .child(
+            Row::new()
+                .id("party-storage-bar")
+                .flex(1.0)
+                .height(4.0)
+                .rounded(2.0)
+                .clip()
+                .background(tokens.switch_track)
+                .child(
+                    Rect::new(
+                        Dimension::Pct(stats.storage_fraction.clamp(0.0, 1.0) * 100.0),
+                        4.0,
+                    )
+                    .id("party-storage-used")
+                    .rounded(2.0)
+                    .background(tokens.accent),
+                ),
+        )
+        .into();
+    Row::new()
+        .width(FILL)
+        .spacing(PANEL_GAP)
+        .overflow_visible()
+        .child(stat_tile(
+            tokens,
+            "party-stat-members",
+            glyph(Icon::Members),
+            "Members",
+            &stats.members.to_string(),
+            line(format!("{} joined this month", stats.joined_this_month)),
+        ))
+        .child(stat_tile(
+            tokens,
+            "party-stat-online",
+            Rect::new(8.0, 8.0).rounded(4.0).background(tokens.online),
+            "Online",
+            &stats.online.to_string(),
+            line(format!("{} in voice right now", stats.in_voice)),
+        ))
+        .child(stat_tile(
+            tokens,
+            "party-stat-rooms",
+            glyph(Icon::Speaker),
+            "Voice rooms",
+            &stats.voice_rooms.to_string(),
+            line(format!(
+                "{} in use \u{b7} {} text channels",
+                stats.voice_rooms_in_use, stats.text_channels
+            )),
+        ))
+        .child(stat_tile(
+            tokens,
+            "party-stat-storage",
+            glyph(Icon::Storage),
+            "Storage",
+            &stats.storage_used,
+            storage,
+        ))
+}
+
+/// "Profile": the party's picture, name and description.
+/// Space above the label of a field of the Profile card.
+const FIELD_GAP: f32 = 21.0;
+const PROFILE_BODY: f32 = PICTURE
+    + (FIELD_GAP + 16.0 + 9.0 + FIELD)
+    + (FIELD_GAP + 16.0 + 9.0 + DESCRIPTION)
+    + 9.0
+    + 16.0;
+const DIVIDER: f32 = DIVIDER_GAP.0 + 1.0 + DIVIDER_GAP.1;
+const ACCESS_BODY: f32 =
+    ROW + DIVIDER + ROW + 12.0 + FIELD + DIVIDER + TALL_ROW + DIVIDER + TALL_ROW;
+/// The two cards of Overview stand side by side and end together.
+const OVERVIEW_BODY: f32 = PROFILE_BODY.max(ACCESS_BODY);
+
+fn profile_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Stack {
+    let hover = tokens.control_hover.fill;
+    let party = model.party();
+    let commit = model.clone();
+    let picture = Row::new()
+        .width(FILL)
+        .height(PICTURE)
+        .spacing(16.0)
+        .align_items(Alignment::Center)
+        .child(
+            surfaced!(
+                Row::new()
+                    .size(PICTURE, PICTURE)
+                    .align_items(Alignment::Center)
+                    .justify(Justify::Center),
+                Surface {
+                    radius: 14.0,
+                    ..tokens.tile_party
+                }
+            )
+            .child(icon(party_icon(party.icon), 28.0, tokens.text)),
+        )
+        .child(
+            Column::new()
+                .flex(1.0)
+                .spacing(4.0)
+                .child(text(TextRole::Label, tokens.text, "Party picture"))
+                .child(
+                    paragraph(
+                        TextRole::Caption,
+                        tokens.text_muted,
+                        "Shown in the title bar and on join links. Square, 256 px or larger.",
+                    )
+                    .width(FILL),
+                ),
+        )
+        .child(
+            surfaced!(
+                Row::new()
+                    .id("party-change-picture")
+                    .height(36.0)
+                    .padding_horizontal(14.0)
+                    .align_items(Alignment::Center)
+                    .cursor(CursorIcon::Pointer)
+                    .hovered(move |style| style.background(hover))
+                    .on_click(model.admin(AdminCommand::ChangePartyPicture)),
+                tokens.control
+            )
+            .child(text(TextRole::Label, tokens.text, "Change")),
+        );
+    let name = surfaced!(
+        Row::new()
+            .id("party-name")
+            .width(FILL)
+            .height(FIELD)
+            .padding_horizontal(12.0)
+            .align_items(Alignment::Center),
+        tokens.field
+    )
+    .child(
+        text_input(
+            TextRole::Body,
+            tokens.text,
+            tokens.text_muted,
+            model.admin_texts().name.clone(),
+        )
+        .placeholder("The name of the party")
+        .caret_color(tokens.accent)
+        .selection_color(tokens.accent_line)
+        .flex(1.0)
+        .on_key_down(move |event: KeyboardEvent| {
+            if event.key == "Enter" {
+                event.prevent_default();
+                commit.dispatch(Command::Admin(AdminCommand::CommitPartyProfile));
+            }
+        }),
+    );
+    let description = surfaced!(
+        Row::new()
+            .id("party-description")
+            .width(FILL)
+            .height(DESCRIPTION)
+            .padding_custom(Padding::new().top(11.0).right(12.0).bottom(11.0).left(12.0)),
+        tokens.field
+    )
+    .child(
+        text_area(
+            TextRole::Body,
+            tokens.text,
+            tokens.text_muted,
+            model.admin_texts().description.clone(),
+        )
+        .placeholder("What this party is for")
+        .caret_color(tokens.accent)
+        .selection_color(tokens.accent_line)
+        .flex(1.0)
+        .height(FILL),
+    );
+    let count = admin.description.chars().count();
+    card(
+        tokens,
+        "party-profile",
+        "Profile",
+        None,
+        None,
+        OVERVIEW_BODY,
+        Column::new()
+            .width(FILL)
+            .child(picture)
+            .child(Spacer::new().height(FIELD_GAP))
+            .child(field_label(tokens, "Party name"))
+            .child(Spacer::new().height(9.0))
+            .child(name)
+            .child(Spacer::new().height(FIELD_GAP))
+            .child(field_label(tokens, "Description"))
+            .child(Spacer::new().height(9.0))
+            .child(description)
+            .child(Spacer::new().height(9.0))
+            .child(
+                Row::new()
+                    .width(FILL)
+                    .justify(Justify::SpaceBetween)
+                    .child(caption(
+                        tokens.text_muted,
+                        "People see this before they join.",
+                    ))
+                    .child(
+                        text(
+                            TextRole::Caption,
+                            if count > PartyAdmin::DESCRIPTION_MAX {
+                                tokens.danger_label
+                            } else {
+                                tokens.text_muted
+                            },
+                            &format!("{count} / {}", PartyAdmin::DESCRIPTION_MAX),
+                        )
+                        .id("party-description-count"),
+                    ),
+            ),
+    )
+}
+
+/// A setting of the Access card: its name and a line about it, and what
+/// stands at its end.
+pub(crate) fn setting(
+    tokens: &Tokens,
+    (title, hint): (&str, &str),
+    control: impl Into<Element>,
+    height: f32,
+) -> Row {
+    Row::new()
+        .width(FILL)
+        .height(height)
+        .spacing(12.0)
+        .align_items(Alignment::Center)
+        .child(
+            Column::new()
+                .flex(1.0)
+                .spacing(3.0)
+                .child(text(TextRole::Label, tokens.text, title))
+                .child(text(TextRole::Caption, tokens.text_muted, hint)),
+        )
+        .child(control)
+}
+
+/// A hairline between two settings, with `above` and `below` it.
+pub(crate) fn divider(tokens: &Tokens, (above, below): (f32, f32)) -> Column {
+    Column::new()
+        .width(FILL)
+        .child(Spacer::new().height(above))
+        .child(Rect::new(FILL, 1.0).background(tokens.hairline))
+        .child(Spacer::new().height(below))
+}
+
+/// A square button that copies what stands next to it.
+fn copy_button(tokens: &Tokens, id: &'static str, side: f32) -> Row {
+    surfaced!(
+        icon_button(
+            Icon::Copy,
+            15.0,
+            tokens.text,
+            (side, side),
+            RADIUS_CONTROL,
+            tokens.control_hover.fill,
+        )
+        .id(id),
+        tokens.control
+    )
+}
+
+/// The value in use, drawn as the closed field of a list.
+pub(crate) fn list_field(
+    tokens: &Tokens,
+    id: &'static str,
+    glyph: Option<Icon>,
+    value: &str,
+) -> Row {
+    let mut field = surfaced!(
+        Row::new()
+            .id(id)
+            .height(TALL_ROW)
+            .padding_horizontal(12.0)
+            .spacing(8.0)
+            .align_items(Alignment::Center),
+        tokens.field
+    );
+    if let Some(glyph) = glyph {
+        field = field.child(icon(glyph, 15.0, tokens.text_secondary));
+    }
+    field
+        .child(text(TextRole::Body, tokens.text, value))
+        .child(Spacer::new().flex(1.0))
+        .child(icon(Icon::CaretDown, 13.0, tokens.text_muted))
+}
+
+/// "Access": where the party is, its key, and who may join.
+fn access_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Stack {
+    let address = Row::new()
+        .spacing(12.0)
+        .align_items(Alignment::Center)
+        .child(text(TextRole::CodeBody, tokens.text, &admin.address).id("party-address"))
+        .child(
+            copy_button(tokens, "party-copy-address", 32.0)
+                .on_click(model.admin(AdminCommand::CopyPartyAddress)),
+        );
+    let fingerprint = Row::new()
+        .width(FILL)
+        .spacing(8.0)
+        .child(
+            surfaced!(
+                Row::new()
+                    .flex(1.0)
+                    .height(FIELD)
+                    .padding_horizontal(13.0)
+                    .align_items(Alignment::Center),
+                tokens.field
+            )
+            .child(
+                text(TextRole::CodeLarge, tokens.text, &admin.fingerprint).id("party-fingerprint"),
+            ),
+        )
+        .child(
+            copy_button(tokens, "party-copy-key", FIELD)
+                .on_click(model.command(Command::CopyPartyKey)),
+        );
+    let join_policy =
+        list_field(tokens, "party-join-policy", None, admin.join_policy.label()).width(LIST_WIDTH);
+    let default_channel = list_field(
+        tokens,
+        "party-default-channel",
+        Some(Icon::Speaker),
+        &admin.default_channel,
+    )
+    .width(LIST_WIDTH);
+
+    card(
+        tokens,
+        "party-access",
+        "Access",
+        None,
+        None,
+        OVERVIEW_BODY,
+        Column::new()
+            .width(FILL)
+            .child(setting(
+                tokens,
+                ("Address", "Read-only. Set on the server host."),
+                address,
+                ROW,
+            ))
+            .child(divider(tokens, DIVIDER_GAP))
+            .child(setting(
+                tokens,
+                (
+                    "Party key fingerprint",
+                    "People compare this when they join",
+                ),
+                Spacer::new(),
+                ROW,
+            ))
+            .child(Spacer::new().height(12.0))
+            .child(fingerprint)
+            .child(divider(tokens, DIVIDER_GAP))
+            .child(setting(
+                tokens,
+                ("Who can join", admin.join_policy.hint()),
+                join_policy,
+                TALL_ROW,
+            ))
+            .child(divider(tokens, DIVIDER_GAP))
+            .child(setting(
+                tokens,
+                ("Default channel", "Where new members land first"),
+                default_channel,
+                TALL_ROW,
+            )),
+    )
+}

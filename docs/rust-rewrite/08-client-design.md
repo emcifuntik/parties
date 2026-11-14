@@ -293,9 +293,26 @@ ten boxes of the join code filled through one invisible text input, the name
 in the party, the refusal of a code), and Continue leads to the check of the
 party's key in its two forms (a first contact; a key that changed, which can
 only be refused, as [04](04-connection-security.md) section 4 asks). The switcher in the title bar moves
-between Home, Settings and the party. lurq's own slider and text input serve
+between Home, Settings and the party. The settings of a party (2026-11-14)
+take the place of its channels and chat, with their own navigation above the
+voice block: Overview (the numbers of the party, its name, picture and
+description, its address and key, who can join), Channels (the settings of a
+room or channel, and what it allows or denies each role, permission by
+permission), Roles (the roles in their order, the editor of one of them with
+every permission of the catalogue of [05](05-permissions-and-roles.md), and a
+bar that holds unsaved changes), Members (a table with filters, a search and
+the menu of what a moderator does to a member), Join codes (the list, the
+defaults, and the panel that shows a new code in full once), Bans and the
+audit log. The permission sets are `parties_perm::Permissions`, so the pages
+and the server name the same bits; the words a person reads for each bit are
+in the model of the crate. lurq's own slider and text input serve
 as they are; the switch, the level meter and the radio cards are composed
-from rows and rectangles. Not built yet: the lists behind the device, format,
+from rows and rectangles. Not built yet in the settings of a party: the
+party menu (its button leads straight to the settings), drag to reorder
+roles and channels, the pickers behind "Add member", "Add" (a role to
+override), "Change roles" and the member the effective permission is shown
+for, the role preview, the QR code of a join link, and the questions before
+kick, ban and delete. Not built yet elsewhere: the lists behind the device, format,
 sound and language fields, reading the keys of a new shortcut (the page shows
 the capture; the keys come from the core), asking the address typed into the
 join dialog (the fixture knows one party), and the other flows
