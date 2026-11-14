@@ -9,6 +9,7 @@ mod chat;
 mod home;
 mod hotkeys;
 mod notice;
+mod onboarding;
 mod party_admin;
 pub mod permission_copy;
 mod picture;
@@ -29,6 +30,10 @@ pub use self::{
     },
     hotkeys::{HotkeyAction, Hotkeys, Shortcut},
     notice::{MAX_TOASTS, Reconnecting, Toast, ToastKind},
+    onboarding::{
+        BackupPhrase, CreateIdentity, KeyHome, Onboarding, PHRASE_WORDS, RestoreIdentity,
+        RestoreMethod,
+    },
     party_admin::{
         AdminChannel, AuditActor, AuditCategory, AuditEntry, AuditFilter, AuditLog, AuditPart, Ban,
         ChannelOverride, ChannelSettings, CodeFilter, CodeStatus, EffectiveCheck, JoinCodeRow,
@@ -86,6 +91,9 @@ pub struct ShellState {
     pub switcher: Switcher,
     /// A downloaded update, shown as a chip in the title bar.
     pub update: Option<UpdateNotice>,
+    /// The first run, while the user has no identity. It takes the place
+    /// of every view, and the title bar has no switcher.
+    pub onboarding: Option<Onboarding>,
     /// The Home view.
     pub home: Home,
     /// The "Join a party" dialog, while it is open over the window.

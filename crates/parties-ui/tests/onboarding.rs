@@ -1,0 +1,196 @@
+//! Headless tests of the first run: creating an identity, bringing one
+//! back, saving the recovery phrase.
+
+mod common;
+
+use common::{Harness, close};
+use parties_ui::{
+    Command,
+    fixtures::{self, FIXTURE_PHRASE, Pictures},
+    model::{KeyHome, Onboarding, RestoreMethod, View},
+};
+
+fn welcome() -> Harness {
+    Harness::with(fixtures::glass_welcome(&Pictures::none()))
+}
+
+fn step(shell: &Harness) -> Option<Onboarding> {
+    shell.model.snapshot().onboarding
+}
+
+#[test]
+fn the_first_run_takes_the_place_of_the_views() {
+    let mut shell = welcome();
+    // No switcher, no panels: the brand, the words and the card.
+    assert!(shell.exists("title-bar"));
+    assert!(!shell.exists("switcher"));
+    assert!(!shell.exists("left-panel"));
+    assert_eq!(shell.text("onboarding-title"), "Create your identity");
+    assert_eq!(shell.text("welcome-title"), "Your identity is a key,");
+
+    let card = shell.bounds("create-card");
+    assert_eq!((card.0, card.2, card.3), (828.0, 460.0, 670.0));
+    assert!(close(card.1, 121.0));
+    assert!(close(shell.bounds("welcome").0, 156.0));
+
+    assert!(shell.has_class("key-home-passkey", "current"));
+    assert!(!shell.has_class("key-home-device", "current"));
+    shell.click("key-home-hardware-key");
+    assert!(shell.has_class("key-home-hardware-key", "current"));
+    assert!(matches!(
+        step(&shell),
+        Some(Onboarding::Create(create)) if create.home == KeyHome::HardwareKey
+    ));
+}
+
+#[test]
+fn an_identity_needs_a_name() {
+    let mut shell = welcome();
+    shell.model.onboarding_name_signal().set("   ".to_owned());
+    shell.pass();
+    assert!(shell.has_class("create-identity", "inert"));
+    shell.model.dispatch(Command::CreateIdentity);
+    assert!(step(&shell).is_some(), "nothing was created");
+
+    shell
+        .model
+        .onboarding_name_signal()
+        .set(" Mila ".to_owned());
+    shell.pass();
+    assert!(!shell.has_class("create-identity", "inert"));
+    shell.click("create-identity");
+    // A passkey has no phrase to save: the window opens on Home.
+    let state = shell.model.snapshot();
+    assert_eq!(state.onboarding, None);
+    assert_eq!(state.switcher.view, View::Home);
+    assert_eq!(state.me.name, "Mila");
+    assert!(shell.exists("switcher"));
+}
+
+#[test]
+fn a_key_on_this_device_shows_its_recovery_phrase_before_anything_else() {
+    let mut shell = welcome();
+    shell.click("key-home-device");
+    shell.click("create-identity");
+    let Some(Onboarding::Backup(backup)) = step(&shell) else {
+        panic!("the phrase is shown next");
+    };
+    assert_eq!(backup.words, FIXTURE_PHRASE);
+    assert!(!backup.written);
+    assert_eq!(shell.text("onboarding-title"), "Save your recovery phrase");
+
+    // A card of its own in the middle of the window.
+    let card = shell.bounds("backup-card");
+    assert_eq!((card.0, card.2), (450.0, 540.0));
+    // The twelve boxes stand in four rows of three.
+    let first = shell.bounds("phrase-word-1");
+    let fourth = shell.bounds("phrase-word-4");
+    let third = shell.bounds("phrase-word-3");
+    assert_eq!(fourth.1 - first.1, 44.0);
+    assert_eq!(first.1, third.1);
+    assert!(close(third.0 + third.2, card.0 + card.2 - 24.0));
+
+    // Continue waits for "I wrote it down".
+    assert!(shell.has_class("backup-continue", "inert"));
+    shell.model.dispatch(Command::FinishBackup);
+    assert!(step(&shell).is_some());
+    shell.click("backup-written");
+    assert!(shell.has_class("backup-written", "on"));
+    shell.click("backup-continue");
+    let state = shell.model.snapshot();
+    assert_eq!(state.onboarding, None);
+    assert_eq!(state.switcher.view, View::Home);
+}
+
+#[test]
+fn copying_the_phrase_says_so() {
+    let mut shell = Harness::with(fixtures::glass_backup(&Pictures::none()));
+    shell.click("backup-copy");
+    let toasts = shell.model.snapshot().toasts;
+    assert_eq!(toasts.len(), 1);
+    assert_eq!(toasts[0].text, "Recovery phrase copied");
+}
+
+#[test]
+fn the_phrase_is_typed_into_twelve_boxes_through_one_input() {
+    let mut shell = Harness::with(fixtures::glass_restore(&Pictures::none()));
+    assert_eq!(shell.text("onboarding-title"), "Restore your identity");
+    assert!(shell.has_class("restore-phrase", "current"));
+    // Seven words are in, the eighth is being typed.
+    assert_eq!(
+        shell.text("restore-progress"),
+        "7 of 12 words \u{b7} Paste the whole phrase to fill every box"
+    );
+    assert!(shell.has_class("phrase-word-8", "active"));
+    assert!(!shell.has_class("phrase-word-7", "active"));
+
+    // The input lies over all the boxes.
+    let input = shell.bounds("restore-phrase-input");
+    let first = shell.bounds("phrase-word-1");
+    let last = shell.bounds("phrase-word-12");
+    assert!(close(input.0, first.0) && close(input.1, first.1));
+    assert!(close(input.0 + input.2, last.0 + last.2));
+    assert!(close(input.1 + input.3, last.1 + last.3));
+
+    // A pasted phrase fills every box, whatever separates the words.
+    let phrase = shell.model.onboarding_phrase_signal();
+    phrase.set(FIXTURE_PHRASE.join("\n").to_uppercase());
+    shell.pass();
+    assert_eq!(
+        shell.text("restore-progress"),
+        "12 of 12 words \u{b7} Paste the whole phrase to fill every box"
+    );
+    assert!(shell.has_class("phrase-word-12", "active"));
+    shell.click("restore-accept");
+    let state = shell.model.snapshot();
+    assert_eq!(state.onboarding, None);
+    assert_eq!(state.switcher.view, View::Home);
+}
+
+#[test]
+fn a_phrase_that_is_short_or_wrong_is_refused_until_it_is_edited() {
+    let mut shell = Harness::with(fixtures::glass_restore(&Pictures::none()));
+    shell.click("restore-accept");
+    assert_eq!(
+        shell.text("restore-error"),
+        "A recovery phrase has 12 words."
+    );
+    assert!(step(&shell).is_some());
+
+    let phrase = shell.model.onboarding_phrase_signal();
+    let mut wrong: Vec<&str> = FIXTURE_PHRASE.to_vec();
+    wrong.swap(0, 1);
+    phrase.set(wrong.join(" "));
+    shell.pass();
+    // The refusal belonged to the phrase it was given for.
+    assert!(!shell.exists("restore-error"));
+    shell.click("restore-accept");
+    assert_eq!(
+        shell.text("restore-error"),
+        "These words do not make a key. Check their order and spelling."
+    );
+}
+
+#[test]
+fn the_ways_to_restore_are_one_choice_and_back_returns_to_creating() {
+    let mut shell = welcome();
+    shell.click("create-restore");
+    assert!(matches!(
+        step(&shell),
+        Some(Onboarding::Restore(restore)) if restore.method == RestoreMethod::Phrase
+    ));
+    let open = shell.bounds("restore-card").3;
+
+    // Another way closes the boxes of the phrase.
+    shell.click("restore-key-file");
+    assert!(shell.has_class("restore-key-file", "current"));
+    assert!(!shell.exists("restore-phrase-input"));
+    assert!(shell.exists("restore-choose-file"));
+    assert_eq!(shell.bounds("restore-card").3, open - 209.0);
+    shell.click("restore-passkey");
+    assert!(!shell.exists("restore-choose-file"));
+
+    shell.click("restore-back");
+    assert!(matches!(step(&shell), Some(Onboarding::Create(_))));
+    assert_eq!(shell.text("onboarding-title"), "Create your identity");
+}

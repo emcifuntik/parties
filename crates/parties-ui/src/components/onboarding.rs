@@ -1,0 +1,899 @@
+//! The first run, in place of the views: "Create your identity" next to
+//! what an identity is, "Restore your identity", and "Save your recovery
+//! phrase" for a key that was just made on this device.
+
+use lurq::{
+    app::{component::Component, ctx::Ctx, events::KeyboardEvent},
+    components::{Column, Row, Spacer, Stack},
+    layout::{Alignment, layout_kind::Justify},
+    node::{CursorIcon, Element, color::Color, padding::Padding},
+};
+
+use super::{
+    avatar::{AvatarLook, avatar},
+    icon::{Icon, icon},
+    party_settings::{BUTTON, Tall, plain_button, primary_button},
+    settings_voice::{field_label, radio_mark},
+    surface::{FILL, glass, surfaced},
+    tokens,
+};
+use crate::{
+    commands::Command,
+    model::{
+        Avatar, BackupPhrase, CreateIdentity, KeyHome, Onboarding, PHRASE_WORDS, RestoreIdentity,
+        RestoreMethod,
+    },
+    theme::{
+        Surface, TextRole, Tokens,
+        tokens::{RADIUS_CHIP, RADIUS_CONTROL},
+        typography::{paragraph, text, text_input},
+    },
+    view_model::ShellModel,
+};
+
+const TRANSPARENT: Color = Color::new(0, 0, 0, 0);
+/// Space under the step, so that it sits in the middle of the window and
+/// not of what is left under the title bar.
+const LIFT: f32 = 40.0;
+/// Width of the card of "Create your identity", and of the other two.
+const CREATE_WIDTH: f32 = 460.0;
+const CARD_WIDTH: f32 = 540.0;
+/// Where the words about an identity start, and how wide they run.
+const WELCOME_LEFT: f32 = 156.0;
+const WELCOME_WIDTH: f32 = 470.0;
+/// Space between the card of "Create your identity" and the window edge.
+const CREATE_RIGHT: f32 = 152.0;
+const FIELD: f32 = 40.0;
+/// A way to keep or to bring back a key, as a card with a radio mark.
+const CHOICE: f32 = 62.0;
+/// A word of a recovery phrase in its box, and the space between boxes.
+const WORD: f32 = 36.0;
+const WORD_GAP: f32 = 8.0;
+const WORD_ROWS: usize = 4;
+const WORDS_HEIGHT: f32 = WORD * WORD_ROWS as f32 + WORD_GAP * (WORD_ROWS as f32 - 1.0);
+
+/// The step the first run is on. The shell mounts it in place of a view.
+pub(crate) struct OnboardingView;
+
+impl Component for OnboardingView {
+    type Props = ShellModel;
+
+    fn create(_ctx: &mut Ctx) -> Self {
+        Self
+    }
+
+    fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
+        let tokens = tokens(ctx);
+        let model = ctx.props::<ShellModel>().clone();
+        let step: Element = match model.onboarding() {
+            Some(Onboarding::Create(create)) => Row::new()
+                .width(FILL)
+                .height(FILL)
+                .align_items(Alignment::Center)
+                .child(Spacer::new().width(WELCOME_LEFT))
+                .child(welcome(&tokens))
+                .child(Spacer::new().flex(1.0))
+                .child(create_card(&tokens, &model, &create))
+                .child(Spacer::new().width(CREATE_RIGHT))
+                .into(),
+            Some(Onboarding::Restore(restore)) => centred(restore_card(&tokens, &model, &restore)),
+            Some(Onboarding::Backup(backup)) => centred(backup_card(&tokens, &model, &backup)),
+            // Closed between two state updates: nothing to draw.
+            None => Spacer::new().into(),
+        };
+        Column::new()
+            .id("onboarding")
+            .width(FILL)
+            .height(FILL)
+            .padding_bottom(LIFT)
+            .child(step)
+    }
+}
+
+/// A card alone in the middle of the window.
+fn centred(card: Stack) -> Element {
+    Row::new()
+        .width(FILL)
+        .height(FILL)
+        .align_items(Alignment::Center)
+        .justify(Justify::Center)
+        .child(card)
+        .into()
+}
+
+// --- What an identity is ---
+
+fn point(tokens: &Tokens, glyph: Icon, title: &str, line: &str) -> Row {
+    Row::new()
+        .height(40.0)
+        .spacing(14.0)
+        .align_items(Alignment::Center)
+        .child(
+            surfaced!(
+                Row::new()
+                    .size(40.0, 40.0)
+                    .align_items(Alignment::Center)
+                    .justify(Justify::Center),
+                tokens.control
+            )
+            .child(icon(glyph, 18.0, tokens.text)),
+        )
+        .child(
+            Column::new()
+                .spacing(3.0)
+                .child(text(TextRole::Label, tokens.text, title))
+                .child(text(TextRole::Caption, tokens.text_muted, line)),
+        )
+}
+
+/// The words next to "Create your identity".
+fn welcome(tokens: &Tokens) -> Column {
+    Column::new()
+        .id("welcome")
+        .width(WELCOME_WIDTH)
+        .child(
+            Row::new()
+                .height(44.0)
+                .spacing(12.0)
+                .align_items(Alignment::Center)
+                .child(
+                    Row::new()
+                        .size(44.0, 44.0)
+                        .align_items(Alignment::Center)
+                        .justify(Justify::Center)
+                        .rounded(RADIUS_CONTROL)
+                        .background(tokens.accent)
+                        .child(icon(Icon::Brand, 26.0, tokens.on_accent)),
+                )
+                .child(text(TextRole::HeadingLarge, tokens.text, "Parties")),
+        )
+        .child(Spacer::new().height(30.0))
+        .child(
+            Row::new()
+                .height(16.0)
+                .align_items(Alignment::Center)
+                .child(text(
+                    TextRole::Control,
+                    tokens.accent_text,
+                    "No sign-up \u{b7} no password",
+                )),
+        )
+        .child(Spacer::new().height(14.0))
+        .child(
+            // Two lines, broken where the sentence turns.
+            Column::new()
+                .width(FILL)
+                .height(96.0)
+                .child(text(TextRole::Hero, tokens.text, "Your identity is a key,").id("welcome-title"))
+                .child(text(TextRole::Hero, tokens.text, "not an account")),
+        )
+        .child(Spacer::new().height(14.0))
+        .child(
+            paragraph(
+                TextRole::Lead,
+                tokens.text_secondary,
+                "Parties makes a key on your device. It proves who you are to every party you join, and no company holds a copy.",
+            )
+            .width(FILL)
+            .height(46.0),
+        )
+        .child(Spacer::new().height(31.0))
+        .child(point(
+            tokens,
+            Icon::Key,
+            "Nothing to register",
+            "No email, no password. Your key signs you in.",
+        ))
+        .child(Spacer::new().height(16.0))
+        .child(point(
+            tokens,
+            Icon::ShieldCheck,
+            "Each party remembers your key",
+            "Join once with a code. After that the key is enough.",
+        ))
+        .child(Spacer::new().height(16.0))
+        .child(point(
+            tokens,
+            Icon::Lifebuoy,
+            "You hold the backup",
+            "A recovery phrase or a second key brings it back.",
+        ))
+}
+
+// --- Create ---
+
+/// A small word next to a label: "Recommended", "Optional".
+fn note_chip(tokens: &Tokens, word: &str, lit: bool) -> Row {
+    let (surface, color) = if lit {
+        (tokens.chip_mine, tokens.accent_text)
+    } else {
+        (tokens.control, tokens.text_muted)
+    };
+    surfaced!(
+        Row::new()
+            .height(18.0)
+            .padding_horizontal(6.0)
+            .align_items(Alignment::Center),
+        Surface {
+            radius: 6.0,
+            ..surface
+        }
+    )
+    .child(text(TextRole::Micro, color, word))
+}
+
+/// A choice among a few, as a card: a radio mark, a name with a line under
+/// it, and a glyph at the end.
+fn choice_card(
+    tokens: &Tokens,
+    id: String,
+    (label, hint, note): (&str, &str, Option<&str>),
+    trailing: impl Into<Element>,
+    chosen: bool,
+    height: f32,
+) -> Row {
+    let surface = if chosen {
+        Surface {
+            radius: RADIUS_CONTROL,
+            ..tokens.block_lit
+        }
+    } else {
+        tokens.card
+    };
+    let mut name = Row::new()
+        .spacing(8.0)
+        .align_items(Alignment::Center)
+        .child(text(TextRole::Label, tokens.text, label));
+    if let Some(note) = note {
+        name = name.child(note_chip(tokens, note, chosen));
+    }
+    let row = surfaced!(
+        Row::new()
+            .id(id)
+            .width(FILL)
+            .height(height)
+            .padding_horizontal(14.0)
+            .spacing(12.0)
+            .align_items(Alignment::Center)
+            .cursor(CursorIcon::Pointer),
+        surface
+    )
+    .child(radio_mark(tokens, chosen))
+    .child(
+        Column::new()
+            .flex(1.0)
+            .spacing(3.0)
+            .child(name)
+            .child(paragraph(TextRole::Caption, tokens.text_muted, hint).width(FILL)),
+    )
+    .child(trailing);
+    if chosen { row.class("current") } else { row }
+}
+
+/// The glyph at the end of a choice.
+fn choice_glyph(tokens: &Tokens, glyph: Icon, chosen: bool) -> Element {
+    icon(
+        glyph,
+        17.0,
+        if chosen {
+            tokens.accent
+        } else {
+            tokens.text_muted
+        },
+    )
+    .into()
+}
+
+const fn home_icon(home: KeyHome) -> Icon {
+    match home {
+        KeyHome::Passkey => Icon::Fingerprint,
+        KeyHome::Device => Icon::Laptop,
+        KeyHome::HardwareKey => Icon::Key,
+    }
+}
+
+/// The passkey card holds two lines under its name; the hardware key card
+/// has a chip next to its name.
+const fn home_height(home: KeyHome) -> f32 {
+    match home {
+        KeyHome::Passkey => 81.0,
+        KeyHome::Device => CHOICE,
+        KeyHome::HardwareKey => 65.0,
+    }
+}
+
+/// "Create your identity": a name, a picture, and where the key lives.
+fn create_card(tokens: &Tokens, model: &ShellModel, create: &CreateIdentity) -> Stack {
+    let submit = model.clone();
+    let picture = Avatar::monogram(if create.name.trim().is_empty() {
+        "?"
+    } else {
+        create.name.trim()
+    })
+    .with_picture(create.picture.clone());
+    let picture_row = Row::new()
+        .width(FILL)
+        .height(64.0)
+        .spacing(16.0)
+        .align_items(Alignment::Center)
+        .child(
+            Stack::new()
+                .id("create-picture")
+                .size(64.0, 64.0)
+                .overflow_visible()
+                .cursor(CursorIcon::Pointer)
+                .on_click(model.command(Command::ChangePicture))
+                .child(avatar(tokens, &picture, AvatarLook::plain(64.0)))
+                .child(
+                    Row::new()
+                        .absolute(42.0, 42.0, 24.0, 24.0)
+                        .align_items(Alignment::Center)
+                        .justify(Justify::Center)
+                        .rounded(12.0)
+                        .background(tokens.accent)
+                        .pointer_events_none()
+                        .child(icon(Icon::Photo, 12.0, tokens.on_accent)),
+                ),
+        )
+        .child(
+            Column::new()
+                .flex(1.0)
+                .spacing(5.0)
+                .child(
+                    Row::new()
+                        .spacing(8.0)
+                        .align_items(Alignment::Center)
+                        .child(text(TextRole::Label, tokens.text, "Profile picture"))
+                        .child(note_chip(tokens, "Optional", false)),
+                )
+                .child(text(
+                    TextRole::Caption,
+                    tokens.text_muted,
+                    "Kept on this device. A party gets it when you join.",
+                )),
+        );
+    let name = surfaced!(
+        Row::new()
+            .id("create-name")
+            .width(FILL)
+            .height(FIELD)
+            .padding_horizontal(12.0)
+            .align_items(Alignment::Center),
+        tokens.field
+    )
+    .child(
+        text_input(
+            TextRole::Body,
+            tokens.text,
+            tokens.text_muted,
+            model.onboarding_name_signal(),
+        )
+        .id("create-name-input")
+        .placeholder("How people will see you")
+        .caret_color(tokens.accent)
+        .selection_color(tokens.accent_line)
+        .flex(1.0)
+        .on_key_down(move |event: KeyboardEvent| {
+            if event.key == "Enter" {
+                event.prevent_default();
+                submit.dispatch(Command::CreateIdentity);
+            }
+        }),
+    );
+
+    let mut content = Tall::new()
+        .push(
+            Row::new()
+                .height(16.0)
+                .align_items(Alignment::Center)
+                .child(text(TextRole::Caption, tokens.text_muted, "Step 1 of 2")),
+            16.0,
+        )
+        .gap(6.0)
+        .push(
+            Row::new()
+                .height(20.0)
+                .align_items(Alignment::Center)
+                .child(
+                    text(TextRole::HeadingPage, tokens.text, "Create your identity")
+                        .id("onboarding-title"),
+                ),
+            20.0,
+        )
+        .gap(6.0)
+        .push(
+            Row::new()
+                .height(16.0)
+                .align_items(Alignment::Center)
+                .child(text(
+                    TextRole::Caption,
+                    tokens.text_secondary,
+                    "Takes a few seconds. You can change all of this later.",
+                )),
+            16.0,
+        )
+        .gap(21.0)
+        .push(picture_row, 64.0)
+        .gap(19.0)
+        .push(field_label(tokens, "Display name"), 16.0)
+        .gap(7.0)
+        .push(name, FIELD)
+        .gap(5.0)
+        .push(
+            Row::new()
+                .height(16.0)
+                .align_items(Alignment::Center)
+                .child(text(
+                    TextRole::Caption,
+                    tokens.text_muted,
+                    "You can use a different name in each party.",
+                )),
+            16.0,
+        )
+        .gap(20.0)
+        .push(field_label(tokens, "Where your key lives"), 16.0);
+    for home in KeyHome::ALL {
+        content = content.gap(9.0).push(
+            choice_card(
+                tokens,
+                format!("key-home-{}", home.slug()),
+                (home.label(), home.hint(), home.note()),
+                choice_glyph(tokens, home_icon(home), home == create.home),
+                home == create.home,
+                home_height(home),
+            )
+            .on_click(model.command(Command::SetKeyHome(home))),
+            home_height(home),
+        );
+    }
+    let can_create = !create.name.trim().is_empty();
+    let button = Row::new()
+        .id("create-identity")
+        .width(FILL)
+        .height(FIELD)
+        .align_items(Alignment::Center)
+        .justify(Justify::Center)
+        .rounded(RADIUS_CONTROL)
+        .background(tokens.accent)
+        .opacity(if can_create { 1.0 } else { 0.45 })
+        .child(text(
+            TextRole::LabelStrong,
+            tokens.on_accent,
+            "Create identity",
+        ));
+    let button = if can_create {
+        button
+            .cursor(CursorIcon::Pointer)
+            .on_click(model.command(Command::CreateIdentity))
+    } else {
+        button.class("inert")
+    };
+    let (column, height) = content
+        .gap(21.0)
+        .push(button, FIELD)
+        .gap(14.0)
+        .push(
+            Row::new()
+                .width(FILL)
+                .height(16.0)
+                .justify(Justify::Center)
+                .align_items(Alignment::Center)
+                .child(
+                    Row::new()
+                        .id("create-restore")
+                        .cursor(CursorIcon::Pointer)
+                        .on_click(model.command(Command::ShowRestore))
+                        .child(text(
+                            TextRole::Label,
+                            tokens.accent_text,
+                            "I already have a key",
+                        )),
+                ),
+            16.0,
+        )
+        .finish();
+    glass(&tokens.panel_reading, column.padding(28.0))
+        .id("create-card")
+        .width(CREATE_WIDTH)
+        .height(56.0 + height)
+}
+
+// --- The words of a phrase ---
+
+/// One box of a phrase: its number and its word.
+fn word_box(tokens: &Tokens, index: usize, word: Option<&str>, active: bool) -> Row {
+    let mut cell = surfaced!(
+        Row::new()
+            .id(format!("phrase-word-{}", index + 1))
+            .flex(1.0)
+            .height(WORD)
+            .padding_horizontal(10.0)
+            .spacing(9.0)
+            .align_items(Alignment::Center),
+        Surface {
+            radius: RADIUS_CHIP,
+            ..tokens.field
+        }
+    )
+    .child(text(
+        TextRole::Code,
+        tokens.text_faint,
+        &format!("{:02}", index + 1),
+    ));
+    if active {
+        cell = cell.border_inside(1.5, tokens.accent).class("active");
+    }
+    match word {
+        Some(word) => cell.child(text(TextRole::CodeBody, tokens.text, word)),
+        None => cell,
+    }
+}
+
+/// Twelve boxes in four rows of three. `active` is the box that takes what
+/// is typed, where the boxes can be typed into.
+fn word_grid(tokens: &Tokens, words: &[String], active: Option<usize>) -> Column {
+    let mut grid = Column::new()
+        .width(FILL)
+        .height(WORDS_HEIGHT)
+        .spacing(WORD_GAP);
+    for row in 0..WORD_ROWS {
+        let mut line = Row::new().width(FILL).height(WORD).spacing(WORD_GAP);
+        for column in 0..PHRASE_WORDS / WORD_ROWS {
+            let index = row * (PHRASE_WORDS / WORD_ROWS) + column;
+            line = line.child(word_box(
+                tokens,
+                index,
+                words.get(index).map(String::as_str),
+                active == Some(index),
+            ));
+        }
+        grid = grid.child(line);
+    }
+    grid
+}
+
+// --- Restore ---
+
+const fn method_icon(method: RestoreMethod) -> Icon {
+    match method {
+        RestoreMethod::Passkey => Icon::Fingerprint,
+        RestoreMethod::Phrase => Icon::AuditLog,
+        RestoreMethod::KeyFile => Icon::Folder,
+        RestoreMethod::HardwareKey => Icon::Key,
+    }
+}
+
+/// The recovery phrase, opened under its choice: the boxes, typed into
+/// through one invisible input that lies over them, so that a pasted phrase
+/// fills every box.
+fn phrase_entry(tokens: &Tokens, model: &ShellModel, restore: &RestoreIdentity) -> Column {
+    let submit = model.clone();
+    let words = restore.words();
+    let line = match &restore.error {
+        Some(error) => text(TextRole::Caption, tokens.danger_label, error).id("restore-error"),
+        None => text(
+            TextRole::Caption,
+            tokens.text_muted,
+            &format!(
+                "{} \u{b7} Paste the whole phrase to fill every box",
+                restore.progress()
+            ),
+        )
+        .id("restore-progress"),
+    };
+    Column::new()
+        .width(FILL)
+        .padding_custom(Padding::new().right(14.0).bottom(14.0).left(14.0))
+        .child(
+            Stack::new()
+                .width(FILL)
+                .height(WORDS_HEIGHT)
+                .child(word_grid(tokens, &words, Some(restore.active_box())))
+                .child(
+                    text_input(
+                        TextRole::CodeBody,
+                        TRANSPARENT,
+                        TRANSPARENT,
+                        model.onboarding_phrase_signal(),
+                    )
+                    .id("restore-phrase-input")
+                    .caret_color(TRANSPARENT)
+                    .selection_color(TRANSPARENT)
+                    .absolute(0.0, 0.0, FILL, WORDS_HEIGHT)
+                    .cursor(CursorIcon::Text)
+                    .on_key_down(move |event: KeyboardEvent| {
+                        if event.key == "Enter" {
+                            event.prevent_default();
+                            submit.dispatch(Command::RestoreIdentity);
+                        }
+                    }),
+                ),
+        )
+        .child(Spacer::new().height(11.0))
+        .child(
+            Row::new()
+                .height(16.0)
+                .align_items(Alignment::Center)
+                .child(line),
+        )
+}
+
+/// "Restore your identity": how the key was kept, and for a phrase its
+/// words.
+fn restore_card(tokens: &Tokens, model: &ShellModel, restore: &RestoreIdentity) -> Stack {
+    let mut content = Tall::new()
+        .push(
+            Row::new()
+                .height(24.0)
+                .align_items(Alignment::Center)
+                .child(
+                    text(TextRole::HeadingPage, tokens.text, "Restore your identity")
+                        .id("onboarding-title"),
+                ),
+            24.0,
+        )
+        .gap(2.0)
+        .push(
+            Row::new()
+                .height(20.0)
+                .align_items(Alignment::Center)
+                .child(text(
+                    TextRole::Detail,
+                    tokens.text_secondary,
+                    "Bring back a key you already have. Choose how you kept it.",
+                )),
+            20.0,
+        )
+        .gap(15.0);
+    for (index, method) in RestoreMethod::ALL.into_iter().enumerate() {
+        if index > 0 {
+            content = content.gap(17.0);
+        }
+        let chosen = method == restore.method;
+        // A key file is chosen from the file system: its card ends with the
+        // button for that while it is the choice.
+        let trailing: Element = if chosen && method == RestoreMethod::KeyFile {
+            plain_button(tokens, "restore-choose-file", "Choose file")
+                .on_click(model.command(Command::ChooseKeyFile))
+                .into()
+        } else {
+            choice_glyph(tokens, method_icon(method), chosen)
+        };
+        let head = choice_card(
+            tokens,
+            format!("restore-{}", method.slug()),
+            (method.label(), method.hint(), None),
+            trailing,
+            chosen,
+            CHOICE,
+        )
+        .on_click(model.command(Command::SetRestoreMethod(method)));
+        if chosen && method == RestoreMethod::Phrase {
+            // The words open under the choice, inside its surface.
+            let height = CHOICE + WORDS_HEIGHT + 11.0 + 16.0 + 14.0;
+            content = content.push(
+                surfaced!(
+                    Column::new().width(FILL).height(height),
+                    Surface {
+                        radius: RADIUS_CONTROL,
+                        ..tokens.block_lit
+                    }
+                )
+                .child(head.background(TRANSPARENT).border_inside(0.0, TRANSPARENT))
+                .child(phrase_entry(tokens, model, restore)),
+                height,
+            );
+        } else {
+            content = content.push(head, CHOICE);
+        }
+    }
+    let hover = tokens.row_hover.fill;
+    let (column, height) = content
+        .gap(21.0)
+        .push(
+            Row::new()
+                .width(FILL)
+                .height(BUTTON)
+                .align_items(Alignment::Center)
+                .child(
+                    Row::new()
+                        .id("restore-back")
+                        .height(BUTTON)
+                        .padding_horizontal(8.0)
+                        .spacing(8.0)
+                        .align_items(Alignment::Center)
+                        .rounded(RADIUS_CONTROL)
+                        .cursor(CursorIcon::Pointer)
+                        .hovered(move |style| style.background(hover))
+                        .on_click(model.command(Command::BackToCreate))
+                        .child(icon(Icon::Back, 14.0, tokens.text_secondary))
+                        .child(text(TextRole::Label, tokens.text, "Back")),
+                )
+                .child(Spacer::new().flex(1.0))
+                .child(
+                    primary_button(tokens, "restore-accept", None, "Restore")
+                        .on_click(model.command(Command::RestoreIdentity)),
+                ),
+            BUTTON,
+        )
+        .finish();
+    glass(
+        &tokens.panel_reading,
+        column.padding_custom(Padding::new().top(24.0).right(24.0).bottom(23.0).left(24.0)),
+    )
+    .id("restore-card")
+    .width(CARD_WIDTH)
+    .height(47.0 + height)
+}
+
+// --- Back up ---
+
+fn advice(tokens: &Tokens, glyph: Icon, line: &str) -> Row {
+    Row::new()
+        .height(27.0)
+        .spacing(10.0)
+        .align_items(Alignment::Center)
+        .child(icon(glyph, 15.0, tokens.text_muted))
+        .child(text(TextRole::Detail, tokens.text_secondary, line))
+}
+
+/// "Save your recovery phrase": the words, and what to do with them.
+fn backup_card(tokens: &Tokens, model: &ShellModel, backup: &BackupPhrase) -> Stack {
+    let hover = tokens.control_hover.fill;
+    let small = |id: &'static str, glyph: Icon, label: &str| {
+        surfaced!(
+            Row::new()
+                .id(id)
+                .height(BUTTON)
+                .padding_horizontal(12.0)
+                .spacing(8.0)
+                .align_items(Alignment::Center)
+                .cursor(CursorIcon::Pointer)
+                .hovered(move |style| style.background(hover)),
+            tokens.control
+        )
+        .child(icon(glyph, 14.0, tokens.text))
+        .child(text(TextRole::Label, tokens.text, label))
+    };
+    let written = backup.written;
+    let check = Row::new()
+        .size(18.0, 18.0)
+        .align_items(Alignment::Center)
+        .justify(Justify::Center)
+        .rounded(5.0);
+    let check = if written {
+        check
+            .background(tokens.accent)
+            .child(icon(Icon::Check, 11.0, tokens.on_accent))
+    } else {
+        check.border_inside(1.5, tokens.text_muted)
+    };
+    let toggle = Row::new()
+        .id("backup-written")
+        .height(BUTTON)
+        .spacing(10.0)
+        .align_items(Alignment::Center)
+        .cursor(CursorIcon::Pointer)
+        .on_click(model.command(Command::SetPhraseWritten(!written)))
+        .child(check)
+        .child(text(TextRole::Label, tokens.text, "I wrote it down"));
+    let proceed = primary_button(tokens, "backup-continue", None, "Continue").opacity(if written {
+        1.0
+    } else {
+        0.45
+    });
+    let proceed = if written {
+        proceed.on_click(model.command(Command::FinishBackup))
+    } else {
+        proceed.class("inert")
+    };
+
+    let (column, height) = Tall::new()
+        .push(
+            Row::new().height(24.0).align_items(Alignment::Center).child(
+                text(
+                    TextRole::HeadingPage,
+                    tokens.text,
+                    "Save your recovery phrase",
+                )
+                .id("onboarding-title"),
+            ),
+            24.0,
+        )
+        .gap(4.0)
+        .push(
+            paragraph(
+                TextRole::Detail,
+                tokens.text_secondary,
+                "Write these 12 words down in order. They are the only way to bring this identity back on another device.",
+            )
+            .width(FILL)
+            .height(40.0),
+            40.0,
+        )
+        .gap(14.0)
+        .push(word_grid(tokens, &backup.words, None), WORDS_HEIGHT)
+        .gap(16.0)
+        .push(
+            Row::new()
+                .width(FILL)
+                .height(BUTTON)
+                .spacing(8.0)
+                .child(
+                    small("backup-copy", Icon::Copy, "Copy")
+                        .on_click(model.command(Command::CopyRecoveryPhrase)),
+                )
+                .child(
+                    small("backup-save", Icon::Download, "Save as file")
+                        .on_click(model.command(Command::SaveRecoveryPhrase)),
+                ),
+            BUTTON,
+        )
+        .gap(16.0)
+        .push(
+            surfaced!(
+                Row::new()
+                    .id("backup-warning")
+                    .width(FILL)
+                    .height(42.0)
+                    .padding_horizontal(14.0)
+                    .spacing(11.0)
+                    .align_items(Alignment::Center),
+                Surface {
+                    border: tokens.idle,
+                    ..tokens.card
+                }
+            )
+            .child(icon(Icon::Warning, 16.0, tokens.idle))
+            .child(text(
+                TextRole::Label,
+                tokens.text,
+                "Anyone with these words can sign in as you.",
+            )),
+            42.0,
+        )
+        .gap(14.0)
+        .push(
+            advice(
+                tokens,
+                Icon::Edit,
+                "Keep it offline: on paper or in a password manager.",
+            ),
+            27.0,
+        )
+        .push(
+            advice(
+                tokens,
+                Icon::Key,
+                "You can add a passkey or a hardware key later in Settings, under Keys.",
+            ),
+            27.0,
+        )
+        .push(
+            advice(
+                tokens,
+                Icon::Hidden,
+                "Parties never sends these words anywhere.",
+            ),
+            27.0,
+        )
+        .gap(12.0)
+        .push(
+            Row::new()
+                .width(FILL)
+                .height(BUTTON)
+                .align_items(Alignment::Center)
+                .child(if written { toggle.class("on") } else { toggle })
+                .child(Spacer::new().flex(1.0))
+                .child(proceed),
+            BUTTON,
+        )
+        .finish();
+    glass(
+        &tokens.panel_reading,
+        column.padding_custom(Padding::new().top(24.0).right(24.0).bottom(23.0).left(24.0)),
+    )
+    .id("backup-card")
+    .width(CARD_WIDTH)
+    .height(47.0 + height)
+}

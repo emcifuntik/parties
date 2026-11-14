@@ -14,11 +14,11 @@ use crate::{
     commands::{AdminCommand, Command},
     fixtures::FixtureCore,
     model::{
-        AdminChannel, AppSettings, CenterView, ChannelId, Chat, Home, Hotkeys, IdentityCard,
-        JoinDialog, Keys, MemberList, PartyAdmin, PartyCard, PartyHeader, PartySettingsPage,
-        Profile, ProfileCard, Prompt, Reconnecting, SelfState, SettingsPage, SharePicker,
-        ShellState, StreamView, Switcher, TextChannel, Toast, TrustDialog, UpdateNotice, UserId,
-        VideoSettings, VoiceBlockMenu, VoiceRoom, VoiceSettings,
+        AdminChannel, AppSettings, CenterView, ChannelId, Chat, CreateIdentity, Home, Hotkeys,
+        IdentityCard, JoinDialog, Keys, MemberList, Onboarding, PartyAdmin, PartyCard, PartyHeader,
+        PartySettingsPage, Profile, ProfileCard, Prompt, Reconnecting, RestoreIdentity, SelfState,
+        SettingsPage, SharePicker, ShellState, StreamView, Switcher, TextChannel, Toast,
+        TrustDialog, UpdateNotice, UserId, VideoSettings, VoiceBlockMenu, VoiceRoom, VoiceSettings,
     },
     theme::LightId,
 };
@@ -32,6 +32,11 @@ struct Signals {
     backdrop_blur: Signal<bool>,
     switcher: Signal<Switcher>,
     update: Signal<Option<UpdateNotice>>,
+    /// The first run; the name and the phrase are stale here, their inputs
+    /// own them.
+    onboarding: Signal<Option<Onboarding>>,
+    onboarding_name: Signal<String>,
+    onboarding_phrase: Signal<String>,
     home_parties: Signal<Vec<PartyCard>>,
     identity: Signal<IdentityCard>,
     join_code: Signal<String>,
@@ -187,6 +192,23 @@ impl<T> AdminTexts<T> {
     }
 }
 
+/// The stored step with the texts its inputs hold. A refusal belongs to the
+/// phrase it was given for: once the phrase is edited it is gone.
+fn onboarding_now(stored: Option<Onboarding>, name: String, phrase: String) -> Option<Onboarding> {
+    stored.map(|step| match step {
+        Onboarding::Create(create) => Onboarding::Create(CreateIdentity { name, ..create }),
+        Onboarding::Restore(restore) => {
+            let error = restore.error.filter(|_| restore.phrase == phrase);
+            Onboarding::Restore(RestoreIdentity {
+                phrase,
+                error,
+                ..restore
+            })
+        }
+        backup @ Onboarding::Backup(_) => backup,
+    })
+}
+
 /// The stored card with the volume its slider holds.
 fn card_now(stored: Option<ProfileCard>, volume: i32) -> Option<ProfileCard> {
     stored.map(|card| ProfileCard { volume, ..card })
@@ -268,6 +290,15 @@ impl ShellModel {
             backdrop_blur: Signal::new(state.backdrop_blur),
             switcher: Signal::new(state.switcher),
             update: Signal::new(state.update),
+            onboarding_name: Signal::new(match &state.onboarding {
+                Some(Onboarding::Create(create)) => create.name.clone(),
+                _ => String::new(),
+            }),
+            onboarding_phrase: Signal::new(match &state.onboarding {
+                Some(Onboarding::Restore(restore)) => restore.phrase.clone(),
+                _ => String::new(),
+            }),
+            onboarding: Signal::new(state.onboarding),
             home_parties: Signal::new(state.home.parties),
             identity: Signal::new(state.home.identity),
             join_code: Signal::new(state.home.join_code),
@@ -376,6 +407,11 @@ impl ShellModel {
             backdrop_blur: signals.backdrop_blur.get_untracked(),
             switcher: signals.switcher.get_untracked(),
             update: signals.update.get_untracked(),
+            onboarding: onboarding_now(
+                signals.onboarding.get_untracked(),
+                signals.onboarding_name.get_untracked(),
+                signals.onboarding_phrase.get_untracked(),
+            ),
             home: Home {
                 parties: signals.home_parties.get_untracked(),
                 identity: signals.identity.get_untracked(),
@@ -461,6 +497,16 @@ impl ShellModel {
         set_if_changed(&signals.backdrop_blur, state.backdrop_blur);
         set_if_changed(&signals.switcher, state.switcher);
         set_if_changed(&signals.update, state.update);
+        match &state.onboarding {
+            Some(Onboarding::Create(create)) => {
+                set_if_changed(&signals.onboarding_name, create.name.clone());
+            }
+            Some(Onboarding::Restore(restore)) => {
+                set_if_changed(&signals.onboarding_phrase, restore.phrase.clone());
+            }
+            Some(Onboarding::Backup(_)) | None => {}
+        }
+        set_if_changed(&signals.onboarding, state.onboarding);
         set_if_changed(&signals.home_parties, state.home.parties);
         set_if_changed(&signals.identity, state.home.identity);
         set_if_changed(&signals.join_code, state.home.join_code);
@@ -560,6 +606,36 @@ impl ShellModel {
     /// The downloaded update the title bar offers, if any.
     pub fn update(&self) -> Option<UpdateNotice> {
         self.inner.signals.update.get()
+    }
+
+    /// The step of the first run, with the texts its inputs hold.
+    pub fn onboarding(&self) -> Option<Onboarding> {
+        let signals = &self.inner.signals;
+        onboarding_now(
+            signals.onboarding.get(),
+            signals.onboarding_name.get(),
+            signals.onboarding_phrase.get(),
+        )
+    }
+
+    /// Whether the first run is on. Cheaper to follow than its step, which
+    /// changes with every keystroke.
+    pub fn onboarding_shown(&self) -> bool {
+        self.inner
+            .signals
+            .onboarding
+            .with(|step: &Option<Onboarding>| step.is_some())
+    }
+
+    /// The display name of the first run. The text input edits it in place.
+    pub fn onboarding_name_signal(&self) -> Signal<String> {
+        self.inner.signals.onboarding_name.clone()
+    }
+
+    /// What is typed into the boxes of the recovery phrase. The text input
+    /// over them edits it in place.
+    pub fn onboarding_phrase_signal(&self) -> Signal<String> {
+        self.inner.signals.onboarding_phrase.clone()
     }
 
     /// The rows of "Your parties" on Home.

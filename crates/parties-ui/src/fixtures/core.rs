@@ -7,14 +7,15 @@
 use std::collections::HashMap;
 
 use self::admin::AdminCore;
-use super::{Pictures, other_chat, share_picker};
+use super::{FIXTURE_PHRASE, Pictures, other_chat, share_picker};
 use crate::{
     commands::{AdminCommand, Command},
     model::{
-        Avatar, CenterView, ChannelId, Chat, ChatItem, Hotkeys, JoinDialog, JoinServer, MAX_TOASTS,
-        Message, MessageId, PartyId, PartyLink, PartySettingsPage, Presence, Prompt, RoomActivity,
-        RoomId, RoomMember, RoomRef, ShareKind, ShellState, StreamSource, StreamView, Streams,
-        Toast, ToastKind, TrustDialog, TrustKind, View, VoiceBlockMenu,
+        Avatar, BackupPhrase, CenterView, ChannelId, Chat, ChatItem, CreateIdentity, Hotkeys,
+        JoinDialog, JoinServer, KeyHome, MAX_TOASTS, Message, MessageId, Onboarding, PHRASE_WORDS,
+        PartyId, PartyLink, PartySettingsPage, Presence, Prompt, RestoreIdentity, RestoreMethod,
+        RoomActivity, RoomId, RoomMember, RoomRef, ShareKind, ShellState, StreamSource, StreamView,
+        Streams, Toast, ToastKind, TrustDialog, TrustKind, View, VoiceBlockMenu,
     },
 };
 
@@ -137,6 +138,54 @@ impl FixtureCore {
                     toast(state, ToastKind::Done, "Fingerprint copied");
                 }
             }
+            Command::SetKeyHome(home) => {
+                if let Some(Onboarding::Create(create)) = &mut state.onboarding {
+                    create.home = home;
+                }
+            }
+            Command::CreateIdentity => create_identity(state),
+            Command::ShowRestore => {
+                if state.onboarding.is_some() {
+                    state.onboarding = Some(Onboarding::Restore(RestoreIdentity {
+                        method: RestoreMethod::Phrase,
+                        phrase: String::new(),
+                        error: None,
+                    }));
+                }
+            }
+            Command::BackToCreate => {
+                if state.onboarding.is_some() {
+                    state.onboarding = Some(Onboarding::Create(CreateIdentity {
+                        name: String::new(),
+                        picture: None,
+                        home: KeyHome::Passkey,
+                    }));
+                }
+            }
+            Command::SetRestoreMethod(method) => {
+                if let Some(Onboarding::Restore(restore)) = &mut state.onboarding {
+                    restore.method = method;
+                    restore.error = None;
+                }
+            }
+            Command::RestoreIdentity => restore_identity(state),
+            Command::SetPhraseWritten(written) => {
+                if let Some(Onboarding::Backup(backup)) = &mut state.onboarding {
+                    backup.written = written;
+                }
+            }
+            Command::FinishBackup => {
+                if matches!(&state.onboarding, Some(Onboarding::Backup(backup)) if backup.written) {
+                    enter(state);
+                }
+            }
+            Command::CopyRecoveryPhrase => {
+                if matches!(state.onboarding, Some(Onboarding::Backup(_))) {
+                    toast(state, ToastKind::Done, "Recovery phrase copied");
+                }
+            }
+            // The file dialogs belong to the shell.
+            Command::ChooseKeyFile | Command::SaveRecoveryPhrase => {}
             Command::ChooseShare(source) => choose_share(state, source),
             Command::SetShareKind(kind) => {
                 if let Some(share) = &mut state.share {
@@ -332,6 +381,56 @@ impl FixtureCore {
             reactions: Vec::new(),
         }));
         state.draft.clear();
+    }
+}
+
+/// The first run is over: the window shows Home.
+fn enter(state: &mut ShellState) {
+    state.onboarding = None;
+    state.switcher.view = View::Home;
+}
+
+/// Makes the identity. A key on this device shows its recovery phrase
+/// next; the flows of a passkey and of a hardware key are not built, so
+/// those enter at once.
+fn create_identity(state: &mut ShellState) {
+    let Some(Onboarding::Create(create)) = &state.onboarding else {
+        return;
+    };
+    let name = create.name.trim().to_owned();
+    if name.is_empty() {
+        return;
+    }
+    let home = create.home;
+    state.profile.display_name = name;
+    commit_display_name(state);
+    if home == KeyHome::Device {
+        state.onboarding = Some(Onboarding::Backup(BackupPhrase {
+            words: FIXTURE_PHRASE.map(str::to_owned).to_vec(),
+            written: false,
+        }));
+    } else {
+        enter(state);
+    }
+}
+
+/// Brings the identity back from its phrase. The fixture knows one phrase;
+/// the other ways need the system, which a fixture does not have.
+fn restore_identity(state: &mut ShellState) {
+    let Some(Onboarding::Restore(restore)) = &mut state.onboarding else {
+        return;
+    };
+    if restore.method != RestoreMethod::Phrase {
+        return;
+    }
+    let words = restore.words();
+    if words.len() < PHRASE_WORDS {
+        restore.error = Some(format!("A recovery phrase has {PHRASE_WORDS} words."));
+    } else if words != FIXTURE_PHRASE {
+        restore.error =
+            Some("These words do not make a key. Check their order and spelling.".to_owned());
+    } else {
+        enter(state);
     }
 }
 

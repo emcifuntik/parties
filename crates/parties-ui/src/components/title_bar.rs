@@ -43,22 +43,26 @@ impl Component for TitleBar {
         let switcher = model.switcher();
         let window = ctx.window();
 
+        // During the first run there is nowhere to switch to and nothing to
+        // update into: the bar holds the brand and the window buttons.
+        let first_run = model.onboarding_shown();
+        let mut lead = Row::new()
+            .padding_left(8.0)
+            .spacing(14.0)
+            .align_items(Alignment::Center)
+            .child(brand(&tokens, &model));
+        if !first_run {
+            lead = lead.child(switcher_bar(&tokens, &model, &switcher));
+        }
         let mut bar = Row::new()
             .id("title-bar")
             .width(FILL)
             .height(TITLE_BAR_HEIGHT)
             .padding_horizontal(8.0)
             .align_items(Alignment::Center)
-            .child(
-                Row::new()
-                    .padding_left(8.0)
-                    .spacing(14.0)
-                    .align_items(Alignment::Center)
-                    .child(brand(&tokens, &model))
-                    .child(switcher_bar(&tokens, &model, &switcher)),
-            )
+            .child(lead)
             .child(Spacer::new().flex(1.0));
-        if let Some(update) = model.update() {
+        if let Some(update) = model.update().filter(|_| !first_run) {
             bar = bar
                 .child(update_chip(&tokens, &model, &update))
                 .child(Spacer::new().width(7.0));

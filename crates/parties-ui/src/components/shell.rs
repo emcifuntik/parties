@@ -18,6 +18,7 @@ use super::{
     home::Home,
     member_list::MemberList,
     notices::Notices,
+    onboarding::OnboardingView,
     party_settings::PartySettings,
     profile_card::ProfileCardLayer,
     room_stage::RoomStage,
@@ -67,13 +68,18 @@ impl Component for Shell {
             window.logical_height(),
         );
 
-        let body: Element = match model.switcher().view {
-            View::Home => ctx.mount::<Home>(model.clone()),
-            View::Settings => ctx.mount::<Settings>(model.clone()),
-            View::Party(_) if model.party_settings().is_some() => {
-                ctx.mount::<PartySettings>(model.clone())
+        // The first run takes the place of every view.
+        let body: Element = if model.onboarding_shown() {
+            ctx.mount::<OnboardingView>(model.clone())
+        } else {
+            match model.switcher().view {
+                View::Home => ctx.mount::<Home>(model.clone()),
+                View::Settings => ctx.mount::<Settings>(model.clone()),
+                View::Party(_) if model.party_settings().is_some() => {
+                    ctx.mount::<PartySettings>(model.clone())
+                }
+                View::Party(_) => party_view(ctx, &tokens, &model).into(),
             }
-            View::Party(_) => party_view(ctx, &tokens, &model).into(),
         };
 
         // lurq's chrome supplies the drag region, the double-click to

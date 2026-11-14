@@ -321,7 +321,15 @@ from rows and rectangles. The button in the header of a party opens its menu (a 
 code shown once, the settings, the address, and for a member the way out),
 and small dialogs over the scrim name a new room or channel, rename one, and
 ask before a kick, a ban, leaving, or deleting a role or a channel. A press
-of the right button on a channel opens its menu. The "Screen" and "Camera" rows of the Stream menu open "Share your
+of the right button on a channel opens its menu. Before there is an identity the window shows the first run in place of
+every view, with no switcher in the title bar: "Create your identity" (a
+name, a picture, and where the key lives: a passkey, this device, a hardware
+key), "Restore your identity" (how the key was kept; a recovery phrase is
+typed into twelve boxes through one input that lies over them, so a pasted
+phrase fills them all), and "Save your recovery phrase" for a key made on
+this device, which lets the user on only after "I wrote it down". The
+fixture knows one phrase; the steps of a passkey, a hardware key and a key
+file need the system and are not built. The "Screen" and "Camera" rows of the Stream menu open "Share your
 screen" before anything goes out: screens, windows and cameras in tabs, the
 source to share, and how (the lists for resolution, frame rate, codec and the
 audio scope show a value and do not open yet); the same row stops a share

@@ -73,7 +73,9 @@ pub(crate) fn presence_color(tokens: &Tokens, presence: Presence) -> Option<Colo
 }
 
 fn monogram_role(size: f32) -> TextRole {
-    if size >= 28.0 {
+    if size >= LARGE {
+        TextRole::HeadingLarge
+    } else if size >= 28.0 {
         TextRole::CaptionStrong
     } else {
         TextRole::MicroStrong

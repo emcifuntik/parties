@@ -2,6 +2,8 @@
 //!
 //! - [`shell`]: the root; backdrop, window chrome and the view in it.
 //! - [`title_bar`]: brand, switcher, update notice, window buttons.
+//! - [`onboarding`]: the first run; creating an identity, bringing one
+//!   back, saving the recovery phrase.
 //! - [`home`]: the Home view; the user's parties, identity, "Add a party".
 //! - [`dialog`]: the layer a dialog lies in, over the window.
 //!   [`join_dialog`]: "Join a party", which Home opens. [`trust_dialog`]:
@@ -45,6 +47,7 @@ pub mod join_dialog;
 pub mod member_list;
 pub mod message_list;
 pub mod notices;
+pub mod onboarding;
 pub mod party_audit;
 pub mod party_channels;
 pub mod party_codes;

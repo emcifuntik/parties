@@ -10,9 +10,9 @@ use parties_perm::Permissions;
 use crate::{
     model::{
         AdminChannel, AppSwitch, AuditFilter, ChannelId, CodeFilter, CodecChoice, HotkeyAction,
-        InputMode, MemberFilter, MessageId, OverrideState, PartyId, PartySettingsPage, Presence,
-        RoleColor, RoleId, RoomId, SettingsPage, ShareKind, StreamSource, UpdateChannel, UserId,
-        View,
+        InputMode, KeyHome, MemberFilter, MessageId, OverrideState, PartyId, PartySettingsPage,
+        Presence, RestoreMethod, RoleColor, RoleId, RoomId, SettingsPage, ShareKind, StreamSource,
+        UpdateChannel, UserId, View,
     },
     theme::LightId,
 };
@@ -187,6 +187,28 @@ pub enum Command {
     StartSharing,
     /// Close the share dialog without sharing.
     CancelShare,
+    /// Choose where the new key will live.
+    SetKeyHome(KeyHome),
+    /// Make an identity with the name in the field.
+    CreateIdentity,
+    /// Go from creating an identity to bringing one back.
+    ShowRestore,
+    /// Choose how the key to bring back was kept.
+    SetRestoreMethod(RestoreMethod),
+    /// Choose the key file to restore from.
+    ChooseKeyFile,
+    /// Go back from restoring to creating an identity.
+    BackToCreate,
+    /// Bring the identity back with what the step holds.
+    RestoreIdentity,
+    /// Copy the recovery phrase.
+    CopyRecoveryPhrase,
+    /// Save the recovery phrase as a file.
+    SaveRecoveryPhrase,
+    /// The user says they wrote the recovery phrase down, or takes it back.
+    SetPhraseWritten(bool),
+    /// Leave the recovery phrase behind and enter the application.
+    FinishBackup,
     /// Go through with what the small dialog holds.
     AcceptPrompt,
     /// Close the small dialog and change nothing.

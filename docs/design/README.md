@@ -21,7 +21,10 @@ the bans under it; the menu of a party and its small dialogs: a new voice
 room, a new text channel, a new name, the join code the menu creates, and
 the question before a kick; the menu of a channel; the card of a member;
 "Share your screen" (`glass_shell_share.png`, with
-`pages/party-share-picker.png`); and the banner of a reconnect with the three kinds of short notice).
+`pages/party-share-picker.png`); the first run
+(`glass_shell_first_run_{welcome,restore,backup}.png`, with
+`pages/flow-create-identity.png` and `pages/flow-restore-and-back-up.png`);
+and the banner of a reconnect with the three kinds of short notice).
 Compare `glass_shell.png` there with `glass-2026-11/chat-night.png`,
 the `glass_shell_party_settings_*.png` pictures with the
 `pages/party-settings-*.png` frames (`channels` with
@@ -36,7 +39,7 @@ the `glass_shell_party_settings_*.png` pictures with the
 `settings-voice-night.png`, `settings-appearance.png` and the
 `pages/settings-*.png` frames of the same names. Refresh them with
 `cargo run -p parties-ui --example glass_shell -- --capture <file>` (options
-`--view home|settings|party|room|stream|join|trust|key-changed|notices|share`, `--page <settings page>`,
+`--view home|settings|party|room|stream|join|trust|key-changed|notices|share|welcome|restore|backup`, `--page <settings page>`,
 `--party-page <party settings page>`,
 `--open party-menu|channel-menu|profile|create-room|create-channel|rename|join-code|kick`,
 `--menu stream|presence`, `--light <name>`, `--size WxH`). The window takes

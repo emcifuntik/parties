@@ -34,6 +34,8 @@ const FALLBACK_MONO: &str = "monospace";
 /// A semantic text role. The names follow the type scale of `design.pen`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TextRole {
+    /// The headline of the first run: "Your identity is a key".
+    Hero,
     /// The title of a view that has no panel around it: "Your parties".
     Display,
     /// The title of a settings page.
@@ -112,7 +114,8 @@ const fn spec(
 }
 
 impl TextRole {
-    pub const ALL: [TextRole; 20] = [
+    pub const ALL: [TextRole; 21] = [
+        TextRole::Hero,
         TextRole::Display,
         TextRole::HeadingLarge,
         TextRole::HeadingPage,
@@ -142,6 +145,7 @@ impl TextRole {
     #[rustfmt::skip]
     const fn spec(self) -> RoleSpec {
         match self {
+            Self::Hero          => spec("ui-hero",           Family::Title, 38.0, 700, 48.0, 0.0),
             Self::Display       => spec("ui-display",        Family::Title, 30.0, 700, 36.0, 0.0),
             Self::HeadingLarge  => spec("ui-heading-large",  Family::Title, 24.0, 600, 30.0, 0.0),
             Self::HeadingPage   => spec("ui-heading-page",   Family::Title, 17.0, 600, 20.0, 0.0),

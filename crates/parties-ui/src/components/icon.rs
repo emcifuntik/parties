@@ -109,6 +109,11 @@ pub enum Icon {
     Inherit,
     Effective,
     Window,
+    // The first run.
+    Lifebuoy,
+    Laptop,
+    Hidden,
+    Photo,
 }
 
 impl Icon {
@@ -204,6 +209,10 @@ impl Icon {
             Self::Inherit => regular::MINUS,
             Self::Effective => regular::SCAN,
             Self::Window => regular::APP_WINDOW,
+            Self::Lifebuoy => regular::LIFEBUOY,
+            Self::Laptop => regular::LAPTOP,
+            Self::Hidden => regular::EYE_SLASH,
+            Self::Photo => regular::CAMERA,
         }
     }
 }

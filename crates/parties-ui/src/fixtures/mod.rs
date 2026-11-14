@@ -16,16 +16,17 @@ pub use self::{
 };
 use crate::{
     model::{
-        AppSettings, AppSwitch, Attachment, Avatar, CenterView, ChannelId, Chat, ChatItem,
-        CodecChoice, Home, HotkeyAction, Hotkeys, IdentityCard, InputMode, JoinDialog, JoinServer,
-        KeyEntry, KeyKind, KeyStorage, Keys, Member, MemberGroup, MemberList, Message, MessageId,
-        PartyCard, PartyHeader, PartyIcon, PartyId, PartyLink, PartyName, PartySettingsPage,
-        PartyTab, Picture, Presence, Profile, Reaction, ReactionKind, Reconnecting, ReplyReference,
-        RoomActivity, RoomId, RoomMember, RoomPreview, RoomRef, RoomStream, SelfState,
-        SettingsPage, ShareKind, SharePicker, ShareSource, ShellState, StreamSource, StreamStats,
-        StreamView, Streams, Switcher, SystemLine, SystemPart, TextChannel, Toast, ToastKind,
-        TrustDialog, TrustKind, UpdateChannel, UpdateNotice, UserId, VideoSettings, View,
-        VoiceRoom, VoiceSettings,
+        AppSettings, AppSwitch, Attachment, Avatar, BackupPhrase, CenterView, ChannelId, Chat,
+        ChatItem, CodecChoice, CreateIdentity, Home, HotkeyAction, Hotkeys, IdentityCard,
+        InputMode, JoinDialog, JoinServer, KeyEntry, KeyHome, KeyKind, KeyStorage, Keys, Member,
+        MemberGroup, MemberList, Message, MessageId, Onboarding, PHRASE_WORDS, PartyCard,
+        PartyHeader, PartyIcon, PartyId, PartyLink, PartyName, PartySettingsPage, PartyTab,
+        Picture, Presence, Profile, Reaction, ReactionKind, Reconnecting, ReplyReference,
+        RestoreIdentity, RestoreMethod, RoomActivity, RoomId, RoomMember, RoomPreview, RoomRef,
+        RoomStream, SelfState, SettingsPage, ShareKind, SharePicker, ShareSource, ShellState,
+        StreamSource, StreamStats, StreamView, Streams, Switcher, SystemLine, SystemPart,
+        TextChannel, Toast, ToastKind, TrustDialog, TrustKind, UpdateChannel, UpdateNotice, UserId,
+        VideoSettings, View, VoiceRoom, VoiceSettings,
     },
     theme::LightId,
 };
@@ -129,6 +130,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
             connected: Some(NIGHT_SHIFT),
         },
         update: None,
+        onboarding: None,
         join: None,
         trust: None,
         home: Home {
@@ -515,6 +517,47 @@ pub fn glass_party_settings(pictures: &Pictures, page: PartySettingsPage) -> She
         | PartySettingsPage::Bans
         | PartySettingsPage::AuditLog => {}
     }
+    state
+}
+
+/// The recovery phrase of the fixture's identity, as the frames draw it.
+pub const FIXTURE_PHRASE: [&str; PHRASE_WORDS] = [
+    "amber", "vessel", "orbit", "meadow", "copper", "velvet", "island", "echo", "marble", "lunar",
+    "gentle", "harbor",
+];
+
+/// The first run of the Glass design: "Create your identity", the key in
+/// a passkey.
+pub fn glass_welcome(pictures: &Pictures) -> ShellState {
+    let mut state = glass_home(pictures);
+    state.update = None;
+    state.onboarding = Some(Onboarding::Create(CreateIdentity {
+        name: "tuxick".to_owned(),
+        picture: None,
+        home: KeyHome::Passkey,
+    }));
+    state
+}
+
+/// "Restore your identity" as its frame draws it: the recovery phrase,
+/// seven words in and the eighth being typed.
+pub fn glass_restore(pictures: &Pictures) -> ShellState {
+    let mut state = glass_welcome(pictures);
+    state.onboarding = Some(Onboarding::Restore(RestoreIdentity {
+        method: RestoreMethod::Phrase,
+        phrase: format!("{} ec", FIXTURE_PHRASE[..7].join(" ")),
+        error: None,
+    }));
+    state
+}
+
+/// "Save your recovery phrase" as its frame draws it: written down.
+pub fn glass_backup(pictures: &Pictures) -> ShellState {
+    let mut state = glass_welcome(pictures);
+    state.onboarding = Some(Onboarding::Backup(BackupPhrase {
+        words: FIXTURE_PHRASE.map(str::to_owned).to_vec(),
+        written: true,
+    }));
     state
 }
 
