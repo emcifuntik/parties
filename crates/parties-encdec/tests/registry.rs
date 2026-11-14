@@ -647,8 +647,10 @@ fn the_machine_is_what_the_backends_report() {
     assert!(logged(&log).is_empty());
 }
 
-/// What this pass registers: the software AV1 decoder, and nothing that
-/// would only pretend to work.
+/// What the built-in registry holds: on Windows Media Foundation (the
+/// encoder only with a hardware adapter) and the software backends; the
+/// vendor backends (NVENC, NVDEC, AMF) are not written yet, so they are not
+/// there to pretend. Listing them touches no GPU.
 #[test]
 fn builtin_registry_holds_only_what_is_implemented() {
     use parties_encdec::selection::Direction;
@@ -656,39 +658,91 @@ fn builtin_registry_holds_only_what_is_implemented() {
     let registry = Registry::with_builtin();
     assert_eq!(registry.platform(), Platform::current());
     let machine = registry.machine();
+    let h264 = cfg!(feature = "software-h264");
     for backend in Backend::ALL {
-        assert_eq!(
-            machine.reported(backend, Direction::Encode),
-            None,
-            "{backend}"
-        );
-        let expected = (cfg!(feature = "software-av1") && backend == Backend::SoftwareAv1)
-            .then_some(CodecSet::of(Codec::Av1));
+        let expected_decode = match backend {
+            Backend::SoftwareAv1 if cfg!(feature = "software-av1") => {
+                Some(CodecSet::of(Codec::Av1))
+            }
+            Backend::OpenH264 if h264 => Some(CodecSet::of(Codec::H264)),
+            Backend::MediaFoundation if cfg!(windows) => {
+                Some(CodecSet::of(Codec::H264).with(Codec::H265))
+            }
+            _ => None,
+        };
         assert_eq!(
             machine.reported(backend, Direction::Decode),
-            expected,
+            expected_decode,
             "{backend}"
         );
+        let encode = machine.reported(backend, Direction::Encode);
+        match backend {
+            Backend::OpenH264 if h264 => assert_eq!(encode, Some(CodecSet::of(Codec::H264))),
+            // Present or not depending on the machine's adapters.
+            Backend::MediaFoundation if cfg!(windows) => {
+                assert!(matches!(encode, None | Some(CodecSet::ALL)));
+            }
+            _ => assert_eq!(encode, None, "{backend}"),
+        }
     }
+}
 
-    // No encoder exists yet, on any platform.
-    assert!(matches!(
-        registry.create_encoder(&EncoderConfig::new(1280, 720)),
-        Err(SelectionError::NoBackend { .. })
-    ));
-    // Nor a decoder for anything but AV1.
-    for codec in [Codec::H264, Codec::H265] {
+/// The software registry: no H.265 decoder exists in software (the C++
+/// had libhevc, which is not ported: no crate of it builds with cargo
+/// alone under a permissive licence), so an H.265 stream has no decoder
+/// once the hardware is out of the question.
+#[test]
+fn software_registry_has_no_h265_decoder() {
+    let registry = Registry::with_software();
+    for hardware in [HardwareDecode::Allowed, HardwareDecode::Disabled] {
+        let config = DecoderConfig {
+            hardware,
+            ..DecoderConfig::new(Codec::H265)
+        };
         assert!(matches!(
-            registry.create_decoder(&DecoderConfig::new(codec)),
+            registry.create_decoder(&config),
             Err(SelectionError::NoBackend { .. })
         ));
     }
 }
 
+/// After a device loss (`RecreateWithoutHardware`) the decoder of an
+/// H.264 stream is made again with the vendor decoders skipped: in the
+/// built-in registry that is Media Foundation then OpenH264 (the C++
+/// `create_software_decoder`); in the software registry it is OpenH264.
+#[cfg(feature = "software-h264")]
+#[test]
+fn recreating_without_hardware_lands_on_software() {
+    use parties_encdec::selection::decoder_plan;
+
+    let config = DecoderConfig {
+        hardware: HardwareDecode::Disabled,
+        ..DecoderConfig::new(Codec::H264)
+    };
+    let created = Registry::with_software()
+        .create_decoder(&config)
+        .expect("OpenH264");
+    assert_eq!(
+        created.candidate,
+        Candidate {
+            backend: Backend::OpenH264,
+            codec: Codec::H264
+        }
+    );
+    // The plan only: making the Media Foundation decoder is a GPU test.
+    let machine = Registry::with_builtin().machine();
+    let plan = decoder_plan(&machine, Codec::H264, HardwareDecode::Disabled);
+    let backends: Vec<Backend> = plan.candidates.iter().map(|c| c.backend).collect();
+    if cfg!(windows) {
+        assert_eq!(backends, [Backend::MediaFoundation, Backend::OpenH264]);
+    } else {
+        assert_eq!(backends, [Backend::OpenH264]);
+    }
+}
 #[cfg(feature = "software-av1")]
 #[test]
-fn builtin_registry_makes_the_software_av1_decoder() {
-    let registry = Registry::with_builtin();
+fn software_registry_makes_the_software_av1_decoder() {
+    let registry = Registry::with_software();
     for hardware in [HardwareDecode::Allowed, HardwareDecode::Disabled] {
         let config = DecoderConfig {
             hardware,

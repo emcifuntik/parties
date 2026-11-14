@@ -117,6 +117,22 @@ pub enum EncodeError {
         /// The kind of surface it was given.
         kind: SurfaceKind,
     },
+    /// The frame is not of the size the encoder was made for. A change of
+    /// size is a new encoder; the pipeline makes one (the C++ re-creates
+    /// the encoder when the capture size changes, too).
+    #[error("{backend} encodes {expected_width}x{expected_height}, the frame is {width}x{height}")]
+    FrameSize {
+        /// The backend.
+        backend: Backend,
+        /// The width the encoder was made for.
+        expected_width: u32,
+        /// The height the encoder was made for.
+        expected_height: u32,
+        /// The width of the frame.
+        width: u32,
+        /// The height of the frame.
+        height: u32,
+    },
     /// A call into the SDK failed. The frame is lost; the encoder may still
     /// work for the next one, which the pipeline asks to be a keyframe.
     #[error(transparent)]

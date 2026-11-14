@@ -17,6 +17,21 @@ pub const DEFAULT_FPS: u32 = 30;
 /// Twin of `parties_media::VIDEO_DEFAULT_BITRATE`.
 pub const DEFAULT_BITRATE: u32 = 2_000_000;
 
+/// The safety interval between two keyframes the encoder emits on its own,
+/// in milliseconds: 120 s (`VIDEO_KEYFRAME_INTERVAL_MS`). Keyframes are
+/// otherwise emitted only when asked for (see [`crate::rate_control`]).
+/// Twin of `parties_media::VIDEO_KEYFRAME_INTERVAL_MS`.
+pub const KEYFRAME_INTERVAL_MS: u32 = 120_000;
+
+/// The keyframe interval in frames at `fps` frames per second, as the C++
+/// encoders compute it: `fps * (VIDEO_KEYFRAME_INTERVAL_MS / 1000)`. A frame
+/// rate of 0 is taken as [`DEFAULT_FPS`].
+#[must_use]
+pub const fn keyframe_interval_frames(fps: u32) -> u32 {
+    let fps = if fps == 0 { DEFAULT_FPS } else { fps };
+    fps.saturating_mul(KEYFRAME_INTERVAL_MS / 1000)
+}
+
 /// What an encoder is made for.
 #[derive(Clone, Debug)]
 pub struct EncoderConfig {

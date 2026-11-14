@@ -15,9 +15,10 @@
 //!
 //! A backend that is not registered is not present, so it is never tried:
 //! there are no placeholders. [`Registry::with_builtin`] registers what
-//! this crate implements, which in this pass is the software AV1 decoder
-//! (feature `software-av1`); the hardware backends register themselves in
-//! the passes that bring them ([`crate::backends`]).
+//! this crate implements (Media Foundation on Windows, OpenH264, the
+//! software AV1 decoder); [`Registry::with_software`] only the software
+//! part. NVENC, NVDEC and AMF are not written yet and are not registered
+//! ([`crate::backends`]).
 //!
 //! One difference from the C++ walk: there, a backend's `init` tries its
 //! codecs itself and gives up as a whole when a later step fails (NVENC
@@ -176,12 +177,46 @@ impl Registry {
     }
 
     /// A registry for the platform this crate was compiled for, with every
-    /// backend this crate implements. In this pass: the software AV1
-    /// decoder, when the feature `software-av1` is on.
+    /// backend this crate implements: on Windows the Media Foundation
+    /// encoder (when [`crate::probe`] finds a hardware adapter) and decoder,
+    /// then the software backends of [`with_software`](Self::with_software).
+    ///
+    /// Making the registry and asking it for [`machine`](Self::machine)
+    /// touches no GPU; creating an encoder or decoder through it may.
     #[must_use]
     pub fn with_builtin() -> Self {
         #[allow(unused_mut)]
+        let mut registry = Self::with_software();
+        #[cfg(windows)]
+        {
+            use crate::backends::media_foundation::{
+                MediaFoundationDecoderFactory, MediaFoundationEncoderFactory,
+            };
+            registry
+                .encoders
+                .push(Box::new(MediaFoundationEncoderFactory::probe()));
+            registry
+                .decoders
+                .push(Box::new(MediaFoundationDecoderFactory));
+        }
+        registry
+    }
+
+    /// A registry for the platform this crate was compiled for with the
+    /// software backends only: OpenH264 (feature `software-h264`) and the
+    /// AV1 decoder (feature `software-av1`). Nothing it makes touches a
+    /// GPU; it is what the tests use, and what is left once the hardware
+    /// is out of the question.
+    #[must_use]
+    pub fn with_software() -> Self {
+        #[allow(unused_mut)]
         let mut registry = Self::new(Platform::current());
+        #[cfg(feature = "software-h264")]
+        {
+            use crate::backends::openh264::{OpenH264DecoderFactory, OpenH264EncoderFactory};
+            registry.encoders.push(Box::new(OpenH264EncoderFactory));
+            registry.decoders.push(Box::new(OpenH264DecoderFactory));
+        }
         #[cfg(feature = "software-av1")]
         registry
             .decoders

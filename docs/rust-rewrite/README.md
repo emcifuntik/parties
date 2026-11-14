@@ -15,9 +15,12 @@
 > the jitter buffers and the mixer, the capture and playback chains, devices
 > through cpal, and the worker that runs them), `parties-amf` and `parties-nvcodec`
 > (wrappers for the video encoders and decoders of AMD and NVIDIA),
-> `parties-encdec` (the video codec library without its hardware back
-> ends yet: the traits, the choice of back end, rate control, bitstream
-> helpers and software AV1 decoding),
+> `parties-encdec` (the video codec library: the traits, the choice of back
+> end, rate control, bitstream helpers, software AV1 decoding, software
+> H.264 in both directions through OpenH264, and the Media Foundation
+> encoder and decoder, which are written and compiled but have never run:
+> their tests need the GPU; the NVIDIA and AMD back ends are not written
+> yet and there is no software H.265 decoder),
 > `parties-testkit` (a link that loses, delays and throttles packets, a
 > forwarding test server and synthetic peers, with the network scenarios of
 > the C++ tests), `parties-core` (the client engine: sessions, the mirrored

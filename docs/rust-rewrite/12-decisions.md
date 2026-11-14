@@ -328,6 +328,12 @@ ships with the wrapper (`crates/parties-nvcodec/LICENSE-NVIDIA`). Still to
 confirm before `parties-nvcodec` is published: the parts of the newer SDK
 that were added to `cuviddec.h` by hand, and the CUDA driver subset, which
 restates names and layouts of a header under NVIDIA's CUDA licence.
+Software H.264 (`parties-encdec`, feature `software-h264`) is Cisco's
+OpenH264 (BSD-2-Clause) compiled from source by `openh264-sys2`, as the C++
+client links it from vcpkg: Cisco's offer to pay the H.264 patent royalties
+covers only the binary Cisco distributes, so it does not apply to either
+build. That is a patent question, not a copyright one, and is recorded here
+to be cleared with the rest.
 
 ### D-19 — Codec negotiation
 **Proposed:** participants advertise what they can decode; the publisher
