@@ -225,6 +225,7 @@ impl FixtureCore {
             Command::CancelReconnect => state.reconnecting = None,
             Command::DismissToast(id) => state.toasts.retain(|toast| toast.id != id),
             Command::CancelPrompt => state.prompt = None,
+            Command::Pick(id) => admin::picks::pick(state, id),
             Command::SetPromptPrivate(private) => {
                 if let Some(Prompt::CreateChannel(create)) = &mut state.prompt {
                     create.private = private;

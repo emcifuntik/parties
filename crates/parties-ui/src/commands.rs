@@ -244,6 +244,10 @@ pub enum Command {
     AcceptPrompt,
     /// Close the small dialog and change nothing.
     CancelPrompt,
+    /// A press on a row of the dialog that picks people or roles, by the
+    /// number of the row's id: the pick itself, or a tick where several
+    /// rows are chosen.
+    Pick(u64),
     /// Something the settings of the party ask for.
     Admin(AdminCommand),
 }
@@ -335,4 +339,6 @@ pub enum AdminCommand {
     SetOverride(Permissions, OverrideState),
     /// Choose another role to override in the channel in the editor.
     AddOverrideRole,
+    /// Choose the member whose permission the Channels page explains.
+    PickEffectiveMember,
 }

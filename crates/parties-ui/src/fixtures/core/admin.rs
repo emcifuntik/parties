@@ -16,6 +16,7 @@ use crate::{
     },
 };
 
+pub(super) mod picks;
 mod prompts;
 
 /// The codes the fixture hands out after the first one.
@@ -43,11 +44,16 @@ impl AdminCore {
             // from a menu close it.
             AdminCommand::ChangePartyPicture
             | AdminCommand::ViewAsRole
-            | AdminCommand::AddRoleHolder
             | AdminCommand::ShowJoinQr => {}
-            AdminCommand::ChangeMemberRoles(_) | AdminCommand::ChangeMemberNickname(_) => {
+            AdminCommand::ChangeMemberNickname(_) => {
                 state.party_admin.members.menu = None;
             }
+            AdminCommand::AddRoleHolder => picks::ask_role_holder(state),
+            AdminCommand::ChangeMemberRoles(user) => {
+                state.party_admin.members.menu = None;
+                picks::ask_member_roles(state, user);
+            }
+            AdminCommand::PickEffectiveMember => picks::ask_effective_member(state),
             // The clipboard belongs to the shell; the notice is what a
             // person sees of it.
             AdminCommand::CopyPartyAddress => toast(state, ToastKind::Done, "Address copied"),
@@ -137,7 +143,7 @@ impl AdminCore {
                     entry.set(permission, to);
                 }
             }
-            AdminCommand::AddOverrideRole => add_override_role(&mut state.party_admin),
+            AdminCommand::AddOverrideRole => picks::ask_override_role(state),
         }
     }
 
@@ -782,25 +788,4 @@ fn commit_channel(state: &mut ShellState) {
     }
     // The answer of the fixture does not depend on the channel.
     channels.effective = effective_check(channels.effective.avatar.clone());
-}
-
-/// Gives the highest role that has no overrides in the channel an empty set
-/// of them, and shows it. The picker that would ask which role is not built.
-fn add_override_role(admin: &mut PartyAdmin) {
-    let channels = &mut admin.channels;
-    let Some(role) = admin
-        .roles
-        .list
-        .iter()
-        .filter(|role| role.kind != RoleKind::Owner)
-        .find(|role| channels.overrides.iter().all(|entry| entry.role != role.id))
-    else {
-        return;
-    };
-    channels.overrides.push(ChannelOverride {
-        role: role.id,
-        allow: Permissions::EMPTY,
-        deny: Permissions::EMPTY,
-    });
-    channels.target = role.id;
 }

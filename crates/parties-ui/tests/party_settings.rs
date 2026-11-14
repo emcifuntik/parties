@@ -657,9 +657,11 @@ fn the_overrides_are_shown_role_by_role() {
     );
     assert!(shell.has_class("override-mutemembers-allow", "current"));
 
-    // The highest role without overrides gets an empty set of them.
+    // The role without overrides gets an empty set of them, once it is
+    // picked from the list.
     assert!(!shell.exists("override-role-2"));
     shell.click("override-add-role");
+    shell.click("pick-row-2");
     assert!(shell.has_class("override-role-2", "current"));
     assert_eq!(shell.text("override-count"), "0 of 18 overridden for Admin");
     assert!(

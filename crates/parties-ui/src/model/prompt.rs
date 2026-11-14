@@ -1,7 +1,7 @@
 //! The small dialogs of a party: a few fields, a code shown once, or a
 //! question before something that cannot be taken back.
 
-use super::{AdminChannel, NewJoinCode, UserId};
+use super::{AdminChannel, NewJoinCode, Picker, UserId};
 
 /// A small dialog over the window. One is open at a time.
 #[derive(Clone, Debug, PartialEq)]
@@ -12,6 +12,9 @@ pub enum Prompt {
     /// The join code the party menu created, shown in full this once.
     JoinCode(NewJoinCode),
     Confirm(Confirm),
+    /// People or roles to pick from: who gets a role, which roles a member
+    /// holds.
+    Pick(Picker),
 }
 
 impl Prompt {
@@ -20,7 +23,9 @@ impl Prompt {
         match self {
             Self::CreateChannel(create) => Some(&create.name),
             Self::RenameChannel(rename) => Some(&rename.name),
-            Self::JoinCode(_) | Self::Confirm(_) => None,
+            // The search field of a list of people.
+            Self::Pick(picker) if picker.searchable() => Some(&picker.search),
+            Self::JoinCode(_) | Self::Confirm(_) | Self::Pick(_) => None,
         }
     }
 
@@ -29,7 +34,8 @@ impl Prompt {
         match self {
             Self::CreateChannel(create) => create.name = name,
             Self::RenameChannel(rename) => rename.name = name,
-            Self::JoinCode(_) | Self::Confirm(_) => {}
+            Self::Pick(picker) if picker.searchable() => picker.search = name,
+            Self::JoinCode(_) | Self::Confirm(_) | Self::Pick(_) => {}
         }
     }
 }

@@ -585,7 +585,7 @@ fn legend(tokens: &Tokens, state: OverrideState) -> Row {
 }
 
 /// What one member may do in the channel, and which rule decided it.
-fn effective_line(tokens: &Tokens, check: &EffectiveCheck) -> Row {
+fn effective_line(tokens: &Tokens, model: &ShellModel, check: &EffectiveCheck) -> Row {
     let (surface, color, verdict) = if check.allowed {
         (tokens.chip_mine, tokens.accent_text, "Allowed")
     } else {
@@ -610,7 +610,9 @@ fn effective_line(tokens: &Tokens, check: &EffectiveCheck) -> Row {
                 .height(28.0)
                 .padding_custom(Padding::new().left(4.0).right(8.0))
                 .spacing(7.0)
-                .align_items(Alignment::Center),
+                .align_items(Alignment::Center)
+                .cursor(CursorIcon::Pointer)
+                .on_click(model.admin(AdminCommand::PickEffectiveMember)),
             Surface {
                 radius: RADIUS_CHIP,
                 ..tokens.control
@@ -765,7 +767,10 @@ fn overrides_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> St
             body,
         )
         .gap(24.0)
-        .push(effective_line(tokens, &settings.effective), EFFECTIVE);
+        .push(
+            effective_line(tokens, model, &settings.effective),
+            EFFECTIVE,
+        );
     let (column, height) = content.finish();
     glass(
         &tokens.panel_reading,

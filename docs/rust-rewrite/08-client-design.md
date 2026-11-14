@@ -416,12 +416,16 @@ moderator server mute, kick and ban. The card is a layer of the shell and not
 a lurq popup: a picture inside a popup was not drawn (lurq 0.61; seen once,
 not investigated, to be reported upstream). A reconnect is announced by
 a banner under the title bar, and short notices ("Join code copied") stand
-under it until the core takes them away; in the fixture a click does. Not
+under it until the core takes them away; in the fixture a click does.
+"Add member" of a role, "Change roles" of a member, "Add" (a role to
+override in a channel) and the member whose permission the Channels page
+explains open one small dialog that picks from a list (`Picker`): people
+are searched and picked with one press, the roles of a member are ticked
+and saved. The core fills the rows, so it decides who is on the list and
+which rows are locked (a role above the user's own). Not
 built yet in the settings of a party: drag to reorder
-roles and channels, the pickers behind "Add member", "Add" (a role to
-override), "Change roles" and the member the effective permission is shown
-for, the role preview, the QR code of a join link, and the notification
-settings of a party. A field that shows one of several choices (in Settings:
+roles and channels, the role preview, the QR code of a join link, and the
+notification settings of a party. A field that shows one of several choices (in Settings:
 the devices, the camera and its format, the format of a share, the sound,
 the language; in a party: who can join, the default room, the bitrate and
 the limit of a room, the defaults of join codes, the role and the lifetime

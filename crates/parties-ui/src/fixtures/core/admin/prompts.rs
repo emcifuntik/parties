@@ -90,6 +90,10 @@ impl AdminCore {
             }
             // The code was shown; closing the dialog is all that is left.
             Prompt::JoinCode(_) => None,
+            Prompt::Pick(picker) => {
+                super::picks::accept(state, picker);
+                None
+            }
             Prompt::Confirm(confirm) => match confirm.action {
                 ConfirmAction::LeaveParty => {
                     leave_party(state);

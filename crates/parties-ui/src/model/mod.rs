@@ -14,6 +14,7 @@ mod notice;
 mod onboarding;
 mod party_admin;
 pub mod permission_copy;
+mod picker;
 mod picture;
 mod picture_crop;
 mod profile_card;
@@ -48,6 +49,7 @@ pub use self::{
         PartyAdmin, PartyMembers, PartySettingsPage, PartyStats, Role, RoleColor, RoleHolder,
         RoleId, RoleKind, Roles,
     },
+    picker::{PickMark, PickPurpose, PickRow, Picker},
     picture::{Avatar, Picture},
     picture_crop::{CropRegion, PictureCrop},
     profile_card::ProfileCard,
