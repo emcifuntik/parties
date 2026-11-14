@@ -3,7 +3,7 @@
 > Status: first draft, 2026-11-10. Decisions are proposals unless
 > [12-decisions.md](12-decisions.md) marks them as decided by the project
 > owner. Implementation started on 2026-11-12; as of 2026-11-14 the Cargo
-> workspace holds twelve crates:
+> workspace holds thirteen crates:
 > `parties-perm` (the permission engine), `parties-identity` (keys, recovery
 > phrases, handshake proofs, server trust), `parties-proto` (the wire schema:
 > handshake, state, voice, chat, moderation, bulk pages, transfers, the
@@ -20,12 +20,16 @@
 > helpers and software AV1 decoding),
 > `parties-testkit` (a link that loses, delays and throttles packets, a
 > forwarding test server and synthetic peers, with the network scenarios of
-> the C++ tests), `parties-store` (what the client keeps
+> the C++ tests), `parties-core` (the client engine, so far its control
+> plane: sessions, the mirrored state of a server with row-level changes,
+> typed requests, the trust decision on connect, reconnecting),
+> `parties-store` (what the client keeps
 > between runs: the client database, the keystore for identity keys, the
 > import from 1.x) and `parties-ui` (the Glass window on fixture data: a
 > party with its voice room, its menu and its settings, Home, Settings, the
-> join flow). The transport connects only in tests: there is no
-> server and no client core in the tree yet. Measured with the test kit, no
+> join flow). The engine talks to a scripted server in its tests: the
+> server itself is not in the tree yet, and the window still runs on fixture
+> data. Measured with the test kit, no
 > stock congestion controller of the QUIC library passes all ten video
 > scenarios (decision D-02 in [12-decisions.md](12-decisions.md)).
 

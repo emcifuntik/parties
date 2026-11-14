@@ -1,0 +1,40 @@
+[package]
+name = "parties-core"
+description = "Client engine of Parties 2.0: one session per server, a mirror of each server's state, typed requests, server trust and reconnect. Headless: no UI toolkit."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# The wire schema: messages, the request table, limits, close codes.
+parties-proto = { path = "../parties-proto" }
+# Permission bits and resolution, for the permissions the server does not
+# send and for previews.
+parties-perm = { path = "../parties-perm" }
+# Keys, fingerprints, join links and codes. Nothing here generates a key, so
+# the random-number generator is left out.
+parties-identity = { path = "../parties-identity", default-features = false }
+# QUIC endpoints, pinning, the handshake, typed streams.
+parties-transport = { path = "../parties-transport" }
+# The client database (parties and their pins, identity keys) and the
+# keystore trait.
+parties-store = { path = "../parties-store" }
+# The runtime of the session tasks (MIT): tasks, timers, the channels between
+# a session and its callers, and name resolution of a party's address.
+tokio = { version = "1.44", default-features = false, features = ["macros", "net", "rt", "sync", "time"] }
+# Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
+thiserror = { version = "2", default-features = false, features = ["std"] }
+# Structured logging (MIT), as section 7 of the same document asks: failures
+# that do not end an operation (a record the database refused, a frame of
+# the server that this version ignores).
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+# The tests run a scripted server and the engine in one process, on several
+# worker threads so that the two ends really run concurrently.
+tokio = { version = "1.44", default-features = false, features = ["macros", "net", "rt", "rt-multi-thread", "sync", "time"] }

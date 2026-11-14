@@ -1,0 +1,969 @@
+//! The task of one session: the single writer of its state.
+//!
+//! The task is a loop over four inputs, and none of them makes it wait on
+//! another:
+//!
+//! - frames of the server on the control stream: a response goes to the
+//!   caller that waits for it, an event changes the mirror;
+//! - commands of callers: a request is encoded and queued, never awaited;
+//! - the transport taking queued bytes;
+//! - timers: the deadline of the oldest request, the next reconnect
+//!   attempt.
+//!
+//! After every input that changed something it publishes one new snapshot
+//! and one batch of changes.
+//!
+//! When the connection ends, [`Reconnect`] decides whether the session
+//! comes back. While it is away the task goes on answering commands: a
+//! request fails with [`RequestError::NotConnected`], mute and deafen are
+//! remembered.
+
+use core::pin::pin;
+use core::task::{Context, Poll, Waker};
+use core::time::Duration;
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::Arc;
+
+use parties_proto::bulk::BulkCollector;
+use parties_proto::codes::CloseCode;
+use parties_proto::frame::FrameCodec;
+use parties_proto::request::RequestKind;
+use parties_proto::stream::StreamType;
+use parties_proto::v2::{
+    self, ClientFrame, Response, ServerFrame, StatusCode, client_frame::Body, server_frame::Kind,
+};
+use parties_store::{Store, StoreError, Timestamp};
+use parties_transport::{
+    ClientSession, Connection, FrameReadError, FrameReader, FrameWriteError, FrameWriter,
+    OpenStreamError, StreamError,
+};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use tokio::task::JoinSet;
+use tokio::time::{Instant, sleep_until, timeout};
+
+use super::link::{self, Credentials};
+use super::{Command, Reply};
+use crate::engine::{SessionId, Shared};
+use crate::error::RequestError;
+use crate::limits::{
+    MAX_BULK_STREAMS, MAX_IN_FLIGHT_REQUESTS, MAX_QUEUED_BULK_REQUESTS, MAX_REQUEST_OUTBOX_BYTES,
+};
+use crate::reconnect::{Reconnect, Step, Verdict, verdict_of_loss};
+use crate::state::{
+    Change, ChangeBatch, ConnectionState, DisconnectReason, EventFault, SessionState,
+};
+
+/// Acknowledges a `Close` command once the session is gone.
+type Done = Option<oneshot::Sender<()>>;
+
+/// How serving a connection ended.
+enum Ended {
+    /// The session is over: the user disconnected, or the engine is gone.
+    Shutdown(Done),
+    /// The connection ended.
+    Lost(Verdict),
+}
+
+/// What ended a wait while the session was not connected.
+enum Idle {
+    /// The session is over.
+    Shutdown(Done),
+    /// The user asked to connect now.
+    Reconnect,
+    /// The time of the next attempt has come.
+    Due,
+}
+
+/// How a reconnect attempt ended.
+enum Attempt {
+    Shutdown(Done),
+    Connected(Box<ClientSession>),
+    Failed(Verdict),
+}
+
+/// What an OK response changes in the user's voice intent.
+enum Effect {
+    None,
+    Joined {
+        channel_id: u64,
+        muted: bool,
+        deafened: bool,
+        codecs: Vec<i32>,
+    },
+    Left,
+    Flags {
+        muted: Option<bool>,
+        deafened: Option<bool>,
+    },
+}
+
+impl Effect {
+    fn of(body: &Body) -> Self {
+        match body {
+            Body::JoinVoice(join) => Self::Joined {
+                channel_id: join.channel_id,
+                muted: join.self_muted,
+                deafened: join.self_deafened,
+                codecs: join.decode_codecs.clone(),
+            },
+            Body::LeaveVoice(_) => Self::Left,
+            Body::SetVoiceState(flags) => Self::Flags {
+                muted: flags.self_muted,
+                deafened: flags.self_deafened,
+            },
+            _ => Self::None,
+        }
+    }
+}
+
+/// Who waits for a response.
+enum Answer {
+    /// A caller of `request`.
+    Caller(Reply<Response>),
+    /// A caller of `set_muted` or `set_deafened`.
+    Flags(Reply<()>),
+    /// The session itself: the rejoin of a voice channel after a
+    /// reconnect.
+    Rejoin(u64),
+}
+
+/// A request that waits for its response.
+struct Pending {
+    answer: Answer,
+    effect: Effect,
+    kind: RequestKind,
+}
+
+/// A bulk request that waits for a free stream.
+struct BulkJob {
+    body: Body,
+    reply: Reply<Response>,
+}
+
+/// What belongs to one connection: the requests under way on it.
+struct Wire {
+    /// At most [`MAX_IN_FLIGHT_REQUESTS`].
+    pending: BTreeMap<u32, Pending>,
+    /// When each pending request gives up, oldest first. An entry whose
+    /// request was answered is skipped.
+    deadlines: VecDeque<(Instant, u32)>,
+    last_id: u32,
+    /// At most [`MAX_BULK_STREAMS`] at once.
+    bulk: JoinSet<()>,
+    /// At most [`MAX_QUEUED_BULK_REQUESTS`].
+    queued: VecDeque<BulkJob>,
+}
+
+impl Wire {
+    fn new() -> Self {
+        Self {
+            pending: BTreeMap::new(),
+            deadlines: VecDeque::new(),
+            last_id: 0,
+            bulk: JoinSet::new(),
+            queued: VecDeque::new(),
+        }
+    }
+
+    /// A request id no request under way has. Ids are not reused until the
+    /// counter wraps, so an answer that comes after its request gave up
+    /// meets no other request.
+    fn allocate(&mut self) -> u32 {
+        loop {
+            self.last_id = self.last_id.wrapping_add(1);
+            if !self.pending.contains_key(&self.last_id) {
+                return self.last_id;
+            }
+        }
+    }
+
+    /// When the oldest pending request gives up.
+    fn next_deadline(&mut self) -> Option<Instant> {
+        while let Some((deadline, id)) = self.deadlines.front() {
+            if self.pending.contains_key(id) {
+                return Some(*deadline);
+            }
+            self.deadlines.pop_front();
+        }
+        None
+    }
+}
+
+/// Resolves when the engine is gone.
+async fn stopped(shutdown: &mut watch::Receiver<bool>) {
+    // An error means the sender is gone, which is the same news.
+    let _ = shutdown.wait_for(|stop| *stop).await;
+}
+
+/// Queues one frame without waiting for the network: the frame is encoded
+/// whole and the transport takes what it can right now. The session loop
+/// flushes the rest.
+fn push(
+    control: &mut FrameWriter<ClientFrame>,
+    frame: &ClientFrame,
+) -> Result<(), FrameWriteError> {
+    let mut context = Context::from_waker(Waker::noop());
+    match pin!(control.send(frame)).poll(&mut context) {
+        Poll::Ready(result) => result,
+        // `send` is cancel-safe: the frame stays queued in the writer.
+        Poll::Pending => Ok(()),
+    }
+}
+
+/// The longest a timer of the session runs. A configured duration beyond
+/// it (a timeout of `Duration::MAX`) is cut to it, so that no addition to
+/// an instant can overflow.
+const LONGEST_TIMER: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+
+/// The instant `duration` after `instant`.
+fn after(instant: Instant, duration: Duration) -> Instant {
+    instant + duration.min(LONGEST_TIMER)
+}
+
+/// The task of one session.
+pub(crate) struct SessionTask {
+    id: SessionId,
+    shared: Arc<Shared>,
+    commands: mpsc::Receiver<Command>,
+    shutdown: watch::Receiver<bool>,
+    /// The only copy of the state that changes.
+    state: SessionState,
+    snapshot: watch::Sender<Arc<SessionState>>,
+    changes: broadcast::Sender<ChangeBatch>,
+    /// What changed since the last snapshot was published.
+    batch: Vec<Change>,
+    reconnect: Reconnect,
+    /// The origin of the clock the reconnect machine is given.
+    origin: Instant,
+    /// The video codecs of the last `JoinVoice`, for the rejoin.
+    decode_codecs: Vec<i32>,
+}
+
+impl SessionTask {
+    pub(crate) fn new(
+        id: SessionId,
+        shared: Arc<Shared>,
+        commands: mpsc::Receiver<Command>,
+        state: SessionState,
+        snapshot: watch::Sender<Arc<SessionState>>,
+        changes: broadcast::Sender<ChangeBatch>,
+    ) -> Self {
+        let shutdown = shared.shutdown();
+        let reconnect = Reconnect::new(shared.config.reconnect, Duration::ZERO);
+        Self {
+            id,
+            shared,
+            commands,
+            shutdown,
+            state,
+            snapshot,
+            changes,
+            batch: Vec::new(),
+            reconnect,
+            origin: Instant::now(),
+            decode_codecs: Vec::new(),
+        }
+    }
+
+    /// Runs the session until the user disconnects it or the engine is
+    /// gone. `first` is the connection that signed in; its snapshot is
+    /// already in the state.
+    pub(crate) async fn run(mut self, first: ClientSession) {
+        let done = self.life(first).await;
+        if !matches!(self.state.connection, ConnectionState::Disconnected(_)) {
+            self.set_connection(ConnectionState::Disconnected(DisconnectReason::Local));
+        }
+        self.publish();
+        self.shared.unregister(self.id);
+        if let Some(done) = done {
+            // The caller may have stopped waiting.
+            let _ = done.send(());
+        }
+    }
+
+    /// The monotonic clock of the reconnect machine.
+    fn now(&self) -> Duration {
+        self.origin.elapsed()
+    }
+
+    async fn life(&mut self, first: ClientSession) -> Done {
+        let mut link = first;
+        // The snapshot of the first connection was applied before the task
+        // started; every later one replaces the mirror.
+        let mut fresh_snapshot = false;
+        loop {
+            let verdict = match self.serve(link, fresh_snapshot).await {
+                Ended::Shutdown(done) => return done,
+                Ended::Lost(verdict) => verdict,
+            };
+            let mut step = self.reconnect.lost(self.now(), verdict);
+            link = loop {
+                match step {
+                    Step::Stop(reason) => {
+                        let reason = self.with_removal(reason);
+                        self.set_connection(ConnectionState::Disconnected(reason));
+                        self.publish();
+                        match self.idle(None).await {
+                            Idle::Shutdown(done) => return done,
+                            Idle::Reconnect | Idle::Due => {
+                                step = self.reconnect.retry_now(self.now());
+                            }
+                        }
+                    }
+                    Step::Wait { until, attempt } => {
+                        self.set_connection(ConnectionState::Reconnecting {
+                            attempt,
+                            retry_in: until.saturating_sub(self.now()),
+                        });
+                        self.publish();
+                        if let Idle::Shutdown(done) = self.idle(Some(until)).await {
+                            return done;
+                        }
+                        self.reconnect.attempt_started();
+                        self.set_connection(ConnectionState::Reconnecting {
+                            attempt,
+                            retry_in: Duration::ZERO,
+                        });
+                        self.publish();
+                        match self.attempt().await {
+                            Attempt::Shutdown(done) => return done,
+                            Attempt::Connected(session) => break *session,
+                            Attempt::Failed(verdict) => {
+                                step = self.reconnect.attempt_failed(self.now(), verdict);
+                            }
+                        }
+                    }
+                }
+            };
+            fresh_snapshot = true;
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // Not connected
+    // -----------------------------------------------------------------
+
+    /// Waits while the session is not connected: until `until` on the
+    /// reconnect clock, or without end for `None`.
+    async fn idle(&mut self, until: Option<Duration>) -> Idle {
+        // Evaluated for `None` too, where the branch is disabled.
+        let due = after(self.origin, until.unwrap_or_default());
+        loop {
+            tokio::select! {
+                () = stopped(&mut self.shutdown) => return Idle::Shutdown(None),
+                () = sleep_until(due), if until.is_some() => return Idle::Due,
+                command = self.commands.recv() => match command {
+                    None => return Idle::Shutdown(None),
+                    Some(command) => {
+                        if let Some(end) = self.offline(command) {
+                            return end;
+                        }
+                    }
+                },
+            }
+        }
+    }
+
+    /// One attempt to come back: connect with the session's key as the
+    /// pin, sign in as the member the session is.
+    async fn attempt(&mut self) -> Attempt {
+        let shared = Arc::clone(&self.shared);
+        let address = self.state.address.clone();
+        let pin = self.state.server_key;
+        let mut connecting = pin!(async move {
+            let server = link::open_pinned(&shared, &address, pin).await?;
+            link::sign_in(&shared, server, &Credentials::default()).await
+        });
+        loop {
+            tokio::select! {
+                () = stopped(&mut self.shutdown) => return Attempt::Shutdown(None),
+                result = &mut connecting => return match result {
+                    Ok(signed_in) => Attempt::Connected(Box::new(signed_in.session)),
+                    Err(error) => {
+                        // The verdict is logged, not the error: a refusal
+                        // carries the server's name, which is the server's
+                        // text.
+                        let verdict = error.verdict();
+                        tracing::debug!(session = self.id.get(), ?verdict, "a reconnect attempt failed");
+                        Attempt::Failed(verdict)
+                    }
+                },
+                command = self.commands.recv() => match command {
+                    None => return Attempt::Shutdown(None),
+                    Some(command) => match self.offline(command) {
+                        Some(Idle::Shutdown(done)) => return Attempt::Shutdown(done),
+                        // The attempt is under way already.
+                        Some(Idle::Reconnect | Idle::Due) | None => {}
+                    },
+                },
+            }
+        }
+    }
+
+    /// Answers a command while the session is not connected.
+    fn offline(&mut self, command: Command) -> Option<Idle> {
+        match command {
+            Command::Request { reply, .. } | Command::Bulk { reply, .. } => {
+                let _ = reply.send(Err(RequestError::NotConnected));
+                None
+            }
+            Command::VoiceFlags {
+                muted,
+                deafened,
+                reply,
+            } => {
+                // The flags are the user's: they are kept for the rejoin.
+                self.set_flags(muted, deafened);
+                self.publish();
+                let _ = reply.send(Ok(()));
+                None
+            }
+            Command::Reconnect => Some(Idle::Reconnect),
+            Command::Close { done } => Some(Idle::Shutdown(Some(done))),
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // Connected
+    // -----------------------------------------------------------------
+
+    /// Serves one connection until it ends.
+    async fn serve(&mut self, link: ClientSession, fresh_snapshot: bool) -> Ended {
+        let ClientSession {
+            connection,
+            mut control_tx,
+            mut control_rx,
+            accepted,
+            ready,
+            ..
+        } = link;
+        let mut wire = Wire::new();
+        self.reconnect.signed_in(self.now());
+
+        if fresh_snapshot {
+            self.state.install(ready, &accepted);
+            self.batch.push(Change::Reset);
+            self.batch.push(Change::Connection);
+            self.record_connected();
+            if let Err(error) = self.rejoin(&mut control_tx, &mut wire) {
+                return Ended::Lost(write_failed(&connection, &FrameWriteError::Stream(error)));
+            }
+        }
+        self.publish();
+
+        let ended = loop {
+            let deadline = wire.next_deadline();
+            tokio::select! {
+                () = stopped(&mut self.shutdown) => {
+                    connection.close(CloseCode::Normal);
+                    break Ended::Shutdown(None);
+                }
+                frame = control_rx.next() => match frame {
+                    Ok(Some(frame)) => {
+                        if let Err(fault) = self.incoming(frame, &mut wire) {
+                            tracing::warn!(session = self.id.get(), ?fault, "the server sent events that cannot be applied");
+                            connection.close(CloseCode::ProtocolViolation);
+                            break Ended::Lost(Verdict::Stop(DisconnectReason::ServerFault));
+                        }
+                    }
+                    // The control stream lives as long as the connection.
+                    Ok(None) => {
+                        connection.close(CloseCode::ProtocolViolation);
+                        break Ended::Lost(Verdict::Stop(DisconnectReason::ServerFault));
+                    }
+                    Err(error) => break Ended::Lost(read_failed(&connection, &error)),
+                },
+                flushed = control_tx.flush(), if control_tx.pending_len() > 0 => {
+                    if let Err(error) = flushed {
+                        break Ended::Lost(write_failed(&connection, &error));
+                    }
+                }
+                command = self.commands.recv() => match command {
+                    None => {
+                        connection.close(CloseCode::Normal);
+                        break Ended::Shutdown(None);
+                    }
+                    Some(Command::Close { done }) => {
+                        connection.close(CloseCode::Normal);
+                        break Ended::Shutdown(Some(done));
+                    }
+                    // Connected already.
+                    Some(Command::Reconnect) => {}
+                    Some(Command::Request { body, reason, reply }) => {
+                        let sent = self.send(&mut control_tx, &mut wire, body, reason, Answer::Caller(reply));
+                        if let Err(error) = sent {
+                            break Ended::Lost(write_failed(&connection, &FrameWriteError::Stream(error)));
+                        }
+                    }
+                    Some(Command::Bulk { body, reply }) => {
+                        self.bulk(&connection, &mut wire, BulkJob { body, reply });
+                    }
+                    Some(Command::VoiceFlags { muted, deafened, reply }) => {
+                        self.set_flags(muted, deafened);
+                        // In a voice channel, or on the way into one: the
+                        // server is told. The join that is under way was
+                        // queued before, so it is answered first.
+                        if self.state.voice.channel_id.is_some() {
+                            let flags = Body::SetVoiceState(v2::SetVoiceState {
+                                self_muted: muted,
+                                self_deafened: deafened,
+                            });
+                            let sent = self.send(&mut control_tx, &mut wire, flags, String::new(), Answer::Flags(reply));
+                            if let Err(error) = sent {
+                                break Ended::Lost(write_failed(&connection, &FrameWriteError::Stream(error)));
+                            }
+                        } else {
+                            // The state says so before the caller hears.
+                            self.publish();
+                            let _ = reply.send(Ok(()));
+                        }
+                    }
+                },
+                // Evaluated without a deadline too, where the branch is
+                // disabled.
+                () = sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => {
+                    self.expire(&mut wire);
+                }
+                Some(_) = wire.bulk.join_next(), if !wire.bulk.is_empty() => {
+                    if let Some(job) = wire.queued.pop_front() {
+                        self.bulk(&connection, &mut wire, job);
+                    }
+                }
+            }
+            self.publish();
+        };
+
+        // Dropping the wire drops every reply: the callers that wait get
+        // `Disconnected`, and the bulk streams are abandoned. A rejoin
+        // that was under way is tried again on the next connection.
+        drop(wire);
+        self.publish();
+        ended
+    }
+
+    /// One frame of the server.
+    fn incoming(&mut self, frame: ServerFrame, wire: &mut Wire) -> Result<(), EventFault> {
+        match frame.kind {
+            Some(Kind::Response(response)) => self.answered(response, wire),
+            Some(Kind::Event(event)) => {
+                let before = self.own_channel();
+                self.state.apply(event, &mut self.batch)?;
+                // The session's own voice state says where the user is: a
+                // moderator may have moved or disconnected them.
+                let now = self.own_channel();
+                if now != before {
+                    self.set_voice_channel(now);
+                }
+            }
+            // A kind of frame a later version added.
+            None => {}
+        }
+        Ok(())
+    }
+
+    fn own_channel(&self) -> Option<u64> {
+        self.state.own_voice_state().map(|own| own.channel_id)
+    }
+
+    /// The response to a request.
+    fn answered(&mut self, response: Response, wire: &mut Wire) {
+        let Some(pending) = wire.pending.remove(&response.request_id) else {
+            // The request gave up before, or there never was one. Harmless
+            // either way.
+            tracing::debug!(
+                session = self.id.get(),
+                "a response without a waiting request was ignored"
+            );
+            return;
+        };
+        let refused = response
+            .status
+            .as_ref()
+            .filter(|status| status.code != StatusCode::Ok as i32)
+            .map(|status| RequestError::from_status(status, pending.kind));
+        let result = match refused {
+            Some(error) => Err(error),
+            None => {
+                self.apply_effect(pending.effect);
+                Ok(response)
+            }
+        };
+        // What the answer changed is published before the caller hears of
+        // it: a caller that reads the state next finds it there.
+        self.publish();
+        self.deliver(pending.answer, result);
+    }
+
+    /// Hands the outcome of a request to whoever waits for it.
+    fn deliver(&mut self, answer: Answer, result: Result<Response, RequestError>) {
+        match answer {
+            // A caller that stopped waiting is not an error.
+            Answer::Caller(reply) => {
+                let _ = reply.send(result);
+            }
+            Answer::Flags(reply) => {
+                let _ = reply.send(result.map(|_| ()));
+            }
+            Answer::Rejoin(channel_id) => {
+                let result = result.map(|_| ());
+                if result.is_err() {
+                    self.set_voice_channel(None);
+                }
+                self.batch.push(Change::Rejoin { channel_id, result });
+            }
+        }
+    }
+
+    /// What a request the server carried out means for the voice intent.
+    fn apply_effect(&mut self, effect: Effect) {
+        match effect {
+            Effect::None => {}
+            Effect::Joined {
+                channel_id,
+                muted,
+                deafened,
+                codecs,
+            } => {
+                self.decode_codecs = codecs;
+                self.set_flags(Some(muted), Some(deafened));
+                self.set_voice_channel(Some(channel_id));
+            }
+            Effect::Left => self.set_voice_channel(None),
+            Effect::Flags { muted, deafened } => self.set_flags(muted, deafened),
+        }
+    }
+
+    /// Queues a request. Nothing here waits for the network.
+    ///
+    /// # Errors
+    ///
+    /// A [`StreamError`] when the control stream failed: the connection is
+    /// of no further use. The request was answered with `Disconnected`.
+    fn send(
+        &mut self,
+        control: &mut FrameWriter<ClientFrame>,
+        wire: &mut Wire,
+        body: Body,
+        reason: String,
+        answer: Answer,
+    ) -> Result<(), StreamError> {
+        if wire.pending.len() >= MAX_IN_FLIGHT_REQUESTS
+            || control.pending_len() >= MAX_REQUEST_OUTBOX_BYTES
+        {
+            self.deliver(answer, Err(RequestError::Busy));
+            return Ok(());
+        }
+        let kind = RequestKind::of(&body);
+        let effect = Effect::of(&body);
+        let request_id = wire.allocate();
+        let frame = ClientFrame {
+            request_id,
+            reason,
+            body: Some(body),
+        };
+        match push(control, &frame) {
+            Ok(()) => {
+                let deadline = after(Instant::now(), self.shared.config.request_timeout);
+                wire.deadlines.push_back((deadline, request_id));
+                wire.pending.insert(
+                    request_id,
+                    Pending {
+                        answer,
+                        effect,
+                        kind,
+                    },
+                );
+                Ok(())
+            }
+            // Longer than a frame may be: nothing was queued.
+            Err(FrameWriteError::Frame(_)) => {
+                self.deliver(answer, Err(RequestError::TooLarge));
+                Ok(())
+            }
+            Err(FrameWriteError::Stream(error)) => {
+                self.deliver(answer, Err(RequestError::Disconnected));
+                Err(error)
+            }
+        }
+    }
+
+    /// Gives up on the requests whose time is over. An answer that still
+    /// comes is ignored.
+    fn expire(&mut self, wire: &mut Wire) {
+        let now = Instant::now();
+        while let Some((deadline, request_id)) = wire.deadlines.front().copied() {
+            if deadline > now {
+                break;
+            }
+            wire.deadlines.pop_front();
+            if let Some(pending) = wire.pending.remove(&request_id) {
+                self.deliver(pending.answer, Err(RequestError::TimedOut));
+            }
+        }
+    }
+
+    /// Starts a bulk request, or queues it while every stream is taken.
+    fn bulk(&self, connection: &Connection, wire: &mut Wire, job: BulkJob) {
+        if wire.bulk.len() >= MAX_BULK_STREAMS {
+            if wire.queued.len() >= MAX_QUEUED_BULK_REQUESTS {
+                let _ = job.reply.send(Err(RequestError::Busy));
+            } else {
+                wire.queued.push_back(job);
+            }
+            return;
+        }
+        let frame = ClientFrame {
+            // The stream tells the answers apart; the id is echoed.
+            request_id: wire.allocate(),
+            reason: String::new(),
+            body: Some(job.body),
+        };
+        let connection = connection.clone();
+        let limit = self.shared.config.bulk_timeout;
+        let reply = job.reply;
+        wire.bulk.spawn(async move {
+            let result = timeout(limit, bulk_exchange(&connection, &frame))
+                .await
+                .unwrap_or(Err(RequestError::TimedOut));
+            // A caller that stopped waiting is not an error.
+            let _ = reply.send(result);
+        });
+    }
+
+    /// After a reconnect: joins the voice channel the user was in, with
+    /// the mute and deafen flags as the user left them.
+    fn rejoin(
+        &mut self,
+        control: &mut FrameWriter<ClientFrame>,
+        wire: &mut Wire,
+    ) -> Result<(), StreamError> {
+        let Some(channel_id) = self.state.voice.channel_id else {
+            return Ok(());
+        };
+        if !self.state.is_voice_channel(channel_id) {
+            // The channel is gone, or the member may no longer view it.
+            self.set_voice_channel(None);
+            self.batch.push(Change::Rejoin {
+                channel_id,
+                result: Err(RequestError::NotFound {
+                    message: String::new(),
+                }),
+            });
+            return Ok(());
+        }
+        let join = Body::JoinVoice(v2::JoinVoice {
+            channel_id,
+            decode_codecs: self.decode_codecs.clone(),
+            self_muted: self.state.voice.muted,
+            self_deafened: self.state.voice.deafened,
+        });
+        self.send(
+            control,
+            wire,
+            join,
+            String::new(),
+            Answer::Rejoin(channel_id),
+        )
+    }
+
+    // -----------------------------------------------------------------
+    // State
+    // -----------------------------------------------------------------
+
+    fn set_connection(&mut self, connection: ConnectionState) {
+        if self.state.connection != connection {
+            self.state.connection = connection;
+            self.batch.push(Change::Connection);
+        }
+    }
+
+    fn set_flags(&mut self, muted: Option<bool>, deafened: Option<bool>) {
+        let voice = &mut self.state.voice;
+        let before = (voice.muted, voice.deafened);
+        voice.muted = muted.unwrap_or(voice.muted);
+        voice.deafened = deafened.unwrap_or(voice.deafened);
+        if before != (voice.muted, voice.deafened) {
+            self.batch.push(Change::Voice);
+        }
+    }
+
+    /// The voice channel the user is in, and the one a reconnect joins
+    /// again. The client database remembers it too.
+    fn set_voice_channel(&mut self, channel_id: Option<u64>) {
+        if self.state.voice.channel_id == channel_id {
+            return;
+        }
+        self.state.voice.channel_id = channel_id;
+        self.batch.push(Change::Voice);
+        if let Some(party) = self.state.party {
+            self.record(move |store, _| store.set_last_voice_room(party, channel_id));
+        }
+    }
+
+    /// A removal the server announced gives the reason of the close that
+    /// follows it.
+    fn with_removal(&mut self, reason: DisconnectReason) -> DisconnectReason {
+        match (&reason, self.state.removal.take()) {
+            (DisconnectReason::Closed(CloseCode::Kicked | CloseCode::Banned), Some(removal)) => {
+                DisconnectReason::Removed(removal)
+            }
+            _ => reason,
+        }
+    }
+
+    /// Publishes what changed since the last call: one snapshot, one
+    /// batch. Never waits: a subscriber that is behind loses the oldest
+    /// batches.
+    fn publish(&mut self) {
+        if self.batch.is_empty() {
+            return;
+        }
+        self.state.revision += 1;
+        self.snapshot.send_replace(Arc::new(self.state.clone()));
+        self.shared.update_summary(self.id, |summary| {
+            summary.connection = self.state.connection.clone();
+            summary.party = self.state.party;
+            if summary.name != self.state.server_name() {
+                self.state.server_name().clone_into(&mut summary.name);
+            }
+        });
+        // An error means nobody is subscribed.
+        let _ = self.changes.send(ChangeBatch {
+            revision: self.state.revision,
+            changes: self.batch.drain(..).collect(),
+        });
+    }
+
+    /// Records a successful reconnect.
+    fn record_connected(&self) {
+        if let Some(party) = self.state.party {
+            self.record(move |store, now| store.record_connected(party, now));
+        }
+    }
+
+    /// Writes to the client database in the background, with the wall
+    /// clock's time. A failure is logged: nothing the session does depends
+    /// on these records.
+    fn record(
+        &self,
+        write: impl FnOnce(&mut Store, Timestamp) -> Result<(), StoreError> + Send + 'static,
+    ) {
+        let shared = Arc::clone(&self.shared);
+        let session = self.id.get();
+        self.shared.runtime.spawn(async move {
+            let written = shared
+                .with_store(move |store, platform| write(store, platform.now()))
+                .await;
+            if let Some(Err(error)) = written {
+                tracing::warn!(session, %error, "a record of the session was not written");
+            }
+        });
+    }
+}
+
+/// What a failed read of the control stream means.
+fn read_failed(connection: &Connection, error: &FrameReadError) -> Verdict {
+    match error {
+        FrameReadError::Stream(StreamError::Connection(lost)) => verdict_of_loss(lost),
+        // A frame too long or one that does not decode: the transport has
+        // closed the connection with `PROTOCOL_VIOLATION`.
+        FrameReadError::Frame(_) | FrameReadError::Truncated => {
+            Verdict::Stop(DisconnectReason::ServerFault)
+        }
+        // The server reset the control stream and kept the connection.
+        FrameReadError::Stream(_) => {
+            connection.close(CloseCode::ProtocolViolation);
+            Verdict::Stop(DisconnectReason::ServerFault)
+        }
+    }
+}
+
+/// What a failed write on the control stream means.
+fn write_failed(connection: &Connection, error: &FrameWriteError) -> Verdict {
+    match error {
+        FrameWriteError::Stream(StreamError::Connection(lost)) => verdict_of_loss(lost),
+        // The server asked this end to stop sending on the control
+        // stream.
+        FrameWriteError::Stream(_) => {
+            connection.close(CloseCode::ProtocolViolation);
+            Verdict::Stop(DisconnectReason::ServerFault)
+        }
+        // Flushing encodes nothing.
+        FrameWriteError::Frame(_) => Verdict::Stop(DisconnectReason::Internal),
+    }
+}
+
+/// Runs one bulk request on a stream of its own
+/// (`docs/rust-rewrite/03-protocol-v2.md` section 7): one framed request,
+/// the frames of the result, the end of the stream.
+async fn bulk_exchange(
+    connection: &Connection,
+    request: &ClientFrame,
+) -> Result<Response, RequestError> {
+    // The collector holds the server to the number of entries the request
+    // allows.
+    let mut collector = BulkCollector::new(request).map_err(|_| RequestError::BadRequest)?;
+    let kind = request
+        .body
+        .as_ref()
+        .map(RequestKind::of)
+        .ok_or(RequestError::BadRequest)?;
+
+    let (send, recv) =
+        connection
+            .open_stream(StreamType::Bulk)
+            .await
+            .map_err(|error| match error {
+                OpenStreamError::Stream(error) => stream_failed(&error),
+                OpenStreamError::NotAllowed(_) => RequestError::BadRequest,
+            })?;
+    let mut writer = FrameWriter::<ClientFrame>::new(send, FrameCodec::BULK);
+    writer.send(request).await.map_err(|error| match error {
+        FrameWriteError::Frame(_) => RequestError::TooLarge,
+        FrameWriteError::Stream(error) => stream_failed(&error),
+    })?;
+    writer
+        .stream_mut()
+        .finish()
+        .map_err(|error| stream_failed(&error))?;
+
+    let mut reader = FrameReader::<Response>::new(recv, FrameCodec::BULK);
+    loop {
+        match reader.next().await {
+            // A frame that does not belong to the result: dropping the
+            // reader stops the stream with `CANCELLED`.
+            Ok(Some(frame)) => collector
+                .push(frame)
+                .map_err(|_| RequestError::MalformedResponse)?,
+            Ok(None) => break,
+            Err(FrameReadError::Stream(error)) => return Err(stream_failed(&error)),
+            // The transport has closed the connection for the violation.
+            Err(FrameReadError::Frame(_) | FrameReadError::Truncated) => {
+                return Err(RequestError::MalformedResponse);
+            }
+        }
+    }
+    let response = collector
+        .finish()
+        .map_err(|_| RequestError::MalformedResponse)?;
+    match &response.status {
+        Some(status) if status.code != StatusCode::Ok as i32 => {
+            Err(RequestError::from_status(status, kind))
+        }
+        _ => Ok(response),
+    }
+}
+
+/// What a failed bulk stream means for its request.
+fn stream_failed(error: &StreamError) -> RequestError {
+    match error {
+        StreamError::Reset(code) | StreamError::Stopped(code) => {
+            RequestError::Aborted { code: Some(*code) }
+        }
+        StreamError::ResetUnknown(_) | StreamError::StoppedUnknown(_) => {
+            RequestError::Aborted { code: None }
+        }
+        StreamError::TooLarge { .. } => RequestError::MalformedResponse,
+        StreamError::Closed | StreamError::Connection(_) => RequestError::Disconnected,
+    }
+}

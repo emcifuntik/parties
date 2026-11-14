@@ -35,10 +35,11 @@ dependency and runs headless; the test kit's bot and `partiesctl` are both
 pub struct Engine { /* runtime, sessions, audio, video, store */ }
 
 impl Engine {
-    pub fn new(platform: Arc<dyn PlatformServices>, store: Store) -> Engine;
+    pub fn new(platform: Arc<dyn PlatformServices>, store: Store) -> Result<Engine, EngineError>;
     pub fn state(&self) -> StateReader;                          // snapshots + change stream
-    pub async fn connect(&self, server: ServerRef) -> Result<SessionId, ConnectError>;
-    pub async fn request<R: Request>(&self, s: SessionId, r: R) -> Result<R::Response, Status>;
+    pub async fn connect(&self, server: ServerRef) -> Result<Connect, ConnectError>; // a session, or an unknown server key for the user to decide on
+    pub async fn request<R: Request>(&self, s: SessionId, r: R) -> Result<R::Response, RequestError>;
+    pub async fn fetch<B: BulkRequest>(&self, s: SessionId, b: B) -> Result<B::Page, RequestError>; // bulk streams
     pub fn audio(&self) -> AudioControl;                         // devices, mute, PTT, volumes
     pub fn video(&self) -> VideoControl;                         // publish, subscribe, sources
 }
@@ -64,6 +65,51 @@ impl Engine {
 
 `PlatformServices` is the seam to the shell: keystore, notifications,
 hotkeys, power management, file dialogs, deep links, clipboard.
+
+`crates/parties-core` implements the control plane of this section: the
+sessions, the mirror of each server's state, a typed request for everything
+but the chat, server trust and reconnect. Audio, video, the chat, file
+transfers and the diagnostics are not in it yet. What the documents left
+open and the crate settles:
+
+- **State out** is two things per session. The whole state is an immutable
+  snapshot that shares its rows (latest wins, a `watch` channel); the changes
+  are batches that name the rows of each collection that changed, on a
+  bounded `broadcast` channel. A batch carries the revision of the snapshot
+  it led to. The session never waits for a reader: one that falls behind is
+  told to read the snapshot again.
+- **`connect` has three outcomes** ([04](04-connection-security.md)
+  section 4): a session; an unknown key, as a prompt that carries the
+  fingerprint and the six words and is accepted or rejected; or an error
+  that carries the pinned and the presented key, for a key that changed. A
+  key from a join link connects without a prompt. A server that presents a
+  key some party of the list is pinned to is that party, whatever address
+  was typed. The pin and the party's record are written once the server has
+  admitted the session, never before.
+- **Reconnect** follows the close code ([03](03-protocol-v2.md) section 10)
+  with the numbers of 1.x: the first attempt after 0.5 s, then 1, 2, 4, 8
+  and 15 s without end; four sessions in a row that last under 5 s end it.
+  A connection that ends without a close code of the protocol (a timeout, a
+  reset) comes back; a code this version does not know does not. While
+  reconnecting, a refusal ends it, except `SERVER_FULL` and `SESSION_LIMIT`.
+  `RATE_LIMITED` waits at least 10 s.
+- **What a reconnect restores** is the user's intent, not the server's
+  state: the voice channel the session was in, as its own voice state last
+  said (so a member who was moved comes back to where they were moved to,
+  and one who was disconnected from voice does not come back to it), and the
+  mute and deafen flags, which are the user's and are kept while the session
+  is in no voice channel.
+- **The member's own permissions** are the server's values. For a channel
+  the server has sent none for yet (one that was just created), and for
+  previews, the client resolves them with `parties-perm` from the roles and
+  overwrites it mirrors.
+- **A channel that is deleted** takes its voice states, tracks, unread
+  marker and permissions out of the mirror with it, and a member who leaves
+  takes their voice states and tracks. A member is never told what happens
+  in a channel it cannot view, so nothing else would remove those rows.
+  [03](03-protocol-v2.md) does not say how a client learns that it may no
+  longer view a channel; the mirror is ready for `ChannelDeleted` to be
+  that.
 
 ## 3. Persistence and secrets
 

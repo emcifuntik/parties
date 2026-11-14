@@ -2523,6 +2523,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "parties-core"
+version = "0.0.0"
+dependencies = [
+ "parties-identity",
+ "parties-perm",
+ "parties-proto",
+ "parties-store",
+ "parties-transport",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "parties-encdec"
 version = "0.0.0"
 dependencies = [

@@ -1,0 +1,518 @@
+//! The engine: the sessions of a client and what they share
+//! (`docs/rust-rewrite/08-client-design.md` section 2).
+
+use core::net::SocketAddr;
+use core::time::Duration;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use parties_identity::PublicKey;
+use parties_store::{PartyAddress, PartyId, Store};
+use parties_transport::{ClientConfig, ClientEndpoint, EndpointError};
+use tokio::runtime::Handle;
+use tokio::sync::watch;
+
+use crate::connect::{Connect, ServerRef};
+use crate::error::{ConnectError, EngineError, RequestError};
+use crate::limits::{BULK_TIMEOUT, REQUEST_TIMEOUT};
+use crate::platform::PlatformServices;
+use crate::reconnect::ReconnectPolicy;
+use crate::request::{BulkRequest, Request};
+use crate::session::{SessionHandle, SessionReader};
+use crate::state::ConnectionState;
+
+/// The id of a session in its engine. It is local to this process and is
+/// not the id the server gives a connection
+/// ([`SessionState::server_session_id`](crate::SessionState::server_session_id)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SessionId(pub(crate) u32);
+
+impl SessionId {
+    /// The id as a number, for a user interface that keys rows by it.
+    #[must_use]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
+
+/// How an engine is set up. The defaults are those of the documents.
+#[derive(Clone, Debug)]
+pub struct EngineConfig {
+    /// The configuration of the transport: the profile of the protocol,
+    /// keep-alive, the handshake timeout.
+    pub transport: ClientConfig,
+    /// When a session comes back by itself.
+    pub reconnect: ReconnectPolicy,
+    /// How long a request waits for its response.
+    pub request_timeout: Duration,
+    /// How long a bulk request may take.
+    pub bulk_timeout: Duration,
+    /// The runtime the sessions run on. `None` takes the runtime
+    /// [`Engine::with_config`] is called in.
+    pub runtime: Option<Handle>,
+}
+
+impl Default for EngineConfig {
+    fn default() -> Self {
+        Self {
+            transport: ClientConfig::default(),
+            reconnect: ReconnectPolicy::DEFAULT,
+            request_timeout: REQUEST_TIMEOUT,
+            bulk_timeout: BULK_TIMEOUT,
+            runtime: None,
+        }
+    }
+}
+
+/// One session, as the list of sessions shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionSummary {
+    /// The id of the session.
+    pub id: SessionId,
+    /// The party's record in the client database, once there is one.
+    pub party: Option<PartyId>,
+    /// The identity key of the server.
+    pub server_key: PublicKey,
+    /// Where the server is reached.
+    pub address: PartyAddress,
+    /// The name of the server, as it last said. Untrusted text.
+    pub name: String,
+    /// Where the connection stands.
+    pub connection: ConnectionState,
+}
+
+/// What the engine knows across its sessions.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EngineState {
+    /// The sessions, in the order they were connected.
+    pub sessions: Vec<SessionSummary>,
+    /// The session that owns the microphone: at most one at a time
+    /// (decision D-14). In this pass it is a flag; the audio pipeline will
+    /// follow it.
+    pub microphone: Option<SessionId>,
+}
+
+impl EngineState {
+    /// The summary of one session.
+    #[must_use]
+    pub fn session(&self, id: SessionId) -> Option<&SessionSummary> {
+        self.sessions.iter().find(|session| session.id == id)
+    }
+}
+
+/// The sessions an engine holds.
+#[derive(Default)]
+struct Registry {
+    last_id: u32,
+    sessions: BTreeMap<SessionId, SessionHandle>,
+}
+
+/// What an engine, its sessions and its trust prompts share.
+pub(crate) struct Shared {
+    pub platform: Arc<dyn PlatformServices>,
+    pub config: EngineConfig,
+    pub runtime: Handle,
+    /// The client database: one connection, used by one thread at a time
+    /// and only on the blocking pool ([`Shared::with_store`]).
+    store: Arc<Mutex<Store>>,
+    /// One socket per address family, bound when first needed.
+    endpoints: Mutex<[Option<Arc<ClientEndpoint>>; 2]>,
+    registry: Mutex<Registry>,
+    state: watch::Sender<Arc<EngineState>>,
+    /// Set when the engine is dropped: every session task ends.
+    shutdown: watch::Sender<bool>,
+}
+
+/// Takes a lock that only guards plain data. A panic while it was held
+/// left that data whole, so the lock is taken regardless.
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Shared {
+    /// Runs `work` on the client database, on the blocking pool: SQLite
+    /// and the keystore may take their time. `None` when the runtime is
+    /// shutting down.
+    pub(crate) async fn with_store<R: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut Store, &dyn PlatformServices) -> R + Send + 'static,
+    ) -> Option<R> {
+        let store = Arc::clone(&self.store);
+        let platform = Arc::clone(&self.platform);
+        self.runtime
+            .spawn_blocking(move || work(&mut lock(&store), &*platform))
+            .await
+            .ok()
+    }
+
+    /// The socket to reach `server` from, bound on first use.
+    pub(crate) fn endpoint(
+        &self,
+        server: SocketAddr,
+    ) -> Result<Arc<ClientEndpoint>, EndpointError> {
+        let (slot, local) = match server {
+            SocketAddr::V4(_) => (0, SocketAddr::from(([0, 0, 0, 0], 0))),
+            SocketAddr::V6(_) => (1, SocketAddr::from(([0u16; 8], 0))),
+        };
+        let mut endpoints = lock(&self.endpoints);
+        if let Some(endpoint) = &endpoints[slot] {
+            return Ok(Arc::clone(endpoint));
+        }
+        // Binding registers the socket with the runtime the sessions run
+        // on, whichever thread asks.
+        let _runtime = self.runtime.enter();
+        let endpoint = Arc::new(ClientEndpoint::bind(local, self.config.transport.clone())?);
+        endpoints[slot] = Some(Arc::clone(&endpoint));
+        Ok(endpoint)
+    }
+
+    /// A receiver that turns `true` when the engine is dropped.
+    pub(crate) fn shutdown(&self) -> watch::Receiver<bool> {
+        self.shutdown.subscribe()
+    }
+
+    /// The session connected to the server with this key, if there is
+    /// one.
+    pub(crate) fn session_of(&self, server_key: &PublicKey) -> Option<SessionId> {
+        self.state
+            .borrow()
+            .sessions
+            .iter()
+            .find(|session| session.server_key == *server_key)
+            .map(|session| session.id)
+    }
+
+    /// How many sessions there are.
+    pub(crate) fn session_count(&self) -> usize {
+        lock(&self.registry).sessions.len()
+    }
+
+    /// Adds a session. `start` gets the id and returns the handle of the
+    /// session, its first summary, and whatever the caller needs back.
+    ///
+    /// # Errors
+    ///
+    /// [`ConnectError::TooManySessions`] and
+    /// [`ConnectError::AlreadyConnected`]; `start` was not called then.
+    pub(crate) fn register<T>(
+        &self,
+        server_key: &PublicKey,
+        start: impl FnOnce(SessionId) -> (SessionHandle, SessionSummary, T),
+    ) -> Result<(SessionId, T), ConnectError> {
+        let mut registry = lock(&self.registry);
+        if registry.sessions.len() >= crate::limits::MAX_SESSIONS {
+            return Err(ConnectError::TooManySessions);
+        }
+        if let Some(id) = self.session_of(server_key) {
+            return Err(ConnectError::AlreadyConnected(id));
+        }
+        registry.last_id = registry.last_id.wrapping_add(1);
+        let id = SessionId(registry.last_id);
+        let (handle, summary, rest) = start(id);
+        registry.sessions.insert(id, handle);
+        self.state
+            .send_modify(|state| Arc::make_mut(state).sessions.push(summary));
+        Ok((id, rest))
+    }
+
+    /// Removes a session that ended. The microphone is free again when it
+    /// owned it.
+    pub(crate) fn unregister(&self, id: SessionId) {
+        lock(&self.registry).sessions.remove(&id);
+        self.state.send_modify(|state| {
+            let state = Arc::make_mut(state);
+            state.sessions.retain(|session| session.id != id);
+            if state.microphone == Some(id) {
+                state.microphone = None;
+            }
+        });
+    }
+
+    /// Brings the summary of a session up to date.
+    pub(crate) fn update_summary(&self, id: SessionId, update: impl FnOnce(&mut SessionSummary)) {
+        self.state.send_if_modified(|state| {
+            let Some(index) = state.sessions.iter().position(|session| session.id == id) else {
+                return false;
+            };
+            let mut summary = state.sessions[index].clone();
+            update(&mut summary);
+            if summary == state.sessions[index] {
+                return false;
+            }
+            Arc::make_mut(state).sessions[index] = summary;
+            true
+        });
+    }
+
+    fn handle(&self, id: SessionId) -> Option<SessionHandle> {
+        lock(&self.registry).sessions.get(&id).cloned()
+    }
+}
+
+/// The client engine: it owns the sessions, mirrors each server's state,
+/// sends requests and applies events. It has no user interface and needs
+/// none: a window, a bot and a command-line tool drive it the same way.
+///
+/// Dropping the engine ends every session; their connections close with
+/// `NORMAL`.
+pub struct Engine {
+    shared: Arc<Shared>,
+}
+
+impl core::fmt::Debug for Engine {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Engine")
+            .field("sessions", &self.shared.session_count())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Engine {
+    /// An engine with the default configuration, on the tokio runtime this
+    /// is called in.
+    ///
+    /// # Errors
+    ///
+    /// [`EngineError::NoRuntime`] outside a runtime.
+    pub fn new(platform: Arc<dyn PlatformServices>, store: Store) -> Result<Self, EngineError> {
+        Self::with_config(platform, store, EngineConfig::default())
+    }
+
+    /// An engine with its own configuration.
+    ///
+    /// # Errors
+    ///
+    /// [`EngineError::NoRuntime`] when the configuration names no runtime
+    /// and this is called outside one.
+    pub fn with_config(
+        platform: Arc<dyn PlatformServices>,
+        store: Store,
+        config: EngineConfig,
+    ) -> Result<Self, EngineError> {
+        let runtime = match &config.runtime {
+            Some(runtime) => runtime.clone(),
+            None => Handle::try_current().map_err(|_| EngineError::NoRuntime)?,
+        };
+        Ok(Self {
+            shared: Arc::new(Shared {
+                platform,
+                config,
+                runtime,
+                store: Arc::new(Mutex::new(store)),
+                endpoints: Mutex::new([None, None]),
+                registry: Mutex::new(Registry::default()),
+                state: watch::Sender::new(Arc::default()),
+                shutdown: watch::Sender::new(false),
+            }),
+        })
+    }
+
+    /// A reader of the engine's state: the list of sessions, and each
+    /// session's state and changes.
+    #[must_use]
+    pub fn state(&self) -> StateReader {
+        StateReader {
+            engine: self.shared.state.subscribe(),
+            shared: Arc::clone(&self.shared),
+        }
+    }
+
+    /// Connects to a server and signs in.
+    ///
+    /// The server's key is checked before anything is sent to it
+    /// (`docs/rust-rewrite/04-connection-security.md` section 4):
+    ///
+    /// - a key that matches the pin of the party, or the key the caller
+    ///   vouches for ([`ServerRef::link`], [`ServerRef::with_server_key`]),
+    ///   connects: [`Connect::Connected`];
+    /// - with no pin at all nothing is trusted silently: the result is
+    ///   [`Connect::TrustNeeded`], and the caller shows the key's six words
+    ///   and accepts or rejects;
+    /// - any other key than the pinned one is
+    ///   [`ConnectError::KeyChanged`]. There is no way to go on from it
+    ///   here.
+    ///
+    /// # Errors
+    ///
+    /// A [`ConnectError`]. Nothing is left behind: no session, and no
+    /// record in the client database.
+    pub async fn connect(&self, server: ServerRef) -> Result<Connect, ConnectError> {
+        crate::connect::connect(&self.shared, server).await
+    }
+
+    /// Sends a request on a session and waits for its typed result.
+    ///
+    /// # Errors
+    ///
+    /// A [`RequestError`]: what the server answered, or what went wrong on
+    /// the way.
+    pub async fn request<R: Request>(
+        &self,
+        session: SessionId,
+        request: R,
+    ) -> Result<R::Response, RequestError> {
+        self.session(session)
+            .ok_or(RequestError::NoSuchSession)?
+            .request(request)
+            .await
+    }
+
+    /// Runs a bulk request on a session and returns its page.
+    ///
+    /// # Errors
+    ///
+    /// As [`Engine::request`].
+    pub async fn fetch<B: BulkRequest>(
+        &self,
+        session: SessionId,
+        request: B,
+    ) -> Result<B::Page, RequestError> {
+        self.session(session)
+            .ok_or(RequestError::NoSuchSession)?
+            .fetch(request)
+            .await
+    }
+
+    /// The handle of a session: requests with a reason, the voice
+    /// helpers, its state.
+    #[must_use]
+    pub fn session(&self, id: SessionId) -> Option<SessionHandle> {
+        self.shared.handle(id)
+    }
+
+    /// The ids of the sessions, in the order they were connected.
+    #[must_use]
+    pub fn sessions(&self) -> Vec<SessionId> {
+        self.shared
+            .state
+            .borrow()
+            .sessions
+            .iter()
+            .map(|session| session.id)
+            .collect()
+    }
+
+    /// Asks a session to connect again now: it leaves `Disconnected`, or
+    /// skips the wait of a reconnect. Returns whether there is such a
+    /// session.
+    pub async fn reconnect(&self, id: SessionId) -> bool {
+        match self.shared.handle(id) {
+            Some(session) => session.reconnect().await,
+            None => false,
+        }
+    }
+
+    /// Disconnects a session and removes it. The connection closes with
+    /// `NORMAL`; readers keep the last state, with
+    /// [`ConnectionState::Disconnected`]. Returns whether there was such a
+    /// session.
+    pub async fn disconnect(&self, id: SessionId) -> bool {
+        match self.shared.handle(id) {
+            Some(session) => {
+                session.close().await;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Runs `work` on the client database the engine owns: the list of
+    /// parties, the settings, the identity. It runs on the blocking pool,
+    /// one call at a time. `None` when the runtime is shutting down.
+    ///
+    /// The engine writes a party's pin, its address and its last
+    /// connection itself; a pin is replaced only here, by the deliberate
+    /// [`Store::repin_party`].
+    pub async fn with_store<R: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut Store) -> R + Send + 'static,
+    ) -> Option<R> {
+        self.shared.with_store(move |store, _| work(store)).await
+    }
+
+    /// Gives the microphone to one session, or to none. Returns whether
+    /// the session exists; the owner stays as it was when it does not.
+    pub fn set_microphone_owner(&self, owner: Option<SessionId>) -> bool {
+        // The registry lock keeps a session from ending in between.
+        let registry = lock(&self.shared.registry);
+        if owner.is_some_and(|id| !registry.sessions.contains_key(&id)) {
+            return false;
+        }
+        self.shared.state.send_if_modified(|state| {
+            if state.microphone == owner {
+                return false;
+            }
+            Arc::make_mut(state).microphone = owner;
+            true
+        });
+        true
+    }
+
+    /// The session that owns the microphone.
+    #[must_use]
+    pub fn microphone_owner(&self) -> Option<SessionId> {
+        self.shared.state.borrow().microphone
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.shared.shutdown.send_replace(true);
+    }
+}
+
+/// Reads the state of an engine: what is the same for the window, a bot
+/// and a test.
+#[derive(Clone)]
+pub struct StateReader {
+    engine: watch::Receiver<Arc<EngineState>>,
+    shared: Arc<Shared>,
+}
+
+impl core::fmt::Debug for StateReader {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("StateReader").finish_non_exhaustive()
+    }
+}
+
+impl StateReader {
+    /// The list of sessions and the owner of the microphone, right now.
+    #[must_use]
+    pub fn engine(&self) -> Arc<EngineState> {
+        Arc::clone(&self.engine.borrow())
+    }
+
+    /// Waits for a state of the engine newer than the last one this reader
+    /// returned from here.
+    pub async fn engine_changed(&mut self) -> Arc<EngineState> {
+        // The reader itself keeps the sender alive, so this cannot fail;
+        // if it did, the state it has is the last there will be.
+        let _ = self.engine.changed().await;
+        Arc::clone(&self.engine.borrow_and_update())
+    }
+
+    /// Waits until the state of the engine satisfies `wanted` and returns
+    /// it.
+    pub async fn wait_for(
+        &mut self,
+        mut wanted: impl FnMut(&EngineState) -> bool,
+    ) -> Arc<EngineState> {
+        loop {
+            {
+                let state = self.engine.borrow_and_update();
+                if wanted(&state) {
+                    return Arc::clone(&state);
+                }
+            }
+            if self.engine.changed().await.is_err() {
+                return Arc::clone(&self.engine.borrow());
+            }
+        }
+    }
+
+    /// The reader of one session: its snapshots and its changes.
+    #[must_use]
+    pub fn session(&self, id: SessionId) -> Option<SessionReader> {
+        self.shared.handle(id).map(|session| session.reader())
+    }
+}
