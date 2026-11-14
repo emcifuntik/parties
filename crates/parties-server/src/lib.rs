@@ -1,4 +1,4 @@
-//! The server of Parties 2.0, part 1: storage and the world.
+//! The server of Parties 2.0: storage, the world, and the network part.
 //!
 //! Everything a server knows and decides, as code that runs without a
 //! network: `docs/rust-rewrite/06-server-design.md` sections 5 and 7, with
@@ -7,9 +7,9 @@
 //! 5.3 and 6, the chat of `03-protocol-v2.md` sections 5.6 and 7, the
 //! management of `07-server-management.md`, and the members, pictures and
 //! join codes of `13-profiles-access-and-hardware-keys.md`. The network
-//! part (connection tasks on `parties-transport`, media forwarding, the
-//! file store, the executable) is built on top of this crate and calls what
-//! is here.
+//! part ([`net`]: connection tasks on `parties-transport`, media
+//! forwarding, the file store) is built on top of it and calls what is
+//! here; the executable is `apps/parties-serverd`.
 //!
 //! | Module | Document, section | What it holds |
 //! |---|---|---|
@@ -23,6 +23,7 @@
 //! | [`audit`] | 07, 6 | The audit log: one entry for every administrative request that is carried out |
 //! | [`ids`] | 03, 5.2 | Time-sortable identifiers and track ids |
 //! | [`bounds`] | 02, 2 | The bounds of the world that are not part of the protocol, by name |
+//! | [`net`] | 06, 2 to 4 and 6; 04, 6 and 8 | [`net::Server`]: the world's own task, connections and their outboxes, rate limits, admission by address and join lockout, voice and video forwarding, the file store and the transfer streams |
 //! | [`import_v1`] | 10, 5; 05, 12 | [`import_v1::plan`] and [`import_v1::run`]: the data of a 1.x server as a new 2.0 data directory, with the mapping report |
 //!
 //! Every authorization decision is made by `parties-perm`: this crate
@@ -107,9 +108,9 @@
 //! Profile pictures are in the database: at most 128 KiB each, one row per
 //! distinct hash, written in the transaction that makes a picture a
 //! member's and removed in the one that drops its last reference. The
-//! network part receives a picture on its upload stream, checks with a
-//! decoder that it is an image of the stated format and of the dimensions
-//! of a profile picture, and hands the bytes to [`World::picture_stored`],
+//! network part receives a picture on its upload stream, checks from the
+//! image header that it is an image of the stated format and of the
+//! dimensions of a profile picture, and hands the bytes to [`World::picture_stored`],
 //! which checks the length and the hash. `FetchPicture` reads them back.
 //!
 //! Attachments are files of the network part, one per attachment, named by
@@ -209,27 +210,22 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
-//! # Not in this part
+//! # Not in this crate yet
 //!
-//! - Sockets and tasks: the connection tasks, the outboxes, rate limiting,
-//!   the handshake itself, admission by address before a connection exists
-//!   (the world supplies [`routing::AddressBans`] for it), per-address
-//!   counters of failed logins and the audit entry of a join lockout.
-//! - Forwarding media. The world publishes the routing table; nothing here
-//!   touches a packet. Role limits that only forwarding can see (bitrate,
-//!   frame rate) are not enforced here.
-//! - The bytes of attachments, and every check that needs them.
+//! - Role limits that only forwarding can see (bitrate, frame rate): [`net`]
+//!   forwards by the routing table and holds each voice track to a packet
+//!   rate, and enforces no bitrate.
+//! - The server query: [`net::query`] answers a query datagram, but the
+//!   transport has no way to hand the server a datagram that is not QUIC,
+//!   so nothing calls it.
 //! - The approval queue of the join policy "approval" (`join_requests`): a
 //!   new identity is told that it waits, and nothing records it.
-//! - How the first owner gets in. `ClaimOwnership` makes a member the
-//!   owner; a server whose join policy asks for a credential admits nobody
-//!   without one, claim or no claim (decision D-27 leaves the first run
-//!   open).
 //! - Hardware keys: only software Ed25519 keys sign in and are linked, and
 //!   the role flag "requires a hardware key" cannot be set.
 //! - Temporary speak grants, and moving idle participants to the AFK
 //!   channel.
-//! - The 1.4 importer, the server query, metrics, backups, the executable.
+//! - Metrics, and scheduled backups (the executable backs the database up
+//!   before a migration only).
 
 #![warn(missing_docs)]
 
@@ -239,6 +235,7 @@ pub mod gate;
 pub mod ids;
 pub mod import_v1;
 pub mod model;
+pub mod net;
 pub mod outcome;
 pub mod routing;
 pub mod settings;

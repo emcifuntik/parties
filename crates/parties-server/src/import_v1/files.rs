@@ -16,6 +16,7 @@ use sha2::{Digest, Sha512};
 
 use super::ImportError;
 use super::report::Reason;
+use crate::net::files::SNIFF_LEN;
 
 /// How many bytes of a file are in memory while it is copied.
 pub(crate) const COPY_BUFFER_LEN: usize = 64 * 1024;
@@ -102,13 +103,14 @@ impl Uploads {
     }
 }
 
-/// Copies a file and returns its length and its SHA-512, computed while it
-/// streams: at most [`COPY_BUFFER_LEN`] bytes of it are in memory. The
-/// destination must not exist; its directories are created.
+/// Copies a file and returns its length, its SHA-512, computed while it
+/// streams, and its first [`SNIFF_LEN`] bytes (fewer for a shorter file),
+/// for the media type: at most [`COPY_BUFFER_LEN`] bytes of it are in
+/// memory. The destination must not exist; its directories are created.
 pub(crate) fn copy_hashed(
     from: &Path,
     to: &Path,
-) -> Result<(u64, [u8; CONTENT_HASH_LEN]), ImportError> {
+) -> Result<(u64, [u8; CONTENT_HASH_LEN], Vec<u8>), ImportError> {
     let mut source = File::open(from).map_err(io_error("open the uploaded file", from))?;
     if let Some(parent) = to.parent() {
         fs::create_dir_all(parent).map_err(io_error("create the directory", parent))?;
@@ -121,6 +123,7 @@ pub(crate) fn copy_hashed(
     let mut hasher = Sha512::new();
     let mut buffer = vec![0u8; COPY_BUFFER_LEN];
     let mut length = 0u64;
+    let mut head = Vec::with_capacity(SNIFF_LEN);
     loop {
         let read = match source.read(&mut buffer) {
             Ok(0) => break,
@@ -128,6 +131,8 @@ pub(crate) fn copy_hashed(
             Err(error) if error.kind() == ErrorKind::Interrupted => continue,
             Err(error) => return Err(io_error("read the uploaded file", from)(error)),
         };
+        let wanted = SNIFF_LEN.saturating_sub(head.len()).min(read);
+        head.extend_from_slice(&buffer[..wanted]);
         hasher.update(&buffer[..read]);
         target
             .write_all(&buffer[..read])
@@ -135,7 +140,7 @@ pub(crate) fn copy_hashed(
         length += u64::try_from(read).unwrap_or(0);
     }
     target.sync_all().map_err(io_error("write the file", to))?;
-    Ok((length, hasher.finalize().into()))
+    Ok((length, hasher.finalize().into(), head))
 }
 
 /// Whether a path a file layout returned stays inside the data directory:

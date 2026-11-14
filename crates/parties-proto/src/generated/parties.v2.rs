@@ -3128,7 +3128,7 @@ pub struct Authenticate {
     #[prost(bytes = "bytes", tag = "9")]
     pub picture_sha512: ::prost::bytes::Bytes,
     /// At most one join credential. A member needs none.
-    #[prost(oneof = "authenticate::JoinCredential", tags = "6, 7")]
+    #[prost(oneof = "authenticate::JoinCredential", tags = "6, 7, 10")]
     pub join_credential: ::core::option::Option<authenticate::JoinCredential>,
 }
 /// Nested message and enum types in `Authenticate`.
@@ -3142,6 +3142,11 @@ pub mod authenticate {
         /// The proof of knowledge of the join password.
         #[prost(bytes, tag = "7")]
         PasswordProof(::prost::bytes::Bytes),
+        /// The 32 bytes of the ownership claim token a new server prints at its
+        /// first start: it admits its bearer once and makes them the owner of a
+        /// server that has none (docs/rust-rewrite/12-decisions.md, Q22).
+        #[prost(bytes, tag = "10")]
+        OwnerClaimToken(::prost::bytes::Bytes),
     }
 }
 /// The server's answer to `Authenticate`, or its refusal of a `Hello`.

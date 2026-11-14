@@ -436,6 +436,13 @@ impl World {
         self.outbox.seq()
     }
 
+    /// Whether the server has an owner. While it has none, the token of an
+    /// ownership claim may be open.
+    #[must_use]
+    pub const fn has_owner(&self) -> bool {
+        self.d.owner.is_some()
+    }
+
     /// How many sessions are connected.
     #[must_use]
     pub fn session_count(&self) -> usize {

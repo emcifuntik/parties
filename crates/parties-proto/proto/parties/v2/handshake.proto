@@ -91,6 +91,10 @@ message Authenticate {
     string join_code = 6;
     // The proof of knowledge of the join password.
     bytes password_proof = 7;
+    // The 32 bytes of the ownership claim token a new server prints at its
+    // first start: it admits its bearer once and makes them the owner of a
+    // server that has none (docs/rust-rewrite/12-decisions.md, Q22).
+    bytes owner_claim_token = 10;
   }
   // The display name of a new member, or a new default display name.
   string display_name = 8;

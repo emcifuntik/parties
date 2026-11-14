@@ -1,6 +1,6 @@
 [package]
 name = "parties-server"
-description = "Server library of Parties 2.0, part 1: storage and the world. Members, roles, channels, chat, moderation, admission, authorization, visibility and the routing table, as plain values without sockets."
+description = "Server library of Parties 2.0: storage and the world (members, roles, channels, chat, moderation, admission, authorization, visibility, the routing table) as plain values, and the network part that serves them over QUIC."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -38,8 +38,23 @@ serde_json = { version = "1", default-features = false, features = ["std"] }
 getrandom = { version = "0.4", default-features = false }
 # Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
 thiserror = { version = "2", default-features = false, features = ["std"] }
+# The network part (`net`): the backlog gates of datagrams and video, the
+# token buckets of rate limits and the rate estimators, as pure state
+# machines.
+parties-media = { path = "../parties-media" }
+# The network part's tasks (MIT): the world's own thread runs a
+# current-thread runtime, the connections run on the caller's; `fs` and
+# `io-util` stream transfers to and from disk.
+tokio = { version = "1.44", default-features = false, features = ["fs", "io-util", "macros", "rt", "sync", "time"] }
+# Structured logs (MIT): never message text, tokens or keys.
+tracing = { version = "0.1", default-features = false, features = ["std"] }
 
 [dev-dependencies]
+# The end-to-end tests: a real client (`Engine`) joins the server over
+# loopback, and the transport's client speaks the wire directly.
+parties-core = { path = "../parties-core" }
+parties-store = { path = "../parties-store" }
+tokio = { version = "1.44", default-features = false, features = ["fs", "io-util", "macros", "rt", "rt-multi-thread", "sync", "time"] }
 # Property tests: no sequence of requests makes storage and world disagree,
 # and no event reaches a session that may not see its channel.
 proptest = { version = "1", default-features = false, features = ["std"] }

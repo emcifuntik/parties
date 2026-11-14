@@ -24,6 +24,14 @@
 //! policy. The key the host configured as the owner's is admitted without
 //! any of this and is never refused for a ban, a level or the member limit.
 //!
+//! On a server without an owner, the open ownership claim's token is a join
+//! credential too (`owner_claim_token`, Q22 of
+//! `docs/rust-rewrite/12-decisions.md`): it admits its bearer whatever the
+//! policy, makes them the owner and is spent, in the transaction of the
+//! login. A ban still refuses a claimant. A token that is wrong, spent or
+//! expired is no credential, and a new identity that presents one is told
+//! `JOIN_REQUIRED`, as for a wrong join code.
+//!
 //! Redeeming a join code and creating the member are one transaction, and
 //! the world is one writer: two logins with the same single-use code cannot
 //! both succeed.
@@ -135,7 +143,19 @@ impl World {
         let address = canonical_ip(request.remote_address.ip());
         let login = &request.authenticate;
         let existing = self.keys.get(&key).copied();
+        // The claim token of a server without an owner admits its bearer
+        // once and makes them the owner (Q22). A token that is wrong, spent
+        // or expired is no credential at all: it costs what a wrong join
+        // code costs.
+        let claimed = match &login.join_credential {
+            Some(JoinCredential::OwnerClaimToken(token)) => self.claim_is_open(token),
+            _ => false,
+        };
         let configured_owner = self.config.owner_key == Some(key);
+        // Whoever the server takes as its owner from now on is not refused
+        // for a level or the member limit. A ban still refuses a claimant:
+        // only the host's configuration outranks one.
+        let becomes_owner = configured_owner || claimed;
         let is_owner = configured_owner || existing.is_some_and(|user| self.d.owner == Some(user));
 
         if !is_owner && let Some(until) = self.ban_on(&key, address) {
@@ -169,7 +189,7 @@ impl World {
                 };
                 let room = match max_members {
                     0 => MAX_MEMBERS,
-                    _ if configured_owner => MAX_MEMBERS,
+                    _ if becomes_owner => MAX_MEMBERS,
                     limit => usize::try_from(limit)
                         .unwrap_or(MAX_MEMBERS)
                         .min(MAX_MEMBERS),
@@ -178,7 +198,7 @@ impl World {
                     return Err(Refusal::ServerFull);
                 }
                 let level = identity_level(&key, login.identity_level_counter);
-                if !configured_owner && level < min_level {
+                if !becomes_owner && level < min_level {
                     return Err(Refusal::IdentityLevelTooLow);
                 }
 
@@ -192,7 +212,7 @@ impl World {
                     }
                     _ => false,
                 };
-                let admitted = configured_owner
+                let admitted = becomes_owner
                     || code.is_some()
                     || match policy {
                         JoinPolicy::Open => true,
@@ -276,7 +296,7 @@ impl World {
         // owner's permissions depend on who the owner is, so that is
         // settled first and taken back if the login fails.
         let old_owner = self.d.owner;
-        if configured_owner {
+        if becomes_owner {
             self.d.owner = Some(user);
         }
         // The new session is online, so the member is.
@@ -317,10 +337,12 @@ impl World {
         });
         let owner_changed = self.d.owner != old_owner;
         let owner_entry = owner_changed.then(|| {
-            // The entry records the change from the owner before.
+            // The entry records the change from the owner before: by the
+            // host's configuration (no actor), or by the claimant's token.
             let new_owner = self.d.owner;
             self.d.owner = old_owner;
-            let entry = self.owner_entry(None, new_owner);
+            let actor = (claimed && !configured_owner).then_some(user);
+            let entry = self.owner_entry(actor, new_owner);
             self.d.owner = new_owner;
             entry
         });

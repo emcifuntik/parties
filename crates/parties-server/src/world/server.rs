@@ -512,8 +512,11 @@ impl World {
     /// start (decision D-27): the account that holds that key is the
     /// owner, whoever claimed in between.
     ///
-    /// The claim makes a member the owner; it admits nobody. A new
-    /// identity still needs what the join policy asks for.
+    /// The token is presented in one of two ways: by a member with
+    /// `ClaimOwnership`, or as the join credential of a login
+    /// (`owner_claim_token` of `Authenticate`), which admits its bearer
+    /// whatever the join policy and makes them the owner in the same
+    /// transaction (Q22 of `docs/rust-rewrite/12-decisions.md`).
     ///
     /// # Errors
     ///
@@ -544,6 +547,50 @@ impl World {
             .map_err(|_| HostError::Storage)?;
         self.d.claim = Some(claim);
         Ok(token)
+    }
+
+    /// The network part locked logins with a join credential out, after a
+    /// burst of wrong ones (`docs/rust-rewrite/04-connection-security.md`
+    /// section 6.1): writes the audit entry. `source` names what was locked
+    /// out (an address range, or "all" for the global lockout), `failures`
+    /// how many wrong credentials it counted, `until` when the lockout
+    /// ends. The network part decides and enforces the lockout; the world
+    /// only records it.
+    pub fn record_join_lockout(
+        &mut self,
+        source: &str,
+        failures: u32,
+        until: Timestamp,
+        now: Timestamp,
+    ) -> Outcome {
+        self.begin(now);
+        let mut changes = AuditChanges::new();
+        changes.set("source", source);
+        changes.set("failures", failures);
+        changes.set("until_ms", until.0);
+        let entry = self.audit_entry(
+            None,
+            AuditAction::JoinLockout,
+            AuditTarget::Server,
+            changes,
+            "",
+        );
+        // A failure is in the outcome, for the log; the lockout holds
+        // either way.
+        let _ = self.persist(|tx| tx.audit(&entry));
+        self.finish()
+    }
+
+    /// Whether `token` is the token of the open claim of a server that has
+    /// no owner, and the claim has not expired. A token that is wrong,
+    /// spent or expired gives the same answer.
+    pub(super) fn claim_is_open(&self, token: &[u8]) -> bool {
+        self.d.owner.is_none()
+            && self.d.claim.is_some_and(|claim| {
+                claim.expires_at > self.now
+                    && token.len() == CLAIM_TOKEN_LEN
+                    && claim.token_hash == claim_hash(token)
+            })
     }
 
     /// `ClaimOwnership`: the member becomes the owner of a server that has

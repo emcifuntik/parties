@@ -1,0 +1,566 @@
+//! The task that owns the world (`docs/rust-rewrite/06-server-design.md`
+//! section 2).
+//!
+//! It takes [`Command`]s from one bounded queue, calls the world, and
+//! carries out each [`Outcome`]: every event is encoded once and its bytes
+//! are shared by the outboxes of its recipients; closes close outboxes; a
+//! new routing table, new address bans and a new `HelloAck` are published
+//! for the other tasks. Between commands it sleeps until the world's next
+//! deadline.
+//!
+//! A session exists here from its admission (its outbox is made then, so
+//! that events after the snapshot wait for the connection) until the world
+//! closes it or its connection reports the end through [`SessionGuard`].
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use parties_perm::Timestamp;
+use parties_proto::bytes::{Bytes, BytesMut};
+use parties_proto::codes::CloseCode;
+use parties_proto::frame::FrameCodec;
+use parties_proto::ids::{AttachmentId, SessionId};
+use parties_proto::request::RequestKind;
+use parties_proto::snapshot::ReadyFrames;
+use parties_proto::v2::{self, response::Payload, server_frame::Kind};
+use parties_transport::Refusal;
+use parties_transport::handshake::server::{AdmissionRequest, ServerInfo};
+use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot};
+
+use crate::World;
+use crate::model::{PictureHash, PictureType};
+use crate::outcome::Outcome;
+use crate::world::{DownloadTicket, HostError, UploadTicket};
+
+use super::limits::{MAX_WORLD_SLEEP, OUTBOX_FRAME_OVERHEAD};
+use super::media::{MediaTable, Peer};
+use super::outbox::{Outbox, Push};
+use super::{Shared, wall_clock};
+
+/// A host action run on the world's thread.
+pub(crate) type HostAction = Box<dyn FnOnce(&mut World, Timestamp) -> Outcome + Send>;
+
+/// What a connection asks of the world.
+pub(crate) enum Command {
+    /// A verified login.
+    Admit {
+        request: Box<AdmissionRequest>,
+        reply: oneshot::Sender<AdmitReply>,
+    },
+    /// The handshake of an admitted session finished: its media peer.
+    Attach { session: SessionId, peer: Arc<Peer> },
+    /// A request from the control stream.
+    Request {
+        session: SessionId,
+        frame: Box<v2::ClientFrame>,
+        kind: Option<RequestKind>,
+        /// Held until the request is answered: bounds the requests of a
+        /// session in the queue.
+        permit: OwnedSemaphorePermit,
+    },
+    /// A bulk request.
+    Bulk {
+        session: SessionId,
+        frame: Box<v2::ClientFrame>,
+        reply: oneshot::Sender<Vec<v2::Response>>,
+    },
+    /// An upload stream named a token.
+    UploadTicket {
+        session: SessionId,
+        token: [u8; parties_proto::limits::UPLOAD_TOKEN_LEN],
+        reply: oneshot::Sender<Result<UploadTicket, v2::Status>>,
+    },
+    /// An upload arrived whole and checked.
+    UploadCompleted {
+        attachment: AttachmentId,
+        media_type: &'static str,
+        reply: oneshot::Sender<Result<v2::Attachment, v2::Status>>,
+    },
+    /// An upload stream ended early; the upload may be resumed.
+    UploadInterrupted { attachment: AttachmentId },
+    /// An upload was cancelled or failed the checks.
+    UploadCancelled { attachment: AttachmentId },
+    /// A download stream named an attachment.
+    DownloadTicket {
+        session: SessionId,
+        attachment: AttachmentId,
+        reply: oneshot::Sender<Result<DownloadTicket, v2::Status>>,
+    },
+    /// Which picture the session was asked for.
+    PictureWanted {
+        session: SessionId,
+        reply: oneshot::Sender<Option<PictureHash>>,
+    },
+    /// A picture arrived and passed the checks of the network part.
+    PictureStored {
+        session: SessionId,
+        hash: PictureHash,
+        format: PictureType,
+        data: Bytes,
+        reply: oneshot::Sender<Result<(), HostError>>,
+    },
+    /// A host action.
+    Host { act: HostAction },
+    /// Close every session and stop.
+    Shutdown { reply: oneshot::Sender<()> },
+}
+
+/// Reports the end of a session to the world when dropped: whether the
+/// handshake failed after admission, the connection closed, or the answer
+/// of the admission never reached the connection.
+#[derive(Debug)]
+pub(crate) struct SessionGuard {
+    session: SessionId,
+    ended: mpsc::UnboundedSender<SessionId>,
+}
+
+impl SessionGuard {
+    pub const fn session(&self) -> SessionId {
+        self.session
+    }
+}
+
+impl Drop for SessionGuard {
+    fn drop(&mut self) {
+        // The channel is unbounded, but carries at most one message per
+        // session, and sessions are bounded by `max_sessions`. It is closed
+        // only when the world has stopped, and then nothing is left to tell.
+        let _ = self.ended.send(self.session);
+    }
+}
+
+/// The answer to an admission.
+pub(crate) enum AdmitReply {
+    Admitted {
+        ok: v2::AuthOk,
+        ready: ReadyFrames,
+        outbox: Arc<Outbox>,
+        guard: SessionGuard,
+    },
+    Refused(Refusal),
+}
+
+struct WorldTask {
+    world: World,
+    shared: Arc<Shared>,
+    outboxes: HashMap<SessionId, Arc<Outbox>>,
+    peers: HashMap<SessionId, Arc<Peer>>,
+    routing: Arc<crate::routing::RoutingTable>,
+    codec: FrameCodec,
+    /// Bytes in and out at the start of the current bandwidth window.
+    bandwidth_mark: (std::time::Instant, u64, u64),
+    bandwidth: (u64, u64),
+}
+
+/// Runs the world until [`Command::Shutdown`] or until every sender is
+/// gone, and hands it back.
+pub(crate) async fn run(
+    world: World,
+    mut commands: mpsc::Receiver<Command>,
+    mut ended: mpsc::UnboundedReceiver<SessionId>,
+    shared: Arc<Shared>,
+) -> World {
+    let mut task = WorldTask {
+        routing: world.routing(),
+        world,
+        shared,
+        outboxes: HashMap::new(),
+        peers: HashMap::new(),
+        codec: FrameCodec::CONTROL,
+        bandwidth_mark: (std::time::Instant::now(), 0, 0),
+        bandwidth: (0, 0),
+    };
+    task.remove_spent_claim();
+    loop {
+        let sleep = task.sleep_duration();
+        tokio::select! {
+            biased;
+            Some(session) = ended.recv() => task.ended(session),
+            command = commands.recv() => match command {
+                None => break,
+                Some(Command::Shutdown { reply }) => {
+                    task.shutdown();
+                    let _ = reply.send(());
+                    break;
+                }
+                Some(command) => task.command(command),
+            },
+            () = tokio::time::sleep(sleep) => {
+                let outcome = task.world.tick(wall_clock());
+                task.apply(outcome);
+            }
+        }
+    }
+    task.world
+}
+
+impl WorldTask {
+    fn sleep_duration(&mut self) -> core::time::Duration {
+        let Some(deadline) = self.world.next_deadline() else {
+            return MAX_WORLD_SLEEP;
+        };
+        let now = wall_clock();
+        core::time::Duration::from_millis(deadline.0.saturating_sub(now.0)).min(MAX_WORLD_SLEEP)
+    }
+
+    fn command(&mut self, command: Command) {
+        let now = wall_clock();
+        match command {
+            Command::Admit { request, reply } => self.admit(*request, reply, now),
+            Command::Attach { session, peer } => {
+                if self.outboxes.contains_key(&session) {
+                    self.peers.insert(session, peer);
+                    self.publish_media();
+                }
+            }
+            Command::Request {
+                session,
+                frame,
+                kind,
+                permit,
+            } => {
+                let handled = self.world.handle(session, *frame, now);
+                let mut response = handled.response;
+                self.apply(handled.outcome);
+                if kind == Some(RequestKind::FetchServerStats) {
+                    self.complete_stats(&mut response);
+                }
+                drop(permit);
+                self.send(
+                    session,
+                    &v2::ServerFrame {
+                        kind: Some(Kind::Response(response)),
+                    },
+                );
+            }
+            Command::Bulk {
+                session,
+                frame,
+                reply,
+            } => {
+                let handled = self.world.handle_bulk(session, *frame, now);
+                self.apply(handled.outcome);
+                let _ = reply.send(handled.frames);
+            }
+            Command::UploadTicket {
+                session,
+                token,
+                reply,
+            } => {
+                let (result, outcome) = self.world.upload_ticket(session, &token, now);
+                self.apply(outcome);
+                let _ = reply.send(result);
+            }
+            Command::UploadCompleted {
+                attachment,
+                media_type,
+                reply,
+            } => {
+                let (result, outcome) = self.world.upload_completed(attachment, media_type, now);
+                self.apply(outcome);
+                if result.is_err() {
+                    self.shared.files.remove(attachment);
+                }
+                let _ = reply.send(result);
+            }
+            Command::UploadInterrupted { attachment } => {
+                let outcome = self.world.upload_interrupted(attachment, now);
+                self.apply(outcome);
+            }
+            Command::UploadCancelled { attachment } => {
+                let outcome = self.world.upload_cancelled(attachment, now);
+                self.shared.files.remove(attachment);
+                self.apply(outcome);
+            }
+            Command::DownloadTicket {
+                session,
+                attachment,
+                reply,
+            } => {
+                let (result, outcome) = self.world.download_ticket(session, attachment, now);
+                self.apply(outcome);
+                let _ = reply.send(result);
+            }
+            Command::PictureWanted { session, reply } => {
+                let _ = reply.send(self.world.picture_wanted(session));
+            }
+            Command::PictureStored {
+                session,
+                hash,
+                format,
+                data,
+                reply,
+            } => {
+                let (result, outcome) =
+                    self.world.picture_stored(session, hash, format, &data, now);
+                self.apply(outcome);
+                let _ = reply.send(result);
+            }
+            Command::Host { act } => {
+                let outcome = act(&mut self.world, now);
+                self.apply(outcome);
+                self.remove_spent_claim();
+            }
+            Command::Shutdown { reply } => {
+                self.shutdown();
+                let _ = reply.send(());
+            }
+        }
+    }
+
+    fn admit(
+        &mut self,
+        mut request: AdmissionRequest,
+        reply: oneshot::Sender<AdmitReply>,
+        now: Timestamp,
+    ) {
+        let mono = self.shared.now_us();
+        let address = request.remote_address.ip();
+        let had_credential = request.authenticate.join_credential.is_some();
+        let locked = self.shared.table().join_locked(address, mono);
+        if locked {
+            // Locked out: the credential is not looked at. A member still
+            // gets in; a newcomer is told JOIN_REQUIRED whatever it holds.
+            request.authenticate.join_credential = None;
+        }
+        match self.world.admit(&request, now) {
+            Ok(admitted) => {
+                let outbox = Arc::new(Outbox::new(
+                    self.shared.limits.outbox_bytes,
+                    OUTBOX_FRAME_OVERHEAD,
+                ));
+                self.outboxes.insert(admitted.session, Arc::clone(&outbox));
+                let guard = SessionGuard {
+                    session: admitted.session,
+                    ended: self.shared.ended.clone(),
+                };
+                tracing::info!(
+                    session = admitted.session.0,
+                    user = admitted.user.0,
+                    "session admitted"
+                );
+                self.apply(admitted.outcome);
+                // When the connection gave up waiting, the answer is
+                // dropped with its guard, which ends the session.
+                let _ = reply.send(AdmitReply::Admitted {
+                    ok: admitted.ok,
+                    ready: admitted.ready,
+                    outbox,
+                    guard,
+                });
+                self.remove_spent_claim();
+            }
+            Err(refused) => {
+                let new_identity = self.world.user_of_key(&request.user_key).is_none();
+                if refused.refusal == Refusal::JoinRequired
+                    && had_credential
+                    && !locked
+                    && new_identity
+                {
+                    let lockouts = self.shared.table().join_failed(address, mono);
+                    for lockout in lockouts {
+                        let left_ms = lockout.until_us.saturating_sub(mono) / 1000;
+                        let until =
+                            Timestamp(now.0.saturating_add(u64::try_from(left_ms).unwrap_or(0)));
+                        tracing::warn!(
+                            source = %lockout.source,
+                            failures = lockout.failures,
+                            "join credentials locked out"
+                        );
+                        let outcome = self.world.record_join_lockout(
+                            &lockout.source,
+                            lockout.failures,
+                            until,
+                            now,
+                        );
+                        self.apply(outcome);
+                    }
+                }
+                self.apply(refused.outcome);
+                let _ = reply.send(AdmitReply::Refused(refused.refusal));
+            }
+        }
+    }
+
+    /// The ownership claim is spent once the server has an owner: its file
+    /// goes (`docs/rust-rewrite/07-server-management.md`, "Claiming").
+    fn remove_spent_claim(&self) {
+        if let Some(path) = &self.shared.claim_file
+            && self.world.has_owner()
+            && path.exists()
+        {
+            match std::fs::remove_file(path) {
+                Ok(()) => tracing::info!("the ownership claim was spent; its file is removed"),
+                Err(error) => {
+                    tracing::warn!(%error, "the spent ownership claim's file cannot be removed")
+                }
+            }
+        }
+    }
+
+    fn complete_stats(&mut self, response: &mut v2::Response) {
+        let Some(Payload::FetchServerStats(stats)) = response.payload.as_mut() else {
+            return;
+        };
+        stats.unauthenticated_connections = self.shared.table().unauthenticated();
+        let (ingress, egress) = self.bandwidth();
+        stats.ingress_bps = ingress;
+        stats.egress_bps = egress;
+    }
+
+    /// Bits per second in and out, over a window of about ten seconds: the
+    /// rate since the window started, which starts again every ten seconds.
+    fn bandwidth(&mut self) -> (u64, u64) {
+        let traffic = &self.shared.traffic;
+        let ingress = traffic.ingress.load(Ordering::Relaxed);
+        let egress = traffic.egress.load(Ordering::Relaxed);
+        let (start, start_in, start_out) = self.bandwidth_mark;
+        let elapsed_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+        if elapsed_ms >= 1000 {
+            let rate = |bytes: u64| bytes.saturating_mul(8_000) / elapsed_ms;
+            self.bandwidth = (
+                rate(ingress.saturating_sub(start_in)),
+                rate(egress.saturating_sub(start_out)),
+            );
+        }
+        if elapsed_ms >= 10_000 {
+            self.bandwidth_mark = (std::time::Instant::now(), ingress, egress);
+        }
+        self.bandwidth
+    }
+
+    fn encode(&self, frame: &v2::ServerFrame) -> Option<Bytes> {
+        let mut bytes = BytesMut::new();
+        match self.codec.encode(frame, &mut bytes) {
+            Ok(()) => Some(bytes.freeze()),
+            Err(error) => {
+                // The world keeps every frame within the limit; one that is
+                // not is a defect, and is left out rather than sent broken.
+                tracing::error!(%error, "a frame for a session is too long");
+                None
+            }
+        }
+    }
+
+    fn send(&mut self, session: SessionId, frame: &v2::ServerFrame) {
+        if let Some(bytes) = self.encode(frame) {
+            let mut overflowed = Vec::new();
+            self.push(session, bytes, &mut overflowed);
+            self.end_overflowed(overflowed);
+        }
+    }
+
+    fn push(&self, session: SessionId, bytes: Bytes, overflowed: &mut Vec<SessionId>) {
+        let Some(outbox) = self.outboxes.get(&session) else {
+            return;
+        };
+        if outbox.push(bytes) == Push::Overflow {
+            overflowed.push(session);
+        }
+    }
+
+    /// Carries out what a call of the world caused.
+    fn apply(&mut self, outcome: Outcome) {
+        let mut overflowed = Vec::new();
+        for delivery in outcome.events {
+            let frame = v2::ServerFrame {
+                kind: Some(Kind::Event(delivery.event)),
+            };
+            if let Some(bytes) = self.encode(&frame) {
+                for recipient in delivery.recipients {
+                    self.push(recipient, bytes.clone(), &mut overflowed);
+                }
+            }
+        }
+        let mut media_changed = false;
+        for close in outcome.closes {
+            if let Some(outbox) = self.outboxes.remove(&close.session) {
+                tracing::info!(
+                    session = close.session.0,
+                    code = close.code.name(),
+                    "session closed by the server"
+                );
+                outbox.close(close.code);
+            }
+            media_changed |= self.peers.remove(&close.session).is_some();
+        }
+        if let Some(routing) = outcome.routing {
+            self.routing = routing;
+            media_changed = true;
+        }
+        if let Some(bans) = outcome.address_bans {
+            self.shared.set_bans(bans);
+        }
+        if let Some(hello) = outcome.hello {
+            match ServerInfo::new(hello.server_name, hello.join) {
+                Ok(info) => self.shared.set_info(Arc::new(info)),
+                Err(error) => tracing::error!(%error, "the new server name does not fit HelloAck"),
+            }
+        }
+        for attachment in outcome.removed_attachments {
+            self.shared.cancel_upload(attachment);
+            self.shared.files.remove(attachment);
+        }
+        if let Some(error) = outcome.storage_error {
+            tracing::error!(%error, "the database failed");
+        }
+        if media_changed {
+            self.publish_media();
+        }
+        self.end_overflowed(overflowed);
+    }
+
+    /// Sessions whose outbox overflowed are closed already; the world
+    /// learns that they ended.
+    fn end_overflowed(&mut self, mut overflowed: Vec<SessionId>) {
+        while let Some(session) = overflowed.pop() {
+            if self.outboxes.remove(&session).is_none() {
+                continue;
+            }
+            self.shared
+                .counters
+                .outbox_overflows
+                .fetch_add(1, Ordering::Relaxed);
+            tracing::info!(session = session.0, "session closed: its outbox overflowed");
+            self.peers.remove(&session);
+            let outcome = self.world.session_ended(session, wall_clock());
+            self.apply(outcome);
+            self.publish_media();
+        }
+    }
+
+    fn ended(&mut self, session: SessionId) {
+        if let Some(outbox) = self.outboxes.remove(&session) {
+            // The connection is gone; nothing more is written.
+            outbox.abort(CloseCode::Normal);
+        }
+        self.peers.remove(&session);
+        let outcome = self.world.session_ended(session, wall_clock());
+        self.apply(outcome);
+        self.publish_media();
+    }
+
+    fn publish_media(&self) {
+        let table = Arc::new(MediaTable {
+            routing: Arc::clone(&self.routing),
+            peers: self.peers.clone(),
+        });
+        let mut actions = Vec::new();
+        {
+            let mut hub = self.shared.video();
+            hub.core
+                .sync(&self.routing, self.shared.now_us(), &mut actions);
+        }
+        self.shared.set_media(Arc::clone(&table));
+        self.shared.request_keyframes(&table, &actions);
+    }
+
+    fn shutdown(&mut self) {
+        for (_, outbox) in self.outboxes.drain() {
+            outbox.close(CloseCode::ServerShutdown);
+        }
+        self.peers.clear();
+        self.publish_media();
+    }
+}

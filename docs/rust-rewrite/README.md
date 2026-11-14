@@ -3,7 +3,7 @@
 > Status: first draft, 2026-11-10. Decisions are proposals unless
 > [12-decisions.md](12-decisions.md) marks them as decided by the project
 > owner. Implementation started on 2026-11-12; as of 2026-11-14 the Cargo
-> workspace holds fourteen crates:
+> workspace holds fourteen crates and the server's executable:
 > `parties-perm` (the permission engine), `parties-identity` (keys, recovery
 > phrases, handshake proofs, server trust), `parties-proto` (the wire schema:
 > handshake, state, voice, chat, moderation, bulk pages, transfers, the
@@ -25,17 +25,19 @@
 > decision on connect, reconnecting, and voice: one room at a time, the
 > microphone out and the others in through `parties-audio`, who is
 > speaking, devices and levels; video, chat and files are not in it yet),
-> `parties-server` (the server without its network part: storage and the
-> world, which carries out every request of the schema: members, roles,
-> channels, chat with search and uploads' bookkeeping, moderation, bulk
-> lists, admission, authorization, visibility and the routing table),
+> `parties-server` (the server: storage and the world, which carries out
+> every request of the schema, the network part around it (connections,
+> voice and video forwarding, file transfers, the limits a hostile client
+> meets), and the importer of 1.x data; `apps/parties-serverd` is its
+> executable with configuration, the data directory and the first run),
 > `parties-store` (what the client keeps
 > between runs: the client database, the keystore for identity keys, the
 > import from 1.x) and `parties-ui` (the Glass window on fixture data: a
 > party with its voice room, its menu and its settings, Home, Settings, the
-> join flow). The server has no sockets yet, so the engine still talks to a
-> scripted server in its tests, and the window still runs on fixture
-> data. Measured with the test kit, no
+> join flow). A client engine joins a real server process in the server's
+> tests; the window still runs on fixture data, and the server query,
+> metrics and scheduled backups are not there yet. Measured with the test
+> kit, no
 > stock congestion controller of the QUIC library passes all ten video
 > scenarios. A controller of our own for media is in `parties-transport`
 > as an opt-in profile: it passes nine of the ten in every run and the

@@ -1,0 +1,230 @@
+//! Running the server: the data directory, the world, the network part,
+//! and a graceful stop.
+
+use core::fmt::Write as _;
+use core::net::SocketAddr;
+use std::sync::Arc;
+
+use parties_identity::SigningKey;
+use parties_server::net::limits::NetLimits;
+use parties_server::net::{NetConfig, NetError, Server, server_transport, wall_clock};
+use parties_server::settings::WorldConfig;
+use parties_server::{World, WorldError};
+use thiserror::Error;
+use zeroize::Zeroizing;
+
+use crate::config::{Config, LogFormat, LogLevel};
+use crate::data_dir::{DataDir, DataError};
+
+/// Why the server could not run.
+#[derive(Debug, Error)]
+pub enum RunError {
+    /// The data directory.
+    #[error(transparent)]
+    Data(#[from] DataError),
+    /// The world could not be loaded from the database.
+    #[error("the database cannot be loaded: {0}")]
+    World(#[from] WorldError),
+    /// The ownership claim could not be issued.
+    #[error("the ownership claim cannot be issued: {0}")]
+    Claim(String),
+    /// The runtime could not be made.
+    #[error("the runtime cannot start: {0}")]
+    Runtime(std::io::Error),
+    /// The network part.
+    #[error(transparent)]
+    Net(#[from] NetError),
+}
+
+/// Starts logging to standard error. Log lines never carry message text,
+/// tokens or keys: the server does not log them anywhere.
+pub fn init_logging(config: &Config) {
+    let level = match config.log_level {
+        LogLevel::Error => tracing::Level::ERROR,
+        LogLevel::Warn => tracing::Level::WARN,
+        LogLevel::Info => tracing::Level::INFO,
+        LogLevel::Debug => tracing::Level::DEBUG,
+        LogLevel::Trace => tracing::Level::TRACE,
+    };
+    let builder = tracing_subscriber::fmt()
+        .with_max_level(level)
+        .with_writer(std::io::stderr);
+    // A second subscriber (in tests) is not an error worth stopping for.
+    let _ = match config.log_format {
+        LogFormat::Text => builder.try_init(),
+        LogFormat::Json => builder.json().try_init(),
+    };
+}
+
+/// The world's configuration from the bootstrap file.
+#[must_use]
+pub fn world_config(config: &Config, key: &SigningKey) -> WorldConfig {
+    let mut world = WorldConfig::new(key.public_key());
+    world.owner_key = config.owner_key;
+    world.max_sessions = config.max_connections;
+    world.max_unauthenticated = config.max_unauthenticated;
+    world.max_file_storage = config.max_file_storage_gb.saturating_mul(1024);
+    world.listen_addresses = config.addresses.iter().map(ToString::to_string).collect();
+    world.port = config.port;
+    world
+}
+
+/// The network part's configuration.
+#[must_use]
+pub fn net_config(config: &Config, dir: &DataDir) -> NetConfig {
+    NetConfig {
+        listen: config
+            .addresses
+            .iter()
+            .map(|&address| SocketAddr::new(address, config.port))
+            .collect(),
+        transport: server_transport(config.congestion),
+        limits: NetLimits {
+            max_unauthenticated: config.max_unauthenticated,
+            ..NetLimits::default()
+        },
+        files_dir: dir.files(),
+        uploads_dir: dir.uploads(),
+        claim_file: Some(dir.claim_file()),
+    }
+}
+
+/// A server ready to be started.
+pub struct Opened {
+    /// The data directory.
+    pub dir: DataDir,
+    /// The server's identity key.
+    pub key: SigningKey,
+    /// The key was made now: this is the first start.
+    pub first_start: bool,
+    /// The world, from the database.
+    pub world: World,
+    /// The open ownership claim, when the server has no owner and the
+    /// configuration names none.
+    pub claim: Option<Zeroizing<[u8; 32]>>,
+}
+
+/// The data directory ready, the world open; and the claim token when
+/// the server has no owner and the configuration names none.
+///
+/// # Errors
+///
+/// A [`RunError`].
+pub fn open(config: &Config) -> Result<Opened, RunError> {
+    let dir = DataDir::new(config.data_dir.clone());
+    dir.prepare()?;
+    let (key, first_start) = dir.identity()?;
+    let now = wall_clock();
+    let storage = dir.open_database(now.0)?;
+    let mut world = World::open(storage, world_config(config, &key), now)?;
+    let claim = if world.has_owner() || config.owner_key.is_some() {
+        dir.remove_claim()?;
+        None
+    } else {
+        let (token, _) = world.issue_owner_claim(now);
+        let token = token.map_err(|error| RunError::Claim(error.to_string()))?;
+        Some(Zeroizing::new(token))
+    };
+    Ok(Opened {
+        dir,
+        key,
+        first_start,
+        world,
+        claim,
+    })
+}
+
+fn hex(bytes: &[u8]) -> Zeroizing<String> {
+    let mut text = Zeroizing::new(String::with_capacity(bytes.len() * 2));
+    for byte in bytes {
+        let _ = write!(text, "{byte:02x}");
+    }
+    text
+}
+
+/// What the operator is shown at a start without an owner; also the
+/// content of `owner-claim.txt`.
+#[must_use]
+pub fn claim_text(key: &SigningKey, port: u16, token: &[u8; 32]) -> Zeroizing<String> {
+    let token = hex(token);
+    Zeroizing::new(format!(
+        "This server has no owner yet.\n\
+         Server fingerprint: {fingerprint}\n\
+         Join link (put the server's host name in place of HOST): parties://HOST:{port}#k={key}\n\
+         One-time ownership claim token (valid for 24 hours, admits its bearer once as the owner):\n\
+         {token}\n",
+        fingerprint = key.fingerprint(),
+        key = key.public_key(),
+        token = token.as_str(),
+    ))
+}
+
+/// Serves until Ctrl-C or `SIGTERM`.
+///
+/// # Errors
+///
+/// A [`RunError`].
+pub fn run(config: &Config) -> Result<(), RunError> {
+    let Opened {
+        dir,
+        key,
+        first_start,
+        world,
+        claim,
+    } = open(config)?;
+    if first_start {
+        tracing::info!(directory = %dir.root().display(), "a new server identity was made");
+    }
+    if let Some(token) = &claim {
+        let text = claim_text(&key, config.port, token);
+        dir.write_claim(&text)?;
+        // The console, not the log: the token is a credential.
+        println!("{}", text.as_str());
+    } else if first_start {
+        println!(
+            "Server fingerprint: {}\nJoin link (put the server's host name in place of HOST): parties://HOST:{}#k={}",
+            key.fingerprint(),
+            config.port,
+            key.public_key()
+        );
+    }
+    drop(claim);
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_name("parties-net")
+        .build()
+        .map_err(RunError::Runtime)?;
+    runtime.block_on(async {
+        let server = Server::start(world, Arc::new(key), net_config(config, &dir))?;
+        for address in server.local_addrs() {
+            tracing::info!(%address, "listening");
+        }
+        stopped().await;
+        tracing::info!("stopping: closing every session");
+        let world = server.shutdown().await?;
+        // Closing the database checkpoints its write-ahead log.
+        drop(world.into_storage());
+        tracing::info!("stopped");
+        Ok(())
+    })
+}
+
+/// Waits for Ctrl-C, or `SIGTERM` on Unix.
+async fn stopped() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut term) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = term.recv() => {}
+            }
+            return;
+        }
+    }
+    if tokio::signal::ctrl_c().await.is_err() {
+        // No way to hear Ctrl-C: wait forever rather than stop at once.
+        std::future::pending::<()>().await;
+    }
+}

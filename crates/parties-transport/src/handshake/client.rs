@@ -22,7 +22,7 @@ use parties_identity::{JoinCode, PinCheck, PublicKey, Signature, SigningKey};
 use parties_proto::bytes::{Bytes, BytesMut};
 use parties_proto::codes::CloseCode;
 use parties_proto::frame::{FrameCodec, FrameError};
-use parties_proto::limits::MAX_AUTH_ATTEMPTS;
+use parties_proto::limits::{MAX_AUTH_ATTEMPTS, OWNER_CLAIM_TOKEN_LEN};
 use parties_proto::snapshot::ReadyAssembler;
 use parties_proto::stream::StreamType;
 use parties_proto::v2::{
@@ -332,6 +332,34 @@ pub enum JoinCredential {
     /// The proof of knowledge of the join password, made for this
     /// connection with [`Greeted::exporter`].
     PasswordProof(PasswordProof),
+    /// The ownership claim token a new server prints at its first start
+    /// (`docs/rust-rewrite/12-decisions.md`, Q22).
+    OwnerClaim(OwnerClaimToken),
+}
+
+/// The 32 bytes of an ownership claim token. A credential: wiped when
+/// dropped, and left out of `Debug`.
+#[derive(Clone)]
+pub struct OwnerClaimToken(parties_identity::Zeroizing<[u8; OWNER_CLAIM_TOKEN_LEN]>);
+
+impl OwnerClaimToken {
+    /// The token of these bytes.
+    #[must_use]
+    pub fn new(bytes: [u8; OWNER_CLAIM_TOKEN_LEN]) -> Self {
+        Self(parties_identity::Zeroizing::new(bytes))
+    }
+
+    /// The bytes of the token, to send them.
+    #[must_use]
+    pub fn expose(&self) -> &[u8; OWNER_CLAIM_TOKEN_LEN] {
+        &self.0
+    }
+}
+
+impl core::fmt::Debug for OwnerClaimToken {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("OwnerClaimToken(..)")
+    }
 }
 
 /// What a login carries besides the signature.
@@ -461,6 +489,9 @@ impl Greeted {
                         proof.as_bytes(),
                     ))
                 }
+                JoinCredential::OwnerClaim(token) => authenticate::JoinCredential::OwnerClaimToken(
+                    Bytes::copy_from_slice(token.expose()),
+                ),
             }),
             display_name: login.display_name.clone(),
             picture_sha512: login.picture_sha512.clone(),

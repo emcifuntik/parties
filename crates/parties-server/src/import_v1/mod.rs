@@ -218,13 +218,11 @@ pub struct Progress {
     pub attachments: usize,
 }
 
-/// Where the file of an attachment goes: `files/`, a directory named by
-/// the first three hexadecimal digits of the identifier, which change
-/// every twelve days, and the identifier as sixteen digits.
+/// Where the file of an attachment goes: where the server's file store
+/// looks for it ([`crate::net::files::attachment_path_in_data_dir`]).
 #[must_use]
 pub fn default_file_path(attachment: AttachmentId) -> PathBuf {
-    let name = format!("{:016x}", attachment.0);
-    Path::new("files").join(&name[..3]).join(name)
+    crate::net::files::attachment_path_in_data_dir(attachment)
 }
 
 /// How an import is carried out.
@@ -321,10 +319,18 @@ impl Sink for Writer<'_, '_> {
                 if !is_plain_relative(&relative) {
                     return Err(ImportError::FilePath(relative));
                 }
-                let (size, sha512) = copy_hashed(
+                let (size, sha512, head) = copy_hashed(
                     &self.uploads.path(&attachment.path),
                     &self.target.join(relative),
                 )?;
+                // The media type from the content, as for a 2.0 upload;
+                // what 1.x claimed only where the content names nothing.
+                let sniffed = crate::net::files::sniff_media_type(&head);
+                let media_type = if sniffed == UNKNOWN_MEDIA_TYPE {
+                    attachment.media_type.clone()
+                } else {
+                    sniffed.to_owned()
+                };
                 // A finished upload, which the message then takes.
                 self.tx.put_upload(&PendingUpload {
                     id: attachment.id,
@@ -332,7 +338,7 @@ impl Sink for Writer<'_, '_> {
                     uploader: message.author.unwrap_or(UserId(0)),
                     name: attachment.name.clone(),
                     size,
-                    media_type: attachment.media_type.clone(),
+                    media_type,
                     sha512,
                     width: 0,
                     height: 0,
@@ -549,8 +555,8 @@ fn describe_rest(source: &Source, meta_rows: u64, report: &mut Report) {
             .to_owned(),
     );
     steps.push(
-        "Attachments keep the media type their uploader claimed in 1.x; it was not detected from \
-         the content."
+        "The media type of an attachment is detected from its content, as for a 2.0 upload; \
+         where the content names no type, it keeps the one its uploader claimed in 1.x."
             .to_owned(),
     );
     steps.push(

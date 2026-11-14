@@ -1,0 +1,198 @@
+//! Every bound of the network part, by name, with what happens when it is
+//! reached (`docs/rust-rewrite/02-target-architecture.md` section 2,
+//! principle 7; `docs/rust-rewrite/04-connection-security.md` section 8).
+//!
+//! The bounds of the protocol itself are in `parties_proto::limits`; those
+//! of the world in [`crate::bounds`]. The ones that a test or an operator
+//! may want to change are fields of [`NetLimits`], with these constants as
+//! their defaults.
+//!
+//! | Bound | Default | When it is reached |
+//! |---|---|---|
+//! | [`WORLD_QUEUE`] | 1024 commands | A connection waits to hand over its next request: it stops reading its control stream. The world never waits for a connection |
+//! | [`MAX_REQUESTS_IN_FLIGHT`] | 8 per session | As above, for one session: one client cannot fill the world's queue |
+//! | [`OUTBOX_BYTES`] | 2 MiB per session | Nothing on the control stream may be dropped, so the session is closed with `SLOW_CONSUMER` |
+//! | [`OUTBOX_FRAME_OVERHEAD`] | 64 bytes per frame | Counted with every frame against the outbox bound, so that many tiny frames cost what they hold |
+//! | [`MAX_UNAUTHENTICATED`] | 200 connections | A new attempt is refused |
+//! | [`MAX_UNAUTHENTICATED_PER_ADDRESS`] | 8 per address (per /64 for IPv6) | A new attempt from that address is refused |
+//! | [`MAX_CONNECTIONS_PER_ADDRESS`] | 32 per address | A new attempt from that address is refused |
+//! | [`ADDRESS_TABLE_CAPACITY`] | 8192 addresses | The oldest idle entry is forgotten; with none idle, the attempt is refused |
+//! | [`AUTH_BACKOFF_BASE`], [`AUTH_BACKOFF_MAX`] | 1 s doubling to 60 s | After a failed authentication, attempts from that address are refused until the delay has passed |
+//! | [`JOIN_FAILURE_WINDOW`], [`MAX_JOIN_FAILURES_PER_ADDRESS`], [`MAX_JOIN_FAILURES_GLOBAL`], [`JOIN_LOCKOUT`] | 10 min, 10, 100, 15 min | Join credentials from that address (or from everyone) are not looked at until the lockout ends; one audit entry per lockout |
+//! | [`RATE_LIMIT_STRIKES`] in [`RATE_LIMIT_STRIKE_WINDOW`] | 50 in 10 s | The connection is closed with `RATE_LIMITED` |
+//! | [`MAX_TRANSFERS`] | 256 at once | A new transfer stream is reset with `LIMIT_EXCEEDED` |
+//! | [`MAX_BIDI_STREAMS_PER_CONNECTION`], [`MAX_UNI_STREAMS_PER_CONNECTION`] | 9, 64 | Granted by the transport ([`super::server_transport`]): the client waits for a stream to end |
+//! | [`MAX_VIDEO_FRAMES_IN_FLIGHT`] | 48 per viewer | A frame for that viewer is dropped as if the transport had refused it: the viewer waits for a keyframe |
+//! | [`STREAM_HEADER_TIMEOUT`] | 10 s | A stream whose type or header has not arrived is reset |
+//! | [`VIDEO_FRAME_TIMEOUT`] | 5 s | A frame stream that has not ended is stopped with `CANCELLED` |
+//! | [`TRANSFER_IDLE_TIMEOUT`] | 30 s | A transfer that moves no byte for this long is reset; an upload can be resumed |
+//! | [`CLOSE_LINGER`] | 1 s | A session closed by the server gets this long to receive what was queued for it |
+//! | [`AUDIO_TRACK_RATE`] | 120 datagrams/s, burst 24 | Excess audio datagrams of a track are dropped and counted |
+
+use core::time::Duration;
+
+use parties_proto::limits::{
+    MAX_BULK_STREAMS, MAX_FILE_STREAMS, MAX_OUTBOX_BYTES, MAX_UNI_STREAMS,
+};
+
+/// How many commands wait for the world at most.
+pub const WORLD_QUEUE: usize = 1024;
+
+/// How many requests of one session the world holds at once: the control
+/// stream of that session is not read further until one is answered.
+pub const MAX_REQUESTS_IN_FLIGHT: usize = 8;
+
+/// The outbox of a session: control frames written by the world and not
+/// yet taken by the connection (`docs/rust-rewrite/03-protocol-v2.md`
+/// section 9, "Outbox per connection").
+pub const OUTBOX_BYTES: usize = MAX_OUTBOX_BYTES;
+
+/// What a frame in an outbox costs besides its bytes: the queue entry and
+/// the buffer's header.
+pub const OUTBOX_FRAME_OVERHEAD: usize = 64;
+
+/// Connections that have not authenticated, across the server
+/// (`[ceilings] max_unauthenticated`).
+pub const MAX_UNAUTHENTICATED: u32 = 200;
+
+/// Connections from one address that have not authenticated.
+pub const MAX_UNAUTHENTICATED_PER_ADDRESS: u32 = 8;
+
+/// Connections from one address, authenticated or not.
+pub const MAX_CONNECTIONS_PER_ADDRESS: u32 = 32;
+
+/// How many addresses the admission table remembers. It is larger than the
+/// ceiling of connections, so an entry with a live connection is never the
+/// one forgotten.
+pub const ADDRESS_TABLE_CAPACITY: usize = 8192;
+
+/// The delay after the first failed authentication from an address.
+pub const AUTH_BACKOFF_BASE: Duration = Duration::from_secs(1);
+
+/// The longest delay after failed authentications from an address.
+pub const AUTH_BACKOFF_MAX: Duration = Duration::from_secs(60);
+
+/// How long wrong join credentials are counted.
+pub const JOIN_FAILURE_WINDOW: Duration = Duration::from_secs(10 * 60);
+
+/// Wrong join credentials from one address within the window that lock
+/// the address out.
+pub const MAX_JOIN_FAILURES_PER_ADDRESS: u32 = 10;
+
+/// Wrong join credentials from all addresses together within the window
+/// that lock everyone out: a guess spread over many addresses.
+pub const MAX_JOIN_FAILURES_GLOBAL: u32 = 100;
+
+/// How long a lockout lasts.
+pub const JOIN_LOCKOUT: Duration = Duration::from_secs(15 * 60);
+
+/// Requests refused for their rate that close the connection.
+pub const RATE_LIMIT_STRIKES: u32 = 50;
+
+/// The window the strikes are counted in.
+pub const RATE_LIMIT_STRIKE_WINDOW: Duration = Duration::from_secs(10);
+
+/// Transfer streams (uploads, downloads, pictures) across the server. Each
+/// holds one buffer of `TRANSFER_CHUNK_LEN` and one open file.
+pub const MAX_TRANSFERS: usize = 256;
+
+/// Transfer streams of one connection at once.
+pub const MAX_TRANSFERS_PER_CONNECTION: usize = MAX_FILE_STREAMS as usize;
+
+/// The bidirectional streams an authenticated client may have open at
+/// once, as the transport grants them: the control stream, the bulk
+/// streams and the transfer streams the connection task serves, and no
+/// more (the protocol allows 16). A client that wants another waits for
+/// one to end instead of having it reset.
+pub const MAX_BIDI_STREAMS_PER_CONNECTION: u64 = 1 + MAX_BULK_STREAMS + MAX_FILE_STREAMS;
+
+/// The unidirectional streams (video frames) a client may have open toward
+/// the server at once: the protocol's 64. A publisher of a screen and a
+/// camera at 60 frames per second has about 36 frames under way on a path
+/// of 300 ms; what they hold together is bounded by bytes, by
+/// `MAX_BUFFERED_VIDEO_INGRESS`.
+pub const MAX_UNI_STREAMS_PER_CONNECTION: u64 = MAX_UNI_STREAMS;
+
+/// Video frame streams toward one viewer that are written and not yet
+/// acknowledged. Below the 64 unidirectional streams a client grants.
+pub const MAX_VIDEO_FRAMES_IN_FLIGHT: usize = 48;
+
+/// How long a stream may take to show its type and header.
+pub const STREAM_HEADER_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long one incoming video frame stream may take from its header to its
+/// end.
+pub const VIDEO_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long a transfer may move no byte.
+pub const TRANSFER_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long a session the server closes keeps its connection to receive
+/// what was queued for it (the `Removed` event of a kick, for example).
+pub const CLOSE_LINGER: Duration = Duration::from_secs(1);
+
+/// The rate cap of one audio track: 120 datagrams a second
+/// (`docs/rust-rewrite/03-protocol-v2.md` section 6.2), with a burst of
+/// 200 ms.
+pub const AUDIO_TRACK_RATE: (f64, f64) = (120.0, 24.0);
+
+/// How often the media maintenance runs: deferred keyframe requests.
+pub const MEDIA_TICK: Duration = Duration::from_millis(100);
+
+/// How often the path toward each viewer is sampled.
+pub const PATH_SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
+
+/// The longest the world task sleeps before it looks at the clock again,
+/// so that a jump of the wall clock is noticed.
+pub const MAX_WORLD_SLEEP: Duration = Duration::from_secs(60);
+
+/// The bounds that a test or an operator may change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NetLimits {
+    /// See [`OUTBOX_BYTES`].
+    pub outbox_bytes: usize,
+    /// See [`MAX_UNAUTHENTICATED`].
+    pub max_unauthenticated: u32,
+    /// See [`MAX_UNAUTHENTICATED_PER_ADDRESS`].
+    pub max_unauthenticated_per_address: u32,
+    /// See [`MAX_CONNECTIONS_PER_ADDRESS`].
+    pub max_connections_per_address: u32,
+    /// See [`ADDRESS_TABLE_CAPACITY`].
+    pub address_table_capacity: usize,
+    /// See [`AUTH_BACKOFF_BASE`].
+    pub auth_backoff_base: Duration,
+    /// See [`AUTH_BACKOFF_MAX`].
+    pub auth_backoff_max: Duration,
+    /// See [`JOIN_FAILURE_WINDOW`].
+    pub join_failure_window: Duration,
+    /// See [`MAX_JOIN_FAILURES_PER_ADDRESS`].
+    pub max_join_failures_per_address: u32,
+    /// See [`MAX_JOIN_FAILURES_GLOBAL`].
+    pub max_join_failures_global: u32,
+    /// See [`JOIN_LOCKOUT`].
+    pub join_lockout: Duration,
+    /// Ask every unvalidated address for a QUIC Retry, not only under load.
+    pub always_retry: bool,
+    /// See [`MAX_TRANSFERS`].
+    pub max_transfers: usize,
+}
+
+impl Default for NetLimits {
+    fn default() -> Self {
+        Self {
+            outbox_bytes: OUTBOX_BYTES,
+            max_unauthenticated: MAX_UNAUTHENTICATED,
+            max_unauthenticated_per_address: MAX_UNAUTHENTICATED_PER_ADDRESS,
+            max_connections_per_address: MAX_CONNECTIONS_PER_ADDRESS,
+            address_table_capacity: ADDRESS_TABLE_CAPACITY,
+            auth_backoff_base: AUTH_BACKOFF_BASE,
+            auth_backoff_max: AUTH_BACKOFF_MAX,
+            join_failure_window: JOIN_FAILURE_WINDOW,
+            max_join_failures_per_address: MAX_JOIN_FAILURES_PER_ADDRESS,
+            max_join_failures_global: MAX_JOIN_FAILURES_GLOBAL,
+            join_lockout: JOIN_LOCKOUT,
+            always_retry: false,
+            max_transfers: MAX_TRANSFERS,
+        }
+    }
+}
