@@ -72,7 +72,7 @@ hotkeys, power management, file dialogs, deep links, clipboard.
 | Identity keys and recovery entropy | OS keystore only |
 | Identity key kept in a passkey | The passkey provider holds the secret; the client stores the passkey's id and the expected fingerprint in the database, and, after the first unlock on the device, the derived entropy in the OS keystore ([13](13-profiles-access-and-hardware-keys.md) section 7) |
 | Servers: name, address, pinned server key, order | Client database |
-| Preferences, per-user volumes and local mutes, window state, drafts | Client database |
+| Preferences, the profile picture, per-user volumes and local mutes, window state, drafts | Client database |
 
 The database moves to the platform's application-data directory on Windows
 (today it is relative to the working directory). On first run the client
@@ -82,6 +82,16 @@ preferences are copied, stored passwords and resumption tickets are dropped.
 Old certificate fingerprints are not carried over, because 2.0 servers have
 new identity keys; the first connection to each goes through the pinning
 flow.
+
+`crates/parties-store` implements this table and the import (per-user
+volumes, local mutes and drafts are not in it yet). What the documents left
+open and the crate settles: a 1.x identity that was imported as a bare key
+has no phrase and is carried over as a key without one; 1.x per-user volumes
+are not carried over, because 1.x keyed them by a user id without naming the
+server; and the import does not touch the 1.x file, which the user may still
+need, so the phrase stays in it in plain text until the file is deleted or
+the client erases its secrets (a separate step the crate provides). The
+import produces a report of what was and was not carried over.
 
 ## 4. Audio
 

@@ -279,6 +279,7 @@ time).
 | Q15 | Are six words (66 bits) enough for a person to confirm a server that has no pin yet, or should the client show more? | Found the same day. The words are the only check on a first contact without a join link ([04](04-connection-security.md) section 4); 66 bits is out of reach for most attackers and not for all |
 | Q16 | Linking a second key to an account: is the proposed proof acceptable? | [13](13-profiles-access-and-hardware-keys.md) section 6.4 now gives its bytes, marked proposed; the documents had none |
 | Q17 | A party presents another key than the pinned one: may the dialog offer "Trust the new key"? | The Glass frame draws that link; [04](04-connection-security.md) section 4 says the connect path offers no "accept anyway" and re-pinning is a deliberate act on the party's entry. The window was built without the link (2026-11-13). One of the two has to give |
+| Q18 | Which defaults does a new installation get where 1.x and the Glass frames differ: echo cancellation, automatic gain, the input sensitivity, the bitrate of a screen share, start with the system? | Found while writing `parties-store` (2026-11-14). The store follows 1.x where 1.x has the setting (echo cancellation and automatic gain off, sensitivity at -54 dB, 2 Mbit/s for a share) and leaves start-with-system off; the fixture of the window shows other values |
 
 ## 3. How to change a decision
 

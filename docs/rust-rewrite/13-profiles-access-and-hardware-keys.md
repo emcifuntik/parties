@@ -73,8 +73,8 @@ when they do not have it yet.
 1. The user chooses an image and crops it to a square.
 2. The client normalises it: 256 × 256 pixels, JPEG or PNG, at most 128 KiB.
    What is stored and hashed is this normalised file, so the hash is stable.
-3. The file is saved in the application data directory and its SHA-512 is
-   computed.
+3. The file is saved in the client database, which lives in the application
+   data directory, and its SHA-512 is computed.
 
 ### 3.2 Synchronising with a server
 

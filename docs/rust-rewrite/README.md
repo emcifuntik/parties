@@ -2,15 +2,17 @@
 
 > Status: first draft, 2026-11-10. Decisions are proposals unless
 > [12-decisions.md](12-decisions.md) marks them as decided by the project
-> owner. Implementation started on 2026-11-12; as of 2026-11-13 the Cargo
-> workspace holds six crates of Phase 0 and of the first window:
+> owner. Implementation started on 2026-11-12; as of 2026-11-14 the Cargo
+> workspace holds seven crates of Phase 0 and of the first window:
 > `parties-perm` (the permission engine), `parties-identity` (keys, recovery
 > phrases, handshake proofs, server trust), `parties-proto` (the first wire
 > schema, framing, media headers, limits), `parties-transport` (a first pass
 > of the QUIC layer: endpoints, key pinning, the handshake, typed streams and
 > datagrams), `parties-media` (the video and datagram flow-control logic of
-> the C++ client and server, ported with its tests) and `parties-ui` (the
-> Glass window on fixture data: a party with its voice room, Home, Settings,
+> the C++ client and server, ported with its tests), `parties-store` (what
+> the client keeps between runs: the client database, the keystore for
+> identity keys, the import from 1.x) and `parties-ui` (the Glass window on
+> fixture data: a party with its voice room and its settings, Home, Settings,
 > the join flow). The transport connects only in its own tests: there is no
 > server and no client core yet.
 
