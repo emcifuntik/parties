@@ -4,9 +4,11 @@
 //! |---|---|
 //! | this one | [`TestServer`] and [`Peer`]: a server a test scripts request by request. [`Client`]: an engine with an identity |
 //! | [`room`] | [`room::RoomServer`]: a server with voice rooms that answers by itself and forwards audio |
+//! | [`chat`] | [`chat::ChatServer`]: a server with a chat, files and pictures that answers by itself, and can be made to misbehave |
+//! | [`real`] | [`real::RealServer`]: the real server (`parties-server`), in process, over a world in a temporary directory |
 //! | [`sound`] | Tones for a virtual microphone, and how much of a tone the virtual speakers played |
 //!
-//! No real server exists yet. [`TestServer`] is the transport's server
+//! [`TestServer`] is the transport's server
 //! endpoint and handshake with a script in place of a world: it admits a
 //! session with the snapshot the test gave it, and hands the test a
 //! [`Peer`] for every admitted session. Through the peer the test reads the
@@ -20,6 +22,8 @@
 // Every test binary uses a different part of this module.
 #![allow(dead_code)]
 
+pub mod chat;
+pub mod real;
 pub mod room;
 pub mod sound;
 

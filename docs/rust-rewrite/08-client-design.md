@@ -66,12 +66,12 @@ impl Engine {
 `PlatformServices` is the seam to the shell: keystore, notifications,
 hotkeys, power management, file dialogs, deep links, clipboard.
 
-`crates/parties-core` implements the control plane of this section and
-voice: the sessions, the mirror of each server's state, a typed request for
-everything but the chat, server trust, reconnect, and `Engine::audio()` with
-the voice datagrams of each session. Video, the chat, file transfers and the
-diagnostics recorder are not in it yet. What the documents left open and
-the crate settles:
+`crates/parties-core` implements the control plane of this section, voice
+and the text side: the sessions, the mirror of each server's state, a typed
+request for everything, server trust, reconnect, `Engine::audio()` with the
+voice datagrams of each session, the chat windows, file transfers and
+profile pictures. Video and the diagnostics recorder are not in it yet. What
+the documents left open and the crate settles:
 
 - **State out** is two things per session. The whole state is an immutable
   snapshot that shares its rows (latest wins, a `watch` channel); the changes
@@ -86,7 +86,10 @@ the crate settles:
   key from a join link connects without a prompt. A server that presents a
   key some party of the list is pinned to is that party, whatever address
   was typed. The pin and the party's record are written once the server has
-  admitted the session, never before.
+  admitted the session, never before. A join code, the join password or the
+  ownership claim token of a new server ([12](12-decisions.md), Q22) goes
+  with one sign-in and is never stored; a wrong one of any of the three is
+  the same refusal.
 - **Reconnect** follows the close code ([03](03-protocol-v2.md) section 10)
   with the numbers of 1.x: the first attempt after 0.5 s, then 1, 2, 4, 8
   and 15 s without end; four sessions in a row that last under 5 s end it.
@@ -145,6 +148,53 @@ the crate settles:
   devices by name, the input mode, the sensitivity as the level at which
   the gate opens, noise suppression and the output volume. The input
   volume, the volumes of members and local mutes have no row yet.
+- **A chat is a window, and only of the chats that are open.** At most
+  eight chats are open in a session (the one used longest ago closes), and
+  a window holds at most 400 messages. New messages grow it at its newest
+  end and the oldest rows go, as in 1.x, which kept the newest 30; paging
+  back grows it at its oldest end and the newest rows go, and the window
+  then no longer takes new messages until it is brought back. Channels
+  whose chat is not open keep only their unread marker current.
+- **A message the user sends** is a row at once, marked as being sent, and
+  the server's message takes its place when the answer comes. The event
+  that announces the same message may come before or after the answer:
+  before it, the oldest message under way with the same content is taken to
+  be the one, so there is never a second row. A message whose answer did
+  not come in 30 s, or that the server refused, stays as a failed row to
+  retry or discard. Text is checked with the server's rules before it is
+  sent. After a `RATE_LIMITED` answer nothing more is sent in that channel
+  until the time the server named has passed.
+- **After a reconnect** each open window that follows its chat fetches the
+  newest page, 100 messages. When the page reaches back to the newest
+  message the window held, the gap is closed: new messages are added, and
+  messages the page should hold and does not were deleted meanwhile.
+  Otherwise more was missed than a page holds, and the page replaces the
+  window. Events that arrive while a page is on its way are applied again
+  on top of it, so a deletion that overtakes its page is not lost.
+- **The read marker** moves at once and is sent 500 ms after it first
+  moved, with its last position; a refusal puts it back. What the member
+  writes counts as read.
+- **Typing** is told when the user types and at most every 5 s; sending
+  the message ends it, and the next key is told at once.
+- **Files.** An upload is read twice, 64 KiB at a time: once for the hash
+  `BeginUpload` announces, once to send it, hashed again on the way so that
+  a file that changed meanwhile ends the upload here. Two uploads and two
+  downloads run at once in a session; the rest queue. A download is written
+  to the caller's path with `.part` appended and renamed once it is whole
+  and has the hash of its attachment; a partial file is continued by a
+  later attempt. Uploads that no message was sent with are cancelled when
+  their chat closes.
+- **Pictures** are kept in memory, 16 MiB for the whole engine, least
+  recently used first out: the client database has no place for the
+  pictures of other members yet ([13](13-profiles-access-and-hardware-keys.md)
+  section 3.3). A fetched picture is taken only when it has its hash, is the
+  format it claims and states no more than 256 by 256 pixels; the engine
+  reads headers and decodes nothing.
+- **What a server gets wrong in the chat** (a message or a page that breaks
+  a rule of [03](03-protocol-v2.md), a picture or a download that is not
+  what was asked for) is dropped and counted, and the connection stays; the
+  connection is closed with `PROTOCOL_VIOLATION` for frames that do not
+  decode and for events out of order, as before.
 
 ## 3. Persistence and secrets
 

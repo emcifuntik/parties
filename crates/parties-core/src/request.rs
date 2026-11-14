@@ -18,12 +18,15 @@
 //! | Structure | All seven |
 //! | Roles | All six |
 //! | Server | All five |
-//! | Bulk | `ListMembers`, `ListBans`, `ListJoinCodes`, `FetchAuditLog` |
+//! | Chat | All ten |
+//! | Bulk | All eight |
 //!
-//! Not yet: the area Chat, and the bulk requests of the chat and of
-//! pictures (`FetchHistory`, `SearchMessages`, `FetchPins`, `FetchPicture`).
-//! They are added by implementing the same two traits; nothing else in the
-//! engine names a request.
+//! Every request of the protocol has a type here. The chat has calls of
+//! its own on top of them ([`SessionHandle`](crate::SessionHandle)): they
+//! check what is sent against the rules of the protocol first, keep the
+//! chat windows current, and return the errors of the chat. The requests
+//! of the chat as they are here go to the server unchecked, like every
+//! other request, and the server checks them.
 //!
 //! A status other than OK is a [`RequestError`]; the mapping is
 //! [`RequestError::from_status`].
@@ -204,7 +207,23 @@ request!(RevokeJoinCode);
 request!(ClaimOwnership);
 request!(FetchServerStats => v2::FetchServerStatsResult);
 
+// Chat.
+request!(SendMessage => v2::Message, in message);
+request!(EditMessage => v2::Message, in message);
+request!(DeleteMessage);
+request!(AddReaction);
+request!(RemoveReaction);
+request!(PinMessage);
+request!(UnpinMessage);
+request!(AckRead);
+request!(Typing);
+request!(BeginUpload => v2::BeginUploadResult);
+
 // Bulk.
+bulk_request!(FetchHistory => v2::HistoryPage);
+bulk_request!(SearchMessages => v2::SearchPage);
+bulk_request!(FetchPins => v2::PinsPage);
+bulk_request!(FetchPicture => v2::PicturePage);
 bulk_request!(ListMembers => v2::MemberPage);
 bulk_request!(ListBans => v2::BanPage);
 bulk_request!(ListJoinCodes => v2::JoinCodePage);
@@ -215,16 +234,32 @@ bulk_request!(FetchAuditLog => v2::AuditPage);
 #[cfg(test)]
 const TYPED: &[RequestKind] = {
     use v2::{
-        AssignRole, BanMember, ClaimOwnership, CreateChannel, CreateJoinCode, CreateRole,
-        DeleteChannel, DeleteOverwrite, DeleteRole, DisconnectMember, FetchAuditLog,
+        AckRead, AddReaction, AssignRole, BanMember, BeginUpload, ClaimOwnership, CreateChannel,
+        CreateJoinCode, CreateRole, DeleteChannel, DeleteMessage, DeleteOverwrite, DeleteRole,
+        DisconnectMember, EditMessage, FetchAuditLog, FetchHistory, FetchPicture, FetchPins,
         FetchServerStats, JoinVoice, KickMember, LeaveVoice, LinkKey, LinkReport, ListBans,
-        ListJoinCodes, ListKeys, ListMembers, MoveMember, PublishTrack, RemovePicture,
-        ReorderChannels, ReorderRoles, RevokeJoinCode, RevokeRole, ServerDeafen, ServerMute,
-        SetNickname, SetOverwrite, SetPresence, SetVoiceState, Subscribe, SyncChannelPermissions,
-        TimeoutMember, UnbanMember, UnlinkKey, UnpublishTrack, Unsubscribe, UpdateChannel,
-        UpdateProfile, UpdateRole, UpdateServerSettings, UpdateTrack,
+        ListJoinCodes, ListKeys, ListMembers, MoveMember, PinMessage, PublishTrack, RemovePicture,
+        RemoveReaction, ReorderChannels, ReorderRoles, RevokeJoinCode, RevokeRole, SearchMessages,
+        SendMessage, ServerDeafen, ServerMute, SetNickname, SetOverwrite, SetPresence,
+        SetVoiceState, Subscribe, SyncChannelPermissions, TimeoutMember, Typing, UnbanMember,
+        UnlinkKey, UnpinMessage, UnpublishTrack, Unsubscribe, UpdateChannel, UpdateProfile,
+        UpdateRole, UpdateServerSettings, UpdateTrack,
     };
     &[
+        <SendMessage as Request>::KIND,
+        <EditMessage as Request>::KIND,
+        <DeleteMessage as Request>::KIND,
+        <AddReaction as Request>::KIND,
+        <RemoveReaction as Request>::KIND,
+        <PinMessage as Request>::KIND,
+        <UnpinMessage as Request>::KIND,
+        <AckRead as Request>::KIND,
+        <Typing as Request>::KIND,
+        <BeginUpload as Request>::KIND,
+        <FetchHistory as BulkRequest>::KIND,
+        <SearchMessages as BulkRequest>::KIND,
+        <FetchPins as BulkRequest>::KIND,
+        <FetchPicture as BulkRequest>::KIND,
         <UpdateProfile as Request>::KIND,
         <SetPresence as Request>::KIND,
         <LinkReport as Request>::KIND,
@@ -276,28 +311,18 @@ const TYPED: &[RequestKind] = {
 
 #[cfg(test)]
 mod tests {
-    use parties_proto::request::Area;
     use parties_proto::stream::StreamType;
 
     use super::*;
 
-    /// The bulk requests that wait for the chat and for pictures.
-    const LATER: [RequestKind; 4] = [
-        RequestKind::FetchHistory,
-        RequestKind::SearchMessages,
-        RequestKind::FetchPins,
-        RequestKind::FetchPicture,
-    ];
-
     #[test]
-    fn every_request_outside_the_chat_has_a_type() {
+    fn every_request_has_a_type() {
         for kind in RequestKind::ALL {
-            let expected = kind.area() != Area::Chat && !LATER.contains(kind);
-            assert_eq!(TYPED.contains(kind), expected, "{}", kind.name());
+            assert!(TYPED.contains(kind), "{}", kind.name());
         }
         assert_eq!(
             TYPED.len(),
-            RequestKind::ALL.len() - 10 - LATER.len(),
+            RequestKind::ALL.len(),
             "a request is listed twice"
         );
     }
@@ -315,7 +340,11 @@ mod tests {
         for kind in TYPED {
             let bulk = matches!(
                 kind,
-                RequestKind::ListMembers
+                RequestKind::FetchHistory
+                    | RequestKind::SearchMessages
+                    | RequestKind::FetchPins
+                    | RequestKind::FetchPicture
+                    | RequestKind::ListMembers
                     | RequestKind::ListBans
                     | RequestKind::ListJoinCodes
                     | RequestKind::FetchAuditLog
@@ -367,6 +396,23 @@ mod tests {
         assert_eq!(
             <v2::UpdateProfile as Request>::result(None),
             Ok(v2::UpdateProfileResult::default())
+        );
+        // The message a send returns is inside its result.
+        let message = v2::Message {
+            id: 9,
+            ..v2::Message::default()
+        };
+        assert_eq!(
+            <v2::SendMessage as Request>::result(Some(Payload::SendMessage(v2::MessageResult {
+                message: Some(message.clone())
+            }))),
+            Ok(message)
+        );
+        assert_eq!(
+            <v2::SendMessage as Request>::result(Some(Payload::SendMessage(
+                v2::MessageResult::default()
+            ))),
+            Err(RequestError::MalformedResponse)
         );
     }
 }

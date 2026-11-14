@@ -1,6 +1,6 @@
 [package]
 name = "parties-core"
-description = "Client engine of Parties 2.0: one session per server, a mirror of each server's state, typed requests, server trust, reconnect, and voice. Headless: no UI toolkit."
+description = "Client engine of Parties 2.0: one session per server, a mirror of each server's state, typed requests, server trust, reconnect, voice, and the chat with its files and pictures. Headless: no UI toolkit."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -31,8 +31,14 @@ parties-audio = { path = "../parties-audio" }
 # transport's send queue does not drain.
 parties-media = { path = "../parties-media" }
 # The runtime of the session tasks (MIT): tasks, timers, the channels between
-# a session and its callers, and name resolution of a party's address.
-tokio = { version = "1.44", default-features = false, features = ["macros", "net", "rt", "sync", "time"] }
+# a session and its callers, name resolution of a party's address, and the
+# files of uploads and downloads, which are read and written on the blocking
+# pool.
+tokio = { version = "1.44", default-features = false, features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
+# SHA-512 (MIT OR Apache-2.0): the hash of an upload, the check of a download
+# against its attachment and of a profile picture against the hash it was
+# asked for by.
+sha2 = { version = "0.11", default-features = false }
 # Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
 thiserror = { version = "2", default-features = false, features = ["std"] }
 # Structured logging (MIT), as section 7 of the same document asks: failures
@@ -43,10 +49,16 @@ tracing = { version = "0.1", default-features = false, features = ["std"] }
 [dev-dependencies]
 # The tests run a scripted server and the engine in one process, on several
 # worker threads so that the two ends really run concurrently.
-tokio = { version = "1.44", default-features = false, features = ["macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1.44", default-features = false, features = ["fs", "io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
+# SHA-512 (MIT OR Apache-2.0): the scripted chat server checks what it is
+# sent against the hash it was announced with, as a real server does.
+sha2 = { version = "0.11", default-features = false }
 # The impaired UDP relay: the voice tests put loss and reordering between
 # an engine and the test server.
 parties-testkit = { path = "../parties-testkit" }
+# The real server, in process: the tests of the ownership claim and of the
+# chat run against what a server really answers, next to the scripted ones.
+parties-server = { path = "../parties-server" }
 # A global allocator that counts the allocations made inside a marked
 # region (MIT): the check that a voice packet allocates nothing on the
 # session's side. `warn_debug` makes it count instead of aborting.

@@ -18,6 +18,8 @@ use super::change::{Change, Row};
 use super::connection::{Removal, RemovalKind};
 use super::table::TableFull;
 use super::{SessionState, perms};
+use crate::chat::validate::Reader;
+use crate::chat::{MessageKey, unread};
 
 /// The server sent events a client cannot apply. The session closes the
 /// connection with `PROTOCOL_VIOLATION`.
@@ -161,8 +163,10 @@ impl SessionState {
                 }
             }
 
-            // The chat is not mirrored yet. The unread markers are, and a
-            // new message moves the one of its channel.
+            // The chat events are passed on as they are; the session
+            // applies them to the chats that are open. The unread markers
+            // are part of the mirror, and a new message moves the one of
+            // its channel.
             Body::MessageCreated(created) => {
                 if let Some(message) = &created.message {
                     self.message_created(message, changes)?;
@@ -326,7 +330,9 @@ impl SessionState {
         changes: &mut Vec<Change>,
     ) -> Result<(), TableFull> {
         let channel_id = message.channel_id;
-        if !self.channels.contains(channel_id) {
+        // An id no server assigns moves no marker: one beyond every real
+        // id would hold the marker there for good.
+        if !self.channels.contains(channel_id) || MessageKey::of_id(message.id).is_none() {
             return Ok(());
         }
         let mut marker = self.read_states.get(channel_id).map_or_else(
@@ -336,31 +342,15 @@ impl SessionState {
             },
             |marker| ReadState::clone(marker),
         );
-        if message.id <= marker.last_message_id {
+        let by_me = message.author_id == self.user_id;
+        let mentions_me = Reader::of(self).mentioned(message.mentions.as_ref());
+        if !unread::posted(&mut marker, message.id, by_me, mentions_me) {
             return Ok(());
-        }
-        marker.last_message_id = message.id;
-        if message.author_id != self.user_id && self.is_mentioned(message) {
-            marker.mention_count = marker.mention_count.saturating_add(1);
         }
         if let Some(row) = self.read_states.upsert(channel_id, marker)? {
             changes.push(Change::ReadState(Row::Upserted(channel_id, row)));
         }
         Ok(())
-    }
-
-    /// Whether a message mentions the member: by name, through a role, or
-    /// as everyone. A mention is what the lists say; the text is never
-    /// parsed.
-    fn is_mentioned(&self, message: &Message) -> bool {
-        message.mentions.as_ref().is_some_and(|mentions| {
-            mentions.everyone
-                || mentions.user_ids.contains(&self.user_id)
-                || mentions
-                    .role_ids
-                    .iter()
-                    .any(|role| *role == self.everyone_role_id || self.me.role_ids.contains(role))
-        })
     }
 }
 

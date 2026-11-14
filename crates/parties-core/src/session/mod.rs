@@ -17,21 +17,48 @@
 //!   told to read the snapshot again.
 //!
 //! No lock is held across an `await` anywhere, and the task holds no lock
-//! at all: its state is its own.
+//! of its own: its state is its own. The one lock it takes is the picture
+//! cache of the engine, which guards plain data.
+//!
+//! # The chat
+//!
+//! The chat of a channel is state like everything else
+//! ([`SessionState::chats`]), and the calls that change it are on the
+//! handle: [`SessionHandle::open_chat`], [`SessionHandle::send_message`],
+//! [`SessionHandle::mark_read`] and the others. They differ from a plain
+//! [`SessionHandle::request`] in three ways: what the user wrote is
+//! checked against the rules of the protocol before anything is sent, the
+//! state follows at once, and the error is a [`ChatError`].
 
+pub(crate) mod chat;
 pub(crate) mod link;
 pub(crate) mod media;
+pub(crate) mod pictures;
 pub(crate) mod task;
+pub(crate) mod transfers;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
+use parties_proto::text;
 use parties_proto::v2::{self, Response, VideoCodec, client_frame::Body};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use tokio::time::Instant;
 
+use self::chat::{ChatCommand, ChatReply};
+use self::pictures::{OwnPicture, PictureReply};
+use self::transfers::TransferCommand;
+use crate::chat::validate::{self, Reader};
+use crate::chat::{
+    ChatDiagnostics, ChatError, ChatMessage, HistoryLoad, MessageKey, NewMessage, SearchQuery,
+    SearchResults,
+};
 use crate::engine::SessionId;
 use crate::error::RequestError;
+use crate::pictures::{PictureHash, PictureLookup, PictureStore};
 use crate::request::{BulkRequest, Request};
 use crate::state::{ChangeBatch, SessionState, VoiceDiagnostics};
+use crate::transfer::{NewUpload, TransferError, TransferId};
 
 /// Where the answer to a command goes.
 pub(crate) type Reply<T> = oneshot::Sender<Result<T, RequestError>>;
@@ -61,6 +88,19 @@ pub(crate) enum Command {
     Reconnect,
     /// Disconnect and end the session.
     Close { done: oneshot::Sender<()> },
+    /// Something of the chat: open a chat, send a message, mark as read.
+    Chat(ChatCommand),
+    /// Start or cancel an upload or a download.
+    Transfer(TransferCommand),
+    /// Fetch the profile picture with this hash, which the cache of the
+    /// engine does not hold.
+    FetchPicture(PictureHash),
+    /// Tell the server that the user's profile picture changed: the new
+    /// one, or none.
+    OwnPicture {
+        picture: Option<OwnPicture>,
+        reply: PictureReply,
+    },
 }
 
 /// A handle to one session: requests in, state out. Cloning it is cheap.
@@ -68,6 +108,8 @@ pub struct SessionHandle {
     id: SessionId,
     commands: mpsc::Sender<Command>,
     reader: SessionReader,
+    /// The picture cache of the engine.
+    pictures: Arc<PictureStore>,
 }
 
 impl Clone for SessionHandle {
@@ -76,6 +118,7 @@ impl Clone for SessionHandle {
             id: self.id,
             commands: self.commands.clone(),
             reader: self.reader.clone(),
+            pictures: Arc::clone(&self.pictures),
         }
     }
 }
@@ -93,11 +136,13 @@ impl SessionHandle {
         id: SessionId,
         commands: mpsc::Sender<Command>,
         reader: SessionReader,
+        pictures: Arc<PictureStore>,
     ) -> Self {
         Self {
             id,
             commands,
             reader,
+            pictures,
         }
     }
 
@@ -248,6 +293,484 @@ impl SessionHandle {
         .await
     }
 
+    // -----------------------------------------------------------------
+    // The chat
+    // -----------------------------------------------------------------
+
+    /// Opens the chat of a channel: from now on
+    /// [`SessionState::chats`] holds a window of its messages, kept
+    /// current from the events of the server. Returns once the newest
+    /// page is in the window.
+    ///
+    /// A session has at most
+    /// [`MAX_OPEN_CHATS`](crate::limits::MAX_OPEN_CHATS) chats open:
+    /// opening one more closes the one that was used longest ago. Opening
+    /// a chat that is open only marks it as used.
+    ///
+    /// # Errors
+    ///
+    /// [`ChatError::NoSuchChannel`] for a channel that has no chat. When
+    /// the page could not be fetched ([`ChatError::Request`]), the chat is
+    /// open all the same, empty and not [`loaded`](crate::Chat::loaded);
+    /// it is fetched again by the next call, and by itself once the
+    /// session is connected again.
+    pub async fn open_chat(&self, channel_id: u64) -> Result<(), ChatError> {
+        self.ask_chat(|reply| ChatCommand::Open { channel_id, reply })
+            .await
+    }
+
+    /// Closes a chat. Its window goes; the uploads of its draft and of its
+    /// messages that were not delivered are cancelled.
+    pub async fn close_chat(&self, channel_id: u64) {
+        self.tell(Command::Chat(ChatCommand::Close { channel_id }))
+            .await;
+    }
+
+    /// Fetches the page before the first message of the window. A window
+    /// that grows beyond
+    /// [`MAX_WINDOW_MESSAGES`](crate::limits::MAX_WINDOW_MESSAGES) drops
+    /// its newest rows and remembers that there are newer ones
+    /// ([`Chat::has_newer`](crate::Chat::has_newer)).
+    ///
+    /// # Errors
+    ///
+    /// [`ChatError::NotOpen`], [`ChatError::Busy`] while another page of
+    /// the chat is being fetched, or [`ChatError::Request`].
+    pub async fn load_older(&self, channel_id: u64) -> Result<(), ChatError> {
+        self.load(channel_id, HistoryLoad::Older).await
+    }
+
+    /// Fetches the page after the last message of the window, for a window
+    /// that does not reach the newest message.
+    ///
+    /// # Errors
+    ///
+    /// As [`SessionHandle::load_older`].
+    pub async fn load_newer(&self, channel_id: u64) -> Result<(), ChatError> {
+        self.load(channel_id, HistoryLoad::Newer).await
+    }
+
+    /// Moves the window to a message: the page around it replaces what the
+    /// window held.
+    ///
+    /// # Errors
+    ///
+    /// As [`SessionHandle::load_older`]; `NotFound` inside
+    /// [`ChatError::Request`] when the message does not exist any more.
+    pub async fn jump_to_message(&self, channel_id: u64, message_id: u64) -> Result<(), ChatError> {
+        self.load(channel_id, HistoryLoad::Around(message_id)).await
+    }
+
+    /// Moves the window back to the newest messages. This is also how a
+    /// window is brought up to date by hand.
+    ///
+    /// # Errors
+    ///
+    /// As [`SessionHandle::load_older`].
+    pub async fn jump_to_latest(&self, channel_id: u64) -> Result<(), ChatError> {
+        self.load(channel_id, HistoryLoad::Newest).await
+    }
+
+    async fn load(&self, channel_id: u64, load: HistoryLoad) -> Result<(), ChatError> {
+        self.ask_chat(|reply| ChatCommand::Load {
+            channel_id,
+            load,
+            reply,
+        })
+        .await
+    }
+
+    /// The user read a channel up to a message. The unread marker of the
+    /// channel ([`SessionState::read_states`]) moves at once, forward only
+    /// and not past the newest message; the server is told after
+    /// [`MARK_READ_DELAY`](crate::limits::MARK_READ_DELAY), so that a
+    /// marker that moves while the user scrolls is one request. A server
+    /// that refuses puts the marker back.
+    ///
+    /// The chat of the channel need not be open.
+    pub async fn mark_read(&self, channel_id: u64, message_id: u64) {
+        self.tell(Command::Chat(ChatCommand::MarkRead {
+            channel_id,
+            message_id,
+        }))
+        .await;
+    }
+
+    /// Sends a message in an open chat. The message is a row of the window
+    /// when this returns, with the key returned and the delivery
+    /// [`Delivery::Sending`](crate::Delivery::Sending). What becomes of it
+    /// is state: the row is replaced by the message of the server, or its
+    /// delivery turns to [`Delivery::Failed`](crate::Delivery::Failed)
+    /// with the reason.
+    ///
+    /// A message with attachments is sent once every upload it names is
+    /// complete.
+    ///
+    /// # Errors
+    ///
+    /// Nothing was queued: the text breaks a rule of the protocol
+    /// ([`ChatError::Text`], with the error the server would find), the
+    /// message has too many attachments or mentions, an attachment is not
+    /// an upload of this chat's draft, the chat is not open, too many
+    /// messages of the chat wait already, or the server said to wait
+    /// ([`ChatError::SlowMode`]).
+    pub async fn send_message(
+        &self,
+        channel_id: u64,
+        message: NewMessage,
+    ) -> Result<MessageKey, ChatError> {
+        self.ask_chat(|reply| ChatCommand::Send {
+            channel_id,
+            message,
+            reply,
+        })
+        .await
+    }
+
+    /// Sends a failed message again.
+    ///
+    /// # Errors
+    ///
+    /// [`ChatError::NoSuchMessage`] when the key names no failed message
+    /// of the chat, [`ChatError::NotOpen`], or [`ChatError::SlowMode`].
+    pub async fn retry_message(&self, channel_id: u64, key: MessageKey) -> Result<(), ChatError> {
+        self.ask_chat(|reply| ChatCommand::Retry {
+            channel_id,
+            key,
+            reply,
+        })
+        .await
+    }
+
+    /// Drops a message that failed, or one that still waits for its
+    /// uploads. Its uploads are cancelled.
+    ///
+    /// # Errors
+    ///
+    /// [`ChatError::NoSuchMessage`] when the key names no such message, or
+    /// one whose request is under way; [`ChatError::NotOpen`].
+    pub async fn discard_message(&self, channel_id: u64, key: MessageKey) -> Result<(), ChatError> {
+        self.ask_chat(|reply| ChatCommand::Discard {
+            channel_id,
+            key,
+            reply,
+        })
+        .await
+    }
+
+    /// Replaces the text and the mentions of one of the user's messages.
+    /// The window follows before this returns.
+    ///
+    /// # Errors
+    ///
+    /// [`ChatError::Text`] for text that breaks a rule,
+    /// [`ChatError::TooManyMentions`], or what the server answered
+    /// ([`ChatError::Request`]).
+    pub async fn edit_message(
+        &self,
+        channel_id: u64,
+        message_id: u64,
+        text: &str,
+        mentions: v2::Mentions,
+    ) -> Result<(), ChatError> {
+        let state = self.state();
+        // A message that has attachments may have no text; of a message
+        // the window does not hold that is not known, and the server
+        // decides.
+        let attachments = state
+            .chats
+            .get(channel_id)
+            .and_then(|chat| chat.message(message_id).map(|row| row.attachments.len()))
+            .unwrap_or(1);
+        let max_chars = text::max_message_chars(state.settings.max_message_chars);
+        text::message(text, max_chars, attachments)?;
+        if mentions.user_ids.len() + mentions.role_ids.len()
+            > parties_proto::limits::MAX_MENTIONS_PER_MESSAGE
+        {
+            return Err(ChatError::TooManyMentions);
+        }
+        self.request(v2::EditMessage {
+            message_id,
+            text: text.to_owned(),
+            mentions: Some(mentions),
+        })
+        .await?;
+        Ok(())
+    }
+
+    /// Deletes a message: the user's own, or with `ManageMessages`
+    /// anyone's.
+    ///
+    /// # Errors
+    ///
+    /// What the server answered.
+    pub async fn delete_message(&self, message_id: u64) -> Result<(), ChatError> {
+        Ok(self.request(v2::DeleteMessage { message_id }).await?)
+    }
+
+    /// Reacts to a message with an emoji.
+    ///
+    /// # Errors
+    ///
+    /// [`ChatError::Text`] for text that is no emoji, or what the server
+    /// answered.
+    pub async fn add_reaction(&self, message_id: u64, emoji: &str) -> Result<(), ChatError> {
+        text::reaction_emoji(emoji)?;
+        Ok(self
+            .request(v2::AddReaction {
+                message_id,
+                emoji: emoji.to_owned(),
+            })
+            .await?)
+    }
+
+    /// Takes the user's reaction back.
+    ///
+    /// # Errors
+    ///
+    /// As [`SessionHandle::add_reaction`].
+    pub async fn remove_reaction(&self, message_id: u64, emoji: &str) -> Result<(), ChatError> {
+        text::reaction_emoji(emoji)?;
+        Ok(self
+            .request(v2::RemoveReaction {
+                message_id,
+                emoji: emoji.to_owned(),
+                user_id: 0,
+            })
+            .await?)
+    }
+
+    /// Pins a message in its channel, or removes the pin.
+    ///
+    /// # Errors
+    ///
+    /// What the server answered.
+    pub async fn set_pinned(&self, message_id: u64, pinned: bool) -> Result<(), ChatError> {
+        if pinned {
+            Ok(self.request(v2::PinMessage { message_id }).await?)
+        } else {
+            Ok(self.request(v2::UnpinMessage { message_id }).await?)
+        }
+    }
+
+    /// The user is typing in an open chat. Call it as often as keys are
+    /// pressed: the server is told at most every
+    /// [`TYPING_INTERVAL`](crate::limits::TYPING_INTERVAL), and sending
+    /// the message ends it.
+    pub async fn typing(&self, channel_id: u64) {
+        self.tell(Command::Chat(ChatCommand::Typing { channel_id }))
+            .await;
+    }
+
+    /// Searches the messages the member may read. The result is a page and
+    /// is not kept: [`SearchQuery::before_id`] continues behind it.
+    ///
+    /// # Errors
+    ///
+    /// [`ChatError::Text`] for a query that is empty, too long or holds a
+    /// character that is not allowed; otherwise what the server answered.
+    pub async fn search_messages(&self, query: SearchQuery) -> Result<SearchResults, ChatError> {
+        let words = text::search_query(&query.text)?.into_owned();
+        let page = self
+            .fetch(v2::SearchMessages {
+                query: words,
+                channel_id: query.channel_id.unwrap_or(0),
+                author_id: query.author_id.unwrap_or(0),
+                has_attachment: query.has_attachment,
+                before_id: query.before_id.unwrap_or(0),
+                limit: query.limit,
+            })
+            .await?;
+        let (messages, dropped) = self.rows(page.messages, query.channel_id);
+        Ok(SearchResults {
+            messages,
+            reached_end: page.reached_end,
+            dropped,
+        })
+    }
+
+    /// The pinned messages of a channel, newest first: all of them, at
+    /// most fifty. The list is not kept.
+    ///
+    /// # Errors
+    ///
+    /// What the server answered.
+    pub async fn pinned_messages(&self, channel_id: u64) -> Result<Vec<ChatMessage>, ChatError> {
+        let page = self.fetch(v2::FetchPins { channel_id }).await?;
+        Ok(self.rows(page.messages, Some(channel_id)).0)
+    }
+
+    /// Turns the messages of a page into rows, leaving out those that
+    /// break a rule of the protocol; returns how many were left out.
+    fn rows(
+        &self,
+        messages: Vec<v2::Message>,
+        channel_id: Option<u64>,
+    ) -> (Vec<ChatMessage>, usize) {
+        let reader = Reader::of(&self.state());
+        let wanted = messages.len();
+        let rows: Vec<ChatMessage> = messages
+            .into_iter()
+            .filter_map(|message| validate::message(message, channel_id, &reader).ok())
+            .collect();
+        let dropped = wanted - rows.len();
+        (rows, dropped)
+    }
+
+    /// What the server sent about the chat that the session did not keep.
+    #[must_use]
+    pub fn chat_diagnostics(&self) -> ChatDiagnostics {
+        self.reader.chat_diagnostics()
+    }
+
+    // -----------------------------------------------------------------
+    // Files
+    // -----------------------------------------------------------------
+
+    /// Adds a file to the message being written in an open chat and starts
+    /// to upload it. The upload is a row of
+    /// [`SessionState::transfers`] and of the chat's draft
+    /// ([`Chat::uploads`](crate::Chat::uploads)) when this returns; name
+    /// it in [`NewMessage::attachments`] to send it. An upload that no
+    /// message is sent with is cancelled when its chat closes or the
+    /// session ends.
+    ///
+    /// # Errors
+    ///
+    /// [`TransferError::NotOpen`], [`TransferError::TooMany`], or a name
+    /// or media type that is not allowed. Everything that happens later
+    /// (a file that cannot be read, a server that refuses the size) is
+    /// the status of the row.
+    pub async fn upload(
+        &self,
+        channel_id: u64,
+        upload: NewUpload,
+    ) -> Result<TransferId, TransferError> {
+        self.ask_transfer(|reply| TransferCommand::Upload {
+            channel_id,
+            upload,
+            reply,
+        })
+        .await
+    }
+
+    /// Fetches an attachment to `path`, which the caller chose: a user
+    /// through a file dialog. The engine makes no path from the name an
+    /// attachment has. The file is written next to `path` with `.part`
+    /// appended and renamed once it is whole and has the hash of the
+    /// attachment; a partial file from an earlier attempt is continued.
+    ///
+    /// The download is a row of [`SessionState::transfers`] when this
+    /// returns.
+    ///
+    /// # Errors
+    ///
+    /// [`TransferError::BadAttachment`] or [`TransferError::TooMany`].
+    pub async fn download(
+        &self,
+        attachment: &v2::Attachment,
+        path: impl Into<PathBuf>,
+    ) -> Result<TransferId, TransferError> {
+        let attachment = attachment.clone();
+        let path = path.into();
+        self.ask_transfer(|reply| TransferCommand::Download {
+            attachment,
+            path,
+            reply,
+        })
+        .await
+    }
+
+    /// Cancels a transfer, or removes the row of one that ended. The row
+    /// is gone once nothing of the transfer is left: the server dropped
+    /// the upload, the partial file of the download is deleted. Returns
+    /// whether there was such a transfer.
+    pub async fn cancel_transfer(&self, id: TransferId) -> bool {
+        let (reply, answer) = oneshot::channel();
+        let command = Command::Transfer(TransferCommand::Cancel { id, reply });
+        self.commands.send(command).await.is_ok() && answer.await.unwrap_or(false)
+    }
+
+    async fn ask_transfer(
+        &self,
+        command: impl FnOnce(transfers::TransferReply) -> TransferCommand,
+    ) -> Result<TransferId, TransferError> {
+        let (reply, answer) = oneshot::channel();
+        self.commands
+            .send(Command::Transfer(command(reply)))
+            .await
+            .map_err(|_| TransferError::Disconnected)?;
+        answer.await.map_err(|_| TransferError::Disconnected)?
+    }
+
+    // -----------------------------------------------------------------
+    // Pictures
+    // -----------------------------------------------------------------
+
+    /// The profile picture of a member: the bytes when the engine holds
+    /// them, otherwise "not yet", and then a fetch is under way and
+    /// [`Change::Picture`](crate::Change::Picture) says when to ask again.
+    /// Never waits.
+    #[must_use]
+    pub fn picture_of(&self, user_id: u64) -> PictureLookup {
+        let state = self.state();
+        let hash = state
+            .member(user_id)
+            .and_then(|member| PictureHash::from_slice(&member.picture_sha512));
+        hash.map_or(PictureLookup::None, |hash| self.picture(hash))
+    }
+
+    /// The profile picture with this hash; see
+    /// [`SessionHandle::picture_of`]. The hash is one a member record of
+    /// this session's server carries: the server is asked for it.
+    #[must_use]
+    pub fn picture(&self, hash: PictureHash) -> PictureLookup {
+        let now = Instant::now();
+        let held = self.pictures.with(|cache| match cache.get(&hash) {
+            Some(picture) => Some(PictureLookup::Ready(picture)),
+            None if cache.is_missing(&hash, now) => Some(PictureLookup::Unavailable),
+            None => None,
+        });
+        held.unwrap_or_else(|| {
+            // A queue that is full asks again with the next lookup.
+            let _ = self.commands.try_send(Command::FetchPicture(hash));
+            PictureLookup::Pending
+        })
+    }
+
+    /// Tells the server about the user's new picture, or that there is
+    /// none.
+    pub(crate) async fn own_picture(
+        &self,
+        picture: Option<OwnPicture>,
+    ) -> Result<(), crate::pictures::PictureError> {
+        let (reply, answer) = oneshot::channel();
+        self.commands
+            .send(Command::OwnPicture { picture, reply })
+            .await
+            .map_err(|_| RequestError::NoSuchSession)?;
+        answer.await.map_err(|_| RequestError::Disconnected)?
+    }
+
+    /// Queues a command of the chat and waits for its answer.
+    async fn ask_chat<T>(
+        &self,
+        command: impl FnOnce(ChatReply<T>) -> ChatCommand,
+    ) -> Result<T, ChatError> {
+        let (reply, answer) = oneshot::channel();
+        self.commands
+            .send(Command::Chat(command(reply)))
+            .await
+            .map_err(|_| RequestError::NoSuchSession)?;
+        answer.await.map_err(|_| RequestError::Disconnected)?
+    }
+
+    /// Queues a command nobody waits for. An error means the session has
+    /// ended.
+    async fn tell(&self, command: Command) {
+        let _ = self.commands.send(command).await;
+    }
+
     /// Asks the session to connect again now.
     pub(crate) async fn reconnect(&self) -> bool {
         self.commands.send(Command::Reconnect).await.is_ok()
@@ -294,6 +817,7 @@ pub struct SessionReader {
     /// Never read: new subscribers are made from it.
     changes: broadcast::Receiver<ChangeBatch>,
     diagnostics: watch::Receiver<VoiceDiagnostics>,
+    chat_diagnostics: watch::Receiver<ChatDiagnostics>,
 }
 
 impl Clone for SessionReader {
@@ -302,6 +826,7 @@ impl Clone for SessionReader {
             snapshot: self.snapshot.clone(),
             changes: self.changes.resubscribe(),
             diagnostics: self.diagnostics.clone(),
+            chat_diagnostics: self.chat_diagnostics.clone(),
         }
     }
 }
@@ -317,12 +842,22 @@ impl SessionReader {
         snapshot: watch::Receiver<Arc<SessionState>>,
         changes: broadcast::Receiver<ChangeBatch>,
         diagnostics: watch::Receiver<VoiceDiagnostics>,
+        chat_diagnostics: watch::Receiver<ChatDiagnostics>,
     ) -> Self {
         Self {
             snapshot,
             changes,
             diagnostics,
+            chat_diagnostics,
         }
+    }
+
+    /// What the server sent about the chat, files and pictures that the
+    /// session did not keep, counted since the session began. Like the
+    /// voice diagnostics they are not part of the snapshot.
+    #[must_use]
+    pub fn chat_diagnostics(&self) -> ChatDiagnostics {
+        *self.chat_diagnostics.borrow()
     }
 
     /// The diagnostics of the session's voice, as last sampled: the

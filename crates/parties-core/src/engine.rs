@@ -7,7 +7,9 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use parties_identity::PublicKey;
-use parties_store::{PartyAddress, PartyId, Store};
+use parties_proto::bytes::Bytes;
+use parties_proto::v2::PictureFormat;
+use parties_store::{PartyAddress, PartyId, PictureType, Store};
 use parties_transport::{ClientConfig, ClientEndpoint, EndpointError};
 use tokio::runtime::Handle;
 use tokio::sync::watch;
@@ -17,9 +19,11 @@ use crate::audio::service::AudioService;
 use crate::connect::{Connect, ServerRef};
 use crate::error::{ConnectError, EngineError, RequestError};
 use crate::limits::{BULK_TIMEOUT, REQUEST_TIMEOUT};
+use crate::pictures::{self, Picture, PictureError, PictureHash, PictureStore, PictureUpdate};
 use crate::platform::PlatformServices;
 use crate::reconnect::ReconnectPolicy;
 use crate::request::{BulkRequest, Request};
+use crate::session::pictures::OwnPicture;
 use crate::session::{SessionHandle, SessionReader};
 use crate::state::ConnectionState;
 use crate::voice::microphone::Microphone;
@@ -133,6 +137,9 @@ pub(crate) struct Shared {
     /// Which session has the microphone. Taken after `registry`, never
     /// before it.
     microphone: Mutex<Microphone>,
+    /// The profile pictures the engine holds, by hash: one cache for all
+    /// sessions.
+    pub pictures: Arc<PictureStore>,
 }
 
 /// Takes a lock that only guards plain data. A panic while it was held
@@ -176,6 +183,11 @@ impl Shared {
         let endpoint = Arc::new(ClientEndpoint::bind(local, self.config.transport.clone())?);
         endpoints[slot] = Some(Arc::clone(&endpoint));
         Ok(endpoint)
+    }
+
+    /// The picture cache, for a session's handle.
+    pub(crate) fn pictures(&self) -> Arc<PictureStore> {
+        Arc::clone(&self.pictures)
     }
 
     /// A receiver that turns `true` when the engine is dropped.
@@ -388,6 +400,7 @@ impl Engine {
                 shutdown: watch::Sender::new(false),
                 audio,
                 microphone: Mutex::new(Microphone::default()),
+                pictures: Arc::new(PictureStore::new()),
             }),
         })
     }
@@ -526,6 +539,111 @@ impl Engine {
         work: impl FnOnce(&mut Store) -> R + Send + 'static,
     ) -> Option<R> {
         self.shared.with_store(move |store, _| work(store)).await
+    }
+
+    /// Makes a file the user's profile picture
+    /// (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md`
+    /// section 3). The file comes cropped and encoded: 256 by 256 pixels,
+    /// JPEG or PNG, at most 128 KiB. The engine checks exactly that, and
+    /// decodes nothing.
+    ///
+    /// The picture is stored in the client database, and every session
+    /// that is connected tells its server the new hash and sends the bytes
+    /// when the server asks for them. A session that is not connected
+    /// presents the picture when it next signs in.
+    ///
+    /// # Errors
+    ///
+    /// A [`PictureError`] for a file that is not a picture as above;
+    /// nothing was stored or sent then. What each server answered is in
+    /// the result.
+    pub async fn set_picture(&self, bytes: Bytes) -> Result<PictureUpdate, PictureError> {
+        let format = pictures::check_own(&bytes)?;
+        let hash = PictureHash::of(&bytes);
+        let stored = {
+            let bytes = bytes.clone();
+            self.shared
+                .with_store(move |store, platform| {
+                    store.set_profile_picture(&bytes, platform.now())
+                })
+                .await
+        };
+        // The store sniffs the type itself; the two must agree.
+        let agreed = match stored {
+            Some(Ok(info)) => {
+                (info.picture_type == PictureType::Png) == (format == PictureFormat::Png)
+            }
+            Some(Err(_)) | None => false,
+        };
+        if !agreed {
+            return Err(PictureError::Store);
+        }
+        self.shared.pictures.with(|cache| {
+            cache.insert(
+                hash,
+                Picture {
+                    format,
+                    bytes: bytes.clone(),
+                },
+            );
+        });
+        let picture = OwnPicture {
+            hash,
+            format,
+            bytes,
+        };
+        Ok(PictureUpdate {
+            hash: Some(hash),
+            sessions: self.tell_picture(Some(picture)).await,
+        })
+    }
+
+    /// Goes back to having no profile picture: the client database drops
+    /// it, and every connected session tells its server.
+    ///
+    /// # Errors
+    ///
+    /// [`PictureError::Store`] when the client database failed.
+    pub async fn remove_picture(&self) -> Result<PictureUpdate, PictureError> {
+        let removed = self
+            .shared
+            .with_store(|store, _| store.remove_profile_picture())
+            .await;
+        if !matches!(removed, Some(Ok(_))) {
+            return Err(PictureError::Store);
+        }
+        Ok(PictureUpdate {
+            hash: None,
+            sessions: self.tell_picture(None).await,
+        })
+    }
+
+    /// Tells the server of every connected session about the user's
+    /// picture, one after the other.
+    async fn tell_picture(
+        &self,
+        picture: Option<OwnPicture>,
+    ) -> Vec<(SessionId, Result<(), PictureError>)> {
+        let mut told = Vec::new();
+        for id in self.sessions() {
+            let Some(session) = self.shared.handle(id) else {
+                continue;
+            };
+            if !session.state().connection.is_connected() {
+                continue;
+            }
+            told.push((id, session.own_picture(picture.clone()).await));
+        }
+        told
+    }
+
+    /// How many profile pictures the engine holds in memory, and how many
+    /// bytes they are. Both are bounded
+    /// ([`MAX_CACHED_PICTURES`](crate::limits::MAX_CACHED_PICTURES),
+    /// [`PICTURE_CACHE_BYTES`](crate::limits::PICTURE_CACHE_BYTES)).
+    #[must_use]
+    pub fn picture_cache_usage(&self) -> (usize, usize) {
+        self.shared.pictures.usage()
     }
 
     /// Gives the microphone to one session, or to none. Returns whether

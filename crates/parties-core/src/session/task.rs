@@ -11,7 +11,15 @@
 //!   attempt, the tick of the speaking rows;
 //! - voice ([`super::media`]): datagrams of the server, the audio worker
 //!   saying that it has encoded packets, and the microphone moving to or
-//!   from this session.
+//!   from this session;
+//! - the chat ([`super::chat`]): pages of history arriving on their bulk
+//!   streams, read markers that are due, typing rows that end;
+//! - transfers ([`super::transfers`]): the steps of uploads and downloads
+//!   ending, and the clock that samples how far they are.
+//!
+//! What an input makes possible is started at the end of its round, in one
+//! place ([`SessionTask::pump`]): a message whose uploads are complete is
+//! sent, the next transfer starts, the next pictures are asked for.
 //!
 //! After every input that changed something it publishes one new snapshot
 //! and one batch of changes.
@@ -45,20 +53,25 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until, timeout};
 
+use super::chat::{ChatEffect, ChatHub};
 use super::link::{self, Credentials};
 use super::media::Media;
+use super::pictures::{OwnPicture, PictureJobs, PictureReply};
+use super::transfers::Transfers;
 use super::{Command, Reply};
+use crate::chat::{ChatDiagnostics, MessageKey};
 use crate::engine::{EngineState, SessionId, Shared};
 use crate::error::RequestError;
 use crate::limits::{
     DATAGRAM_READ_BATCH, MAX_BULK_STREAMS, MAX_IN_FLIGHT_REQUESTS, MAX_QUEUED_BULK_REQUESTS,
-    MAX_REQUEST_OUTBOX_BYTES, SPEAKING_TICK,
+    MAX_REQUEST_OUTBOX_BYTES, SPEAKING_TICK, TRANSFER_PROGRESS_INTERVAL,
 };
 use crate::reconnect::{Reconnect, Step, Verdict, verdict_of_loss};
 use crate::state::{
-    Change, ChangeBatch, ConnectionState, DisconnectReason, EventFault, SessionState,
+    Change, ChangeBatch, ConnectionState, DisconnectReason, EventFault, Row, SessionState,
     VoiceDiagnostics,
 };
+use crate::transfer::TransferId;
 
 /// Acknowledges a `Close` command once the session is gone.
 type Done = Option<oneshot::Sender<()>>;
@@ -102,6 +115,8 @@ enum Effect {
         muted: Option<bool>,
         deafened: Option<bool>,
     },
+    /// A message of an open chat changed.
+    Chat(ChatEffect),
 }
 
 impl Effect {
@@ -118,7 +133,7 @@ impl Effect {
                 muted: flags.self_muted,
                 deafened: flags.self_deafened,
             },
-            _ => Self::None,
+            body => ChatEffect::of(body).map_or(Self::None, Self::Chat),
         }
     }
 }
@@ -127,13 +142,13 @@ impl Effect {
 /// when the server refuses: for each flag that was set, the value before
 /// and the value asked for.
 #[derive(Clone, Copy, Default)]
-struct FlagsUndo {
+pub(super) struct FlagsUndo {
     muted: Option<(bool, bool)>,
     deafened: Option<(bool, bool)>,
 }
 
 /// Who waits for a response.
-enum Answer {
+pub(super) enum Answer {
     /// A caller of `request`.
     Caller(Reply<Response>),
     /// A caller of `set_muted` or `set_deafened`.
@@ -147,6 +162,20 @@ enum Answer {
     /// The session itself: leaving the voice channel because the
     /// microphone went to another session.
     Yield,
+    /// The session itself: a message of the user.
+    ChatSend { channel_id: u64, key: MessageKey },
+    /// The session itself: a read marker that went through the queue.
+    ChatAck { channel_id: u64 },
+    /// The session itself: the announcement of an upload.
+    UploadBegin { id: TransferId, attempt: u64 },
+    /// A caller who changed the user's picture.
+    Profile {
+        picture: Option<OwnPicture>,
+        reply: PictureReply,
+    },
+    /// Nobody: a typing notice, a read marker that did not go through the
+    /// queue.
+    Quiet,
 }
 
 /// Whether a failed change of the flags is undone. After a refusal the
@@ -179,22 +208,40 @@ struct Pending {
     kind: RequestKind,
 }
 
+/// Who waits for the result of a bulk request.
+pub(super) enum BulkAnswer {
+    /// A caller of `fetch`.
+    Caller(Reply<Response>),
+    /// The session itself: a page of the history of an open chat.
+    History { channel_id: u64 },
+    /// The session itself: profile pictures.
+    Pictures { request: v2::FetchPicture },
+}
+
 /// A bulk request that waits for a free stream.
-struct BulkJob {
-    body: Body,
-    reply: Reply<Response>,
+pub(super) struct BulkJob {
+    pub(super) body: Body,
+    pub(super) answer: BulkAnswer,
+}
+
+/// The result of a bulk request of the session itself.
+struct BulkDone {
+    answer: BulkAnswer,
+    result: Result<Response, RequestError>,
 }
 
 /// What belongs to one connection: the requests under way on it.
-struct Wire {
+pub(super) struct Wire {
     /// At most [`MAX_IN_FLIGHT_REQUESTS`].
     pending: BTreeMap<u32, Pending>,
     /// When each pending request gives up, oldest first. An entry whose
     /// request was answered is skipped.
     deadlines: VecDeque<(Instant, u32)>,
     last_id: u32,
-    /// At most [`MAX_BULK_STREAMS`] at once.
-    bulk: JoinSet<()>,
+    /// At most [`MAX_BULK_STREAMS`] at once. A request of a caller answers
+    /// the caller and returns nothing; one of the session returns its
+    /// result.
+    bulk: JoinSet<Option<BulkDone>>,
     /// At most [`MAX_QUEUED_BULK_REQUESTS`].
     queued: VecDeque<BulkJob>,
 }
@@ -234,6 +281,17 @@ impl Wire {
     }
 }
 
+/// One connection as the session task holds it: the connection, the
+/// writing end of its control stream, and the requests under way.
+pub(super) struct Live {
+    pub(super) connection: Connection,
+    control: FrameWriter<ClientFrame>,
+    wire: Wire,
+    /// The control stream failed while a request was queued: the
+    /// connection is of no further use, and the session loop ends it.
+    broken: Option<StreamError>,
+}
+
 /// Resolves when the engine is gone.
 async fn stopped(shutdown: &mut watch::Receiver<bool>) {
     // An error means the sender is gone, which is the same news.
@@ -267,16 +325,16 @@ fn after(instant: Instant, duration: Duration) -> Instant {
 
 /// The task of one session.
 pub(crate) struct SessionTask {
-    id: SessionId,
-    shared: Arc<Shared>,
+    pub(super) id: SessionId,
+    pub(super) shared: Arc<Shared>,
     commands: mpsc::Receiver<Command>,
     shutdown: watch::Receiver<bool>,
     /// The only copy of the state that changes.
-    state: SessionState,
+    pub(super) state: SessionState,
     snapshot: watch::Sender<Arc<SessionState>>,
     changes: broadcast::Sender<ChangeBatch>,
     /// What changed since the last snapshot was published.
-    batch: Vec<Change>,
+    pub(super) batch: Vec<Change>,
     reconnect: Reconnect,
     /// The origin of the clock the reconnect machine is given.
     origin: Instant,
@@ -293,6 +351,30 @@ pub(crate) struct SessionTask {
     /// The session was told to leave its voice channel for another
     /// session and the server has not answered yet.
     yielding: bool,
+    /// The open chats.
+    pub(super) chat: ChatHub,
+    /// The chats whose window fell behind the events while a page was
+    /// fetched: the newest page is fetched again. At most one entry per
+    /// open chat.
+    pub(super) chat_stale: Vec<u64>,
+    chat_diagnostics: watch::Sender<ChatDiagnostics>,
+    /// The uploads and downloads.
+    pub(super) transfers: Transfers,
+    /// The profile pictures to fetch and to send.
+    pub(super) pictures: PictureJobs,
+}
+
+/// Where a session task publishes: the sending ends of what a
+/// [`SessionReader`](super::SessionReader) reads.
+pub(crate) struct Outputs {
+    /// The latest state.
+    pub snapshot: watch::Sender<Arc<SessionState>>,
+    /// What changed, batch by batch.
+    pub changes: broadcast::Sender<ChangeBatch>,
+    /// The diagnostics of the voice.
+    pub diagnostics: watch::Sender<VoiceDiagnostics>,
+    /// What a server sent about the chat that was not kept.
+    pub chat_diagnostics: watch::Sender<ChatDiagnostics>,
 }
 
 impl SessionTask {
@@ -301,10 +383,14 @@ impl SessionTask {
         shared: Arc<Shared>,
         commands: mpsc::Receiver<Command>,
         state: SessionState,
-        snapshot: watch::Sender<Arc<SessionState>>,
-        changes: broadcast::Sender<ChangeBatch>,
-        diagnostics: watch::Sender<VoiceDiagnostics>,
+        outputs: Outputs,
     ) -> Self {
+        let Outputs {
+            snapshot,
+            changes,
+            diagnostics,
+            chat_diagnostics,
+        } = outputs;
         let shutdown = shared.shutdown();
         let reconnect = Reconnect::new(shared.config.reconnect, Duration::ZERO);
         let media = Media::new(id, shared.config.transport.profile.datagram_send_buffer);
@@ -326,6 +412,11 @@ impl SessionTask {
             engine,
             diagnostics,
             yielding: false,
+            chat: ChatHub::new(),
+            chat_stale: Vec::new(),
+            chat_diagnostics,
+            transfers: Transfers::new(),
+            pictures: PictureJobs::new(),
         }
     }
 
@@ -337,6 +428,9 @@ impl SessionTask {
         if !matches!(self.state.connection, ConnectionState::Disconnected(_)) {
             self.set_connection(ConnectionState::Disconnected(DisconnectReason::Local));
         }
+        // The session is over for good: nothing of it moves any more, and
+        // the uploads of messages that were never sent go with it.
+        self.transfers_shutdown();
         self.publish();
         self.shared.unregister(self.id);
         if let Some(done) = done {
@@ -424,7 +518,35 @@ impl SessionTask {
                         }
                     }
                 },
+                Some(output) = self.transfers.workers.join_next(), if !self.transfers.workers.is_empty() => {
+                    self.worker_ended(output);
+                }
             }
+            self.pump(None);
+            self.publish();
+        }
+    }
+
+    /// A step of a transfer ended, or was aborted.
+    fn worker_ended(
+        &mut self,
+        output: Result<super::transfers::WorkerOutput, tokio::task::JoinError>,
+    ) {
+        // An aborted step reports nothing: its transfer was removed.
+        if let Ok(output) = output {
+            self.transfer_output(output);
+        }
+    }
+
+    /// Starts what the last input made possible: the next steps of the
+    /// transfers, the messages whose uploads are complete, the next
+    /// request for pictures. Without a connection only a file can be
+    /// read; a message that waits for nothing but the connection fails.
+    fn pump(&mut self, mut live: Option<&mut Live>) {
+        self.transfers_pump(live.as_deref_mut());
+        self.chat_pump(live.as_deref_mut());
+        if let Some(live) = live {
+            self.pictures_pump(live);
         }
     }
 
@@ -460,7 +582,12 @@ impl SessionTask {
                         Some(Idle::Reconnect | Idle::Due) | None => {}
                     },
                 },
+                Some(output) = self.transfers.workers.join_next(), if !self.transfers.workers.is_empty() => {
+                    self.worker_ended(output);
+                }
             }
+            self.pump(None);
+            self.publish();
         }
     }
 
@@ -469,6 +596,25 @@ impl SessionTask {
         match command {
             Command::Request { reply, .. } | Command::Bulk { reply, .. } => {
                 let _ = reply.send(Err(RequestError::NotConnected));
+                None
+            }
+            // The chat goes on without a connection as far as it can: a
+            // chat opens empty, a read marker moves and is sent later, a
+            // message fails.
+            Command::Chat(command) => {
+                self.chat_command(None, command);
+                None
+            }
+            Command::Transfer(command) => {
+                self.transfer_command(command);
+                None
+            }
+            Command::FetchPicture(hash) => {
+                self.picture_wanted(hash);
+                None
+            }
+            Command::OwnPicture { picture, reply } => {
+                self.own_picture(None, picture, reply);
                 None
             }
             Command::VoiceFlags {
@@ -502,13 +648,18 @@ impl SessionTask {
     async fn serve(&mut self, link: ClientSession, fresh_snapshot: bool) -> Ended {
         let ClientSession {
             connection,
-            mut control_tx,
+            control_tx,
             mut control_rx,
             accepted,
             ready,
             ..
         } = link;
-        let mut wire = Wire::new();
+        let mut live = Live {
+            connection,
+            control: control_tx,
+            wire: Wire::new(),
+            broken: None,
+        };
         self.reconnect.signed_in(self.now());
 
         if fresh_snapshot {
@@ -516,9 +667,15 @@ impl SessionTask {
             self.batch.push(Change::Reset);
             self.batch.push(Change::Connection);
             self.record_connected();
-            if let Err(error) = self.rejoin(&mut control_tx, &mut wire) {
-                return Ended::Lost(write_failed(&connection, &FrameWriteError::Stream(error)));
-            }
+            self.rejoin(&mut live);
+            // The open chats are brought up to date, and the read markers
+            // the server did not confirm are sent again.
+            self.chat_reconnected(&mut live);
+        }
+        if accepted.picture_wanted {
+            // The server does not hold the picture the session signed in
+            // with (docs/rust-rewrite/13 section 3.2).
+            self.picture_requested();
         }
         self.publish();
 
@@ -527,63 +684,65 @@ impl SessionTask {
         let audio = &shared.audio;
         let mut ticker = interval(SPEAKING_TICK);
         ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        // How far the transfers are, sampled while bytes move.
+        let mut progress = interval(TRANSFER_PROGRESS_INTERVAL);
+        progress.set_missed_tick_behavior(MissedTickBehavior::Delay);
         // Turned off when reading a datagram fails: the connection is
         // gone, and the control stream says why.
         let mut datagrams = true;
         self.media_stale = true;
-        if let Err(error) = self.sync_media(&mut control_tx, &mut wire) {
-            return self.ended(
-                Ended::Lost(write_failed(&connection, &FrameWriteError::Stream(error))),
-                wire,
-            );
+        self.sync_media(&mut live);
+        self.pump(Some(&mut live));
+        if let Some(error) = live.broken.take() {
+            let lost = write_failed(&live.connection, &FrameWriteError::Stream(error));
+            return self.ended(Ended::Lost(lost), live);
         }
+        self.publish();
 
         let ended = loop {
-            let deadline = wire.next_deadline();
+            let deadline = live.wire.next_deadline();
+            let chat_timer = self.chat.next_timer();
             tokio::select! {
                 () = stopped(&mut self.shutdown) => {
-                    connection.close(CloseCode::Normal);
+                    live.connection.close(CloseCode::Normal);
                     break Ended::Shutdown(None);
                 }
                 frame = control_rx.next() => match frame {
                     Ok(Some(frame)) => {
-                        if let Err(fault) = self.incoming(frame, &mut wire) {
+                        if let Err(fault) = self.incoming(frame, &mut live) {
                             tracing::warn!(session = self.id.get(), ?fault, "the server sent events that cannot be applied");
-                            connection.close(CloseCode::ProtocolViolation);
+                            live.connection.close(CloseCode::ProtocolViolation);
                             break Ended::Lost(Verdict::Stop(DisconnectReason::ServerFault));
                         }
                     }
                     // The control stream lives as long as the connection.
                     Ok(None) => {
-                        connection.close(CloseCode::ProtocolViolation);
+                        live.connection.close(CloseCode::ProtocolViolation);
                         break Ended::Lost(Verdict::Stop(DisconnectReason::ServerFault));
                     }
-                    Err(error) => break Ended::Lost(read_failed(&connection, &error)),
+                    Err(error) => break Ended::Lost(read_failed(&live.connection, &error)),
                 },
-                flushed = control_tx.flush(), if control_tx.pending_len() > 0 => {
+                flushed = live.control.flush(), if live.control.pending_len() > 0 => {
                     if let Err(error) = flushed {
-                        break Ended::Lost(write_failed(&connection, &error));
+                        break Ended::Lost(write_failed(&live.connection, &error));
                     }
                 }
                 command = self.commands.recv() => match command {
                     None => {
-                        connection.close(CloseCode::Normal);
+                        live.connection.close(CloseCode::Normal);
                         break Ended::Shutdown(None);
                     }
                     Some(Command::Close { done }) => {
-                        connection.close(CloseCode::Normal);
+                        live.connection.close(CloseCode::Normal);
                         break Ended::Shutdown(Some(done));
                     }
                     // Connected already.
                     Some(Command::Reconnect) => {}
                     Some(Command::Request { body, reason, reply }) => {
-                        let sent = self.send(&mut control_tx, &mut wire, body, reason, Answer::Caller(reply));
-                        if let Err(error) = sent {
-                            break Ended::Lost(write_failed(&connection, &FrameWriteError::Stream(error)));
-                        }
+                        self.send(&mut live, body, reason, Answer::Caller(reply));
                     }
                     Some(Command::Bulk { body, reply }) => {
-                        self.bulk(&connection, &mut wire, BulkJob { body, reply });
+                        self.bulk(&mut live, BulkJob { body, answer: BulkAnswer::Caller(reply) });
                     }
                     Some(Command::VoiceFlags { muted, deafened, reply }) => {
                         let voice = &self.state.voice;
@@ -603,10 +762,7 @@ impl SessionTask {
                                 self_muted: muted,
                                 self_deafened: deafened,
                             });
-                            let sent = self.send(&mut control_tx, &mut wire, flags, String::new(), Answer::Flags { reply, undo });
-                            if let Err(error) = sent {
-                                break Ended::Lost(write_failed(&connection, &FrameWriteError::Stream(error)));
-                            }
+                            self.send(&mut live, flags, String::new(), Answer::Flags { reply, undo });
                         } else {
                             // The state says so before the caller hears.
                             self.publish();
@@ -619,30 +775,38 @@ impl SessionTask {
                         if self.state.voice.channel_id.is_some() {
                             self.yielding = true;
                             let leave = Body::LeaveVoice(v2::LeaveVoice {});
-                            let sent = self.send(&mut control_tx, &mut wire, leave, String::new(), Answer::Yield);
-                            if let Err(error) = sent {
-                                break Ended::Lost(write_failed(&connection, &FrameWriteError::Stream(error)));
-                            }
+                            self.send(&mut live, leave, String::new(), Answer::Yield);
                         }
+                    }
+                    Some(Command::Chat(command)) => self.chat_command(Some(&mut live), command),
+                    Some(Command::Transfer(command)) => self.transfer_command(command),
+                    Some(Command::FetchPicture(hash)) => self.picture_wanted(hash),
+                    Some(Command::OwnPicture { picture, reply }) => {
+                        self.own_picture(Some(&mut live), picture, reply);
                     }
                 },
                 // Evaluated without a deadline too, where the branch is
                 // disabled.
                 () = sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => {
-                    self.expire(&mut wire);
+                    self.expire(&mut live.wire);
                 }
-                Some(_) = wire.bulk.join_next(), if !wire.bulk.is_empty() => {
-                    if let Some(job) = wire.queued.pop_front() {
-                        self.bulk(&connection, &mut wire, job);
+                Some(joined) = live.wire.bulk.join_next(), if !live.wire.bulk.is_empty() => {
+                    // A request of the session itself hands its result
+                    // back; one that was aborted has none.
+                    if let Ok(Some(done)) = joined {
+                        self.bulk_done(done);
+                    }
+                    if let Some(job) = live.wire.queued.pop_front() {
+                        self.bulk(&mut live, job);
                     }
                 }
-                datagram = connection.read_datagram(), if datagrams => match datagram {
+                datagram = live.connection.read_datagram(), if datagrams => match datagram {
                     Ok(datagram) => {
                         self.media.received(datagram.bytes(), audio);
                         // Whatever else has arrived, up to a bound: the
                         // other inputs get their turn.
                         for _ in 1..DATAGRAM_READ_BATCH {
-                            match ready_datagram(&connection) {
+                            match ready_datagram(&live.connection) {
                                 Some(datagram) => self.media.received(datagram.bytes(), audio),
                                 None => break,
                             }
@@ -653,14 +817,14 @@ impl SessionTask {
                 // The audio worker has encoded packets. Only the session
                 // that has the microphone waits for this.
                 () = audio.packets_ready(), if self.media.drains() => {
-                    self.media.pump(&connection, audio, self.state.server_session_id);
+                    self.media.pump(&live.connection, audio, self.state.server_session_id);
                 }
                 _ = ticker.tick(), if self.media.in_room() || self.media.speaking_pending() => {
                     self.media.tick();
                     // A local mute may have changed, which no input of
                     // this task says.
                     self.media_stale = true;
-                    if let Some(sample) = self.media.diagnostics(Some(&connection), audio, false) {
+                    if let Some(sample) = self.media.diagnostics(Some(&live.connection), audio, false) {
                         self.report(sample);
                     }
                 }
@@ -668,21 +832,43 @@ impl SessionTask {
                 Ok(()) = self.engine.changed() => {
                     self.media_stale = true;
                 }
+                // A read marker is due, or a typing row ends.
+                () = sleep_until(chat_timer.unwrap_or_else(Instant::now)), if chat_timer.is_some() => {
+                    self.chat_timers(Some(&mut live));
+                }
+                // A step of a transfer ended.
+                Some(output) = self.transfers.workers.join_next(), if !self.transfers.workers.is_empty() => {
+                    self.worker_ended(output);
+                }
+                _ = progress.tick(), if self.transfers.moving() => {
+                    self.transfer_progress();
+                }
             }
-            if let Err(error) = self.sync_media(&mut control_tx, &mut wire) {
-                break Ended::Lost(write_failed(&connection, &FrameWriteError::Stream(error)));
+            self.sync_media(&mut live);
+            self.pump(Some(&mut live));
+            if let Some(error) = live.broken.take() {
+                break Ended::Lost(write_failed(
+                    &live.connection,
+                    &FrameWriteError::Stream(error),
+                ));
             }
             self.publish();
         };
-        self.ended(ended, wire)
+        self.ended(ended, live)
     }
 
     /// The connection is over: what belonged to it goes.
-    fn ended(&mut self, ended: Ended, wire: Wire) -> Ended {
+    fn ended(&mut self, ended: Ended, live: Live) -> Ended {
         // Dropping the wire drops every reply: the callers that wait get
         // `Disconnected`, and the bulk streams are abandoned. A rejoin
         // that was under way is tried again on the next connection.
-        drop(wire);
+        drop(live);
+        // What the session itself had under way has no reply to drop:
+        // messages that were on their way fail, pages are not coming,
+        // transfers wait for the next connection.
+        self.chat_disconnected();
+        self.transfers_disconnected();
+        self.pictures_disconnected();
         if core::mem::take(&mut self.yielding) {
             // The leave went down with the connection. The session does
             // not come back to a room it was on its way out of.
@@ -704,17 +890,9 @@ impl SessionTask {
     /// of the microphone, when any of them changed in this round, and
     /// asks for the microphone's track when the session is in a voice
     /// room without one.
-    ///
-    /// # Errors
-    ///
-    /// As [`SessionTask::send`].
-    fn sync_media(
-        &mut self,
-        control: &mut FrameWriter<ClientFrame>,
-        wire: &mut Wire,
-    ) -> Result<(), StreamError> {
+    fn sync_media(&mut self, live: &mut Live) {
         if !self.media_stale && self.batch.is_empty() {
-            return Ok(());
+            return;
         }
         self.media_stale = false;
         let owner = self.engine.borrow().microphone == Some(self.id);
@@ -727,9 +905,8 @@ impl SessionTask {
                 kind: TrackKind::Voice as i32,
                 ..v2::PublishTrack::default()
             });
-            self.send(control, wire, request, String::new(), Answer::Publish)?;
+            self.send(live, request, String::new(), Answer::Publish);
         }
-        Ok(())
     }
 
     /// Moves the speaking rows that changed into the state.
@@ -767,12 +944,14 @@ impl SessionTask {
     }
 
     /// One frame of the server.
-    fn incoming(&mut self, frame: ServerFrame, wire: &mut Wire) -> Result<(), EventFault> {
+    fn incoming(&mut self, frame: ServerFrame, live: &mut Live) -> Result<(), EventFault> {
         match frame.kind {
-            Some(Kind::Response(response)) => self.answered(response, wire),
+            Some(Kind::Response(response)) => self.answered(response, &mut live.wire),
             Some(Kind::Event(event)) => {
                 let before = self.own_channel();
+                let first = self.batch.len();
                 self.state.apply(event, &mut self.batch)?;
+                self.after_event(first);
                 // The session's own voice state says where the user is: a
                 // moderator may have moved or disconnected them.
                 let now = self.own_channel();
@@ -784,6 +963,26 @@ impl SessionTask {
             None => {}
         }
         Ok(())
+    }
+
+    /// What an event means beyond the mirror: the chat events change the
+    /// chats that are open, and a channel that is gone closes its chat.
+    fn after_event(&mut self, first: usize) {
+        let mut events = Vec::new();
+        let mut gone = Vec::new();
+        for change in self.batch.iter().skip(first) {
+            match change {
+                Change::Event(body) => events.push(Arc::clone(body)),
+                Change::Channel(Row::Removed(channel_id)) => gone.push(*channel_id),
+                _ => {}
+            }
+        }
+        for channel_id in gone {
+            self.chat_channel_gone(channel_id);
+        }
+        for body in events {
+            self.chat_event(&body);
+        }
     }
 
     fn own_channel(&self) -> Option<u64> {
@@ -810,6 +1009,11 @@ impl SessionTask {
             Some(error) => Err(error),
             None => {
                 self.apply_effect(pending.effect);
+                // A request of the chat a caller sent by itself: the
+                // message it returns is the newest version of its row.
+                if matches!(pending.answer, Answer::Caller(_)) {
+                    self.chat_response(&response);
+                }
                 Ok(response)
             }
         };
@@ -858,6 +1062,11 @@ impl SessionTask {
             // Left, or not: either way the microphone is elsewhere and
             // this session neither sends nor plays.
             Answer::Yield => self.yielding = false,
+            Answer::ChatSend { channel_id, key } => self.chat_sent(channel_id, key, result),
+            Answer::ChatAck { channel_id } => self.chat_acked(channel_id, &result),
+            Answer::UploadBegin { id, attempt } => self.upload_announced(id, attempt, result),
+            Answer::Profile { picture, reply } => self.profile_answered(picture, reply, result),
+            Answer::Quiet => {}
         }
     }
 
@@ -890,42 +1099,35 @@ impl SessionTask {
             }
             Effect::Left => self.set_voice_channel(None),
             Effect::Flags { muted, deafened } => self.set_flags(muted, deafened),
+            Effect::Chat(effect) => self.chat_effect(effect),
         }
     }
 
     /// Queues a request. Nothing here waits for the network.
     ///
-    /// # Errors
-    ///
-    /// A [`StreamError`] when the control stream failed: the connection is
-    /// of no further use. The request was answered with `Disconnected`.
-    fn send(
-        &mut self,
-        control: &mut FrameWriter<ClientFrame>,
-        wire: &mut Wire,
-        body: Body,
-        reason: String,
-        answer: Answer,
-    ) -> Result<(), StreamError> {
-        if wire.pending.len() >= MAX_IN_FLIGHT_REQUESTS
-            || control.pending_len() >= MAX_REQUEST_OUTBOX_BYTES
+    /// When the control stream failed, the request is answered with
+    /// `Disconnected` and the connection is marked as broken: the session
+    /// loop ends it after this round.
+    pub(super) fn send(&mut self, live: &mut Live, body: Body, reason: String, answer: Answer) {
+        if live.wire.pending.len() >= MAX_IN_FLIGHT_REQUESTS
+            || live.control.pending_len() >= MAX_REQUEST_OUTBOX_BYTES
         {
             self.deliver(answer, Err(RequestError::Busy));
-            return Ok(());
+            return;
         }
         let kind = RequestKind::of(&body);
         let effect = Effect::of(&body);
-        let request_id = wire.allocate();
+        let request_id = live.wire.allocate();
         let frame = ClientFrame {
             request_id,
             reason,
             body: Some(body),
         };
-        match push(control, &frame) {
+        match push(&mut live.control, &frame) {
             Ok(()) => {
                 let deadline = after(Instant::now(), self.shared.config.request_timeout);
-                wire.deadlines.push_back((deadline, request_id));
-                wire.pending.insert(
+                live.wire.deadlines.push_back((deadline, request_id));
+                live.wire.pending.insert(
                     request_id,
                     Pending {
                         answer,
@@ -933,16 +1135,14 @@ impl SessionTask {
                         kind,
                     },
                 );
-                Ok(())
             }
             // Longer than a frame may be: nothing was queued.
             Err(FrameWriteError::Frame(_)) => {
                 self.deliver(answer, Err(RequestError::TooLarge));
-                Ok(())
             }
             Err(FrameWriteError::Stream(error)) => {
                 self.deliver(answer, Err(RequestError::Disconnected));
-                Err(error)
+                live.broken.get_or_insert(error);
             }
         }
     }
@@ -963,42 +1163,60 @@ impl SessionTask {
     }
 
     /// Starts a bulk request, or queues it while every stream is taken.
-    fn bulk(&self, connection: &Connection, wire: &mut Wire, job: BulkJob) {
-        if wire.bulk.len() >= MAX_BULK_STREAMS {
-            if wire.queued.len() >= MAX_QUEUED_BULK_REQUESTS {
-                let _ = job.reply.send(Err(RequestError::Busy));
+    pub(super) fn bulk(&mut self, live: &mut Live, job: BulkJob) {
+        if live.wire.bulk.len() >= MAX_BULK_STREAMS {
+            if live.wire.queued.len() >= MAX_QUEUED_BULK_REQUESTS {
+                self.bulk_answer(job.answer, Err(RequestError::Busy));
             } else {
-                wire.queued.push_back(job);
+                live.wire.queued.push_back(job);
             }
             return;
         }
         let frame = ClientFrame {
             // The stream tells the answers apart; the id is echoed.
-            request_id: wire.allocate(),
+            request_id: live.wire.allocate(),
             reason: String::new(),
             body: Some(job.body),
         };
-        let connection = connection.clone();
+        let connection = live.connection.clone();
         let limit = self.shared.config.bulk_timeout;
-        let reply = job.reply;
-        wire.bulk.spawn(async move {
+        let answer = job.answer;
+        live.wire.bulk.spawn(async move {
             let result = timeout(limit, bulk_exchange(&connection, &frame))
                 .await
                 .unwrap_or(Err(RequestError::TimedOut));
-            // A caller that stopped waiting is not an error.
-            let _ = reply.send(result);
+            match answer {
+                BulkAnswer::Caller(reply) => {
+                    // A caller that stopped waiting is not an error.
+                    let _ = reply.send(result);
+                    None
+                }
+                answer => Some(BulkDone { answer, result }),
+            }
         });
+    }
+
+    /// Hands the result of a bulk request to whoever waits for it.
+    fn bulk_answer(&mut self, answer: BulkAnswer, result: Result<Response, RequestError>) {
+        match answer {
+            BulkAnswer::Caller(reply) => {
+                let _ = reply.send(result);
+            }
+            BulkAnswer::History { channel_id } => self.chat_page(channel_id, result),
+            BulkAnswer::Pictures { request } => self.pictures_fetched(&request, result),
+        }
+    }
+
+    /// A bulk request of the session itself ended.
+    fn bulk_done(&mut self, done: BulkDone) {
+        self.bulk_answer(done.answer, done.result);
     }
 
     /// After a reconnect: joins the voice channel the user was in, with
     /// the mute and deafen flags as the user left them.
-    fn rejoin(
-        &mut self,
-        control: &mut FrameWriter<ClientFrame>,
-        wire: &mut Wire,
-    ) -> Result<(), StreamError> {
+    fn rejoin(&mut self, live: &mut Live) {
         let Some(channel_id) = self.state.voice.channel_id else {
-            return Ok(());
+            return;
         };
         if !self.state.is_voice_channel(channel_id) {
             // The channel is gone, or the member may no longer view it.
@@ -1009,7 +1227,7 @@ impl SessionTask {
                     message: String::new(),
                 }),
             });
-            return Ok(());
+            return;
         }
         let join = Body::JoinVoice(v2::JoinVoice {
             channel_id,
@@ -1017,13 +1235,7 @@ impl SessionTask {
             self_muted: self.state.voice.muted,
             self_deafened: self.state.voice.deafened,
         });
-        self.send(
-            control,
-            wire,
-            join,
-            String::new(),
-            Answer::Rejoin(channel_id),
-        )
+        self.send(live, join, String::new(), Answer::Rejoin(channel_id));
     }
 
     // -----------------------------------------------------------------
@@ -1085,7 +1297,13 @@ impl SessionTask {
     /// Publishes what changed since the last call: one snapshot, one
     /// batch. Never waits: a subscriber that is behind loses the oldest
     /// batches.
-    fn publish(&mut self) {
+    pub(super) fn publish(&mut self) {
+        let counted = self.chat.diagnostics;
+        self.chat_diagnostics.send_if_modified(|current| {
+            let changed = *current != counted;
+            *current = counted;
+            changed
+        });
         if self.batch.is_empty() {
             return;
         }

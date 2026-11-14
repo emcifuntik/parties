@@ -29,6 +29,9 @@ use parties_proto::v2::{
 };
 use parties_store::{PartyAddress, PartyId};
 
+use crate::chat::Chat;
+use crate::transfer::{Transfer, TransferId};
+
 pub use self::change::{Change, ChangeBatch, Row};
 pub use self::connection::{ConnectionState, DisconnectReason, Removal, RemovalKind};
 pub use self::table::Table;
@@ -122,6 +125,15 @@ pub struct SessionState {
     /// packet and off a quarter of a second after the last, so that it
     /// does not flicker between words.
     pub speaking: Arc<BTreeSet<u64>>,
+    /// The chats the user has open, by channel id: a window of each
+    /// channel's messages, who is typing there, and the uploads of the
+    /// message being written ([`crate::chat`]). At most
+    /// [`MAX_OPEN_CHATS`](crate::limits::MAX_OPEN_CHATS). They belong to
+    /// the session, not to one connection: a reconnect keeps them and
+    /// brings them up to date.
+    pub chats: Table<u64, Chat>,
+    /// The uploads and downloads of the session ([`crate::transfer`]).
+    pub transfers: Table<TransferId, Transfer>,
     /// What the server said in `Removed`, until the connection ends.
     pub(crate) removal: Option<Removal>,
 }
@@ -161,6 +173,8 @@ impl SessionState {
             limits: RoleLimits::NONE,
             voice: VoiceIntent::default(),
             speaking: Arc::default(),
+            chats: Table::default(),
+            transfers: Table::default(),
             removal: None,
         };
         state.install(ready, accepted);
@@ -300,6 +314,25 @@ impl SessionState {
         self.read_states
             .get(channel_id)
             .is_some_and(|marker| marker.last_message_id > marker.last_read_id)
+    }
+
+    /// How many messages of a channel mention the member and are not
+    /// acknowledged.
+    #[must_use]
+    pub fn mention_count(&self, channel_id: u64) -> u32 {
+        self.read_states
+            .get(channel_id)
+            .map_or(0, |marker| marker.mention_count)
+    }
+
+    /// Whether the channel is one the member may view that has a chat:
+    /// every text channel and every voice channel, and no category.
+    #[must_use]
+    pub fn has_chat(&self, channel_id: u64) -> bool {
+        self.channels.get(channel_id).is_some_and(|channel| {
+            channel.kind == v2::ChannelKind::Text as i32
+                || channel.kind == v2::ChannelKind::Voice as i32
+        })
     }
 
     /// Whether the channel is a voice channel the member may view.

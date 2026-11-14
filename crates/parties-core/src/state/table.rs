@@ -1,5 +1,6 @@
 //! One collection of the mirror: rows by id, shared and immutable.
 
+use core::ops::RangeBounds;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -29,6 +30,14 @@ impl<K, V> Default for Table<K, V> {
         Self {
             rows: Arc::new(BTreeMap::new()),
         }
+    }
+}
+
+/// Two tables are equal when they hold equal rows under the same ids. Two
+/// copies of one table are found equal without looking at a row.
+impl<K: Ord, V: PartialEq> PartialEq for Table<K, V> {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.rows, &other.rows) || *self.rows == *other.rows
     }
 }
 
@@ -82,6 +91,20 @@ impl<K: Ord + Copy, V> Table<K, V> {
     /// Every id, in ascending order.
     pub fn ids(&self) -> impl Iterator<Item = K> {
         self.rows.keys().copied()
+    }
+
+    /// The ids within a range, in ascending order; from the far end, in
+    /// descending order.
+    pub fn ids_in(&self, range: impl RangeBounds<K>) -> impl DoubleEndedIterator<Item = K> {
+        self.rows.range(range).map(|(id, _)| *id)
+    }
+
+    /// Puts a row in place whatever the table held, without comparing the
+    /// two. For rows that are costly to compare and known to differ.
+    pub(crate) fn put(&mut self, id: K, row: V) -> Arc<V> {
+        let row = Arc::new(row);
+        Arc::make_mut(&mut self.rows).insert(id, Arc::clone(&row));
+        row
     }
 
     /// Removes a row. Returns whether there was one.

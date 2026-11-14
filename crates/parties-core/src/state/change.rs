@@ -4,7 +4,10 @@ use std::sync::Arc;
 
 use parties_proto::v2;
 
+use crate::chat::{Chat, ChatMessage, MessageKey};
 use crate::error::RequestError;
+use crate::pictures::PictureHash;
+use crate::transfer::{Transfer, TransferId};
 
 /// One row of a collection changed.
 #[derive(Clone, Debug, PartialEq)]
@@ -71,9 +74,34 @@ pub enum Change {
     /// here (a large server sends only a part of it). `ListMembers` by id
     /// fetches the record.
     UnknownMember(u64),
-    /// An event the mirror keeps no state for, as the server sent it: the
-    /// chat events, `SubscriberChanged` and `JoinCodeChanged`.
+    /// An event as the server sent it: `SubscriberChanged` and
+    /// `JoinCodeChanged`, which the mirror keeps no state for, and the
+    /// chat events. What a chat event changed in an open chat or in an
+    /// unread marker comes as [`Change::Message`], [`Change::Chat`] and
+    /// [`Change::ReadState`] in the same batch.
     Event(Arc<v2::event::Body>),
+    /// A chat was opened or closed, or something about it other than its
+    /// messages changed: whether a page is being fetched, whether there
+    /// are older or newer messages, who is typing, how long the next
+    /// message is held back, the uploads of its draft. By channel id. The
+    /// row carries the window as it is after this batch.
+    Chat(Row<u64, Chat>),
+    /// A message of an open chat is new, changed, or left the window.
+    Message {
+        /// The channel of the chat.
+        channel_id: u64,
+        /// The row of
+        /// [`Chat::messages`](crate::Chat::messages).
+        row: Row<MessageKey, ChatMessage>,
+    },
+    /// An upload or a download started, moved, ended or was removed. The
+    /// bytes moved are reported at most every
+    /// [`TRANSFER_PROGRESS_INTERVAL`](crate::limits::TRANSFER_PROGRESS_INTERVAL).
+    Transfer(Row<TransferId, Transfer>),
+    /// The fetch of a profile picture ended: ask for it again
+    /// ([`SessionHandle::picture`](crate::SessionHandle::picture)). The
+    /// state of the session does not hold pictures.
+    Picture(PictureHash),
     /// A session in the user's voice room started or stopped speaking
     /// ([`SessionState::speaking`](crate::SessionState::speaking)). The id
     /// is the one of its voice state; the user's own session is among

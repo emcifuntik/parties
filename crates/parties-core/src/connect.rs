@@ -19,18 +19,21 @@ use std::sync::Arc;
 
 use parties_identity::{Fingerprint, JoinCode, JoinLink, PublicKey, SixWords, Zeroizing};
 use parties_store::{KeyId, NewParty, Party, PartyAddress, PartyId, Store, StoreError, Timestamp};
-use parties_transport::handshake::client::{ServerCheck, TrustedServer, UnknownServer};
+use parties_transport::handshake::client::{
+    OwnerClaimToken, ServerCheck, TrustedServer, UnknownServer,
+};
 use parties_transport::{
     ClientHandshakeError, ClientSession, ConnectError as TransportConnectError, ConnectionLost,
     ServerTrust,
 };
 use tokio::sync::{broadcast, mpsc, watch};
 
+use crate::chat::ChatDiagnostics;
 use crate::engine::{SessionId, SessionSummary, Shared};
 use crate::error::{ConnectError, KeyChange};
 use crate::limits::{CHANGE_STREAM_CAPACITY, COMMAND_QUEUE_CAPACITY, MAX_SESSIONS};
 use crate::session::link::{self, Credentials, JoinSecret, LinkError, SignedIn};
-use crate::session::task::SessionTask;
+use crate::session::task::{Outputs, SessionTask};
 use crate::session::{SessionHandle, SessionReader};
 use crate::state::{SessionState, VoiceDiagnostics};
 
@@ -123,6 +126,21 @@ impl ServerRef {
     #[must_use]
     pub fn with_password(mut self, password: Zeroizing<String>) -> Self {
         self.credentials.join = Some(JoinSecret::Password(password));
+        self
+    }
+
+    /// Presents the ownership claim token of a new server when signing in
+    /// (`docs/rust-rewrite/07-server-management.md` section 2): the server
+    /// admits its bearer once, as the owner.
+    ///
+    /// The token is a secret. It is used for this one connect, wiped when
+    /// the connect is over, never written to the client database and never
+    /// to a log. A token that is wrong, spent or expired is refused as a
+    /// wrong join code is: [`ConnectError::Refused`] with
+    /// [`Refusal::JoinRequired`](parties_transport::Refusal::JoinRequired).
+    #[must_use]
+    pub fn with_owner_claim(mut self, token: OwnerClaimToken) -> Self {
+        self.credentials.join = Some(JoinSecret::OwnerClaim(token));
         self
     }
 
@@ -419,17 +437,16 @@ fn start(
         let (snapshot, snapshots) = watch::channel(Arc::new(state.clone()));
         let (changes, subscription) = broadcast::channel(CHANGE_STREAM_CAPACITY);
         let (diagnostics, sampled) = watch::channel(VoiceDiagnostics::default());
-        let reader = SessionReader::new(snapshots, subscription, sampled);
-        let handle = SessionHandle::new(id, commands, reader);
-        let task = SessionTask::new(
-            id,
-            Arc::clone(shared),
-            queue,
-            state,
+        let (chat_diagnostics, counted) = watch::channel(ChatDiagnostics::default());
+        let reader = SessionReader::new(snapshots, subscription, sampled, counted);
+        let handle = SessionHandle::new(id, commands, reader, shared.pictures());
+        let outputs = Outputs {
             snapshot,
             changes,
             diagnostics,
-        );
+            chat_diagnostics,
+        };
+        let task = SessionTask::new(id, Arc::clone(shared), queue, state, outputs);
         (handle, summary, task)
     })?;
     shared.runtime.spawn(task.run(session));

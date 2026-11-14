@@ -7,10 +7,11 @@
 //! the test kit's bot and `partiesctl` are all "a client that drives an
 //! [`Engine`]".
 //!
-//! Two passes are in it: the control plane, and voice. With them a client
-//! without a window can sit in a voice room, send its microphone and hear
-//! the others. Video, the chat and file transfers come with their own
-//! passes.
+//! Three passes are in it: the control plane, voice, and the text side.
+//! With them a client without a window can sit in a voice room, send its
+//! microphone and hear the others, read and write the chat of a channel,
+//! search it, send and fetch files, and show profile pictures. Video comes
+//! with its own pass.
 //!
 //! | Module | Document, section | What it holds |
 //! |---|---|---|
@@ -18,9 +19,12 @@
 //! | [`connect`] | 04, 4 | [`ServerRef`], [`Connect`], [`TrustPrompt`]: which key is trusted, and what is pinned |
 //! | [`session`] | 08, 2; 02, 6; 03, 6 | One task per server connection; [`SessionHandle`], [`SessionReader`], [`ChangeStream`]. The task also sends and receives the session's voice datagrams |
 //! | [`state`] | 03, 5.3 and 5.5 | [`SessionState`]: the mirror of a server's state; [`Change`]; [`VoiceDiagnostics`] |
+//! | [`chat`] | 03, 5.6; 08, 2 | [`Chat`]: the window of an open chat, as rows ([`ChatMessage`]); what is typed, read and sent ([`NewMessage`], [`Delivery`], [`ChatError`]); [`ChatDiagnostics`] |
+//! | [`transfer`] | 03, 7 | [`Transfer`]: an upload or a download as a row, with its progress; [`NewUpload`], [`TransferError`] |
+//! | [`pictures`] | 13, 3 | Profile pictures by hash: [`PictureLookup`], the cache of the engine, the checks of the user's own picture |
 //! | [`audio`] | 08, 2 and 4 | [`AudioControl`], which is [`Engine::audio`]: devices, settings, push-to-talk, members' volumes, the input meter. [`AudioHost`]: where the devices come from |
 //! | `voice` (private) | 03, 6; 08, 2 | The decisions of the voice path as pure logic: the owner of the microphone, the gating table, speaking with hysteresis, the datagram backlog gate, loss and order |
-//! | [`request`] | 03, 5.1, 5.4 and 7 | [`Request`] and [`BulkRequest`]: every request with its typed result |
+//! | [`request`] | 03, 5.1, 5.4 and 7 | [`Request`] and [`BulkRequest`]: every request of the protocol with its typed result |
 //! | [`reconnect`] | 08, 2; 03, 10 | [`Reconnect`]: backoff and flap guard as a pure state machine, keyed off close codes |
 //! | [`platform`] | 08, 2 | [`PlatformServices`]: the seam to the shell |
 //! | [`error`] | 02, 7 | [`RequestError`] (the status codes, typed), [`ConnectError`] |
@@ -46,9 +50,45 @@
 //!
 //! No lock is held across an `await`. The locks there are (the list of
 //! sessions, the owner of the microphone, the client database, what is
-//! wanted of the audio, the two ends of the audio worker's packet queues)
-//! guard plain data, and the database is only touched on the blocking
-//! pool.
+//! wanted of the audio, the two ends of the audio worker's packet queues,
+//! the picture cache) guard plain data, and the database is only touched
+//! on the blocking pool.
+//!
+//! # Chat, files and pictures
+//!
+//! The chat of a channel is state like the rest, and the calls that change
+//! it are on the [`SessionHandle`].
+//!
+//! - **A chat is a window.** [`SessionHandle::open_chat`] puts a [`Chat`]
+//!   into [`SessionState::chats`]: a bounded run of the channel's messages,
+//!   newest page first, kept current row by row from the events of the
+//!   server ([`Change::Message`]). [`SessionHandle::load_older`] pages
+//!   back. A session has a bounded number of chats open; the events of
+//!   every other channel only move its unread marker
+//!   ([`SessionState::read_states`]).
+//! - **A send is a row at once.** [`SessionHandle::send_message`] checks
+//!   the text with the rules the server applies (`parties_proto::text`)
+//!   and adds the message to the window as [`Delivery::Sending`]. The
+//!   answer of the server replaces the row, a refusal or a timeout turns
+//!   it to [`Delivery::Failed`] with the reason, and the event that
+//!   announces the message to everybody never makes a second row,
+//!   whichever arrives first. A server that says to wait (slow mode) is
+//!   obeyed: [`Chat::send_blocked_until`].
+//! - **Reading is debounced.** [`SessionHandle::mark_read`] moves the
+//!   marker at once and tells the server after a short wait, once.
+//! - **After a reconnect** every open window is brought up to date with
+//!   the newest page: when it reaches back to what the window held the gap
+//!   is closed, otherwise the page replaces the window.
+//! - **Files move beside the session, not through it.** An upload or a
+//!   download is a row of [`SessionState::transfers`]; its bytes go from
+//!   disk to the stream and back in a task of its own, 64 KiB at a time,
+//!   hashed on the way. A lost connection is resumed, a cancelled transfer
+//!   leaves nothing, and a download gets the caller's path only when it is
+//!   whole and has the hash of its attachment
+//!   ([`SessionHandle::upload`], [`SessionHandle::download`]).
+//! - **Pictures are asked for by hash.** [`SessionHandle::picture_of`]
+//!   answers at once with the bytes or "not yet"; [`Change::Picture`] says
+//!   when to ask again. The user's own picture is [`Engine::set_picture`].
 //!
 //! # Voice
 //!
@@ -148,8 +188,16 @@
 //! [`RequestError::MalformedResponse`]. A server that sends events out of
 //! order, or more rows than a mirror may hold, has its connection closed
 //! with `PROTOCOL_VIOLATION`. Text of a server (names, topics, reasons,
-//! status messages) is kept as data and never interpreted; it is not
-//! written to logs.
+//! status messages, messages of the chat, file names) is kept as data and
+//! never interpreted; it is not written to logs, and no path is made of a
+//! file name.
+//!
+//! The text side adds input that is checked row by row. A message, an edit
+//! or a reaction that breaks a rule of the protocol, a page with more
+//! messages than were asked for, a picture that is not the bytes of its
+//! hash, a download with other or more bytes than its attachment: each is
+//! dropped and counted ([`ChatDiagnostics`]), the windows and caches stay
+//! within their bounds ([`limits`]), and the connection stays open.
 //!
 //! # Not in these passes
 //!
@@ -168,11 +216,24 @@
 //! - Keeping the volumes of members and the local mutes: the client
 //!   database has no row for them yet, so a caller sets them after it
 //!   connects.
-//! - The chat: its requests, its state and its history; file transfers and
-//!   pictures. The chat events are passed on unread ([`Change::Event`]),
-//!   and the unread markers follow new messages.
-//! - Validating text before it is sent (`parties_proto::text`): the server
-//!   validates, and refuses with [`RequestError::Invalid`].
+//! - Of the chat: keeping anything between runs. The client database has no
+//!   place for drafts, for the history or for the pictures of other
+//!   members, so a chat starts from the server each time and the picture
+//!   cache is in memory. Bringing a window up to date that does not follow
+//!   its chat (one that was moved back in time) after a reconnect: it
+//!   stays as it was until it is moved. Telling a message that was sent
+//!   and whose answer was lost from one that never arrived: the protocol
+//!   has no key to send a message twice with, so such a message fails and
+//!   a retry may post it again. Holding a message back by the slow mode of
+//!   its channel before the server says so. Notifications, which are the
+//!   shell's.
+//! - Of files: previews and thumbnails; the media type of an upload, which
+//!   the caller names and the server finds for itself.
+//! - Of pictures: decoding. The engine reads the header of a picture for
+//!   its format and size and hands out the file.
+//! - Validating the text of the requests outside the chat before they are
+//!   sent (`parties_proto::text`): the server validates, and refuses with
+//!   [`RequestError::Invalid`].
 //! - Rotation statements: a client follows only the statements it holds
 //!   before it connects, and nothing stores any yet.
 //! - Hardware keys and keys in a passkey that is not unlocked on this
@@ -183,15 +244,18 @@
 #![warn(missing_docs)]
 
 pub mod audio;
+pub mod chat;
 pub mod connect;
 pub mod engine;
 pub mod error;
 pub mod limits;
+pub mod pictures;
 pub mod platform;
 pub mod reconnect;
 pub mod request;
 pub mod session;
 pub mod state;
+pub mod transfer;
 mod voice;
 
 /// The allocator of the unit tests: the system's, which also counts what
@@ -206,9 +270,18 @@ pub use audio::{
     AudioState, DeviceChoice, DeviceError, DeviceId, DeviceInfo, DeviceProblem, DeviceState,
     InputMode, UserAudio,
 };
+pub use chat::{
+    Chat, ChatDiagnostics, ChatError, ChatMessage, ChatReaction, Delivery, HistoryLoad, MessageKey,
+    NewMessage, SearchQuery, SearchResults,
+};
 pub use connect::{Connect, ServerRef, TrustPrompt};
 pub use engine::{Engine, EngineConfig, EngineState, SessionId, SessionSummary, StateReader};
 pub use error::{ConnectError, EngineError, KeyChange, RequestError};
+/// The ownership claim token of a new server, for
+/// [`ServerRef::with_owner_claim`]: 32 bytes that wipe themselves when
+/// dropped and stay out of `Debug`.
+pub use parties_transport::handshake::client::OwnerClaimToken;
+pub use pictures::{Picture, PictureError, PictureHash, PictureLookup, PictureUpdate};
 pub use platform::{HeadlessPlatform, PlatformServices};
 pub use reconnect::{Reconnect, ReconnectPolicy};
 pub use request::{BulkRequest, Request};
@@ -216,4 +289,7 @@ pub use session::{ChangeStream, SessionHandle, SessionReader, Update};
 pub use state::{
     Change, ChangeBatch, ConnectionState, DisconnectReason, Removal, RemovalKind, Row,
     SessionState, Table, VoiceDiagnostics, VoiceIntent,
+};
+pub use transfer::{
+    NewUpload, Transfer, TransferError, TransferId, TransferKind, TransferStatus, UploadSource,
 };

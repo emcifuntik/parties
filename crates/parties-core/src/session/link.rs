@@ -8,7 +8,8 @@ use parties_identity::{JoinCode, PublicKey, Zeroizing};
 use parties_proto::bytes::Bytes;
 use parties_store::{KeyId, PartyAddress, Store, StoreError};
 use parties_transport::handshake::client::{
-    Authentication, JoinCredential, Login, ServerCheck, ServerGreeting, TrustedServer,
+    Authentication, JoinCredential, Login, OwnerClaimToken, ServerCheck, ServerGreeting,
+    TrustedServer,
 };
 use parties_transport::{
     ClientHandshakeError, ClientSession, ConnectError as TransportConnectError, EndpointError,
@@ -33,6 +34,10 @@ pub(crate) enum JoinSecret {
     /// The join password. The proof made from it is bound to one
     /// connection; the password itself never leaves this process.
     Password(Zeroizing<String>),
+    /// The ownership claim token a new server prints at its first start
+    /// (`docs/rust-rewrite/12-decisions.md`, Q22 and D-27): its bearer is
+    /// admitted once, as the owner. The token wipes itself when dropped.
+    OwnerClaim(OwnerClaimToken),
 }
 
 /// What a sign-in carries besides the identity key.
@@ -225,6 +230,7 @@ pub(crate) async fn sign_in(
     let join = match &credentials.join {
         None => None,
         Some(JoinSecret::Code(code)) => Some(JoinCredential::Code(code.clone())),
+        Some(JoinSecret::OwnerClaim(token)) => Some(JoinCredential::OwnerClaim(token.clone())),
         Some(JoinSecret::Password(password)) => {
             match greeted
                 .server()

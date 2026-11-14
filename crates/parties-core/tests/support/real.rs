@@ -1,0 +1,135 @@
+//! The real server, in process: `parties_server::net::Server` over a world
+//! in a temporary directory.
+//!
+//! The scripted servers of this directory answer the way a test tells
+//! them. This one answers the way the server does: its world carries out
+//! every request (`parties-server`, `world/`), and its network part
+//! serves the streams. A test against it shows that the engine and the
+//! server agree, not only that the engine agrees with a script.
+//!
+//! A new server has no owner and admits nobody without a join code. It
+//! starts with an ownership claim, as `parties-server` does at its first
+//! start: the token is in [`RealServer::claim`].
+
+use core::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use parties_core::OwnerClaimToken;
+use parties_identity::{JoinLink, SigningKey};
+use parties_server::net::limits::NetLimits;
+use parties_server::net::{NetConfig, Server, server_transport, wall_clock};
+use parties_server::settings::WorldConfig;
+use parties_server::{Storage, World};
+use parties_transport::CongestionControl;
+
+use super::{key, soon};
+
+/// A directory of its own under the build's directory for test files,
+/// removed when dropped.
+pub struct TempDir(PathBuf);
+
+impl TempDir {
+    pub fn new(name: &str) -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+            "core-{name}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).expect("a temporary directory");
+        Self(path)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+
+    /// A path inside the directory.
+    pub fn file(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A real server and what a test needs to reach it.
+pub struct RealServer {
+    pub server: Server,
+    pub address: SocketAddr,
+    pub key: Arc<SigningKey>,
+    /// The ownership claim token of a server without an owner.
+    pub claim: Option<[u8; 32]>,
+    _dir: TempDir,
+}
+
+impl RealServer {
+    /// Starts a new server with the identity key of `seed`: an empty
+    /// world, no owner, and an open ownership claim.
+    pub fn start(seed: u8) -> Self {
+        let dir = TempDir::new("server");
+        let key = Arc::new(key(seed));
+        let mut storage =
+            Storage::open(&dir.path().join("parties.db")).expect("the database opens");
+        if !storage
+            .pending_migrations()
+            .expect("the schema version is readable")
+            .is_empty()
+        {
+            storage.migrate().expect("the database migrates");
+        }
+        let mut world = World::open(storage, WorldConfig::new(key.public_key()), wall_clock())
+            .expect("the world opens");
+        let (token, _) = world.issue_owner_claim(wall_clock());
+        let claim = Some(token.expect("a claim"));
+        let server = Server::start(
+            world,
+            Arc::clone(&key),
+            NetConfig {
+                listen: vec!["127.0.0.1:0".parse().expect("an address")],
+                transport: server_transport(CongestionControl::default()),
+                limits: NetLimits::default(),
+                files_dir: dir.path().join("files"),
+                uploads_dir: dir.path().join("tmp"),
+                claim_file: None,
+            },
+        )
+        .expect("the server starts");
+        let address = server.local_addrs()[0];
+        Self {
+            server,
+            address,
+            key,
+            claim,
+            _dir: dir,
+        }
+    }
+
+    /// The claim token, as a client presents it.
+    pub fn claim_token(&self) -> OwnerClaimToken {
+        OwnerClaimToken::new(self.claim.expect("the server has an open claim"))
+    }
+
+    /// A join link to the server, with or without a join code.
+    pub fn link(&self, code: Option<&str>) -> JoinLink {
+        let code = code.map_or_else(String::new, |code| format!("/j/{code}"));
+        format!(
+            "parties://{}{code}#k={}",
+            self.address,
+            self.key.public_key()
+        )
+        .parse()
+        .expect("a join link")
+    }
+
+    /// Stops the server.
+    pub async fn shutdown(self) {
+        soon(self.server.shutdown()).await.expect("stopped");
+    }
+}

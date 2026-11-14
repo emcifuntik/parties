@@ -317,11 +317,12 @@ or a marker, the newest message, the newest message the member acknowledged,
 and how many messages since then mention them. `AckRead` moves the marker
 forward, never back. After `Ready` a client keeps the markers current from
 the chat events; another session of the same member learns of an `AckRead`
-with its next snapshot.
+with its next snapshot. A member's own message counts as read by them: the
+client moves the marker to it and acknowledges it.
 
 **Typing.** `Typing` is repeated every 5 seconds while the user types; a
 client shows `TypingStarted` for 10 seconds or until a message of that member
-arrives.
+arrives. After the member's own message the next `Typing` is sent at once.
 
 ## 6. Media plane
 

@@ -25,9 +25,12 @@
 > forwarding test server and synthetic peers, with the network scenarios of
 > the C++ tests), `parties-core` (the client engine: sessions, the mirrored
 > state of a server with row-level changes, typed requests, the trust
-> decision on connect, reconnecting, and voice: one room at a time, the
+> decision on connect, reconnecting; voice: one room at a time, the
 > microphone out and the others in through `parties-audio`, who is
-> speaking, devices and levels; video, chat and files are not in it yet),
+> speaking, devices and levels; the chat of a channel as a bounded window
+> with sending, editing, reactions, pins, read markers, typing and search;
+> uploads and downloads streamed with their hash checked; profile
+> pictures; video is not in it yet),
 > `parties-server` (the server: storage and the world, which carries out
 > every request of the schema, the network part around it (connections,
 > voice and video forwarding, file transfers, the limits a hostile client
