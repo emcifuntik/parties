@@ -2003,6 +2003,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "parties-amf"
+version = "0.0.0"
+dependencies = [
+ "thiserror 2.0.21",
+ "windows",
+]
+
+[[package]]
 name = "parties-identity"
 version = "0.0.0"
 dependencies = [

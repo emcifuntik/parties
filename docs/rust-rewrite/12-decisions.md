@@ -156,7 +156,10 @@ on macOS. The Windows installer and updater tooling is chosen in Phase 2.
 licensed unless an exception is recorded here. lurq is MIT. Known items to
 clear: the WebRTC audio library, the redistribution terms of the AMF and
 NVIDIA SDK headers the wrappers are generated from, and H.265, which is used
-only through operating-system and hardware encoders and decoders.
+only through operating-system and hardware encoders and decoders. The AMF
+headers carry an MIT notice, which `parties-amf` reproduces next to the
+declarations it derives from them; the same notice says that AMD grants no
+licence to the codec standards themselves.
 
 ### D-19 — Codec negotiation
 **Proposed:** participants advertise what they can decode; the publisher

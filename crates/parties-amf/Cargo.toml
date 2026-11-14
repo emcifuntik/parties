@@ -1,0 +1,62 @@
+[package]
+name = "parties-amf"
+description = "Rust wrapper for AMD's Advanced Media Framework (AMF): run-time loading, contexts, and the hardware video encoder and decoder components. Usable without Parties."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# A platform crate (docs/rust-rewrite/02-target-architecture.md section 3): it
+# calls a vendor runtime through hand-written bindings, so it cannot take the
+# workspace table, which forbids `unsafe`. Its own table keeps the rest of the
+# workspace rules and adds the ones that keep `unsafe` honest.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+missing_docs = "warn"
+# `--cfg parties_amf_stub` builds the crate the way a target without AMF sees
+# it, so that the "not available" build can be checked on a Windows machine.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(parties_amf_stub)'] }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+# Every `unsafe` block states the invariant it relies on.
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
+
+[dependencies]
+# Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
+thiserror = { version = "2", default-features = false, features = ["std"] }
+
+# Direct3D interface types in the public API, and the three system calls the
+# loader needs (MIT OR Apache-2.0). The version is the one the rest of the
+# workspace already resolves to, so a Direct3D device can be handed from one
+# crate to another without a conversion.
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.62"
+default-features = false
+features = [
+    "std",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Direct3D12",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+]
+
+# The hardware tests create Direct3D devices and textures of their own, and
+# read the memory and handle counts of the process to look for leaks.
+[target.'cfg(windows)'.dev-dependencies.windows]
+version = "0.62"
+default-features = false
+features = [
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+]

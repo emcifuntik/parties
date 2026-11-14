@@ -174,8 +174,8 @@ is ported on top of them.
 | Crate | Content |
 |---|---|
 | `parties-nvcodec` | Bindings generated from the NVIDIA Video Codec SDK headers (`nvEncodeAPI.h`, `nvcuvid.h`, `cuviddec.h`, the CUDA driver subset); run-time loading of the NVIDIA libraries; safe types for encoder sessions, registered input resources, bitstream locks, the decoder and its parser, and CUDA context guards |
-| `parties-amf` | Bindings for AMF core and the encoder and decoder components; run-time loading of the AMF runtime; safe types for the factory, contexts (DX11 and DX12), components, surfaces, buffers and property access, with AMF's reference counting mapped to `Clone` and `Drop` |
-| `parties-encdec` | The port of `encdec/`: the encoder and decoder traits below, backend selection and fallback order (`factory.cpp`), rate control (`rate_control.h`), the decoder state machines (`amf_decode_state.h`, `nvdec_sequence_policy.h`, `nvdec_surface_wait.h`), Media Foundation and VideoToolbox backends, and software AV1 decoding |
+| `parties-amf` | Bindings for AMF core and the encoder and decoder components; run-time loading of the AMF runtime; safe types for the factory, contexts (DX11 and DX12), components, surfaces, buffers and property access, with AMF's reference counting mapped to `Clone` and `Drop`; low-latency encoder and decoder sessions, with the decoder's reading of AMF result codes (`amf_decode_state.h`) |
+| `parties-encdec` | The port of `encdec/`: the encoder and decoder traits below, backend selection and fallback order (`factory.cpp`), rate control (`rate_control.h`), the NVDEC decoder state machines (`nvdec_sequence_policy.h`, `nvdec_surface_wait.h`), Media Foundation and VideoToolbox backends, and software AV1 decoding |
 
 ```rust
 pub trait VideoEncoder: Send {
