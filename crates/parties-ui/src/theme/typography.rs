@@ -72,6 +72,8 @@ pub enum TextRole {
     Code,
     /// A code that is the content of its line: a fingerprint, a join code.
     CodeBody,
+    /// A fingerprint a person is asked to compare.
+    CodeLarge,
 }
 
 #[derive(Clone, Copy)]
@@ -110,7 +112,7 @@ const fn spec(
 }
 
 impl TextRole {
-    pub const ALL: [TextRole; 19] = [
+    pub const ALL: [TextRole; 20] = [
         TextRole::Display,
         TextRole::HeadingLarge,
         TextRole::HeadingPage,
@@ -130,6 +132,7 @@ impl TextRole {
         TextRole::MicroStrong,
         TextRole::Code,
         TextRole::CodeBody,
+        TextRole::CodeLarge,
     ];
 
     /// The type scale. Where the design sets no line height it gets the
@@ -158,6 +161,7 @@ impl TextRole {
             Self::MicroStrong   => spec("ui-micro-strong",   Family::Text,  11.0, 600, 14.0, 0.2),
             Self::Code          => spec("ui-code",           Family::Code,  12.0, 400, 16.0, 0.0),
             Self::CodeBody      => spec("ui-code-body",      Family::Code,  13.0, 400, 17.0, 0.0),
+            Self::CodeLarge     => spec("ui-code-large",     Family::Code,  17.0, 500, 22.0, 1.0),
         }
     }
 

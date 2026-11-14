@@ -3,6 +3,9 @@
 //! - [`shell`]: the root; backdrop, window chrome and the view in it.
 //! - [`title_bar`]: brand, switcher, update notice, window buttons.
 //! - [`home`]: the Home view; the user's parties, identity, "Add a party".
+//! - [`dialog`]: the layer a dialog lies in, over the window.
+//!   [`join_dialog`]: "Join a party", which Home opens. [`trust_dialog`]:
+//!   the check of a party's key, which follows it.
 //! - [`settings`]: the Settings view; its navigation, the Appearance page
 //!   and what its pages are built from. The other pages: [`settings_account`]
 //!   (Profile and Keys), [`settings_voice`], [`settings_video`],
@@ -11,6 +14,9 @@
 //! - [`voice_block`] and [`voice_menus`]: the profile and voice block with
 //!   its Stream and presence menus.
 //! - [`chat_panel`], [`message_list`], [`composer`]: the chat.
+//! - [`room_stage`]: the voice room in the middle panel; a tile for everyone
+//!   in it and for every stream. [`stream_view`]: the same panel while a
+//!   stream is watched.
 //! - [`member_list`]: the members panel.
 //! - [`surface`], [`avatar`], [`icon`]: the pieces they are built from.
 //!
@@ -23,10 +29,13 @@ pub mod avatar;
 pub mod channel_list;
 pub mod chat_panel;
 pub mod composer;
+pub mod dialog;
 pub mod home;
 pub mod icon;
+pub mod join_dialog;
 pub mod member_list;
 pub mod message_list;
+pub mod room_stage;
 pub mod settings;
 pub mod settings_account;
 pub mod settings_app;
@@ -34,8 +43,10 @@ pub mod settings_hotkeys;
 pub mod settings_video;
 pub mod settings_voice;
 pub mod shell;
+pub mod stream_view;
 pub mod surface;
 pub mod title_bar;
+pub mod trust_dialog;
 pub mod voice_block;
 pub mod voice_menus;
 

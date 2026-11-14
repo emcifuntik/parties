@@ -100,6 +100,86 @@ impl KeyStorage {
     }
 }
 
+/// The "Join a party" dialog, while it is open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JoinDialog {
+    /// The text in the address field: a host and port, or an invite link.
+    pub address: String,
+    /// What is known about that address.
+    pub server: JoinServer,
+    /// The text typed as the join code, as typed.
+    pub code: String,
+    /// The name the user wants in this party.
+    pub name: String,
+    /// Why the last attempt was refused, ready to show.
+    pub error: Option<String>,
+}
+
+impl JoinDialog {
+    /// Characters in a join code.
+    pub const CODE_LEN: usize = 10;
+
+    /// The characters of a join code as its boxes show them: letters and
+    /// digits only, upper case, at most ten.
+    pub fn code_characters(typed: &str) -> Vec<char> {
+        typed
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .map(|character| character.to_ascii_uppercase())
+            .take(Self::CODE_LEN)
+            .collect()
+    }
+}
+
+/// The check of a party's key, while its dialog is open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrustDialog {
+    pub party_name: String,
+    /// Host and port the client connected to.
+    pub address: String,
+    pub kind: TrustKind,
+}
+
+/// Why the key of a party is shown to the user.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TrustKind {
+    /// The client has never connected to this party.
+    FirstContact {
+        /// The short form of the party's key fingerprint.
+        fingerprint: String,
+        /// The key is the one the invite link named.
+        matches_link: bool,
+        /// Keep the key as the party's pin.
+        remember: bool,
+    },
+    /// The party presents another key than the one the client trusts. The
+    /// connection is refused.
+    KeyChanged {
+        known: String,
+        /// Since when the known key is trusted, ready to show: "14 Mar 2026".
+        trusted_since: String,
+        presented: String,
+    },
+}
+
+/// What the client knows about the address in the join dialog.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum JoinServer {
+    /// Nothing was typed yet.
+    Unknown,
+    /// The address is being asked.
+    Looking,
+    /// A party answers there.
+    Found {
+        name: String,
+        online: u32,
+        /// It only admits new members with a join code.
+        needs_code: bool,
+    },
+    /// Nothing answers there.
+    Unreachable,
+}
+
 /// A downloaded update that a restart installs. The title bar shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UpdateNotice {
@@ -109,6 +189,21 @@ pub struct UpdateNotice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_boxes_of_a_join_code_show_letters_and_digits_in_upper_case() {
+        assert_eq!(
+            JoinDialog::code_characters("k7qmd-4xr2p"),
+            ['K', '7', 'Q', 'M', 'D', '4', 'X', 'R', '2', 'P']
+        );
+        assert_eq!(JoinDialog::code_characters(" ab c "), ['A', 'B', 'C']);
+        // Ten at most, whatever was pasted.
+        assert_eq!(
+            JoinDialog::code_characters("ABCDEFGHIJKLMNOP").len(),
+            JoinDialog::CODE_LEN
+        );
+        assert!(JoinDialog::code_characters("-- --").is_empty());
+    }
 
     #[test]
     fn a_party_is_online_when_it_answers() {

@@ -84,6 +84,16 @@ pub enum Icon {
     Edit,
     Fingerprint,
     Info,
+    // The voice room.
+    Chat,
+    Expand,
+    Watching,
+    PopOut,
+    Fullscreen,
+    Link,
+    ShieldCheck,
+    ShieldWarning,
+    CheckCircle,
 }
 
 impl Icon {
@@ -156,6 +166,15 @@ impl Icon {
             Self::Edit => regular::PENCIL_SIMPLE,
             Self::Fingerprint => regular::FINGERPRINT,
             Self::Info => regular::INFO,
+            Self::Chat => regular::CHAT_CIRCLE,
+            Self::Expand => regular::ARROWS_OUT_SIMPLE,
+            Self::Watching => regular::EYE,
+            Self::PopOut => regular::PICTURE_IN_PICTURE,
+            Self::Fullscreen => regular::CORNERS_OUT,
+            Self::Link => regular::LINK,
+            Self::ShieldCheck => regular::SHIELD_CHECK,
+            Self::ShieldWarning => regular::SHIELD_WARNING,
+            Self::CheckCircle => regular::CHECK_CIRCLE,
         }
     }
 }

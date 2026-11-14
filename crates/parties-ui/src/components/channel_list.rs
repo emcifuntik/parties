@@ -17,7 +17,10 @@ use super::{
 };
 use crate::{
     commands::Command,
-    model::{PartyHeader, PartyIcon, RoomActivity, RoomMember, TextChannel, UserId, VoiceRoom},
+    model::{
+        CenterView, PartyHeader, PartyIcon, RoomActivity, RoomMember, TextChannel, UserId,
+        VoiceRoom,
+    },
     theme::{TextRole, Tokens, tokens::RADIUS_CONTROL, typography::text},
     view_model::ShellModel,
 };
@@ -41,7 +44,8 @@ impl Component for ChannelList {
         let model = ctx.props::<ShellModel>().clone();
         let me = model.me();
         let own_room = me.room.as_ref().map(|room| room.id);
-        let selected = model.selected_channel();
+        // No channel is marked while the middle panel shows the voice room.
+        let selected = (model.center() == CenterView::Chat).then(|| model.selected_channel());
 
         let mut list =
             Column::new()
@@ -60,7 +64,7 @@ impl Component for ChannelList {
                 &tokens,
                 &model,
                 &channel,
-                channel.id == selected,
+                Some(channel.id) == selected,
             ));
         }
 
@@ -177,7 +181,12 @@ fn voice_room(
         .align_items(Alignment::Center)
         .rounded(RADIUS_CONTROL)
         .cursor(CursorIcon::Pointer)
-        .on_click(model.command(Command::JoinRoom(room.id)))
+        // The room the user is in comes into view; another one is joined.
+        .on_click(model.command(if lit {
+            Command::ShowRoom
+        } else {
+            Command::JoinRoom(room.id)
+        }))
         .child(icon(Icon::Speaker, 16.0, icon_color))
         .child(text(TextRole::Label, name_color, &room.name))
         .child(Spacer::new().flex(1.0));

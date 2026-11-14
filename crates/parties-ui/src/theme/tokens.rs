@@ -196,6 +196,9 @@ pub struct Tokens {
     /// uses one fixed dark colour close to a panel over the backdrop.
     pub presence_ring: Color,
 
+    /// What dims the window under a dialog.
+    pub scrim: Color,
+
     // Lines.
     pub hairline: Color,
     pub divider: Color,
@@ -236,6 +239,14 @@ pub struct Tokens {
     pub send: Surface,
     /// A sunken area inside a card: the camera preview.
     pub well: Surface,
+    /// A note that something is as it should be: a key that matches.
+    pub positive: Surface,
+    /// A chip or a button that lies on a picture: dark enough to read on
+    /// anything.
+    pub overlay_chip: Surface,
+    /// A card or a bar of controls that lies on a picture: denser than the
+    /// chip, because it holds small text and nothing blurs what is under it.
+    pub overlay_panel: Surface,
     /// A switch that is off: its track and its knob. On, the track is the
     /// accent and the knob is `on_accent`.
     pub switch_track: Color,
@@ -317,6 +328,8 @@ impl Tokens {
             danger_icon: rgba(0xFF7A_73FF),
             presence_ring: rgba(0x1217_1DFF),
 
+            scrim: rgba(0x0507_0A99),
+
             hairline: rgba(0xFFFF_FF14),
             divider: rgba(0xFFFF_FF24),
             scrollbar_thumb: rgba(0xFFFF_FF29),
@@ -377,6 +390,9 @@ impl Tokens {
                 radius: RADIUS_CHIP,
             },
             well: Surface::new(0x0000_0059, 0xFFFF_FF1A, RADIUS_BLOCK),
+            positive: Surface::new(0x59D4_991A, 0x59D4_994D, RADIUS_CONTROL),
+            overlay_chip: Surface::new(0x0B0E_13CC, 0xFFFF_FF1F, RADIUS_CHIP),
+            overlay_panel: Surface::new(0x0B0E_13EB, 0xFFFF_FF1F, RADIUS_BLOCK),
             switch_track: rgba(0xFFFF_FF29),
             switch_knob: rgba(0xE6E6_E9FF),
             meter_off: rgba(0xFFFF_FF1A),

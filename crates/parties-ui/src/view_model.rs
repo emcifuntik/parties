@@ -14,9 +14,10 @@ use crate::{
     commands::Command,
     fixtures::FixtureCore,
     model::{
-        AppSettings, ChannelId, Chat, Home, Hotkeys, IdentityCard, Keys, MemberList, PartyCard,
-        PartyHeader, Profile, SelfState, SettingsPage, ShellState, Switcher, TextChannel,
-        UpdateNotice, VideoSettings, VoiceBlockMenu, VoiceRoom, VoiceSettings,
+        AppSettings, CenterView, ChannelId, Chat, Home, Hotkeys, IdentityCard, JoinDialog, Keys,
+        MemberList, PartyCard, PartyHeader, Profile, SelfState, SettingsPage, ShellState,
+        StreamView, Switcher, TextChannel, TrustDialog, UpdateNotice, VideoSettings,
+        VoiceBlockMenu, VoiceRoom, VoiceSettings,
     },
     theme::LightId,
 };
@@ -33,6 +34,13 @@ struct Signals {
     home_parties: Signal<Vec<PartyCard>>,
     identity: Signal<IdentityCard>,
     join_code: Signal<String>,
+    /// The join dialog; its three texts are stale here, their inputs own
+    /// them.
+    join: Signal<Option<JoinDialog>>,
+    dialog_address: Signal<String>,
+    dialog_code: Signal<String>,
+    dialog_name: Signal<String>,
+    trust: Signal<Option<TrustDialog>>,
     settings_page: Signal<SettingsPage>,
     /// The voice settings; its two slider values are stale here, the sliders
     /// own them (`sensitivity`, `output_volume`).
@@ -52,6 +60,10 @@ struct Signals {
     voice_rooms: Signal<Vec<VoiceRoom>>,
     text_channels: Signal<Vec<TextChannel>>,
     selected_channel: Signal<ChannelId>,
+    center: Signal<CenterView>,
+    /// The watched stream; its volume is stale here, the slider owns it.
+    stream_view: Signal<Option<StreamView>>,
+    stream_volume: Signal<i32>,
     chat: Signal<Chat>,
     draft: Signal<String>,
     members: Signal<MemberList>,
@@ -123,6 +135,29 @@ impl ShellModel {
             home_parties: Signal::new(state.home.parties),
             identity: Signal::new(state.home.identity),
             join_code: Signal::new(state.home.join_code),
+            dialog_address: Signal::new(
+                state
+                    .join
+                    .as_ref()
+                    .map(|dialog| dialog.address.clone())
+                    .unwrap_or_default(),
+            ),
+            dialog_code: Signal::new(
+                state
+                    .join
+                    .as_ref()
+                    .map(|dialog| dialog.code.clone())
+                    .unwrap_or_default(),
+            ),
+            dialog_name: Signal::new(
+                state
+                    .join
+                    .as_ref()
+                    .map(|dialog| dialog.name.clone())
+                    .unwrap_or_default(),
+            ),
+            join: Signal::new(state.join),
+            trust: Signal::new(state.trust),
             settings_page: Signal::new(state.settings_page),
             sensitivity: Signal::new(state.voice.sensitivity_db),
             output_volume: Signal::new(state.voice.output_volume),
@@ -138,6 +173,9 @@ impl ShellModel {
             voice_rooms: Signal::new(state.voice_rooms),
             text_channels: Signal::new(state.text_channels),
             selected_channel: Signal::new(state.selected_channel),
+            center: Signal::new(state.center),
+            stream_volume: Signal::new(state.stream_view.as_ref().map_or(100, |view| view.volume)),
+            stream_view: Signal::new(state.stream_view),
             chat: Signal::new(state.chat),
             draft: Signal::new(state.draft),
             members: Signal::new(state.members),
@@ -181,6 +219,15 @@ impl ShellModel {
                 identity: signals.identity.get_untracked(),
                 join_code: signals.join_code.get_untracked(),
             },
+            join: signals.join.get_untracked().map(|stored| {
+                Self::dialog_with(
+                    stored,
+                    signals.dialog_address.get_untracked(),
+                    signals.dialog_code.get_untracked(),
+                    signals.dialog_name.get_untracked(),
+                )
+            }),
+            trust: signals.trust.get_untracked(),
             settings_page: signals.settings_page.get_untracked(),
             voice: VoiceSettings {
                 sensitivity_db: signals.sensitivity.get_untracked(),
@@ -202,6 +249,11 @@ impl ShellModel {
             voice_rooms: signals.voice_rooms.get_untracked(),
             text_channels: signals.text_channels.get_untracked(),
             selected_channel: signals.selected_channel.get_untracked(),
+            center: signals.center.get_untracked(),
+            stream_view: signals.stream_view.get_untracked().map(|view| StreamView {
+                volume: signals.stream_volume.get_untracked(),
+                ..view
+            }),
             chat: signals.chat.get_untracked(),
             draft: signals.draft.get_untracked(),
             members: signals.members.get_untracked(),
@@ -228,6 +280,13 @@ impl ShellModel {
         set_if_changed(&signals.home_parties, state.home.parties);
         set_if_changed(&signals.identity, state.home.identity);
         set_if_changed(&signals.join_code, state.home.join_code);
+        if let Some(dialog) = &state.join {
+            set_if_changed(&signals.dialog_address, dialog.address.clone());
+            set_if_changed(&signals.dialog_code, dialog.code.clone());
+            set_if_changed(&signals.dialog_name, dialog.name.clone());
+        }
+        set_if_changed(&signals.join, state.join);
+        set_if_changed(&signals.trust, state.trust);
         set_if_changed(&signals.settings_page, state.settings_page);
         set_if_changed(&signals.sensitivity, state.voice.sensitivity_db);
         set_if_changed(&signals.output_volume, state.voice.output_volume);
@@ -243,6 +302,11 @@ impl ShellModel {
         set_if_changed(&signals.voice_rooms, state.voice_rooms);
         set_if_changed(&signals.text_channels, state.text_channels);
         set_if_changed(&signals.selected_channel, state.selected_channel);
+        set_if_changed(&signals.center, state.center);
+        if let Some(view) = &state.stream_view {
+            set_if_changed(&signals.stream_volume, view.volume);
+        }
+        set_if_changed(&signals.stream_view, state.stream_view);
         set_if_changed(&signals.chat, state.chat);
         set_if_changed(&signals.draft, state.draft);
         set_if_changed(&signals.members, state.members);
@@ -320,6 +384,26 @@ impl ShellModel {
 
     pub fn selected_channel(&self) -> ChannelId {
         self.inner.signals.selected_channel.get()
+    }
+
+    /// What the middle panel of a party shows.
+    pub fn center(&self) -> CenterView {
+        self.inner.signals.center.get()
+    }
+
+    /// The watched stream, with the volume its slider holds right now.
+    pub fn stream_view(&self) -> Option<StreamView> {
+        let signals = &self.inner.signals;
+        signals.stream_view.get().map(|view| StreamView {
+            volume: signals.stream_volume.get(),
+            ..view
+        })
+    }
+
+    /// The volume of the watched stream in percent. The slider edits it in
+    /// place.
+    pub fn stream_volume_signal(&self) -> Signal<i32> {
+        self.inner.signals.stream_volume.clone()
     }
 
     pub fn chat(&self) -> Chat {
@@ -411,6 +495,64 @@ impl ShellModel {
     /// What the App and notifications page shows.
     pub fn app(&self) -> AppSettings {
         self.inner.signals.app.get()
+    }
+
+    /// The stored dialog with the texts its inputs hold. A refusal belongs
+    /// to the code it was given for: once the code is edited it is gone.
+    fn dialog_with(stored: JoinDialog, address: String, code: String, name: String) -> JoinDialog {
+        let error = stored.error.filter(|_| stored.code == code);
+        JoinDialog {
+            address,
+            code,
+            name,
+            error,
+            ..stored
+        }
+    }
+
+    /// Whether a dialog is open over the window. Cheaper to follow than
+    /// [`Self::join_dialog`], which changes with every keystroke.
+    pub fn dialog_open(&self) -> bool {
+        let signals = &self.inner.signals;
+        signals
+            .join
+            .with(|dialog: &Option<JoinDialog>| dialog.is_some())
+            || signals
+                .trust
+                .with(|dialog: &Option<TrustDialog>| dialog.is_some())
+    }
+
+    /// The check of a party's key, while its dialog is open.
+    pub fn trust(&self) -> Option<TrustDialog> {
+        self.inner.signals.trust.get()
+    }
+
+    /// The join dialog with what its inputs hold right now.
+    pub fn join_dialog(&self) -> Option<JoinDialog> {
+        let signals = &self.inner.signals;
+        signals.join.get().map(|stored| {
+            Self::dialog_with(
+                stored,
+                signals.dialog_address.get(),
+                signals.dialog_code.get(),
+                signals.dialog_name.get(),
+            )
+        })
+    }
+
+    /// The address in the join dialog. The text input edits it in place.
+    pub fn join_address_signal(&self) -> Signal<String> {
+        self.inner.signals.dialog_address.clone()
+    }
+
+    /// The join code in the join dialog. The text input edits it in place.
+    pub fn join_code_dialog_signal(&self) -> Signal<String> {
+        self.inner.signals.dialog_code.clone()
+    }
+
+    /// The name in the join dialog. The text input edits it in place.
+    pub fn join_name_signal(&self) -> Signal<String> {
+        self.inner.signals.dialog_name.clone()
     }
 
     /// The join code on Home. The text input edits it in place.

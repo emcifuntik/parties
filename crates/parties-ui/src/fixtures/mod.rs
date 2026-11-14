@@ -9,17 +9,18 @@ mod core;
 
 use std::path::{Path, PathBuf};
 
-pub use self::core::FixtureCore;
+pub use self::core::{FixtureCore, REFUSED_JOIN_CODE};
 use crate::{
     model::{
-        AppSettings, AppSwitch, Attachment, Avatar, ChannelId, Chat, ChatItem, CodecChoice, Home,
-        HotkeyAction, Hotkeys, IdentityCard, InputMode, KeyEntry, KeyKind, KeyStorage, Keys,
-        Member, MemberGroup, MemberList, Message, MessageId, PartyCard, PartyHeader, PartyIcon,
-        PartyId, PartyLink, PartyName, PartyTab, Picture, Presence, Profile, Reaction,
-        ReactionKind, ReplyReference, RoomActivity, RoomId, RoomMember, RoomPreview, RoomRef,
-        SelfState, SettingsPage, ShellState, Streams, Switcher, SystemLine, SystemPart,
-        TextChannel, UpdateChannel, UpdateNotice, UserId, VideoSettings, View, VoiceRoom,
-        VoiceSettings,
+        AppSettings, AppSwitch, Attachment, Avatar, CenterView, ChannelId, Chat, ChatItem,
+        CodecChoice, Home, HotkeyAction, Hotkeys, IdentityCard, InputMode, JoinDialog, JoinServer,
+        KeyEntry, KeyKind, KeyStorage, Keys, Member, MemberGroup, MemberList, Message, MessageId,
+        PartyCard, PartyHeader, PartyIcon, PartyId, PartyLink, PartyName, PartyTab, Picture,
+        Presence, Profile, Reaction, ReactionKind, ReplyReference, RoomActivity, RoomId,
+        RoomMember, RoomPreview, RoomRef, RoomStream, SelfState, SettingsPage, ShellState,
+        StreamSource, StreamStats, StreamView, Streams, Switcher, SystemLine, SystemPart,
+        TextChannel, TrustDialog, TrustKind, UpdateChannel, UpdateNotice, UserId, VideoSettings,
+        View, VoiceRoom, VoiceSettings,
     },
     theme::LightId,
 };
@@ -123,6 +124,8 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
             connected: Some(NIGHT_SHIFT),
         },
         update: None,
+        join: None,
+        trust: None,
         home: Home {
             parties: vec![
                 PartyCard {
@@ -287,6 +290,14 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
             VoiceRoom {
                 id: ROOM_GENERAL,
                 name: "General".to_owned(),
+                topic: "Hang out, no agenda. Streams welcome.".to_owned(),
+                streams: vec![RoomStream {
+                    owner: UserId(4),
+                    source: StreamSource::Screen,
+                    quality: "1440p, 60 fps, AV1".to_owned(),
+                    watching: 3,
+                    preview: pictures.load("graphite-scoreboard.png"),
+                }],
                 members: vec![
                     room_member(1, "tuxick", &tuxick, RoomActivity::Listening),
                     room_member(2, "IceTroll", &ice_troll, RoomActivity::Speaking),
@@ -298,6 +309,8 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
             VoiceRoom {
                 id: ROOM_LATE_NIGHT,
                 name: "Late night".to_owned(),
+                topic: "For the ones who are still up.".to_owned(),
+                streams: Vec::new(),
                 members: vec![
                     room_member(6, "Maya", &maya, RoomActivity::Listening),
                     room_member(7, "Liam", &liam, RoomActivity::Deafened),
@@ -306,6 +319,8 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
             VoiceRoom {
                 id: ROOM_QUIET_FOCUS,
                 name: "Quiet focus".to_owned(),
+                topic: "Microphones off, heads down.".to_owned(),
+                streams: Vec::new(),
                 members: Vec::new(),
             },
         ],
@@ -315,6 +330,8 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
             text_channel(CHANNEL_OFF_TOPIC, "off-topic", true),
         ],
         selected_channel: CHANNEL_CLIPS,
+        center: CenterView::Chat,
+        stream_view: None,
         chat: clips_chat(pictures, &ice_troll, &ivan, &sara, &maks, &maya),
         draft: "Second round starts at 22:00, who is in?".to_owned(),
         members: MemberList {
@@ -412,11 +429,108 @@ fn glass_hotkeys() -> Hotkeys {
     hotkeys
 }
 
+/// The voice room of the Glass design: the party with the room the user is
+/// in, in the middle panel.
+pub fn glass_room(pictures: &Pictures) -> ShellState {
+    let mut state = glass_shell(pictures);
+    state.center = CenterView::Room;
+    state
+}
+
+/// The numbers the stream frame of the design shows.
+pub(crate) fn stream_stats() -> StreamStats {
+    StreamStats {
+        fps: 60,
+        bitrate: "8.2 Mbps".to_owned(),
+        jitter: "3 ms".to_owned(),
+        loss: "0.0 %".to_owned(),
+        decode: "2.1 ms".to_owned(),
+        rtt: "24 ms".to_owned(),
+        freezes: String::new(),
+    }
+}
+
+/// Watching a stream, as the stream frame of the design draws it: the room
+/// with ivan's screen share in view, its diagnostics open and the members
+/// panel closed.
+pub fn glass_stream(pictures: &Pictures) -> ShellState {
+    let mut state = glass_room(pictures);
+    state.members_panel_open = false;
+    state.stream_view = Some(StreamView {
+        owner: UserId(4),
+        volume: 70,
+        quality: "Source".to_owned(),
+        diagnostics_open: true,
+        stats: stream_stats(),
+    });
+    state
+}
+
 /// Settings of the Glass design, open on `page`.
 pub fn glass_settings(pictures: &Pictures, page: SettingsPage) -> ShellState {
     let mut state = glass_shell(pictures);
     state.switcher.view = View::Settings;
     state.settings_page = page;
+    state
+}
+
+/// The address of the party the fixture's join flow ends in.
+pub(crate) const FIXTURE_PARTY_ADDRESS: &str = "night.example.org:7800";
+
+/// The check of a party the client has not connected to before.
+pub(crate) fn first_contact(address: String, matches_link: bool) -> TrustDialog {
+    TrustDialog {
+        party_name: "Night Shift".to_owned(),
+        address,
+        kind: TrustKind::FirstContact {
+            fingerprint: "71:08:BB:6E:20:91:4F:3A".to_owned(),
+            matches_link,
+            remember: true,
+        },
+    }
+}
+
+/// The first form of the key check in the Glass design: Home with "Check
+/// the key of Night Shift" over it, the key matching the invite link.
+pub fn glass_trust(pictures: &Pictures) -> ShellState {
+    let mut state = glass_home(pictures);
+    state.update = None;
+    state.trust = Some(first_contact(FIXTURE_PARTY_ADDRESS.to_owned(), true));
+    state
+}
+
+/// The second form: a party the client knows presents another key.
+pub fn glass_key_changed(pictures: &Pictures) -> ShellState {
+    let mut state = glass_home(pictures);
+    state.update = None;
+    state.trust = Some(TrustDialog {
+        party_name: "Night Shift".to_owned(),
+        address: FIXTURE_PARTY_ADDRESS.to_owned(),
+        kind: TrustKind::KeyChanged {
+            known: "71:08:BB:6E:20:91:4F:3A".to_owned(),
+            trusted_since: "14 Mar 2026".to_owned(),
+            presented: "C4:1D:07:E2:9A:55:B0:6F".to_owned(),
+        },
+    });
+    state
+}
+
+/// The join dialog of the Glass design: Home with the dialog over it, the
+/// address answered and the code typed.
+pub fn glass_join(pictures: &Pictures) -> ShellState {
+    let mut state = glass_home(pictures);
+    state.update = None;
+    state.join = Some(JoinDialog {
+        address: "night.example.org:7800".to_owned(),
+        server: JoinServer::Found {
+            name: "Night Shift".to_owned(),
+            online: 12,
+            needs_code: true,
+        },
+        code: "K7QMD4XR2P".to_owned(),
+        name: "tuxick".to_owned(),
+        error: None,
+    });
     state
 }
 

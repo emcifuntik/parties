@@ -193,19 +193,84 @@ fn retrying_only_changes_a_party_that_is_offline() {
 }
 
 #[test]
-fn the_home_commands_without_a_flow_leave_the_rest_alone() {
+fn the_join_dialog_opens_with_the_code_from_home_and_closes_on_cancel() {
     let (mut core, mut state) = fixture();
     state.home.join_code = "K7QMD-4XR2P".to_owned();
     let before = state.clone();
 
-    core.handle(&mut state, Command::AddPartyByAddress);
     core.handle(&mut state, Command::CopyFingerprint);
-    assert_eq!(state, before);
+    assert_eq!(state, before, "the clipboard changes nothing in the window");
 
     core.handle(&mut state, Command::JoinWithCode);
+    let dialog = state.join.clone().expect("the dialog is open");
+    assert_eq!(dialog.code, "K7QMD-4XR2P");
+    assert_eq!(dialog.name, state.me.name);
+    assert_eq!(dialog.error, None);
+
+    core.handle(&mut state, Command::CancelJoin);
+    assert_eq!(state, before, "cancel leaves everything as it was");
+
+    core.handle(&mut state, Command::AddPartyByAddress);
+    assert_eq!(state.join.map(|dialog| dialog.code), Some(String::new()));
+}
+
+#[test]
+fn continuing_refuses_a_short_or_used_code_and_shows_the_key_for_a_good_one() {
+    use crate::{
+        fixtures::{NIGHT_SHIFT, REFUSED_JOIN_CODE},
+        model::TrustKind,
+    };
+
+    let (mut core, mut state) = fixture();
+    state.switcher.view = View::Home;
+    let error = |state: &ShellState| state.join.as_ref().and_then(|dialog| dialog.error.clone());
+
+    state.home.join_code = "K7Q".to_owned();
+    core.handle(&mut state, Command::JoinWithCode);
+    core.handle(&mut state, Command::ContinueJoin);
+    assert_eq!(
+        error(&state).as_deref(),
+        Some("A join code has ten characters.")
+    );
+
+    state.join.as_mut().expect("still open").code = REFUSED_JOIN_CODE.to_owned();
+    core.handle(&mut state, Command::ContinueJoin);
+    assert_eq!(
+        error(&state).as_deref(),
+        Some("This code was already used or has expired.")
+    );
+
+    // A code that is taken: the key of the party comes next, not the party.
+    state.join.as_mut().expect("still open").code = "k7qmd-4xr2p".to_owned();
+    core.handle(&mut state, Command::ContinueJoin);
+    assert_eq!(state.join, None);
+    assert_eq!(state.switcher.view, View::Home);
+    let trust = state.trust.clone().expect("the key is shown");
+    assert!(matches!(
+        trust.kind,
+        TrustKind::FirstContact { remember: true, .. }
+    ));
+
+    core.handle(&mut state, Command::SetRememberKey(false));
+    assert!(matches!(
+        state.trust.as_ref().map(|trust| &trust.kind),
+        Some(TrustKind::FirstContact {
+            remember: false,
+            ..
+        })
+    ));
+
+    core.handle(&mut state, Command::TrustParty);
+    assert_eq!(state.trust, None);
     assert_eq!(state.home.join_code, "");
-    state.home.join_code.clone_from(&before.home.join_code);
-    assert_eq!(state, before, "only the field changed");
+    assert_eq!(state.switcher.view, View::Party(NIGHT_SHIFT));
+
+    // With no dialog open there is nothing to continue or to trust.
+    let settled = state.clone();
+    core.handle(&mut state, Command::ContinueJoin);
+    core.handle(&mut state, Command::TrustParty);
+    core.handle(&mut state, Command::SetRememberKey(true));
+    assert_eq!(state, settled);
 }
 
 #[test]

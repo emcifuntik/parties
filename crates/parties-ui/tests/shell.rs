@@ -8,8 +8,8 @@ use parties_ui::{
         self, CHANNEL_CLIPS, CHANNEL_OFF_TOPIC, NIGHT_SHIFT, PARTY_OLD_GUILD, Pictures, USER_TUXICK,
     },
     model::{
-        AppSwitch, CodecChoice, HotkeyAction, InputMode, PartyLink, Presence, SettingsPage,
-        ShellState, StreamSource, UpdateChannel, View, VoiceBlockMenu,
+        AppSwitch, CenterView, CodecChoice, HotkeyAction, InputMode, JoinDialog, PartyLink,
+        Presence, SettingsPage, ShellState, StreamSource, UpdateChannel, View, VoiceBlockMenu,
     },
     theme::{self, LightId, Tokens},
 };
@@ -32,6 +32,23 @@ impl Harness {
     /// The window on Home, as the Home frame of the design draws it.
     fn home() -> Self {
         Self::with(fixtures::glass_home(&Pictures::none()))
+    }
+
+    /// The window on the voice room, as the room frame of the design draws it.
+    fn room() -> Self {
+        Self::with(fixtures::glass_room(&Pictures::none()))
+    }
+
+    /// The window on a watched stream, as the stream frame of the design
+    /// draws it.
+    fn stream() -> Self {
+        Self::with(fixtures::glass_stream(&Pictures::none()))
+    }
+
+    /// The window with the join dialog open, as its frame of the design
+    /// draws it.
+    fn join() -> Self {
+        Self::with(fixtures::glass_join(&Pictures::none()))
     }
 
     /// The window on a page of Settings.
@@ -511,14 +528,31 @@ fn the_update_notice_leaves_with_the_restart() {
 }
 
 #[test]
-fn joining_with_a_code_takes_the_code_from_the_field() {
+fn joining_with_a_code_goes_through_the_dialog_and_the_key_check() {
     let mut shell = Harness::home();
-    shell.model.join_code_signal().set("K7QMD-4XR2P".to_owned());
+    assert!(!shell.exists("join-dialog"));
+    shell.model.join_code_signal().set("k7qmd-4xr2p".to_owned());
     shell.pass();
-    assert_eq!(shell.model.snapshot().home.join_code, "K7QMD-4XR2P");
 
     shell.click("home-join");
-    assert_eq!(shell.model.snapshot().home.join_code, "");
+    let dialog = shell.model.snapshot().join.expect("the dialog is open");
+    assert_eq!(dialog.code, "k7qmd-4xr2p");
+    assert!(shell.exists("join-dialog"));
+
+    // Continue takes the code; the key of the party comes next.
+    shell.click("join-continue");
+    assert!(!shell.exists("join-dialog"));
+    assert!(shell.exists("trust-dialog"));
+    assert_eq!(shell.text("trust-title"), "Check the key of Night Shift");
+    assert_eq!(shell.model.snapshot().switcher.view, View::Home);
+
+    // Trusting it enters the party and empties the field on Home.
+    shell.click("trust-join");
+    let state = shell.model.snapshot();
+    assert_eq!(state.trust, None);
+    assert_eq!(state.home.join_code, "");
+    assert_eq!(state.switcher.view, View::Party(NIGHT_SHIFT));
+    assert!(!shell.exists("trust-dialog"));
 }
 
 #[test]
@@ -1098,4 +1132,333 @@ fn every_settings_page_has_cards() {
             .len();
         assert!(cards >= 2, "{page:?} has a header and at least one card");
     }
+}
+
+// --- The voice room ---
+
+/// The grid of the room divides its width by three, so its bounds are not
+/// whole pixels: two lengths are the same when they are a hundredth apart.
+fn close(a: f32, b: f32) -> bool {
+    (a - b).abs() < 0.01
+}
+
+fn all_close(found: &[f32], expected: &[f32]) -> bool {
+    found.len() == expected.len() && found.iter().zip(expected).all(|(a, b)| close(*a, *b))
+}
+
+#[test]
+fn the_voice_room_fills_the_middle_panel_with_tiles() {
+    let mut shell = Harness::room();
+
+    // The room takes the place of the chat, between the same side panels.
+    assert_eq!(shell.bounds("room-panel"), (288.0, 52.0, 864.0, 836.0));
+    assert!(!shell.exists("chat-panel"));
+    assert_eq!(shell.text("room-title"), "General");
+    // No text channel is marked while the room is in view.
+    assert!(!shell.has_class("channel-2", "selected-channel"));
+
+    // Three columns, 12 px apart, 16 px inside the panel; two equal rows.
+    let (speaker_x, speaker_y, column, row) = shell.bounds("stage-person-2");
+    assert_eq!((speaker_x, speaker_y), (304.0, 120.0));
+    assert!(close(column, (832.0 - 24.0) / 3.0), "column {column}");
+    assert!(close(row, (836.0 - 52.0 - 32.0 - 12.0) / 2.0), "row {row}");
+    assert!(shell.has_class("stage-person-2", "speaking"));
+    // The stream takes two columns next to the speaker and stands in for
+    // its owner, who has no tile.
+    let (x, y, width, height) = shell.bounds("stage-stream-4");
+    assert!(
+        all_close(
+            &[x, y, width, height],
+            &[
+                speaker_x + column + 12.0,
+                speaker_y,
+                2.0 * column + 12.0,
+                row
+            ]
+        ),
+        "the stream tile is at {x}, {y}, {width} x {height}"
+    );
+    assert!(!shell.exists("stage-person-4"));
+    // The others stand under them, in the order of the room.
+    let mut x = speaker_x;
+    for user in [1, 3, 5] {
+        let (tile_x, tile_y, tile_width, _) = shell.bounds(&format!("stage-person-{user}"));
+        assert!(
+            all_close(
+                &[tile_x, tile_y, tile_width],
+                &[x, speaker_y + row + 12.0, column]
+            ),
+            "the tile of {user} is at {tile_x}, {tile_y}, {tile_width} wide"
+        );
+        x += column + 12.0;
+    }
+}
+
+#[test]
+fn the_room_row_and_the_chat_button_switch_the_middle_panel() {
+    let mut shell = Harness::new();
+    assert!(shell.exists("chat-panel"));
+
+    // A click on the room the user is in shows it.
+    shell.click("room-1");
+    assert_eq!(shell.model.snapshot().center, CenterView::Room);
+    assert!(shell.exists("room-panel"));
+    assert!(!shell.exists("chat-panel"));
+
+    // The chat button of the room header goes back to the channel.
+    shell.click("room-chat");
+    assert_eq!(shell.model.snapshot().center, CenterView::Chat);
+    assert_eq!(shell.text("chat-title"), "clips-and-links");
+
+    // So does a text channel; and joining another room shows that room.
+    shell.click("room-1");
+    shell.click("channel-3");
+    assert!(shell.exists("chat-panel"));
+    shell.click("room-2");
+    assert_eq!(shell.text("room-title"), "Late night");
+    assert!(shell.exists("stage-person-1"));
+
+    // Leaving the room leaves its view.
+    shell.click("leave-button");
+    assert_eq!(shell.model.snapshot().center, CenterView::Chat);
+    assert!(shell.exists("chat-panel"));
+}
+
+#[test]
+fn the_room_holds_at_the_smallest_supported_window() {
+    use parties_ui::theme::metrics::{WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH};
+
+    let mut shell = Harness::room();
+    shell.tree.resize(WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT);
+    shell.pass();
+
+    let (width, height) = (WINDOW_MIN_WIDTH as f32, WINDOW_MIN_HEIGHT as f32);
+    let panel = width - 576.0;
+    assert_eq!(
+        shell.bounds("room-panel"),
+        (288.0, 52.0, panel, height - 64.0)
+    );
+    // The tiles keep their three columns and stay inside the panel.
+    let (x, _, column, _) = shell.bounds("stage-person-2");
+    assert_eq!(x, 304.0);
+    assert!(
+        close(column, (panel - 32.0 - 24.0) / 3.0),
+        "column {column}"
+    );
+    let (x, y, tile_width, tile_height) = shell.bounds("stage-person-5");
+    assert!(close(x + tile_width, 288.0 + panel - 16.0));
+    assert!(close(y + tile_height, height - 12.0 - 16.0));
+}
+
+// --- Watching a stream ---
+
+#[test]
+fn a_watched_stream_fills_the_panel_above_a_strip_of_people() {
+    let mut shell = Harness::stream();
+
+    // The members panel is closed in this frame: the room reaches the edge.
+    assert_eq!(shell.bounds("room-panel"), (288.0, 52.0, 1140.0, 836.0));
+    // The stream, then 12 px, then a strip of 116 px, 16 px inside the panel.
+    assert_eq!(shell.bounds("stream-view"), (304.0, 120.0, 1108.0, 624.0));
+    assert_eq!(shell.text("stream-view-owner"), "ivan");
+    // Everyone but the one who shares, the speaker first, in four equal
+    // tiles.
+    let mut x = 304.0;
+    for user in [2, 1, 3, 5] {
+        let (tile_x, tile_y, width, height) = shell.bounds(&format!("strip-person-{user}"));
+        assert_eq!((tile_x, tile_y, width, height), (x, 756.0, 268.0, 116.0));
+        x += 268.0 + 12.0;
+    }
+    assert!(!shell.exists("strip-person-4"));
+    assert!(shell.has_class("strip-person-2", "speaking"));
+    // The tiles of the room are not built while a stream is watched.
+    assert!(!shell.exists("stage-stream-4"));
+
+    // The bar lies along the bottom of the picture, 12 px inside it.
+    let (x, y, width, height) = shell.bounds("stream-bar");
+    assert_eq!((x, width, height), (316.0, 1084.0, 46.0));
+    assert_eq!(y + height, 120.0 + 624.0 - 12.0);
+    assert_eq!(shell.text("stream-volume-value"), "70%");
+}
+
+#[test]
+fn watch_opens_the_stream_and_the_room_row_goes_back_to_the_tiles() {
+    let mut shell = Harness::room();
+    assert!(!shell.exists("stream-view"));
+
+    shell.click("stage-stream-4-watch");
+    let view = shell
+        .model
+        .snapshot()
+        .stream_view
+        .expect("a stream is watched");
+    assert_eq!(view.owner.0, 4);
+    assert!(shell.exists("stream-view"));
+    // A stream opens without its diagnostics.
+    assert!(!shell.exists("stream-diagnostics"));
+
+    // The room the user is in, clicked while it is in view: back to tiles.
+    shell.click("room-1");
+    assert_eq!(shell.model.snapshot().stream_view, None);
+    assert!(shell.exists("stage-stream-4"));
+    assert!(!shell.exists("stream-view"));
+
+    // The corner button of the tile opens the stream as well; leaving the
+    // room ends the watching.
+    shell.click("stage-stream-4-expand");
+    assert!(shell.exists("stream-view"));
+    shell.click("leave-button");
+    assert_eq!(shell.model.snapshot().stream_view, None);
+}
+
+#[test]
+fn the_diagnostics_card_and_the_volume_follow_their_controls() {
+    let mut shell = Harness::stream();
+    assert!(shell.exists("stream-diagnostics"));
+    assert!(shell.has_class("stream-diagnostics-toggle", "on"));
+
+    shell.click("stream-diagnostics-close");
+    assert!(!shell.exists("stream-diagnostics"));
+    assert!(!shell.has_class("stream-diagnostics-toggle", "on"));
+
+    shell.click("stream-diagnostics-toggle");
+    assert!(shell.exists("stream-diagnostics"));
+
+    shell.model.stream_volume_signal().set(30);
+    shell.pass();
+    assert_eq!(shell.text("stream-volume-value"), "30%");
+    assert_eq!(
+        shell.model.snapshot().stream_view.map(|view| view.volume),
+        Some(30)
+    );
+}
+
+// --- The join dialog ---
+
+#[test]
+fn the_join_dialog_sits_in_the_middle_over_a_scrim() {
+    let mut shell = Harness::join();
+
+    // 500 x 498, centred across the window and 20 px above its middle.
+    assert_eq!(shell.bounds("join-dialog"), (470.0, 181.0, 500.0, 498.0));
+    // The scrim that closes the dialog starts under the title bar, which
+    // stays in reach.
+    let (_, y, width, _) = shell.bounds("dialog-scrim");
+    assert_eq!((y, width), (52.0, 1440.0));
+    assert!(shell.exists("window-close"));
+
+    assert_eq!(
+        shell.text("join-server"),
+        "Night Shift \u{b7} 12 online, needs a join code"
+    );
+    // Ten boxes of 38 px, 6 px apart, with room for the dash in the middle.
+    let (x, y, width, height) = shell.bounds("join-code");
+    assert_eq!((x, y, height), (494.0, 397.0, 48.0));
+    assert_eq!(width, 10.0 * 38.0 + 8.0 * 6.0 + 24.0);
+    // All ten are typed: the last box is the active one.
+    assert_eq!(shell.tree.get_elements_by_class_name("active").len(), 1);
+    assert!(!shell.exists("join-error"));
+}
+
+#[test]
+fn a_refused_code_is_shown_until_the_code_is_edited() {
+    let mut shell = Harness::home();
+    shell.click("home-add-by-address");
+    assert_eq!(
+        shell.model.snapshot().join.map(|dialog| dialog.code),
+        Some(String::new())
+    );
+
+    // Nothing typed: ten characters are asked for.
+    shell.click("join-continue");
+    assert_eq!(
+        shell.text("join-error-text"),
+        "A join code has ten characters."
+    );
+    assert!(shell.tree.get_elements_by_class_name("active").is_empty());
+
+    // Typing takes the refusal away.
+    shell.model.join_code_dialog_signal().set("0000".to_owned());
+    shell.pass();
+    assert!(!shell.exists("join-error"));
+    assert_eq!(shell.tree.get_elements_by_class_name("active").len(), 1);
+
+    // The code the fixture knows as used.
+    shell
+        .model
+        .join_code_dialog_signal()
+        .set(fixtures::REFUSED_JOIN_CODE.to_owned());
+    shell.click("join-continue");
+    assert_eq!(
+        shell.text("join-error-text"),
+        "This code was already used or has expired."
+    );
+    assert_eq!(
+        JoinDialog::code_characters(&shell.model.snapshot().join.expect("still open").code).len(),
+        JoinDialog::CODE_LEN
+    );
+}
+
+#[test]
+fn cancel_and_the_scrim_close_the_join_dialog() {
+    let mut shell = Harness::join();
+    shell.click("join-cancel");
+    assert_eq!(shell.model.snapshot().join, None);
+    assert!(!shell.exists("join-dialog"));
+    assert!(shell.exists("home"), "Home is still under it");
+
+    let mut shell = Harness::join();
+    // A press on the scrim next to the dialog, not on it.
+    shell.tree.mouse_move(200.0, 800.0);
+    shell.tree.mouse_down(200.0, 800.0, MouseButton::Left);
+    shell.tree.mouse_up(200.0, 800.0, MouseButton::Left);
+    shell.pass();
+    assert_eq!(shell.model.snapshot().join, None);
+
+    // A press inside the dialog keeps it open.
+    let mut shell = Harness::join();
+    shell.click("join-server");
+    assert!(shell.model.snapshot().join.is_some());
+}
+
+// --- The check of a party's key ---
+
+#[test]
+fn the_key_of_a_new_party_is_shown_before_it_is_trusted() {
+    let mut shell = Harness::with(fixtures::glass_trust(&Pictures::none()));
+
+    // 480 x 432, centred across the window and 20 px above its middle.
+    assert_eq!(shell.bounds("trust-dialog"), (480.0, 214.0, 480.0, 432.0));
+    assert_eq!(shell.text("trust-fingerprint"), "71:08:BB:6E:20:91:4F:3A");
+    assert!(shell.exists("trust-match"));
+    assert!(shell.has_class("trust-remember", "on"));
+
+    shell.click("trust-remember");
+    assert!(!shell.has_class("trust-remember", "on"));
+
+    // Cancel leaves the party untrusted and Home in view.
+    shell.click("trust-cancel");
+    let state = shell.model.snapshot();
+    assert_eq!(state.trust, None);
+    assert_eq!(state.switcher.view, View::Home);
+    assert!(!shell.exists("trust-dialog"));
+}
+
+#[test]
+fn a_changed_key_can_only_be_refused() {
+    let mut shell = Harness::with(fixtures::glass_key_changed(&Pictures::none()));
+
+    assert_eq!(shell.bounds("trust-dialog"), (480.0, 201.0, 480.0, 458.0));
+    assert_eq!(
+        shell.text("trust-title"),
+        "The key of Night Shift has changed"
+    );
+    assert_eq!(shell.text("trust-known"), "71:08:BB:6E:20:91:4F:3A");
+    assert_eq!(shell.text("trust-presented"), "C4:1D:07:E2:9A:55:B0:6F");
+    // No way on from here: the connect path never accepts a changed key.
+    assert!(!shell.exists("trust-join"));
+
+    shell.click("trust-disconnect");
+    assert_eq!(shell.model.snapshot().trust, None);
+    assert_eq!(shell.model.snapshot().switcher.view, View::Home);
 }

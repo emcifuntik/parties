@@ -8,7 +8,7 @@
 use crate::{
     model::{
         AppSwitch, ChannelId, CodecChoice, HotkeyAction, InputMode, MessageId, PartyId, Presence,
-        RoomId, SettingsPage, StreamSource, UpdateChannel, View,
+        RoomId, SettingsPage, StreamSource, UpdateChannel, UserId, View,
     },
     theme::LightId,
 };
@@ -23,6 +23,18 @@ pub enum Command {
     JoinRoom(RoomId),
     /// Leave the current voice room.
     LeaveRoom,
+    /// Show the voice room the user is in, in the middle panel.
+    ShowRoom,
+    /// Show the chat of the selected text channel there.
+    ShowChat,
+    /// Watch the stream a member shares.
+    WatchStream(UserId),
+    /// Open or close the diagnostics card of the watched stream.
+    SetStreamDiagnostics(bool),
+    /// Move the watched stream to a window of its own.
+    PopOutStream,
+    /// Show the watched stream on the whole screen.
+    FullscreenStream,
     ToggleMute,
     ToggleDeafen,
     /// Open the Stream menu, or close it when it is open.
@@ -101,10 +113,22 @@ pub enum Command {
     SendDraft,
     /// Try again to reach a party that is offline.
     RetryParty(PartyId),
-    /// Join a party with the code in Home's join code field.
+    /// Open the join dialog with the code in Home's join code field.
     JoinWithCode,
-    /// Start adding a party by its address.
+    /// Open the join dialog to add a party by its address.
     AddPartyByAddress,
+    /// Close the join dialog without joining.
+    CancelJoin,
+    /// Join with what the dialog holds.
+    ContinueJoin,
+    /// Trust the key the party presents and enter.
+    TrustParty,
+    /// Leave the check of a party's key without trusting it.
+    CancelTrust,
+    /// Whether the key becomes the party's pin when it is trusted.
+    SetRememberKey(bool),
+    /// Copy the fingerprint of the party's key.
+    CopyPartyKey,
     /// Copy the user's key fingerprint to the clipboard.
     CopyFingerprint,
     /// Restart into the downloaded update.

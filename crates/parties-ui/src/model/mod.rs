@@ -17,7 +17,10 @@ pub use self::{
         Attachment, Chat, ChatItem, Message, Reaction, ReactionKind, ReplyReference, SystemLine,
         SystemPart,
     },
-    home::{Home, IdentityCard, KeyStorage, PartyCard, PartyLink, RoomPreview, UpdateNotice},
+    home::{
+        Home, IdentityCard, JoinDialog, JoinServer, KeyStorage, PartyCard, PartyLink, RoomPreview,
+        TrustDialog, TrustKind, UpdateNotice,
+    },
     hotkeys::{HotkeyAction, Hotkeys, Shortcut},
     picture::{Avatar, Picture},
     settings::{
@@ -68,6 +71,11 @@ pub struct ShellState {
     pub update: Option<UpdateNotice>,
     /// The Home view.
     pub home: Home,
+    /// The "Join a party" dialog, while it is open over the window.
+    pub join: Option<JoinDialog>,
+    /// The check of a party's key, while its dialog is open. It follows the
+    /// join dialog; the two are never open together.
+    pub trust: Option<TrustDialog>,
     /// The page Settings is on.
     pub settings_page: SettingsPage,
     /// What the Profile page edits.
@@ -86,6 +94,11 @@ pub struct ShellState {
     pub voice_rooms: Vec<VoiceRoom>,
     pub text_channels: Vec<TextChannel>,
     pub selected_channel: ChannelId,
+    /// What the middle panel of a party shows.
+    pub center: CenterView,
+    /// The stream the user watches, if any. The voice room shows it in
+    /// place of its tiles.
+    pub stream_view: Option<StreamView>,
     pub chat: Chat,
     /// The text in the composer.
     pub draft: String,
@@ -147,11 +160,68 @@ pub struct PartyHeader {
     pub capacity: u32,
 }
 
+/// What the middle panel of a party shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CenterView {
+    /// The chat of the selected text channel.
+    #[default]
+    Chat,
+    /// The voice room the user is in.
+    Room,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct VoiceRoom {
     pub id: RoomId,
     pub name: String,
+    /// One line about the room, shown in its header.
+    pub topic: String,
     pub members: Vec<RoomMember>,
+    /// What is being shared into the room.
+    pub streams: Vec<RoomStream>,
+}
+
+/// The stream the user watches, and how.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StreamView {
+    /// Who shares it: the stream is a [`RoomStream`] of the user's room.
+    pub owner: UserId,
+    /// How loud its sound plays, in percent.
+    pub volume: i32,
+    /// The quality asked for, ready to show: "Source".
+    pub quality: String,
+    /// The diagnostics card is open.
+    pub diagnostics_open: bool,
+    pub stats: StreamStats,
+}
+
+/// The numbers of a stream as it arrives, ready to show.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StreamStats {
+    pub fps: u32,
+    /// "8.2 Mbps", "3 ms", "0.0 %", "2.1 ms", "24 ms".
+    pub bitrate: String,
+    pub jitter: String,
+    pub loss: String,
+    pub decode: String,
+    pub rtt: String,
+    /// What is known of recent freezes: "2 freezes in the last 5 min". Empty
+    /// when there were none.
+    pub freezes: String,
+}
+
+/// A stream shared into a voice room.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoomStream {
+    /// Who shares it; a member of the room.
+    pub owner: UserId,
+    pub source: StreamSource,
+    /// Its format, ready to show: "1440p, 60 fps, AV1".
+    pub quality: String,
+    /// How many people watch it.
+    pub watching: u32,
+    /// A recent frame, for the tile of the stream.
+    pub preview: Option<Picture>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

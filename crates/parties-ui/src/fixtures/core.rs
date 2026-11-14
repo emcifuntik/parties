@@ -10,8 +10,9 @@ use super::other_chat;
 use crate::{
     commands::Command,
     model::{
-        Avatar, ChannelId, Chat, ChatItem, Hotkeys, Message, MessageId, PartyId, PartyLink,
-        Presence, RoomActivity, RoomId, RoomMember, RoomRef, ShellState, Streams, VoiceBlockMenu,
+        Avatar, CenterView, ChannelId, Chat, ChatItem, Hotkeys, JoinDialog, JoinServer, Message,
+        MessageId, PartyId, PartyLink, Presence, RoomActivity, RoomId, RoomMember, RoomRef,
+        ShellState, StreamView, Streams, TrustDialog, TrustKind, View, VoiceBlockMenu,
     },
 };
 
@@ -41,8 +42,43 @@ impl FixtureCore {
         match command {
             Command::ShowView(view) => state.switcher.view = view,
             Command::SelectChannel(channel) => self.select_channel(state, channel),
-            Command::JoinRoom(room) => join_room(state, room),
-            Command::LeaveRoom => leave_room(state),
+            Command::JoinRoom(room) => {
+                let before = state.me.room.as_ref().map(|own| own.id);
+                join_room(state, room);
+                let after = state.me.room.as_ref().map(|own| own.id);
+                // A stream stays in the room it was shared into.
+                if before != after {
+                    state.stream_view = None;
+                }
+                // A room that was joined, or clicked again, comes into view.
+                if after.is_some() {
+                    state.center = CenterView::Room;
+                }
+            }
+            Command::LeaveRoom => {
+                leave_room(state);
+                state.center = CenterView::Chat;
+                state.stream_view = None;
+            }
+            Command::ShowRoom => {
+                if state.me.room.is_none() {
+                    // Nothing to show.
+                } else if state.center == CenterView::Room {
+                    // Already on the room: back from the stream to its tiles.
+                    state.stream_view = None;
+                } else {
+                    state.center = CenterView::Room;
+                }
+            }
+            Command::ShowChat => state.center = CenterView::Chat,
+            Command::WatchStream(owner) => watch_stream(state, owner),
+            Command::SetStreamDiagnostics(open) => {
+                if let Some(view) = &mut state.stream_view {
+                    view.diagnostics_open = open;
+                }
+            }
+            // A second window and full screen belong to the shell.
+            Command::PopOutStream | Command::FullscreenStream => {}
             Command::ToggleMute => {
                 state.me.muted = !state.me.muted;
                 if !state.me.muted {
@@ -113,15 +149,37 @@ impl FixtureCore {
             Command::ToggleMembersPanel => state.members_panel_open = !state.members_panel_open,
             Command::SendDraft => self.send_draft(state),
             Command::RetryParty(party) => retry_party(state, party),
-            // The join flow (verify the party key, then enter) is not built
-            // yet: the code is taken and the field is emptied.
-            Command::JoinWithCode => state.home.join_code.clear(),
+            Command::JoinWithCode => {
+                let code = state.home.join_code.clone();
+                open_join(state, code);
+            }
+            Command::AddPartyByAddress => open_join(state, String::new()),
+            Command::CancelJoin => state.join = None,
+            Command::ContinueJoin => continue_join(state),
+            Command::TrustParty => {
+                // The party is trusted: the client enters it.
+                if state.trust.take().is_some() {
+                    state.home.join_code.clear();
+                    if let Some(party) = state.switcher.connected {
+                        state.switcher.view = View::Party(party);
+                    }
+                }
+            }
+            Command::CancelTrust => state.trust = None,
+            Command::SetRememberKey(remember) => {
+                if let Some(TrustDialog {
+                    kind: TrustKind::FirstContact { remember: kept, .. },
+                    ..
+                }) = &mut state.trust
+                {
+                    *kept = remember;
+                }
+            }
             // An update restarts the process, which a fixture cannot do; it
             // takes the notice away as the restart would.
             Command::RestartToUpdate => state.update = None,
-            // The "add by address" flow and the clipboard belong to the
-            // client core and its shell.
-            Command::AddPartyByAddress | Command::CopyFingerprint => {}
+            // The clipboard belongs to the shell.
+            Command::CopyFingerprint | Command::CopyPartyKey => {}
         }
     }
 
@@ -136,6 +194,7 @@ impl FixtureCore {
         target.unread = false;
         let target = target.clone();
         state.selected_channel = channel;
+        state.center = CenterView::Chat;
         if state.chat.channel == channel {
             return;
         }
@@ -334,6 +393,69 @@ fn commit_display_name(state: &mut ShellState) {
     // Without a picture the name is what the avatar shows.
     if state.me.avatar.picture.is_none() {
         set_own_avatar(state, Avatar::monogram(&name));
+    }
+}
+
+/// Starts watching the stream `owner` shares into the user's room.
+fn watch_stream(state: &mut ShellState, owner: crate::model::UserId) {
+    let shared = state.me.room.as_ref().is_some_and(|own| {
+        state
+            .voice_rooms
+            .iter()
+            .filter(|room| room.id == own.id)
+            .flat_map(|room| &room.streams)
+            .any(|stream| stream.owner == owner)
+    });
+    if !shared {
+        return;
+    }
+    state.center = CenterView::Room;
+    state.stream_view = Some(StreamView {
+        owner,
+        volume: 100,
+        quality: "Source".to_owned(),
+        diagnostics_open: false,
+        stats: super::stream_stats(),
+    });
+}
+
+/// A code no party of the fixture accepts, to show the refusal.
+pub const REFUSED_JOIN_CODE: &str = "0000000000";
+
+fn open_join(state: &mut ShellState, code: String) {
+    state.join = Some(JoinDialog {
+        address: String::new(),
+        server: JoinServer::Unknown,
+        code,
+        name: state.me.name.clone(),
+        error: None,
+    });
+}
+
+/// The fixture has no party to ask: it refuses a code that is too short and
+/// the one code it knows as used. Every other code is taken, and the key of
+/// the party is shown for the user to trust, as on a first connection.
+fn continue_join(state: &mut ShellState) {
+    let Some(dialog) = &mut state.join else {
+        return;
+    };
+    let code: String = JoinDialog::code_characters(&dialog.code)
+        .into_iter()
+        .collect();
+    if code.len() < JoinDialog::CODE_LEN {
+        dialog.error = Some("A join code has ten characters.".to_owned());
+    } else if code == REFUSED_JOIN_CODE {
+        dialog.error = Some("This code was already used or has expired.".to_owned());
+    } else {
+        let address = dialog.address.trim();
+        let address = if address.is_empty() {
+            super::FIXTURE_PARTY_ADDRESS
+        } else {
+            address
+        }
+        .to_owned();
+        state.join = None;
+        state.trust = Some(super::first_contact(address, false));
     }
 }
 

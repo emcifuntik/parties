@@ -1,0 +1,522 @@
+//! The voice room in the middle panel: a header and a tile for everyone in
+//! the room and for every stream.
+//!
+//! Tiles stand in three columns and share the height of the panel. A stream
+//! takes two columns and stands in for its owner, who gets no tile of their
+//! own. Whoever is speaking comes first, then the streams, then the others
+//! in the order of the room.
+
+use lurq::{
+    app::{component::Component, ctx::Ctx},
+    components::{Column, Grid, Image, Rect, Row, Spacer, Stack, TextOverflow},
+    images::{ImageKey, ImageSource},
+    layout::{Alignment, grid::GridTrack, layout_kind::Justify},
+    node::{CursorIcon, Element, border::Border, padding::Padding},
+};
+
+use super::{
+    avatar::{AvatarLook, avatar},
+    icon::{Icon, icon},
+    icon_button,
+    stream_view::stream_view,
+    surface::{FILL, surfaced},
+    tokens,
+};
+use crate::{
+    commands::Command,
+    model::{RoomActivity, RoomMember, RoomStream, StreamSource, UserId, VoiceRoom},
+    theme::{
+        Surface, TextRole, Tokens,
+        tokens::{RADIUS_CHIP, RADIUS_CONTROL, RADIUS_MENU},
+        typography::text,
+    },
+    view_model::ShellModel,
+};
+
+/// Height of the room header, as the chat header.
+const HEADER: f32 = 52.0;
+/// Side of a header action button.
+const ACTION: f32 = 32.0;
+/// Padding around the tiles and the gap between them.
+const PADDING: f32 = 16.0;
+const GAP: f32 = 12.0;
+/// Columns of the grid, and how many of them a stream takes.
+const COLUMNS: usize = 3;
+const STREAM_SPAN: usize = 2;
+/// Side of a person's picture on their tile.
+const AVATAR: f32 = 96.0;
+/// Height of the line under a stream's picture: who shares, and "Watch".
+const STREAM_FOOTER: f32 = 58.0;
+
+/// One tile of the stage.
+enum Tile<'a> {
+    Person(&'a RoomMember),
+    Stream(&'a RoomStream, &'a RoomMember),
+}
+
+impl Tile<'_> {
+    const fn span(&self) -> usize {
+        match self {
+            Self::Person(_) => 1,
+            Self::Stream(..) => STREAM_SPAN,
+        }
+    }
+}
+
+/// The tiles of `room` in the order the stage shows them.
+fn tiles(room: &VoiceRoom) -> Vec<Tile<'_>> {
+    let streaming = |user: UserId| room.streams.iter().any(|stream| stream.owner == user);
+    let speaking = |member: &&RoomMember| member.activity == RoomActivity::Speaking;
+    let people = || room.members.iter().filter(|member| !streaming(member.user));
+    let mut tiles: Vec<Tile<'_>> = people().filter(speaking).map(Tile::Person).collect();
+    for stream in &room.streams {
+        if let Some(owner) = room
+            .members
+            .iter()
+            .find(|member| member.user == stream.owner)
+        {
+            tiles.push(Tile::Stream(stream, owner));
+        }
+    }
+    tiles.extend(
+        people()
+            .filter(|member| !speaking(member))
+            .map(Tile::Person),
+    );
+    tiles
+}
+
+/// The rows a grid of [`COLUMNS`] columns needs for `tiles`, placed as the
+/// grid places them: left to right, a tile that does not fit starts a row.
+fn rows_for(tiles: &[Tile<'_>]) -> usize {
+    let (mut rows, mut used) = (0, COLUMNS);
+    for tile in tiles {
+        if used + tile.span() > COLUMNS {
+            rows += 1;
+            used = 0;
+        }
+        used += tile.span();
+    }
+    rows
+}
+
+pub(crate) struct RoomStage;
+
+impl Component for RoomStage {
+    type Props = ShellModel;
+
+    fn create(_ctx: &mut Ctx) -> Self {
+        Self
+    }
+
+    fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
+        let tokens = tokens(ctx);
+        let model = ctx.props::<ShellModel>().clone();
+        let me = model.me();
+        let rooms = model.voice_rooms();
+        let room = me
+            .room
+            .as_ref()
+            .and_then(|own| rooms.iter().find(|room| room.id == own.id));
+
+        let mut stage = Column::new().id("room").width(FILL).height(FILL);
+        let Some(room) = room else {
+            // The view is only shown while the user is in a room; between the
+            // two state updates of leaving it has nothing to draw.
+            return stage;
+        };
+        stage = stage.child(header(&tokens, &model, room, model.members_panel_open()));
+
+        // A stream that is watched takes the place of the tiles.
+        let watched = model.stream_view().and_then(|view| {
+            room.streams
+                .iter()
+                .find(|stream| stream.owner == view.owner)
+                .map(|stream| (stream, view))
+        });
+        let body: Element = match watched {
+            Some((stream, view)) => {
+                stream_view(&tokens, &model, room, stream, &view, me.user).into()
+            }
+            None => {
+                let tiles = tiles(room);
+                let mut grid = Grid::with_columns(COLUMNS)
+                    .rows(vec![GridTrack::Fr(1.0); rows_for(&tiles)])
+                    .gap(GAP)
+                    .width(FILL)
+                    .flex(1.0);
+                for tile in &tiles {
+                    grid = match tile {
+                        Tile::Person(member) => {
+                            grid.child(person_tile(&tokens, member, member.user == me.user))
+                        }
+                        Tile::Stream(stream, owner) => grid.child(
+                            stream_tile(&tokens, &model, stream, owner).column_span(STREAM_SPAN),
+                        ),
+                    };
+                }
+                grid.into()
+            }
+        };
+        stage.child(
+            Column::new()
+                .width(FILL)
+                .flex(1.0)
+                .padding(PADDING)
+                .child(body),
+        )
+    }
+}
+
+fn header(tokens: &Tokens, model: &ShellModel, room: &VoiceRoom, members_open: bool) -> Row {
+    let action = |glyph: Icon| {
+        icon_button(
+            glyph,
+            18.0,
+            tokens.text_secondary,
+            (ACTION, ACTION),
+            RADIUS_CONTROL,
+            tokens.row_hover.fill,
+        )
+    };
+    let members = if members_open {
+        surfaced!(
+            icon_button(
+                Icon::Members,
+                18.0,
+                tokens.text,
+                (ACTION, ACTION),
+                RADIUS_CONTROL,
+                tokens.tile_on.fill,
+            ),
+            tokens.tile_on
+        )
+        .class("on")
+    } else {
+        action(Icon::Members)
+    };
+
+    Row::new()
+        .id("room-header")
+        .width(FILL)
+        .height(HEADER)
+        .padding_custom(Padding::new().right(10.0).left(18.0))
+        .spacing(10.0)
+        .align_items(Alignment::Center)
+        .border_bottom(Border::inside(1.0, tokens.hairline))
+        .child(icon(Icon::Speaker, 18.0, tokens.text_muted))
+        .child(text(TextRole::HeadingPage, tokens.text, &room.name).id("room-title"))
+        .child(Rect::new(1.0, 16.0).background(tokens.divider))
+        .child(
+            text(TextRole::Detail, tokens.text_muted, &room.topic)
+                .text_overflow(TextOverflow::Elipsis)
+                .flex(1.0),
+        )
+        .child(
+            Row::new()
+                .spacing(4.0)
+                .align_items(Alignment::Center)
+                .child(
+                    action(Icon::Chat)
+                        .id("room-chat")
+                        .on_click(model.command(Command::ShowChat)),
+                )
+                .child(
+                    members
+                        .id("room-members")
+                        .on_click(model.command(Command::ToggleMembersPanel)),
+                ),
+        )
+}
+
+/// What a person in the room is doing, as the line under their name.
+fn activity_line(tokens: &Tokens, member: &RoomMember, is_self: bool) -> Row {
+    let line = Row::new().spacing(6.0).align_items(Alignment::Center);
+    match member.activity {
+        RoomActivity::Speaking => line
+            .child(icon(Icon::Speaking, 14.0, tokens.accent))
+            .child(text(TextRole::Detail, tokens.accent_text, "Speaking")),
+        RoomActivity::Muted => line
+            .child(icon(Icon::MicOff, 14.0, tokens.text_muted))
+            .child(text(TextRole::Detail, tokens.text_muted, "Muted")),
+        RoomActivity::Deafened => line
+            .child(icon(Icon::SpeakerOff, 14.0, tokens.text_muted))
+            .child(text(TextRole::Detail, tokens.text_muted, "Deafened")),
+        RoomActivity::Listening | RoomActivity::SharingScreen if is_self => line.child(text(
+            TextRole::Detail,
+            tokens.text_muted,
+            "Double-click your name to rename",
+        )),
+        RoomActivity::Listening | RoomActivity::SharingScreen => {
+            line.child(text(TextRole::Detail, tokens.text_muted, "Listening"))
+        }
+    }
+}
+
+/// A person in the room: picture, name and what they are doing. The tile of
+/// whoever is speaking is lit.
+fn person_tile(tokens: &Tokens, member: &RoomMember, is_self: bool) -> Column {
+    let speaking = member.activity == RoomActivity::Speaking;
+    let surface = Surface {
+        radius: RADIUS_MENU,
+        ..if speaking {
+            tokens.block_lit
+        } else {
+            tokens.block
+        }
+    };
+    let mut name = Row::new()
+        .spacing(8.0)
+        .align_items(Alignment::Center)
+        .child(text(TextRole::Title, tokens.text, &member.name));
+    if is_self {
+        name = name.child(text(TextRole::Caption, tokens.text_muted, "you"));
+    }
+    let tile = surfaced!(
+        Column::new()
+            .id(format!("stage-person-{}", member.user.0))
+            .align_items(Alignment::Center)
+            .justify(Justify::Center),
+        surface
+    )
+    .child(avatar(
+        tokens,
+        &member.avatar,
+        AvatarLook::plain(AVATAR).speaking(speaking),
+    ))
+    .child(Spacer::new().height(20.0))
+    .child(name)
+    .child(Spacer::new().height(6.0))
+    .child(activity_line(tokens, member, is_self));
+    if speaking {
+        tile.class("speaking")
+    } else {
+        tile
+    }
+}
+
+const fn sharing(source: StreamSource) -> &'static str {
+    match source {
+        StreamSource::Screen => "Sharing a screen",
+        StreamSource::Camera => "Camera is on",
+        StreamSource::Music => "Sharing music",
+    }
+}
+
+/// A chip over the picture of a stream.
+fn badge(surface: Surface, content: impl Into<Element>) -> Row {
+    surfaced!(
+        Row::new()
+            .height(22.0)
+            .padding_horizontal(8.0)
+            .spacing(5.0)
+            .align_items(Alignment::Center),
+        Surface {
+            radius: RADIUS_CHIP,
+            ..surface
+        }
+    )
+    .child(content)
+}
+
+/// A stream: its picture with what it is, and under it who shares it, who
+/// watches and the button to watch.
+fn stream_tile(
+    tokens: &Tokens,
+    model: &ShellModel,
+    stream: &RoomStream,
+    owner: &RoomMember,
+) -> Column {
+    let mut picture = Stack::new()
+        .width(FILL)
+        .flex(1.0)
+        .background(tokens.well.fill);
+    if let Some(preview) = &stream.preview {
+        picture = picture.child(
+            Image::from_source(
+                ImageSource::Bytes(preview.bytes.clone()),
+                ImageKey::new(preview.key),
+            )
+            .cover()
+            .width(FILL)
+            .height(FILL),
+        );
+    }
+    let live = Surface {
+        fill: tokens.accent,
+        border: tokens.accent,
+        radius: RADIUS_CHIP,
+    };
+    let picture = picture
+        .child(
+            Row::new()
+                .absolute(12.0, 12.0, FILL, 22.0)
+                .spacing(8.0)
+                .pointer_events_none()
+                .child(
+                    badge(
+                        live,
+                        Rect::new(6.0, 6.0)
+                            .rounded(3.0)
+                            .background(tokens.on_accent),
+                    )
+                    .child(text(
+                        TextRole::CaptionStrong,
+                        tokens.on_accent,
+                        "Live",
+                    )),
+                )
+                .child(badge(
+                    tokens.overlay_chip,
+                    text(TextRole::Code, tokens.text, &stream.quality),
+                )),
+        )
+        .child(
+            Row::new()
+                .absolute(0.0, 12.0, FILL, 28.0)
+                .padding_right(12.0)
+                .justify(Justify::End)
+                .child(surfaced!(
+                    icon_button(
+                        Icon::Expand,
+                        14.0,
+                        tokens.text,
+                        (28.0, 28.0),
+                        RADIUS_CHIP,
+                        tokens.control_hover.fill,
+                    )
+                    .id(format!("stage-stream-{}-expand", stream.owner.0))
+                    .on_click(model.command(Command::WatchStream(stream.owner))),
+                    Surface {
+                        radius: RADIUS_CHIP,
+                        ..tokens.overlay_chip
+                    }
+                )),
+        );
+
+    let watching = if stream.watching == 1 {
+        "1 watching".to_owned()
+    } else {
+        format!("{} watching", stream.watching)
+    };
+    let footer = Row::new()
+        .width(FILL)
+        .height(STREAM_FOOTER)
+        .padding_custom(Padding::new().right(11.0).left(12.0))
+        .spacing(10.0)
+        .align_items(Alignment::Center)
+        .child(avatar(tokens, &owner.avatar, AvatarLook::plain(28.0)))
+        .child(
+            Column::new()
+                .flex(1.0)
+                .spacing(1.0)
+                .child(text(TextRole::Label, tokens.text, &owner.name))
+                .child(text(
+                    TextRole::Caption,
+                    tokens.text_muted,
+                    sharing(stream.source),
+                )),
+        )
+        .child(icon(Icon::Watching, 14.0, tokens.text_muted))
+        .child(text(TextRole::Caption, tokens.text_muted, &watching))
+        .child(
+            Row::new()
+                .id(format!("stage-stream-{}-watch", stream.owner.0))
+                .height(32.0)
+                .padding_horizontal(12.0)
+                .spacing(8.0)
+                .align_items(Alignment::Center)
+                .rounded(RADIUS_CONTROL)
+                .background(tokens.accent)
+                .cursor(CursorIcon::Pointer)
+                .on_click(model.command(Command::WatchStream(stream.owner)))
+                .child(icon(Icon::Screen, 14.0, tokens.on_accent))
+                .child(text(TextRole::LabelStrong, tokens.on_accent, "Watch")),
+        );
+
+    surfaced!(
+        Column::new()
+            .id(format!("stage-stream-{}", stream.owner.0))
+            .clip(),
+        Surface {
+            radius: RADIUS_MENU,
+            ..tokens.block
+        }
+    )
+    .child(picture)
+    .child(footer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        fixtures::{Pictures, ROOM_GENERAL, glass_shell},
+        model::Avatar,
+    };
+
+    fn general() -> VoiceRoom {
+        glass_shell(&Pictures::none())
+            .voice_rooms
+            .into_iter()
+            .find(|room| room.id == ROOM_GENERAL)
+            .expect("the fixture has the room")
+    }
+
+    fn names(tiles: &[Tile<'_>]) -> Vec<String> {
+        tiles
+            .iter()
+            .map(|tile| match tile {
+                Tile::Person(member) => member.name.clone(),
+                Tile::Stream(_, owner) => format!("stream of {}", owner.name),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_speaker_comes_first_and_a_stream_stands_in_for_its_owner() {
+        let room = general();
+        assert_eq!(
+            names(&tiles(&room)),
+            ["IceTroll", "stream of ivan", "tuxick", "Sara", "Maks"]
+        );
+        // One row of a person and the stream, one row of three people.
+        assert_eq!(rows_for(&tiles(&room)), 2);
+    }
+
+    #[test]
+    fn rows_follow_the_spans() {
+        let mut room = general();
+        room.streams.clear();
+        // Five people: three and two.
+        assert_eq!(tiles(&room).len(), 5);
+        assert_eq!(rows_for(&tiles(&room)), 2);
+
+        room.members.truncate(3);
+        assert_eq!(rows_for(&tiles(&room)), 1);
+        room.members.clear();
+        assert_eq!(rows_for(&tiles(&room)), 0);
+
+        // A stream that does not fit next to two people starts a row.
+        let mut room = general();
+        room.members.push(RoomMember {
+            user: UserId(99),
+            name: "Zed".to_owned(),
+            avatar: Avatar::monogram("Zed"),
+            activity: RoomActivity::Speaking,
+        });
+        // Speakers IceTroll and Zed, then the stream (new row), then three.
+        assert_eq!(
+            names(&tiles(&room)),
+            [
+                "IceTroll",
+                "Zed",
+                "stream of ivan",
+                "tuxick",
+                "Sara",
+                "Maks"
+            ]
+        );
+        assert_eq!(rows_for(&tiles(&room)), 3);
+    }
+}

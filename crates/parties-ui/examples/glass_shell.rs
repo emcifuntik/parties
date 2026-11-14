@@ -8,8 +8,11 @@
 //! Options:
 //!
 //! - `--capture <path>`: save the composed window to a PNG and exit.
-//! - `--view home|settings|party`: the view the window starts on (the party
-//!   when omitted). Home starts with an update waiting in the title bar, as
+//! - `--view home|settings|party|room|stream|join|trust|key-changed`: the view the window starts on (the
+//!   party with its chat when omitted; `room` is the party with the voice
+//!   room in the middle panel, `stream` the same while a stream is watched, `join` Home with the join
+//!   dialog over it, `trust` and `key-changed` Home with the two forms of
+//!   the check of a party's key). Home starts with an update waiting in the title bar, as
 //!   the design draws it.
 //! - `--page <name>`: the page Settings is on: profile, keys,
 //!   voice-and-audio, video-and-sharing, hotkeys, app-and-notifications or
@@ -318,6 +321,11 @@ enum StartView {
     Home,
     Settings,
     Party,
+    Room,
+    Stream,
+    Join,
+    Trust,
+    KeyChanged,
 }
 
 struct Options {
@@ -338,7 +346,7 @@ struct Options {
 fn usage(problem: &str) -> ! {
     eprintln!("{problem}");
     eprintln!(
-        "usage: glass_shell [--capture <path>] [--view home|settings|party] [--page <settings page>] [--menu \
+        "usage: glass_shell [--capture <path>] [--view home|settings|party|room|stream|join|trust|key-changed] [--page <settings page>] [--menu \
          stream|presence] [--light <name>] [--profile] [--seconds <n>] [--exercise] [--sweep] [--no-blur] \
          [--renderer wgpu|dx12] [--size <width>x<height>]"
     );
@@ -373,8 +381,13 @@ fn parse_options() -> Options {
                     "home" => StartView::Home,
                     "settings" => StartView::Settings,
                     "party" => StartView::Party,
+                    "room" => StartView::Room,
+                    "stream" => StartView::Stream,
+                    "join" => StartView::Join,
+                    "trust" => StartView::Trust,
+                    "key-changed" => StartView::KeyChanged,
                     other => usage(&format!(
-                        "unknown view {other}: use home, settings or party"
+                        "unknown view {other}: use home, settings, party, room, stream, join, trust or key-changed"
                     )),
                 };
             }
@@ -474,6 +487,11 @@ fn main() {
         StartView::Home => fixtures::glass_home(&pictures),
         StartView::Settings => fixtures::glass_settings(&pictures, options.page),
         StartView::Party => fixtures::glass_shell(&pictures),
+        StartView::Room => fixtures::glass_room(&pictures),
+        StartView::Stream => fixtures::glass_stream(&pictures),
+        StartView::Join => fixtures::glass_join(&pictures),
+        StartView::Trust => fixtures::glass_trust(&pictures),
+        StartView::KeyChanged => fixtures::glass_key_changed(&pictures),
     };
     state.light = options.light;
     state.open_menu = options.menu;

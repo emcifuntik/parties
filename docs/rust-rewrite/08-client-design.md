@@ -283,14 +283,24 @@ Built on the same shell since (2026-11-13), from the Glass frames and still
 on fixture data: the Home view (the user's parties with their state, the
 identity card, "Add a party", the update notice in the title bar) and
 Settings with its navigation and its seven pages (Profile, Keys, Voice and
-audio, Video and sharing, Hotkeys, App and notifications, Appearance). The switcher in the title bar moves
+audio, Video and sharing, Hotkeys, App and notifications, Appearance), and
+the voice room in the middle panel of a party (a tile for everyone in the
+room and for every stream, in lurq's grid), with the view of a watched stream
+(the stream over the panel, its diagnostics card and bar of controls, the
+people in a strip under it; the picture is a still until video exists).
+Home's two buttons open the "Join a party" dialog over a scrim (address, the
+ten boxes of the join code filled through one invisible text input, the name
+in the party, the refusal of a code), and Continue leads to the check of the
+party's key in its two forms (a first contact; a key that changed, which can
+only be refused, as [04](04-connection-security.md) section 4 asks). The switcher in the title bar moves
 between Home, Settings and the party. lurq's own slider and text input serve
 as they are; the switch, the level meter and the radio cards are composed
 from rows and rectangles. Not built yet: the lists behind the device, format,
 sound and language fields, reading the keys of a new shortcut (the page shows
-the capture; the keys come from the core), and every flow a button starts:
-join with a code, add by address, change the picture, rename in a party, add
-a passkey or a hardware key, show the recovery phrase.
+the capture; the keys come from the core), asking the address typed into the
+join dialog (the fixture knows one party), and the other flows
+a button starts: change the picture, rename in a party, add a passkey or a
+hardware key, show the recovery phrase, pop a stream out or to full screen.
 
 #### Text rendering
 

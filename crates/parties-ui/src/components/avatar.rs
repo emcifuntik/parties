@@ -81,17 +81,20 @@ fn monogram_role(size: f32) -> TextRole {
 }
 
 /// The side, in pixels, a picture is decoded at for an avatar drawn `size`
-/// logical pixels wide. Three sizes serve every avatar of the shell: each is
+/// logical pixels wide. Four sizes serve every avatar of the shell: each is
 /// at least twice the drawn size, so it stays sharp up to a 200% display, and
-/// a picture is decoded at most three times however many places show it (the
+/// a picture is decoded at most four times however many places show it (the
 /// sources can be megapixel files).
 fn decode_size(size: f32) -> u32 {
     if size <= 24.0 {
         48
     } else if size < LARGE {
         72
-    } else {
+    } else if size <= 64.0 {
         128
+    } else {
+        // The pictures of the voice room's tiles (96 px).
+        192
     }
 }
 

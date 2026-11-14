@@ -14,15 +14,17 @@ use lurq::{
 use super::{
     channel_list::ChannelList,
     chat_panel::ChatPanel,
+    dialog::DialogLayer,
     home::Home,
     member_list::MemberList,
+    room_stage::RoomStage,
     settings::Settings,
     surface::{FILL, glass},
     title_bar::TitleBar,
     voice_block::VoiceBlock,
 };
 use crate::{
-    model::View,
+    model::{CenterView, View},
     theme::{
         Tokens,
         metrics::{PANEL_GAP, PANEL_PADDING, RESIZE_ZONE, SIDE_PANEL_WIDTH, TITLE_BAR_HEIGHT},
@@ -93,7 +95,13 @@ impl Component for Shell {
             .content(body)
             .mount(ctx);
 
-        backdrop.child(chrome)
+        let root = backdrop.child(chrome);
+        // A dialog lies over everything, the title bar included.
+        if model.dialog_open() {
+            root.child(ctx.mount::<DialogLayer>(model.clone()))
+        } else {
+            root
+        }
     }
 }
 
@@ -113,10 +121,17 @@ fn party_view(ctx: &mut Ctx, tokens: &Tokens, model: &ShellModel) -> Row {
     .width(SIDE_PANEL_WIDTH)
     .height(FILL);
 
-    let chat = glass(&tokens.panel_reading, ctx.mount::<ChatPanel>(model.clone()))
-        .id("chat-panel")
-        .flex(1.0)
-        .height(FILL);
+    // The middle panel: the chat, or the voice room the user is in.
+    let chat = match model.center() {
+        CenterView::Chat => {
+            glass(&tokens.panel_reading, ctx.mount::<ChatPanel>(model.clone())).id("chat-panel")
+        }
+        CenterView::Room => {
+            glass(&tokens.panel_reading, ctx.mount::<RoomStage>(model.clone())).id("room-panel")
+        }
+    }
+    .flex(1.0)
+    .height(FILL);
 
     let mut body = Row::new()
         .width(FILL)
