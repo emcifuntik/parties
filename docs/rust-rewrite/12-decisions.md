@@ -43,6 +43,91 @@ finished or stopped with code 0, so the crate resets it with a code of the
 protocol; a close discards unsent data, so a final `AuthResult` is
 acknowledged before the close. Not answered yet: behaviour under congestion
 and loss, which is what the decision is gated on.
+**Measured (2026-11-14):** `crates/parties-testkit` ports the impairment
+relay and runs the scenarios of `tests/video_network_test.cpp` and
+`tests/voice_congestion_test.cpp` against quinn 0.11.12, with the network
+conditions and the thresholds of the C++ tests unchanged. Everything ran
+at least three times, on loopback, on one Windows machine, in a release
+build, every peer on a thread and a runtime of its own. Up to three
+measurements ran at a time on the machine's 32 cores; the BBR scenarios
+were then run three more times alone. The decision is not changed by this
+entry: it records what was measured.
+
+Each cell is how many runs met every threshold of the C++ test (of three
+for CUBIC and NewReno, of six for BBR), and, where runs missed, viewer V's
+frame rate against the least the test accepts, or what else was missed:
+
+| Scenario | CUBIC, the default: `parties-transport` as it is | NewReno | BBR |
+|---|---|---|---|
+| `clean` | 3 of 3 | 3 of 3 | 6 of 6 |
+| `steady-rtt-50ms` | 3 | 3 | 6 |
+| `viewer-loss-10pct` | 0: 0.2–0.3 fps, needs 52 | 0: 0.0–0.2 | 6 |
+| `loss-2pct` | 0: 33–44 fps, needs 55 | 0: 29–41 | 6 |
+| `loss-10pct` | 0: 13–21 fps, needs 52 | 0: 3–5 | 5: one freeze of 417 ms, 400 allowed |
+| `loss-25pct` | 0: 2.1–2.5 fps, needs 30 | 0: 0.1–0.3 | 6 |
+| `burst-loss` | 0: 25–32 fps, needs 55 | 0: 29–39 | 6 |
+| `rtt-300ms-3pct` | 0: 0.5–1.1 fps, needs 42 | 0: 0.1 | 5: one run had 18 clumped windows (16 allowed) and a 1.3 s freeze (1.2 s) |
+| `viewer-collapse` | 3 | 3 | 2: 5, 5, 9 and 9 forced keyframes, 4 allowed |
+| `sharer-collapse` | 3 | 3 | 6 |
+
+- **No controller the library ships passes all ten.** CUBIC and NewReno
+  take every loss for congestion, as CUBIC did on MsQuic: a viewer with
+  10 % loss on its own link gets a frame every few seconds. Giving the
+  send controller the connection's loss statistics, which
+  `parties-transport` does not expose, changes none of CUBIC's results.
+- **BBR passes the scenarios with loss without controlling anything.** On
+  a stream that is limited by the application it never leaves start-up,
+  where its window grows by every byte acknowledged (5 to 13 MB at the end
+  of 27 of the first 30 runs) and, by its source, it does not probe for the
+  round-trip time. Where a link carries less than is offered
+  (`viewer-collapse`, 2 Mbit/s for a 4 Mbit/s track) it overdrives the
+  link: the relay's queue dropped a third to two thirds of the packets in
+  the runs that missed, and the viewer forced 5 to 9 keyframes on
+  everyone. Nine more runs of that scenario with BBR under other settings
+  (below) passed twice; in one the viewer saw nothing for 10 s.
+- **Reordering is expensive.** The relay's jitter reorders packets, and the
+  library declares a packet lost once three later ones are acknowledged:
+  on the link that loses 2 % it counted 17–18 % lost and sent them again.
+  It has no count of spurious losses, so the loss the flow control is fed
+  is that 17 %, and "all acknowledged" comes a round trip late
+  ([06](06-server-design.md) section 6.3). A threshold of 16 packets
+  brought the count to 2.5 %; it did not change which scenarios pass.
+- **`rtt-300ms-3pct` stays marginal with BBR**, and no setting moved it:
+  5 of 6 runs passed with the stock settings, 4 of 6 with the reordering
+  threshold at 16, 4 of 6 with that and 1,024 frame streams, 1 of 3 with
+  1,024 streams alone. The runs that missed had 7 to 9 forced keyframes
+  (5 allowed), 39–40 fps (42), a freeze of 1.3–2.1 s (1.2 s) or 17–21
+  clumped windows (16).
+- **Voice under congestion** (8 KB/s link, voice at twice that): with the
+  ported 1.3 gate both directions pass, 0.86–1.01 s at the 95th percentile
+  against 1.5 s allowed; the library's 32 KiB send buffer alone misses with
+  2.33–2.35 s. The control stream kept flowing in every variant. Details in
+  [06](06-server-design.md) section 6.3.
+- **Voice next to video**: with BBR a listener lost what the path lost
+  (12–13 % under burst loss, at 42 ms). With CUBIC the same path cost
+  28–43 % of the voice, because video and voice share a window that loss
+  keeps shut.
+- **After a 2 s outage** (not a C++ scenario) video was back 1.6–1.7 s and
+  voice 1.0–1.2 s after the path with CUBIC and NewReno; with BBR voice was
+  back with the next datagram, and video after 41–81 ms in five runs and
+  2.1 s in the sixth.
+- **Timers.** On Windows the runtime's timer, which the library uses for
+  pacing, loss detection and delayed acknowledgements, fired 15.3 ms late
+  as the system gives it. The runs above woke the runtimes every 0.5 ms
+  instead (about 2 ms measured). Repeating the BBR scenarios, and the three
+  CUBIC ones that pass without loss, with the timer left alone gave results
+  inside the same spread.
+- **What `parties-transport` lacks for this**: the choice of congestion
+  controller, the connection's statistics (packets sent and lost, the
+  smallest round-trip time, the window), and the loss-detection settings.
+  The columns other than the first were measured on endpoints the test kit
+  builds on quinn directly, with the same transport profile and without
+  the handshake of the protocol.
+
+Not shown by this: anything on a real network; the C++ line on the same
+machine (its thresholds are taken from its test sources, the C++ tests were
+not run here); a custom congestion controller, which was not built; macOS,
+Linux or iOS.
 
 ### D-03 — Control-plane encoding
 **Proposed:** Protocol Buffers with `prost`; fixed binary headers for media.
@@ -159,7 +244,12 @@ NVIDIA SDK headers the wrappers are generated from, and H.265, which is used
 only through operating-system and hardware encoders and decoders. The AMF
 headers carry an MIT notice, which `parties-amf` reproduces next to the
 declarations it derives from them; the same notice says that AMD grants no
-licence to the codec standards themselves.
+licence to the codec standards themselves. The three
+NVIDIA headers each carry the MIT licence, limited to that header; the notice
+ships with the wrapper (`crates/parties-nvcodec/LICENSE-NVIDIA`). Still to
+confirm before `parties-nvcodec` is published: the parts of the newer SDK
+that were added to `cuviddec.h` by hand, and the CUDA driver subset, which
+restates names and layouts of a header under NVIDIA's CUDA licence.
 
 ### D-19 — Codec negotiation
 **Proposed:** participants advertise what they can decode; the publisher

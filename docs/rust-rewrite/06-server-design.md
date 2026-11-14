@@ -228,6 +228,21 @@ source and not measured under congestion. The signal of the fifth exists
 (a finished stream reports when all of it is acknowledged); its latency is
 not measured. The second and third questions are open.
 
+The transport spike (2026-11-14, `crates/parties-testkit`) measured the
+rest: quinn 0.11.12 on loopback through the ported impairment relay, three
+runs of everything, on one Windows machine. The scenario results are under
+decision D-02 in [12](12-decisions.md).
+
+| Question | Measured |
+|---|---|
+| Datagrams against stream data | The library writes queued datagrams into a packet first and stream data into what is left of the same packet. Voice at twice what an 8 KB/s link carries did not starve the control stream, with a gate or without: 17 to 23 round trips were answered in 10 s, the slowest after 0.5 to 1.1 s. A bulk stream that takes all of a 2 Mbit/s uplink cost voice no datagrams (0 to 1 % lost) but delay, because both wait in the same queue on the path: the median went from 15 ms to 192–198 ms with CUBIC and to 179–180 ms with NewReno, which keep the relay's 200 ms queue full, and to 59–176 ms with BBR |
+| Stream priorities | They change none of it. The bulk stream was given the priority of a file transfer, of a video frame and of the control stream: voice delay and the control round trip (209–218 ms with CUBIC) were the same within the run-to-run spread. A priority orders streams inside one connection; datagrams are ahead of every stream already, and what delays them is the queue on the path |
+| The datagram send buffer | It is bounded in bytes, so it bounds delay only on the link it was sized for. On the 8 KB/s link the 32 KiB buffer alone held voice 2.33–2.35 s (95th percentile; the C++ limit is 1.5 s), 8 KiB 0.89–0.92 s, 4 KiB 0.67 s. The ported `DatagramSendBacklog` on top of the 32 KiB buffer gave 0.86–1.01 s. The library does not report when a datagram leaves its queue, which that gate needs; it was fed from the free space of the send buffer instead, which is enough because the buffer is a queue (`parties_testkit::dgram`) |
+| One task per frame and viewer | One server thread forwarded 2,880 frame streams a second (a 60 fps track to 48 viewers, a task each) with 2 ms of added delay at the 95th percentile. Starting and finishing an empty task costs 0.2 µs. Tasks are affordable; a per-viewer poll set is not needed |
+| A custom congestion controller | Not built, and needed: no controller the library ships passes every scenario (D-02). BBR shows no ProbeRTT freeze (`steady-rtt-50ms`: longest gap 18–24 ms; 18–34 ms on links capped at 6 Mbit/s), but for a bad reason: on a stream that is limited by the application it never leaves start-up, so it never probes and never limits either |
+| Acknowledgement latency | On a clean 50 ms path "all acknowledged" came 51.7–51.9 ms after the write at the median and 53–68 ms at the 95th percentile, at 4 Mbit/s and at 800 kbit/s alike. Reordering makes it late by a whole round trip: a packet the library declared lost is not credited when its acknowledgement arrives after all, only when the retransmission is acknowledged. With 5 ms of jitter on a 300 ms path the median was 614 ms; with the reordering threshold raised from 3 to 16 packets, 309 ms |
+| The limit of 64 frame streams | The library hands stream credit back in batches of an eighth of the limit. At 60 fps a publisher on a 300 ms path had up to 49 of its 64 streams open. Frames waited for a stream toward a viewer whose link carries half the track (BBR: 5 to 49 frames a run, up to 251 ms) and once under burst loss (CUBIC: 48 frames, up to 502 ms). The C++ line allowed 1,024 |
+
 ## 7. Storage
 
 ### 7.1 Database

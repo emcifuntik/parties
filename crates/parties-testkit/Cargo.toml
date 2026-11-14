@@ -1,0 +1,37 @@
+[package]
+name = "parties-testkit"
+description = "Test kit of Parties 2.0: a UDP relay that impairs the network on purpose, a forwarding server for tests, scriptable peers, and the transport spike's scenarios."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# The wire schema: media headers, control frames, ids, limits.
+parties-proto = { path = "../parties-proto" }
+# Identity keys of the test server and the bots. Every key comes from a
+# seed, so no random-number generator is needed.
+parties-identity = { path = "../parties-identity", default-features = false }
+# The transport under test.
+parties-transport = { path = "../parties-transport" }
+# The ported flow control the server and the bots run.
+parties-media = { path = "../parties-media" }
+# QUIC (MIT OR Apache-2.0), named here next to `parties-transport` on
+# purpose: the spike has to choose the congestion controller and read the
+# connection's statistics, and `parties-transport` exposes neither yet. Same
+# version and features as there, so the library under test is the same one.
+quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+# TLS 1.3 (Apache-2.0 OR ISC OR MIT) for the endpoints built on quinn
+# directly: the same certificate and the same pin as `parties-transport`.
+rustls = { version = "0.23.31", default-features = false, features = ["ring", "std"] }
+# Tasks, channels and timers (MIT). The runtime itself comes with quinn.
+tokio = { version = "1.44", default-features = false, features = ["macros", "rt", "sync", "time"] }
+# Socket buffer sizes of the relay (MIT OR Apache-2.0): the standard library
+# cannot set them, and the relay itself must never be the bottleneck.
+socket2 = { version = "0.6", default-features = false }
+# Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
+thiserror = { version = "2", default-features = false, features = ["std"] }

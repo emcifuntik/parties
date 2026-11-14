@@ -2292,6 +2292,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "parties-nvcodec"
+version = "0.0.0"
+dependencies = [
+ "thiserror 2.0.21",
+ "windows",
+]
+
+[[package]]
 name = "parties-perm"
 version = "0.0.0"
 dependencies = [
@@ -2325,6 +2333,21 @@ dependencies = [
  "thiserror 2.0.21",
  "windows-native-keyring-store",
  "zeroize",
+]
+
+[[package]]
+name = "parties-testkit"
+version = "0.0.0"
+dependencies = [
+ "parties-identity",
+ "parties-media",
+ "parties-proto",
+ "parties-transport",
+ "quinn",
+ "rustls",
+ "socket2",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

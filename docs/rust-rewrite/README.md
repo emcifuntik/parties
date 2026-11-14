@@ -3,7 +3,7 @@
 > Status: first draft, 2026-11-10. Decisions are proposals unless
 > [12-decisions.md](12-decisions.md) marks them as decided by the project
 > owner. Implementation started on 2026-11-12; as of 2026-11-14 the Cargo
-> workspace holds nine crates:
+> workspace holds eleven crates:
 > `parties-perm` (the permission engine), `parties-identity` (keys, recovery
 > phrases, handshake proofs, server trust), `parties-proto` (the wire schema:
 > handshake, state, voice, chat, moderation, bulk pages, transfers, the
@@ -13,13 +13,18 @@
 > video and datagram flow-control logic of the C++ client and server, ported
 > with its tests), `parties-audio` (Opus, noise suppression, the voice gate,
 > the jitter buffers and the mixer, the capture and playback chains, devices
-> through cpal, and the worker that runs them), `parties-amf` (a wrapper for
-> AMD's video encoders and decoders), `parties-store` (what the client keeps
+> through cpal, and the worker that runs them), `parties-amf` and `parties-nvcodec`
+> (wrappers for the video encoders and decoders of AMD and NVIDIA),
+> `parties-testkit` (a link that loses, delays and throttles packets, a
+> forwarding test server and synthetic peers, with the network scenarios of
+> the C++ tests), `parties-store` (what the client keeps
 > between runs: the client database, the keystore for identity keys, the
 > import from 1.x) and `parties-ui` (the Glass window on fixture data: a
 > party with its voice room, its menu and its settings, Home, Settings, the
-> join flow). The transport connects only in its own tests: there is no
-> server and no client core yet.
+> join flow). The transport connects only in tests: there is no
+> server and no client core in the tree yet. Measured with the test kit, no
+> stock congestion controller of the QUIC library passes all ten video
+> scenarios (decision D-02 in [12-decisions.md](12-decisions.md)).
 
 This folder plans the complete rewrite of the Parties server and client in
 Rust: what exists, what the target is, how the protocol and permission system

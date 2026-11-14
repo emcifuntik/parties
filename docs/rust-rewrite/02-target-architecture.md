@@ -81,7 +81,7 @@ xtask/                     packaging, signing, iOS archive, schema checks
 | `parties-proto` | prost, bytes, thiserror, unicode-normalization | Forbidden | Generated control messages, hand-written media headers, all constants. No I/O |
 | `parties-perm` | `parties-proto` | Forbidden | Pure functions; property-tested. See [05](05-permissions-and-roles.md) |
 | `parties-identity` | ed25519-dalek, sha2, hkdf, hmac, pbkdf2, argon2, zeroize | Forbidden | Secrets are `Zeroize` types that do not implement `Debug`. Holds the handshake labels and proofs; depends on no workspace crate |
-| `parties-transport` | quinn, rustls, rcgen, tokio, `parties-proto`, `parties-identity` | Forbidden | The only crate that names the QUIC library |
+| `parties-transport` | quinn, rustls, rcgen, tokio, `parties-proto`, `parties-identity` | Forbidden | The only crate of the product that names the QUIC library |
 | `parties-media` | `parties-proto` | Forbidden | Ports of `common/src/video_*`, `datagram_backlog.h` |
 | `parties-audio` | cpal, opus, DSP crates, `parties-proto` | Allowed, not used | Real-time rules in section 6. Holds the port of the voice mixer and of its jitter buffers, next to the decoders they drive. Everything it needs has a safe interface, so it keeps `unsafe` forbidden |
 | `parties-amf`, `parties-nvcodec` | Vendor headers, loaded at run time | Allowed | Thin, complete, reusable outside Parties; each owns its handles through RAII types. Decision D-12 |
@@ -91,7 +91,7 @@ xtask/                     packaging, signing, iOS archive, schema checks
 | `parties-core` | all client crates except UI | Forbidden | Headless-capable |
 | `parties-ui` | `parties-core`, lurq | Forbidden | Decision D-04 |
 | `parties-server` | transport, proto, perm, identity, media, rusqlite | Forbidden | |
-| `parties-testkit` | core, server, transport | Forbidden | |
+| `parties-testkit` | core, server, transport, media; quinn and rustls for the transport spike | Forbidden | Names the QUIC library next to `parties-transport` to choose the congestion controller and read the connection's statistics, until that crate exposes both (decision D-02) |
 
 ```mermaid
 graph TD
@@ -279,6 +279,12 @@ the gates in [11](11-quality-and-release.md) section 9.
 
 A path that cannot meet its row documents why, next to the code, and has a
 counter that tests can assert on.
+
+One exception is recorded (risk R-04 in [10](10-migration-plan.md)): NVDEC
+decodes into surfaces whose layout is private to the driver, so
+`parties-nvcodec` copies each decoded frame once, on the GPU, into textures
+Direct3D 12 can sample (`DecodeStats::gpu_copies`). It never copies to host
+memory on that path (`DecodeStats::host_copies` stays zero).
 
 ### Memory
 
