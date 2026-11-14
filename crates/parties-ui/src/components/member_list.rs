@@ -15,6 +15,7 @@ use super::{
     tokens,
 };
 use crate::{
+    commands::Command,
     model::{Member, MemberGroup, Presence},
     theme::{
         TextRole, Tokens,
@@ -45,6 +46,8 @@ impl Component for MemberList {
         let members = model.members();
         let query = model.member_search().trim().to_lowercase();
 
+        let card_of = model.profile_card_user();
+
         let mut list = Column::new().width(FILL).spacing(2.0);
         for group in &members.groups {
             let shown: Vec<&Member> = group
@@ -57,7 +60,12 @@ impl Component for MemberList {
             }
             list = list.child(group_header(&tokens, group, query.is_empty()));
             for member in shown {
-                list = list.child(member_row(&tokens, member));
+                list = list.child(member_row(
+                    &tokens,
+                    &model,
+                    member,
+                    card_of == Some(member.user),
+                ));
             }
         }
         // "Show more" counts members the list does not hold, so it cannot
@@ -126,7 +134,7 @@ fn group_header(tokens: &Tokens, group: &MemberGroup, show_count: bool) -> Row {
     header
 }
 
-fn member_row(tokens: &Tokens, member: &Member) -> Row {
+fn member_row(tokens: &Tokens, model: &ShellModel, member: &Member, open: bool) -> Row {
     let offline = member.presence == Presence::Offline;
     let (name_color, status_color) = if member.speaking {
         (tokens.text, tokens.accent)
@@ -154,7 +162,9 @@ fn member_row(tokens: &Tokens, member: &Member) -> Row {
         .spacing(10.0)
         .align_items(Alignment::Center)
         .rounded(RADIUS_CONTROL)
+        .cursor(CursorIcon::Pointer)
         .hovered(move |style| style.background(hover))
+        .on_click(model.command(Command::ToggleProfileCard(member.user)))
         .child(avatar(tokens, &member.avatar, look))
         .child(
             Column::new()
@@ -164,6 +174,10 @@ fn member_row(tokens: &Tokens, member: &Member) -> Row {
         );
     if member.speaking {
         row = row.class("speaking");
+    }
+    // The member whose card is open stays lit.
+    if open {
+        row = row.background(hover).class("open");
     }
     row
 }

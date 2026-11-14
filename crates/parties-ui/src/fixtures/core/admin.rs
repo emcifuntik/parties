@@ -11,8 +11,8 @@ use crate::{
     fixtures::party_admin::{FIXTURE_NEW_CODE, effective_check, new_join_code},
     model::{
         AdminChannel, AuditActor, AuditCategory, AuditEntry, AuditPart, Avatar, Ban, ChannelId,
-        ChannelOverride, CodeStatus, JoinCodeRow, PartyAdmin, Presence, Role, RoleColor, RoleId,
-        RoleKind, RoomId, ShellState, TextChannel, ToastKind, UserId, VoiceRoom,
+        ChannelOverride, CodeStatus, JoinCodeRow, PartyAdmin, Presence, ProfileCard, Role,
+        RoleColor, RoleId, RoleKind, RoomId, ShellState, TextChannel, ToastKind, UserId, VoiceRoom,
     },
 };
 
@@ -28,6 +28,9 @@ pub(super) struct AdminCore {
     parked_overrides: HashMap<AdminChannel, Vec<ChannelOverride>>,
     /// How many things the fixture has created: codes, roles, channels.
     created: u32,
+    /// How loud each member is for the user, and whether they are muted
+    /// for them: what the card of a member sets.
+    heard: HashMap<UserId, (i32, bool)>,
 }
 
 impl AdminCore {
@@ -136,6 +139,78 @@ impl AdminCore {
             }
             AdminCommand::AddOverrideRole => add_override_role(&mut state.party_admin),
         }
+    }
+
+    /// Keeps what the open card holds for its member.
+    pub(super) fn remember_card(&mut self, state: &ShellState) {
+        if let Some(card) = &state.profile_card {
+            self.heard
+                .insert(card.user, (card.volume, card.muted_for_me));
+        }
+    }
+
+    /// The open card after the party settings changed under it: the member
+    /// may be muted for everyone now, or gone.
+    pub(super) fn refresh_card(&self, state: &mut ShellState) {
+        let Some(user) = state.profile_card.as_ref().map(|card| card.user) else {
+            return;
+        };
+        // A question about them takes the place of the card.
+        state.profile_card = if state.prompt.is_some() {
+            None
+        } else {
+            self.profile_card(state, user)
+        };
+    }
+
+    /// The card of a member the party settings know.
+    pub(super) fn profile_card(&self, state: &ShellState, user: UserId) -> Option<ProfileCard> {
+        let admin = &state.party_admin;
+        let row = admin.members.rows.iter().find(|row| row.user == user)?;
+        // "14 Mar 2026, join code from tuxick": when, and how.
+        let (since, how) = row.joined.split_once(", ").unwrap_or((&row.joined, ""));
+        let mut joined_with = how.to_owned();
+        if let Some(first) = joined_with.get(..1) {
+            let upper = first.to_uppercase();
+            joined_with.replace_range(..1, &upper);
+        }
+        // What the members panel says about them, after their presence.
+        let listed = state
+            .members
+            .groups
+            .iter()
+            .flat_map(|group| &group.members)
+            .find(|member| member.user == user);
+        let status = match listed {
+            Some(member) if !member.status.is_empty() => {
+                let mut doing = member.status.clone();
+                if let Some(first) = doing.get(..1) {
+                    let lower = first.to_lowercase();
+                    doing.replace_range(..1, &lower);
+                }
+                format!("{}, {doing}", row.presence.label())
+            }
+            _ => row.presence.label().to_owned(),
+        };
+        let (volume, muted_for_me) = self.heard.get(&user).copied().unwrap_or((100, false));
+        // The fixture's user owns the party: they may moderate everyone.
+        Some(ProfileCard {
+            user,
+            name: row.name.clone(),
+            avatar: row.avatar.clone(),
+            presence: row.presence,
+            is_self: row.is_self,
+            role: Some(row.role),
+            status,
+            member_since: since.to_owned(),
+            key: row.key,
+            fingerprint: row.fingerprint.clone(),
+            joined_with,
+            volume,
+            muted_for_me,
+            server_muted: row.server_muted,
+            can_moderate: state.party.owned,
+        })
     }
 
     fn next(&mut self) -> u32 {

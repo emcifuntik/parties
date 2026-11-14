@@ -413,6 +413,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
         party_menu_open: false,
         prompt: None,
         channel_menu: None,
+        profile_card: None,
         reconnecting: None,
         toasts: Vec::new(),
     }

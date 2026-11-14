@@ -160,6 +160,13 @@ pub enum Command {
     OpenChannelMenu(AdminChannel),
     /// Open the settings of the party on a channel.
     ShowChannelSettings(AdminChannel),
+    /// Open the card of a member of the members panel, or close it when it
+    /// is theirs that is open.
+    ToggleProfileCard(UserId),
+    /// Do not hear the member of the open card, or hear them again.
+    SetMutedForMe(bool),
+    /// Copy the fingerprint of the member of the open card.
+    CopyMemberFingerprint,
     /// Stop trying to get back to the party that was lost.
     CancelReconnect,
     /// Send a short notice away, by its id.

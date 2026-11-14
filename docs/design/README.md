@@ -19,8 +19,8 @@ two forms, the seven pages of Settings, and the settings of a party:
 Overview, Channels, Roles, Members, Join codes, Bans, and the audit log with
 the bans under it; the menu of a party and its small dialogs: a new voice
 room, a new text channel, a new name, the join code the menu creates, and
-the question before a kick; the menu of a channel; and the banner of a
-reconnect with the three kinds of short notice).
+the question before a kick; the menu of a channel; the card of a member;
+and the banner of a reconnect with the three kinds of short notice).
 Compare `glass_shell.png` there with `glass-2026-11/chat-night.png`,
 the `glass_shell_party_settings_*.png` pictures with the
 `pages/party-settings-*.png` frames (`channels` with
@@ -37,7 +37,7 @@ the `glass_shell_party_settings_*.png` pictures with the
 `cargo run -p parties-ui --example glass_shell -- --capture <file>` (options
 `--view home|settings|party|room|stream|join|trust|key-changed|notices`, `--page <settings page>`,
 `--party-page <party settings page>`,
-`--open party-menu|channel-menu|create-room|create-channel|rename|join-code|kick`,
+`--open party-menu|channel-menu|profile|create-room|create-channel|rename|join-code|kick`,
 `--menu stream|presence`, `--light <name>`, `--size WxH`). The window takes
 the pointer like any other: keep it away while a capture runs, or a row under
 it is drawn hovered.
@@ -75,7 +75,11 @@ in red. The menu of a channel opens on a press of the right button; it has
 channel" until notifications exist. The frames do not say where the banner
 of a reconnect and the notices go: they stand in a column under the title
 bar, in the middle, and a notice of a failure has the dark base of the
-others under its red border so that it reads over text.
+others under its red border so that it reads over text. The card of a member
+(`pages/party-profile-card-rename-presence.png`) opens from a row of the
+members panel; it has "Ban" where the frame has "Move" (there is no list
+of rooms to move someone to yet), and it takes the place of the separate
+member menu of the sheet, whose rows it holds.
 
 The pictures inside `design.pen` (avatars, party covers, attachments) are files
 in the repository's `images/` folder, where Pencil writes what it generates.

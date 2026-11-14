@@ -19,6 +19,7 @@ use super::{
     member_list::MemberList,
     notices::Notices,
     party_settings::PartySettings,
+    profile_card::ProfileCardLayer,
     room_stage::RoomStage,
     settings::Settings,
     surface::{FILL, glass},
@@ -101,6 +102,12 @@ impl Component for Shell {
             .mount(ctx);
 
         let root = backdrop.child(chrome);
+        // The card of a member lies over the view, like a menu.
+        let root = if model.profile_card_user().is_some() {
+            root.child(ctx.mount::<ProfileCardLayer>(model.clone()))
+        } else {
+            root
+        };
         // What the window says without being asked lies over the view and
         // under a dialog.
         let root = if model.notices_shown() {

@@ -16,9 +16,9 @@ use crate::{
     model::{
         AdminChannel, AppSettings, CenterView, ChannelId, Chat, Home, Hotkeys, IdentityCard,
         JoinDialog, Keys, MemberList, PartyAdmin, PartyCard, PartyHeader, PartySettingsPage,
-        Profile, Prompt, Reconnecting, SelfState, SettingsPage, ShellState, StreamView, Switcher,
-        TextChannel, Toast, TrustDialog, UpdateNotice, VideoSettings, VoiceBlockMenu, VoiceRoom,
-        VoiceSettings,
+        Profile, ProfileCard, Prompt, Reconnecting, SelfState, SettingsPage, ShellState,
+        StreamView, Switcher, TextChannel, Toast, TrustDialog, UpdateNotice, UserId, VideoSettings,
+        VoiceBlockMenu, VoiceRoom, VoiceSettings,
     },
     theme::LightId,
 };
@@ -86,6 +86,9 @@ struct Signals {
     /// closes by writing `false`.
     channel_menu: Signal<Option<AdminChannel>>,
     channel_menu_open: Signal<bool>,
+    /// The card of a member; its volume is stale here, the slider owns it.
+    profile_card: Signal<Option<ProfileCard>>,
+    card_volume: Signal<i32>,
     reconnecting: Signal<Option<Reconnecting>>,
     toasts: Signal<Vec<Toast>>,
     /// The small dialog; the text of its name field is stale here, the
@@ -181,6 +184,11 @@ impl<T> AdminTexts<T> {
             channel_topic: (self.channel_topic, other.channel_topic),
         }
     }
+}
+
+/// The stored card with the volume its slider holds.
+fn card_now(stored: Option<ProfileCard>, volume: i32) -> Option<ProfileCard> {
+    stored.map(|card| ProfileCard { volume, ..card })
 }
 
 /// The stored dialog with the text its name field holds.
@@ -318,6 +326,8 @@ impl ShellModel {
             party_menu_open: Signal::new(state.party_menu_open),
             channel_menu_open: Signal::new(state.channel_menu.is_some()),
             channel_menu: Signal::new(state.channel_menu),
+            card_volume: Signal::new(state.profile_card.as_ref().map_or(100, |card| card.volume)),
+            profile_card: Signal::new(state.profile_card),
             reconnecting: Signal::new(state.reconnecting),
             toasts: Signal::new(state.toasts),
             prompt_name: Signal::new(
@@ -428,6 +438,10 @@ impl ShellModel {
                 .channel_menu
                 .get_untracked()
                 .filter(|_| signals.channel_menu_open.get_untracked()),
+            profile_card: card_now(
+                signals.profile_card.get_untracked(),
+                signals.card_volume.get_untracked(),
+            ),
             reconnecting: signals.reconnecting.get_untracked(),
             toasts: signals.toasts.get_untracked(),
             prompt: prompt_now(
@@ -513,6 +527,10 @@ impl ShellModel {
         }
         set_if_changed(&signals.channel_menu, state.channel_menu);
         set_if_changed(&signals.channel_menu_open, channel_menu_open);
+        if let Some(card) = &state.profile_card {
+            set_if_changed(&signals.card_volume, card.volume);
+        }
+        set_if_changed(&signals.profile_card, state.profile_card);
         set_if_changed(&signals.reconnecting, state.reconnecting);
         set_if_changed(&signals.toasts, state.toasts);
         if let Some(name) = state.prompt.as_ref().and_then(Prompt::name) {
@@ -771,6 +789,27 @@ impl ShellModel {
     /// [`Self::stream_menu_signal`].
     pub fn channel_menu_signal(&self) -> Signal<bool> {
         self.inner.signals.channel_menu_open.clone()
+    }
+
+    /// The open card of a member, with the volume its slider holds.
+    pub fn profile_card(&self) -> Option<ProfileCard> {
+        let signals = &self.inner.signals;
+        card_now(signals.profile_card.get(), signals.card_volume.get())
+    }
+
+    /// The member whose card is open. Cheaper to follow than the card,
+    /// which changes while its slider moves.
+    pub fn profile_card_user(&self) -> Option<UserId> {
+        self.inner
+            .signals
+            .profile_card
+            .with(|card: &Option<ProfileCard>| card.as_ref().map(|card| card.user))
+    }
+
+    /// The volume of the member of the open card, in percent. The slider
+    /// edits it in place.
+    pub fn card_volume_signal(&self) -> Signal<i32> {
+        self.inner.signals.card_volume.clone()
     }
 
     /// The reconnect the window announces, if one is running.

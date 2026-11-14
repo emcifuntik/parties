@@ -21,9 +21,9 @@
 //!   overview, channels, roles, members, join-codes, bans or audit-log, each
 //!   as its frame of the design draws it.
 //! - `--menu stream|presence`: start with that menu open above the voice block.
-//! - `--open party-menu|channel-menu|create-room|create-channel|rename|join-code|kick`:
-//!   start with the menu of the party or of a channel open, or with one of
-//!   the small dialogs: a new voice room, a new text channel, a new name for a room,
+//! - `--open party-menu|channel-menu|profile|create-room|create-channel|rename|join-code|kick`:
+//!   start with the menu of the party or of a channel open, with the card
+//!   of a member, or with one of the small dialogs: a new voice room, a new text channel, a new name for a room,
 //!   the join code the menu creates, the question before a kick.
 //! - `--light <name>`: Night, Ember, Smoke, Ocean, Dusk, Rose, Honey or Moss.
 //! - `--profile`: print the timings of every presented frame, and a summary
@@ -517,6 +517,7 @@ fn open_at_start(model: &ShellModel, what: &str) {
             ROOM_LATE_NIGHT,
         ))),
         "join-code" => model.dispatch(Command::CreatePartyJoinCode),
+        "profile" => model.dispatch(Command::ToggleProfileCard(UserId(2))),
         "channel-menu" => model.dispatch(Command::OpenChannelMenu(AdminChannel::Voice(
             ROOM_LATE_NIGHT,
         ))),

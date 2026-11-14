@@ -321,7 +321,12 @@ from rows and rectangles. The button in the header of a party opens its menu (a 
 code shown once, the settings, the address, and for a member the way out),
 and small dialogs over the scrim name a new room or channel, rename one, and
 ask before a kick, a ban, leaving, or deleting a role or a channel. A press
-of the right button on a channel opens its menu. A reconnect is announced by
+of the right button on a channel opens its menu. A click on a member of the
+members panel opens their card next to the panel: who they are in the party,
+their volume for the user and "Mute for me" (kept per member), and for a
+moderator server mute, kick and ban. The card is a layer of the shell and not
+a lurq popup: a picture inside a popup was not drawn (lurq 0.61; seen once,
+not investigated, to be reported upstream). A reconnect is announced by
 a banner under the title bar, and short notices ("Join code copied") stand
 under it until the core takes them away; in the fixture a click does. Not
 built yet in the settings of a party: drag to reorder

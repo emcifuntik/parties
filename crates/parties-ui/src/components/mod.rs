@@ -19,7 +19,8 @@
 //! - [`room_stage`]: the voice room in the middle panel; a tile for everyone
 //!   in it and for every stream. [`stream_view`]: the same panel while a
 //!   stream is watched.
-//! - [`member_list`]: the members panel.
+//! - [`member_list`]: the members panel. [`profile_card`]: the card of a
+//!   member, which opens next to their row.
 //! - [`notices`]: the banner of a reconnect and the short notices, over the
 //!   view.
 //! - [`party_settings`]: the settings of a party, shown in place of its
@@ -50,6 +51,7 @@ pub mod party_codes;
 pub mod party_members;
 pub mod party_roles;
 pub mod party_settings;
+pub mod profile_card;
 pub mod prompts;
 pub mod room_stage;
 pub mod settings;

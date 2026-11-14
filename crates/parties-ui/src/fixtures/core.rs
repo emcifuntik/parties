@@ -43,6 +43,8 @@ impl FixtureCore {
 
     /// Applies `command` to `state`.
     pub fn handle(&mut self, state: &mut ShellState, command: Command) {
+        // What the open card holds for its member is theirs from now on.
+        self.admin.remember_card(state);
         match command {
             Command::ShowView(view) => state.switcher.view = view,
             Command::SelectChannel(channel) => self.select_channel(state, channel),
@@ -113,6 +115,26 @@ impl FixtureCore {
                     state.party_settings = Some(PartySettingsPage::Channels);
                     self.admin
                         .handle(state, AdminCommand::SelectAdminChannel(channel));
+                }
+            }
+            Command::ToggleProfileCard(user) => {
+                let open = state
+                    .profile_card
+                    .as_ref()
+                    .is_some_and(|card| card.user == user);
+                close_menus(state);
+                if !open {
+                    state.profile_card = self.admin.profile_card(state, user);
+                }
+            }
+            Command::SetMutedForMe(muted) => {
+                if let Some(card) = &mut state.profile_card {
+                    card.muted_for_me = muted;
+                }
+            }
+            Command::CopyMemberFingerprint => {
+                if state.profile_card.is_some() {
+                    toast(state, ToastKind::Done, "Fingerprint copied");
                 }
             }
             // A fixture reconnects to nothing: giving up takes the banner
@@ -237,7 +259,10 @@ impl FixtureCore {
                 }
             }
             Command::ClosePartySettings => state.party_settings = None,
-            Command::Admin(command) => self.admin.handle(state, command),
+            Command::Admin(command) => {
+                self.admin.handle(state, command);
+                self.admin.refresh_card(state);
+            }
         }
     }
 
@@ -291,6 +316,7 @@ fn close_menus(state: &mut ShellState) {
     state.open_menu = None;
     state.party_menu_open = false;
     state.channel_menu = None;
+    state.profile_card = None;
 }
 
 /// Adds a short notice; the oldest one gives way when there are too many.
@@ -309,6 +335,7 @@ fn toast(state: &mut ShellState, kind: ToastKind, text: &str) {
 fn toggle_menu(state: &mut ShellState, menu: VoiceBlockMenu) {
     state.party_menu_open = false;
     state.channel_menu = None;
+    state.profile_card = None;
     state.open_menu = if state.open_menu == Some(menu) {
         None
     } else {

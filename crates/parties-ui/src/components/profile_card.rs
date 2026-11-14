@@ -1,0 +1,376 @@
+//! The card of a member: who they are in this party, their volume for the
+//! user, and what a moderator can do to them.
+//!
+//! It opens from a row of the members panel and stands next to the panel,
+//! at the top of the stage, in a layer of the shell. A press outside it
+//! closes it and does nothing else, as with a menu. It is not a lurq popup:
+//! a picture inside a popup was not drawn when this was built (lurq 0.61).
+
+use lurq::{
+    app::{component::Component, ctx::Ctx, events::MouseEvent},
+    components::{Column, Rect, Row, Spacer, Stack},
+    layout::{Alignment, layout_kind::Justify},
+    node::{CursorIcon, Element, padding::Padding},
+};
+
+use super::{
+    avatar::{AvatarLook, avatar},
+    icon::{Icon, icon},
+    icon_button,
+    party_settings::{Tall, role_color},
+    settings_voice::slider,
+    surface::{FILL, glass, surfaced},
+    tokens,
+};
+use crate::{
+    commands::{AdminCommand, Command},
+    model::{MemberKey, Presence, ProfileCard, Role},
+    theme::{
+        Surface, TextRole, Tokens,
+        metrics::{PANEL_GAP, SIDE_PANEL_WIDTH, TITLE_BAR_HEIGHT},
+        typography::text,
+    },
+    view_model::ShellModel,
+};
+
+pub(crate) const WIDTH: f32 = 310.0;
+/// Space between the card and the members panel, and between the title bar
+/// and the card.
+const GAP: f32 = 9.0;
+const TOP: f32 = 69.0;
+const PADDING: f32 = 16.0;
+/// Side of the picture at the top of the card.
+const PICTURE: f32 = 64.0;
+/// Height of a fact about the member: a name and its value.
+const FACT: f32 = 26.0;
+/// Width of the names of the facts.
+const FACT_NAME: f32 = 101.0;
+const BUTTON: f32 = 36.0;
+
+/// A hairline with the space above and below it.
+fn rule(tall: Tall, tokens: &Tokens, above: f32, below: f32) -> Tall {
+    tall.gap(above)
+        .push(Rect::new(FILL, 1.0).background(tokens.hairline), 1.0)
+        .gap(below)
+}
+
+fn fact(tokens: &Tokens, name: &str, value: impl Into<Element>) -> Row {
+    Row::new()
+        .width(FILL)
+        .height(FACT)
+        .align_items(Alignment::Center)
+        .child(
+            Row::new()
+                .width(FACT_NAME)
+                .child(text(TextRole::Caption, tokens.text_muted, name)),
+        )
+        .child(value)
+}
+
+/// A button of the card with a glyph and a word.
+fn action(tokens: &Tokens, id: &'static str, glyph: Icon, label: &str, danger: bool) -> Row {
+    let hover = tokens.control_hover.fill;
+    let (surface, color) = if danger {
+        (tokens.control_danger, tokens.danger_label)
+    } else {
+        (tokens.control, tokens.text)
+    };
+    let button = surfaced!(
+        Row::new()
+            .id(id)
+            .height(BUTTON)
+            .padding_horizontal(12.0)
+            .spacing(8.0)
+            .align_items(Alignment::Center)
+            .justify(Justify::Center)
+            .cursor(CursorIcon::Pointer),
+        surface
+    )
+    .child(icon(glyph, 14.0, color))
+    .child(text(TextRole::Label, color, label));
+    if danger {
+        button
+    } else {
+        button.hovered(move |style| style.background(hover))
+    }
+}
+
+/// The layer the card lies in. The shell mounts it while a card is open.
+pub(crate) struct ProfileCardLayer;
+
+impl Component for ProfileCardLayer {
+    type Props = ShellModel;
+
+    fn create(_ctx: &mut Ctx) -> Self {
+        Self
+    }
+
+    fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
+        let tokens = tokens(ctx);
+        let model = ctx.props::<ShellModel>().clone();
+        let Some(open) = model.profile_card() else {
+            // Closed between two state updates: nothing to draw.
+            return Stack::new();
+        };
+        let roles = model.party_admin().roles;
+        let role = open.role.and_then(|role| roles.get(role));
+        let (content, height) = card(&tokens, &model, &open, role);
+        // Next to the members panel, or at the edge when the panel is hidden.
+        let width = ctx.window().logical_width();
+        let panel = if model.members_panel_open() {
+            SIDE_PANEL_WIDTH
+        } else {
+            0.0
+        };
+        let x = (width - PANEL_GAP - panel - GAP - WIDTH).max(0.0);
+        Stack::new()
+            .id("profile-card-layer")
+            .absolute(0.0, 0.0, FILL, FILL)
+            .child(
+                Rect::new(FILL, FILL)
+                    .id("profile-card-outside")
+                    .absolute(0.0, TITLE_BAR_HEIGHT, FILL, FILL)
+                    .on_click(model.command(Command::CloseMenus)),
+            )
+            .child(
+                content
+                    .absolute(x, TITLE_BAR_HEIGHT + TOP, WIDTH, height)
+                    // A press inside the card is not a press outside it.
+                    .on_click(|event: MouseEvent| event.stop_propagation()),
+            )
+    }
+}
+
+/// The card of `card.user` and its height. `role` is the role its badge
+/// names.
+fn card(
+    tokens: &Tokens,
+    model: &ShellModel,
+    card: &ProfileCard,
+    role: Option<&Role>,
+) -> (Stack, f32) {
+    let user = card.user;
+    let offline = card.presence == Presence::Offline;
+
+    let mut name = Row::new()
+        .spacing(8.0)
+        .align_items(Alignment::Center)
+        .child(text(TextRole::HeadingLarge, tokens.text, &card.name).id("profile-card-name"));
+    if let Some(role) = role {
+        name = name.child(
+            surfaced!(
+                Row::new()
+                    .id("profile-card-role")
+                    .height(20.0)
+                    .padding_horizontal(7.0)
+                    .spacing(5.0)
+                    .align_items(Alignment::Center),
+                Surface {
+                    radius: 6.0,
+                    ..tokens.control
+                }
+            )
+            .child(
+                Rect::new(7.0, 7.0)
+                    .rounded(3.5)
+                    .background(role_color(tokens, role.color)),
+            )
+            .child(text(TextRole::Micro, tokens.text_secondary, &role.name)),
+        );
+    }
+    let head = Row::new()
+        .width(FILL)
+        .height(PICTURE)
+        .spacing(13.0)
+        .align_items(Alignment::Center)
+        .child(avatar(
+            tokens,
+            &card.avatar,
+            AvatarLook::plain(PICTURE)
+                .presence(card.presence)
+                .dimmed(offline),
+        ))
+        .child(Column::new().flex(1.0).spacing(4.0).child(name).child(
+            text(TextRole::Caption, tokens.text_secondary, &card.status).id("profile-card-status"),
+        ));
+
+    let (key_icon, key_color) = match card.key {
+        MemberKey::Hardware => (Icon::ShieldCheck, tokens.accent),
+        MemberKey::Software => (Icon::Key, tokens.text_muted),
+    };
+    let mut content = rule(Tall::new().push(head, PICTURE), tokens, 13.0, 10.0)
+        .push(
+            fact(
+                tokens,
+                "Member since",
+                text(TextRole::Detail, tokens.text, &card.member_since),
+            ),
+            FACT,
+        )
+        .push(
+            fact(
+                tokens,
+                "Key",
+                Row::new()
+                    .spacing(8.0)
+                    .align_items(Alignment::Center)
+                    .child(icon(key_icon, 14.0, key_color))
+                    .child(text(TextRole::Detail, tokens.text, card.key.label())),
+            ),
+            FACT,
+        )
+        .push(
+            fact(
+                tokens,
+                "Fingerprint",
+                Row::new()
+                    .flex(1.0)
+                    .spacing(6.0)
+                    .align_items(Alignment::Center)
+                    .child(
+                        text(TextRole::Code, tokens.text, &card.fingerprint)
+                            .id("profile-card-fingerprint"),
+                    )
+                    .child(
+                        icon_button(
+                            Icon::Copy,
+                            12.0,
+                            tokens.text_muted,
+                            (22.0, 22.0),
+                            6.0,
+                            tokens.row_hover.fill,
+                        )
+                        .id("profile-card-copy")
+                        .on_click(model.command(Command::CopyMemberFingerprint)),
+                    ),
+            ),
+            FACT,
+        )
+        .push(
+            fact(
+                tokens,
+                "Joined with",
+                text(TextRole::Detail, tokens.text, &card.joined_with),
+            ),
+            FACT,
+        );
+
+    if !card.is_self {
+        let muted = card.muted_for_me;
+        let mute = surfaced!(
+            Row::new()
+                .id("profile-card-mute")
+                .width(FILL)
+                .height(BUTTON)
+                .spacing(8.0)
+                .align_items(Alignment::Center)
+                .justify(Justify::Center)
+                .cursor(CursorIcon::Pointer)
+                .on_click(model.command(Command::SetMutedForMe(!muted))),
+            if muted {
+                tokens.control_lit
+            } else {
+                tokens.control
+            }
+        )
+        .child(icon(
+            Icon::SpeakerOff,
+            14.0,
+            if muted { tokens.accent } else { tokens.text },
+        ))
+        .child(text(
+            TextRole::Label,
+            tokens.text,
+            if muted { "Muted for me" } else { "Mute for me" },
+        ));
+        content = rule(content, tokens, 9.0, 14.0)
+            .push(
+                Row::new()
+                    .width(FILL)
+                    .height(20.0)
+                    .align_items(Alignment::Center)
+                    .child(text(TextRole::Label, tokens.text, "Volume for you"))
+                    .child(Spacer::new().flex(1.0))
+                    .child(
+                        text(
+                            TextRole::Caption,
+                            tokens.text_muted,
+                            &format!("{}%", card.volume),
+                        )
+                        .id("profile-card-volume-value"),
+                    ),
+                20.0,
+            )
+            .gap(6.0)
+            .push(
+                slider(
+                    tokens,
+                    "profile-card-volume",
+                    model.card_volume_signal(),
+                    (0, ProfileCard::VOLUME_MAX),
+                ),
+                18.0,
+            )
+            .gap(15.0)
+            .push(if muted { mute.class("on") } else { mute }, BUTTON);
+    }
+
+    if card.can_moderate && !card.is_self {
+        let server_muted = card.server_muted;
+        content = rule(content, tokens, 15.0, 14.0)
+            .push(
+                Row::new()
+                    .height(16.0)
+                    .align_items(Alignment::Center)
+                    .child(text(TextRole::Caption, tokens.text_muted, "Moderation")),
+                16.0,
+            )
+            .gap(7.0)
+            .push(
+                Row::new()
+                    .width(FILL)
+                    .height(BUTTON)
+                    .spacing(8.0)
+                    .child(
+                        action(
+                            tokens,
+                            "profile-card-server-mute",
+                            Icon::MicOff,
+                            if server_muted {
+                                "Unmute"
+                            } else {
+                                "Server mute"
+                            },
+                            false,
+                        )
+                        .on_click(model.admin(AdminCommand::SetServerMute(user, !server_muted))),
+                    )
+                    .child(
+                        action(tokens, "profile-card-kick", Icon::Kick, "Kick", true)
+                            .on_click(model.admin(AdminCommand::KickMember(user))),
+                    )
+                    .child(
+                        action(tokens, "profile-card-ban", Icon::Ban, "Ban", true)
+                            .on_click(model.admin(AdminCommand::BanMember(user))),
+                    ),
+                BUTTON,
+            );
+    }
+
+    let (column, height) = content.finish();
+    let height = PADDING * 2.0 - 3.0 + height;
+    let card = glass(
+        &tokens.menu,
+        column.padding_custom(
+            Padding::new()
+                .top(PADDING)
+                .right(PADDING)
+                .bottom(PADDING - 3.0)
+                .left(PADDING),
+        ),
+    )
+    .id("profile-card")
+    .width(WIDTH)
+    .height(height);
+    (card, height)
+}

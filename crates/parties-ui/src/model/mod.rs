@@ -12,6 +12,7 @@ mod notice;
 mod party_admin;
 pub mod permission_copy;
 mod picture;
+mod profile_card;
 mod prompt;
 mod settings;
 
@@ -35,6 +36,7 @@ pub use self::{
         RoleId, RoleKind, Roles,
     },
     picture::{Avatar, Picture},
+    profile_card::ProfileCard,
     prompt::{Confirm, ConfirmAction, CreateChannel, Prompt, RenameChannel},
     settings::{
         AppSettings, AppSwitch, CodecChoice, InputMode, SettingsGroup, SettingsPage, UpdateChannel,
@@ -135,6 +137,9 @@ pub struct ShellState {
     /// The channel whose menu is open in the channel list. Never together
     /// with another menu.
     pub channel_menu: Option<AdminChannel>,
+    /// The card of a member, open next to their row of the members panel.
+    /// Never together with a menu.
+    pub profile_card: Option<ProfileCard>,
     /// The client is trying to get back to a party it lost.
     pub reconnecting: Option<Reconnecting>,
     /// Short notices of what just happened, oldest first.
