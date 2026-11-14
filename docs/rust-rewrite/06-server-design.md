@@ -280,6 +280,13 @@ migrations, with the code that uses them. A banned member is removed
 until it ends: the name they had, the keys of their account and, when the
 ban says so, the address they last connected from.
 
+The importer of 1.x data ([10](10-migration-plan.md) section 5) writes the
+same tables through the same code and adds no column. Two things it writes
+that a running server does not: a message with neither an author nor a
+system notice, for a 1.x message whose sender has no account (it reads as a
+message whose author left), with the uploader 0 on its attachments; and
+identifiers whose time lies before the first start of the 2.0 server.
+
 ### 7.2 Files
 
 Attachments are stored under `files/` by a server-generated key, in

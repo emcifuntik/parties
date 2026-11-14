@@ -521,13 +521,16 @@ is rebuilt from these tables on start. The remaining tables are in
 | User with role Owner (from `root_fingerprints`) | Server owner. If several, the oldest becomes owner and the rest get Admin |
 | Admin | Member with the Admin role |
 | Moderator | Member with the Moderator role |
-| User | Member with no extra role |
-| `channel_permissions` rows | Overwrites: a role that lacked `JoinChannel` on a channel gets `deny Connect` there |
+| User, and any role number 1.4 had no name for | Member with no extra role |
+| `channel_permissions` rows | Overwrites: a role that lacked `JoinChannel` on a channel gets `deny Connect` there. When Users lacked it and Moderators did not, the Moderator role gets `allow Connect` there. A row that kept Admins out is not imported: an administrator cannot be kept out of a channel |
 | Voice channels and text channels | Channels of the matching kind under two generated categories |
-| Server password | Join policy "Password" with the same password; existing users are already members |
+| Server password | Join policy "Password" with the same password; existing users are already members. Without a password: join policy "Open" |
 
 The importer prints a report of every mapping it applied so the operator can
-review the result before opening the server.
+review the result before opening the server. The generated roles are the
+roles of section 9, so a 2.0 Moderator may do more than a 1.4 Moderator
+could, and pinning, which 1.4 let anyone do, needs `PinMessages`; the report
+says both.
 
 ## 13. Mapping to Discord and TeamSpeak concepts
 

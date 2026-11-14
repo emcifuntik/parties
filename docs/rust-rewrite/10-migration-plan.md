@@ -205,6 +205,40 @@ Exit: the launch checklist in section 8.
 | Client settings | Imported on first run; secrets move to the keystore |
 | Server trust | Not migrated. 2.0 servers have new identity keys; operators send members a 2.0 join link, which pins the new key |
 
+The importer is the module `import_v1` of `parties-server` (2026-11-14):
+`plan` is the dry run, `run` the import, and both return the same mapping
+report. What it decides beyond the table above:
+
+- **The 1.x data is only read.** The database is opened read-only and
+  immutable and the C++ migrations are never run; the shapes older builds
+  left behind (no chat tables, accounts with passwords, the bot columns) are
+  read as they are. A database whose write-ahead log is not empty is
+  refused: the 1.x server has to be stopped cleanly first. Paths of
+  attachments are resolved inside the upload directory and nowhere else.
+- **The target is a new data directory**, absent or empty. The database is
+  written in one transaction and each file is copied before it commits; an
+  import that fails removes what it wrote.
+- **A row is repaired or skipped, never fatal**, and the report lists each
+  with its 1.x id: names by the rules of [03](03-protocol-v2.md) section 9
+  (forbidden characters removed, cut, or replaced by a generated name), a
+  key that is not 32 bytes, a file that is not on disk. Messages deleted in
+  1.x are not copied.
+- **A message keeps its time in its identifier**, in the order of the 1.x
+  ids. A time before 2026-01-01, which an identifier cannot carry, becomes
+  that instant; a time before that of the previous message (the 1.x clock
+  was set back) becomes the time of the previous message.
+- **A message whose sender has no account** (the user could not be imported)
+  has no author, like a message whose author left.
+- **Attachments keep the media type 1.x recorded**, which the uploader
+  claimed. Detecting it from the content, as [03](03-protocol-v2.md)
+  section 7 asks of an upload, needs the file store of the network part;
+  until the importer calls it, the report tells the operator.
+- **Not imported**, because 2.0 has no place for it: the name a sender had
+  when they wrote, `server_meta` (which 1.x never used), the voice bitrate,
+  and the bits of `channel_permissions` other than `JoinChannel`. Where the
+  attachments go inside the data directory is the file store's to say; the
+  importer takes it as a parameter.
+
 ## 6. Cutover
 
 1. **Last 1.x release.** Contains the interim hardening and an updater that

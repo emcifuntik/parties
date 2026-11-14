@@ -23,6 +23,7 @@
 //! | [`audit`] | 07, 6 | The audit log: one entry for every administrative request that is carried out |
 //! | [`ids`] | 03, 5.2 | Time-sortable identifiers and track ids |
 //! | [`bounds`] | 02, 2 | The bounds of the world that are not part of the protocol, by name |
+//! | [`import_v1`] | 10, 5; 05, 12 | [`import_v1::plan`] and [`import_v1::run`]: the data of a 1.x server as a new 2.0 data directory, with the mapping report |
 //!
 //! Every authorization decision is made by `parties-perm`: this crate
 //! builds the views that engine reads and maps its refusals to wire
@@ -236,6 +237,7 @@ pub mod audit;
 pub mod bounds;
 pub mod gate;
 pub mod ids;
+pub mod import_v1;
 pub mod model;
 pub mod outcome;
 pub mod routing;
