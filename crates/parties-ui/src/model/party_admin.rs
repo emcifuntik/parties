@@ -198,6 +198,20 @@ impl Roles {
         self.change_summary().is_some()
     }
 
+    /// The place in the list the role `id` would swap with on a move up
+    /// or down. Only the roles the party made move, and only among
+    /// themselves: the owner's stays first and `everyone` last.
+    pub fn move_target(&self, id: RoleId, up: bool) -> Option<(usize, usize)> {
+        let at = self.list.iter().position(|role| role.id == id)?;
+        let to = if up { at.checked_sub(1)? } else { at + 1 };
+        let movable = |place: usize| {
+            self.list
+                .get(place)
+                .is_some_and(|role| role.kind == RoleKind::Custom)
+        };
+        (movable(at) && movable(to)).then_some((at, to))
+    }
+
     /// What the editor would change, in one line: "Ban members turned on
     /// for Moderator". `None` when it holds no changes.
     pub fn change_summary(&self) -> Option<String> {

@@ -425,10 +425,13 @@ and saved. The core fills the rows, so it decides who is on the list and
 which rows are locked (a role above the user's own). "Change nickname"
 of a member and the pencil next to a party on the Profile page open the
 dialog of a name in a party: an empty field goes back to the display
-name. Not
-built yet in the settings of a party: drag to reorder
-roles and channels, the role preview, the QR code of a join link, and the
-notification settings of a party. A field that shows one of several choices (in Settings:
+name. The order of roles and of channels changes one place at a time: two
+arrows on the row of the role in the editor (a role moves only among the
+roles the party made), "Move up" and "Move down" in the menu of a
+channel. Not
+built yet in the settings of a party: reordering by dragging, the role
+preview, the QR code of a join link, and the notification settings of a
+party. A field that shows one of several choices (in Settings:
 the devices, the camera and its format, the format of a share, the sound,
 the language; in a party: who can join, the default room, the bitrate and
 the limit of a room, the defaults of join codes, the role and the lifetime

@@ -78,7 +78,15 @@ pub(crate) fn page(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> Row {
 
 // --- The list ---
 
-fn role_row(tokens: &Tokens, model: &ShellModel, role: &Role, current: bool) -> Row {
+/// A row of the list of roles. `moves` says whether the role can go up
+/// and down in the order; the role in the editor shows the two arrows.
+fn role_row(
+    tokens: &Tokens,
+    model: &ShellModel,
+    role: &Role,
+    current: bool,
+    moves: (bool, bool),
+) -> Row {
     let handle = if role.kind.pinned() {
         Icon::Lock
     } else {
@@ -103,12 +111,41 @@ fn role_row(tokens: &Tokens, model: &ShellModel, role: &Role, current: bool) -> 
                 .background(role_color(tokens, role.color)),
         )
         .child(text(TextRole::Label, name_color, &role.name))
-        .child(Spacer::new().flex(1.0))
-        .child(text(
-            TextRole::Caption,
-            tokens.text_muted,
-            &role.member_count.to_string(),
-        ));
+        .child(Spacer::new().flex(1.0));
+    // Up and down in the order of the roles: a role outranks the ones
+    // under it. The text of the list says "drag"; the arrows do the same
+    // one place at a time.
+    let row = if current && role.kind == RoleKind::Custom {
+        let arrow = |id: &'static str, glyph: Icon, up: bool, can: bool| {
+            let button = icon_button(
+                glyph,
+                13.0,
+                tokens.text_secondary,
+                (20.0, 20.0),
+                6.0,
+                tokens.control_hover.fill,
+            )
+            .id(id);
+            if can {
+                button.on_click(model.admin(AdminCommand::MoveRole { up }))
+            } else {
+                button.opacity(0.4).class("inert")
+            }
+        };
+        row.child(
+            Row::new()
+                .spacing(2.0)
+                .child(arrow("role-move-up", Icon::ArrowUp, true, moves.0))
+                .child(arrow("role-move-down", Icon::ArrowDown, false, moves.1)),
+        )
+    } else {
+        row
+    };
+    let row = row.child(text(
+        TextRole::Caption,
+        tokens.text_muted,
+        &role.member_count.to_string(),
+    ));
     // The owner's row is not a role anyone edits.
     if role.kind == RoleKind::Owner {
         return row;
@@ -186,7 +223,14 @@ fn roles_card(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> Stack {
         if index > 0 {
             list = list.gap(2.0);
         }
-        list = list.push(role_row(tokens, model, role, role.id == draft.id), ROW);
+        let moves = (
+            roles.move_target(role.id, true).is_some(),
+            roles.move_target(role.id, false).is_some(),
+        );
+        list = list.push(
+            role_row(tokens, model, role, role.id == draft.id, moves),
+            ROW,
+        );
     }
     list = list
         .gap(12.0)

@@ -244,6 +244,11 @@ pub enum Command {
     AcceptPrompt,
     /// Close the small dialog and change nothing.
     CancelPrompt,
+    /// Move a channel one place up in the list of its kind, or one down.
+    MoveChannel {
+        channel: AdminChannel,
+        up: bool,
+    },
     /// A press on a row of the dialog that picks people or roles, by the
     /// number of the row's id: the pick itself, or a tick where several
     /// rows are chosen.
@@ -280,6 +285,9 @@ pub enum AdminCommand {
     NewRole,
     /// Ask before the role in the editor is deleted.
     DeleteRole,
+    /// Move the role in the editor one place up in the order of the
+    /// roles, or one down. A role outranks the roles under it.
+    MoveRole { up: bool },
     /// Look at the party as a holder of the role in the editor would.
     ViewAsRole,
     /// Take the role in the editor away from a member.

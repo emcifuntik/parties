@@ -97,6 +97,7 @@ impl AdminCore {
             AdminCommand::SaveRole => save_role(state),
             AdminCommand::NewRole => self.new_role(&mut state.party_admin),
             AdminCommand::DeleteRole => prompts::ask_delete_role(state),
+            AdminCommand::MoveRole { up } => move_role(state, up),
             AdminCommand::RemoveRoleHolder(user) => remove_holder(state, user),
 
             AdminCommand::SetMemberFilter(filter) => {
@@ -535,6 +536,23 @@ fn delete_role(state: &mut ShellState) {
     log(
         state,
         &format!("deleted role {}", role.name),
+        AuditCategory::Roles,
+    );
+}
+
+/// Moves the role in the editor one place up or down among the roles the
+/// party made.
+fn move_role(state: &mut ShellState, up: bool) {
+    let roles = &mut state.party_admin.roles;
+    let Some((at, to)) = roles.move_target(roles.draft.id, up) else {
+        return;
+    };
+    roles.list.swap(at, to);
+    let (moved, other) = (roles.list[to].name.clone(), roles.list[at].name.clone());
+    let place = if up { "above" } else { "under" };
+    log(
+        state,
+        &format!("moved role {moved} {place} {other}"),
         AuditCategory::Roles,
     );
 }

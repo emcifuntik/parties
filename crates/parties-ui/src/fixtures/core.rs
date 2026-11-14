@@ -14,7 +14,7 @@ use super::{
 use crate::{
     commands::{AdminCommand, Command},
     model::{
-        Avatar, BackupPhrase, CenterView, ChannelId, Chat, ChatItem, CreateIdentity,
+        AdminChannel, Avatar, BackupPhrase, CenterView, ChannelId, Chat, ChatItem, CreateIdentity,
         HardwareKeyName, Hotkeys, JoinDialog, JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind,
         KeyProblem, MAX_TOASTS, Message, MessageId, Nickname, NicknameOf, Onboarding, PHRASE_WORDS,
         PartyId, PartyLink, PartySettingsPage, PictureCrop, Presence, Prompt, RestoreIdentity,
@@ -226,6 +226,7 @@ impl FixtureCore {
             Command::CancelReconnect => state.reconnecting = None,
             Command::DismissToast(id) => state.toasts.retain(|toast| toast.id != id),
             Command::CancelPrompt => state.prompt = None,
+            Command::MoveChannel { channel, up } => move_channel(state, channel, up),
             Command::Pick(id) => admin::picks::pick(state, id),
             Command::SetPromptPrivate(private) => {
                 if let Some(Prompt::CreateChannel(create)) = &mut state.prompt {
@@ -590,6 +591,30 @@ fn start_sharing(state: &mut ShellState) {
 }
 
 /// Closes whichever menu is open.
+/// Swaps a channel with the one above or under it in the list of its
+/// kind. At the end of the list nothing moves.
+fn move_channel(state: &mut ShellState, channel: AdminChannel, up: bool) {
+    fn swap<T>(list: &mut [T], at: Option<usize>, up: bool) {
+        let Some(at) = at else {
+            return;
+        };
+        let to = if up { at.checked_sub(1) } else { Some(at + 1) };
+        if let Some(to) = to.filter(|to| *to < list.len()) {
+            list.swap(at, to);
+        }
+    }
+    match channel {
+        AdminChannel::Voice(id) => {
+            let at = state.voice_rooms.iter().position(|room| room.id == id);
+            swap(&mut state.voice_rooms, at, up);
+        }
+        AdminChannel::Text(id) => {
+            let at = state.text_channels.iter().position(|entry| entry.id == id);
+            swap(&mut state.text_channels, at, up);
+        }
+    }
+}
+
 fn close_menus(state: &mut ShellState) {
     state.open_menu = None;
     state.open_list = None;

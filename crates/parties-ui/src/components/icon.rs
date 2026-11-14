@@ -65,6 +65,8 @@ pub enum Icon {
     Send,
     // Home and the update notice.
     ArrowRight,
+    ArrowUp,
+    ArrowDown,
     Retry,
     Copy,
     Key,
@@ -171,6 +173,8 @@ impl Icon {
             Self::Emoji => regular::SMILEY,
             Self::Send => fill::PAPER_PLANE_RIGHT,
             Self::ArrowRight => regular::ARROW_RIGHT,
+            Self::ArrowUp => regular::ARROW_UP,
+            Self::ArrowDown => regular::ARROW_DOWN,
             Self::Retry => regular::ARROW_CLOCKWISE,
             Self::Copy => regular::COPY,
             Self::Key => regular::KEY,

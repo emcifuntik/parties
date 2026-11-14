@@ -388,6 +388,8 @@ fn channel_menu(
             Command::ShowChannelSettings(channel),
             false,
         ))
+        .child(move_row(tokens, model, channel, true))
+        .child(move_row(tokens, model, channel, false))
         .child(
             Row::new()
                 .width(FILL)
@@ -407,7 +409,52 @@ fn channel_menu(
     glass(&tokens.menu, rows)
         .id("channel-menu")
         .width(CHANNEL_MENU_WIDTH)
-        .height(MENU_PADDING * 2.0 + MENU_ROW * 4.0 + MENU_RULE)
+        .height(MENU_PADDING * 2.0 + MENU_ROW * 6.0 + MENU_RULE)
+}
+
+/// "Move up" or "Move down" of the menu of a channel. At the end of its
+/// list a channel has nowhere to go: the row is there and does nothing.
+fn move_row(tokens: &Tokens, model: &ShellModel, channel: AdminChannel, up: bool) -> Row {
+    let (place, count) = match channel {
+        AdminChannel::Voice(id) => {
+            let rooms = model.voice_rooms();
+            (rooms.iter().position(|room| room.id == id), rooms.len())
+        }
+        AdminChannel::Text(id) => {
+            let channels = model.text_channels();
+            (
+                channels.iter().position(|entry| entry.id == id),
+                channels.len(),
+            )
+        }
+    };
+    let can_move = place.is_some_and(|at| if up { at > 0 } else { at + 1 < count });
+    let labels = if up {
+        ("channel-menu-up", Icon::ArrowUp, "Move up")
+    } else {
+        ("channel-menu-down", Icon::ArrowDown, "Move down")
+    };
+    if can_move {
+        menu_row(
+            tokens,
+            model,
+            labels,
+            Command::MoveChannel { channel, up },
+            false,
+        )
+    } else {
+        Row::new()
+            .id(labels.0)
+            .width(FILL)
+            .height(MENU_ROW)
+            .padding_horizontal(10.0)
+            .spacing(10.0)
+            .align_items(Alignment::Center)
+            .opacity(0.45)
+            .class("inert")
+            .child(icon(labels.1, 16.0, tokens.text_secondary))
+            .child(text(TextRole::Label, tokens.text, labels.2).flex(1.0))
+    }
 }
 
 /// Opens the menu of `channel` on a press of the right button.
