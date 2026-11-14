@@ -1,0 +1,1559 @@
+//! Routing: what a [`Command`] does to the view state, and which effects it
+//! asks for.
+//!
+//! A pure function of the view state, the sources and the command. What
+//! only the window knows changes here and now; everything else is an
+//! [`Effect`] whose [`Outcome`](super::effect::Outcome) comes back through
+//! [`settle()`].
+//!
+//! The window-only behaviour is that of the fixture core
+//! (`crate::fixtures::FixtureCore`): what closes, what opens, which dialog
+//! asks. What the fixture invented (the data, and whether a request
+//! succeeds) is the engine's here.
+
+mod admin;
+mod picks;
+mod settle;
+
+use parties_core::{AudioSettings, DeviceChoice, DeviceId, DeviceProblem};
+use parties_proto::v2::{self, ChannelKind};
+use parties_store::Settings;
+use parties_store::settings as stored;
+
+pub use self::settle::{sessions_changed, settle};
+use super::effect::{Ask, Effect, JoinTarget, Page, PartyRequest, Then};
+use super::lists;
+use super::project::{
+    channel_row, mbps, meter_in_view, reconnecting_session, sensitivity_db, stored_light,
+    volume_percent,
+};
+use super::source::{AudioData, PartyData, SessionSource, Sources};
+use super::view::{Drawer, Owned, ViewState};
+use crate::commands::Command;
+use crate::model::{
+    AdminChannel, AppSwitch, CenterView, ChannelId, CodecChoice, Confirm, ConfirmAction,
+    CreateChannel, CreateIdentity, InputMode, JoinDialog, JoinServer, KeyDialog, KeyHome,
+    KeyProblem, ListField, Nickname, NicknameOf, Onboarding, PHRASE_WORDS, PartyId,
+    PartySettingsPage, PictureCrop, Presence, Prompt, RenameChannel, RestoreIdentity,
+    RestoreMethod, RoomId, TrustDialog, TrustKind, UpdateChannel, View, VoiceBlockMenu,
+};
+
+/// The first step of the first run. The key lives on this device: the
+/// other homes have no source yet.
+pub fn first_step() -> Onboarding {
+    Onboarding::Create(CreateIdentity {
+        name: String::new(),
+        picture: None,
+        home: KeyHome::Device,
+    })
+}
+
+/// The party in front and its session.
+pub(super) fn front<'a>(
+    view: &ViewState,
+    sources: &'a Sources,
+) -> Option<(u64, &'a SessionSource)> {
+    let party = view.front?;
+    Some((party, sources.session_of(party)?))
+}
+
+/// A request on the session of the party in front.
+pub(super) fn ask(
+    party: u64,
+    session: &SessionSource,
+    request: PartyRequest,
+    doing: impl Into<String>,
+    then: Then,
+) -> Effect {
+    Effect::Request(Box::new(Ask {
+        session: session.key,
+        party,
+        request,
+        doing: doing.into(),
+        then,
+    }))
+}
+
+/// The engine's audio settings with a change, as the effect that sets
+/// them. The engine keeps them between runs: the window does not write
+/// them to the database as well.
+fn set_audio(sources: &Sources, change: impl FnOnce(&mut AudioSettings)) -> Vec<Effect> {
+    let mut audio = sources.audio.settings;
+    change(&mut audio);
+    if audio == sources.audio.settings {
+        Vec::new()
+    } else {
+        vec![Effect::SetAudio(audio)]
+    }
+}
+
+/// The settings with a change, as the effect that writes them.
+pub(super) fn save(sources: &Sources, change: impl FnOnce(&mut Settings)) -> Vec<Effect> {
+    let mut settings = sources.client.settings.clone();
+    change(&mut settings);
+    if settings == sources.client.settings {
+        Vec::new()
+    } else {
+        vec![Effect::SaveSettings(Box::new(settings))]
+    }
+}
+
+/// The rows of the client database follow the effects that write them at
+/// once: the window shows a setting as changed before the database has
+/// answered. A write that fails comes back as a notice.
+pub fn write_through(sources: &mut Sources, effects: &[Effect]) {
+    for effect in effects {
+        match effect {
+            Effect::SaveSettings(settings) => sources.client.settings = (**settings).clone(),
+            // What is set of the engine's audio is the window's at once:
+            // the engine takes it without waiting and says so a moment
+            // later.
+            Effect::SetAudio(settings) => sources.audio.settings = *settings,
+            Effect::SetDevice { input, device } => {
+                let state = if *input {
+                    &mut sources.audio.input
+                } else {
+                    &mut sources.audio.output
+                };
+                state.wanted_name = None;
+                state.choice = match device {
+                    Some(id) => DeviceChoice::Specific(DeviceId::new(id.clone())),
+                    None => DeviceChoice::Default,
+                };
+            }
+            Effect::SetUserVolume {
+                session,
+                user,
+                volume,
+            } => {
+                sources
+                    .audio
+                    .users
+                    .entry((*session, *user))
+                    .or_default()
+                    .volume = *volume;
+            }
+            Effect::SetUserMuted {
+                session,
+                user,
+                muted,
+            } => {
+                sources
+                    .audio
+                    .users
+                    .entry((*session, *user))
+                    .or_default()
+                    .muted = *muted;
+            }
+            Effect::SaveNickname { party, nickname } => {
+                if let Some(record) = sources
+                    .client
+                    .parties
+                    .iter_mut()
+                    .find(|record| record.id == *party)
+                {
+                    record.nickname.clone_from(nickname);
+                }
+            }
+            Effect::SaveLastChannel { party, channel } => {
+                if let Some(record) = sources
+                    .client
+                    .parties
+                    .iter_mut()
+                    .find(|record| record.id == *party)
+                {
+                    record.last_channel = Some(*channel);
+                }
+            }
+            // The mute and deafen flags are the user's: the session keeps
+            // them whatever the server answers, so they are the user's here
+            // at once too.
+            Effect::SetMuted { session, muted, .. } => {
+                if let Some(source) = sources.sessions.iter_mut().find(|s| s.key == *session) {
+                    source.data.voice.muted = *muted;
+                }
+            }
+            Effect::SetDeafened {
+                session, deafened, ..
+            } => {
+                if let Some(source) = sources.sessions.iter_mut().find(|s| s.key == *session) {
+                    source.data.voice.deafened = *deafened;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The settings a slider of the window holds: the sliders write their
+/// values themselves, without a command. Returns the effect that keeps
+/// them, when one moved.
+pub fn slider_settings(sources: &Sources, view: &ViewState, owned: &Owned) -> Vec<Effect> {
+    // The sensitivity and the output volume are the engine's: a slider
+    // that shows something else than the engine has was moved.
+    let mut audio = sources.audio.settings;
+    if owned.sensitivity_db != sensitivity_db(audio.sensitivity) {
+        let floor = *stored::SENSITIVITY_RANGE.start();
+        let db = owned
+            .sensitivity_db
+            .clamp(floor, *stored::SENSITIVITY_RANGE.end());
+        audio.sensitivity = (db - floor) as f32 / -(floor as f32);
+    }
+    if owned.output_volume != volume_percent(audio.output_volume) {
+        audio.output_volume = owned.output_volume.clamp(
+            i32::from(*stored::VOLUME_RANGE.start()),
+            i32::from(*stored::VOLUME_RANGE.end()),
+        ) as f32
+            / 100.0;
+    }
+    let mut effects = Vec::new();
+    if audio != sources.audio.settings {
+        effects.push(Effect::SetAudio(audio));
+    }
+    // The slider of the open card of a member: how loud they are for the
+    // user.
+    if let (Some(user), Some(volume), Some((_, session))) =
+        (view.profile_card, owned.card_volume, front(view, sources))
+        && volume != volume_percent(sources.audio.user(session.key, user).volume)
+    {
+        effects.push(Effect::SetUserVolume {
+            session: session.key,
+            user,
+            volume: volume.clamp(0, crate::model::ProfileCard::VOLUME_MAX) as f32 / 100.0,
+        });
+    }
+    effects.extend(save(sources, |settings| {
+        // The slider holds whole Mbps; the bitrate on record changes only
+        // when the slider says something else than it shows.
+        if owned.share_bitrate_mbps != mbps(settings.video.share_bitrate_kbps) {
+            settings.video.share_bitrate_kbps = u32::try_from(owned.share_bitrate_mbps.max(0))
+                .unwrap_or(0)
+                .saturating_mul(1000)
+                .clamp(
+                    *stored::SHARE_BITRATE_RANGE.start(),
+                    *stored::SHARE_BITRATE_RANGE.end(),
+                );
+        }
+    }));
+    effects
+}
+
+/// The input meter runs while the Voice and audio page is in view. `was`
+/// is whether it ran before the turn; the effect turns it on or off when
+/// the page came into view or left it.
+pub fn meter_effect(was: bool, view: &ViewState) -> Option<Effect> {
+    let now = meter_in_view(view);
+    (now != was).then_some(Effect::SetMonitoring(now))
+}
+
+/// What a change of the engine's audio makes the window say: a device the
+/// user chose that is not there any more, a direction that does not open.
+pub fn audio_changed(view: &mut ViewState, before: &AudioData, after: &AudioData, now_ms: i64) {
+    for (what, before, after) in [
+        ("microphone", &before.input, &after.input),
+        ("speakers", &before.output, &after.output),
+    ] {
+        if after.problem == before.problem {
+            continue;
+        }
+        match &after.problem {
+            Some(DeviceProblem::FellBack { wanted, .. }) => view.failed(
+                format!("{wanted} is not there. The default {what} is used instead."),
+                now_ms,
+            ),
+            Some(DeviceProblem::Unavailable(_) | DeviceProblem::UnsupportedRate(_)) => {
+                view.failed(format!("The {what} cannot be used."), now_ms);
+            }
+            Some(DeviceProblem::ListFailed(_)) => {
+                view.failed(format!("The {what} could not be listed."), now_ms);
+            }
+            None => {}
+        }
+    }
+}
+
+fn toggle_menu(view: &mut ViewState, menu: VoiceBlockMenu) {
+    view.party_menu_open = false;
+    view.channel_menu = None;
+    view.profile_card = None;
+    view.open_menu = if view.open_menu == Some(menu) {
+        None
+    } else {
+        Some(menu)
+    };
+}
+
+/// Brings a party to the front and shows it.
+pub(super) fn show_party(view: &mut ViewState, party: u64) {
+    if view.front != Some(party) {
+        view.leave_party_view();
+        view.front = Some(party);
+    }
+    view.view = View::Party(PartyId(party));
+}
+
+/// Starts a connect to a party of the list, unless one is under way.
+fn connect(view: &mut ViewState, sources: &Sources, party: u64) -> Vec<Effect> {
+    if sources.party(party).is_none() || !view.connecting.insert(party) {
+        return Vec::new();
+    }
+    view.unreachable.remove(&party);
+    vec![Effect::Connect { party }]
+}
+
+fn open_join(view: &mut ViewState, sources: &Sources, code: String) {
+    view.join_stash = None;
+    view.accepted_key = None;
+    view.join = Some(JoinDialog {
+        address: String::new(),
+        server: JoinServer::Unknown,
+        code,
+        name: sources.client.settings.account.display_name.clone(),
+        error: None,
+    });
+}
+
+/// "Continue" of the join dialog: connect to what it holds.
+fn continue_join(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
+    let Some(dialog) = &mut view.join else {
+        return Vec::new();
+    };
+    if dialog.server == JoinServer::Looking {
+        // One attempt at a time.
+        return Vec::new();
+    }
+    let address = dialog.address.trim().to_owned();
+    let code: String = JoinDialog::code_characters(&dialog.code)
+        .into_iter()
+        .collect();
+    if address.is_empty() {
+        dialog.error = Some("Enter the address of the party, or paste a join link.".to_owned());
+        return Vec::new();
+    }
+    if !code.is_empty() && code.len() < JoinDialog::CODE_LEN {
+        dialog.error = Some("A join code has ten characters.".to_owned());
+        return Vec::new();
+    }
+    dialog.error = None;
+    dialog.server = JoinServer::Looking;
+    view.joining = true;
+    let name = dialog.name.trim();
+    vec![Effect::Join(JoinTarget {
+        address,
+        code: Some(code).filter(|code| !code.is_empty()),
+        // The name of the profile is what the client signs in with anyway.
+        name: Some(name.to_owned()).filter(|name| {
+            !name.is_empty() && *name != sources.client.settings.account.display_name
+        }),
+        accepted_key: view.accepted_key,
+    })]
+}
+
+/// A name as a channel takes it: trimmed, and for a text channel in lower
+/// case with dashes for spaces.
+fn clean_name(typed: &str, voice: bool) -> String {
+    let name = typed.trim();
+    if voice {
+        name.to_owned()
+    } else {
+        name.to_lowercase()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join("-")
+    }
+}
+
+fn confirm(action: ConfirmAction, title: String, body: &str, accept: &str) -> Prompt {
+    Prompt::Confirm(Confirm {
+        action,
+        title,
+        body: body.to_owned(),
+        accept: accept.to_owned(),
+    })
+}
+
+/// The presence as the wire names it.
+fn wire_presence(presence: Presence) -> v2::Presence {
+    match presence {
+        Presence::Online => v2::Presence::Online,
+        Presence::Idle => v2::Presence::Idle,
+        Presence::DoNotDisturb => v2::Presence::DoNotDisturb,
+        Presence::Offline => v2::Presence::Offline,
+    }
+}
+
+/// The name the user goes by in a party, and the name they have without a
+/// nickname there: of its session while there is one, else of the record.
+fn own_names(sources: &Sources, party: u64) -> (Option<String>, String) {
+    match sources.session_of(party) {
+        Some(session) => {
+            let own = session.data.own();
+            (
+                Some(own.nickname.clone()).filter(|nickname| !nickname.is_empty()),
+                own.display_name.clone(),
+            )
+        }
+        None => (
+            sources
+                .party(party)
+                .and_then(|record| record.nickname.clone()),
+            sources.client.settings.account.display_name.clone(),
+        ),
+    }
+}
+
+/// Opens the dialog that changes the user's name in `party`.
+fn ask_own_name(view: &mut ViewState, sources: &Sources, party: u64) {
+    if sources.party(party).is_none() {
+        return;
+    }
+    let (nickname, display_name) = own_names(sources, party);
+    view.prompt = Some(Prompt::Nickname(Nickname {
+        of: NicknameOf::Own {
+            party: PartyId(party),
+            party_name: sources.party_name(party),
+        },
+        name: nickname.unwrap_or(display_name),
+    }));
+}
+
+/// Goes through with the dialog of a name in a party.
+fn set_nickname(view: &ViewState, sources: &Sources, nickname: Nickname) -> Vec<Effect> {
+    let typed = nickname.name.trim().to_owned();
+    match nickname.of {
+        // An empty field, or the display name itself, leaves no name of
+        // its own there.
+        NicknameOf::Own {
+            party: PartyId(party),
+            party_name,
+        } => {
+            let (current, display_name) = own_names(sources, party);
+            let wanted = Some(typed).filter(|name| !name.is_empty() && *name != display_name);
+            if wanted == current {
+                return Vec::new();
+            }
+            match sources.session_of(party) {
+                Some(session) => vec![ask(
+                    party,
+                    session,
+                    PartyRequest::SetNickname(v2::SetNickname {
+                        user_id: session.data.user_id,
+                        nickname: wanted.clone().unwrap_or_default(),
+                    }),
+                    format!("change your name in {party_name}"),
+                    Then::KeepNickname(wanted),
+                )],
+                // Nobody to tell: the record keeps it for the next sign-in
+                // to show on the Profile page.
+                None => vec![Effect::SaveNickname {
+                    party,
+                    nickname: wanted,
+                }],
+            }
+        }
+        // An empty field keeps the name they have.
+        NicknameOf::Member { user, current } => {
+            let Some((party, session)) = front(view, sources) else {
+                return Vec::new();
+            };
+            if typed.is_empty() || typed == current {
+                return Vec::new();
+            }
+            let own = user.0 == session.data.user_id;
+            vec![ask(
+                party,
+                session,
+                PartyRequest::SetNickname(v2::SetNickname {
+                    user_id: user.0,
+                    nickname: typed.clone(),
+                }),
+                format!("change the nickname of {current}"),
+                if own {
+                    Then::KeepNickname(Some(typed))
+                } else {
+                    Then::Nothing
+                },
+            )]
+        }
+    }
+}
+
+/// Swaps a channel with the one above or under it in the list of its
+/// kind. At the end of the list nothing moves, and neither does a channel
+/// across categories: one request orders the channels of one parent.
+fn move_channel(
+    view: &ViewState,
+    sources: &Sources,
+    channel: AdminChannel,
+    up: bool,
+) -> Vec<Effect> {
+    let Some((party, session)) = front(view, sources) else {
+        return Vec::new();
+    };
+    let data = &session.data;
+    let kind = match channel {
+        AdminChannel::Voice(_) => ChannelKind::Voice,
+        AdminChannel::Text(_) => ChannelKind::Text,
+    };
+    let Some(row) = channel_row(data, channel) else {
+        return Vec::new();
+    };
+    let listed = data.channels_of(kind);
+    let other = listed
+        .iter()
+        .position(|entry| entry.id == row.id)
+        .and_then(|at| if up { at.checked_sub(1) } else { Some(at + 1) })
+        .and_then(|to| listed.get(to));
+    let Some(other) = other.filter(|other| other.parent_id == row.parent_id) else {
+        return Vec::new();
+    };
+    // Every channel of the parent, in the order they have, with the two
+    // in each other's place.
+    let mut siblings: Vec<&v2::Channel> = data
+        .channels
+        .values()
+        .filter(|entry| entry.parent_id == row.parent_id)
+        .map(|entry| &**entry)
+        .collect();
+    siblings.sort_by_key(|entry| (entry.position, entry.id));
+    let channel_ids = siblings
+        .into_iter()
+        .map(|entry| {
+            if entry.id == row.id {
+                other.id
+            } else if entry.id == other.id {
+                row.id
+            } else {
+                entry.id
+            }
+        })
+        .collect();
+    vec![ask(
+        party,
+        session,
+        PartyRequest::ReorderChannels(v2::ReorderChannels {
+            parent_id: row.parent_id,
+            channel_ids,
+        }),
+        if kind == ChannelKind::Voice {
+            "move the room"
+        } else {
+            "move the channel"
+        },
+        Then::Nothing,
+    )]
+}
+
+/// Goes through with the small dialog.
+fn accept_prompt(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
+    let Some(prompt) = view.prompt.take() else {
+        return Vec::new();
+    };
+    // The dialogs that are not about the party in front.
+    let prompt = match prompt {
+        Prompt::Nickname(nickname) => return set_nickname(view, sources, nickname),
+        // The code was shown; closing the dialog is all that is left.
+        Prompt::JoinCode(_) | Prompt::JoinQr(_) => return Vec::new(),
+        other => other,
+    };
+    let Some((party, session)) = front(view, sources) else {
+        return Vec::new();
+    };
+    let data = &session.data;
+    match prompt {
+        Prompt::CreateChannel(create) => {
+            let name = clean_name(&create.name, create.voice);
+            if name.is_empty() {
+                // Nothing to create yet: the dialog stays.
+                view.prompt = Some(Prompt::CreateChannel(create));
+                return Vec::new();
+            }
+            let (kind, doing) = if create.voice {
+                (ChannelKind::Voice, "create the room")
+            } else {
+                (ChannelKind::Text, "create the channel")
+            };
+            vec![ask(
+                party,
+                session,
+                PartyRequest::CreateChannel(v2::CreateChannel {
+                    kind: kind as i32,
+                    name,
+                    // The list of the dialog; a text channel has none.
+                    user_limit: if create.voice {
+                        lists::user_limit_of(&create.user_limit)
+                    } else {
+                        0
+                    },
+                    ..v2::CreateChannel::default()
+                }),
+                doing,
+                Then::NewChannel {
+                    private: create.private && !create.voice,
+                },
+            )]
+        }
+        Prompt::RenameChannel(rename) => {
+            let voice = matches!(rename.channel, AdminChannel::Voice(_));
+            let name = clean_name(&rename.name, voice);
+            if name.is_empty() {
+                view.prompt = Some(Prompt::RenameChannel(rename));
+                return Vec::new();
+            }
+            match channel_row(data, rename.channel) {
+                Some(row) if row.name != name => vec![ask(
+                    party,
+                    session,
+                    PartyRequest::UpdateChannel(v2::UpdateChannel {
+                        channel_id: row.id,
+                        base_revision: row.revision,
+                        name: Some(name),
+                        ..v2::UpdateChannel::default()
+                    }),
+                    if voice {
+                        "rename the room"
+                    } else {
+                        "rename the channel"
+                    },
+                    Then::Nothing,
+                )],
+                _ => Vec::new(),
+            }
+        }
+        Prompt::JoinCode(_) | Prompt::JoinQr(_) | Prompt::Nickname(_) => Vec::new(),
+        Prompt::Pick(picker) => picks::accept(view, party, session, picker),
+        Prompt::Confirm(confirm) => match confirm.action {
+            ConfirmAction::LeaveParty => {
+                view.leave_party_view();
+                view.front = None;
+                view.view = View::Home;
+                vec![Effect::LeaveParty {
+                    party,
+                    session: Some(session.key),
+                }]
+            }
+            ConfirmAction::Kick(user) => vec![ask(
+                party,
+                session,
+                PartyRequest::KickMember(v2::KickMember { user_id: user.0 }),
+                format!("kick {}", admin::name_of(view, data, party, user.0)),
+                Then::Nothing,
+            )],
+            ConfirmAction::Ban(user) => vec![ask(
+                party,
+                session,
+                PartyRequest::BanMember(v2::BanMember {
+                    user_id: user.0,
+                    ..v2::BanMember::default()
+                }),
+                format!("ban {}", admin::name_of(view, data, party, user.0)),
+                Then::Refetch(super::effect::PageKind::Bans),
+            )],
+            ConfirmAction::DeleteRole => admin::delete_role(view, data, party, session),
+            ConfirmAction::DeleteChannel(channel) => match channel_row(data, channel) {
+                Some(row) => vec![ask(
+                    party,
+                    session,
+                    PartyRequest::DeleteChannel(v2::DeleteChannel { channel_id: row.id }),
+                    if matches!(channel, AdminChannel::Voice(_)) {
+                        "delete the room"
+                    } else {
+                        "delete the channel"
+                    },
+                    Then::Nothing,
+                )],
+                None => Vec::new(),
+            },
+            // There is no message to delete: the chat has no source yet.
+            ConfirmAction::DeleteMessage(_) => Vec::new(),
+        },
+    }
+}
+
+/// The dialog a command of the party menu or of a channel menu asks for.
+fn ask_prompt(view: &mut ViewState, sources: &Sources, command: &Command) -> Vec<Effect> {
+    view.close_menus();
+    let Some((party, session)) = front(view, sources) else {
+        return Vec::new();
+    };
+    let data = &session.data;
+    let name_of = |channel: AdminChannel| channel_row(data, channel).map(|row| row.name.clone());
+    view.prompt = match command {
+        Command::CreatePartyJoinCode => {
+            return vec![ask(
+                party,
+                session,
+                PartyRequest::CreateJoinCode(v2::CreateJoinCode::default()),
+                "create a join code",
+                Then::ShowCodeInPrompt,
+            )];
+        }
+        Command::AskCreateChannel { voice } => {
+            Some(Prompt::CreateChannel(CreateChannel::new(*voice)))
+        }
+        Command::AskRenameChannel(channel) => name_of(*channel).map(|name| {
+            Prompt::RenameChannel(RenameChannel {
+                channel: *channel,
+                name,
+            })
+        }),
+        Command::AskDeleteChannel(channel) => name_of(*channel).map(|name| {
+            let (title, body) = match channel {
+                AdminChannel::Voice(_) => (
+                    format!("Delete {name}?"),
+                    "Everyone in the room is disconnected from it. Its settings and its \
+                     overrides are gone for good.",
+                ),
+                AdminChannel::Text(_) => (
+                    format!("Delete #{name}?"),
+                    "Its messages and files are deleted for everyone. This cannot be undone.",
+                ),
+            };
+            confirm(
+                ConfirmAction::DeleteChannel(*channel),
+                title,
+                body,
+                "Delete",
+            )
+        }),
+        // An owner cannot leave a party.
+        Command::AskLeaveParty => {
+            let owned = data.owner_id != 0 && data.owner_id == data.user_id;
+            (!owned).then(|| {
+                confirm(
+                    ConfirmAction::LeaveParty,
+                    format!("Leave {}?", sources.party_name(party)),
+                    "You will need a new join code to come back. What you wrote stays.",
+                    "Leave",
+                )
+            })
+        }
+        _ => return Vec::new(),
+    };
+    Vec::new()
+}
+
+/// What opening a page of the party settings loads.
+fn page_fetches(
+    view: &ViewState,
+    party: u64,
+    session: &SessionSource,
+    page: PartySettingsPage,
+) -> Vec<Effect> {
+    let data = &session.data;
+    let fetch = |page| Effect::Fetch {
+        session: session.key,
+        party,
+        page,
+    };
+    let loaded = view.admin.pages.get(&party);
+    match page {
+        PartySettingsPage::Overview if data.may(parties_perm::Permissions::MANAGE_SERVER) => {
+            vec![ask(
+                party,
+                session,
+                PartyRequest::FetchServerStats(v2::FetchServerStats {}),
+                "load the statistics",
+                Then::KeepStats,
+            )]
+        }
+        // A small party's directory is whole in the session's mirror.
+        PartySettingsPage::Members
+            if data.members_partial && !loaded.is_some_and(|pages| pages.members_loaded) =>
+        {
+            vec![fetch(Page::Members { after: 0 })]
+        }
+        PartySettingsPage::JoinCodes => vec![fetch(Page::JoinCodes)],
+        PartySettingsPage::Bans => vec![fetch(Page::Bans)],
+        PartySettingsPage::AuditLog => vec![fetch(Page::Audit { before: 0 }), fetch(Page::Bans)],
+        _ => Vec::new(),
+    }
+}
+
+/// Puts what the party has into the fields of its settings: they show the
+/// party's values when the settings open, and the user's edits after.
+fn fill_admin_fields(view: &mut ViewState, data: &PartyData) {
+    view.admin.name.clone_from(&data.settings.name);
+    view.admin
+        .description
+        .clone_from(&data.settings.description);
+    view.admin.member_search.clear();
+    admin::fill_channel_fields(view, data);
+}
+
+fn show_party_settings(
+    view: &mut ViewState,
+    sources: &Sources,
+    page: PartySettingsPage,
+) -> Vec<Effect> {
+    // The settings belong to the party in view.
+    if !matches!(view.view, View::Party(_)) {
+        return Vec::new();
+    }
+    let Some((party, session)) = front(view, sources) else {
+        return Vec::new();
+    };
+    if view.party_settings.is_none() {
+        fill_admin_fields(view, &session.data);
+    }
+    view.party_settings = Some(page);
+    view.open_menu = None;
+    view.admin.member_menu = None;
+    page_fetches(view, party, session, page)
+}
+
+/// A request for every session that is connected: what the user is, not
+/// what they are in one party.
+fn everywhere(sources: &Sources, doing: &str, request: impl Fn() -> PartyRequest) -> Vec<Effect> {
+    sources
+        .sessions
+        .iter()
+        .filter(|session| session.data.connection.is_connected())
+        .filter_map(|session| {
+            Some(ask(
+                session.party?,
+                session,
+                request(),
+                doing,
+                Then::Nothing,
+            ))
+        })
+        .collect()
+}
+
+fn create_identity(view: &mut ViewState) -> Vec<Effect> {
+    let Some(Onboarding::Create(create)) = &view.onboarding else {
+        return Vec::new();
+    };
+    let name = create.name.trim().to_owned();
+    if name.is_empty() {
+        return Vec::new();
+    }
+    match create.home {
+        KeyHome::Device => vec![Effect::CreateIdentity { name }],
+        // Nothing can make a passkey or talk to a hardware key yet: the
+        // dialog says so, and offers the key on this device.
+        KeyHome::Passkey => {
+            view.key_dialog = Some(KeyDialog::Problem(KeyProblem::PasskeyUnsupported));
+            Vec::new()
+        }
+        KeyHome::HardwareKey => {
+            view.key_dialog = Some(KeyDialog::Problem(KeyProblem::NoHardwareKey));
+            Vec::new()
+        }
+    }
+}
+
+fn restore_identity(view: &mut ViewState) -> Vec<Effect> {
+    let Some(Onboarding::Restore(restore)) = &mut view.onboarding else {
+        return Vec::new();
+    };
+    // The other ways need the system, which has no seam yet.
+    if restore.method != RestoreMethod::Phrase {
+        return Vec::new();
+    }
+    if restore.words().len() < PHRASE_WORDS {
+        restore.error = Some(format!("A recovery phrase has {PHRASE_WORDS} words."));
+        return Vec::new();
+    }
+    restore.error = None;
+    vec![Effect::RestoreIdentity {
+        phrase: restore.phrase.clone(),
+    }]
+}
+
+/// The text a "copy" command puts on the clipboard, with the notice that
+/// says so.
+fn copy(text: impl Into<String>, said: &str) -> Vec<Effect> {
+    let text = text.into();
+    if text.is_empty() {
+        return Vec::new();
+    }
+    vec![Effect::Copy {
+        text,
+        said: said.to_owned(),
+    }]
+}
+
+/// Applies `command` to the view state and returns what it asks of the
+/// engine and of the client database.
+pub fn route(
+    view: &mut ViewState,
+    sources: &Sources,
+    command: Command,
+    now_ms: i64,
+) -> Vec<Effect> {
+    match command {
+        Command::ShowView(View::Party(PartyId(party))) => {
+            if sources.session_of(party).is_some() {
+                show_party(view, party);
+                Vec::new()
+            } else if sources.party(party).is_some() {
+                // The party comes to the front once it is connected.
+                view.open_when_connected = Some(party);
+                connect(view, sources, party)
+            } else {
+                Vec::new()
+            }
+        }
+        Command::ShowView(other) => {
+            view.view = other;
+            Vec::new()
+        }
+        Command::RetryParty(PartyId(party)) => match sources.session_of(party) {
+            Some(session) if !session.data.connection.is_connected() => {
+                vec![Effect::Reconnect {
+                    session: session.key,
+                }]
+            }
+            Some(_) => Vec::new(),
+            None => connect(view, sources, party),
+        },
+        Command::SelectChannel(ChannelId(channel)) => {
+            let Some((party, session)) = front(view, sources) else {
+                return Vec::new();
+            };
+            if session.data.channel(channel, ChannelKind::Text).is_none() {
+                return Vec::new();
+            }
+            view.center = CenterView::Chat;
+            if view.selected_channel.insert(party, channel) == Some(channel) {
+                return Vec::new();
+            }
+            // A draft belongs to the channel it was typed in, and so does
+            // what hangs from the header of its chat.
+            view.draft.clear();
+            view.chat_drawer = None;
+            view.chat_search.clear();
+            vec![Effect::SaveLastChannel { party, channel }]
+        }
+        Command::JoinRoom(RoomId(room)) => {
+            let Some((party, session)) = front(view, sources) else {
+                return Vec::new();
+            };
+            if session.data.channel(room, ChannelKind::Voice).is_none() {
+                return Vec::new();
+            }
+            // A room that was joined, or clicked again, comes into view.
+            view.center = CenterView::Room;
+            if session.data.own_room() == Some(room) {
+                return Vec::new();
+            }
+            vec![Effect::JoinVoice {
+                session: session.key,
+                party,
+                channel: room,
+            }]
+        }
+        Command::LeaveRoom => {
+            view.center = CenterView::Chat;
+            if view.open_menu == Some(VoiceBlockMenu::Stream) {
+                view.open_menu = None;
+            }
+            match front(view, sources) {
+                Some((party, session)) if session.data.own_room().is_some() => {
+                    vec![Effect::LeaveVoice {
+                        session: session.key,
+                        party,
+                    }]
+                }
+                _ => Vec::new(),
+            }
+        }
+        Command::ShowRoom => {
+            if front(view, sources).is_some_and(|(_, session)| session.data.own_room().is_some()) {
+                view.center = CenterView::Room;
+            }
+            Vec::new()
+        }
+        Command::ShowChat => {
+            view.center = CenterView::Chat;
+            Vec::new()
+        }
+        Command::ToggleMute => {
+            let Some((party, session)) = front(view, sources) else {
+                return Vec::new();
+            };
+            let voice = &session.data.voice;
+            let mut effects = vec![Effect::SetMuted {
+                session: session.key,
+                party,
+                muted: !voice.muted,
+            }];
+            // Speaking while deafened makes no sense: unmuting turns the
+            // sound back on.
+            if voice.muted && voice.deafened {
+                effects.push(Effect::SetDeafened {
+                    session: session.key,
+                    party,
+                    deafened: false,
+                });
+            }
+            effects
+        }
+        Command::ToggleDeafen => match front(view, sources) {
+            Some((party, session)) => vec![Effect::SetDeafened {
+                session: session.key,
+                party,
+                deafened: !session.data.voice.deafened,
+            }],
+            None => Vec::new(),
+        },
+        Command::ToggleStreamMenu => {
+            toggle_menu(view, VoiceBlockMenu::Stream);
+            Vec::new()
+        }
+        Command::TogglePresenceMenu => {
+            toggle_menu(view, VoiceBlockMenu::Presence);
+            Vec::new()
+        }
+        Command::CloseMenus => {
+            view.close_menus();
+            Vec::new()
+        }
+        Command::TogglePartyMenu => {
+            let open = !view.party_menu_open;
+            view.close_menus();
+            view.party_menu_open = open;
+            Vec::new()
+        }
+        Command::OpenChannelMenu(channel) => {
+            view.close_menus();
+            view.channel_menu = Some(channel);
+            Vec::new()
+        }
+        Command::ShowChannelSettings(channel) => {
+            view.close_menus();
+            let effects = show_party_settings(view, sources, PartySettingsPage::Channels);
+            if view.party_settings.is_some()
+                && let Some((_, session)) = front(view, sources)
+            {
+                admin::select_channel(view, &session.data, channel);
+            }
+            effects
+        }
+        Command::ToggleProfileCard(user) => {
+            let open = view.profile_card == Some(user.0);
+            view.close_menus();
+            if !open
+                && front(view, sources).is_some_and(|(_, session)| {
+                    session.data.member(user.0).is_some()
+                })
+            {
+                view.profile_card = Some(user.0);
+            }
+            Vec::new()
+        }
+        Command::SetMutedForMe(muted) => match (view.profile_card, front(view, sources)) {
+            (Some(user), Some((_, session))) => vec![Effect::SetUserMuted {
+                session: session.key,
+                user,
+                muted,
+            }],
+            _ => Vec::new(),
+        },
+        Command::SetKeyHome(home) => {
+            if let Some(Onboarding::Create(create)) = &mut view.onboarding {
+                create.home = home;
+            }
+            Vec::new()
+        }
+        Command::CreateIdentity => create_identity(view),
+        Command::ShowRestore => {
+            if view.onboarding.is_some() {
+                view.onboarding = Some(Onboarding::Restore(RestoreIdentity {
+                    method: RestoreMethod::Phrase,
+                    phrase: String::new(),
+                    error: None,
+                }));
+            }
+            Vec::new()
+        }
+        Command::BackToCreate => {
+            if view.onboarding.is_some() {
+                view.onboarding = Some(first_step());
+            }
+            Vec::new()
+        }
+        Command::SetRestoreMethod(method) => {
+            if let Some(Onboarding::Restore(restore)) = &mut view.onboarding {
+                restore.method = method;
+                restore.error = None;
+            }
+            Vec::new()
+        }
+        Command::RestoreIdentity => restore_identity(view),
+        Command::SetPhraseWritten(written) => {
+            if let Some(Onboarding::Backup(backup)) = &mut view.onboarding {
+                backup.written = written;
+            }
+            Vec::new()
+        }
+        Command::FinishBackup => {
+            if matches!(&view.onboarding, Some(Onboarding::Backup(backup)) if backup.written) {
+                view.onboarding = None;
+                view.view = View::Home;
+            }
+            Vec::new()
+        }
+        Command::CopyRecoveryPhrase => match (&view.onboarding, &view.key_dialog) {
+            (Some(Onboarding::Backup(backup)), _) => {
+                copy(backup.words.join(" "), "Recovery phrase copied")
+            }
+            (_, Some(KeyDialog::RecoveryPhrase(words))) => {
+                copy(words.join(" "), "Recovery phrase copied")
+            }
+            _ => Vec::new(),
+        },
+        Command::StartRename => {
+            view.close_menus();
+            if let Some((_, session)) = front(view, sources) {
+                view.renaming = Some(PartyData::name_of(session.data.own()).to_owned());
+            }
+            Vec::new()
+        }
+        Command::CommitRename => {
+            let Some(typed) = view.renaming.take() else {
+                return Vec::new();
+            };
+            let Some((party, session)) = front(view, sources) else {
+                return Vec::new();
+            };
+            let own = session.data.own();
+            let name = typed.trim().to_owned();
+            if name.is_empty() || name == PartyData::name_of(own) {
+                return Vec::new();
+            }
+            // The display name is the name without a nickname.
+            let nickname = Some(name).filter(|name| *name != own.display_name);
+            vec![ask(
+                party,
+                session,
+                PartyRequest::SetNickname(v2::SetNickname {
+                    user_id: session.data.user_id,
+                    nickname: nickname.clone().unwrap_or_default(),
+                }),
+                "change your name here",
+                Then::KeepNickname(nickname),
+            )]
+        }
+        Command::CancelRename => {
+            view.renaming = None;
+            Vec::new()
+        }
+        Command::CancelReconnect => reconnecting_session(sources, view)
+            .map(|session| vec![Effect::Disconnect { session }])
+            .unwrap_or_default(),
+        Command::DismissToast(id) => {
+            view.toasts.retain(|entry| entry.toast.id != id);
+            Vec::new()
+        }
+        Command::CancelPrompt => {
+            view.prompt = None;
+            Vec::new()
+        }
+        Command::SetPromptPrivate(private) => {
+            if let Some(Prompt::CreateChannel(create)) = &mut view.prompt {
+                create.private = private;
+            }
+            Vec::new()
+        }
+        Command::CreatePartyJoinCode
+        | Command::AskCreateChannel { .. }
+        | Command::AskRenameChannel(_)
+        | Command::AskDeleteChannel(_)
+        | Command::AskLeaveParty => ask_prompt(view, sources, &command),
+        Command::AcceptPrompt => accept_prompt(view, sources),
+        Command::SetPresence(presence) => {
+            view.open_menu = None;
+            everywhere(sources, "change your status", || {
+                PartyRequest::SetPresence(v2::SetPresence {
+                    presence: wire_presence(presence) as i32,
+                })
+            })
+        }
+        // Nothing can choose a file yet, so there is no picture to adjust:
+        // the row only closes the menu.
+        Command::ChangePicture => {
+            view.open_menu = None;
+            Vec::new()
+        }
+        // The dialog itself is the window's own while a picture is in it.
+        Command::NudgeCropZoom(by) => {
+            if let Some(crop) = view.crop.take() {
+                let (zoom, center) = (crop.zoom.saturating_add(by), crop.center);
+                view.crop = Some(crop.at(zoom, center));
+            }
+            Vec::new()
+        }
+        Command::ResetCrop => {
+            if let Some(crop) = view.crop.take() {
+                view.crop = Some(PictureCrop::new(crop.source, (crop.width, crop.height)));
+            }
+            Vec::new()
+        }
+        // Pictures have no source yet: what is in the frame goes nowhere.
+        Command::SaveCrop | Command::CancelCrop => {
+            view.crop = None;
+            Vec::new()
+        }
+        Command::OpenList(field) => {
+            view.close_menus();
+            // A list with nothing to choose from does not open.
+            if lists::listed(field, sources, view).is_some() {
+                view.open_list = Some(field);
+            }
+            // The devices are read again for the next time: one that was
+            // plugged in since shows up.
+            if matches!(field, ListField::InputDevice | ListField::OutputDevice) {
+                vec![Effect::RefreshDevices]
+            } else {
+                Vec::new()
+            }
+        }
+        Command::ChooseListOption(index) => lists::choose(view, sources, index),
+        Command::Pick(id) => match front(view, sources) {
+            Some((party, session)) => picks::pick(view, party, session, id),
+            None => Vec::new(),
+        },
+        Command::MoveChannel { channel, up } => move_channel(view, sources, channel, up),
+        Command::EditPartyName(PartyId(party)) => {
+            ask_own_name(view, sources, party);
+            Vec::new()
+        }
+        Command::ShowRecoveryPhrase => vec![Effect::ReadRecoveryPhrase],
+        // The lists that hang from the header of the chat open and close;
+        // what they would list has no source yet.
+        Command::TogglePinned => {
+            if front(view, sources).is_some() {
+                view.chat_drawer = match view.chat_drawer {
+                    Some(Drawer::Pinned) => None,
+                    _ => Some(Drawer::Pinned),
+                };
+            }
+            Vec::new()
+        }
+        Command::ToggleSearch => {
+            if front(view, sources).is_some() {
+                view.chat_drawer = match view.chat_drawer {
+                    Some(Drawer::Search) => None,
+                    _ => {
+                        view.chat_search.clear();
+                        Some(Drawer::Search)
+                    }
+                };
+            }
+            Vec::new()
+        }
+        Command::RunSearch => {
+            if view.chat_drawer == Some(Drawer::Search) {
+                view.chat_search = view.chat_search.trim().to_owned();
+            }
+            Vec::new()
+        }
+        Command::CloseChatDrawer => {
+            view.chat_drawer = None;
+            Vec::new()
+        }
+        Command::SetLight(light) => save(sources, |settings| {
+            settings.appearance.light = stored_light(light);
+        }),
+        Command::CycleLight => save(sources, |settings| {
+            let next = super::project::light_id(settings.appearance.light).next();
+            settings.appearance.light = stored_light(next);
+        }),
+        Command::SetBackdropBlur(blur) => save(sources, |settings| {
+            settings.appearance.backdrop_blur = blur;
+        }),
+        Command::ShowSettingsPage(page) => {
+            view.settings_page = page;
+            Vec::new()
+        }
+        Command::CommitDisplayName => {
+            let name = view.display_name.trim().to_owned();
+            if name.is_empty() {
+                // An empty field is not a name: it gets the current one
+                // back.
+                view.display_name
+                    .clone_from(&sources.client.settings.account.display_name);
+                return Vec::new();
+            }
+            view.display_name.clone_from(&name);
+            let mut effects = save(sources, |settings| {
+                settings.account.display_name.clone_from(&name);
+            });
+            if !effects.is_empty() {
+                effects.extend(everywhere(sources, "change your name", || {
+                    PartyRequest::UpdateProfile(v2::UpdateProfile {
+                        display_name: Some(name.clone()),
+                        picture_sha512: None,
+                    })
+                }));
+            }
+            effects
+        }
+        Command::SetAlwaysAskHardwareKey(on) => save(sources, |settings| {
+            settings.account.hardware_key_only = on;
+        }),
+        Command::AddPasskey => {
+            view.key_dialog = Some(KeyDialog::PasskeyIntro);
+            Vec::new()
+        }
+        // Nothing can talk to a hardware key yet.
+        Command::AddHardwareKey => {
+            view.key_dialog = Some(KeyDialog::Problem(KeyProblem::NoHardwareKey));
+            Vec::new()
+        }
+        Command::KeyDialogAccept => {
+            view.key_dialog = match view.key_dialog.take() {
+                // Nothing can make a passkey yet: going on says so.
+                Some(KeyDialog::PasskeyIntro) => {
+                    Some(KeyDialog::Problem(KeyProblem::PasskeyUnsupported))
+                }
+                // "Try again" finds what it found before.
+                Some(problem @ KeyDialog::Problem(_)) => Some(problem),
+                // "Done": the words are gone with the dialog.
+                Some(KeyDialog::RecoveryPhrase(_)) => None,
+                other => other,
+            };
+            Vec::new()
+        }
+        Command::KeyDialogAlternative => {
+            // "Keep it on this device" is the way around a passkey that
+            // cannot be made.
+            if view.key_dialog == Some(KeyDialog::Problem(KeyProblem::PasskeyUnsupported))
+                && let Some(Onboarding::Create(create)) = &mut view.onboarding
+            {
+                create.home = KeyHome::Device;
+            }
+            view.key_dialog = None;
+            Vec::new()
+        }
+        Command::KeyDialogCancel => {
+            view.key_dialog = None;
+            Vec::new()
+        }
+        Command::SetPinShown(shown) => {
+            if let Some(KeyDialog::Pin(pin)) = &mut view.key_dialog {
+                pin.shown = shown;
+            }
+            Vec::new()
+        }
+        Command::SetInputMode(mode) => set_audio(sources, |audio| {
+            audio.input_mode = match mode {
+                InputMode::VoiceActivity => stored::InputMode::VoiceActivity,
+                InputMode::PushToTalk => stored::InputMode::PushToTalk,
+            };
+        }),
+        Command::SetNoiseSuppression(on) => set_audio(sources, |audio| {
+            audio.noise_suppression = on;
+        }),
+        Command::SetEchoCancellation(on) => save(sources, |settings| {
+            settings.voice.echo_cancellation = on;
+        }),
+        Command::SetAutomaticGain(on) => save(sources, |settings| {
+            settings.voice.automatic_gain = on;
+        }),
+        Command::SetCameraPreview(on) => {
+            view.camera_preview = on;
+            Vec::new()
+        }
+        Command::SetPreferredCodec(codec) => save(sources, |settings| {
+            settings.video.codec = match codec {
+                CodecChoice::Automatic => stored::CodecChoice::Automatic,
+                CodecChoice::Av1 => stored::CodecChoice::Av1,
+                CodecChoice::H265 => stored::CodecChoice::H265,
+                CodecChoice::H264 => stored::CodecChoice::H264,
+            };
+        }),
+        Command::SetShareAudio(on) => save(sources, |settings| {
+            settings.video.share_audio = on;
+        }),
+        Command::CaptureHotkey(action) => {
+            view.hotkeys.capturing = Some(action);
+            Vec::new()
+        }
+        Command::CancelHotkeyCapture => {
+            view.hotkeys.capturing = None;
+            Vec::new()
+        }
+        Command::SetHotkey(action, keys) => {
+            view.hotkeys.set(action, keys);
+            Vec::new()
+        }
+        Command::ResetHotkeys => {
+            view.hotkeys = crate::model::Hotkeys::defaults();
+            Vec::new()
+        }
+        Command::SetAppSwitch(switch, on) => save(sources, |settings| {
+            let app = &mut settings.app;
+            *match switch {
+                AppSwitch::NotifyMentions => &mut app.notify_mentions,
+                AppSwitch::NotifyRoomJoins => &mut app.notify_room_joins,
+                AppSwitch::NotifyStreams => &mut app.notify_streams,
+                AppSwitch::InstallUpdates => &mut app.install_updates,
+                AppSwitch::StartWithSystem => &mut app.start_with_system,
+                AppSwitch::StartMinimised => &mut app.start_minimised,
+                AppSwitch::CloseToTray => &mut app.close_to_tray,
+                AppSwitch::DiagnosticsOverlay => &mut app.diagnostics_overlay,
+            } = on;
+        }),
+        Command::SetUpdateChannel(channel) => save(sources, |settings| {
+            settings.app.update_channel = match channel {
+                UpdateChannel::Stable => stored::UpdateChannel::Stable,
+                UpdateChannel::Beta => stored::UpdateChannel::Beta,
+            };
+        }),
+        Command::ToggleMembersPanel => {
+            view.members_panel_open = !view.members_panel_open;
+            Vec::new()
+        }
+        Command::JoinWithCode => {
+            let code = view.home_join_code.clone();
+            open_join(view, sources, code);
+            Vec::new()
+        }
+        Command::AddPartyByAddress => {
+            open_join(view, sources, String::new());
+            Vec::new()
+        }
+        Command::CancelJoin => {
+            // The connect that may be under way is not waited for any more.
+            view.joining = false;
+            view.join = None;
+            view.join_stash = None;
+            view.accepted_key = None;
+            Vec::new()
+        }
+        Command::ContinueJoin => continue_join(view, sources),
+        Command::TrustParty => match view.trust.take() {
+            Some(TrustDialog {
+                kind: TrustKind::FirstContact { remember, .. },
+                ..
+            }) => {
+                view.joining = true;
+                vec![Effect::AnswerTrust {
+                    accept: true,
+                    remember,
+                }]
+            }
+            // A changed key has no "trust it anyway".
+            other => {
+                view.trust = other;
+                Vec::new()
+            }
+        },
+        Command::CancelTrust => {
+            view.joining = false;
+            view.join_stash = None;
+            view.accepted_key = None;
+            match view.trust.take() {
+                Some(TrustDialog {
+                    kind: TrustKind::FirstContact { .. },
+                    ..
+                }) => vec![Effect::AnswerTrust {
+                    accept: false,
+                    remember: false,
+                }],
+                _ => Vec::new(),
+            }
+        }
+        Command::SetRememberKey(remember) => {
+            if let Some(TrustDialog {
+                kind: TrustKind::FirstContact { remember: kept, .. },
+                ..
+            }) = &mut view.trust
+            {
+                *kept = remember;
+            }
+            Vec::new()
+        }
+        Command::CopyFingerprint => sources
+            .client
+            .identity
+            .as_ref()
+            .and_then(|identity| identity.fingerprint.as_ref())
+            .map(|fingerprint| copy(fingerprint.to_string(), "Fingerprint copied"))
+            .unwrap_or_default(),
+        Command::CopyPartyKey => match &view.trust {
+            Some(TrustDialog {
+                kind: TrustKind::FirstContact { fingerprint, .. },
+                ..
+            }) => copy(fingerprint.clone(), "Party key copied"),
+            Some(TrustDialog {
+                kind: TrustKind::KeyChanged { presented, .. },
+                ..
+            }) => copy(presented.clone(), "Party key copied"),
+            None => Vec::new(),
+        },
+        Command::ShowPartySettings(page) => show_party_settings(view, sources, page),
+        Command::ClosePartySettings => {
+            view.party_settings = None;
+            Vec::new()
+        }
+        Command::Admin(command) => admin::route(view, sources, command, now_ms),
+
+        // No source yet: see the table in the documentation of `live`.
+        //
+        // Streams, the share dialog and the watched stream need the video
+        // pipeline.
+        Command::ChooseShare(_) => {
+            if front(view, sources).is_some_and(|(_, session)| session.data.own_room().is_some()) {
+                view.close_menus();
+            }
+            Vec::new()
+        }
+        Command::WatchStream(_)
+        | Command::SetStreamDiagnostics(_)
+        | Command::PopOutStream
+        | Command::FullscreenStream
+        | Command::ToggleStream(_)
+        | Command::SetShareKind(_)
+        | Command::SelectShareSource(_)
+        | Command::SetShareWithAudio(_)
+        | Command::RefreshShareSources
+        | Command::StartSharing
+        | Command::CancelShare
+        // The chat: there is no message to act on, and none can be sent.
+        | Command::ToggleReaction { .. }
+        | Command::SendDraft
+        | Command::OpenMessageMenu(_)
+        | Command::ReplyTo(_)
+        | Command::CancelReply
+        | Command::EditMessage(_)
+        | Command::CancelEdit
+        | Command::React { .. }
+        | Command::TogglePin(_)
+        | Command::CopyMessage(_)
+        | Command::AskDeleteMessage(_)
+        | Command::RetryMessage(_)
+        | Command::LoadOlderMessages
+        | Command::JumpToMessage(_)
+        | Command::AttachFile
+        | Command::RemoveUpload(_)
+        | Command::DownloadAttachment(_)
+        | Command::CancelDownload(_)
+        // Pictures.
+        | Command::RemovePicture
+        | Command::ChooseAnotherPicture
+        // A member's record does not carry their key.
+        | Command::CopyMemberFingerprint
+        // Passkeys and hardware keys cannot be added, so there is none to
+        // remove.
+        | Command::RemoveKey(_)
+        // Audio devices.
+        | Command::TestMicrophone
+        | Command::TestOutput
+        // File dialogs, the updater and the file manager belong to the
+        // shell.
+        | Command::ChooseKeyFile
+        | Command::SaveRecoveryPhrase
+        | Command::CheckForUpdates
+        | Command::ShowWhatsNew
+        | Command::OpenLogsFolder
+        | Command::RestartToUpdate => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,625 @@
+//! The view state: what only the window knows and no server does.
+//!
+//! Which party is in front, which page and which menus and dialogs are open,
+//! drafts, search texts, filters, notices. Plain data, no signals: the
+//! projection reads it next to the engine's state, routing changes it.
+//!
+//! One part is not the window's own: [`PartyPages`], the rows the bulk
+//! requests of the party settings brought. They are a server's rows, kept
+//! here because nothing but the window's own requests produces them and the
+//! engine keeps no copy.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use parties_identity::PublicKey;
+use parties_proto::v2;
+
+use super::limits::{MAX_PAGE_ROWS, TOAST_LIFETIME};
+use crate::model::{
+    AdminChannel, AuditFilter, CenterView, ChatDrawer, CodeFilter, Hotkeys, JoinDialog, KeyDialog,
+    ListField, MAX_TOASTS, MemberFilter, NewJoinCode, Onboarding, PartySettingsPage, PictureCrop,
+    Prompt, Role, RoleId, SettingsPage, ShellState, Toast, ToastKind, TrustDialog, View,
+    VoiceBlockMenu,
+};
+
+/// The lists that hang from the header of a chat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Drawer {
+    /// The pinned messages.
+    Pinned,
+    /// The search.
+    Search,
+}
+
+/// What only the window knows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ViewState {
+    /// The view the window is on.
+    pub view: View,
+    /// The party in front: the one the party view, its menus and its
+    /// settings are about. The engine holds several sessions; the window
+    /// shows one.
+    pub front: Option<u64>,
+    /// The parties a connect is under way for.
+    pub connecting: BTreeSet<u64>,
+    /// The parties whose last connect failed.
+    pub unreachable: BTreeSet<u64>,
+    /// The party to bring to the front once it is connected.
+    pub open_when_connected: Option<u64>,
+    pub settings_page: SettingsPage,
+    pub party_settings: Option<PartySettingsPage>,
+    pub center: CenterView,
+    pub members_panel_open: bool,
+    /// The text channel open in each party.
+    pub selected_channel: BTreeMap<u64, u64>,
+    pub open_menu: Option<VoiceBlockMenu>,
+    pub party_menu_open: bool,
+    pub channel_menu: Option<AdminChannel>,
+    /// The member whose card is open.
+    pub profile_card: Option<u64>,
+    /// The text in Home's join code field.
+    pub home_join_code: String,
+    pub join: Option<JoinDialog>,
+    /// A connect of the join dialog is under way and the user still waits
+    /// for it: they have not closed the dialog it belongs to.
+    pub joining: bool,
+    /// The join dialog as it was when the trust dialog took its place: it
+    /// comes back when the party then asks for a join code.
+    pub join_stash: Option<JoinDialog>,
+    /// The key the user accepted in the trust dialog for the address the
+    /// join dialog holds: a second attempt does not ask about it again.
+    pub accepted_key: Option<PublicKey>,
+    pub trust: Option<TrustDialog>,
+    pub prompt: Option<Prompt>,
+    pub key_dialog: Option<KeyDialog>,
+    /// The text of the field that renames the user in the party in front.
+    pub renaming: Option<String>,
+    /// The text in the composer.
+    pub draft: String,
+    pub member_search: String,
+    /// The text in the display name field of the Profile page.
+    pub display_name: String,
+    pub onboarding: Option<Onboarding>,
+    pub toasts: Vec<TimedToast>,
+    /// The id of the last notice made.
+    pub last_toast: u32,
+    /// The Hotkeys page. Not kept between runs yet.
+    pub hotkeys: Hotkeys,
+    /// The camera preview of the Video and sharing page is asked for.
+    pub camera_preview: bool,
+    /// The picture being adjusted, while its dialog is open.
+    pub crop: Option<PictureCrop>,
+    /// The field whose list is open. What the list offers is the
+    /// projection's to say.
+    pub open_list: Option<ListField>,
+    /// The list that hangs from the header of the chat, if one is open.
+    pub chat_drawer: Option<Drawer>,
+    /// The text in the search field of the chat.
+    pub chat_search: String,
+    pub admin: AdminView,
+}
+
+/// A notice and the moment it leaves.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TimedToast {
+    pub toast: Toast,
+    /// Milliseconds since the Unix epoch.
+    pub expires_ms: i64,
+}
+
+/// The window's own part of the party settings.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AdminView {
+    /// The texts of the fields, as their inputs hold them.
+    pub name: String,
+    pub description: String,
+    pub member_search: String,
+    pub channel_name: String,
+    pub channel_topic: String,
+    /// The role in the editor, as the user has edited it.
+    pub role_draft: Option<Role>,
+    /// What the user typed into the name field of the role editor since
+    /// the draft was last made: the name of the draft once there is one.
+    pub role_name_typed: Option<String>,
+    pub member_filter: MemberFilter,
+    pub role_filter: Option<RoleId>,
+    /// The member whose menu is open on the Members page.
+    pub member_menu: Option<u64>,
+    pub code_filter: CodeFilter,
+    /// The join code that was just created, shown in full this once.
+    pub created: Option<NewJoinCode>,
+    pub audit_filter: AuditFilter,
+    /// The channel in the editor of the Channels page.
+    pub channel: Option<AdminChannel>,
+    /// The role whose overrides the Channels page shows.
+    pub override_target: Option<RoleId>,
+    /// Roles the user added to the overrides of the channel in the editor
+    /// that do not override anything there yet.
+    pub extra_overrides: Vec<RoleId>,
+    /// The member whose permission the Channels page explains; the user
+    /// themself while nobody else was picked.
+    pub effective_member: Option<u64>,
+    /// The rows the bulk requests brought, by party.
+    pub pages: BTreeMap<u64, PartyPages>,
+}
+
+/// The rows of the party settings that only a bulk request brings.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PartyPages {
+    /// Members beyond the directory the session mirrors, by id.
+    pub members: BTreeMap<u64, v2::Member>,
+    /// Where the next page of members starts; `None` once the last page
+    /// has arrived.
+    pub members_after: Option<u64>,
+    pub members_loaded: bool,
+    /// Newest first.
+    pub codes: Vec<v2::JoinCode>,
+    pub codes_loaded: bool,
+    /// Newest first.
+    pub bans: Vec<v2::Ban>,
+    pub bans_loaded: bool,
+    /// Newest first.
+    pub audit: Vec<v2::AuditEntry>,
+    pub audit_has_older: bool,
+    pub audit_loaded: bool,
+    pub stats: Option<v2::FetchServerStatsResult>,
+    /// The small numbers the window's rows are known by, for rows whose
+    /// identifier does not fit the model's `u32`: join codes and bans.
+    pub handles: Handles,
+}
+
+/// Small numbers for 64-bit identifiers. A handle is given once and kept as
+/// long as the pages of the party are.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Handles {
+    by_id: BTreeMap<u64, u32>,
+    last: u32,
+}
+
+impl Handles {
+    /// The handle of `id`, made on first use.
+    pub fn of(&mut self, id: u64) -> u32 {
+        if let Some(handle) = self.by_id.get(&id) {
+            return *handle;
+        }
+        self.last = self.last.wrapping_add(1);
+        self.by_id.insert(id, self.last);
+        self.last
+    }
+
+    /// The handle of `id`, when it has one.
+    pub fn get(&self, id: u64) -> Option<u32> {
+        self.by_id.get(&id).copied()
+    }
+
+    /// The identifier a handle stands for.
+    pub fn id(&self, handle: u32) -> Option<u64> {
+        self.by_id
+            .iter()
+            .find(|(_, given)| **given == handle)
+            .map(|(id, _)| *id)
+    }
+}
+
+impl PartyPages {
+    /// Gives every listed join code and ban its handle.
+    pub fn name_rows(&mut self) {
+        for code in &self.codes {
+            self.handles.of(code.id);
+        }
+        for ban in &self.bans {
+            self.handles.of(ban.id);
+        }
+    }
+
+    /// Keeps each list within [`MAX_PAGE_ROWS`]: the newest rows stay.
+    pub fn bound(&mut self) {
+        self.codes.truncate(MAX_PAGE_ROWS);
+        self.bans.truncate(MAX_PAGE_ROWS);
+        self.audit.truncate(MAX_PAGE_ROWS);
+        while self.members.len() > MAX_PAGE_ROWS {
+            self.members.pop_last();
+        }
+    }
+}
+
+impl Default for AdminView {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            description: String::new(),
+            member_search: String::new(),
+            channel_name: String::new(),
+            channel_topic: String::new(),
+            role_draft: None,
+            role_name_typed: None,
+            member_filter: MemberFilter::All,
+            role_filter: None,
+            member_menu: None,
+            code_filter: CodeFilter::All,
+            created: None,
+            audit_filter: AuditFilter::All,
+            channel: None,
+            override_target: None,
+            extra_overrides: Vec::new(),
+            effective_member: None,
+            pages: BTreeMap::new(),
+        }
+    }
+}
+
+impl ViewState {
+    /// The window of a client that has just started: on Home, or on the
+    /// first run when there is no identity yet.
+    pub fn new(has_identity: bool, display_name: &str) -> Self {
+        Self {
+            view: View::Home,
+            front: None,
+            connecting: BTreeSet::new(),
+            unreachable: BTreeSet::new(),
+            open_when_connected: None,
+            settings_page: SettingsPage::default(),
+            party_settings: None,
+            center: CenterView::Chat,
+            members_panel_open: true,
+            selected_channel: BTreeMap::new(),
+            open_menu: None,
+            party_menu_open: false,
+            channel_menu: None,
+            profile_card: None,
+            home_join_code: String::new(),
+            join: None,
+            joining: false,
+            join_stash: None,
+            accepted_key: None,
+            trust: None,
+            prompt: None,
+            key_dialog: None,
+            renaming: None,
+            draft: String::new(),
+            member_search: String::new(),
+            display_name: display_name.to_owned(),
+            onboarding: (!has_identity).then(super::route::first_step),
+            toasts: Vec::new(),
+            last_toast: 0,
+            hotkeys: Hotkeys::defaults(),
+            camera_preview: false,
+            crop: None,
+            open_list: None,
+            chat_drawer: None,
+            chat_search: String::new(),
+            admin: AdminView::default(),
+        }
+    }
+
+    /// Adds a short notice; the oldest one gives way when there are too
+    /// many.
+    pub fn toast(&mut self, kind: ToastKind, text: impl Into<String>, now_ms: i64) {
+        self.last_toast = self.last_toast.wrapping_add(1);
+        let lifetime = i64::try_from(TOAST_LIFETIME.as_millis()).unwrap_or(i64::MAX);
+        self.toasts.push(TimedToast {
+            toast: Toast {
+                id: self.last_toast,
+                kind,
+                text: text.into(),
+            },
+            expires_ms: now_ms.saturating_add(lifetime),
+        });
+        if self.toasts.len() > MAX_TOASTS {
+            self.toasts.remove(0);
+        }
+    }
+
+    /// "Join code copied".
+    pub fn done(&mut self, text: impl Into<String>, now_ms: i64) {
+        self.toast(ToastKind::Done, text, now_ms);
+    }
+
+    /// "Could not reach night.example.org".
+    pub fn failed(&mut self, text: impl Into<String>, now_ms: i64) {
+        self.toast(ToastKind::Failed, text, now_ms);
+    }
+
+    /// Takes the notices away whose time is up. Returns whether one left.
+    pub fn expire_toasts(&mut self, now_ms: i64) -> bool {
+        let before = self.toasts.len();
+        self.toasts.retain(|entry| entry.expires_ms > now_ms);
+        self.toasts.len() != before
+    }
+
+    /// When the next notice leaves.
+    pub fn next_expiry(&self) -> Option<i64> {
+        self.toasts.iter().map(|entry| entry.expires_ms).min()
+    }
+
+    /// Closes whichever menu or list is open, and the card of a member.
+    pub fn close_menus(&mut self) {
+        self.open_menu = None;
+        self.open_list = None;
+        self.party_menu_open = false;
+        self.channel_menu = None;
+        self.profile_card = None;
+    }
+
+    /// The pages of the party in front.
+    pub fn pages(&self) -> Option<&PartyPages> {
+        self.admin.pages.get(&self.front?)
+    }
+
+    /// What is about one party is put away: the window turns to another
+    /// party, or to none.
+    pub fn leave_party_view(&mut self) {
+        self.close_menus();
+        self.party_settings = None;
+        self.center = CenterView::Chat;
+        self.renaming = None;
+        self.prompt = None;
+        self.draft.clear();
+        self.member_search.clear();
+        self.chat_drawer = None;
+        self.chat_search.clear();
+        let pages = core::mem::take(&mut self.admin.pages);
+        self.admin = AdminView {
+            pages,
+            ..AdminView::default()
+        };
+    }
+
+    /// Takes what the toolkit changed by itself since `seen`: the texts of
+    /// the inputs, the values of the sliders, and the menus a press outside
+    /// them closed. `seen` is what the toolkit held when the core last
+    /// looked or last applied a state; it becomes `now`.
+    ///
+    /// Only what differs from `seen` is taken, so that a change routing made
+    /// and the window has not been given yet is not undone by the old text
+    /// of a field.
+    pub fn absorb(&mut self, seen: &mut Owned, now: Owned) {
+        if now.home_join_code != seen.home_join_code {
+            self.home_join_code.clone_from(&now.home_join_code);
+        }
+        if now.join != seen.join
+            && let (Some(dialog), Some((address, code, name, error))) = (&mut self.join, &now.join)
+        {
+            dialog.address.clone_from(address);
+            dialog.code.clone_from(code);
+            dialog.name.clone_from(name);
+            // A refusal belongs to the code it was given for: the view
+            // model drops it once the code is edited.
+            if error.is_none() {
+                dialog.error = None;
+            }
+        }
+        if now.onboarding != seen.onboarding {
+            match (&mut self.onboarding, &now.onboarding) {
+                (Some(Onboarding::Create(mine)), Some(Onboarding::Create(shown))) => {
+                    mine.name.clone_from(&shown.name);
+                }
+                (Some(Onboarding::Restore(mine)), Some(Onboarding::Restore(shown))) => {
+                    mine.phrase.clone_from(&shown.phrase);
+                    if shown.error.is_none() {
+                        mine.error = None;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if now.display_name != seen.display_name {
+            self.display_name.clone_from(&now.display_name);
+        }
+        if now.draft != seen.draft {
+            self.draft.clone_from(&now.draft);
+        }
+        if now.member_search != seen.member_search {
+            self.member_search.clone_from(&now.member_search);
+        }
+        // A popup closes by itself; it never opens by itself.
+        if seen.open_menu.is_some() && now.open_menu.is_none() {
+            self.open_menu = None;
+        }
+        if seen.party_menu_open && !now.party_menu_open {
+            self.party_menu_open = false;
+        }
+        if seen.channel_menu_open && !now.channel_menu_open {
+            self.channel_menu = None;
+        }
+        if seen.member_menu_open && !now.member_menu_open {
+            self.admin.member_menu = None;
+        }
+        if seen.list_open && !now.list_open {
+            self.open_list = None;
+        }
+        if now.chat_search != seen.chat_search
+            && let Some(text) = &now.chat_search
+        {
+            self.chat_search.clone_from(text);
+        }
+        // The slider and the drag of the picture being adjusted.
+        if now.crop != seen.crop
+            && let (Some(crop), Some((zoom, center))) = (self.crop.take(), now.crop)
+        {
+            self.crop = Some(crop.at(zoom, center));
+        }
+        if now.renaming != seen.renaming
+            && let (Some(text), Some(shown)) = (&mut self.renaming, &now.renaming)
+        {
+            text.clone_from(shown);
+        }
+        if now.prompt_name != seen.prompt_name
+            && let (Some(prompt), Some(name)) = (&mut self.prompt, &now.prompt_name)
+        {
+            prompt.set_name(name.clone());
+        }
+        if now.key_dialog_text != seen.key_dialog_text
+            && let (Some(dialog), Some(text)) = (&mut self.key_dialog, &now.key_dialog_text)
+        {
+            dialog.set_text(text.clone());
+        }
+        if now.admin_name != seen.admin_name {
+            self.admin.name.clone_from(&now.admin_name);
+        }
+        if now.admin_description != seen.admin_description {
+            self.admin.description.clone_from(&now.admin_description);
+        }
+        if now.admin_member_search != seen.admin_member_search {
+            self.admin
+                .member_search
+                .clone_from(&now.admin_member_search);
+        }
+        if now.admin_channel_name != seen.admin_channel_name {
+            self.admin.channel_name.clone_from(&now.admin_channel_name);
+        }
+        if now.admin_channel_topic != seen.admin_channel_topic {
+            self.admin
+                .channel_topic
+                .clone_from(&now.admin_channel_topic);
+        }
+        if now.role_name != seen.role_name {
+            // The name field edits the role in the editor: the draft is
+            // made by routing when it is not there yet.
+            self.admin.role_name_typed = Some(now.role_name.clone());
+        }
+        if now.code_note != seen.code_note
+            && let Some(created) = &mut self.admin.created
+        {
+            created.note.clone_from(&now.code_note);
+        }
+        *seen = now;
+    }
+}
+
+/// What the toolkit holds itself and writes without a command: the texts of
+/// the inputs, the values of the sliders, and whether a popup is still open.
+/// [`ShellModel::snapshot`](crate::ShellModel::snapshot) folds them into the
+/// state; this takes them back out.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Owned {
+    pub home_join_code: String,
+    /// Address, code, name and refusal of the join dialog.
+    pub join: Option<(String, String, String, Option<String>)>,
+    pub onboarding: Option<Onboarding>,
+    pub display_name: String,
+    pub draft: String,
+    pub member_search: String,
+    pub open_menu: Option<VoiceBlockMenu>,
+    pub party_menu_open: bool,
+    pub channel_menu_open: bool,
+    pub member_menu_open: bool,
+    pub list_open: bool,
+    /// The text of the search field of the chat, while the search is open.
+    pub chat_search: Option<String>,
+    /// The zoom and the middle of the picture being adjusted.
+    pub crop: Option<(i32, (f32, f32))>,
+    pub renaming: Option<String>,
+    pub prompt_name: Option<String>,
+    pub key_dialog_text: Option<String>,
+    pub card_volume: Option<i32>,
+    pub sensitivity_db: i32,
+    pub output_volume: i32,
+    pub share_bitrate_mbps: i32,
+    pub admin_name: String,
+    pub admin_description: String,
+    pub admin_member_search: String,
+    pub admin_channel_name: String,
+    pub admin_channel_topic: String,
+    pub role_name: String,
+    pub code_note: String,
+}
+
+impl Owned {
+    /// What the toolkit holds, out of a snapshot of the view model.
+    pub fn of(state: &ShellState) -> Self {
+        Self {
+            home_join_code: state.home.join_code.clone(),
+            join: state.join.as_ref().map(|dialog| {
+                (
+                    dialog.address.clone(),
+                    dialog.code.clone(),
+                    dialog.name.clone(),
+                    dialog.error.clone(),
+                )
+            }),
+            onboarding: state.onboarding.clone(),
+            display_name: state.profile.display_name.clone(),
+            draft: state.draft.clone(),
+            member_search: state.member_search.clone(),
+            open_menu: state.open_menu,
+            party_menu_open: state.party_menu_open,
+            channel_menu_open: state.channel_menu.is_some(),
+            member_menu_open: state.party_admin.members.menu.is_some(),
+            list_open: state.open_list.is_some(),
+            chat_search: match &state.chat.drawer {
+                Some(ChatDrawer::Search(search)) => Some(search.query.clone()),
+                _ => None,
+            },
+            crop: state.crop.as_ref().map(|crop| (crop.zoom, crop.center)),
+            renaming: state.renaming.clone(),
+            prompt_name: state
+                .prompt
+                .as_ref()
+                .and_then(Prompt::name)
+                .map(str::to_owned),
+            key_dialog_text: state
+                .key_dialog
+                .as_ref()
+                .and_then(KeyDialog::text)
+                .map(str::to_owned),
+            card_volume: state.profile_card.as_ref().map(|card| card.volume),
+            sensitivity_db: state.voice.sensitivity_db,
+            output_volume: state.voice.output_volume,
+            share_bitrate_mbps: state.video.share_bitrate_mbps,
+            admin_name: state.party_admin.name.clone(),
+            admin_description: state.party_admin.description.clone(),
+            admin_member_search: state.party_admin.members.search.clone(),
+            admin_channel_name: state.party_admin.channels.name.clone(),
+            admin_channel_topic: state.party_admin.channels.topic.clone(),
+            role_name: state.party_admin.roles.draft.name.clone(),
+            code_note: state
+                .party_admin
+                .join_codes
+                .created
+                .as_ref()
+                .map(|created| created.note.clone())
+                .unwrap_or_default(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_oldest_notice_gives_way() {
+        let mut view = ViewState::new(true, "Mila");
+        for n in 0..5 {
+            view.done(format!("notice {n}"), 1000);
+        }
+        let shown: Vec<_> = view.toasts.iter().map(|entry| entry.toast.id).collect();
+        assert_eq!(shown, [3, 4, 5]);
+    }
+
+    #[test]
+    fn a_notice_leaves_when_its_time_is_up() {
+        let mut view = ViewState::new(true, "Mila");
+        view.done("first", 1000);
+        view.failed("second", 3000);
+        let first = view.next_expiry().expect("a notice is on show");
+        assert!(!view.expire_toasts(first - 1));
+        assert!(view.expire_toasts(first));
+        assert_eq!(view.toasts.len(), 1);
+        assert_eq!(view.toasts[0].toast.text, "second");
+    }
+
+    #[test]
+    fn a_handle_stays_with_its_identifier() {
+        let mut handles = Handles::default();
+        let big = u64::from(u32::MAX) + 77;
+        let first = handles.of(big);
+        let second = handles.of(5);
+        assert_ne!(first, second);
+        assert_eq!(handles.of(big), first);
+        assert_eq!(handles.id(first), Some(big));
+        assert_eq!(handles.id(second), Some(5));
+        assert_eq!(handles.id(99), None);
+    }
+}

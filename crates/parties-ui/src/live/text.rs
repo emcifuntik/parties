@@ -1,0 +1,448 @@
+//! Words: the one place where an error of the engine becomes a sentence the
+//! window shows, and where instants and spans become text.
+//!
+//! Text of a server (its `message` of a status, a reason, a name) is never
+//! part of a sentence made here: a status message is for logs and
+//! developers, and what a server calls itself is shown as a name by the
+//! projection, never read.
+//!
+//! Dates are in UTC: nothing gives the window the time zone of the user yet.
+
+use core::time::Duration;
+
+use parties_core::{ConnectError, DisconnectReason, RemovalKind, RequestError};
+use parties_identity::{Fingerprint, PhraseError};
+use parties_proto::codes::CloseCode;
+use parties_store::StoreError;
+use parties_transport::Refusal;
+
+use crate::model::permission_copy::copy_of;
+
+/// Milliseconds in a second, a minute, an hour and a day.
+const SECOND: i64 = 1000;
+const MINUTE: i64 = 60 * SECOND;
+const HOUR: i64 = 60 * MINUTE;
+const DAY: i64 = 24 * HOUR;
+
+/// The sentence for a request that did not succeed: what a toast shows.
+pub fn request_error_text(error: &RequestError) -> String {
+    match error {
+        RequestError::PermissionDenied { missing, rule, .. } => {
+            let named = missing
+                .iter()
+                .find_map(|flag| copy_of(flag).map(|copy| copy.label));
+            match (named, rule) {
+                (Some(label), _) => format!("You need the permission \"{label}\" for that."),
+                (None, Some(_)) => "Your roles do not rank high enough for that.".to_owned(),
+                (None, None) => "You are not allowed to do that.".to_owned(),
+            }
+        }
+        RequestError::NotFound { .. } => "It is not there any more.".to_owned(),
+        RequestError::RateLimited { retry_after, .. } => {
+            format!("Too many requests. Try again {}.", in_span(*retry_after))
+        }
+        RequestError::Invalid { .. } => "The party did not accept that value.".to_owned(),
+        RequestError::Conflict { .. } => {
+            "It was changed in the meantime. Look again and retry.".to_owned()
+        }
+        RequestError::LimitExceeded { .. } => "A limit of the party would be exceeded.".to_owned(),
+        RequestError::FailedPrecondition { .. } => "That is not possible right now.".to_owned(),
+        RequestError::Unsupported => "This party cannot do that yet.".to_owned(),
+        RequestError::Internal { .. } => "The party had a problem. Nothing was changed.".to_owned(),
+        RequestError::UnknownStatus { .. } | RequestError::MalformedResponse => {
+            "The party answered with something this version cannot read.".to_owned()
+        }
+        RequestError::NotConnected | RequestError::NoSuchSession => {
+            "You are not connected to the party.".to_owned()
+        }
+        RequestError::Disconnected => {
+            "The connection was lost before the party answered.".to_owned()
+        }
+        RequestError::TimedOut => "The party did not answer in time.".to_owned(),
+        RequestError::Busy => "Too many requests are waiting. Try again in a moment.".to_owned(),
+        RequestError::TooLarge => "That is too long to send.".to_owned(),
+        RequestError::BadRequest => "That asks for more than one request may.".to_owned(),
+        RequestError::Aborted { .. } => "The party stopped answering the request.".to_owned(),
+    }
+}
+
+/// "Could not create the channel. You are not allowed to do that."
+pub fn refused(doing: &str, error: &RequestError) -> String {
+    format!("Could not {doing}. {}", request_error_text(error))
+}
+
+/// The sentence for a sign-in a server refused.
+pub fn refusal_text(refusal: Refusal) -> String {
+    match refusal {
+        Refusal::BadSignature => "The party did not accept your key.".to_owned(),
+        Refusal::JoinRequired => "This party needs a join code.".to_owned(),
+        Refusal::PendingApproval => {
+            "A moderator of the party has to let you in. Try again later.".to_owned()
+        }
+        Refusal::Banned { expires_at_ms: 0 } => "You are banned from this party.".to_owned(),
+        Refusal::Banned { expires_at_ms } => format!(
+            "You are banned from this party until {}.",
+            date(i64::try_from(expires_at_ms).unwrap_or(i64::MAX))
+        ),
+        Refusal::ServerFull => "The party is full.".to_owned(),
+        Refusal::SessionLimit => {
+            "You are connected to this party from too many devices.".to_owned()
+        }
+        Refusal::IdentityLevelTooLow => {
+            "This party asks for a stronger identity than yours.".to_owned()
+        }
+        Refusal::UnsupportedVersion => {
+            "This party runs a version this client cannot talk to.".to_owned()
+        }
+        Refusal::Unknown(_) => "The party refused the sign-in.".to_owned(),
+    }
+}
+
+/// The sentence for a connect that failed: what the join dialog or a toast
+/// shows. A changed key is not a sentence: it has its own dialog.
+pub fn connect_error_text(error: &ConnectError) -> String {
+    match error {
+        ConnectError::UnknownParty => "This party is not in your list any more.".to_owned(),
+        ConnectError::NoIdentity => "You have no identity to sign in with yet.".to_owned(),
+        ConnectError::Identity(_) => {
+            "Your key could not be read from this device's keystore.".to_owned()
+        }
+        ConnectError::Store(_) => "The list of your parties could not be written.".to_owned(),
+        ConnectError::Address => "That address does not lead anywhere.".to_owned(),
+        ConnectError::Endpoint(_) => "This device could not open a connection.".to_owned(),
+        ConnectError::Unreachable(_) => "Nothing answers at that address.".to_owned(),
+        ConnectError::KeyChanged(_) => {
+            "The party presented another key than the one you trust.".to_owned()
+        }
+        ConnectError::LinkContradictsPin { .. } => {
+            "The link names another key than the one you trust for this address.".to_owned()
+        }
+        ConnectError::Refused { refusal, .. } => refusal_text(*refusal),
+        ConnectError::Handshake(_) => "The party did not complete the sign-in.".to_owned(),
+        ConnectError::PasswordParameters(_) | ConnectError::Password(_) => {
+            "The party's password check could not be done.".to_owned()
+        }
+        ConnectError::TooManySessions => {
+            "You are connected to as many parties as this client holds at once.".to_owned()
+        }
+        ConnectError::AlreadyConnected(_) => "You are already connected to this party.".to_owned(),
+        ConnectError::ShuttingDown => "The client is closing.".to_owned(),
+    }
+}
+
+/// The sentence for a session that will not come back by itself.
+pub fn disconnect_text(party: &str, reason: &DisconnectReason) -> String {
+    match reason {
+        DisconnectReason::Local => format!("Disconnected from {party}."),
+        DisconnectReason::Removed(removal) => match removal.kind {
+            RemovalKind::Kicked => format!("You were removed from {party}."),
+            RemovalKind::Banned if removal.ban_expires_at_ms == 0 => {
+                format!("You were banned from {party}.")
+            }
+            RemovalKind::Banned => format!(
+                "You were banned from {party} until {}.",
+                date(i64::try_from(removal.ban_expires_at_ms).unwrap_or(i64::MAX))
+            ),
+            RemovalKind::Other => format!("{party} ended your membership."),
+        },
+        DisconnectReason::Closed(code) => match code {
+            CloseCode::Kicked => format!("You were removed from {party}."),
+            CloseCode::Banned => format!("You were banned from {party}."),
+            CloseCode::SessionReplaced => {
+                format!("{party} was opened on another device with this session.")
+            }
+            CloseCode::ServerShutdown => format!("{party} shut down."),
+            _ => format!("{party} closed the connection."),
+        },
+        DisconnectReason::UnknownClose(_) => format!("{party} closed the connection."),
+        DisconnectReason::Refused(refusal) => {
+            format!("Could not get back to {party}. {}", refusal_text(*refusal))
+        }
+        DisconnectReason::KeyChanged { .. } => {
+            format!("{party} presented another key than the one you trust.")
+        }
+        DisconnectReason::ServerFault | DisconnectReason::Incompatible => {
+            format!("{party} speaks a protocol this client cannot follow.")
+        }
+        DisconnectReason::Flapping => {
+            format!("The connection to {party} keeps dropping. Try again later.")
+        }
+        DisconnectReason::Identity => {
+            "Your key could not be read from this device's keystore.".to_owned()
+        }
+        DisconnectReason::Internal => format!("The connection to {party} failed."),
+    }
+}
+
+/// The sentence for a recovery phrase that is not one.
+pub fn phrase_error_text(error: PhraseError) -> String {
+    match error {
+        PhraseError::WordCount { .. } => "A recovery phrase has 12 words.".to_owned(),
+        PhraseError::UnknownWord { position } => {
+            format!("Word {position} is not a word of a recovery phrase. Check its spelling.")
+        }
+        PhraseError::Checksum | PhraseError::EntropyLength { .. } => {
+            "These words do not make a key. Check their order and spelling.".to_owned()
+        }
+    }
+}
+
+/// The sentence for a write to the client database that failed.
+pub fn store_error_text(error: &StoreError) -> String {
+    match error {
+        StoreError::Text { .. } => "That text cannot be kept: it is empty, too long or has a character that is not allowed.".to_owned(),
+        StoreError::Keystore(_) => "This device's keystore refused.".to_owned(),
+        StoreError::KeyExists => "This key is already your identity on this device.".to_owned(),
+        _ => "It could not be saved on this device.".to_owned(),
+    }
+}
+
+/// The short form of a fingerprint: its first eight bytes, in upper case:
+/// "5E:7A:91:C2:4D:3F:08:B1".
+pub fn short_fingerprint(fingerprint: &Fingerprint) -> String {
+    fingerprint.as_bytes()[..8]
+        .iter()
+        .map(|byte| format!("{byte:02X}"))
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
+/// A day of the proleptic Gregorian calendar, from days since 1970-01-01.
+fn civil(days: i64) -> (i64, u32, u32) {
+    // Howard Hinnant's `civil_from_days`.
+    let shifted = days + 719_468;
+    let era = shifted.div_euclid(146_097);
+    let day_of_era = shifted.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
+    let month = if month_index < 10 {
+        month_index + 3
+    } else {
+        month_index - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    (year, month as u32, day as u32)
+}
+
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+fn month_name(month: u32) -> &'static str {
+    MONTHS
+        .get(month.saturating_sub(1) as usize)
+        .copied()
+        .unwrap_or("")
+}
+
+/// The year and the month of an instant, to tell two months apart.
+pub fn year_month(unix_ms: i64) -> (i64, u32) {
+    let (year, month, _) = civil(unix_ms.div_euclid(DAY));
+    (year, month)
+}
+
+/// "14 Mar 2026".
+pub fn date(unix_ms: i64) -> String {
+    let (year, month, day) = civil(unix_ms.div_euclid(DAY));
+    format!("{day} {} {year}", month_name(month))
+}
+
+/// "11 Nov 2026 21:40".
+pub fn date_time(unix_ms: i64) -> String {
+    let in_day = unix_ms.rem_euclid(DAY);
+    format!(
+        "{} {:02}:{:02}",
+        date(unix_ms),
+        in_day / HOUR,
+        in_day % HOUR / MINUTE
+    )
+}
+
+/// How long ago `then` was: "just now", "5 min ago", "3 hours ago",
+/// "yesterday", "3 days ago", and a date for anything older than a month.
+pub fn ago(now_ms: i64, then_ms: i64) -> String {
+    let passed = now_ms.saturating_sub(then_ms);
+    if passed < MINUTE {
+        "just now".to_owned()
+    } else if passed < HOUR {
+        format!("{} min ago", passed / MINUTE)
+    } else if passed < DAY {
+        plural(passed / HOUR, "hour", "hours") + " ago"
+    } else if passed < 2 * DAY {
+        "yesterday".to_owned()
+    } else if passed < 30 * DAY {
+        format!("{} days ago", passed / DAY)
+    } else {
+        date(then_ms)
+    }
+}
+
+/// "1 hour", "3 hours".
+fn plural(count: i64, one: &str, many: &str) -> String {
+    if count == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{count} {many}")
+    }
+}
+
+/// A span in its largest whole unit: "7 days", "24 hours", "5 min", "40 s".
+pub fn span(span: Duration) -> String {
+    let seconds = i64::try_from(span.as_secs()).unwrap_or(i64::MAX);
+    if seconds >= 2 * 86_400 {
+        format!("{} days", seconds / 86_400)
+    } else if seconds >= 3600 {
+        plural(seconds / 3600, "hour", "hours")
+    } else if seconds >= 60 {
+        format!("{} min", seconds / 60)
+    } else {
+        format!("{seconds} s")
+    }
+}
+
+/// When something comes: "now", "in 4 s", "in 2 min". A part of a second
+/// counts as a whole one, so "in 0 s" is never shown.
+pub fn in_span(wait: Duration) -> String {
+    if wait.is_zero() {
+        return "now".to_owned();
+    }
+    let seconds = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
+    format!("in {}", span(Duration::from_secs(seconds)))
+}
+
+/// When an instant in the future comes, as a join code shows it: "in 24
+/// hours", "in 5 days", and a date beyond a month. Empty for an instant
+/// that is not set (0) or has passed.
+pub fn until(now_ms: i64, then_ms: i64) -> String {
+    if then_ms <= 0 || then_ms <= now_ms {
+        return String::new();
+    }
+    let left = then_ms - now_ms;
+    if left >= 30 * DAY {
+        date(then_ms)
+    } else {
+        in_span(Duration::from_millis(left.unsigned_abs()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use parties_perm::Permissions;
+
+    use super::*;
+
+    #[test]
+    fn dates_are_those_of_the_calendar() {
+        assert_eq!(date(0), "1 Jan 1970");
+        // 2026-03-14 00:00:00 UTC.
+        assert_eq!(date(1_773_446_400_000), "14 Mar 2026");
+        // A leap day, and the last millisecond of a year.
+        assert_eq!(date(1_709_164_800_000), "29 Feb 2024");
+        assert_eq!(date(1_767_225_599_999), "31 Dec 2025");
+        assert_eq!(
+            date_time(1_773_446_400_000 + 21 * HOUR + 40 * MINUTE),
+            "14 Mar 2026 21:40"
+        );
+        assert_eq!(year_month(1_773_446_400_000), (2026, 3));
+    }
+
+    #[test]
+    fn a_time_before_1970_is_still_a_date() {
+        assert_eq!(date(-1), "31 Dec 1969");
+    }
+
+    #[test]
+    fn how_long_ago_grows_coarser() {
+        let now = 1_773_446_400_000;
+        assert_eq!(ago(now, now - 20 * SECOND), "just now");
+        assert_eq!(ago(now, now - 5 * MINUTE), "5 min ago");
+        assert_eq!(ago(now, now - HOUR), "1 hour ago");
+        assert_eq!(ago(now, now - 3 * HOUR), "3 hours ago");
+        assert_eq!(ago(now, now - 30 * HOUR), "yesterday");
+        assert_eq!(ago(now, now - 3 * DAY), "3 days ago");
+        assert_eq!(ago(now, now - 40 * DAY), "2 Feb 2026");
+        // A clock that went backwards is "just now", not a panic.
+        assert_eq!(ago(now, now + HOUR), "just now");
+    }
+
+    #[test]
+    fn a_wait_is_never_zero_seconds() {
+        assert_eq!(in_span(Duration::ZERO), "now");
+        assert_eq!(in_span(Duration::from_millis(1)), "in 1 s");
+        assert_eq!(in_span(Duration::from_millis(3500)), "in 4 s");
+        assert_eq!(in_span(Duration::from_secs(120)), "in 2 min");
+        assert_eq!(span(Duration::from_secs(7 * 86_400)), "7 days");
+        assert_eq!(span(Duration::from_secs(86_400)), "24 hours");
+    }
+
+    #[test]
+    fn an_expiry_that_passed_shows_nothing() {
+        let now = 1_773_446_400_000;
+        assert_eq!(until(now, 0), "");
+        assert_eq!(until(now, now - 1), "");
+        assert_eq!(until(now, now + DAY), "in 24 hours");
+        assert_eq!(until(now, now + 5 * DAY), "in 5 days");
+        assert_eq!(until(now, now + 40 * DAY), "23 Apr 2026");
+    }
+
+    #[test]
+    fn a_fingerprint_is_shortened_to_eight_bytes() {
+        let mut bytes = [0u8; 32];
+        bytes[..8].copy_from_slice(&[0x5e, 0x7a, 0x91, 0xc2, 0x4d, 0x3f, 0x08, 0xb1]);
+        assert_eq!(
+            short_fingerprint(&Fingerprint::from_bytes(bytes)),
+            "5E:7A:91:C2:4D:3F:08:B1"
+        );
+    }
+
+    #[test]
+    fn a_missing_permission_is_named_and_the_server_text_is_not_shown() {
+        let error = RequestError::PermissionDenied {
+            missing: Permissions::KICK_MEMBERS,
+            rule: None,
+            message: "<script>".to_owned(),
+        };
+        let text = refused("kick Maks", &error);
+        assert!(text.starts_with("Could not kick Maks. You need the permission"));
+        assert!(!text.contains("script"));
+
+        let ranked = RequestError::PermissionDenied {
+            missing: Permissions::EMPTY,
+            rule: Some(parties_perm::Rule::H5),
+            message: String::new(),
+        };
+        assert_eq!(
+            request_error_text(&ranked),
+            "Your roles do not rank high enough for that."
+        );
+    }
+
+    #[test]
+    fn a_rate_limit_says_when_to_try_again() {
+        let error = RequestError::RateLimited {
+            retry_after: Duration::from_millis(1500),
+            class: parties_proto::limits::RateClass::Admin,
+        };
+        assert_eq!(
+            request_error_text(&error),
+            "Too many requests. Try again in 2 s."
+        );
+    }
+
+    #[test]
+    fn a_ban_says_until_when() {
+        assert_eq!(
+            refusal_text(Refusal::Banned { expires_at_ms: 0 }),
+            "You are banned from this party."
+        );
+        assert_eq!(
+            refusal_text(Refusal::Banned {
+                expires_at_ms: 1_773_446_400_000
+            }),
+            "You are banned from this party until 14 Mar 2026."
+        );
+    }
+}

@@ -1258,6 +1258,402 @@ impl ShellModel {
     }
 }
 
+impl ShellModel {
+    /// The level of the microphone on the Voice and audio page, by itself.
+    ///
+    /// The level changes up to twenty times a second while the page is in
+    /// view. An owner of the state gives it here and nowhere else at that
+    /// rate: one slice is written, and the rest of the state is neither
+    /// made nor compared. May be called from any thread.
+    pub fn set_input_level(&self, level: f32) {
+        let voice = &self.inner.signals.voice;
+        if voice.with_untracked(|voice: &VoiceSettings| voice.input_level != level) {
+            // In place: a state applied at the same moment keeps its other
+            // fields, whichever of the two is written first.
+            voice.update(|voice| voice.input_level = level);
+        }
+    }
+}
+
+/// Writes `value` to a signal the toolkit writes itself, unless `kept`.
+fn set_unless_kept<T: Clone + PartialEq + Send + Sync + 'static>(
+    signal: &Signal<T>,
+    value: T,
+    kept: bool,
+) {
+    if !kept {
+        set_if_changed(signal, value);
+    }
+}
+
+impl ShellModel {
+    /// [`Self::apply`] for an owner of the state that is on another thread
+    /// than the window's.
+    ///
+    /// The toolkit writes some signals itself, on the window's thread and
+    /// without a command: the text of an input, the value of a slider,
+    /// whether a popup is still open. `base` is the [`Self::snapshot`] that
+    /// `state` was made from. Such a signal is written only where `state`
+    /// differs from `base`, that is where the owner changed it on purpose;
+    /// where it does not, the signal is left alone, so that what the user
+    /// typed after the snapshot was taken is not written over.
+    ///
+    /// Every other slice is written as [`Self::apply`] writes it.
+    pub fn apply_over(&self, base: &ShellState, state: ShellState) {
+        let signals = &self.inner.signals;
+        // The toolkit's own signals first, each against what `base` held.
+        let name_of = |step: &Option<Onboarding>| match step {
+            Some(Onboarding::Create(create)) => Some(create.name.clone()),
+            _ => None,
+        };
+        let phrase_of = |step: &Option<Onboarding>| match step {
+            Some(Onboarding::Restore(restore)) => Some(restore.phrase.clone()),
+            _ => None,
+        };
+        if let Some(name) = name_of(&state.onboarding) {
+            let kept = name_of(&base.onboarding).as_ref() == Some(&name);
+            set_unless_kept(&signals.onboarding_name, name, kept);
+        }
+        if let Some(phrase) = phrase_of(&state.onboarding) {
+            let kept = phrase_of(&base.onboarding).as_ref() == Some(&phrase);
+            set_unless_kept(&signals.onboarding_phrase, phrase, kept);
+        }
+        set_unless_kept(
+            &signals.join_code,
+            state.home.join_code.clone(),
+            state.home.join_code == base.home.join_code,
+        );
+        if let Some(dialog) = &state.join {
+            let before = base.join.as_ref();
+            set_unless_kept(
+                &signals.dialog_address,
+                dialog.address.clone(),
+                before.is_some_and(|before| before.address == dialog.address),
+            );
+            set_unless_kept(
+                &signals.dialog_code,
+                dialog.code.clone(),
+                before.is_some_and(|before| before.code == dialog.code),
+            );
+            set_unless_kept(
+                &signals.dialog_name,
+                dialog.name.clone(),
+                before.is_some_and(|before| before.name == dialog.name),
+            );
+        }
+        set_unless_kept(
+            &signals.sensitivity,
+            state.voice.sensitivity_db,
+            state.voice.sensitivity_db == base.voice.sensitivity_db,
+        );
+        set_unless_kept(
+            &signals.output_volume,
+            state.voice.output_volume,
+            state.voice.output_volume == base.voice.output_volume,
+        );
+        set_unless_kept(
+            &signals.share_bitrate,
+            state.video.share_bitrate_mbps,
+            state.video.share_bitrate_mbps == base.video.share_bitrate_mbps,
+        );
+        set_unless_kept(
+            &signals.display_name,
+            state.profile.display_name.clone(),
+            state.profile.display_name == base.profile.display_name,
+        );
+        signals
+            .admin_texts
+            .as_ref()
+            .zip(AdminTexts::of(&state.party_admin))
+            .zip(AdminTexts::of(&base.party_admin))
+            .map(|((signal, text), before)| {
+                let kept = text == before;
+                set_unless_kept(signal, text, kept);
+            });
+        if let Some(view) = &state.stream_view {
+            let kept = base
+                .stream_view
+                .as_ref()
+                .is_some_and(|before| before.volume == view.volume);
+            set_unless_kept(&signals.stream_volume, view.volume, kept);
+        }
+        set_unless_kept(
+            &signals.draft,
+            state.draft.clone(),
+            state.draft == base.draft,
+        );
+        set_unless_kept(
+            &signals.member_search,
+            state.member_search.clone(),
+            state.member_search == base.member_search,
+        );
+        if let Some(card) = &state.profile_card {
+            let kept = base
+                .profile_card
+                .as_ref()
+                .is_some_and(|before| before.volume == card.volume);
+            set_unless_kept(&signals.card_volume, card.volume, kept);
+        }
+        if let Some(text) = &state.renaming {
+            let kept = base.renaming.as_ref() == Some(text);
+            set_unless_kept(&signals.rename_text, text.clone(), kept);
+        }
+        if let Some(name) = state.prompt.as_ref().and_then(Prompt::name) {
+            let kept = base.prompt.as_ref().and_then(Prompt::name) == Some(name);
+            set_unless_kept(&signals.prompt_name, name.to_owned(), kept);
+        }
+        if let Some(text) = state.key_dialog.as_ref().and_then(KeyDialog::text) {
+            let kept = base.key_dialog.as_ref().and_then(KeyDialog::text) == Some(text);
+            set_unless_kept(&signals.key_dialog_text, text.to_owned(), kept);
+        }
+        if let Some(query) = search_text(&state.chat) {
+            let kept = search_text(&base.chat).as_ref() == Some(&query);
+            set_unless_kept(&signals.chat_search, query, kept);
+        }
+        if let Some(crop) = &state.crop {
+            let before = base.crop.as_ref();
+            set_unless_kept(
+                &signals.crop_zoom,
+                crop.zoom,
+                before.is_some_and(|before| before.zoom == crop.zoom),
+            );
+            set_unless_kept(
+                &signals.crop_center,
+                crop.center,
+                before.is_some_and(|before| before.center == crop.center),
+            );
+        }
+
+        // The popups: the toolkit closes one by writing `false`. Closing
+        // comes before the state says whose popup it is, opening after, as
+        // in `apply`.
+        let menu_open = state.party_admin.members.menu.is_some();
+        let menu_kept = menu_open == base.party_admin.members.menu.is_some();
+        let stream = state.open_menu == Some(VoiceBlockMenu::Stream);
+        let stream_kept = stream == (base.open_menu == Some(VoiceBlockMenu::Stream));
+        let presence = state.open_menu == Some(VoiceBlockMenu::Presence);
+        let presence_kept = presence == (base.open_menu == Some(VoiceBlockMenu::Presence));
+        let channel_menu_open = state.channel_menu.is_some();
+        let channel_menu_kept = channel_menu_open == base.channel_menu.is_some();
+        let message_menu_open = state.chat.menu.is_some();
+        let message_menu_kept = message_menu_open == base.chat.menu.is_some();
+        let list_open = state.open_list.is_some();
+        let list_kept = list_open == base.open_list.is_some();
+        if !menu_open {
+            set_unless_kept(&signals.member_menu_open, false, menu_kept);
+        }
+        if !stream {
+            set_unless_kept(&signals.stream_menu_open, false, stream_kept);
+        }
+        if !presence {
+            set_unless_kept(&signals.presence_menu_open, false, presence_kept);
+        }
+        if !channel_menu_open {
+            set_unless_kept(&signals.channel_menu_open, false, channel_menu_kept);
+        }
+        if !message_menu_open {
+            set_unless_kept(&signals.message_menu_open, false, message_menu_kept);
+        }
+        if !list_open {
+            set_unless_kept(&signals.list_open, false, list_kept);
+        }
+
+        // Everything the toolkit does not write.
+        set_if_changed(&signals.light, state.light);
+        set_if_changed(&signals.backdrop_blur, state.backdrop_blur);
+        set_if_changed(&signals.switcher, state.switcher);
+        set_if_changed(&signals.update, state.update);
+        set_if_changed(&signals.onboarding, state.onboarding);
+        set_if_changed(&signals.home_parties, state.home.parties);
+        set_if_changed(&signals.identity, state.home.identity);
+        set_if_changed(&signals.join, state.join);
+        set_if_changed(&signals.trust, state.trust);
+        set_if_changed(&signals.settings_page, state.settings_page);
+        set_if_changed(&signals.voice, state.voice);
+        set_if_changed(&signals.video, state.video);
+        set_if_changed(&signals.profile, state.profile);
+        set_if_changed(&signals.keys, state.keys);
+        set_if_changed(&signals.hotkeys, state.hotkeys);
+        set_if_changed(&signals.app, state.app);
+        set_if_changed(&signals.party, state.party);
+        set_if_changed(&signals.party_settings, state.party_settings);
+        set_if_changed(&signals.party_admin, state.party_admin);
+        set_if_changed(&signals.voice_rooms, state.voice_rooms);
+        set_if_changed(&signals.text_channels, state.text_channels);
+        set_if_changed(&signals.selected_channel, state.selected_channel);
+        set_if_changed(&signals.center, state.center);
+        set_if_changed(&signals.stream_view, state.stream_view);
+        set_if_changed(&signals.composer_mode, ComposerMode::of(&state.chat));
+        set_if_changed(&signals.uploads, state.chat.uploads.clone());
+        set_if_changed(&signals.chat, state.chat);
+        set_if_changed(&signals.members, state.members);
+        set_if_changed(&signals.members_panel_open, state.members_panel_open);
+        set_if_changed(&signals.me, state.me);
+        set_if_changed(&signals.channel_menu, state.channel_menu);
+        set_if_changed(&signals.profile_card, state.profile_card);
+        set_if_changed(&signals.renaming, state.renaming.is_some());
+        set_if_changed(&signals.reconnecting, state.reconnecting);
+        set_if_changed(&signals.toasts, state.toasts);
+        set_if_changed(&signals.prompt, state.prompt);
+        set_if_changed(&signals.share, state.share);
+        set_if_changed(&signals.key_dialog, state.key_dialog);
+        set_if_changed(&signals.crop, state.crop);
+        set_if_changed(&signals.open_list, state.open_list);
+
+        set_unless_kept(&signals.member_menu_open, menu_open, menu_kept);
+        set_unless_kept(
+            &signals.message_menu_open,
+            message_menu_open,
+            message_menu_kept,
+        );
+        set_unless_kept(&signals.list_open, list_open, list_kept);
+        set_unless_kept(&signals.stream_menu_open, stream, stream_kept);
+        set_unless_kept(&signals.presence_menu_open, presence, presence_kept);
+        set_unless_kept(
+            &signals.party_menu_open,
+            state.party_menu_open,
+            state.party_menu_open == base.party_menu_open,
+        );
+        set_unless_kept(
+            &signals.channel_menu_open,
+            channel_menu_open,
+            channel_menu_kept,
+        );
+    }
+}
+
+#[cfg(test)]
+mod apply_over_tests {
+    use super::*;
+    use crate::fixtures::{
+        MESSAGE_SARA, Pictures, glass_crop, glass_home, glass_join, glass_party_settings,
+        glass_room, glass_settings, glass_shell, glass_welcome,
+    };
+
+    /// The state a few commands lead to from `state`.
+    fn after(state: ShellState, commands: &[Command]) -> ShellState {
+        let model = ShellModel::new(state);
+        for command in commands {
+            model.dispatch(command.clone());
+        }
+        model.snapshot()
+    }
+
+    /// With a base that differs, `apply_over` writes what `apply` writes:
+    /// a signal that `apply` learns to write and `apply_over` does not
+    /// shows here.
+    #[test]
+    fn it_writes_what_apply_writes_where_the_base_differs() {
+        let pictures = Pictures::none();
+        let states = [
+            glass_shell(&pictures),
+            glass_home(&pictures),
+            glass_room(&pictures),
+            glass_join(&pictures),
+            glass_welcome(&pictures),
+            glass_party_settings(&pictures, PartySettingsPage::Roles),
+            // The picture being adjusted, at a zoom and a middle of its
+            // own.
+            glass_crop(&pictures),
+            // A list open under its field.
+            after(
+                glass_settings(&pictures, SettingsPage::VideoAndSharing),
+                &[Command::OpenList(ListField::CameraFrameRate)],
+            ),
+            // The menu of a message, an answer under way and a file
+            // attached.
+            after(
+                glass_shell(&pictures),
+                &[
+                    Command::ReplyTo(MESSAGE_SARA),
+                    Command::AttachFile,
+                    Command::OpenMessageMenu(MESSAGE_SARA),
+                ],
+            ),
+            // The search of the chat with a text in its field.
+            {
+                let model = ShellModel::new(glass_shell(&pictures));
+                model.dispatch(Command::ToggleSearch);
+                model.chat_search_signal().set("camera".to_owned());
+                model.dispatch(Command::RunSearch);
+                model.snapshot()
+            },
+        ];
+        // Each of the new slices is in one of the states, so that the
+        // comparison below is about it.
+        assert!(states.iter().any(|state| state.crop.is_some()));
+        assert!(states.iter().any(|state| state.open_list.is_some()));
+        assert!(states.iter().any(|state| state.chat.menu.is_some()));
+        assert!(states.iter().any(|state| state.chat.replying.is_some()));
+        assert!(states.iter().any(|state| !state.chat.uploads.is_empty()));
+        assert!(
+            states
+                .iter()
+                .any(|state| matches!(&state.chat.drawer, Some(ChatDrawer::Search(search)) if !search.query.is_empty()))
+        );
+        for (index, from) in states.iter().enumerate() {
+            for to in &states {
+                let model = ShellModel::new(from.clone());
+                let base = model.snapshot();
+                model.apply_over(&base, to.clone());
+                let over = model.snapshot();
+                let plain = ShellModel::new(from.clone());
+                plain.apply(to.clone());
+                assert_eq!(over, plain.snapshot(), "from state {index}");
+            }
+        }
+    }
+
+    #[test]
+    fn what_the_user_typed_after_the_snapshot_is_left_alone() {
+        let model = ShellModel::new(glass_shell(&Pictures::none()));
+        let base = model.snapshot();
+        let mut state = base.clone();
+        state.text_channels[0].name = "renamed-by-the-server".to_owned();
+        // The user types and closes a menu while the owner works.
+        model.draft_signal().set("typed since".to_owned());
+        model.member_search_signal().set("jo".to_owned());
+        model.sensitivity_signal().set(-12);
+
+        model.apply_over(&base, state);
+
+        let after = model.snapshot();
+        assert_eq!(after.text_channels[0].name, "renamed-by-the-server");
+        assert_eq!(after.draft, "typed since");
+        assert_eq!(after.member_search, "jo");
+        assert_eq!(after.voice.sensitivity_db, -12);
+    }
+
+    #[test]
+    fn what_the_owner_changed_on_purpose_is_written() {
+        let model = ShellModel::new(glass_shell(&Pictures::none()));
+        model.draft_signal().set("to be sent".to_owned());
+        model.party_menu_signal().set(true);
+        let base = model.snapshot();
+        let mut state = base.clone();
+        state.draft.clear();
+        state.party_menu_open = false;
+
+        model.apply_over(&base, state);
+
+        let after = model.snapshot();
+        assert_eq!(after.draft, "");
+        assert!(!after.party_menu_open);
+    }
+
+    #[test]
+    fn a_popup_the_user_closed_is_not_opened_again() {
+        let model = ShellModel::new(glass_shell(&Pictures::none()));
+        model.dispatch(Command::TogglePartyMenu);
+        let base = model.snapshot();
+        assert!(base.party_menu_open);
+        // A press outside the menu, after the snapshot.
+        model.party_menu_signal().set(false);
+        model.apply_over(&base, base.clone());
+        assert!(!model.snapshot().party_menu_open);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

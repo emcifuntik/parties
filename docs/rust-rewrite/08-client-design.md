@@ -596,6 +596,71 @@ cutover to name the new modules.
 - **Onboarding:** identity creation that explains the recovery phrase, and
   joining with a join code or link as the primary path.
 
+### 6.4 How the window is fed
+
+`parties-ui` has the seam (section 6.2): the window's state as plain
+data (`ShellState`), the user's intent as `Command`s, and a view model that
+holds the state as signals. The module `live` of the same crate (feature
+`live`, on by default) is what stands between that seam and the engine. It
+has four parts, three of them pure:
+
+| Part | What it is |
+|---|---|
+| View state | What only the window knows and no server does: the party in front (the engine holds several sessions, the window shows one), the page, open menus and dialogs, drafts, filters, notices. Plain data. It also keeps the pages the bulk requests of the party settings brought, since nothing else holds them |
+| Projection | A function from the rows of the client database, the state of every session, the audio of the engine and the view state to a `ShellState`. No I/O, the time is an argument, every list has one order that does not depend on the order rows arrived in |
+| Routing | A function from the view state and a command to a changed view state and a list of effects (a request, a bulk request, a connect, the answer to a trust prompt, a write to the client database, a setting of the engine's audio). What a list offers and what a dialog that picks people or roles lists is decided here too, from the same sources. The outcome of an effect comes back through a second function that changes the view state: a dialog opens, a notice says why a request was refused |
+| Driver | The only part that waits. It owns the engine, runs the effects, follows the engine's list of sessions, the snapshot of each session and the engine's audio, and gives the view model a new projection |
+
+- **Turns.** A command, an outcome, a change of the sessions: each is one
+  turn under one lock, without waiting for anything, so turns are one after
+  the other whichever thread they come from. Several changes of the engine
+  that arrive before a turn ran are one turn, which reads the latest state.
+- **Snapshots, not row changes.** The driver follows each session's snapshot
+  (latest wins) and projects whole lists; the view model compares each slice
+  with what it holds and notifies only what changed. The row-level change
+  stream of the engine is for a list that is virtualised, which the chat
+  will be.
+- **Threads.** A lurq signal may be written from any thread, and a write off
+  the event loop's thread wakes the loop by itself, so the driver applies
+  the state on a runtime thread. The toolkit writes some signals itself, on
+  the window's thread and without a command: the text of an input, a slider,
+  a popup that a press outside closes. A turn takes what the toolkit changed
+  before it projects, and a turn off the window's thread writes such a
+  signal only where it changed it on purpose (`ShellModel::apply_over`), so
+  what the user types while the driver works is never written over. A host
+  that wants every write on its own thread lets the driver wake it and
+  applies there instead.
+- **Bounds.** The queue of effects and the number of effects that run at
+  once are bounded; a command that cannot queue its effects says so in a
+  notice. Writes to the client database and what is set of the engine's
+  audio run in the order they were asked for.
+- **Audio.** The Voice and audio page shows the engine's audio. The input
+  mode, the sensitivity, the noise suppression, the output volume and the
+  two devices are set of the engine, which keeps them between runs: the
+  window does not write them a second time. How loud a member is, and
+  whether they are muted for the user alone, is set of the engine as well
+  and lasts as long as the session: nothing keeps it between runs yet. What the
+  window set is shown at once; while the effect that tells the engine is
+  still queued, a turn takes from the engine only what the engine alone
+  knows (the devices, what went wrong), and the turn after the last such
+  effect takes the engine's word for everything again. The engine listens
+  to the microphone for the input meter only while the page with the meter
+  is in view.
+- **The level.** The level of the microphone comes up to twenty times a
+  second. It does not take a turn and nothing is projected for it: the
+  task that follows the engine's levels writes the one number into the one
+  slice of the view model that holds it (`ShellModel::set_input_level`),
+  and only while the meter is in view. A whole projection carries the
+  number that path brought last.
+- **Words.** One function turns an error of a request, and one an error of a
+  connect, into the sentence a notice or a dialog shows. Text of a server is
+  shown as a name where it is one and is never part of such a sentence.
+- **No source yet.** What the window shows that nothing can give yet
+  (streams, the chat, pictures, the server query, cameras, the microphone
+  and output tests, hotkeys, passkeys and hardware keys) is listed in one
+  table in the documentation of the module, with the neutral value it
+  shows. A list with no source does not open.
+
 ## 7. Platform shells
 
 | Concern | Windows | macOS | iOS |

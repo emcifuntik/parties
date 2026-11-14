@@ -11,10 +11,21 @@ publish.workspace = true
 workspace = true
 
 [features]
-default = ["window"]
+default = ["window", "live"]
 # The window shell: winit event loop and the wgpu renderer. Without it the
 # crate only builds element trees, which is all the headless tests need.
 window = ["lurq/winit", "lurq/wgpu"]
+# The client core behind the window (the module `live`): the engine's state
+# becomes the window's state, and the user's commands become requests.
+# Without it the window only shows fixture data.
+live = [
+    "dep:parties-core",
+    "dep:parties-store",
+    "dep:parties-identity",
+    "dep:parties-proto",
+    "dep:parties-transport",
+    "dep:tokio",
+]
 
 [dependencies]
 # The permission sets of roles and channel overrides, and the catalogue
@@ -29,11 +40,37 @@ phosphor-svgs = "0.5"
 # QR codes (MIT OR Apache-2.0): a join link as a picture a phone can scan.
 # Without its image output: the window draws the modules itself.
 qrcode = { version = "0.14", default-features = false }
+# `live`: the client engine. Its sessions, their state and its typed
+# requests are what the window is fed from.
+parties-core = { path = "../parties-core", optional = true }
+# `live`: the client database the engine owns (parties, identity keys,
+# settings), read for Home and Settings and written when the user changes
+# them.
+parties-store = { path = "../parties-store", optional = true }
+# `live`: a new identity and its recovery phrase, join links and codes, the
+# six words of a server key.
+parties-identity = { path = "../parties-identity", optional = true }
+# `live`: the messages of the wire schema, which the rows of a session's
+# state and the requests are.
+parties-proto = { path = "../parties-proto", optional = true }
+# `live`: the reasons a server refuses a sign-in with, to put them into
+# words.
+parties-transport = { path = "../parties-transport", optional = true }
+# `live`: the runtime the driver runs on (MIT): its task, the bounded queue
+# of effects, the timer of the notices.
+tokio = { version = "1.44", default-features = false, features = ["macros", "rt", "sync", "time"], optional = true }
 
 [dev-dependencies]
 # The example saves frames (`--capture`), prints frame timings (`--profile`)
 # and can draw with lurq's own Direct3D 12 renderer (`--renderer dx12`).
 lurq = { version = "0.61", features = ["screenshot", "perf_profile", "dx12"] }
+# The tests of `live` run the engine against a scripted server in one
+# process, on several worker threads so that the two ends really run
+# concurrently.
+tokio = { version = "1.44", default-features = false, features = ["macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
+# The synthetic audio devices the tests of `live` run on: a microphone a
+# test feeds and speakers nobody hears. No device of the machine is opened.
+parties-audio = { path = "../parties-audio" }
 
 [[example]]
 name = "glass_shell"

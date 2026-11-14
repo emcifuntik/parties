@@ -1,0 +1,499 @@
+//! The projection: from the engine's state, the rows of the client database
+//! and the view state to everything the window shows.
+//!
+//! A pure function. No I/O and no clock: the time is an argument. Every
+//! list has one order that depends on the rows and not on the order they
+//! arrived in: channels by position and id, roles by rank, people by name
+//! and id, parties as the database lists them.
+
+mod admin;
+mod party;
+
+use parties_core::ConnectionState;
+use parties_proto::v2::ChannelKind;
+use parties_store::settings as stored;
+
+pub(in crate::live) use self::admin::{
+    OWNER_ROW, admin_channel, channel_row, overrides, role_color, role_draft, role_list, wire_color,
+};
+use self::party::PartyView;
+use super::limits::ROOM_PREVIEW_AVATARS;
+use super::lists;
+use super::source::{PartyData, SessionSource, Sources};
+use super::text;
+use super::view::ViewState;
+use crate::model::{
+    AppSettings, AppSwitch, Avatar, CenterView, ChannelId, Chat, CodecChoice, Home, IdentityCard,
+    InputMode, KeyStorage, Keys, MemberList, PartyCard, PartyHeader, PartyIcon, PartyId, PartyLink,
+    PartyName, PartyTab, Presence, Profile, Reconnecting, RoomPreview, SelfState, ShellState,
+    Streams, Switcher, UpdateChannel, UserId, VideoSettings, View, VoiceSettings,
+};
+use crate::theme::LightId;
+
+/// Everything the main window shows, at `now_ms` (milliseconds since the
+/// Unix epoch).
+pub fn project(sources: &Sources, view: &ViewState, now_ms: i64) -> ShellState {
+    let front = view.front.and_then(|party| sources.session_of(party));
+    let party = front.map(|session| PartyView::new(session, sources, view, now_ms));
+    let settings = &sources.client.settings;
+    let shown = shown_view(sources, view);
+
+    ShellState {
+        light: light_id(settings.appearance.light),
+        backdrop_blur: settings.appearance.backdrop_blur,
+        switcher: Switcher {
+            view: shown,
+            parties: sources
+                .client
+                .parties
+                .iter()
+                .map(|record| PartyTab {
+                    id: PartyId(record.id),
+                    name: sources.party_name(record.id),
+                    icon: record.icon,
+                    reachable: reachable(sources, view, record.id),
+                })
+                .collect(),
+            connected: front.and_then(|session| session.party).map(PartyId),
+        },
+        // Nothing looks for updates yet.
+        update: None,
+        onboarding: view.onboarding.clone(),
+        home: home(sources, view, now_ms),
+        join: view.join.clone(),
+        trust: view.trust.clone(),
+        settings_page: view.settings_page,
+        profile: profile(sources, view),
+        keys: Keys {
+            keys: sources
+                .client
+                .identity
+                .iter()
+                .flat_map(|identity| &identity.keys)
+                .map(|key| key.entry(now_ms))
+                .collect(),
+            always_ask_hardware_key: settings.account.hardware_key_only,
+        },
+        voice: voice_settings(sources, view),
+        video: video_settings(&settings.video, view.camera_preview),
+        hotkeys: view.hotkeys.clone(),
+        app: app_settings(&settings.app),
+        party: party.as_ref().map_or_else(no_party, PartyView::header),
+        party_settings: view.party_settings.filter(|_| party.is_some()),
+        party_admin: admin::party_admin(party.as_ref(), view, now_ms),
+        voice_rooms: party.as_ref().map_or_else(Vec::new, PartyView::voice_rooms),
+        text_channels: party
+            .as_ref()
+            .map_or_else(Vec::new, PartyView::text_channels),
+        selected_channel: ChannelId(
+            party
+                .as_ref()
+                .and_then(PartyView::selected_channel)
+                .unwrap_or(0),
+        ),
+        center: match (&party, view.center) {
+            (Some(party), CenterView::Room) if party.own_room().is_some() => CenterView::Room,
+            _ => CenterView::Chat,
+        },
+        // No media plane yet: nothing can be watched.
+        stream_view: None,
+        chat: party.as_ref().map_or_else(no_chat, PartyView::chat),
+        draft: view.draft.clone(),
+        members: party.as_ref().map_or_else(
+            || MemberList {
+                groups: Vec::new(),
+                hidden: 0,
+            },
+            PartyView::member_list,
+        ),
+        member_search: view.member_search.clone(),
+        members_panel_open: view.members_panel_open,
+        me: party
+            .as_ref()
+            .map_or_else(|| nobody(sources), PartyView::me),
+        open_menu: view.open_menu,
+        party_menu_open: view.party_menu_open && party.is_some(),
+        prompt: view.prompt.clone(),
+        key_dialog: view.key_dialog.clone(),
+        // No capture sources yet: the share dialog never opens.
+        share: None,
+        channel_menu: view
+            .channel_menu
+            .filter(|channel| party.as_ref().is_some_and(|party| party.has(*channel))),
+        renaming: view.renaming.clone().filter(|_| party.is_some()),
+        profile_card: view
+            .profile_card
+            .and_then(|user| party.as_ref()?.profile_card(user)),
+        reconnecting: reconnecting(sources, view),
+        toasts: view
+            .toasts
+            .iter()
+            .map(|entry| entry.toast.clone())
+            .collect(),
+        crop: view.crop.clone(),
+        open_list: lists::open_list(sources, view),
+    }
+}
+
+/// The view the window is on: a party view needs its party in the list.
+fn shown_view(sources: &Sources, view: &ViewState) -> View {
+    match view.view {
+        View::Party(PartyId(id)) if sources.party(id).is_none() => View::Home,
+        other => other,
+    }
+}
+
+/// Whether a party's tile is lit: it is dimmed while the client knows that
+/// it cannot reach the party.
+fn reachable(sources: &Sources, view: &ViewState, party: u64) -> bool {
+    match sources.session_of(party) {
+        Some(session) => session.data.connection.is_connected(),
+        None => !view.unreachable.contains(&party),
+    }
+}
+
+/// How many members of the mirrored directory are not offline.
+fn online_count(data: &PartyData) -> u32 {
+    let listed = data
+        .members
+        .values()
+        .filter(|member| party::presence(member.presence) != Presence::Offline)
+        .count();
+    // The user is connected, whether or not the directory lists them.
+    let own = usize::from(!data.members.contains(data.user_id));
+    u32::try_from(listed + own).unwrap_or(u32::MAX)
+}
+
+/// How many people the party admits; without a limit, how many it has.
+fn capacity(data: &PartyData) -> u32 {
+    if data.settings.max_members > 0 {
+        data.settings.max_members
+    } else {
+        data.member_count
+    }
+}
+
+/// Whether a new identity needs more than the address to get in.
+fn locked(data: &PartyData) -> bool {
+    use parties_proto::v2::JoinPolicy;
+    !matches!(
+        JoinPolicy::try_from(data.settings.join_policy),
+        Ok(JoinPolicy::Open | JoinPolicy::Unspecified)
+    )
+}
+
+fn link(session: Option<&SessionSource>, view: &ViewState, party: u64, last: String) -> PartyLink {
+    match session.map(|session| &session.data) {
+        Some(data) => match &data.connection {
+            ConnectionState::Connected => PartyLink::Connected {
+                online: online_count(data),
+                capacity: capacity(data),
+                // 0 until the transport has an estimate.
+                latency_ms: data.latency_ms().unwrap_or(0),
+            },
+            ConnectionState::Reconnecting { attempt, .. } => {
+                PartyLink::Reconnecting { attempt: *attempt }
+            }
+            ConnectionState::Disconnected(_) => PartyLink::Offline { last_seen: last },
+        },
+        None if view.connecting.contains(&party) => PartyLink::Reconnecting { attempt: 1 },
+        None => PartyLink::Offline { last_seen: last },
+    }
+}
+
+fn home(sources: &Sources, view: &ViewState, now_ms: i64) -> Home {
+    let parties = sources
+        .client
+        .parties
+        .iter()
+        .map(|record| {
+            let session = sources.session_of(record.id);
+            let last = record
+                .last_connected_ms
+                .map_or_else(|| "never".to_owned(), |then| text::ago(now_ms, then));
+            let connected = session.filter(|session| session.data.connection.is_connected());
+            PartyCard {
+                id: PartyId(record.id),
+                name: sources.party_name(record.id),
+                icon: record.icon,
+                address: record.address.clone(),
+                locked: session.is_some_and(|session| locked(&session.data)),
+                link: link(session, view, record.id, last),
+                rooms: connected.map_or_else(Vec::new, |session| room_previews(&session.data)),
+            }
+        })
+        .collect();
+    Home {
+        parties,
+        identity: IdentityCard {
+            fingerprint: sources
+                .client
+                .identity
+                .as_ref()
+                .and_then(|identity| identity.fingerprint.as_ref())
+                .map(text::short_fingerprint)
+                .unwrap_or_default(),
+            key: sources
+                .client
+                .identity
+                .as_ref()
+                .map_or(KeyStorage::Device, |identity| identity.storage),
+        },
+        join_code: view.home_join_code.clone(),
+    }
+}
+
+/// The voice rooms with people in them, as a party row previews them.
+fn room_previews(data: &PartyData) -> Vec<RoomPreview> {
+    data.channels_of(ChannelKind::Voice)
+        .into_iter()
+        .filter_map(|room| {
+            let people = party::people_in(data, room.id);
+            if people.is_empty() {
+                return None;
+            }
+            Some(RoomPreview {
+                name: room.name.clone(),
+                avatars: people
+                    .iter()
+                    .take(ROOM_PREVIEW_AVATARS)
+                    .map(|user| Avatar::monogram(data.member_name(*user)))
+                    .collect(),
+                people: u32::try_from(people.len()).unwrap_or(u32::MAX),
+            })
+        })
+        .collect()
+}
+
+fn profile(sources: &Sources, view: &ViewState) -> Profile {
+    Profile {
+        // Pictures have no source yet.
+        picture: None,
+        display_name: view.display_name.clone(),
+        party_names: sources
+            .client
+            .parties
+            .iter()
+            .map(|record| {
+                let session = sources.session_of(record.id);
+                let nickname = match session {
+                    Some(session) => Some(session.data.own().nickname.clone()),
+                    None => record.nickname.clone(),
+                }
+                .filter(|nickname| !nickname.is_empty());
+                PartyName {
+                    party: PartyId(record.id),
+                    party_name: sources.party_name(record.id),
+                    icon: record.icon,
+                    connected: session
+                        .is_some_and(|session| session.data.connection.is_connected()),
+                    nickname,
+                }
+            })
+            .collect(),
+    }
+}
+
+/// The banner of a lost party: the party in front when it is the one, else
+/// the first session that is trying to get back.
+fn reconnecting(sources: &Sources, view: &ViewState) -> Option<Reconnecting> {
+    let trying = |session: &&SessionSource| {
+        matches!(
+            session.data.connection,
+            ConnectionState::Reconnecting { .. }
+        )
+    };
+    let session = view
+        .front
+        .and_then(|party| sources.session_of(party))
+        .filter(trying)
+        .or_else(|| sources.sessions.iter().find(trying))?;
+    let ConnectionState::Reconnecting { attempt, retry_in } = &session.data.connection else {
+        return None;
+    };
+    let data = &session.data;
+    Some(Reconnecting {
+        party: session
+            .party
+            .map(|party| sources.party_name(party))
+            .unwrap_or_else(|| data.settings.name.clone()),
+        attempt: *attempt,
+        next_try: text::in_span(*retry_in),
+        rejoin: data
+            .voice
+            .channel_id
+            .and_then(|room| data.channel(room, ChannelKind::Voice))
+            .map(|room| room.name.clone()),
+    })
+}
+
+/// The session whose reconnect the banner announces.
+pub fn reconnecting_session(sources: &Sources, view: &ViewState) -> Option<super::SessionKey> {
+    let trying = |session: &&SessionSource| {
+        matches!(
+            session.data.connection,
+            ConnectionState::Reconnecting { .. }
+        )
+    };
+    view.front
+        .and_then(|party| sources.session_of(party))
+        .filter(trying)
+        .or_else(|| sources.sessions.iter().find(trying))
+        .map(|session| session.key)
+}
+
+/// The header of a window that is on no party.
+fn no_party() -> PartyHeader {
+    PartyHeader {
+        name: String::new(),
+        icon: PartyIcon::Server,
+        locked: false,
+        owned: false,
+        online: 0,
+        capacity: 0,
+    }
+}
+
+fn no_chat() -> Chat {
+    Chat::new(ChannelId(0), "", "", Vec::new())
+}
+
+/// The user while no party is in front: the name of the profile.
+fn nobody(sources: &Sources) -> SelfState {
+    let name = sources.client.settings.account.display_name.clone();
+    SelfState {
+        user: UserId(0),
+        avatar: Avatar::monogram(&name),
+        name,
+        presence: Presence::Online,
+        room: None,
+        latency_ms: None,
+        muted: false,
+        deafened: false,
+        streams: Streams::default(),
+    }
+}
+
+/// The light the database names.
+pub fn light_id(light: stored::Light) -> LightId {
+    LightId::from_name(light.name()).unwrap_or_default()
+}
+
+/// The light as the database names it.
+pub fn stored_light(light: LightId) -> stored::Light {
+    stored::Light::from_name(&light.name().to_ascii_lowercase()).unwrap_or(stored::defaults::LIGHT)
+}
+
+/// What the name of a device setting shows: the device, or that the
+/// system's default is followed.
+fn device(name: Option<&String>) -> String {
+    name.cloned().unwrap_or_else(|| "System default".to_owned())
+}
+
+/// The sensitivity of the input gate in dB, as its slider holds it: the
+/// engine has it as a position on the meter, whose floor is -60 dB.
+pub fn sensitivity_db(position: f32) -> i32 {
+    let floor = VoiceSettings::METER_FLOOR_DB as f32;
+    (position.clamp(0.0, 1.0) * -floor + floor).round() as i32
+}
+
+/// A volume in percent, as its slider holds it: the engine has 1 for the
+/// sound as it is.
+pub fn volume_percent(volume: f32) -> i32 {
+    (volume.max(0.0) * 100.0).round() as i32
+}
+
+/// Whether the input meter is in view: the Voice and audio page is.
+pub fn meter_in_view(view: &ViewState) -> bool {
+    view.onboarding.is_none()
+        && view.view == View::Settings
+        && view.settings_page == crate::model::SettingsPage::VoiceAndAudio
+}
+
+fn voice_settings(sources: &Sources, view: &ViewState) -> VoiceSettings {
+    let audio = &sources.audio;
+    let stored = &sources.client.settings.voice;
+    VoiceSettings {
+        input_device: lists::device_label(&audio.input),
+        output_device: lists::device_label(&audio.output),
+        input_mode: match audio.settings.input_mode {
+            stored::InputMode::VoiceActivity => InputMode::VoiceActivity,
+            stored::InputMode::PushToTalk => InputMode::PushToTalk,
+        },
+        // The meter runs while its page is in view; elsewhere there is
+        // nothing to show.
+        input_level: if meter_in_view(view) {
+            audio.level.clamp(0.0, 1.0)
+        } else {
+            0.0
+        },
+        sensitivity_db: sensitivity_db(audio.settings.sensitivity),
+        noise_suppression: audio.settings.noise_suppression,
+        // Kept by the database and not yet used by the engine.
+        echo_cancellation: stored.echo_cancellation,
+        automatic_gain: stored.automatic_gain,
+        output_volume: volume_percent(audio.settings.output_volume),
+    }
+}
+
+fn video_settings(video: &stored::VideoSettings, camera_preview: bool) -> VideoSettings {
+    VideoSettings {
+        camera: device(video.camera_device.as_ref()),
+        camera_resolution: lists::camera_resolution_label(video.camera_resolution),
+        camera_frame_rate: lists::frame_rate_label(video.camera_frame_rate),
+        camera_preview,
+        codec: match video.codec {
+            stored::CodecChoice::Automatic => CodecChoice::Automatic,
+            stored::CodecChoice::Av1 => CodecChoice::Av1,
+            stored::CodecChoice::H265 => CodecChoice::H265,
+            stored::CodecChoice::H264 => CodecChoice::H264,
+        },
+        // No encoder is looked for yet.
+        encoder: String::new(),
+        share_resolution: lists::share_scale_label(video.share_scale).to_owned(),
+        share_frame_rate: lists::frame_rate_label(video.share_frame_rate),
+        share_bitrate_mbps: mbps(video.share_bitrate_kbps),
+        share_audio: video.share_audio,
+    }
+}
+
+/// A bitrate in whole Mbps, as the slider of the page holds it.
+pub fn mbps(kbps: u32) -> i32 {
+    i32::try_from((kbps.saturating_add(500) / 1000).max(1)).unwrap_or(i32::MAX)
+}
+
+fn app_settings(app: &stored::AppSettings) -> AppSettings {
+    let switches = [
+        (AppSwitch::NotifyMentions, app.notify_mentions),
+        (AppSwitch::NotifyRoomJoins, app.notify_room_joins),
+        (AppSwitch::NotifyStreams, app.notify_streams),
+        (AppSwitch::InstallUpdates, app.install_updates),
+        (AppSwitch::StartWithSystem, app.start_with_system),
+        (AppSwitch::StartMinimised, app.start_minimised),
+        (AppSwitch::CloseToTray, app.close_to_tray),
+        (AppSwitch::DiagnosticsOverlay, app.diagnostics_overlay),
+    ];
+    let version = env!("CARGO_PKG_VERSION");
+    AppSettings {
+        switches: switches
+            .into_iter()
+            .filter(|(_, on)| *on)
+            .map(|(switch, _)| switch)
+            .collect(),
+        notification_sound: app.notification_sound.clone(),
+        update_channel: match app.update_channel {
+            stored::UpdateChannel::Stable => UpdateChannel::Stable,
+            stored::UpdateChannel::Beta => UpdateChannel::Beta,
+        },
+        version: version.to_owned(),
+        // Nothing looks for updates yet.
+        update_state: String::new(),
+        last_checked: String::new(),
+        // The one language there is until the interface is translated.
+        language: lists::LANGUAGE.to_owned(),
+        build: format!("Parties {version}"),
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,668 @@
+//! A server with voice rooms, for the voice tests.
+//!
+//! [`TestServer`](super::TestServer) follows a script: a test reads each
+//! request and answers it by hand. That is right for the control plane and
+//! useless for voice, where several engines have to be in one room and
+//! hear each other. [`RoomServer`] is the other kind of test server: it
+//! keeps a small world and answers by itself.
+//!
+//! What it does of `docs/rust-rewrite/03-protocol-v2.md`:
+//!
+//! - **Admission.** Everyone is admitted. A user id belongs to an identity
+//!   key, so a client that reconnects is the same member. The snapshot is
+//!   the world at that moment.
+//! - **Voice.** `JoinVoice`, `LeaveVoice`, `SetVoiceState` and
+//!   `PublishTrack` change the world; every session is told with the
+//!   events of the protocol. Every other request is acknowledged.
+//! - **Audio.** A datagram of a session is forwarded, as the same bytes,
+//!   to every other session in its room that is not deafened, when its
+//!   track is the sender's and the sender is neither muted nor
+//!   server-muted (section 6.2).
+//!
+//! What it does for tests only: it counts what each member sent and what
+//! was forwarded, it can mute and deafen members as a moderator would, it
+//! can refuse changes of the voice state, forward audio into rooms it does
+//! not belong in ("leaky"), send any datagram to a member, and close every
+//! connection with a close code.
+//!
+//! `parties_testkit::ForwardingServer` was the other candidate. It
+//! forwards audio and video for the transport spike, but it keeps no
+//! rooms, sends no events and assigns no voice tracks, so an engine that
+//! mirrors the server's state would see an empty world there.
+
+use core::net::SocketAddr;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use parties_identity::{JoinLink, PublicKey};
+use parties_proto::bytes::Bytes;
+use parties_proto::codes::CloseCode;
+use parties_proto::media::Datagram;
+use parties_proto::v2::client_frame::Body;
+use parties_proto::v2::{
+    self, AuthOk, ChannelKind, ChannelPermissions, ClientFrame, Event, JoinPolicy,
+    JoinRequirements, Member, PublishTrackResult, Ready, Response, Role, ServerFrame,
+    ServerSettings, Status, StatusCode, Track, TrackKind, VoiceState, event, response,
+};
+use parties_transport::handshake::server::{Admission, AdmissionRequest, ServerInfo};
+use parties_transport::{
+    Connection, FrameReader, FrameWriter, ReadyFrames, ServerConfig, ServerEndpoint, ServerIdentity,
+};
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+
+use super::{EVERYONE, GENERAL, LOBBY, channel, key, member};
+
+/// A second voice room.
+pub const STAGE: u64 = 52;
+
+/// The user id of the first member; the next ones follow.
+pub const FIRST_USER: u64 = 1_000;
+
+/// How many frames may wait for one session. A test never comes near it.
+const OUTBOX: usize = 1_024;
+
+fn lock(world: &Mutex<World>) -> MutexGuard<'_, World> {
+    world.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What the server counted for one member.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Traffic {
+    /// Audio datagrams the member's sessions sent.
+    pub received: u64,
+    /// Of those, the ones that were forwarded to someone.
+    pub forwarded: u64,
+}
+
+struct Session {
+    user_id: u64,
+    /// Set once the handshake is done.
+    connection: Option<Connection>,
+    outbox: mpsc::Sender<ServerFrame>,
+    channel: Option<u64>,
+    self_muted: bool,
+    self_deafened: bool,
+    track: Option<u32>,
+}
+
+struct World {
+    name: String,
+    /// Who is who: one user id per identity key.
+    users: Vec<(PublicKey, u64)>,
+    members: BTreeMap<u64, Member>,
+    sessions: BTreeMap<u64, Session>,
+    traffic: BTreeMap<u64, Traffic>,
+    next_session: u64,
+    next_track: u32,
+    /// The sequence number of the last event.
+    seq: u64,
+    /// Forward audio to every session, whatever room it is in and
+    /// deafened or not.
+    leaky: bool,
+    /// Answer `SetVoiceState` with this instead of carrying it out.
+    refuse_voice_state: Option<StatusCode>,
+    /// Answer `PublishTrack` with this instead of carrying it out.
+    refuse_tracks: Option<StatusCode>,
+}
+
+impl World {
+    /// Queues a frame for one session. A session that does not read is a
+    /// defect of the test.
+    fn send(&self, session_id: u64, frame: ServerFrame) {
+        if let Some(session) = self.sessions.get(&session_id) {
+            session
+                .outbox
+                .try_send(frame)
+                .expect("the session reads its frames");
+        }
+    }
+
+    /// Tells every session about something that happened.
+    fn broadcast(&mut self, body: event::Body) {
+        self.seq += 1;
+        let frame: ServerFrame = Event {
+            seq: self.seq,
+            body: Some(body),
+        }
+        .into();
+        for session in self.sessions.values() {
+            // A session that is gone and not yet removed misses nothing.
+            let _ = session.outbox.try_send(frame.clone());
+        }
+    }
+
+    fn respond(&self, session_id: u64, request_id: u32, payload: Option<response::Payload>) {
+        self.send(
+            session_id,
+            Response {
+                request_id,
+                status: None,
+                payload,
+            }
+            .into(),
+        );
+    }
+
+    fn refuse(&self, session_id: u64, request_id: u32, code: StatusCode) {
+        self.send(
+            session_id,
+            Response {
+                request_id,
+                status: Some(Status {
+                    code: code as i32,
+                    ..Status::default()
+                }),
+                payload: None,
+            }
+            .into(),
+        );
+    }
+
+    fn voice_state(&self, session_id: u64) -> Option<VoiceState> {
+        let session = self.sessions.get(&session_id)?;
+        Some(VoiceState {
+            session_id,
+            user_id: session.user_id,
+            channel_id: session.channel?,
+            self_muted: session.self_muted,
+            self_deafened: session.self_deafened,
+            ..VoiceState::default()
+        })
+    }
+
+    fn track_of(&self, session_id: u64) -> Option<Track> {
+        let session = self.sessions.get(&session_id)?;
+        Some(Track {
+            id: session.track?,
+            kind: TrackKind::Voice as i32,
+            session_id,
+            user_id: session.user_id,
+            channel_id: session.channel?,
+            ..Track::default()
+        })
+    }
+
+    /// The snapshot a session gets when it is admitted.
+    fn ready(&self, user_id: u64) -> Ready {
+        Ready {
+            seq: self.seq,
+            settings: Some(ServerSettings {
+                revision: 1,
+                name: self.name.clone(),
+                ..ServerSettings::default()
+            }),
+            owner_id: 1,
+            everyone_role_id: EVERYONE,
+            me: self.members.get(&user_id).cloned(),
+            roles: vec![Role {
+                id: EVERYONE,
+                name: "@everyone".to_owned(),
+                ..Role::default()
+            }],
+            channels: vec![
+                channel(LOBBY, ChannelKind::Voice, "Lobby"),
+                channel(GENERAL, ChannelKind::Text, "general"),
+                channel(STAGE, ChannelKind::Voice, "Stage"),
+            ],
+            channel_permissions: vec![ChannelPermissions {
+                channel_id: LOBBY,
+                permissions: 0x3,
+            }],
+            members: self.members.values().cloned().collect(),
+            member_count: self.members.len() as u32,
+            voice_states: self
+                .sessions
+                .keys()
+                .filter_map(|session_id| self.voice_state(*session_id))
+                .collect(),
+            tracks: self
+                .sessions
+                .keys()
+                .filter_map(|session_id| self.track_of(*session_id))
+                .collect(),
+            ..Ready::default()
+        }
+    }
+
+    /// Takes a session out of its voice room and says so.
+    fn leave(&mut self, session_id: u64) {
+        let Some(session) = self.sessions.get_mut(&session_id) else {
+            return;
+        };
+        let track = session.track.take();
+        let Some(_) = session.channel.take() else {
+            return;
+        };
+        let user_id = session.user_id;
+        if let Some(track_id) = track {
+            self.broadcast(event::Body::TrackUnpublished(v2::TrackUnpublished {
+                track_id,
+            }));
+        }
+        self.broadcast(event::Body::VoiceStateUpdated(v2::VoiceStateUpdated {
+            state: Some(VoiceState {
+                session_id,
+                user_id,
+                channel_id: 0,
+                ..VoiceState::default()
+            }),
+        }));
+    }
+
+    fn say_voice_state(&mut self, session_id: u64) {
+        if let Some(state) = self.voice_state(session_id) {
+            self.broadcast(event::Body::VoiceStateUpdated(v2::VoiceStateUpdated {
+                state: Some(state),
+            }));
+        }
+    }
+
+    /// Carries out one request.
+    fn request(&mut self, session_id: u64, frame: ClientFrame) {
+        let id = frame.request_id;
+        match frame.body {
+            Some(Body::JoinVoice(join)) => {
+                if ![LOBBY, STAGE].contains(&join.channel_id) {
+                    self.refuse(session_id, id, StatusCode::NotFound);
+                    return;
+                }
+                self.leave(session_id);
+                if let Some(session) = self.sessions.get_mut(&session_id) {
+                    session.channel = Some(join.channel_id);
+                    session.self_muted = join.self_muted;
+                    session.self_deafened = join.self_deafened;
+                }
+                self.respond(session_id, id, None);
+                self.say_voice_state(session_id);
+            }
+            Some(Body::LeaveVoice(_)) => {
+                self.leave(session_id);
+                self.respond(session_id, id, None);
+            }
+            Some(Body::SetVoiceState(flags)) => {
+                if let Some(code) = self.refuse_voice_state {
+                    self.refuse(session_id, id, code);
+                    return;
+                }
+                if let Some(session) = self.sessions.get_mut(&session_id) {
+                    session.self_muted = flags.self_muted.unwrap_or(session.self_muted);
+                    session.self_deafened = flags.self_deafened.unwrap_or(session.self_deafened);
+                }
+                self.respond(session_id, id, None);
+                self.say_voice_state(session_id);
+            }
+            Some(Body::PublishTrack(publish)) => {
+                if let Some(code) = self.refuse_tracks {
+                    self.refuse(session_id, id, code);
+                    return;
+                }
+                let in_room = self
+                    .sessions
+                    .get(&session_id)
+                    .is_some_and(|session| session.channel.is_some());
+                if !in_room || publish.kind != TrackKind::Voice as i32 {
+                    self.refuse(session_id, id, StatusCode::FailedPrecondition);
+                    return;
+                }
+                self.next_track += 1;
+                let track_id = self.next_track;
+                if let Some(session) = self.sessions.get_mut(&session_id) {
+                    session.track = Some(track_id);
+                }
+                let track = self.track_of(session_id);
+                self.respond(
+                    session_id,
+                    id,
+                    Some(response::Payload::PublishTrack(PublishTrackResult {
+                        track,
+                    })),
+                );
+                self.broadcast(event::Body::TrackPublished(v2::TrackPublished { track }));
+            }
+            // Everything else is acknowledged.
+            _ => self.respond(session_id, id, None),
+        }
+    }
+
+    /// Decides who gets a datagram of a session.
+    fn forward(&mut self, session_id: u64, datagram: &[u8]) -> Vec<Connection> {
+        let Some(sender) = self.sessions.get(&session_id) else {
+            return Vec::new();
+        };
+        let Ok(Datagram::Audio(audio)) = Datagram::decode(datagram) else {
+            return Vec::new();
+        };
+        let user_id = sender.user_id;
+        let traffic = self.traffic.entry(user_id).or_default();
+        traffic.received += 1;
+        let server_muted = self
+            .members
+            .get(&user_id)
+            .is_some_and(|member| member.server_muted);
+        let allowed = sender.track == Some(audio.header.track.0)
+            && sender.channel.is_some()
+            && !sender.self_muted
+            && !server_muted;
+        if !allowed {
+            return Vec::new();
+        }
+        let recipients: Vec<Connection> = self
+            .sessions
+            .iter()
+            .filter(|(other, recipient)| {
+                let deafened = recipient.self_deafened
+                    || self
+                        .members
+                        .get(&recipient.user_id)
+                        .is_some_and(|member| member.server_deafened);
+                **other != session_id
+                    && (self.leaky || (recipient.channel == sender.channel && !deafened))
+            })
+            .filter_map(|(_, recipient)| recipient.connection.clone())
+            .collect();
+        if !recipients.is_empty() {
+            traffic.forwarded += 1;
+        }
+        recipients
+    }
+
+    /// A session is gone: its voice goes with it.
+    fn gone(&mut self, session_id: u64) {
+        self.leave(session_id);
+        self.sessions.remove(&session_id);
+    }
+
+    fn update_member(&mut self, user_id: u64, change: impl FnOnce(&mut Member)) {
+        let Some(member) = self.members.get_mut(&user_id) else {
+            panic!("there is no member {user_id}");
+        };
+        change(member);
+        let member = member.clone();
+        self.broadcast(event::Body::MemberUpdated(v2::MemberUpdated {
+            member: Some(member),
+        }));
+    }
+}
+
+/// A server with voice rooms. See the module documentation.
+pub struct RoomServer {
+    endpoint: Arc<ServerEndpoint>,
+    pub address: SocketAddr,
+    pub key: PublicKey,
+    world: Arc<Mutex<World>>,
+    accepting: JoinHandle<()>,
+}
+
+impl RoomServer {
+    /// Starts a server with the identity key of `seed`.
+    pub fn start(seed: u8, name: &str) -> Self {
+        let identity =
+            ServerIdentity::self_signed(Arc::new(key(seed))).expect("a certificate of the key");
+        let public_key = *identity.public_key();
+        let endpoint = Arc::new(
+            ServerEndpoint::bind(
+                SocketAddr::from(([127, 0, 0, 1], 0)),
+                identity,
+                ServerConfig::default(),
+            )
+            .expect("a loopback socket"),
+        );
+        let address = endpoint.local_addr().expect("the bound address");
+        let world = Arc::new(Mutex::new(World {
+            name: name.to_owned(),
+            users: Vec::new(),
+            members: BTreeMap::new(),
+            sessions: BTreeMap::new(),
+            traffic: BTreeMap::new(),
+            next_session: 70,
+            next_track: 0,
+            seq: 10,
+            leaky: false,
+            refuse_voice_state: None,
+            refuse_tracks: None,
+        }));
+        let open = JoinRequirements {
+            policy: JoinPolicy::Open.into(),
+            ..JoinRequirements::default()
+        };
+        let info = ServerInfo::new(name, open).expect("a short name fits HelloAck");
+        let accepting = tokio::spawn(accept(Arc::clone(&endpoint), Arc::clone(&world), info));
+        Self {
+            endpoint,
+            address,
+            key: public_key,
+            world,
+            accepting,
+        }
+    }
+
+    /// A join link to the server.
+    pub fn link(&self) -> JoinLink {
+        self.link_at(self.address)
+    }
+
+    /// A join link to the server by way of another address: a relay in
+    /// front of it.
+    pub fn link_at(&self, address: SocketAddr) -> JoinLink {
+        format!("parties://{address}#k={}", self.key)
+            .parse()
+            .expect("a join link")
+    }
+
+    /// What the server counted for a member.
+    pub fn traffic(&self, user_id: u64) -> Traffic {
+        lock(&self.world)
+            .traffic
+            .get(&user_id)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// The members that are in a voice room, with the room.
+    pub fn in_voice(&self) -> Vec<(u64, u64)> {
+        let world = lock(&self.world);
+        let mut rooms: Vec<(u64, u64)> = world
+            .sessions
+            .values()
+            .filter_map(|session| Some((session.user_id, session.channel?)))
+            .collect();
+        rooms.sort_unstable();
+        rooms
+    }
+
+    /// Mutes a member as a moderator would, or ends that.
+    pub fn server_mute(&self, user_id: u64, muted: bool) {
+        lock(&self.world).update_member(user_id, |member| member.server_muted = muted);
+    }
+
+    /// Deafens a member as a moderator would, or ends that.
+    pub fn server_deafen(&self, user_id: u64, deafened: bool) {
+        lock(&self.world).update_member(user_id, |member| member.server_deafened = deafened);
+    }
+
+    /// Forwards audio to every session, whatever room it is in and
+    /// deafened or not: a server that gets its rooms wrong. What a client
+    /// does with audio it should not have got is then the client's to
+    /// show.
+    pub fn set_leaky(&self, leaky: bool) {
+        lock(&self.world).leaky = leaky;
+    }
+
+    /// Answers every `SetVoiceState` with `code` instead of carrying it
+    /// out, or stops doing so.
+    pub fn refuse_voice_state(&self, code: Option<StatusCode>) {
+        lock(&self.world).refuse_voice_state = code;
+    }
+
+    /// Answers every `PublishTrack` with `code`, or stops doing so.
+    pub fn refuse_tracks(&self, code: Option<StatusCode>) {
+        lock(&self.world).refuse_tracks = code;
+    }
+
+    /// The voice track of a member, once it has one.
+    pub fn track(&self, user_id: u64) -> Option<u32> {
+        lock(&self.world)
+            .sessions
+            .values()
+            .find(|session| session.user_id == user_id)
+            .and_then(|session| session.track)
+    }
+
+    /// Sends a datagram, whatever it holds, to the sessions of a member.
+    /// Returns whether the transport took it.
+    pub fn inject(&self, user_id: u64, datagram: Bytes) -> bool {
+        let connections: Vec<Connection> = lock(&self.world)
+            .sessions
+            .values()
+            .filter(|session| session.user_id == user_id)
+            .filter_map(|session| session.connection.clone())
+            .collect();
+        let mut taken = !connections.is_empty();
+        for connection in connections {
+            taken &= connection.send_datagram(datagram.clone()).is_ok();
+        }
+        taken
+    }
+
+    /// Closes every connection with a close code.
+    pub fn close_all(&self, code: CloseCode) {
+        let connections: Vec<Connection> = lock(&self.world)
+            .sessions
+            .values()
+            .filter_map(|session| session.connection.clone())
+            .collect();
+        for connection in connections {
+            connection.close(code);
+        }
+    }
+
+    /// Stops the server.
+    pub async fn shutdown(self) {
+        self.accepting.abort();
+        self.endpoint.shutdown().await;
+    }
+}
+
+/// What an admission made: the id of the session and the reading end of
+/// its outbox.
+type Admitted = (u64, mpsc::Receiver<ServerFrame>);
+
+/// Admits connections until the endpoint is closed.
+async fn accept(endpoint: Arc<ServerEndpoint>, world: Arc<Mutex<World>>, info: ServerInfo) {
+    while let Some(incoming) = endpoint.accept().await {
+        let world = Arc::clone(&world);
+        let info = info.clone();
+        tokio::spawn(async move {
+            let admitted: Arc<Mutex<Option<Admitted>>> = Arc::default();
+            let mut policy = {
+                let world = Arc::clone(&world);
+                let admitted = Arc::clone(&admitted);
+                move |request: AdmissionRequest| {
+                    let world = Arc::clone(&world);
+                    let admitted = Arc::clone(&admitted);
+                    async move {
+                        let mut world = lock(&world);
+                        let known = world
+                            .users
+                            .iter()
+                            .find(|(key, _)| *key == request.user_key)
+                            .map(|(_, user_id)| *user_id);
+                        let user_id = known.unwrap_or_else(|| {
+                            let user_id = FIRST_USER + world.users.len() as u64;
+                            world.users.push((request.user_key, user_id));
+                            let name = request.authenticate.display_name.clone();
+                            world.members.insert(user_id, member(user_id, &name));
+                            user_id
+                        });
+                        world.next_session += 1;
+                        let session_id = world.next_session;
+                        let ok = AuthOk {
+                            user_id,
+                            session_id,
+                            picture_wanted: false,
+                        };
+                        let ready = ReadyFrames::split(world.ready(user_id))
+                            .expect("the snapshot fits its frames");
+                        // Listed from now on, so that no event between the
+                        // snapshot and the end of the handshake is missed.
+                        let (outbox, frames) = mpsc::channel(OUTBOX);
+                        world.sessions.insert(
+                            session_id,
+                            Session {
+                                user_id,
+                                connection: None,
+                                outbox,
+                                channel: None,
+                                self_muted: false,
+                                self_deafened: false,
+                                track: None,
+                            },
+                        );
+                        *admitted.lock().expect("the admission") = Some((session_id, frames));
+                        if known.is_none() {
+                            let joined = world.members.get(&user_id).cloned();
+                            world.broadcast(event::Body::MemberJoined(v2::MemberJoined {
+                                member: joined,
+                            }));
+                        }
+                        Admission::admit(ok, ready)
+                    }
+                }
+            };
+            let handshake = incoming.accept().handshake(&info, &mut policy).await;
+            let taken = admitted.lock().expect("the admission").take();
+            let (Ok(session), Some((session_id, frames))) = (handshake, taken) else {
+                return;
+            };
+            if let Some(listed) = lock(&world).sessions.get_mut(&session_id) {
+                listed.connection = Some(session.connection.clone());
+            }
+            serve(
+                &world,
+                session_id,
+                session.connection,
+                session.control_tx,
+                session.control_rx,
+                frames,
+            )
+            .await;
+            lock(&world).gone(session_id);
+        });
+    }
+}
+
+/// Serves one session until its connection ends.
+async fn serve(
+    world: &Mutex<World>,
+    session_id: u64,
+    connection: Connection,
+    mut tx: FrameWriter<ServerFrame>,
+    mut rx: FrameReader<ClientFrame>,
+    mut frames: mpsc::Receiver<ServerFrame>,
+) {
+    loop {
+        tokio::select! {
+            frame = rx.next() => match frame {
+                Ok(Some(frame)) => lock(world).request(session_id, frame),
+                Ok(None) | Err(_) => return,
+            },
+            Some(frame) = frames.recv() => {
+                if tx.send(&frame).await.is_err() {
+                    return;
+                }
+            }
+            datagram = connection.read_datagram() => match datagram {
+                Ok(datagram) => {
+                    let recipients = lock(world).forward(session_id, datagram.bytes());
+                    // The same bytes to everyone: one buffer, shared.
+                    let bytes = datagram.into_bytes();
+                    for recipient in recipients {
+                        let _ = recipient.send_datagram(bytes.clone());
+                    }
+                }
+                Err(_) => return,
+            },
+        }
+    }
+}

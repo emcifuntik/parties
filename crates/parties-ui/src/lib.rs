@@ -10,7 +10,10 @@
 //! - [`components`]: the views, rooted at [`Shell`].
 //! - [`theme`]: lights, colour tokens and typography roles.
 //! - [`fixtures`]: the design's chat window as data, and an in-memory
-//!   stand-in for the client core, until the real one exists.
+//!   stand-in for the client core.
+//! - [`live`] (feature `live`): the client core behind the window. It turns
+//!   the state of a `parties_core::Engine` into a [`ShellState`] and the
+//!   user's commands into requests.
 //! - [`window`] (feature `window`): the frameless window the shell runs in.
 //!
 //! ```no_run
@@ -24,6 +27,8 @@
 pub mod commands;
 pub mod components;
 pub mod fixtures;
+#[cfg(feature = "live")]
+pub mod live;
 pub mod model;
 pub mod theme;
 pub mod view_model;

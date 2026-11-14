@@ -32,11 +32,15 @@
 > executable with configuration, the data directory and the first run),
 > `parties-store` (what the client keeps
 > between runs: the client database, the keystore for identity keys, the
-> import from 1.x) and `parties-ui` (the Glass window on fixture data: a
-> party with its voice room, its menu and its settings, Home, Settings, the
-> join flow). A client engine joins a real server process in the server's
-> tests; the window still runs on fixture data, and the server query,
-> metrics and scheduled backups are not there yet. Measured with the test
+> import from 1.x) and `parties-ui` (the Glass window: a party with its
+> voice room, its chat, its menu and its settings, Home, Settings, the join
+> flow and the first run; on fixture data, or fed by the engine through its
+> module `live`: Home, the join and trust flow, a party with its rooms and
+> members, who is speaking, devices and levels, the party's settings; the
+> chat, pictures and video have no source in the engine yet). A client
+> engine joins a real server process in the server's tests. No executable
+> puts the window and the engine together yet, and the server query,
+> metrics and scheduled backups are not there. Measured with the test
 > kit, no
 > stock congestion controller of the QUIC library passes all ten video
 > scenarios. A controller of our own for media is in `parties-transport`

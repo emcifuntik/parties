@@ -1,0 +1,525 @@
+//! The lists behind the fields that show one of several choices: what each
+//! one offers, which choice is in use, and where a choice goes.
+//!
+//! A list has a source, or it does not open. The settings the client
+//! database keeps as one of a few values offer those values; the lists of a
+//! party's settings offer what the session mirrors and send a request. The
+//! lists of devices, of notification sounds and of the share dialog have no
+//! source yet: [`listed`] gives `None` for them.
+
+use core::time::Duration;
+
+use parties_core::{DeviceChoice, DeviceState};
+use parties_proto::v2::{self, ChannelKind};
+use parties_store::settings as stored;
+
+use super::effect::{Effect, PartyRequest, Then};
+use super::project::{admin_channel, channel_row, role_list};
+use super::route::{ask, front, save};
+use super::source::{PartyData, Sources};
+use super::view::ViewState;
+use crate::model::{
+    AdminChannel, JoinPolicy, ListField, NewJoinCode, OpenList, Prompt, Role, RoleKind,
+};
+
+/// How many people a voice room can be limited to, as the lists offer it.
+/// The first entry is no limit.
+const USER_LIMITS: [(&str, u32); 6] = [
+    ("No limit", 0),
+    ("2", 2),
+    ("5", 5),
+    ("10", 10),
+    ("25", 25),
+    ("50", 50),
+];
+
+/// How long a new join code can live, as the lists offer it, with the
+/// lifetime in seconds.
+const CODE_LIFETIMES: [(&str, u32); 4] = [
+    ("1 hour", 3600),
+    ("24 hours", 86_400),
+    ("7 days", 7 * 86_400),
+    ("30 days", 30 * 86_400),
+];
+
+/// How many unused join codes one member may hold, as the list offers it.
+/// 0 on the wire is no limit.
+const CODES_PER_MEMBER: [(&str, u32); 5] = [
+    ("1 code", 1),
+    ("3 codes", 3),
+    ("5 codes", 5),
+    ("10 codes", 10),
+    ("No limit", 0),
+];
+
+const JOIN_POLICIES: [(JoinPolicy, v2::JoinPolicy); 4] = [
+    (JoinPolicy::Open, v2::JoinPolicy::Open),
+    (JoinPolicy::Password, v2::JoinPolicy::Password),
+    (JoinPolicy::JoinCode, v2::JoinPolicy::JoinCode),
+    (JoinPolicy::Approval, v2::JoinPolicy::Approval),
+];
+
+/// The language of the interface: the one there is until it is translated.
+pub const LANGUAGE: &str = "English";
+
+/// "1280 \u{d7} 720 (720p)".
+pub fn camera_resolution_label(resolution: stored::CameraResolution) -> String {
+    let height = resolution.height();
+    let width = match resolution {
+        stored::CameraResolution::P480 => 640,
+        stored::CameraResolution::P720 => 1280,
+        stored::CameraResolution::P1080 => 1920,
+    };
+    format!("{width} \u{d7} {height} ({height}p)")
+}
+
+/// "30 fps".
+pub fn frame_rate_label(rate: stored::FrameRate) -> String {
+    format!("{} fps", rate.fps())
+}
+
+/// How large a screen share starts, next to what is shared.
+pub fn share_scale_label(scale: stored::ShareScale) -> &'static str {
+    match scale {
+        stored::ShareScale::Source => "Source",
+        stored::ShareScale::ThreeQuarters => "Three quarters",
+        stored::ShareScale::Half => "Half",
+        stored::ShareScale::Quarter => "Quarter",
+    }
+}
+
+/// How many people fit a voice room: "No limit", or the number.
+pub fn user_limit_label(limit: u32) -> String {
+    match limit {
+        0 => "No limit".to_owned(),
+        limit => limit.to_string(),
+    }
+}
+
+/// How many unused join codes one member may hold.
+pub fn codes_per_member_label(codes: u32) -> String {
+    match codes {
+        0 => "No limit".to_owned(),
+        1 => "1 code".to_owned(),
+        codes => format!("{codes} codes"),
+    }
+}
+
+/// The whole hours of a lifetime that is `left` from now: a code the party
+/// made a moment ago for seven days has seven days, not six.
+pub fn lifetime_label(left: Duration) -> String {
+    let hours = (left.as_secs() + 1800) / 3600;
+    super::text::span(Duration::from_secs(hours.max(1) * 3600))
+}
+
+/// What stands for following the system's default device.
+pub const SYSTEM_DEFAULT: &str = "System default";
+
+/// What the field of a device shows: the device the user chose, by its
+/// name, or that the system's default is followed.
+pub fn device_label(state: &DeviceState) -> String {
+    match &state.choice {
+        DeviceChoice::Default => match &state.wanted_name {
+            // The device the database names has not been found yet.
+            Some(name) => name.clone(),
+            None => SYSTEM_DEFAULT.to_owned(),
+        },
+        DeviceChoice::Specific(id) => state
+            .devices
+            .iter()
+            .find(|device| device.id == *id)
+            .map(|device| device.name.clone())
+            .or_else(|| state.wanted_name.clone())
+            .unwrap_or_else(|| id.0.clone()),
+    }
+}
+
+/// The list of a device field: the system's default, then the devices in
+/// the order of the system. Without a device there is nothing to choose.
+fn devices(state: &DeviceState) -> Option<Listed> {
+    if state.devices.is_empty() {
+        return None;
+    }
+    Some(of(
+        core::iter::once(SYSTEM_DEFAULT.to_owned())
+            .chain(state.devices.iter().map(|device| device.name.clone())),
+        device_label(state),
+    ))
+}
+
+/// The device at `index` of its list: `None` in `Some` is the system's
+/// default.
+fn device_at(state: &DeviceState, index: usize) -> Option<Option<String>> {
+    match index.checked_sub(1) {
+        None => Some(None),
+        Some(at) => state
+            .devices
+            .get(at)
+            .map(|device| Some(device.id.0.clone())),
+    }
+}
+
+/// What a list offers and which of it is in use.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    pub options: Vec<String>,
+    pub current: String,
+}
+
+fn of(options: impl IntoIterator<Item = impl Into<String>>, current: impl Into<String>) -> Listed {
+    Listed {
+        options: options.into_iter().map(Into::into).collect(),
+        current: current.into(),
+    }
+}
+
+/// The roles a join code can give, highest first: every role but the
+/// owner's row.
+fn code_roles(data: &PartyData) -> Vec<Role> {
+    role_list(data)
+        .into_iter()
+        .filter(|role| role.kind != RoleKind::Owner)
+        .collect()
+}
+
+/// The join code that was just created, as the field `field` shows it:
+/// the one of the Join codes page, or the one of the party menu's dialog.
+fn new_code(view: &ViewState, field: ListField) -> Option<&NewJoinCode> {
+    match field {
+        ListField::NewCodeRole | ListField::NewCodeExpires => view.admin.created.as_ref(),
+        ListField::PromptCodeRole | ListField::PromptCodeExpires => match &view.prompt {
+            Some(Prompt::JoinCode(code)) => Some(code),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The voice room in the editor of the Channels page.
+fn edited_room<'a>(data: &'a PartyData, view: &ViewState) -> Option<&'a v2::Channel> {
+    match admin_channel(data, view)? {
+        room @ AdminChannel::Voice(_) => channel_row(data, room),
+        AdminChannel::Text(_) => None,
+    }
+}
+
+/// What the list of `field` offers. `None` when the field has no source,
+/// when what it belongs to is not open, or when there is nothing to choose
+/// from: such a list does not open.
+pub fn listed(field: ListField, sources: &Sources, view: &ViewState) -> Option<Listed> {
+    let settings = &sources.client.settings;
+    let party = front(view, sources).map(|(_, session)| &session.data);
+    let listed = match field {
+        ListField::InputDevice => devices(&sources.audio.input)?,
+        ListField::OutputDevice => devices(&sources.audio.output)?,
+        // No camera is listed and no sound is known by name yet; the share
+        // dialog never opens.
+        ListField::Camera
+        | ListField::NotificationSound
+        | ListField::PickerResolution
+        | ListField::PickerFrameRate
+        | ListField::PickerCodec
+        | ListField::PickerAudioScope
+        // A channel has no voice bitrate on the wire, and how long a code
+        // lives when nobody chooses is the protocol's seven days.
+        | ListField::ChannelBitrate
+        | ListField::CodeDefaultExpiry => return None,
+
+        ListField::CameraResolution => of(
+            stored::CameraResolution::ALL
+                .iter()
+                .map(|resolution| camera_resolution_label(*resolution)),
+            camera_resolution_label(settings.video.camera_resolution),
+        ),
+        ListField::CameraFrameRate => of(
+            stored::FrameRate::ALL.iter().map(|rate| frame_rate_label(*rate)),
+            frame_rate_label(settings.video.camera_frame_rate),
+        ),
+        ListField::ShareResolution => of(
+            stored::ShareScale::ALL
+                .iter()
+                .map(|scale| share_scale_label(*scale)),
+            share_scale_label(settings.video.share_scale),
+        ),
+        ListField::ShareFrameRate => of(
+            stored::FrameRate::ALL.iter().map(|rate| frame_rate_label(*rate)),
+            frame_rate_label(settings.video.share_frame_rate),
+        ),
+        ListField::Language => of([LANGUAGE], LANGUAGE),
+
+        ListField::JoinPolicy => {
+            let now = v2::JoinPolicy::try_from(party?.settings.join_policy).ok();
+            let current = JOIN_POLICIES
+                .iter()
+                .find(|(_, wire)| Some(*wire) == now)
+                .map_or(JoinPolicy::Open, |(policy, _)| *policy);
+            of(
+                JOIN_POLICIES.iter().map(|(policy, _)| policy.label()),
+                current.label(),
+            )
+        }
+        ListField::DefaultChannel => {
+            let data = party?;
+            of(
+                data.channels_of(ChannelKind::Voice)
+                    .into_iter()
+                    .map(|room| room.name.clone()),
+                data.channels
+                    .get(data.settings.default_channel_id)
+                    .map(|channel| channel.name.clone())
+                    .unwrap_or_default(),
+            )
+        }
+        ListField::ChannelUserLimit => of(
+            USER_LIMITS.iter().map(|(label, _)| *label),
+            user_limit_label(edited_room(party?, view)?.user_limit),
+        ),
+        ListField::CodesPerMember => of(
+            CODES_PER_MEMBER.iter().map(|(label, _)| *label),
+            codes_per_member_label(party?.settings.max_unused_join_codes_per_member),
+        ),
+        ListField::NewCodeRole | ListField::PromptCodeRole => {
+            let code = new_code(view, field)?;
+            let roles = code_roles(party?);
+            let current = roles
+                .iter()
+                .find(|role| role.id == code.role)
+                .map(|role| role.name.clone())
+                .unwrap_or_default();
+            of(roles.into_iter().map(|role| role.name), current)
+        }
+        ListField::NewCodeExpires | ListField::PromptCodeExpires => of(
+            CODE_LIFETIMES.iter().map(|(label, _)| *label),
+            new_code(view, field)?.expires.clone(),
+        ),
+        ListField::NewRoomUserLimit => match &view.prompt {
+            Some(Prompt::CreateChannel(create)) if create.voice => of(
+                USER_LIMITS.iter().map(|(label, _)| *label),
+                create.user_limit.clone(),
+            ),
+            _ => return None,
+        },
+    };
+    (!listed.options.is_empty()).then_some(listed)
+}
+
+/// The open list as the window shows it.
+pub fn open_list(sources: &Sources, view: &ViewState) -> Option<OpenList> {
+    let field = view.open_list?;
+    let listed = listed(field, sources, view)?;
+    Some(OpenList::new(field, listed.options, &listed.current))
+}
+
+/// The user limit a label of the lists stands for.
+pub fn user_limit_of(label: &str) -> u32 {
+    USER_LIMITS
+        .iter()
+        .find(|(known, _)| *known == label)
+        .map_or(0, |(_, limit)| *limit)
+}
+
+/// The lifetime in seconds a label of the lists stands for; 0, the
+/// party's own default, for a text that is not one of them.
+fn lifetime_of(label: &str) -> u32 {
+    CODE_LIFETIMES
+        .iter()
+        .find(|(known, _)| *known == label)
+        .map_or(0, |(_, seconds)| *seconds)
+}
+
+/// A join code cannot be changed once it exists. Another role or another
+/// lifetime for the code that was just created is another code: the party
+/// makes it, and when it has, the first one is revoked.
+fn replace_code(
+    view: &ViewState,
+    sources: &Sources,
+    field: ListField,
+    change: impl FnOnce(&mut v2::CreateJoinCode, &PartyData),
+) -> Vec<Effect> {
+    let Some((party, session)) = front(view, sources) else {
+        return Vec::new();
+    };
+    let Some(code) = new_code(view, field) else {
+        return Vec::new();
+    };
+    let Some(old) = view
+        .admin
+        .pages
+        .get(&party)
+        .and_then(|pages| pages.handles.id(code.id))
+    else {
+        return Vec::new();
+    };
+    let data = &session.data;
+    let mut create = v2::CreateJoinCode {
+        label: code.note.clone(),
+        lifetime_seconds: lifetime_of(&code.expires),
+        role_ids: Some(code.role.0)
+            .filter(|role| *role != data.everyone_role_id)
+            .into_iter()
+            .collect(),
+        ..v2::CreateJoinCode::default()
+    };
+    let before = create.clone();
+    change(&mut create, data);
+    if create == before {
+        return Vec::new();
+    }
+    vec![ask(
+        party,
+        session,
+        PartyRequest::CreateJoinCode(create),
+        "change the join code",
+        Then::ReplaceCode {
+            old,
+            in_prompt: matches!(
+                field,
+                ListField::PromptCodeRole | ListField::PromptCodeExpires
+            ),
+        },
+    )]
+}
+
+/// Takes the choice at `index` of the open list, and closes the list. A
+/// place the list does not have chooses nothing.
+pub fn choose(view: &mut ViewState, sources: &Sources, index: usize) -> Vec<Effect> {
+    let Some(field) = view.open_list.take() else {
+        return Vec::new();
+    };
+    let Some(label) =
+        listed(field, sources, view).and_then(|listed| listed.options.into_iter().nth(index))
+    else {
+        return Vec::new();
+    };
+    let update = |doing: &str, change: &dyn Fn(&mut v2::UpdateServerSettings)| {
+        let Some((party, session)) = front(view, sources) else {
+            return Vec::new();
+        };
+        let mut update = v2::UpdateServerSettings {
+            base_revision: session.data.settings.revision,
+            ..v2::UpdateServerSettings::default()
+        };
+        change(&mut update);
+        vec![ask(
+            party,
+            session,
+            PartyRequest::UpdateServerSettings(Box::new(update)),
+            doing,
+            Then::Nothing,
+        )]
+    };
+    let device = |input: bool, state: &DeviceState| match device_at(state, index) {
+        Some(device) => vec![Effect::SetDevice { input, device }],
+        None => Vec::new(),
+    };
+    match field {
+        ListField::InputDevice => device(true, &sources.audio.input),
+        ListField::OutputDevice => device(false, &sources.audio.output),
+        ListField::CameraResolution => save(sources, |settings| {
+            if let Some(resolution) = stored::CameraResolution::ALL.get(index) {
+                settings.video.camera_resolution = *resolution;
+            }
+        }),
+        ListField::CameraFrameRate => save(sources, |settings| {
+            if let Some(rate) = stored::FrameRate::ALL.get(index) {
+                settings.video.camera_frame_rate = *rate;
+            }
+        }),
+        ListField::ShareResolution => save(sources, |settings| {
+            if let Some(scale) = stored::ShareScale::ALL.get(index) {
+                settings.video.share_scale = *scale;
+            }
+        }),
+        ListField::ShareFrameRate => save(sources, |settings| {
+            if let Some(rate) = stored::FrameRate::ALL.get(index) {
+                settings.video.share_frame_rate = *rate;
+            }
+        }),
+        // The language tag of the one language there is.
+        ListField::Language => save(sources, |settings| {
+            settings.app.language = Some("en".to_owned());
+        }),
+        ListField::JoinPolicy => match JOIN_POLICIES.get(index) {
+            Some((_, wire)) => update("change who can join", &|update| {
+                update.join_policy = Some(*wire as i32);
+            }),
+            None => Vec::new(),
+        },
+        ListField::DefaultChannel => {
+            let room = front(view, sources).and_then(|(_, session)| {
+                session
+                    .data
+                    .channels_of(ChannelKind::Voice)
+                    .get(index)
+                    .map(|room| room.id)
+            });
+            match room {
+                Some(room) => update("change where new members land", &|update| {
+                    update.default_channel_id = Some(room);
+                }),
+                None => Vec::new(),
+            }
+        }
+        ListField::CodesPerMember => match CODES_PER_MEMBER.get(index) {
+            Some((_, codes)) => update("change how many codes a member may hold", &|update| {
+                update.max_unused_join_codes_per_member = Some(*codes);
+            }),
+            None => Vec::new(),
+        },
+        ListField::ChannelUserLimit => {
+            let Some((party, session)) = front(view, sources) else {
+                return Vec::new();
+            };
+            let Some(room) = edited_room(&session.data, view) else {
+                return Vec::new();
+            };
+            let limit = user_limit_of(&label);
+            if limit == room.user_limit {
+                return Vec::new();
+            }
+            vec![ask(
+                party,
+                session,
+                PartyRequest::UpdateChannel(v2::UpdateChannel {
+                    channel_id: room.id,
+                    base_revision: room.revision,
+                    user_limit: Some(limit),
+                    ..v2::UpdateChannel::default()
+                }),
+                "change how many people fit the room",
+                Then::Nothing,
+            )]
+        }
+        ListField::NewCodeRole | ListField::PromptCodeRole => {
+            replace_code(view, sources, field, |create, data| {
+                if let Some(role) = code_roles(data).get(index) {
+                    create.role_ids = Some(role.id.0)
+                        .filter(|role| *role != data.everyone_role_id)
+                        .into_iter()
+                        .collect();
+                }
+            })
+        }
+        ListField::NewCodeExpires | ListField::PromptCodeExpires => {
+            replace_code(view, sources, field, |create, _| {
+                create.lifetime_seconds = lifetime_of(&label);
+            })
+        }
+        // The dialog keeps the choice until it creates the room.
+        ListField::NewRoomUserLimit => {
+            if let Some(Prompt::CreateChannel(create)) = &mut view.prompt {
+                create.user_limit = label;
+            }
+            Vec::new()
+        }
+        // No list of these opens, so there is no choice to take.
+        ListField::Camera
+        | ListField::NotificationSound
+        | ListField::ChannelBitrate
+        | ListField::CodeDefaultExpiry
+        | ListField::PickerResolution
+        | ListField::PickerFrameRate
+        | ListField::PickerCodec
+        | ListField::PickerAudioScope => Vec::new(),
+    }
+}

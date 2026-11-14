@@ -1,0 +1,653 @@
+//! What the outcome of an effect, and a change of the sessions, do to the
+//! view state: the second pure function next to [`route`](super::route).
+
+use core::time::Duration;
+
+use parties_core::{ConnectionState, DisconnectReason, KeyChange, RequestError};
+use parties_identity::{JoinCode, JoinLink};
+use parties_perm::Permissions;
+use parties_proto::v2::{self, ChannelKind, overwrite::Target};
+
+use super::super::effect::{
+    Answer, Connected, Effect, Outcome, Page, PageKind, PartyRequest, Rows, Then,
+};
+use super::super::lists::lifetime_label;
+use super::super::project::role_color;
+use super::super::source::{PartyData, SessionSource, Sources};
+use super::super::text;
+use super::super::view::{PartyPages, ViewState};
+use super::{ask, show_party};
+use crate::model::{
+    AdminChannel, ChannelId, JoinDialog, JoinServer, NewJoinCode, Onboarding, PartyId, Prompt,
+    Role, RoleId, RoleKind, RoomId, TrustDialog, TrustKind, View,
+};
+
+/// The first page of a list.
+const fn first_page(kind: PageKind) -> Page {
+    match kind {
+        PageKind::Members => Page::Members { after: 0 },
+        PageKind::JoinCodes => Page::JoinCodes,
+        PageKind::Bans => Page::Bans,
+        PageKind::Audit => Page::Audit { before: 0 },
+    }
+}
+
+/// A join code right after it was created, as the window shows it this
+/// once.
+fn new_code(
+    data: &PartyData,
+    pages: &mut PartyPages,
+    result: &v2::CreateJoinCodeResult,
+    now_ms: i64,
+) -> Option<NewJoinCode> {
+    let record = result.join_code.as_ref()?;
+    let link = JoinCode::parse(&result.code)
+        .ok()
+        .and_then(|code| {
+            JoinLink::new(
+                data.address.host().clone(),
+                data.address.port(),
+                Some(code),
+                data.server_key,
+            )
+            .ok()
+        })
+        .map(|link| link.to_uri().as_str().to_owned())
+        .unwrap_or_default();
+    let expires_ms = i64::try_from(record.expires_at_ms).unwrap_or(i64::MAX);
+    let uses = match record.max_uses {
+        0 | 1 => "Single use".to_owned(),
+        uses => format!("{uses} uses"),
+    };
+    Some(NewJoinCode {
+        id: pages.handles.of(record.id),
+        code: result.code.clone(),
+        link,
+        role: RoleId(
+            record
+                .role_ids
+                .first()
+                .copied()
+                .filter(|role| data.roles.contains(*role))
+                .unwrap_or(data.everyone_role_id),
+        ),
+        expires: if expires_ms > now_ms && record.expires_at_ms != 0 {
+            lifetime_label(Duration::from_millis((expires_ms - now_ms).unsigned_abs()))
+        } else {
+            String::new()
+        },
+        note: record.label.clone(),
+        summary: if record.expires_at_ms == 0 {
+            uses
+        } else {
+            format!("{uses}, expires {}", text::date_time(expires_ms))
+        },
+    })
+}
+
+/// A role of the wire as the role editor holds it.
+fn edited_role(data: &PartyData, role: &v2::Role) -> Role {
+    Role {
+        id: RoleId(role.id),
+        name: role.name.clone(),
+        color: role_color(role.color),
+        kind: if role.id == data.everyone_role_id {
+            RoleKind::Everyone
+        } else {
+            RoleKind::Custom
+        },
+        member_count: 0,
+        hoisted: role.hoisted,
+        mentionable: role.mentionable,
+        permissions: Permissions::from_bits_truncate(role.permissions),
+        holders: Vec::new(),
+    }
+}
+
+/// The request was answered: what the window does about it.
+fn answered(
+    view: &mut ViewState,
+    sources: &Sources,
+    party: u64,
+    then: Then,
+    answer: Answer,
+    now_ms: i64,
+) -> Vec<Effect> {
+    let Some(session) = sources.session_of(party) else {
+        return Vec::new();
+    };
+    let data = &session.data;
+    let fetch = |kind| Effect::Fetch {
+        session: session.key,
+        party,
+        page: first_page(kind),
+    };
+    match (then, answer) {
+        (Then::ShowCodeInPrompt, Answer::JoinCode(result)) => {
+            let pages = view.admin.pages.entry(party).or_default();
+            let listed = pages.codes_loaded;
+            // The code is in the list of the Join codes page from now on;
+            // its full text is in the dialog and nowhere else.
+            if let Some(code) = new_code(data, pages, &result, now_ms)
+                && view.front == Some(party)
+            {
+                view.prompt = Some(Prompt::JoinCode(code));
+            }
+            if listed {
+                vec![fetch(PageKind::JoinCodes)]
+            } else {
+                Vec::new()
+            }
+        }
+        (Then::ShowCodeOnPage, Answer::JoinCode(result)) => {
+            let pages = view.admin.pages.entry(party).or_default();
+            if let Some(code) = new_code(data, pages, &result, now_ms)
+                && view.front == Some(party)
+            {
+                view.admin.created = Some(code);
+            }
+            vec![fetch(PageKind::JoinCodes)]
+        }
+        (Then::ReplaceCode { old, in_prompt }, Answer::JoinCode(result)) => {
+            let pages = view.admin.pages.entry(party).or_default();
+            let listed = pages.codes_loaded;
+            if let Some(code) = new_code(data, pages, &result, now_ms)
+                && view.front == Some(party)
+            {
+                // The new code takes the place of the one it replaces,
+                // where that one is still shown.
+                match (&mut view.prompt, in_prompt) {
+                    (Some(Prompt::JoinCode(shown)), true) => *shown = code,
+                    (_, false) if view.admin.created.is_some() => view.admin.created = Some(code),
+                    _ => {}
+                }
+            }
+            vec![ask(
+                party,
+                session,
+                PartyRequest::RevokeJoinCode(v2::RevokeJoinCode { join_code_id: old }),
+                "revoke the join code that was replaced",
+                if listed {
+                    Then::Refetch(PageKind::JoinCodes)
+                } else {
+                    Then::Nothing
+                },
+            )]
+        }
+        (Then::EditNewRole, Answer::Role(role)) => {
+            if view.front == Some(party) {
+                view.admin.role_draft = Some(edited_role(data, &role));
+                view.admin.role_name_typed = None;
+            }
+            Vec::new()
+        }
+        (Then::NewChannel { private }, Answer::Channel(channel)) => {
+            if view.front == Some(party) {
+                let created = if channel.kind == ChannelKind::Voice as i32 {
+                    AdminChannel::Voice(RoomId(channel.id))
+                } else {
+                    AdminChannel::Text(ChannelId(channel.id))
+                };
+                view.admin.channel = Some(created);
+                view.admin.override_target = None;
+                view.admin.extra_overrides.clear();
+                view.admin.channel_name.clone_from(&channel.name);
+                view.admin.channel_topic.clone_from(&channel.topic);
+            }
+            if !private {
+                return Vec::new();
+            }
+            // Only chosen roles read a private channel: `everyone` does not
+            // see it.
+            vec![ask(
+                party,
+                session,
+                PartyRequest::SetOverwrite(v2::SetOverwrite {
+                    channel_id: channel.id,
+                    base_revision: channel.revision,
+                    overwrite: Some(v2::Overwrite {
+                        target: Some(Target::RoleId(data.everyone_role_id)),
+                        allow: 0,
+                        deny: Permissions::VIEW_CHANNEL.bits(),
+                    }),
+                }),
+                "make the channel private",
+                Then::Nothing,
+            )]
+        }
+        (Then::KeepStats, Answer::Stats(stats)) => {
+            view.admin.pages.entry(party).or_default().stats = Some(stats);
+            Vec::new()
+        }
+        (Then::Refetch(kind), _) => vec![fetch(kind)],
+        (Then::KeepNickname(nickname), _) => vec![Effect::SaveNickname { party, nickname }],
+        _ => Vec::new(),
+    }
+}
+
+/// The rows of a bulk request go into the pages of their party.
+fn keep_rows(view: &mut ViewState, party: u64, rows: Rows) {
+    let pages = view.admin.pages.entry(party).or_default();
+    match rows {
+        Rows::Members { page, .. } => {
+            pages.members_after = if page.reached_end {
+                None
+            } else {
+                page.members.iter().map(|member| member.user_id).max()
+            };
+            pages.members_loaded = true;
+            for member in page.members {
+                pages.members.insert(member.user_id, member);
+            }
+        }
+        Rows::JoinCodes(page) => {
+            pages.codes = page.join_codes;
+            pages.codes.sort_by_key(|code| core::cmp::Reverse(code.id));
+            pages.codes_loaded = true;
+        }
+        Rows::Bans(page) => {
+            pages.bans = page.bans;
+            pages.bans.sort_by_key(|ban| core::cmp::Reverse(ban.id));
+            pages.bans_loaded = true;
+        }
+        Rows::Audit { before, page } => {
+            if before == 0 {
+                pages.audit.clear();
+            }
+            for entry in page.entries {
+                if !pages.audit.iter().any(|kept| kept.id == entry.id) {
+                    pages.audit.push(entry);
+                }
+            }
+            pages
+                .audit
+                .sort_by_key(|entry| core::cmp::Reverse(entry.id));
+            pages.audit_has_older = !page.reached_end;
+            pages.audit_loaded = true;
+        }
+    }
+    pages.bound();
+    pages.name_rows();
+}
+
+/// The dialog of a party whose key is not the one the client trusts.
+fn key_changed(name: String, address: String, change: &KeyChange) -> TrustDialog {
+    TrustDialog {
+        party_name: name,
+        address,
+        kind: TrustKind::KeyChanged {
+            known: change.pinned_words().to_string(),
+            trusted_since: change
+                .pinned_at
+                .map(|pinned| text::date(pinned.unix_millis()))
+                .unwrap_or_default(),
+            presented: change.presented_words().to_string(),
+        },
+    }
+}
+
+/// The join dialog as it was, or as it is.
+fn join_dialog(view: &mut ViewState, sources: &Sources) -> JoinDialog {
+    view.join_stash
+        .take()
+        .or_else(|| view.join.take())
+        .unwrap_or_else(|| JoinDialog {
+            address: String::new(),
+            server: JoinServer::Unknown,
+            code: String::new(),
+            name: sources.client.settings.account.display_name.clone(),
+            error: None,
+        })
+}
+
+/// The window enters a party that has just connected.
+fn enter(view: &mut ViewState, party: Option<u64>) {
+    view.join = None;
+    view.join_stash = None;
+    view.accepted_key = None;
+    view.trust = None;
+    view.home_join_code.clear();
+    if let Some(party) = party {
+        view.connecting.remove(&party);
+        view.unreachable.remove(&party);
+        show_party(view, party);
+    }
+}
+
+/// A connect of the join dialog, or the answer to its trust prompt, ended.
+fn joined(
+    view: &mut ViewState,
+    sources: &Sources,
+    result: Connected,
+    accepted_key: Option<parties_identity::PublicKey>,
+) -> Vec<Effect> {
+    if !core::mem::take(&mut view.joining) {
+        // The user closed the dialog while the connect was under way: no
+        // dialog opens for it, and the window does not jump into a party.
+        // A key that waits for an answer is turned down.
+        return match result {
+            Connected::TrustNeeded { .. } => vec![Effect::AnswerTrust {
+                accept: false,
+                remember: false,
+            }],
+            _ => Vec::new(),
+        };
+    }
+    match result {
+        Connected::Session { party } => enter(view, party),
+        Connected::TrustNeeded {
+            words,
+            address,
+            name,
+        } => {
+            // The check of the key follows the join dialog; the two are
+            // never open together. The user still waits: for their own
+            // answer now.
+            view.joining = true;
+            view.join_stash = view.join.take();
+            view.trust = Some(TrustDialog {
+                party_name: if name.is_empty() {
+                    address.clone()
+                } else {
+                    name
+                },
+                address,
+                kind: TrustKind::FirstContact {
+                    fingerprint: words,
+                    matches_link: false,
+                    remember: true,
+                },
+            });
+        }
+        Connected::KeyChanged(change) => {
+            let dialog = join_dialog(view, sources);
+            view.trust = Some(key_changed(
+                dialog.address.trim().to_owned(),
+                dialog.address.trim().to_owned(),
+                &change,
+            ));
+        }
+        Connected::JoinRequired { server_key, name } => {
+            let mut dialog = join_dialog(view, sources);
+            let had_code = !JoinDialog::code_characters(&dialog.code).is_empty();
+            dialog.server = JoinServer::Found {
+                name,
+                // Nothing counts the people of a party the user is not in.
+                online: 0,
+                needs_code: true,
+            };
+            dialog.error = Some(if had_code {
+                "This code was already used or has expired.".to_owned()
+            } else {
+                "This party needs a join code.".to_owned()
+            });
+            // The key was accepted on the way here: the next attempt does
+            // not ask about it again.
+            if accepted_key == Some(server_key) {
+                view.accepted_key = accepted_key;
+            }
+            view.trust = None;
+            view.join = Some(dialog);
+        }
+        Connected::Failed(text) => {
+            let mut dialog = join_dialog(view, sources);
+            dialog.server = JoinServer::Unknown;
+            dialog.error = Some(text);
+            view.trust = None;
+            view.join = Some(dialog);
+        }
+    }
+    Vec::new()
+}
+
+/// A connect to a party of the list ended.
+fn connected(view: &mut ViewState, sources: &Sources, party: u64, result: Connected, now_ms: i64) {
+    view.connecting.remove(&party);
+    let name = sources.party_name(party);
+    let address = sources
+        .party(party)
+        .map(|record| record.address.clone())
+        .unwrap_or_default();
+    let wanted = view.open_when_connected == Some(party);
+    // The party still comes to the front when the user has yet to accept
+    // its key.
+    if wanted && !matches!(result, Connected::TrustNeeded { .. }) {
+        view.open_when_connected = None;
+    }
+    match result {
+        Connected::Session { .. } => {
+            view.unreachable.remove(&party);
+            if wanted {
+                show_party(view, party);
+            }
+        }
+        Connected::TrustNeeded {
+            words,
+            address: reached,
+            name: said,
+        } => {
+            view.trust = Some(TrustDialog {
+                party_name: if said.is_empty() { name } else { said },
+                address: reached,
+                kind: TrustKind::FirstContact {
+                    fingerprint: words,
+                    matches_link: false,
+                    remember: true,
+                },
+            });
+        }
+        Connected::KeyChanged(change) => {
+            view.unreachable.insert(party);
+            view.trust = Some(key_changed(name, address, &change));
+        }
+        Connected::JoinRequired { .. } => {
+            view.unreachable.insert(party);
+            view.failed(
+                format!("Could not connect to {name}. This party needs a join code."),
+                now_ms,
+            );
+        }
+        Connected::Failed(text) => {
+            view.unreachable.insert(party);
+            view.failed(format!("Could not connect to {name}. {text}"), now_ms);
+        }
+    }
+}
+
+/// Applies the outcome of an effect to the view state. Returns the effects
+/// that follow from it.
+pub fn settle(
+    view: &mut ViewState,
+    sources: &Sources,
+    outcome: Outcome,
+    now_ms: i64,
+) -> Vec<Effect> {
+    match outcome {
+        Outcome::Connect { party, result } => {
+            connected(view, sources, party, result, now_ms);
+            Vec::new()
+        }
+        Outcome::Join {
+            result,
+            accepted_key,
+        } => joined(view, sources, result, accepted_key),
+        Outcome::Request {
+            party,
+            doing,
+            then,
+            result,
+        } => match result {
+            Ok(answer) => answered(view, sources, party, then, answer, now_ms),
+            // A page that only refreshes what it shows says nothing.
+            Err(_) if then == Then::KeepStats => Vec::new(),
+            Err(error) => {
+                view.failed(text::refused(&doing, &error), now_ms);
+                Vec::new()
+            }
+        },
+        Outcome::Fetched {
+            party,
+            kind,
+            result,
+        } => {
+            match result {
+                Ok(rows) => keep_rows(view, party, rows),
+                // A list the user may not read is empty, not an error.
+                Err(RequestError::PermissionDenied { .. }) => {
+                    let pages = view.admin.pages.entry(party).or_default();
+                    match kind {
+                        PageKind::Members => pages.members_loaded = true,
+                        PageKind::JoinCodes => pages.codes_loaded = true,
+                        PageKind::Bans => pages.bans_loaded = true,
+                        PageKind::Audit => pages.audit_loaded = true,
+                    }
+                }
+                Err(error) => {
+                    let list = match kind {
+                        PageKind::Members => "the members",
+                        PageKind::JoinCodes => "the join codes",
+                        PageKind::Bans => "the bans",
+                        PageKind::Audit => "the audit log",
+                    };
+                    view.failed(text::refused(&format!("load {list}"), &error), now_ms);
+                }
+            }
+            Vec::new()
+        }
+        Outcome::VoiceRefused { doing, error } => {
+            view.failed(text::refused(&doing, &error), now_ms);
+            Vec::new()
+        }
+        Outcome::IdentityCreated { words } => {
+            view.display_name
+                .clone_from(&sources.client.settings.account.display_name);
+            view.onboarding = Some(Onboarding::Backup(crate::model::BackupPhrase {
+                words,
+                written: false,
+            }));
+            Vec::new()
+        }
+        Outcome::IdentityRestored => {
+            view.display_name
+                .clone_from(&sources.client.settings.account.display_name);
+            view.onboarding = None;
+            view.view = View::Home;
+            Vec::new()
+        }
+        Outcome::IdentityFailed(text) => {
+            match &mut view.onboarding {
+                Some(Onboarding::Restore(restore)) => restore.error = Some(text),
+                _ => view.failed(text, now_ms),
+            }
+            Vec::new()
+        }
+        Outcome::NotSaved(text) => {
+            view.failed(text, now_ms);
+            Vec::new()
+        }
+        Outcome::PartyLeft { party } => {
+            view.admin.pages.remove(&party);
+            view.selected_channel.remove(&party);
+            view.connecting.remove(&party);
+            view.unreachable.remove(&party);
+            if view.front == Some(party) {
+                view.front = None;
+            }
+            if view.view == View::Party(PartyId(party)) {
+                view.view = View::Home;
+            }
+            Vec::new()
+        }
+        Outcome::Copied { said } => {
+            view.done(said, now_ms);
+            Vec::new()
+        }
+        Outcome::RecoveryPhrase(read) => {
+            match read {
+                Ok(words) => view.key_dialog = Some(crate::model::KeyDialog::RecoveryPhrase(words)),
+                Err(text) => view.failed(text, now_ms),
+            }
+            Vec::new()
+        }
+        Outcome::Busy => {
+            view.failed("Too much is going on. Try again in a moment.", now_ms);
+            Vec::new()
+        }
+        Outcome::Tick => {
+            view.expire_toasts(now_ms);
+            Vec::new()
+        }
+    }
+}
+
+/// The party in front is gone from the window: it turns to Home.
+fn leave_front(view: &mut ViewState, party: u64) {
+    if view.front == Some(party) {
+        view.leave_party_view();
+        view.front = None;
+    }
+    if view.view == View::Party(PartyId(party)) {
+        view.view = View::Home;
+    }
+}
+
+/// The sessions changed: what the window does about a session that will not
+/// come back by itself, and about one that is gone.
+///
+/// A session the server ended for good is said so once, and taken out of
+/// the engine, which would otherwise keep its last state for ever.
+pub fn sessions_changed(
+    view: &mut ViewState,
+    before: &[SessionSource],
+    after: &Sources,
+    now_ms: i64,
+) -> Vec<Effect> {
+    let mut effects = Vec::new();
+    for session in &after.sessions {
+        let ConnectionState::Disconnected(reason) = &session.data.connection else {
+            continue;
+        };
+        let was_disconnected = before.iter().any(|old| {
+            old.key == session.key
+                && matches!(old.data.connection, ConnectionState::Disconnected(_))
+        });
+        if was_disconnected {
+            continue;
+        }
+        effects.push(Effect::Disconnect {
+            session: session.key,
+        });
+        let name = session
+            .party
+            .map(|party| after.party_name(party))
+            .unwrap_or_else(|| session.data.settings.name.clone());
+        match reason {
+            // The user asked for it.
+            DisconnectReason::Local => {}
+            DisconnectReason::KeyChanged { presented } => {
+                view.trust = Some(TrustDialog {
+                    party_name: name,
+                    address: session.data.address.to_string(),
+                    kind: TrustKind::KeyChanged {
+                        known: session.data.server_key.fingerprint().words().to_string(),
+                        trusted_since: String::new(),
+                        presented: presented.words().to_string(),
+                    },
+                });
+            }
+            reason => view.failed(text::disconnect_text(&name, reason), now_ms),
+        }
+        if let Some(party) = session.party {
+            view.unreachable.insert(party);
+            leave_front(view, party);
+        }
+    }
+    // A session that is gone leaves the party view without a party.
+    if let Some(party) = view.front
+        && after.session_of(party).is_none()
+        && before.iter().any(|old| old.party == Some(party))
+    {
+        leave_front(view, party);
+    }
+    effects
+}

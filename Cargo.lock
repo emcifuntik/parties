@@ -2723,9 +2723,16 @@ name = "parties-ui"
 version = "0.0.0"
 dependencies = [
  "lurq",
+ "parties-audio",
+ "parties-core",
+ "parties-identity",
  "parties-perm",
+ "parties-proto",
+ "parties-store",
+ "parties-transport",
  "phosphor-svgs",
  "qrcode",
+ "tokio",
 ]
 
 [[package]]
