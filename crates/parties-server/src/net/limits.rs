@@ -21,6 +21,9 @@
 //! | [`JOIN_FAILURE_WINDOW`], [`MAX_JOIN_FAILURES_PER_ADDRESS`], [`MAX_JOIN_FAILURES_GLOBAL`], [`JOIN_LOCKOUT`] | 10 min, 10, 100, 15 min | Join credentials from that address (or from everyone) are not looked at until the lockout ends; one audit entry per lockout |
 //! | [`RATE_LIMIT_STRIKES`] in [`RATE_LIMIT_STRIKE_WINDOW`] | 50 in 10 s | The connection is closed with `RATE_LIMITED` |
 //! | [`MAX_TRANSFERS`] | 256 at once | A new transfer stream is reset with `LIMIT_EXCEEDED` |
+//! | [`MAX_TRANSFERS_PER_ADDRESS`] | 32 per address (per /64 for IPv6) | As above: the connections of one address cannot take the whole pool |
+//! | [`VIDEO_BITRATE_WINDOW`], [`VIDEO_BITRATE_TOLERANCE`] | 2 s, 5/4 | A frame over the role's bitrate (a burst of the window) is reset with `LIMIT_EXCEEDED`, counted, and the track waits for its next keyframe |
+//! | [`VIDEO_FRAME_RATE_TOLERANCE`] | 5/4, burst of 1 s | A frame over the role's frame rate, likewise |
 //! | [`MAX_BIDI_STREAMS_PER_CONNECTION`], [`MAX_UNI_STREAMS_PER_CONNECTION`] | 9, 64 | Granted by the transport ([`super::server_transport`]): the client waits for a stream to end |
 //! | [`MAX_VIDEO_FRAMES_IN_FLIGHT`] | 48 per viewer | A frame for that viewer is dropped as if the transport had refused it: the viewer waits for a keyframe |
 //! | [`STREAM_HEADER_TIMEOUT`] | 10 s | A stream whose type or header has not arrived is reset |
@@ -95,6 +98,25 @@ pub const RATE_LIMIT_STRIKE_WINDOW: Duration = Duration::from_secs(10);
 /// Transfer streams (uploads, downloads, pictures) across the server. Each
 /// holds one buffer of `TRANSFER_CHUNK_LEN` and one open file.
 pub const MAX_TRANSFERS: usize = 256;
+
+/// Transfer streams from one address (per /64 for IPv6) at once: an eighth
+/// of the pool, so that the 32 connections one address may hold cannot take
+/// every slot from the other clients.
+pub const MAX_TRANSFERS_PER_ADDRESS: usize = MAX_TRANSFERS / 8;
+
+/// The window a publisher's video bitrate is measured over: the bucket holds
+/// this long of the role's bitrate, so a keyframe may be larger than the
+/// average.
+pub const VIDEO_BITRATE_WINDOW: Duration = Duration::from_secs(2);
+
+/// How far over the role's video bitrate a publisher may go before frames
+/// are refused, as a fraction (numerator, denominator): encoders overshoot
+/// their target.
+pub const VIDEO_BITRATE_TOLERANCE: (u64, u64) = (5, 4);
+
+/// How far over the role's frame rate a publisher may go, likewise; the
+/// burst is one second of frames.
+pub const VIDEO_FRAME_RATE_TOLERANCE: (u64, u64) = (5, 4);
 
 /// Transfer streams of one connection at once.
 pub const MAX_TRANSFERS_PER_CONNECTION: usize = MAX_FILE_STREAMS as usize;
@@ -175,6 +197,8 @@ pub struct NetLimits {
     pub always_retry: bool,
     /// See [`MAX_TRANSFERS`].
     pub max_transfers: usize,
+    /// See [`MAX_TRANSFERS_PER_ADDRESS`].
+    pub max_transfers_per_address: usize,
 }
 
 impl Default for NetLimits {
@@ -193,6 +217,7 @@ impl Default for NetLimits {
             join_lockout: JOIN_LOCKOUT,
             always_retry: false,
             max_transfers: MAX_TRANSFERS,
+            max_transfers_per_address: MAX_TRANSFERS_PER_ADDRESS,
         }
     }
 }

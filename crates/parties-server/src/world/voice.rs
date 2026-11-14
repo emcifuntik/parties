@@ -318,7 +318,7 @@ impl World {
     }
 
     /// The limits applied to a member in a channel.
-    fn limits_in_channel(
+    pub(super) fn limits_in_channel(
         &self,
         user: parties_perm::UserId,
         channel: parties_perm::ChannelId,
@@ -362,6 +362,8 @@ impl World {
             let before = (track.codec, track.width, track.height);
             (track.codec, track.width, track.height) = (codec, request.width, request.height);
             if before != (track.codec, track.width, track.height) {
+                // The forwarders check frames against the announcement.
+                self.routing_dirty = true;
                 self.emit_track_updated(id);
             }
         }

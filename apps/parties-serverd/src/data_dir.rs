@@ -5,17 +5,31 @@
 //! <data_dir>/
 //!   identity.key          server identity key, owner-only
 //!   owner-claim.txt       present only until ownership is claimed
+//!   server.lock           held by the process that uses the directory
 //!   parties.db            plus -wal and -shm
 //!   files/                attachments
 //!   tmp/                  uploads in progress
-//!   backups/              pre-migration backups
+//!   backups/              pre-migration, scheduled and manual backups
 //! ```
 //!
 //! The identity key is the 32-byte Ed25519 seed, nothing else. It is made
-//! at the first start and never printed or logged. On Unix the directory
-//! is made `0700` and the key file `0600`; on Windows both inherit the
-//! access list of the parent directory, which the service installer has
-//! to restrict.
+//! at the first start and never printed or logged.
+//!
+//! Who may read it: on Unix the directory is made `0700` and the key and
+//! claim files `0600`. On Windows, a directory this program makes and the
+//! key and claim files get an access list of their own, without what the
+//! parent would pass down: full control for the account the server runs
+//! as, `SYSTEM` and `Administrators`, nobody else. It is set with the
+//! system's `icacls` (no foreign function call in this program); when that
+//! fails the server goes on and logs a warning, and the operator restricts
+//! the directory by hand (`icacls <dir> /inheritance:r /grant:r` for the
+//! same three accounts, `(OI)(CI)F`). A
+//! directory that existed already keeps its access list: whoever made it
+//! chose it.
+//!
+//! `server.lock` is locked by the operating system for as long as a server
+//! or an offline command (`owner reset`) uses the directory, so the two
+//! never run at once; the lock goes with the process, however it ends.
 
 use std::fs;
 use std::io::{self, Write as _};
@@ -40,6 +54,13 @@ pub enum DataError {
         /// Why.
         source: io::Error,
     },
+    /// Another process uses the data directory: a server, or an offline
+    /// command.
+    #[error("{0}: another parties-server process uses this data directory")]
+    InUse(PathBuf),
+    /// The data directory has no database yet.
+    #[error("{0}: there is no database here")]
+    NoDatabase(PathBuf),
     /// The key file does not hold a key.
     #[error("{0}: not an identity key file (it must hold exactly 32 bytes)")]
     KeyFile(PathBuf),
@@ -61,6 +82,13 @@ fn io_error(path: &Path) -> impl FnOnce(io::Error) -> DataError + '_ {
         path: path.to_path_buf(),
         source,
     }
+}
+
+/// The lock of a data directory: see [`DataDir::lock`]. Dropping it
+/// unlocks.
+#[derive(Debug)]
+pub struct DataLock {
+    _file: fs::File,
 }
 
 /// The data directory of a server.
@@ -116,6 +144,36 @@ impl DataDir {
     #[must_use]
     pub fn backups(&self) -> PathBuf {
         self.root.join("backups")
+    }
+
+    /// `server.lock`.
+    #[must_use]
+    pub fn lock_file(&self) -> PathBuf {
+        self.root.join("server.lock")
+    }
+
+    /// Takes the directory for this process: [`DataError::InUse`] when
+    /// another process holds it. The lock is the operating system's, on
+    /// `server.lock`, and lasts as long as the returned value.
+    ///
+    /// # Errors
+    ///
+    /// [`DataError::InUse`], or [`DataError::Io`] when the file cannot be
+    /// opened.
+    pub fn lock(&self) -> Result<DataLock, DataError> {
+        let path = self.lock_file();
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .map_err(io_error(&path))?;
+        match file.try_lock() {
+            Ok(()) => Ok(DataLock { _file: file }),
+            Err(fs::TryLockError::WouldBlock) => Err(DataError::InUse(self.root.clone())),
+            Err(fs::TryLockError::Error(source)) => Err(DataError::Io { path, source }),
+        }
     }
 
     /// Makes the directory and its subdirectories where they are missing.
@@ -213,6 +271,18 @@ impl DataDir {
         write_private(&self.claim_file(), text.as_bytes(), false)
     }
 
+    /// The text of `owner-claim.txt`, when it is there and readable; at most
+    /// a few kilobytes are read.
+    #[must_use]
+    pub fn read_claim(&self) -> Option<Zeroizing<String>> {
+        use std::io::Read as _;
+        const MAX_CLAIM_FILE: u64 = 4096;
+        let file = fs::File::open(self.claim_file()).ok()?;
+        let mut text = Zeroizing::new(String::new());
+        file.take(MAX_CLAIM_FILE).read_to_string(&mut text).ok()?;
+        Some(text)
+    }
+
     /// Removes `owner-claim.txt` if it is there.
     ///
     /// # Errors
@@ -243,7 +313,135 @@ fn make_private_dir(path: &Path) -> Result<(), DataError> {
 
 #[cfg(not(unix))]
 fn make_private_dir(path: &Path) -> Result<(), DataError> {
-    fs::create_dir_all(path).map_err(io_error(path))
+    if path.is_dir() {
+        return Ok(());
+    }
+    fs::create_dir_all(path).map_err(io_error(path))?;
+    restrict(path, true);
+    Ok(())
+}
+
+/// Gives `path` an access list of its own: full control for the account
+/// this process runs as, `SYSTEM` and `Administrators`; nothing inherited.
+/// A failure is logged, not returned: the server works either way, and the
+/// operator is told to restrict the directory.
+#[cfg(windows)]
+fn restrict(path: &Path, directory: bool) {
+    if let Err(problem) = windows_acl::restrict(path, directory) {
+        tracing::warn!(
+            path = %path.display(),
+            %problem,
+            "the access list could not be restricted; restrict it by hand"
+        );
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+const fn restrict(_: &Path, _: bool) {}
+
+/// The access lists of Windows, through the system's own tools.
+#[cfg(windows)]
+pub mod windows_acl {
+    use std::os::windows::process::CommandExt as _;
+    use std::path::{Path, PathBuf};
+    use std::process::{Command, Stdio};
+
+    /// `CREATE_NO_WINDOW`: the tools run without a console window.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    /// The well-known identifiers of `SYSTEM` and `Administrators`.
+    const SYSTEM: &str = "S-1-5-18";
+    const ADMINISTRATORS: &str = "S-1-5-32-544";
+
+    /// The longest output of a tool read.
+    const MAX_OUTPUT: usize = 64 * 1024;
+
+    fn tool(name: &str) -> PathBuf {
+        // The system directory by its absolute path, never a search of
+        // PATH or of the current directory.
+        let root = std::env::var_os("SystemRoot")
+            .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+        root.join("System32").join(name)
+    }
+
+    fn run(name: &str, args: &[&std::ffi::OsStr]) -> Result<String, String> {
+        let output = Command::new(tool(name))
+            .args(args)
+            .stdin(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|error| format!("{name}: {error}"))?;
+        if !output.status.success() {
+            return Err(format!("{name} failed: {}", output.status));
+        }
+        let mut text = output.stdout;
+        text.truncate(MAX_OUTPUT);
+        Ok(String::from_utf8_lossy(&text).into_owned())
+    }
+
+    /// The security identifier of the account this process runs as, from
+    /// `whoami /user /fo csv /nh` (`"DOMAIN\name","S-1-5-..."`).
+    ///
+    /// # Errors
+    ///
+    /// What went wrong, as text.
+    pub fn current_sid() -> Result<String, String> {
+        let text = run(
+            "whoami.exe",
+            &[
+                "/user".as_ref(),
+                "/fo".as_ref(),
+                "csv".as_ref(),
+                "/nh".as_ref(),
+            ],
+        )?;
+        let sid = text
+            .trim()
+            .rsplit(',')
+            .next()
+            .map(|field| field.trim().trim_matches('"'))
+            .filter(|sid| {
+                sid.starts_with("S-1-")
+                    && sid.len() <= 184
+                    && sid
+                        .chars()
+                        .all(|c| c.is_ascii_digit() || c == '-' || c == 'S')
+            })
+            .ok_or_else(|| "whoami gave no security identifier".to_owned())?;
+        Ok(sid.to_owned())
+    }
+
+    /// Replaces the access list of `path`, as the module says.
+    ///
+    /// # Errors
+    ///
+    /// What went wrong, as text.
+    pub fn restrict(path: &Path, directory: bool) -> Result<(), String> {
+        let sid = current_sid()?;
+        let inherit = if directory { "(OI)(CI)F" } else { "F" };
+        let grants: Vec<String> = [sid.as_str(), SYSTEM, ADMINISTRATORS]
+            .iter()
+            .map(|sid| format!("*{sid}:{inherit}"))
+            .collect();
+        let mut args: Vec<&std::ffi::OsStr> = vec![
+            path.as_os_str(),
+            "/inheritance:r".as_ref(),
+            "/grant:r".as_ref(),
+        ];
+        args.extend(grants.iter().map(std::ffi::OsStr::new));
+        args.push("/q".as_ref());
+        run("icacls.exe", &args).map(drop)
+    }
+
+    /// The access list of `path` as `icacls` prints it, for tests and
+    /// diagnostics.
+    ///
+    /// # Errors
+    ///
+    /// What went wrong, as text.
+    pub fn show(path: &Path) -> Result<String, String> {
+        run("icacls.exe", &[path.as_os_str()])
+    }
 }
 
 /// Writes `bytes` to `path`, owner-only on Unix. With `new`, an existing
@@ -261,7 +459,15 @@ fn write_private(path: &Path, bytes: &[u8], new: bool) -> Result<(), DataError> 
         use std::os::unix::fs::OpenOptionsExt as _;
         options.mode(0o600);
     }
+    let existed = !new && path.exists();
     let mut file = options.open(path).map_err(io_error(path))?;
+    #[cfg(windows)]
+    if !existed {
+        // Before a byte of the secret is written.
+        restrict(path, false);
+    }
+    #[cfg(not(windows))]
+    let _ = existed;
     file.write_all(bytes).map_err(io_error(path))?;
     file.sync_all().map_err(io_error(path))
 }
@@ -322,6 +528,34 @@ mod tests {
                 .permissions()
                 .mode();
             assert_eq!(mode & 0o777, 0o600);
+        }
+    }
+
+    #[test]
+    fn the_lock_admits_one_holder_at_a_time() {
+        let temp = Temp::new("lock");
+        let dir = DataDir::new(temp.0.clone());
+        dir.prepare().expect("made");
+        let held = dir.lock().expect("free");
+        assert!(matches!(dir.lock(), Err(DataError::InUse(_))));
+        drop(held);
+        let _again = dir.lock().expect("free again");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_new_directory_and_key_file_inherit_no_access() {
+        let temp = Temp::new("acl");
+        let dir = DataDir::new(temp.0.clone());
+        dir.prepare().expect("made");
+        let _ = dir.identity().expect("made");
+        for path in [dir.root().to_path_buf(), dir.key_file()] {
+            let list = windows_acl::show(&path).expect("icacls runs");
+            // "(I)" marks an inherited entry; none is left.
+            assert!(!list.contains("(I)"), "{list}");
+            for broad in ["Everyone", "BUILTIN\\Users", "Authenticated Users"] {
+                assert!(!list.contains(broad), "{broad} in {list}");
+            }
         }
     }
 

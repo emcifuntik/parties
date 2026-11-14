@@ -217,6 +217,82 @@ async fn streams_that_never_send_cannot_take_more_than_their_share() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_connections_of_one_address_cannot_take_the_whole_transfer_pool() {
+    let dir = TempDir::new("transfer-share");
+    let limits = NetLimits {
+        max_transfers_per_address: 3,
+        ..test_limits()
+    };
+    let server = start(dir.path(), limits);
+    let mut owner = claim(&server, 1).await;
+    let text = owner.create_code().await;
+    let second = sign_in(&server, 2, Some(code(&text)))
+        .await
+        .expect("admitted");
+
+    // Two connections from 127.0.0.1, two silent downloads each: the
+    // fourth is over the address's share.
+    let mut held = Vec::new();
+    for connection in [
+        owner.session.connection.clone(),
+        second.session.connection.clone(),
+    ] {
+        for _ in 0..2 {
+            held.push(
+                soon(connection.open_stream(StreamType::Download))
+                    .await
+                    .expect("a stream"),
+            );
+        }
+    }
+    until(|| server.server.probe().transfers_refused >= 1).await;
+    assert_eq!(server.server.probe().transfers, 3);
+
+    // Another address still gets a slot.
+    let endpoint = ClientEndpoint::bind(
+        "127.0.0.2:0".parse().expect("an address"),
+        ClientConfig::default(),
+    )
+    .expect("a client socket on another loopback address");
+    let ServerCheck::Trusted(trusted) = soon(endpoint.connect(
+        server.address,
+        &ServerTrust::pinned(server.key.public_key()),
+    ))
+    .await
+    .expect("connected") else {
+        panic!("pinned");
+    };
+    let greeted = soon(trusted.hello(&wire::client_info()))
+        .await
+        .expect("greeted");
+    let login = parties_transport::handshake::client::Login {
+        display_name: "Elsewhere".to_owned(),
+        join: Some(code(&text)),
+        ..Default::default()
+    };
+    let parties_transport::handshake::client::Authentication::Accepted(elsewhere) =
+        soon(greeted.authenticate(&wire::key(3), &login))
+            .await
+            .expect("an answer")
+    else {
+        panic!("admitted");
+    };
+    held.push(
+        soon(elsewhere.connection.open_stream(StreamType::Download))
+            .await
+            .expect("a stream"),
+    );
+    until(|| server.server.probe().transfers == 4).await;
+    assert_eq!(server.server.probe().transfers_refused, 1);
+
+    // The share comes back when the streams end.
+    drop(held);
+    until(|| server.server.probe().transfers == 0).await;
+    drop((second, elsewhere, endpoint));
+    soon(server.server.shutdown()).await.expect("stopped");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_datagram_flood_is_held_to_the_rate_of_a_voice_track() {
     let dir = TempDir::new("flood");
     let server = start(dir.path(), test_limits());

@@ -1,7 +1,7 @@
 //! One connection, from the handshake to its close
 //! (`docs/rust-rewrite/06-server-design.md` sections 3 and 4).
 
-use core::net::SocketAddr;
+use core::net::{IpAddr, SocketAddr};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -19,14 +19,14 @@ use parties_transport::handshake::server::Unauthenticated;
 use parties_transport::handshake::server::{Admission, AdmissionPolicy, AdmissionRequest};
 use parties_transport::{
     Connection, FrameReader, FrameWriter, IncomingStream, IncomingVideoFrame, RecvStream, Refusal,
-    SendStream, ServerSession, StreamError,
+    SendStream, ServerSession, StreamError, VideoFrameReader,
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 use tokio::task::JoinSet;
 
 use crate::gate::served_by_connection;
+use crate::routing::VideoLimits;
 
-use super::Shared;
 use super::files;
 use super::limits::{
     CLOSE_LINGER, MAX_REQUESTS_IN_FLIGHT, MAX_VIDEO_FRAMES_IN_FLIGHT, STREAM_HEADER_TIMEOUT,
@@ -35,8 +35,9 @@ use super::limits::{
 use super::media::{AudioRates, Peer, audio_route};
 use super::outbox::{Next, Outbox};
 use super::rate::{Charge, RequestRates};
-use super::video::{Action, ForwardedFrame, PathSampler};
+use super::video::{Action, ForwardedFrame, LimitReason, PathSampler, VideoPolicer};
 use super::world_task::{AdmitReply, Command, SessionGuard};
+use super::{Counters, Shared};
 
 /// The world as the transport's admission policy.
 struct WorldPolicy {
@@ -86,6 +87,11 @@ pub(super) async fn serve(
     let session = match result {
         Ok(session) => session,
         Err(error) => {
+            if error.is_failed_authentication() {
+                Counters::add(&shared.counters.auth_failed);
+            } else {
+                Counters::add(&shared.counters.handshakes_abandoned);
+            }
             shared.table().handshake_ended(
                 ip,
                 false,
@@ -102,7 +108,8 @@ pub(super) async fn serve(
         .table()
         .handshake_ended(ip, true, false, shared.now_us());
     if let Some((outbox, guard)) = policy.admitted.take() {
-        run_session(&shared, session, outbox, guard).await;
+        Counters::add(&shared.counters.sessions_admitted);
+        run_session(&shared, session, outbox, guard, ip).await;
     } else {
         session.connection.close(CloseCode::Normal);
     }
@@ -114,6 +121,7 @@ async fn run_session(
     session: ServerSession,
     outbox: Arc<Outbox>,
     guard: SessionGuard,
+    address: IpAddr,
 ) {
     let id = guard.session();
     let ServerSession {
@@ -153,6 +161,7 @@ async fn run_session(
         connection.clone(),
         Arc::clone(&outbox),
         rates,
+        address,
     ));
     tasks.spawn(video_ingress(Arc::clone(shared), id, connection.clone()));
     let lost = connection.closed().await;
@@ -361,10 +370,7 @@ async fn datagrams(shared: Arc<Shared>, peer: Arc<Peer>) {
                 let recipients = match audio_route(&table.routing, session, track) {
                     Ok(recipients) => recipients,
                     Err(_) => {
-                        shared
-                            .counters
-                            .audio_dropped
-                            .fetch_add(1, Ordering::Relaxed);
+                        Counters::add(&shared.counters.audio_dropped_unrouted);
                         continue;
                     }
                 };
@@ -375,10 +381,7 @@ async fn datagrams(shared: Arc<Shared>, peer: Arc<Peer>) {
                         .is_some_and(|route| route.owner == session)
                 };
                 if !rates.charge(track, now, owned) {
-                    shared
-                        .counters
-                        .audio_dropped
-                        .fetch_add(1, Ordering::Relaxed);
+                    Counters::add(&shared.counters.audio_dropped_rate);
                     continue;
                 }
                 let bytes = datagram.into_bytes();
@@ -415,10 +418,7 @@ async fn datagrams(shared: Arc<Shared>, peer: Arc<Peer>) {
                 }
             }
             Err(None) => {
-                shared
-                    .counters
-                    .audio_dropped
-                    .fetch_add(1, Ordering::Relaxed);
+                Counters::add(&shared.counters.audio_dropped_malformed);
             }
         }
     }
@@ -431,6 +431,7 @@ async fn streams(
     connection: Connection,
     outbox: Arc<Outbox>,
     rates: Arc<Mutex<RequestRates>>,
+    address: IpAddr,
 ) {
     let bulk = Arc::new(Semaphore::new(
         usize::try_from(MAX_BULK_STREAMS).unwrap_or(4),
@@ -454,6 +455,7 @@ async fn streams(
             rates: Arc::clone(&rates),
             bulk: Arc::clone(&bulk),
             transfers: Arc::clone(&transfers),
+            address,
         };
         handlers.spawn(stream(context, incoming));
     }
@@ -466,6 +468,8 @@ struct StreamContext {
     rates: Arc<Mutex<RequestRates>>,
     bulk: Arc<Semaphore>,
     transfers: Arc<Semaphore>,
+    /// The client's address: its share of the server's transfer slots.
+    address: IpAddr,
 }
 
 fn reset(send: &mut SendStream, recv: &mut RecvStream, code: StreamResetCode) {
@@ -489,20 +493,16 @@ async fn stream(context: StreamContext, incoming: IncomingStream) {
             drop(permit);
         }
         StreamType::Upload | StreamType::Download | StreamType::PictureUpload => {
-            let permits = Arc::clone(&context.transfers).try_acquire_owned().ok().zip(
-                Arc::clone(&context.shared.transfers)
-                    .try_acquire_owned()
-                    .ok(),
-            );
+            let permits = Arc::clone(&context.transfers)
+                .try_acquire_owned()
+                .ok()
+                .and_then(|own| Some((own, context.shared.transfer_slot(context.address)?)));
             let Some(permits) = permits else {
-                context
-                    .shared
-                    .counters
-                    .transfers_refused
-                    .fetch_add(1, Ordering::Relaxed);
+                Counters::add(&context.shared.counters.transfers_refused);
                 reset(&mut send, &mut recv, StreamResetCode::LimitExceeded);
                 return;
             };
+            Counters::add(&context.shared.counters.transfers_started);
             let transfer = files::Transfer {
                 shared: Arc::clone(&context.shared),
                 session: context.session,
@@ -634,16 +634,29 @@ async fn video_frame(
     };
     let header = *reader.header();
     let table = shared.media();
-    let allowed = table
+    let route = table
         .routing
         .track(header.track)
-        .is_some_and(|route| route.owner == session && route.kind.is_video() && route.may_send);
-    if !allowed {
+        .filter(|route| route.owner == session && route.kind.is_video() && route.may_send);
+    let Some(route) = route else {
         shared
             .counters
             .video_rejected
             .fetch_add(1, Ordering::Relaxed);
         reader.reject(StreamResetCode::NotAllowed);
+        return;
+    };
+    // The role limits that need the header only: before a byte of the
+    // payload is read.
+    let limits = route.video.unwrap_or(VideoLimits::NONE);
+    let checked = shared
+        .video()
+        .policers
+        .entry(header.track)
+        .or_insert_with(|| VideoPolicer::new(limits, shared.now_us()))
+        .check_header(&header.frame, limits, shared.now_us());
+    if let Err(reason) = checked {
+        refuse_frame(&shared, reader, reason);
         return;
     }
     // Read the frame, charging every chunk to the session's ingress budget.
@@ -693,6 +706,9 @@ async fn video_frame(
     let Some(permit) = permit.or_else(|| Arc::clone(&held).try_acquire_many_owned(0).ok()) else {
         return;
     };
+    if let Some(policer) = shared.video().policers.get_mut(&header.track) {
+        policer.charge(payload.len());
+    }
     let raw_header = reader.raw_header().clone();
     let len = raw_header.len() + payload.len();
     shared.traffic.add_in(len);
@@ -781,6 +797,16 @@ async fn video_frame(
         }
         shared.request_keyframes(&table, &more);
     }
+}
+
+/// Refuses a frame over a role limit: the publisher learns it from the
+/// stream's `LIMIT_EXCEEDED` (`docs/rust-rewrite/03-protocol-v2.md`
+/// section 2.4).
+fn refuse_frame(shared: &Shared, reader: VideoFrameReader, reason: LimitReason) {
+    if let Some(counter) = shared.counters.video_limited.get(reason.index()) {
+        Counters::add(counter);
+    }
+    reader.reject(StreamResetCode::LimitExceeded);
 }
 
 /// Writes one frame to one viewer and waits for its acknowledgement, or

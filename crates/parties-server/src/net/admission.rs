@@ -19,10 +19,23 @@
 //!
 //! Join credentials are a separate count. A wrong one (a login of a new
 //! identity that carried a credential and was told `JOIN_REQUIRED`) is
-//! counted per address and for everyone; over either limit within the
-//! window, join credentials are locked out: the world is asked without the
-//! credential, so a member still gets in and a newcomer does not, whatever
-//! they present. Each lockout is reported once, for the audit log.
+//! counted per address; a wrong password is also counted for everyone.
+//! Over the limit of an address within the window, join credentials from
+//! that address are locked out; over the limit of everyone, passwords from
+//! everyone are. Locked out, the world is asked without the credential, so
+//! a member still gets in and a newcomer does not, whatever they present.
+//! Each lockout is reported once, for the audit log.
+//!
+//! Why the lockout of everyone holds passwords only ([`CredentialKind`]):
+//! it exists against a guess spread over many addresses, which only a
+//! secret of low entropy invites. A join code has 50 bits and an
+//! ownership claim 256: a guess spread over any number of addresses gets
+//! nowhere within the per-address limits, and locking everyone out for it
+//! would hand whoever rotates addresses a way to stop every honest
+//! newcomer from joining. A password is what such a guess is after, and a
+//! lockout that let some passwords through would answer whether they are
+//! right; so for passwords the lockout of everyone stays, and a server
+//! that fears being kept from growing that way uses join codes.
 
 use core::net::IpAddr;
 use std::collections::HashMap;
@@ -55,6 +68,53 @@ pub enum RefuseReason {
     AddressConnections,
     /// The table is full of addresses with live connections.
     TableFull,
+}
+
+/// How many reasons [`RefuseReason`] has.
+pub const REFUSE_REASONS: usize = 5;
+
+impl RefuseReason {
+    /// Every reason, in the order of [`RefuseReason::index`].
+    pub const ALL: [Self; REFUSE_REASONS] = [
+        Self::Backoff,
+        Self::GlobalUnauthenticated,
+        Self::AddressUnauthenticated,
+        Self::AddressConnections,
+        Self::TableFull,
+    ];
+
+    /// The position of the reason in [`RefuseReason::ALL`].
+    #[must_use]
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Backoff => 0,
+            Self::GlobalUnauthenticated => 1,
+            Self::AddressUnauthenticated => 2,
+            Self::AddressConnections => 3,
+            Self::TableFull => 4,
+        }
+    }
+
+    /// The reason as a metric label.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Backoff => "backoff",
+            Self::GlobalUnauthenticated => "global_unauthenticated",
+            Self::AddressUnauthenticated => "address_unauthenticated",
+            Self::AddressConnections => "address_connections",
+            Self::TableFull => "table_full",
+        }
+    }
+}
+
+/// What kind of join credential a login carried, as far as lockouts care.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CredentialKind {
+    /// A join code or an ownership claim token: too many bits to guess.
+    HighEntropy,
+    /// The proof of a join password: as strong as the password.
+    Password,
 }
 
 /// A lockout of join credentials that has just begun: for the audit log.
@@ -299,11 +359,15 @@ impl AddressTable {
         }
     }
 
-    /// Whether join credentials from `address` are locked out at `now_us`.
+    /// Whether a join credential of `kind` from `address` is locked out at
+    /// `now_us`. The lockout of everyone holds passwords only: see
+    /// [`CredentialKind`].
     #[must_use]
-    pub fn join_locked(&self, address: IpAddr, now_us: i64) -> bool {
-        self.global_locked_until_us
-            .is_some_and(|until| now_us < until)
+    pub fn join_locked(&self, address: IpAddr, kind: CredentialKind, now_us: i64) -> bool {
+        (kind == CredentialKind::Password
+            && self
+                .global_locked_until_us
+                .is_some_and(|until| now_us < until))
             || self
                 .entries
                 .get(&AddressKey::of(address))
@@ -311,16 +375,27 @@ impl AddressTable {
                 .is_some_and(|until| now_us < until)
     }
 
-    /// A login from `address` carried a join credential that admitted
-    /// nobody. Returns the lockouts this begins, for the audit log.
-    pub fn join_failed(&mut self, address: IpAddr, now_us: i64) -> Vec<Lockout> {
+    /// A login from `address` carried a join credential of `kind` that
+    /// admitted nobody. Returns the lockouts this begins, for the audit
+    /// log. Only wrong passwords count toward the lockout of everyone.
+    pub fn join_failed(
+        &mut self,
+        address: IpAddr,
+        kind: CredentialKind,
+        now_us: i64,
+    ) -> Vec<Lockout> {
         let window = micros(self.limits.join_failure_window);
         let lockout = micros(self.limits.join_lockout);
         let until_us = now_us.saturating_add(lockout);
         let mut begun = Vec::new();
 
-        let global = self.global_join_failures.hit(now_us, window);
-        if global >= self.limits.max_join_failures_global
+        let global = if kind == CredentialKind::Password {
+            self.global_join_failures.hit(now_us, window)
+        } else {
+            0
+        };
+        if kind == CredentialKind::Password
+            && global >= self.limits.max_join_failures_global
             && self
                 .global_locked_until_us
                 .is_none_or(|until| until <= now_us)
@@ -498,27 +573,51 @@ mod tests {
         assert_eq!(table.attempt(a, true, false, now), Attempt::Accept);
     }
 
+    const PASSWORD: CredentialKind = CredentialKind::Password;
+    const CODE: CredentialKind = CredentialKind::HighEntropy;
+
     #[test]
     fn wrong_join_credentials_lock_an_address_out_once_and_then_everyone() {
         let mut table = table();
         let a = ip("192.0.2.1");
-        assert!(table.join_failed(a, 0).is_empty());
-        assert!(table.join_failed(a, 1).is_empty());
-        let begun = table.join_failed(a, 2);
+        assert!(table.join_failed(a, PASSWORD, 0).is_empty());
+        assert!(table.join_failed(a, PASSWORD, 1).is_empty());
+        let begun = table.join_failed(a, PASSWORD, 2);
         assert_eq!(begun.len(), 1);
         assert_eq!(begun[0].source, "192.0.2.1");
         assert_eq!(begun[0].failures, 3);
-        assert!(table.join_locked(a, 3));
-        assert!(!table.join_locked(ip("192.0.2.2"), 3));
+        assert!(table.join_locked(a, PASSWORD, 3));
+        assert!(table.join_locked(a, CODE, 3));
+        assert!(!table.join_locked(ip("192.0.2.2"), PASSWORD, 3));
         // Still locked: no second entry for the same lockout.
-        assert!(table.join_failed(a, 4).is_empty());
-        // Five together lock everyone out.
-        let begun = table.join_failed(ip("192.0.2.9"), 5);
+        assert!(table.join_failed(a, PASSWORD, 4).is_empty());
+        // Five passwords together lock everyone's passwords out.
+        let begun = table.join_failed(ip("192.0.2.9"), PASSWORD, 5);
         assert_eq!(begun[0].source, "all");
-        assert!(table.join_locked(ip("203.0.113.1"), 6));
+        assert!(table.join_locked(ip("203.0.113.1"), PASSWORD, 6));
+        // A join code from elsewhere is still looked at.
+        assert!(!table.join_locked(ip("203.0.113.1"), CODE, 6));
         // It ends.
         let end = 6 + i64::try_from(Duration::from_secs(15 * 60).as_micros()).unwrap_or(0);
-        assert!(!table.join_locked(ip("203.0.113.1"), end));
+        assert!(!table.join_locked(ip("203.0.113.1"), PASSWORD, end));
+    }
+
+    #[test]
+    fn wrong_codes_from_rotating_addresses_lock_nobody_else_out() {
+        let mut table = AddressTable::new(NetLimits {
+            max_join_failures_per_address: 3,
+            max_join_failures_global: 5,
+            ..NetLimits::default()
+        });
+        for n in 0..500_u32 {
+            let address = IpAddr::from(n.wrapping_add(0x0A00_0000).to_be_bytes());
+            let begun = table.join_failed(address, CODE, i64::from(n));
+            assert!(begun.is_empty(), "no lockout of anyone");
+        }
+        assert!(!table.join_locked(ip("203.0.113.1"), CODE, 600));
+        assert!(!table.join_locked(ip("203.0.113.1"), PASSWORD, 600));
+        // The table stays bounded while it counts them.
+        assert!(table.len() <= NetLimits::default().address_table_capacity);
     }
 
     #[test]
@@ -526,10 +625,10 @@ mod tests {
         let mut table = table();
         let a = ip("192.0.2.1");
         let window = 10 * 60 * S;
-        assert!(table.join_failed(a, 0).is_empty());
-        assert!(table.join_failed(a, 1).is_empty());
-        assert!(table.join_failed(a, window + 2).is_empty());
-        assert!(!table.join_locked(a, window + 3));
+        assert!(table.join_failed(a, PASSWORD, 0).is_empty());
+        assert!(table.join_failed(a, PASSWORD, 1).is_empty());
+        assert!(table.join_failed(a, PASSWORD, window + 2).is_empty());
+        assert!(!table.join_locked(a, PASSWORD, window + 3));
     }
 
     #[test]

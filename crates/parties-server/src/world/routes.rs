@@ -9,7 +9,7 @@ use parties_proto::ids::SessionId;
 
 use super::access::Perm;
 use super::{Session, World};
-use crate::routing::{AddressBans, RoutingTable, TrackKind, TrackRoute};
+use crate::routing::{AddressBans, RoutingTable, TrackKind, TrackRoute, VideoLimits};
 
 impl World {
     /// The routing table as it follows from the world's state now, built
@@ -68,6 +68,17 @@ impl World {
                     .copied()
                     .collect(),
             };
+            let video = track.kind.is_video().then(|| {
+                let limits = self.limits_in_channel(track.user, track.channel);
+                VideoLimits {
+                    max_bitrate_kbps: limits.max_video_bitrate,
+                    max_frame_rate: limits.max_video_fps,
+                    max_height: limits.max_video_height,
+                    codec: track.codec,
+                    width: track.width,
+                    height: track.height,
+                }
+            });
             tracks.insert(
                 track.id,
                 TrackRoute {
@@ -77,6 +88,7 @@ impl World {
                     kind: track.kind,
                     may_send,
                     recipients: Arc::from(recipients),
+                    video,
                 },
             );
         }

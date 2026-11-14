@@ -1,0 +1,211 @@
+//! The role limits on forwarded video, against a real server on the
+//! loopback interface (`docs/rust-rewrite/06-server-design.md` section 6.2):
+//! a frame over a limit is stopped with `LIMIT_EXCEEDED`, counted by
+//! reason, and never reaches a viewer.
+
+mod wire;
+
+use parties_proto::bytes::Bytes;
+use parties_proto::codes::StreamResetCode;
+use parties_proto::ids::TrackId;
+use parties_proto::media::video::{
+    VideoCodecId, VideoFlags, VideoFrameHeader, VideoLayer, VideoStreamHeader,
+};
+use parties_proto::v2::{self, client_frame::Body};
+use parties_server::net::limits::{VIDEO_BITRATE_TOLERANCE, VIDEO_BITRATE_WINDOW};
+use parties_server::net::video::LimitReason;
+use parties_transport::StreamError;
+use wire::{Raw, TempDir, claim, code, file_bytes, sign_in, soon, start, test_limits};
+
+const OWNER: u8 = 1;
+const PUBLISHER: u8 = 2;
+
+/// The `max_video_bitrate` of the everyone role of a new server, in kbit/s.
+const DEFAULT_BITRATE_KBPS: f64 = 8000.0;
+
+fn header(
+    track: u32,
+    seq: u32,
+    keyframe: bool,
+    codec: VideoCodecId,
+    height: u16,
+) -> VideoStreamHeader {
+    VideoStreamHeader {
+        track: TrackId(track),
+        frame: VideoFrameHeader {
+            frame_seq: seq,
+            capture_ts_ms: seq.wrapping_mul(16),
+            flags: if keyframe {
+                VideoFlags::KEYFRAME
+            } else {
+                VideoFlags::EMPTY
+            },
+            layer: VideoLayer::BASE,
+            codec,
+            width: 1280,
+            height,
+        },
+    }
+}
+
+/// Sends one frame and waits for the server's answer: acknowledged, or
+/// stopped with a code.
+async fn send(
+    raw: &Raw,
+    header: &VideoStreamHeader,
+    payload: Bytes,
+) -> Result<(), StreamResetCode> {
+    let mut writer = soon(raw.session.connection.open_video_frame(header))
+        .await
+        .expect("a frame stream");
+    // A stopped stream may fail the write already.
+    let written = soon(writer.write(payload)).await;
+    let result = match written {
+        Ok(()) => {
+            let _ = writer.finish();
+            soon(writer.acknowledged()).await
+        }
+        Err(error) => Err(error),
+    };
+    match result {
+        Ok(()) => Ok(()),
+        Err(StreamError::Stopped(code)) => Err(code),
+        Err(other) => panic!("the frame is acknowledged or stopped: {other}"),
+    }
+}
+
+/// An owner who views, and a member who publishes a 1280x720 AV1 screen.
+async fn publishing(server: &wire::TestServer) -> (Raw, Raw, u32) {
+    let mut owner = claim(server, OWNER).await;
+    let text = owner.create_code().await;
+    let mut publisher = sign_in(server, PUBLISHER, Some(code(&text)))
+        .await
+        .expect("admitted");
+    let room = owner.channel("General");
+    owner.join_voice(room).await;
+    publisher.join_voice(room).await;
+    let track = publisher.publish(v2::TrackKind::Screen).await;
+    owner
+        .ok(Body::Subscribe(v2::Subscribe { track_id: track }))
+        .await;
+    (owner, publisher, track)
+}
+
+/// Waits until the server has decided on `count` more frames: forwarded to
+/// the viewer, or refused for a limit.
+async fn decided(server: &wire::TestServer, before: u64, count: u64) -> u64 {
+    soon(async {
+        loop {
+            let probe = server.server.probe();
+            let now = probe.video_forwarded + probe.video_limited.iter().sum::<u64>();
+            if now >= before + count {
+                return now;
+            }
+            tokio::time::sleep(core::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+}
+
+/// The sequence number of the next frame the viewer gets.
+async fn received(viewer: &Raw) -> u32 {
+    let incoming = soon(viewer.session.connection.accept_video_frame())
+        .await
+        .expect("a frame is forwarded");
+    let reader = soon(incoming.read_header()).await.expect("a header");
+    let seq = reader.header().frame.frame_seq;
+    let _ = soon(reader.read_payload()).await;
+    seq
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn frames_unlike_the_announcement_are_refused_until_a_keyframe() {
+    let dir = TempDir::new("video-announced");
+    let server = start(dir.path(), test_limits());
+    let (viewer, publisher, track) = publishing(&server).await;
+    let payload = Bytes::from(file_bytes(2_000, 3));
+    let frames = [
+        // Higher than announced, then another codec than announced.
+        (1, true, VideoCodecId::AV1, 1080),
+        (2, true, VideoCodecId::H264, 720),
+        // A delta frame after a refusal depends on what was refused.
+        (3, false, VideoCodecId::AV1, 720),
+        // A keyframe as announced passes, and the deltas after it.
+        (4, true, VideoCodecId::AV1, 720),
+        (5, false, VideoCodecId::AV1, 720),
+    ];
+    let mut seen = 0;
+    for (seq, keyframe, codec, height) in frames {
+        // A refused frame may still be acknowledged whole before the stop
+        // arrives; when the stop does arrive, it says why.
+        let result = send(
+            &publisher,
+            &header(track, seq, keyframe, codec, height),
+            payload.clone(),
+        )
+        .await;
+        if let Err(code) = result {
+            assert_eq!(code, StreamResetCode::LimitExceeded);
+        }
+        seen = decided(&server, seen, 1).await;
+    }
+    assert_eq!(received(&viewer).await, 4);
+    assert_eq!(received(&viewer).await, 5);
+    let probe = server.server.probe();
+    assert_eq!(probe.video_limited[LimitReason::Announced.index()], 3);
+    assert_eq!(probe.video_limited[LimitReason::Bitrate.index()], 0);
+    let metrics = server.server.metrics_text();
+    assert!(metrics.contains("parties_video_limited_total{limit=\"announced\"} 3"));
+    soon(server.server.shutdown()).await.expect("stopped");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_publisher_over_its_bitrate_is_held_to_it() {
+    // 200 kB keyframes as fast as the server takes them: far over the
+    // 8000 kbit/s of the everyone role.
+    const FRAME: usize = 200_000;
+    const FRAMES: u32 = 40;
+    let dir = TempDir::new("video-bitrate");
+    let server = start(dir.path(), test_limits());
+    let (_viewer, publisher, track) = publishing(&server).await;
+
+    let payload = Bytes::from(file_bytes(FRAME, 5));
+    let started = std::time::Instant::now();
+    let mut seen = 0;
+    let mut stops = 0_u32;
+    for seq in 0..FRAMES {
+        let result = send(
+            &publisher,
+            &header(track, seq, true, VideoCodecId::AV1, 720),
+            payload.clone(),
+        )
+        .await;
+        if let Err(code) = result {
+            assert_eq!(code, StreamResetCode::LimitExceeded);
+            stops += 1;
+        }
+        seen = decided(&server, seen, 1).await;
+    }
+    let elapsed = started.elapsed().as_secs_f64();
+    let probe = server.server.probe();
+    let refused = probe.video_limited[LimitReason::Bitrate.index()];
+    let passed = u64::from(FRAMES) - refused;
+    assert!(refused > 0, "a frame was refused");
+    assert!(u64::from(stops) <= refused);
+    // What passed is at most the window's burst, the tolerated rate over
+    // the time, and the one frame that may overdraw the bucket.
+    let (numerator, denominator) = VIDEO_BITRATE_TOLERANCE;
+    #[expect(clippy::cast_precision_loss, reason = "small numbers")]
+    let (tolerance, frame, passed_f) = (
+        numerator as f64 / denominator as f64,
+        FRAME as f64,
+        passed as f64,
+    );
+    let rate = DEFAULT_BITRATE_KBPS * 125.0 * tolerance;
+    let allowed = rate * (VIDEO_BITRATE_WINDOW.as_secs_f64() + elapsed) + frame;
+    assert!(
+        passed_f * frame <= allowed,
+        "{passed} frames of {FRAME} bytes passed in {elapsed:.2} s"
+    );
+    soon(server.server.shutdown()).await.expect("stopped");
+}

@@ -4,6 +4,9 @@
 //! parties-server [--config <server.toml>] [--data-dir <dir>]
 //! parties-server check-config [--config <server.toml>] [--data-dir <dir>]
 //! parties-server import-v1 --from <1.x dir or server.toml> --data-dir <dir> [--dry-run]
+//! parties-server backup [--config <server.toml>] [--data-dir <dir>]
+//! parties-server owner show|reset [--config <server.toml>] [--data-dir <dir>]
+//! parties-server healthcheck [--config <server.toml>] [--data-dir <dir>]
 //! ```
 //!
 //! Reads the bootstrap configuration (`docs/rust-rewrite/06-server-design.md`
@@ -12,15 +15,28 @@
 //! `SERVER_SHUTDOWN` and the database is closed cleanly.
 //!
 //! At the first start, and at every start while the server has no owner and
-//! the configuration names none, it prints the server's fingerprint, a join
-//! link without a code, and a one-time ownership claim token; the token is
-//! also written to `owner-claim.txt` and admits its bearer once, as the
-//! owner (Q22 of `docs/rust-rewrite/12-decisions.md`). The claim goes to the
-//! console, never to the logs.
+//! the configuration names none, it writes a one-time ownership claim token
+//! to `owner-claim.txt`; the token admits its bearer once, as the owner (Q22
+//! of `docs/rust-rewrite/12-decisions.md`). It prints the server's
+//! fingerprint and a join link without a code, and the token itself only
+//! when standard output is a terminal: otherwise (a container's or a
+//! service's log) it prints where the file is. The claim never goes to the
+//! logs.
+//!
+//! Exit codes: 0 done, 1 failed, 2 a command line that cannot be followed.
 
+use std::io::IsTerminal as _;
 use std::process::ExitCode;
 
-use parties_serverd::{cli, import, serve};
+use parties_serverd::{backup, cli, http, import, owner, serve};
+
+/// How long `healthcheck` waits for the server.
+const HEALTHCHECK_TIMEOUT: core::time::Duration = core::time::Duration::from_secs(5);
+
+fn failed(error: &dyn std::fmt::Display) -> ExitCode {
+    eprintln!("parties-server: {error}");
+    ExitCode::FAILURE
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -52,6 +68,70 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        cli::Command::Backup(options) => {
+            let config = match cli::load(&options) {
+                Ok(config) => config,
+                Err(error) => return failed(&error),
+            };
+            let dir = parties_serverd::data_dir::DataDir::new(config.data_dir);
+            match backup::backup_now(
+                &dir,
+                backup::MANUAL_PREFIX,
+                parties_server::net::wall_clock().0,
+            ) {
+                Ok(path) => {
+                    println!("{}", path.display());
+                    ExitCode::SUCCESS
+                }
+                Err(error) => failed(&error),
+            }
+        }
+        cli::Command::Owner(action, options) => {
+            let config = match cli::load(&options) {
+                Ok(config) => config,
+                Err(error) => return failed(&error),
+            };
+            match action {
+                cli::OwnerAction::Show => match owner::show(&config) {
+                    Ok(text) => {
+                        print!("{text}");
+                        ExitCode::SUCCESS
+                    }
+                    Err(error) => failed(&error),
+                },
+                cli::OwnerAction::Reset => {
+                    match owner::reset(&config, std::io::stdout().is_terminal()) {
+                        Ok(reset) => {
+                            match reset.previous {
+                                Some(previous) => {
+                                    println!("The ownership of member {previous} was taken away.");
+                                }
+                                None => println!("The server had no owner."),
+                            }
+                            println!("{}", reset.shown.as_str());
+                            ExitCode::SUCCESS
+                        }
+                        Err(error) => failed(&error),
+                    }
+                }
+            }
+        }
+        cli::Command::Healthcheck(options) => {
+            let config = match cli::load(&options) {
+                Ok(config) => config,
+                Err(error) => return failed(&error),
+            };
+            let Some(address) = config.metrics_listen else {
+                return failed(&http::HealthError::NotConfigured);
+            };
+            match http::healthcheck(address, HEALTHCHECK_TIMEOUT) {
+                Ok(()) => {
+                    println!("healthy");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => failed(&error),
+            }
+        }
         cli::Command::ImportV1 {
             from,
             data_dir,

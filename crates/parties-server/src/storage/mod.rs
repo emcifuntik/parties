@@ -81,6 +81,10 @@ pub enum StorageError {
         /// The version this build needs.
         required: u32,
     },
+    /// An online backup could not finish: the database stayed busy or
+    /// locked for longer than the busy timeout.
+    #[error("the backup could not finish: the database stayed busy")]
+    BackupBusy,
     /// A row holds a value that the schema allows and this build cannot
     /// read. The text never quotes a secret.
     #[error("the table {table} holds a value that cannot be read: {detail}")]
@@ -215,6 +219,37 @@ impl Storage {
         connection.pragma_update(None, "journal_mode", "WAL")?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
         Self::prepare(connection)
+    }
+
+    /// Copies the database at `source` into a new file at `target` with
+    /// SQLite's online backup, in one step: the copy is the database as of
+    /// one transaction, while a server may go on writing to it (in WAL mode
+    /// a reader does not block the writer). `source` is opened for this copy
+    /// only and never created; `target` must not exist.
+    ///
+    /// # Errors
+    ///
+    /// [`StorageError::Sqlite`] when a file cannot be opened or the copy
+    /// fails, [`StorageError::BackupBusy`] when the source stayed locked.
+    pub fn backup_file(source: &Path, target: &Path) -> Result<(), StorageError> {
+        use rusqlite::OpenFlags;
+        use rusqlite::backup::{Backup, StepResult};
+        let from = Connection::open_with_flags(
+            source,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        from.busy_timeout(Duration::from_millis(STORAGE_BUSY_TIMEOUT_MS))?;
+        let mut to = Connection::open_with_flags(
+            target,
+            OpenFlags::SQLITE_OPEN_READ_WRITE
+                | OpenFlags::SQLITE_OPEN_CREATE
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        let step = Backup::new(&from, &mut to)?.step(-1)?;
+        match step {
+            StepResult::Done => Ok(()),
+            _ => Err(StorageError::BackupBusy),
+        }
     }
 
     /// Opens an empty database in memory, with the schema of this build.

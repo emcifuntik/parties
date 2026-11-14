@@ -429,6 +429,44 @@ impl World {
         hello_info(&self.d.settings)
     }
 
+    /// What the server query may say, before the operator's setting is
+    /// applied, and that setting (`docs/rust-rewrite/03-protocol-v2.md`
+    /// section 8). The network part caches it and answers queries from the
+    /// cache.
+    #[must_use]
+    pub fn query_facts(&self) -> (parties_proto::query::QueryInfo, v2::QueryVisibility) {
+        use parties_proto::query::{MAX_NAME_LEN, QueryFlags, QueryInfo};
+        use parties_proto::version::{PROTOCOL_MAJOR, PROTOCOL_MINOR};
+        let settings = &self.d.settings;
+        let mut flags = QueryFlags::EMPTY;
+        if matches!(
+            settings.join_policy,
+            crate::settings::JoinPolicy::Password | crate::settings::JoinPolicy::JoinCode
+        ) {
+            flags = flags | QueryFlags::REQUIRES_JOIN_CREDENTIAL;
+        }
+        let capacity = match settings.max_sessions {
+            0 => self.config.max_sessions,
+            setting => setting.min(self.config.max_sessions),
+        };
+        // The name is at most 64 characters; the cut is a guard only.
+        let mut name = settings.name.clone();
+        while name.len() > MAX_NAME_LEN {
+            name.pop();
+        }
+        let minor = u16::try_from(PROTOCOL_MINOR).unwrap_or(u16::MAX);
+        let info = QueryInfo {
+            flags,
+            protocol_major: u8::try_from(PROTOCOL_MAJOR).unwrap_or(u8::MAX),
+            protocol_minor_min: 0,
+            protocol_minor_max: minor,
+            users: u32::try_from(self.sessions.len()).unwrap_or(u32::MAX),
+            capacity,
+            name,
+        };
+        (info, settings.query_visibility.to_wire())
+    }
+
     /// The sequence number of the last event. A snapshot made now is
     /// current as of it.
     #[must_use]

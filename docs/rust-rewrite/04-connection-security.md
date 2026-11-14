@@ -250,13 +250,22 @@ Join codes are single-use by default and are specified in
 | Deadline | 10 s to authenticate, independent of keep-alives |
 | Budget | One stream, 4 KiB frames, no datagrams, no file or media streams |
 | Failed authentication | The connection is closed; the address gets an exponential delay before its next attempt |
-| Join credential failures | Counted per address and globally; lockout and an audit entry on a burst |
+| Join credential failures | Counted per address and globally; lockout and an audit entry on a burst. The global lockout applies to the join password only: a join code (50 bits) and the claim token (256 bits) cannot be guessed, so their failures lock out the address that made them and nobody else, and a flood from many addresses cannot lock members out of joining |
 
 ### 6.2 After authentication
 
 Rate classes per request type ([03](03-protocol-v2.md) section 9), bounded
 queues everywhere, slow consumers disconnected, per-member limits on streams
 and uploads from role limits ([05](05-permissions-and-roles.md) section 6).
+
+Stream credit is per connection, so a connection that holds its streams
+open hurts only itself; the library hands credit back once an eighth of the
+limit has been freed and the peer has seen the ends. What is shared across
+connections is the pool of file transfers, and one address (one /64 for
+IPv6) holds at most an eighth of it (`MAX_TRANSFERS_PER_ADDRESS`, 32 of
+256). Forwarded video is held to the publisher's role limits (bitrate over
+a 2 s window, frame rate, height) and to the parameters it announced; a
+refused frame is reset with `LimitExceeded` and counted.
 
 ### 6.3 Bans and free identities
 

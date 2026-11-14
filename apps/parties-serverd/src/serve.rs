@@ -3,6 +3,8 @@
 
 use core::fmt::Write as _;
 use core::net::SocketAddr;
+use core::time::Duration;
+use std::io::IsTerminal as _;
 use std::sync::Arc;
 
 use parties_identity::SigningKey;
@@ -13,8 +15,9 @@ use parties_server::{World, WorldError};
 use thiserror::Error;
 use zeroize::Zeroizing;
 
+use crate::backup;
 use crate::config::{Config, LogFormat, LogLevel};
-use crate::data_dir::{DataDir, DataError};
+use crate::data_dir::{DataDir, DataError, DataLock};
 
 /// Why the server could not run.
 #[derive(Debug, Error)]
@@ -34,6 +37,14 @@ pub enum RunError {
     /// The network part.
     #[error(transparent)]
     Net(#[from] NetError),
+    /// The metrics listener could not be bound.
+    #[error("the metrics listener cannot listen on {address}: {source}")]
+    Metrics {
+        /// `[metrics] listen`.
+        address: SocketAddr,
+        /// Why.
+        source: std::io::Error,
+    },
 }
 
 /// Starts logging to standard error. Log lines never carry message text,
@@ -93,6 +104,8 @@ pub fn net_config(config: &Config, dir: &DataDir) -> NetConfig {
 pub struct Opened {
     /// The data directory.
     pub dir: DataDir,
+    /// The lock of the data directory, held while the server runs.
+    pub lock: DataLock,
     /// The server's identity key.
     pub key: SigningKey,
     /// The key was made now: this is the first start.
@@ -113,6 +126,7 @@ pub struct Opened {
 pub fn open(config: &Config) -> Result<Opened, RunError> {
     let dir = DataDir::new(config.data_dir.clone());
     dir.prepare()?;
+    let lock = dir.lock()?;
     let (key, first_start) = dir.identity()?;
     let now = wall_clock();
     let storage = dir.open_database(now.0)?;
@@ -120,6 +134,15 @@ pub fn open(config: &Config) -> Result<Opened, RunError> {
     let claim = if world.has_owner() || config.owner_key.is_some() {
         dir.remove_claim()?;
         None
+    } else if let Some(token) = dir
+        .read_claim()
+        .as_deref()
+        .and_then(|text| claim_token(text))
+        .filter(|token| world.owner_claim_is_open(token.as_slice(), now))
+    {
+        // The claim of the last start, or of `owner reset`, is still open:
+        // the token the operator has keeps working.
+        Some(token)
     } else {
         let (token, _) = world.issue_owner_claim(now);
         let token = token.map_err(|error| RunError::Claim(error.to_string()))?;
@@ -127,6 +150,7 @@ pub fn open(config: &Config) -> Result<Opened, RunError> {
     };
     Ok(Opened {
         dir,
+        lock,
         key,
         first_start,
         world,
@@ -140,6 +164,21 @@ fn hex(bytes: &[u8]) -> Zeroizing<String> {
         let _ = write!(text, "{byte:02x}");
     }
     text
+}
+
+/// The token of a claim text: its one line of 64 hexadecimal digits.
+#[must_use]
+pub fn claim_token(text: &str) -> Option<Zeroizing<[u8; 32]>> {
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|line| line.len() == 64 && line.bytes().all(|byte| byte.is_ascii_hexdigit()))?;
+    let mut token = Zeroizing::new([0_u8; 32]);
+    for (byte, pair) in token.iter_mut().zip(line.as_bytes().chunks_exact(2)) {
+        let pair = core::str::from_utf8(pair).ok()?;
+        *byte = u8::from_str_radix(pair, 16).ok()?;
+    }
+    Some(token)
 }
 
 /// What the operator is shown at a start without an owner; also the
@@ -159,6 +198,34 @@ pub fn claim_text(key: &SigningKey, port: u16, token: &[u8; 32]) -> Zeroizing<St
     ))
 }
 
+/// What the console is shown of an open claim. On a terminal, the claim
+/// itself. Anywhere else (a pipe, a file, a container's or a service's
+/// log, which keep what they are given), everything but the token, and
+/// where the token is: `owner-claim.txt`, readable by the server's account
+/// only.
+#[must_use]
+pub fn show_claim(
+    text: &Zeroizing<String>,
+    dir: &DataDir,
+    key: &SigningKey,
+    port: u16,
+    terminal: bool,
+) -> Zeroizing<String> {
+    if terminal {
+        return text.clone();
+    }
+    Zeroizing::new(format!(
+        "This server has no owner yet.\n\
+         Server fingerprint: {fingerprint}\n\
+         Join link (put the server's host name in place of HOST): parties://HOST:{port}#k={key}\n\
+         The one-time ownership claim token is in {path} (valid for 24 hours, admits its bearer once as the owner).\n\
+         It is not printed here because standard output is not a terminal, and logs keep what is printed.\n",
+        fingerprint = key.fingerprint(),
+        key = key.public_key(),
+        path = dir.claim_file().display(),
+    ))
+}
+
 /// Serves until Ctrl-C or `SIGTERM`.
 ///
 /// # Errors
@@ -167,6 +234,7 @@ pub fn claim_text(key: &SigningKey, port: u16, token: &[u8; 32]) -> Zeroizing<St
 pub fn run(config: &Config) -> Result<(), RunError> {
     let Opened {
         dir,
+        lock,
         key,
         first_start,
         world,
@@ -178,8 +246,16 @@ pub fn run(config: &Config) -> Result<(), RunError> {
     if let Some(token) = &claim {
         let text = claim_text(&key, config.port, token);
         dir.write_claim(&text)?;
-        // The console, not the log: the token is a credential.
-        println!("{}", text.as_str());
+        // The console, not the log: the token is a credential, and only a
+        // terminal is sure not to keep it.
+        let shown = show_claim(
+            &text,
+            &dir,
+            &key,
+            config.port,
+            std::io::stdout().is_terminal(),
+        );
+        println!("{}", shown.as_str());
     } else if first_start {
         println!(
             "Server fingerprint: {}\nJoin link (put the server's host name in place of HOST): parties://HOST:{}#k={}",
@@ -195,19 +271,60 @@ pub fn run(config: &Config) -> Result<(), RunError> {
         .thread_name("parties-net")
         .build()
         .map_err(RunError::Runtime)?;
-    runtime.block_on(async {
-        let server = Server::start(world, Arc::new(key), net_config(config, &dir))?;
+    let result = runtime.block_on(async {
+        // Bound before the server starts, so that a port in use stops
+        // nothing that runs.
+        let metrics = match config.metrics_listen {
+            Some(address) => Some(
+                tokio::net::TcpListener::bind(address)
+                    .await
+                    .map_err(|source| RunError::Metrics { address, source })?,
+            ),
+            None => None,
+        };
+        let server = Arc::new(Server::start(
+            world,
+            Arc::new(key),
+            net_config(config, &dir),
+        )?);
         for address in server.local_addrs() {
             tracing::info!(%address, "listening");
         }
+        let mut tasks = Vec::new();
+        if config.backup_interval_hours > 0 {
+            let interval = Duration::from_secs(u64::from(config.backup_interval_hours) * 3600);
+            let keep = usize::try_from(config.backup_keep).unwrap_or(usize::MAX);
+            tasks.push(tokio::spawn(backup::schedule(dir.clone(), interval, keep)));
+        }
+        if let Some(listener) = metrics {
+            if let Ok(address) = listener.local_addr() {
+                tracing::info!(%address, "metrics listening");
+            }
+            tasks.push(tokio::spawn(crate::http::serve(
+                listener,
+                Arc::clone(&server),
+            )));
+        }
         stopped().await;
         tracing::info!("stopping: closing every session");
+        for task in &tasks {
+            task.abort();
+        }
+        for task in tasks {
+            let _ = task.await;
+        }
+        // The tasks held the only other handles.
+        let Ok(server) = Arc::try_unwrap(server) else {
+            return Err(RunError::Net(NetError::WorldThread));
+        };
         let world = server.shutdown().await?;
         // Closing the database checkpoints its write-ahead log.
         drop(world.into_storage());
         tracing::info!("stopped");
         Ok(())
-    })
+    });
+    drop(lock);
+    result
 }
 
 /// Waits for Ctrl-C, or `SIGTERM` on Unix.

@@ -33,6 +33,7 @@ use crate::model::{PictureHash, PictureType};
 use crate::outcome::Outcome;
 use crate::world::{DownloadTicket, HostError, UploadTicket};
 
+use super::admission::CredentialKind;
 use super::limits::{MAX_WORLD_SLEEP, OUTBOX_FRAME_OVERHEAD};
 use super::media::{MediaTable, Peer};
 use super::outbox::{Outbox, Push};
@@ -184,18 +185,32 @@ pub(crate) async fn run(
                     let _ = reply.send(());
                     break;
                 }
-                Some(command) => task.command(command),
+                Some(command) => {
+                    let started = std::time::Instant::now();
+                    task.command(command);
+                    task.shared.world_timing.record(started.elapsed());
+                }
             },
             () = tokio::time::sleep(sleep) => {
                 let outcome = task.world.tick(wall_clock());
                 task.apply(outcome);
             }
         }
+        task.publish_query_facts();
     }
     task.world
 }
 
 impl WorldTask {
+    /// Publishes what the server query says when it changed. Cheap next to
+    /// any command: a few fields and the server name.
+    fn publish_query_facts(&self) {
+        let facts = self.world.query_facts();
+        if *self.shared.query_facts() != facts {
+            self.shared.set_query_facts(Arc::new(facts));
+        }
+    }
+
     fn sleep_duration(&mut self) -> core::time::Duration {
         let Some(deadline) = self.world.next_deadline() else {
             return MAX_WORLD_SLEEP;
@@ -226,6 +241,7 @@ impl WorldTask {
                 if kind == Some(RequestKind::FetchServerStats) {
                     self.complete_stats(&mut response);
                 }
+                self.shared.requests.record(kind, response.status.as_ref());
                 drop(permit);
                 self.send(
                     session,
@@ -239,8 +255,14 @@ impl WorldTask {
                 frame,
                 reply,
             } => {
+                let kind = frame.body.as_ref().map(RequestKind::of);
                 let handled = self.world.handle_bulk(session, *frame, now);
                 self.apply(handled.outcome);
+                let status = handled
+                    .frames
+                    .iter()
+                    .find_map(|frame| frame.status.as_ref());
+                self.shared.requests.record(kind, status);
                 let _ = reply.send(handled.frames);
             }
             Command::UploadTicket {
@@ -317,8 +339,12 @@ impl WorldTask {
     ) {
         let mono = self.shared.now_us();
         let address = request.remote_address.ip();
+        let kind = match &request.authenticate.join_credential {
+            Some(v2::authenticate::JoinCredential::PasswordProof(_)) => CredentialKind::Password,
+            _ => CredentialKind::HighEntropy,
+        };
         let had_credential = request.authenticate.join_credential.is_some();
-        let locked = self.shared.table().join_locked(address, mono);
+        let locked = had_credential && self.shared.table().join_locked(address, kind, mono);
         if locked {
             // Locked out: the credential is not looked at. A member still
             // gets in; a newcomer is told JOIN_REQUIRED whatever it holds.
@@ -358,7 +384,7 @@ impl WorldTask {
                     && !locked
                     && new_identity
                 {
-                    let lockouts = self.shared.table().join_failed(address, mono);
+                    let lockouts = self.shared.table().join_failed(address, kind, mono);
                     for lockout in lockouts {
                         let left_ms = lockout.until_us.saturating_sub(mono) / 1000;
                         let until =
@@ -503,6 +529,7 @@ impl WorldTask {
             self.shared.files.remove(attachment);
         }
         if let Some(error) = outcome.storage_error {
+            super::Counters::add(&self.shared.counters.storage_errors);
             tracing::error!(%error, "the database failed");
         }
         if media_changed {

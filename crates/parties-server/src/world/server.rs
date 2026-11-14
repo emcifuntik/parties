@@ -27,7 +27,7 @@ use std::collections::BTreeSet;
 use parties_identity::JoinCode;
 use parties_identity::handshake::{PASSWORD_KEY_LEN, PasswordKdfParams};
 use parties_identity::level::MAX_IDENTITY_LEVEL;
-use parties_perm::{ChannelId, Permissions, RoleId, Timestamp, check_assign_role, require};
+use parties_perm::{ChannelId, Permissions, RoleId, Timestamp, UserId, check_assign_role, require};
 use parties_proto::ids::JoinCodeId;
 use parties_proto::limits::{
     DEFAULT_JOIN_CODE_LIFETIME, MAX_JOIN_CODE_USES, MAX_MESSAGE_CHARS_CEILING,
@@ -549,6 +549,48 @@ impl World {
         Ok(token)
     }
 
+    /// Takes the ownership away, for `parties-server owner reset` on the
+    /// host (`docs/rust-rewrite/07-server-management.md` section 2): the
+    /// server has no owner and no open claim afterwards; the caller issues a
+    /// new claim with [`World::issue_owner_claim`]. The change is audited as
+    /// a change of owner without an actor, with `reason`. Returns the owner
+    /// there was.
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::FailedPrecondition`] when the host's configuration
+    /// names the owner key (it decides again at every start, D-27),
+    /// [`HostError::Storage`] when the database failed.
+    pub fn reset_owner(
+        &mut self,
+        reason: &str,
+        now: Timestamp,
+    ) -> (Result<Option<UserId>, HostError>, Outcome) {
+        self.begin(now);
+        let result = self.reset_owner_inner(reason);
+        (result, self.finish())
+    }
+
+    fn reset_owner_inner(&mut self, reason: &str) -> Result<Option<UserId>, HostError> {
+        if self.config.owner_key.is_some() {
+            return Err(HostError::FailedPrecondition);
+        }
+        let previous = self.d.owner;
+        let mut entry = self.owner_entry(None, None);
+        reason.clone_into(&mut entry.reason);
+        self.persist(|tx| {
+            tx.put_owner(None)?;
+            tx.put_claim(None)?;
+            tx.audit(&entry)
+        })
+        .map_err(|_| HostError::Storage)?;
+        self.d.owner = None;
+        self.d.claim = None;
+        self.emit_owner();
+        self.touch_perms(Scope::All, Scope::All);
+        Ok(previous)
+    }
+
     /// The network part locked logins with a join credential out, after a
     /// burst of wrong ones (`docs/rust-rewrite/04-connection-security.md`
     /// section 6.1): writes the audit entry. `source` names what was locked
@@ -579,6 +621,19 @@ impl World {
         // either way.
         let _ = self.persist(|tx| tx.audit(&entry));
         self.finish()
+    }
+
+    /// Whether `token` is still the token of the open claim at `now`: the
+    /// executable keeps the claim it wrote to `owner-claim.txt` across a
+    /// restart (or after `owner reset`) instead of opening another.
+    #[must_use]
+    pub fn owner_claim_is_open(&self, token: &[u8], now: Timestamp) -> bool {
+        self.d.owner.is_none()
+            && self.d.claim.is_some_and(|claim| {
+                claim.expires_at > now
+                    && token.len() == CLAIM_TOKEN_LEN
+                    && claim.token_hash == claim_hash(token)
+            })
     }
 
     /// Whether `token` is the token of the open claim of a server that has

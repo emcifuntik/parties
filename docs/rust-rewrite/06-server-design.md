@@ -27,7 +27,7 @@ parts in more detail:
 
 | Part | Runs as | Owns |
 |---|---|---|
-| Socket wrapper | Inside the QUIC endpoint's I/O | Recognising server-query datagrams and answering them from a cached, pre-signed reply |
+| Socket wrapper | Inside the QUIC endpoint's I/O | Recognising server-query datagrams and handing them to a query task, which answers from a cached snapshot and signs each reply over the request's token (`ServerEndpoint::bind_with_queries`, `net::query`) |
 | Admission | One task on the endpoint's accept loop | Address bans, connection counters, Retry policy |
 | Connection task | One per connection | Handshake state machine, control stream parsing, rate limits, outbox, media ingress for that peer |
 | World task | Exactly one | All community state; authorization; event fan-out; routing snapshots |
@@ -322,7 +322,14 @@ task and removes rows and files together.
   tmp/                  uploads in progress
   backups/              pre-migration and scheduled backups
   tls/                  optional CA-issued certificate chain and key
+  server.lock           locked while a server or an offline command uses the directory
 ```
+
+On Windows, a directory the server makes, `identity.key` and
+`owner-claim.txt` get an access list of their own (the server's account,
+`SYSTEM`, `Administrators`), set with `icacls`; on Unix they are `0700` and
+`0600`. Backups are copies made with SQLite's online backup; see
+[07](07-server-management.md) section 11.
 
 ## 8. Configuration
 
@@ -379,6 +386,15 @@ visibility; speaker limit. See [07](07-server-management.md).
 | Health | `partiesctl status` and an optional localhost HTTP health check for container orchestrators |
 | In-product | `FetchServerStats` and `ListSessions` feed a statistics page in the client for members with `ManageServer` |
 | Crashes | Optional Sentry reporting, off by default for self-hosters |
+
+The first pass (2026-11-14): `[metrics] listen = "127.0.0.1:9100"` (or
+`PARTIES_METRICS_LISTEN`) serves `GET /metrics` in the Prometheus text
+format and `GET /health` (`200` when the world task answers within 2 s).
+Off by default; an address that is not loopback is refused unless
+`[metrics] allow_remote = true`. The text holds counts only: no name, no
+address, no token. `parties-server healthcheck` asks `/health` for a
+container's health probe. Database latency and disk use are not exported
+yet.
 
 ## 10. Deployment
 

@@ -33,13 +33,15 @@ mod connection;
 pub mod files;
 pub mod limits;
 pub mod media;
+pub mod metrics;
 pub mod outbox;
+pub mod police;
 pub mod query;
 pub mod rate;
 pub mod video;
 mod world_task;
 
-use core::net::SocketAddr;
+use core::net::{IpAddr, SocketAddr};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -51,10 +53,12 @@ use parties_perm::Timestamp;
 use parties_proto::bytes::BytesMut;
 use parties_proto::ids::{AttachmentId, SessionId, TrackId};
 use parties_proto::media::datagram::{KeyframeReason, KeyframeRequest};
+use parties_proto::query::QueryInfo;
+use parties_proto::v2::QueryVisibility;
 use parties_transport::handshake::server::ServerInfo;
 use parties_transport::{
-    CongestionControl, EndpointError, ServerConfig, ServerEndpoint, ServerIdentity,
-    TransportProfile,
+    CongestionControl, EndpointError, QueryInbox, QueryStatsHandle, ServerConfig, ServerEndpoint,
+    ServerIdentity, TransportProfile,
 };
 use thiserror::Error;
 use tokio::sync::{Notify, Semaphore, mpsc, oneshot};
@@ -64,10 +68,11 @@ use crate::World;
 use crate::outcome::Outcome;
 use crate::routing::AddressBans;
 
-use self::admission::{AddressTable, Attempt};
+use self::admission::{AddressKey, AddressTable, Attempt};
 use self::files::FileStore;
 use self::limits::{MEDIA_TICK, NetLimits, PATH_SAMPLE_INTERVAL, WORLD_QUEUE};
 use self::media::MediaTable;
+use self::query::QueryResponder;
 use self::video::{Action, ForwardingCore, PathSampler};
 use self::world_task::Command;
 
@@ -163,17 +168,57 @@ impl Traffic {
     }
 }
 
-/// Counters of what the network part dropped or refused, for tests and
-/// logs.
+/// Counters of what the network part did, dropped or refused, for tests,
+/// logs and the metrics ([`metrics`]).
 #[derive(Debug, Default)]
 pub(crate) struct Counters {
-    pub audio_dropped: AtomicU64,
+    /// Audio datagrams of a track that is not routed from this session.
+    pub audio_dropped_unrouted: AtomicU64,
+    /// Audio datagrams over the track's packet rate.
+    pub audio_dropped_rate: AtomicU64,
+    /// Datagrams that do not decode, or of a type the server does not
+    /// forward.
+    pub audio_dropped_malformed: AtomicU64,
     pub audio_forwarded: AtomicU64,
+    /// Frame streams refused or dropped on the way in, for any reason but
+    /// a role limit.
     pub video_rejected: AtomicU64,
     pub video_forwarded: AtomicU64,
+    /// Frames refused for a role limit, by limit.
+    pub video_limited: [AtomicU64; video::LIMIT_REASONS],
+    pub transfers_started: AtomicU64,
     pub transfers_refused: AtomicU64,
     pub rate_limited: AtomicU64,
     pub outbox_overflows: AtomicU64,
+    /// Connection attempts refused before any state, by reason.
+    pub admission_refused: [AtomicU64; admission::REFUSE_REASONS],
+    pub admission_retried: AtomicU64,
+    pub admission_ignored: AtomicU64,
+    pub admission_accepted: AtomicU64,
+    /// Handshakes that ended in a session.
+    pub sessions_admitted: AtomicU64,
+    /// Handshakes that ended in a failed authentication.
+    pub auth_failed: AtomicU64,
+    /// Handshakes that ended otherwise: a deadline, a client that left.
+    pub handshakes_abandoned: AtomicU64,
+    pub query_answered: AtomicU64,
+    pub query_malformed: AtomicU64,
+    pub query_off: AtomicU64,
+    pub query_rate_limited: AtomicU64,
+    pub query_send_failed: AtomicU64,
+    pub storage_errors: AtomicU64,
+}
+
+impl Counters {
+    pub fn add(counter: &AtomicU64) {
+        counter.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn audio_dropped(&self) -> u64 {
+        self.audio_dropped_unrouted.load(Ordering::Relaxed)
+            + self.audio_dropped_rate.load(Ordering::Relaxed)
+            + self.audio_dropped_malformed.load(Ordering::Relaxed)
+    }
 }
 
 /// The video forwarding state, behind one lock.
@@ -181,6 +226,9 @@ pub(crate) struct Counters {
 pub(crate) struct VideoHub {
     pub core: ForwardingCore,
     pub samplers: HashMap<SessionId, PathSampler>,
+    /// The role limits of each video track that sent a frame; forgotten
+    /// with the track's route.
+    pub policers: HashMap<TrackId, police::VideoPolicer>,
 }
 
 /// What every task of the network part shares.
@@ -200,8 +248,37 @@ pub(crate) struct Shared {
     uploads: Mutex<HashMap<AttachmentId, Arc<Notify>>>,
     pub traffic: Traffic,
     pub counters: Counters,
+    pub requests: metrics::RequestCounters,
+    pub world_timing: metrics::WorldTiming,
     pub send_buffer: usize,
     pub claim_file: Option<PathBuf>,
+    query_facts: RwLock<Arc<QueryFacts>>,
+    query_responder: Mutex<QueryResponder>,
+    /// Global transfer slots held per source address (per /64 for IPv6).
+    transfer_holders: Mutex<HashMap<AddressKey, usize>>,
+}
+
+/// What the server query says before the operator's setting is applied,
+/// and that setting: the world's task publishes it when it changes.
+pub(crate) type QueryFacts = (QueryInfo, QueryVisibility);
+
+/// A global transfer slot of one address, given back when dropped.
+pub(crate) struct TransferSlot {
+    shared: Arc<Shared>,
+    address: AddressKey,
+    _permit: tokio::sync::OwnedSemaphorePermit,
+}
+
+impl Drop for TransferSlot {
+    fn drop(&mut self) {
+        let mut holders = lock(&self.shared.transfer_holders);
+        if let Some(held) = holders.get_mut(&self.address) {
+            *held = held.saturating_sub(1);
+            if *held == 0 {
+                holders.remove(&self.address);
+            }
+        }
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -263,6 +340,37 @@ impl Shared {
 
     pub fn video(&self) -> std::sync::MutexGuard<'_, VideoHub> {
         lock(&self.video)
+    }
+
+    pub fn query_facts(&self) -> Arc<QueryFacts> {
+        read(&self.query_facts)
+    }
+
+    pub fn set_query_facts(&self, facts: Arc<QueryFacts>) {
+        write(&self.query_facts, facts);
+    }
+
+    pub fn query_responder(&self) -> std::sync::MutexGuard<'_, QueryResponder> {
+        lock(&self.query_responder)
+    }
+
+    /// One of the server's transfer slots for a stream from `address`:
+    /// `None` when every slot is taken, or when that address holds its
+    /// share ([`limits::MAX_TRANSFERS_PER_ADDRESS`]) already.
+    pub fn transfer_slot(self: &Arc<Self>, address: IpAddr) -> Option<TransferSlot> {
+        let key = AddressKey::of(address);
+        let mut holders = lock(&self.transfer_holders);
+        let held = holders.get(&key).copied().unwrap_or(0);
+        if held >= self.limits.max_transfers_per_address {
+            return None;
+        }
+        let permit = Arc::clone(&self.transfers).try_acquire_owned().ok()?;
+        holders.insert(key, held + 1);
+        Some(TransferSlot {
+            shared: Arc::clone(self),
+            address: key,
+            _permit: permit,
+        })
     }
 
     /// Registers an upload a stream carries; `None` when another stream
@@ -346,6 +454,15 @@ pub struct Probe {
     pub rate_limited: u64,
     /// Sessions closed because their outbox overflowed.
     pub outbox_overflows: u64,
+    /// Video frames refused for a role limit, by [`video::LimitReason::index`].
+    pub video_limited: [u64; video::LIMIT_REASONS],
+    /// Server queries answered.
+    pub queries_answered: u64,
+    /// Server queries not answered: malformed, switched off, over a rate,
+    /// not sent.
+    pub queries_refused: u64,
+    /// Server queries the transport dropped because its queue was full.
+    pub queries_dropped: u64,
 }
 
 /// The running network part. See the [module documentation](self).
@@ -354,6 +471,8 @@ pub struct Server {
     shared: Arc<Shared>,
     endpoints: Vec<Arc<ServerEndpoint>>,
     accept_tasks: Vec<JoinHandle<()>>,
+    query_tasks: Vec<JoinHandle<()>>,
+    query_stats: Vec<QueryStatsHandle>,
     media_task: JoinHandle<()>,
     world_done: Option<oneshot::Receiver<World>>,
     world_thread: Option<std::thread::JoinHandle<()>>,
@@ -384,11 +503,15 @@ impl Server {
         let mut listen = config.listen.clone();
         listen.sort_by_key(|address| !(address.is_ipv6() && address.ip().is_unspecified()));
         let mut endpoints: Vec<Arc<ServerEndpoint>> = Vec::new();
+        let mut inboxes = Vec::new();
         for address in listen {
             let identity = ServerIdentity::self_signed(Arc::clone(&key))
                 .map_err(|error| NetError::Certificate(error.to_string()))?;
-            match ServerEndpoint::bind(address, identity, config.transport.clone()) {
-                Ok(endpoint) => endpoints.push(Arc::new(endpoint)),
+            match ServerEndpoint::bind_with_queries(address, identity, config.transport.clone()) {
+                Ok((endpoint, inbox)) => {
+                    endpoints.push(Arc::new(endpoint));
+                    inboxes.push(inbox);
+                }
                 Err(source) => {
                     let covered = address.is_ipv4()
                         && address.ip().is_unspecified()
@@ -425,8 +548,13 @@ impl Server {
             uploads: Mutex::new(HashMap::new()),
             traffic: Traffic::default(),
             counters: Counters::default(),
+            requests: metrics::RequestCounters::default(),
+            world_timing: metrics::WorldTiming::default(),
             send_buffer: config.transport.profile.datagram_send_buffer,
             claim_file: config.claim_file.clone(),
+            query_facts: RwLock::new(Arc::new(world.query_facts())),
+            query_responder: Mutex::new(QueryResponder::new()),
+            transfer_holders: Mutex::new(HashMap::new()),
             limits: config.limits,
         });
 
@@ -455,12 +583,19 @@ impl Server {
             .iter()
             .map(|endpoint| tokio::spawn(accept_loop(Arc::clone(endpoint), Arc::clone(&shared))))
             .collect();
+        let query_stats = inboxes.iter().map(QueryInbox::stats_handle).collect();
+        let query_tasks = inboxes
+            .into_iter()
+            .map(|inbox| tokio::spawn(query::serve(inbox, Arc::clone(&shared), Arc::clone(&key))))
+            .collect();
         let media_task = tokio::spawn(media_loop(Arc::clone(&shared)));
         Ok(Self {
             public_key: key.public_key(),
             shared,
             endpoints,
             accept_tasks,
+            query_tasks,
+            query_stats,
             media_task,
             world_done: Some(done_rx),
             world_thread: Some(world_thread),
@@ -497,13 +632,66 @@ impl Server {
                 .max_transfers
                 .saturating_sub(shared.transfers.available_permits()),
             audio_forwarded: counters.audio_forwarded.load(Ordering::Relaxed),
-            audio_dropped: counters.audio_dropped.load(Ordering::Relaxed),
+            audio_dropped: counters.audio_dropped(),
             video_forwarded: counters.video_forwarded.load(Ordering::Relaxed),
             video_rejected: counters.video_rejected.load(Ordering::Relaxed),
             transfers_refused: counters.transfers_refused.load(Ordering::Relaxed),
             rate_limited: counters.rate_limited.load(Ordering::Relaxed),
             outbox_overflows: counters.outbox_overflows.load(Ordering::Relaxed),
+            video_limited: core::array::from_fn(|reason| {
+                counters.video_limited[reason].load(Ordering::Relaxed)
+            }),
+            queries_answered: counters.query_answered.load(Ordering::Relaxed),
+            queries_refused: counters.query_malformed.load(Ordering::Relaxed)
+                + counters.query_off.load(Ordering::Relaxed)
+                + counters.query_rate_limited.load(Ordering::Relaxed)
+                + counters.query_send_failed.load(Ordering::Relaxed),
+            queries_dropped: self
+                .query_stats
+                .iter()
+                .map(|handle| {
+                    let stats = handle.stats();
+                    stats.queue_full + stats.oversized
+                })
+                .sum(),
         }
+    }
+
+    /// The metrics in the text format of Prometheus
+    /// (`docs/rust-rewrite/06-server-design.md` section 9). They hold no
+    /// name, no address, no key and no text of anyone.
+    #[must_use]
+    pub fn metrics_text(&self) -> String {
+        let queries = self.query_stats.iter().fold(
+            parties_transport::QueryStats::default(),
+            |sum, handle| {
+                let stats = handle.stats();
+                parties_transport::QueryStats {
+                    queued: sum.queued + stats.queued,
+                    queue_full: sum.queue_full + stats.queue_full,
+                    oversized: sum.oversized + stats.oversized,
+                    replied: sum.replied + stats.replied,
+                    reply_failed: sum.reply_failed + stats.reply_failed,
+                }
+            },
+        );
+        let gauges = metrics::Gauges {
+            connections: self
+                .endpoints
+                .iter()
+                .map(|endpoint| endpoint.open_connections())
+                .sum(),
+            unauthenticated: self.shared.table().unauthenticated(),
+            sessions: self.shared.query_facts().0.users,
+            transfers: self
+                .shared
+                .limits
+                .max_transfers
+                .saturating_sub(self.shared.transfers.available_permits()),
+            world_queue: WORLD_QUEUE.saturating_sub(self.shared.world.capacity()),
+            world_queue_capacity: WORLD_QUEUE,
+        };
+        metrics::render(&self.shared, &gauges, &queries)
     }
 
     /// Asks the world to carry out a host action (a kick from the console,
@@ -540,7 +728,7 @@ impl Server {
     ///
     /// [`NetError::WorldThread`] when the world's thread failed.
     pub async fn shutdown(mut self) -> Result<World, NetError> {
-        for task in &self.accept_tasks {
+        for task in self.accept_tasks.iter().chain(&self.query_tasks) {
             task.abort();
         }
         let (reply, closed) = oneshot::channel();
@@ -581,7 +769,7 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        for task in &self.accept_tasks {
+        for task in self.accept_tasks.iter().chain(&self.query_tasks) {
             task.abort();
         }
         self.media_task.abort();
@@ -602,6 +790,13 @@ async fn accept_loop(endpoint: Arc<ServerEndpoint>, shared: Arc<Shared>) {
             banned,
             shared.now_us(),
         );
+        let counters = &shared.counters;
+        match attempt {
+            Attempt::Accept => Counters::add(&counters.admission_accepted),
+            Attempt::Retry => Counters::add(&counters.admission_retried),
+            Attempt::Refuse(reason) => Counters::add(&counters.admission_refused[reason.index()]),
+            Attempt::Ignore => Counters::add(&counters.admission_ignored),
+        }
         match attempt {
             Attempt::Accept => {
                 let unauthenticated = incoming.accept();
@@ -639,9 +834,14 @@ async fn media_loop(shared: Arc<Shared>) {
         let now = shared.now_us();
         {
             let mut hub = shared.video();
-            let VideoHub { core, samplers } = &mut *hub;
+            let VideoHub {
+                core,
+                samplers,
+                policers,
+            } = &mut *hub;
             if ticks.is_multiple_of(samples_every) {
                 samplers.retain(|session, _| table.peers.contains_key(session));
+                policers.retain(|track, _| table.routing.track(*track).is_some());
                 for (session, peer) in &table.peers {
                     let stats = peer.connection.stats();
                     let sample = samplers.entry(*session).or_default().sample(&stats);

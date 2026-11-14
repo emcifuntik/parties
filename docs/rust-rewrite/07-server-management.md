@@ -41,12 +41,15 @@ sequenceDiagram
 |---|---|
 | Normal first run | Claim link from the console or the claim file |
 | Unattended deployment | `[owner] key` in `server.toml` (or `PARTIES_OWNER_KEY=<identity key>`) pre-assigns the owner, as `root_fingerprints` does today |
-| Owner lost their identity | `parties-server owner reset`, run locally against the data directory, issues a new claim link. It needs file access to the server, which is the correct bar |
+| Owner lost their identity | `parties-server owner reset`, run locally against the data directory while the server is stopped (it takes `server.lock`), removes the owner, records it in the audit log and issues a new claim, written to `owner-claim.txt`. It needs file access to the server, which is the correct bar. `parties-server owner show` prints the owner and whether a claim is open |
 | Handing over | On the host only: set `[owner] key` in `server.toml` to the new owner's identity key and restart, or run `parties-server owner reset` for a new claim link. No request transfers ownership (D-27) |
 | Removing the server | On the host only: stop the process and delete the data directory. No request deletes a server (D-27) |
 
 The claim token is random, single-use, stored hashed, and expires if unused
-for 24 hours (a new one is printed on the next start).
+for 24 hours (a new one is printed on the next start). The token is printed
+only when standard output is a terminal; to a pipe, a file or a service log
+the server prints where `owner-claim.txt` is instead, because logs keep what
+they are given.
 
 ## 3. Management surface
 
@@ -189,7 +192,9 @@ permission checks are final from step A, so the UI is purely additive.
 
 | Operation | How |
 |---|---|
-| Scheduled backup | Maintenance task writes a consistent database copy to `backups/` on a schedule set in runtime settings |
+| Scheduled backup | A task of the server writes a consistent database copy (SQLite's online backup) to `backups/scheduled-<ms>.db` every `[backup] interval_hours` of `server.toml` (default 24, 0 turns it off) and keeps the newest `[backup] keep` (default 7). The schedule is a host setting, not a runtime setting: it decides what is written to the host's disk |
+| Backup on demand | `parties-server backup` writes `backups/manual-<ms>.db`, also while the server runs; manual and pre-migration copies are never removed by the server |
+| Restore | Stop the server, move `parties.db`, `-wal` and `-shm` aside, copy a backup to `parties.db`, keep `identity.key`, start. An older backup is migrated as any old database is |
 | Full export | `parties-server export <dir>` locally: database copy plus the file store |
 | Import from 1.4 | `parties-server import-v1 <parties.db> <files dir>`; mapping in [05](05-permissions-and-roles.md) section 12 |
 | Member data request | A member can export their own messages and delete their account from the client; deletion removes the identity mapping and anonymises authored messages |

@@ -14,14 +14,23 @@ Usage:
       Serve until Ctrl-C.
   parties-server check-config [--config <server.toml>] [--data-dir <dir>]
       Check the configuration and print what it amounts to.
+  parties-server backup [--config <server.toml>] [--data-dir <dir>]
+      Copy the database into backups/, also while the server runs.
+  parties-server owner show|reset [--config <server.toml>] [--data-dir <dir>]
+      Say who owns the server, or take the ownership away and open a new
+      one-time claim. Only while no server uses the data directory.
+  parties-server healthcheck [--config <server.toml>] [--data-dir <dir>]
+      Ask the running server's [metrics] listener for /health; exit 0 when
+      it is healthy.
   parties-server import-v1 --from <1.x directory or server.toml> --data-dir <dir> [--dry-run]
       Import the data of a 1.x server into a new data directory; with
       --dry-run, only print what the import would do.
   parties-server --help | --version
 
 Without --config no file is read: the defaults and the PARTIES_PORT,
-PARTIES_DATA_DIR, PARTIES_OWNER_KEY and PARTIES_LOG_LEVEL environment
-variables apply. --data-dir overrides both.";
+PARTIES_DATA_DIR, PARTIES_OWNER_KEY, PARTIES_LOG_LEVEL and
+PARTIES_METRICS_LISTEN environment variables apply. --data-dir overrides
+both.";
 
 /// The longest a command line argument may be.
 const MAX_ARGUMENT_LEN: usize = 4096;
@@ -45,6 +54,12 @@ pub enum Command {
     Run(Options),
     /// Check the configuration.
     CheckConfig(Options),
+    /// Copy the database into `backups/`.
+    Backup(Options),
+    /// An ownership command.
+    Owner(OwnerAction, Options),
+    /// Ask the running server whether it is healthy.
+    Healthcheck(Options),
     /// Import a 1.x server.
     ImportV1 {
         /// `--from`: the 1.x directory or its `server.toml`.
@@ -58,6 +73,15 @@ pub enum Command {
     Help,
     /// Print the version.
     Version,
+}
+
+/// What `owner` does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnerAction {
+    /// `owner show`.
+    Show,
+    /// `owner reset`.
+    Reset,
 }
 
 /// A command line that cannot be followed.
@@ -86,8 +110,27 @@ pub enum CliError {
 ///
 /// A [`CliError`].
 pub fn parse(args: &[String]) -> Result<Command, CliError> {
-    if args.first().map(String::as_str) == Some("import-v1") {
-        return parse_import(args.get(1..).unwrap_or(&[]));
+    let rest = args.get(1..).unwrap_or(&[]);
+    match args.first().map(String::as_str) {
+        Some("import-v1") => return parse_import(rest),
+        Some("backup") => {
+            return parse_options(rest).map(|o| o.map_or(Command::Help, Command::Backup));
+        }
+        Some("healthcheck") => {
+            return parse_options(rest).map(|o| o.map_or(Command::Help, Command::Healthcheck));
+        }
+        Some("owner") => {
+            let action = match rest.first().map(String::as_str) {
+                Some("show") => OwnerAction::Show,
+                Some("reset") => OwnerAction::Reset,
+                Some("-h" | "--help") => return Ok(Command::Help),
+                Some(other) => return Err(CliError::Unknown(other.chars().take(64).collect())),
+                None => return Err(CliError::Required("show or reset")),
+            };
+            return parse_options(rest.get(1..).unwrap_or(&[]))
+                .map(|o| o.map_or(Command::Help, |options| Command::Owner(action, options)));
+        }
+        _ => {}
     }
     let mut options = Options::default();
     let mut check = false;
@@ -118,6 +161,32 @@ pub fn parse(args: &[String]) -> Result<Command, CliError> {
     } else {
         Command::Run(options)
     })
+}
+
+/// `--config` and `--data-dir` and nothing else; `None` for `--help`.
+fn parse_options(args: &[String]) -> Result<Option<Options>, CliError> {
+    let mut options = Options::default();
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        if arg.len() > MAX_ARGUMENT_LEN {
+            return Err(CliError::TooLong);
+        }
+        match arg.as_str() {
+            "-h" | "--help" => return Ok(None),
+            "--config" => set(&mut options.config, "--config", rest.next())?,
+            "--data-dir" => set(&mut options.data_dir, "--data-dir", rest.next())?,
+            other => {
+                if let Some(value) = other.strip_prefix("--config=") {
+                    set(&mut options.config, "--config", Some(&value.to_owned()))?;
+                } else if let Some(value) = other.strip_prefix("--data-dir=") {
+                    set(&mut options.data_dir, "--data-dir", Some(&value.to_owned()))?;
+                } else {
+                    return Err(CliError::Unknown(other.chars().take(64).collect()));
+                }
+            }
+        }
+    }
+    Ok(Some(options))
 }
 
 fn parse_import(args: &[String]) -> Result<Command, CliError> {
@@ -316,6 +385,43 @@ mod tests {
             parse(&args(&["import-v1", "--config", "x"])),
             Err(CliError::Unknown(_))
         ));
+    }
+
+    #[test]
+    fn the_host_commands_are_read() {
+        let options = Options {
+            config: Some(PathBuf::from("s.toml")),
+            data_dir: None,
+        };
+        assert_eq!(
+            parse(&args(&["backup", "--config", "s.toml"])),
+            Ok(Command::Backup(options.clone()))
+        );
+        assert_eq!(
+            parse(&args(&["healthcheck", "--config=s.toml"])),
+            Ok(Command::Healthcheck(options.clone()))
+        );
+        assert_eq!(
+            parse(&args(&["owner", "reset", "--config", "s.toml"])),
+            Ok(Command::Owner(OwnerAction::Reset, options))
+        );
+        assert_eq!(
+            parse(&args(&["owner", "show"])),
+            Ok(Command::Owner(OwnerAction::Show, Options::default()))
+        );
+        assert_eq!(
+            parse(&args(&["owner"])),
+            Err(CliError::Required("show or reset"))
+        );
+        assert!(matches!(
+            parse(&args(&["owner", "transfer"])),
+            Err(CliError::Unknown(_))
+        ));
+        assert!(matches!(
+            parse(&args(&["backup", "--to", "x"])),
+            Err(CliError::Unknown(_))
+        ));
+        assert_eq!(parse(&args(&["backup", "--help"])), Ok(Command::Help));
     }
 
     #[test]

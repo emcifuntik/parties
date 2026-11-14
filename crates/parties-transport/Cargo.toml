@@ -31,8 +31,9 @@ rustls = { version = "0.23.31", default-features = false, features = ["ring", "s
 # The self-signed server certificate (MIT OR Apache-2.0). No crypto backend:
 # the certificate is signed by the identity key itself.
 rcgen = { version = "0.14", default-features = false }
-# Deadlines and `select!` (MIT). The runtime itself comes with quinn.
-tokio = { version = "1.44", default-features = false, features = ["macros", "time"] }
+# Deadlines and `select!`; the bounded queue of server queries and the UDP
+# socket of the client's query (MIT). The runtime itself comes with quinn.
+tokio = { version = "1.44", default-features = false, features = ["macros", "net", "sync", "time"] }
 # Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
 thiserror = { version = "2", default-features = false, features = ["std"] }
 

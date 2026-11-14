@@ -38,9 +38,11 @@
 > pictures; video is not in it yet),
 > `parties-server` (the server: storage and the world, which carries out
 > every request of the schema, the network part around it (connections,
-> voice and video forwarding, file transfers, the limits a hostile client
-> meets), and the importer of 1.x data; `apps/parties-serverd` is its
-> executable with configuration, the data directory and the first run),
+> voice and video forwarding with the role limits a forwarding server can
+> hold, file transfers, the signed server query, the limits a hostile
+> client meets), and the importer of 1.x data; `apps/parties-serverd` is
+> its executable with configuration, the data directory, the first run,
+> backups, metrics and the ownership commands),
 > `parties-store` (what the client keeps
 > between runs: the client database, the keystore for identity keys, the
 > import from 1.x) and `parties-ui` (the Glass window: a party with its
@@ -50,8 +52,7 @@
 > members, who is speaking, devices and levels, the party's settings; the
 > chat, pictures and video have no source in the engine yet). A client
 > engine joins a real server process in the server's tests. No executable
-> puts the window and the engine together yet, and the server query,
-> metrics and scheduled backups are not there. Measured with the test
+> puts the window and the engine together yet. Measured with the test
 > kit, no
 > stock congestion controller of the QUIC library passes all ten video
 > scenarios. A controller of our own for media is in `parties-transport`

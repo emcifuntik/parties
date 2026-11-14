@@ -31,8 +31,8 @@ toml = { version = "1", default-features = false, features = ["std", "parse", "s
 # Logs to the console, as text or JSON (MIT).
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std", "ansi", "json"] }
-# The runtime of the network part, and Ctrl-C (MIT).
-tokio = { version = "1.44", default-features = false, features = ["macros", "rt", "rt-multi-thread", "signal", "time"] }
+# The runtime of the network part, Ctrl-C, and the metrics listener (MIT).
+tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "signal", "time"] }
 # Random bytes from the operating system for a new identity key (MIT OR
 # Apache-2.0).
 getrandom = { version = "0.4", default-features = false }

@@ -351,6 +351,7 @@ mod tests {
                         kind,
                         may_send,
                         recipients: recipients.iter().map(|&s| SessionId(s)).collect(),
+                        video: None,
                     },
                 )
             })

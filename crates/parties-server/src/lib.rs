@@ -212,20 +212,16 @@
 //!
 //! # Not in this crate yet
 //!
-//! - Role limits that only forwarding can see (bitrate, frame rate): [`net`]
-//!   forwards by the routing table and holds each voice track to a packet
-//!   rate, and enforces no bitrate.
-//! - The server query: [`net::query`] answers a query datagram, but the
-//!   transport has no way to hand the server a datagram that is not QUIC,
-//!   so nothing calls it.
+//! - A reliable word to a video publisher whose frame was refused by a role
+//!   limit ([`net::police`]): the stream is stopped with `LimitExceeded`,
+//!   which the publisher sees only while the frame is not yet acknowledged;
+//!   a field in the protocol would say it always.
 //! - The approval queue of the join policy "approval" (`join_requests`): a
 //!   new identity is told that it waits, and nothing records it.
 //! - Hardware keys: only software Ed25519 keys sign in and are linked, and
 //!   the role flag "requires a hardware key" cannot be set.
 //! - Temporary speak grants, and moving idle participants to the AFK
 //!   channel.
-//! - Metrics, and scheduled backups (the executable backs the database up
-//!   before a migration only).
 
 #![warn(missing_docs)]
 

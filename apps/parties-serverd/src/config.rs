@@ -29,6 +29,14 @@
 //!
 //! [transport]
 //! congestion = "cubic"     # "newreno", "bbr" or "media"
+//!
+//! [backup]
+//! interval_hours = 24      # 0: no scheduled backup
+//! keep = 7                 # scheduled backups kept in backups/
+//!
+//! [metrics]
+//! listen = "127.0.0.1:9187"  # off unless set
+//! allow_remote = false       # true to listen on an address that is not loopback
 //! ```
 //!
 //! `[transport] congestion` is the congestion controller of what the server
@@ -37,12 +45,23 @@
 //! is the transport's controller for live media with the loss detection
 //! measured with it.
 //!
+//! `[backup]` schedules copies of the database with SQLite's online backup
+//! into `backups/` while the server runs; the oldest scheduled copies beyond
+//! `keep` are removed. `parties-server backup` makes one copy on demand.
+//!
+//! `[metrics] listen` turns on a small HTTP listener with `/metrics` (the
+//! text format of Prometheus) and `/health`. It is off unless set, and an
+//! address that is not a loopback address is refused unless `allow_remote`
+//! says otherwise: the metrics hold no name, no address and no secret, but
+//! they tell how busy the server is. `PARTIES_METRICS_LISTEN` sets it from
+//! the environment.
+//!
 //! `[tls]` (a CA-issued certificate) is refused by this build: the
 //! transport serves only its self-signed certificate, which clients pin
 //! through the server key of their join link.
 
 use core::fmt;
-use core::net::IpAddr;
+use core::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 
 use parties_identity::PublicKey;
@@ -69,6 +88,19 @@ pub const DEFAULT_MAX_CONNECTIONS: u32 = 2000;
 pub const DEFAULT_MAX_UNAUTHENTICATED: u32 = 200;
 /// See [`DEFAULT_MAX_CONNECTIONS`].
 pub const DEFAULT_MAX_FILE_STORAGE_GB: u32 = 50;
+
+/// The range of `[backup] interval_hours`; 0 is no scheduled backup. The
+/// top is a year.
+pub const BACKUP_INTERVAL_HOURS_RANGE: (i64, i64) = (0, 8760);
+
+/// The range of `[backup] keep`.
+pub const BACKUP_KEEP_RANGE: (i64, i64) = (1, 1000);
+
+/// The default of `[backup] interval_hours`.
+pub const DEFAULT_BACKUP_INTERVAL_HOURS: u32 = 24;
+
+/// The default of `[backup] keep`.
+pub const DEFAULT_BACKUP_KEEP: u32 = 7;
 
 /// How much the server logs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,6 +162,12 @@ pub struct Config {
     pub owner_key: Option<PublicKey>,
     /// `[transport] congestion`.
     pub congestion: CongestionControl,
+    /// `[backup] interval_hours`; 0 for no scheduled backup.
+    pub backup_interval_hours: u32,
+    /// `[backup] keep`.
+    pub backup_keep: u32,
+    /// `[metrics] listen`, `PARTIES_METRICS_LISTEN`; `None` is off.
+    pub metrics_listen: Option<SocketAddr>,
 }
 
 /// What is wrong with a value.
@@ -207,6 +245,8 @@ const SECTIONS: &[(&str, &[&str])] = &[
     ),
     ("owner", &["key"]),
     ("transport", &["congestion"]),
+    ("backup", &["interval_hours", "keep"]),
+    ("metrics", &["listen", "allow_remote"]),
 ];
 
 /// Reads `text`, the content of the configuration file (empty for none),
@@ -330,6 +370,28 @@ pub fn parse(
             })?,
     };
 
+    let backup_interval_hours = match get("backup", "interval_hours") {
+        None => DEFAULT_BACKUP_INTERVAL_HOURS,
+        Some(value) => int_in(value, "backup.interval_hours", BACKUP_INTERVAL_HOURS_RANGE)?,
+    };
+    let backup_keep = match get("backup", "keep") {
+        None => DEFAULT_BACKUP_KEEP,
+        Some(value) => int_in(value, "backup.keep", BACKUP_KEEP_RANGE)?,
+    };
+    let allow_remote = match get("metrics", "allow_remote") {
+        None => false,
+        Some(value) => value
+            .as_bool()
+            .ok_or_else(|| error("metrics.allow_remote", Problem::Type("true or false")))?,
+    };
+    let mut metrics_listen = match get("metrics", "listen") {
+        None => None,
+        Some(value) => Some(socket_address(
+            string(value, "metrics.listen")?,
+            "metrics.listen",
+        )?),
+    };
+
     // The environment, for containers.
     let env = |name: &str| env(name).filter(|value| !value.is_empty());
     if let Some(text) = env("PARTIES_PORT") {
@@ -347,6 +409,18 @@ pub fn parse(
     }
     if let Some(text) = env("PARTIES_LOG_LEVEL") {
         log_level = level(&text, "PARTIES_LOG_LEVEL")?;
+    }
+    if let Some(text) = env("PARTIES_METRICS_LISTEN") {
+        metrics_listen = Some(socket_address(&text, "PARTIES_METRICS_LISTEN")?);
+    }
+    if let Some(address) = metrics_listen
+        && !allow_remote
+        && !address.ip().is_loopback()
+    {
+        return Err(error(
+            "metrics.listen",
+            Problem::Invalid("a loopback address, unless metrics.allow_remote = true"),
+        ));
     }
     if let Some(flag) = data_dir_flag {
         data_dir = Some(flag);
@@ -366,6 +440,18 @@ pub fn parse(
         max_file_storage_gb,
         owner_key,
         congestion,
+        backup_interval_hours,
+        backup_keep,
+        metrics_listen,
+    })
+}
+
+fn socket_address(text: &str, key: &str) -> Result<SocketAddr, ConfigError> {
+    text.trim().parse().map_err(|_| {
+        error(
+            key,
+            Problem::Invalid("an address and a port, as 127.0.0.1:9187"),
+        )
     })
 }
 
@@ -501,8 +587,9 @@ key = "{}"
         );
         assert_eq!(
             read("[metrics]\nx = 1").expect_err("unknown").key,
-            "metrics"
+            "metrics.x"
         );
+        assert_eq!(read("[stats]\nx = 1").expect_err("unknown").key, "stats");
         assert_eq!(read("port = 1").expect_err("unknown").key, "port");
         let tls = read("[tls]\ncert_chain = \"a\"").expect_err("unsupported");
         assert_eq!(tls.key, "tls");
@@ -673,6 +760,46 @@ key = "{}"
         assert_eq!(
             read("[transport]\nwindow = 1").expect_err("unknown").key,
             "transport.window"
+        );
+    }
+
+    #[test]
+    fn backups_and_metrics_are_read_and_checked() {
+        let config = read("").expect("valid");
+        assert_eq!(config.backup_interval_hours, DEFAULT_BACKUP_INTERVAL_HOURS);
+        assert_eq!(config.backup_keep, DEFAULT_BACKUP_KEEP);
+        assert_eq!(config.metrics_listen, None);
+
+        let config =
+            read("[backup]\ninterval_hours = 0\nkeep = 3\n[metrics]\nlisten = \"127.0.0.1:9187\"")
+                .expect("valid");
+        assert_eq!(config.backup_interval_hours, 0);
+        assert_eq!(config.backup_keep, 3);
+        assert_eq!(
+            config.metrics_listen,
+            Some("127.0.0.1:9187".parse().expect("an address"))
+        );
+
+        // Not loopback: refused unless allowed.
+        let remote = read("[metrics]\nlisten = \"0.0.0.0:9187\"").expect_err("remote");
+        assert_eq!(remote.key, "metrics.listen");
+        let allowed =
+            read("[metrics]\nlisten = \"0.0.0.0:9187\"\nallow_remote = true").expect("valid");
+        assert!(allowed.metrics_listen.is_some());
+
+        for (text, key) in [
+            ("[backup]\nkeep = 0", "backup.keep"),
+            ("[backup]\ninterval_hours = -1", "backup.interval_hours"),
+            ("[metrics]\nlisten = \"localhost\"", "metrics.listen"),
+            ("[metrics]\nallow_remote = 1", "metrics.allow_remote"),
+        ] {
+            assert_eq!(read(text).expect_err(text).key, key, "{text}");
+        }
+        let env = |name: &str| (name == "PARTIES_METRICS_LISTEN").then(|| "[::1]:9000".to_owned());
+        let config = parse("", None, env, None, Some(PathBuf::from("d"))).expect("valid");
+        assert_eq!(
+            config.metrics_listen,
+            Some("[::1]:9000".parse().expect("an address"))
         );
     }
 

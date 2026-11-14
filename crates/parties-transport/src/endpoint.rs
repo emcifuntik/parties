@@ -31,6 +31,7 @@ use crate::config::{ClientConfig, ServerConfig, TransportProfile};
 use crate::congestion;
 use crate::handshake::client::{ServerCheck, TrustedServer, UnknownServer};
 use crate::handshake::server::Unauthenticated;
+use crate::query::{QueryInbox, QuerySocket};
 use crate::tls::{self, CertificateError, PinVerifier, ServerIdentity, ServerTrust, Verdict};
 
 /// The TLS alert `no_application_protocol` (RFC 7301): the two ends share
@@ -117,7 +118,52 @@ impl ServerEndpoint {
         identity: ServerIdentity,
         config: ServerConfig,
     ) -> Result<Self, EndpointError> {
-        let crypto = tls::server_config(&identity, &config.profile.alpn_protocols)
+        let server = Self::quic_config(&identity, &config)?;
+        let endpoint = quinn::Endpoint::server(server, address)?;
+        Ok(Self {
+            endpoint,
+            shared: Arc::new(ServerShared { identity, config }),
+        })
+    }
+
+    /// Binds a UDP socket and starts listening, like [`ServerEndpoint::bind`],
+    /// and hands the server query datagrams that arrive on the socket to the
+    /// returned inbox instead of the QUIC library (see [`crate::query`]).
+    ///
+    /// # Errors
+    ///
+    /// An [`EndpointError`] when the socket cannot be bound or the
+    /// configuration is unusable.
+    pub fn bind_with_queries(
+        address: SocketAddr,
+        identity: ServerIdentity,
+        config: ServerConfig,
+    ) -> Result<(Self, QueryInbox), EndpointError> {
+        let server = Self::quic_config(&identity, &config)?;
+        let runtime: Arc<dyn quinn::Runtime> = Arc::new(quinn::TokioRuntime);
+        let socket = runtime.wrap_udp_socket(std::net::UdpSocket::bind(address)?)?;
+        let (socket, inbox) = QuerySocket::wrap(socket);
+        let endpoint = quinn::Endpoint::new_with_abstract_socket(
+            quinn::EndpointConfig::default(),
+            Some(server),
+            socket,
+            runtime,
+        )?;
+        Ok((
+            Self {
+                endpoint,
+                shared: Arc::new(ServerShared { identity, config }),
+            },
+            inbox,
+        ))
+    }
+
+    /// The library's server configuration for `identity` and `config`.
+    fn quic_config(
+        identity: &ServerIdentity,
+        config: &ServerConfig,
+    ) -> Result<quinn::ServerConfig, EndpointError> {
+        let crypto = tls::server_config(identity, &config.profile.alpn_protocols)
             .map_err(|error| EndpointError::Tls(error.to_string()))?;
         let crypto = QuicServerConfig::try_from(crypto)
             .map_err(|error| EndpointError::Tls(error.to_string()))?;
@@ -149,12 +195,7 @@ impl ServerEndpoint {
         let mut tokens = quinn::ValidationTokenConfig::default();
         tokens.sent(0);
         server.validation_token_config(tokens);
-
-        let endpoint = quinn::Endpoint::server(server, address)?;
-        Ok(Self {
-            endpoint,
-            shared: Arc::new(ServerShared { identity, config }),
-        })
+        Ok(server)
     }
 
     /// The address the socket is bound to.

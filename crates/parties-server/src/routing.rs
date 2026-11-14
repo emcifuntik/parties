@@ -102,6 +102,39 @@ pub struct TrackRoute {
     pub may_send: bool,
     /// The sessions that receive the track, in ascending order.
     pub recipients: Arc<[SessionId]>,
+    /// For a video track, what its frames may be: the owner's role limits
+    /// in the channel and what the track announced. `None` for audio.
+    pub video: Option<VideoLimits>,
+}
+
+/// What the frames of one video track may be. A limit of `u32::MAX` is no
+/// limit; so is an announced value of 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VideoLimits {
+    /// The role's `max_video_bitrate`, in kbit/s.
+    pub max_bitrate_kbps: u32,
+    /// The role's `max_video_fps`.
+    pub max_frame_rate: u32,
+    /// The role's `max_video_height`.
+    pub max_height: u32,
+    /// The codec the track announced, as the wire numbers it.
+    pub codec: i32,
+    /// The width the track announced, in pixels.
+    pub width: u32,
+    /// The height the track announced, in pixels.
+    pub height: u32,
+}
+
+impl VideoLimits {
+    /// No limit at all.
+    pub const NONE: Self = Self {
+        max_bitrate_kbps: u32::MAX,
+        max_frame_rate: u32::MAX,
+        max_height: u32::MAX,
+        codec: 0,
+        width: 0,
+        height: 0,
+    };
 }
 
 /// The routes of every published track, as of one instant.

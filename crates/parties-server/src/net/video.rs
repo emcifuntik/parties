@@ -44,6 +44,8 @@ use tokio::sync::oneshot;
 
 use crate::routing::RoutingTable;
 
+pub use super::police::{LIMIT_REASONS, LimitReason, VideoPolicer};
+
 /// How long the largest keyframe of a track stays the headroom of its
 /// viewers' budgets, in microseconds: 10 s (`KEYFRAME_HEADROOM_TTL_US`).
 pub const KEYFRAME_HEADROOM_TTL_US: i64 = 10_000_000;
@@ -709,6 +711,7 @@ mod tests {
                             .iter()
                             .map(|&s| SessionId(s))
                             .collect::<Arc<[_]>>(),
+                        video: None,
                     },
                 )
             })

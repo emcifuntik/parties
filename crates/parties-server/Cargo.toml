@@ -24,8 +24,9 @@ parties-identity = { path = "../parties-identity" }
 parties-transport = { path = "../parties-transport" }
 # SQLite (MIT). `bundled` compiles SQLite itself with the C compiler of the
 # host, so a server needs no system library; `cache` keeps prepared
-# statements between calls.
-rusqlite = { version = "0.42", default-features = false, features = ["bundled", "cache"] }
+# statements between calls; `backup` is SQLite's online backup, for the
+# scheduled copies of the database.
+rusqlite = { version = "0.42", default-features = false, features = ["backup", "bundled", "cache"] }
 # SHA-256 and SHA-512 (MIT OR Apache-2.0): the stored form of a join code and
 # of an ownership claim token, and the check of a profile picture against the
 # hash it was announced with.

@@ -19,6 +19,7 @@
 //! | [`stats`] | 06, 6.3 | [`ConnectionStats`]: round-trip times, window, packets and bytes sent, lost and acknowledged |
 //! | [`stream`] | 03, 2 and 3 | [`SendStream`], [`RecvStream`], [`FrameWriter`], [`FrameReader`], stream priorities |
 //! | [`close`] | 03, 10 | [`ConnectionLost`]: why a connection ended, as a close code |
+//! | [`query`] | 03, 8 | Server query 2: the hook on the server's socket ([`ServerEndpoint::bind_with_queries`], [`QueryInbox`]) and the client's [`query_server`] |
 //!
 //! The messages, the framing, the media headers, the limits and the codes
 //! are those of `parties-proto`; the proofs, the exporter label and the pin
@@ -107,8 +108,9 @@
 //!
 //! # Not in this pass
 //!
-//! - The server query and the socket wrapper that answers it
-//!   (`docs/rust-rewrite/03-protocol-v2.md` section 8).
+//! - Answering the server query: [`query`] takes the queries off the socket
+//!   and sends the replies; what a reply says, and whether there is one,
+//!   is the server's.
 //! - The network impairment relay of the test kit.
 //! - Reconnecting: this crate reports why a connection ended; when to try
 //!   again is the client core's decision.
@@ -131,6 +133,7 @@ pub mod congestion;
 pub mod connection;
 pub mod endpoint;
 pub mod handshake;
+pub mod query;
 pub mod ready;
 pub mod stats;
 pub mod stream;
@@ -147,6 +150,10 @@ pub use endpoint::{ClientEndpoint, ConnectError, EndpointError, Incoming, Server
 pub use handshake::client::{ClientHandshakeError, ClientSession};
 pub use handshake::server::{ServerHandshakeError, ServerSession};
 pub use handshake::{ExporterUnavailable, ProtocolViolation, Refusal};
+pub use query::{
+    QueryAnswer, QueryInbox, QueryReplyError, QueryStats, QueryStatsHandle, ServerQuery,
+    ServerQueryError, query_server,
+};
 pub use ready::{ReadyFrames, SnapshotSplitError};
 pub use stats::ConnectionStats;
 pub use stream::{
