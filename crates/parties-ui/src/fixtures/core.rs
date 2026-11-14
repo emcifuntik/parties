@@ -185,7 +185,9 @@ impl FixtureCore {
                 }
             }
             Command::CopyRecoveryPhrase => {
-                if matches!(state.onboarding, Some(Onboarding::Backup(_))) {
+                if matches!(state.onboarding, Some(Onboarding::Backup(_)))
+                    || matches!(state.key_dialog, Some(KeyDialog::RecoveryPhrase(_)))
+                {
                     toast(state, ToastKind::Done, "Recovery phrase copied");
                 }
             }
@@ -302,8 +304,13 @@ impl FixtureCore {
                 state.keys.remove(key);
             }
             Command::SetAlwaysAskHardwareKey(on) => state.keys.always_ask_hardware_key = on,
-            // Showing the recovery phrase is not built yet.
-            Command::ShowRecoveryPhrase => {}
+            // A fixture has no key to unlock first: the words are shown at
+            // once.
+            Command::ShowRecoveryPhrase => {
+                state.key_dialog = Some(KeyDialog::RecoveryPhrase(
+                    FIXTURE_PHRASE.map(str::to_owned).to_vec(),
+                ));
+            }
             Command::EditPartyName(party) => ask_own_name(state, party),
             Command::AddPasskey => state.key_dialog = Some(KeyDialog::PasskeyIntro),
             // A fixture has no key to insert and touch: the dialog opens on
@@ -466,7 +473,7 @@ fn key_dialog_accept(state: &mut ShellState) {
             add_key(state, KeyKind::Passkey, "Passkey \u{b7} Windows Hello");
             Some(KeyDialog::PasskeyLinked(passkey_links()))
         }
-        KeyDialog::PasskeyLinked(_) => None,
+        KeyDialog::PasskeyLinked(_) | KeyDialog::RecoveryPhrase(_) => None,
         KeyDialog::NameHardwareKey(name) => {
             let trimmed = name.name.trim().to_owned();
             if trimmed.is_empty() {

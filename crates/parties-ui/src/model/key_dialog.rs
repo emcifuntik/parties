@@ -18,6 +18,9 @@ pub enum KeyDialog {
     /// "Enter the PIN of your key".
     Pin(KeyPin),
     Problem(KeyProblem),
+    /// "Your recovery phrase": the words, in order, for as long as the
+    /// dialog is open and no longer.
+    RecoveryPhrase(Vec<String>),
 }
 
 impl KeyDialog {
@@ -26,9 +29,11 @@ impl KeyDialog {
         match self {
             Self::NameHardwareKey(name) => Some(&name.name),
             Self::Pin(pin) => Some(&pin.pin),
-            Self::Waiting(_) | Self::PasskeyIntro | Self::PasskeyLinked(_) | Self::Problem(_) => {
-                None
-            }
+            Self::Waiting(_)
+            | Self::PasskeyIntro
+            | Self::PasskeyLinked(_)
+            | Self::Problem(_)
+            | Self::RecoveryPhrase(_) => None,
         }
     }
 
@@ -37,7 +42,11 @@ impl KeyDialog {
         match self {
             Self::NameHardwareKey(name) => name.name = text,
             Self::Pin(pin) => pin.pin = text,
-            Self::Waiting(_) | Self::PasskeyIntro | Self::PasskeyLinked(_) | Self::Problem(_) => {}
+            Self::Waiting(_)
+            | Self::PasskeyIntro
+            | Self::PasskeyLinked(_)
+            | Self::Problem(_)
+            | Self::RecoveryPhrase(_) => {}
         }
     }
 }

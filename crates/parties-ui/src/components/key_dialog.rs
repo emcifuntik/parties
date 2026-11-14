@@ -14,6 +14,7 @@ use lurq::{
 use super::{
     icon::{Icon, icon},
     icon_button,
+    onboarding::{WORDS_HEIGHT, word_grid},
     party_settings::{BUTTON, plain_button, primary_button},
     settings_voice::field_label,
     surface::{FILL, surfaced},
@@ -33,6 +34,9 @@ use crate::{
 };
 
 const WIDTH: f32 = 440.0;
+/// The recovery phrase needs the width its twelve boxes have in the first
+/// run.
+const PHRASE_WIDTH: f32 = 540.0;
 const PADDING: f32 = 24.0;
 const TITLE: f32 = 24.0;
 /// The emblem of a wait: a glyph in three rings.
@@ -95,6 +99,12 @@ pub(crate) fn size(dialog: &KeyDialog) -> (f32, f32) {
                 + 22.0
                 + BUTTON
         }
+        KeyDialog::RecoveryPhrase(_) => {
+            return (
+                PHRASE_WIDTH,
+                frame + TITLE + 4.0 + 40.0 + 14.0 + WORDS_HEIGHT + 20.0 + BUTTON,
+            );
+        }
         KeyDialog::Problem(_) => {
             frame + DISC + 16.0 + TITLE + 6.0 + 20.0 + 16.0 + boxed(3, POINT, 7.5) + 20.0 + BUTTON
         }
@@ -112,6 +122,7 @@ pub(crate) fn content(tokens: &Tokens, model: &ShellModel, dialog: &KeyDialog) -
         KeyDialog::NameHardwareKey(name) => name_hardware_key(tokens, model, column, name),
         KeyDialog::Pin(pin) => pin_entry(tokens, model, column, pin),
         KeyDialog::Problem(problem) => trouble(tokens, model, column, *problem),
+        KeyDialog::RecoveryPhrase(words) => recovery_phrase(tokens, model, column, words),
     }
 }
 
@@ -693,4 +704,46 @@ fn trouble(tokens: &Tokens, model: &ShellModel, column: Column, problem: KeyProb
             way_around(tokens, model, problem.way_around()),
             accept(tokens, model, "Try again"),
         ]))
+}
+
+/// The words of the recovery phrase, with the two ways to take them along.
+fn recovery_phrase(
+    tokens: &Tokens,
+    model: &ShellModel,
+    column: Column,
+    words: &[String],
+) -> Column {
+    column
+        .child(heading(tokens, "Your recovery phrase", false))
+        .child(Spacer::new().height(4.0))
+        .child(
+            paragraph(
+                TextRole::Detail,
+                tokens.text_secondary,
+                "These words bring your identity back on another device. Anyone who has them \
+                 can sign in as you: show them to nobody.",
+            )
+            .id("key-dialog-phrase-warning")
+            .width(FILL)
+            .height(40.0),
+        )
+        .child(Spacer::new().height(14.0))
+        .child(word_grid(tokens, words, None))
+        .child(Spacer::new().height(20.0))
+        .child(
+            Row::new()
+                .width(FILL)
+                .height(BUTTON)
+                .spacing(8.0)
+                .child(
+                    plain_button(tokens, "key-dialog-copy", "Copy")
+                        .on_click(model.command(Command::CopyRecoveryPhrase)),
+                )
+                .child(
+                    plain_button(tokens, "key-dialog-save", "Save as file")
+                        .on_click(model.command(Command::SaveRecoveryPhrase)),
+                )
+                .child(Spacer::new().flex(1.0))
+                .child(accept(tokens, model, "Done")),
+        )
 }

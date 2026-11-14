@@ -50,7 +50,7 @@ const CHOICE: f32 = 62.0;
 const WORD: f32 = 36.0;
 const WORD_GAP: f32 = 8.0;
 const WORD_ROWS: usize = 4;
-const WORDS_HEIGHT: f32 = WORD * WORD_ROWS as f32 + WORD_GAP * (WORD_ROWS as f32 - 1.0);
+pub(crate) const WORDS_HEIGHT: f32 = WORD * WORD_ROWS as f32 + WORD_GAP * (WORD_ROWS as f32 - 1.0);
 
 /// The step the first run is on. The shell mounts it in place of a view.
 pub(crate) struct OnboardingView;
@@ -531,7 +531,7 @@ fn word_box(tokens: &Tokens, index: usize, word: Option<&str>, active: bool) -> 
 
 /// Twelve boxes in four rows of three. `active` is the box that takes what
 /// is typed, where the boxes can be typed into.
-fn word_grid(tokens: &Tokens, words: &[String], active: Option<usize>) -> Column {
+pub(crate) fn word_grid(tokens: &Tokens, words: &[String], active: Option<usize>) -> Column {
     let mut grid = Column::new()
         .width(FILL)
         .height(WORDS_HEIGHT)

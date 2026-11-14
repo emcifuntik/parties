@@ -6,7 +6,7 @@ use common::{Harness, close};
 use parties_ui::{
     Command,
     fixtures::{self, Pictures, WRONG_PIN},
-    model::{KeyDialog, KeyKind, KeyLinkState, KeyProblem, SettingsPage},
+    model::{KeyDialog, KeyKind, KeyLinkState, KeyProblem, SettingsPage, ToastKind},
 };
 
 fn dialog_of(name: &str) -> Harness {
@@ -198,5 +198,49 @@ fn a_problem_offers_another_try_and_a_way_around() {
         Some(KeyDialog::Problem(KeyProblem::NoHardwareKey))
     );
     shell.click("key-dialog-alternative");
+    assert_eq!(open(&shell), None);
+}
+
+#[test]
+fn the_keys_page_shows_the_recovery_phrase_while_its_dialog_is_open() {
+    let mut shell = Harness::settings(SettingsPage::Keys);
+    assert!(!shell.exists("phrase-word-1"));
+    shell.click("keys-show-recovery-phrase");
+    let Some(KeyDialog::RecoveryPhrase(words)) = open(&shell) else {
+        panic!("the words are shown");
+    };
+    assert_eq!(words.len(), 12);
+
+    // As wide as the twelve boxes need, in the middle of the window.
+    let bounds = shell.bounds("key-dialog");
+    assert_eq!((bounds.0, bounds.2), (450.0, 540.0));
+    let height = 48.0 + 24.0 + 4.0 + 40.0 + 14.0 + 168.0 + 20.0 + 36.0;
+    assert!(close(bounds.3, height));
+    assert_eq!(shell.text("key-dialog-title"), "Your recovery phrase");
+    for word in 1..=12 {
+        assert!(shell.exists(&format!("phrase-word-{word}")));
+    }
+    let done = shell.bounds("key-dialog-accept");
+    assert!(close(done.1 + done.3, bounds.1 + bounds.3 - 24.0));
+
+    // Copying says so and leaves the words up.
+    shell.click("key-dialog-copy");
+    let state = shell.model.snapshot();
+    let toast = state.toasts.last().expect("a notice of the copy");
+    assert_eq!(
+        (&toast.kind, toast.text.as_str()),
+        (&ToastKind::Done, "Recovery phrase copied")
+    );
+    assert!(matches!(open(&shell), Some(KeyDialog::RecoveryPhrase(_))));
+
+    // Closed, the words are in no part of the window's state.
+    shell.click("key-dialog-accept");
+    assert_eq!(open(&shell), None);
+    assert!(!shell.exists("phrase-word-1"));
+
+    // The scrim closes it as well.
+    shell.model.dispatch(Command::ShowRecoveryPhrase);
+    shell.pass();
+    shell.model.dispatch(Command::KeyDialogCancel);
     assert_eq!(open(&shell), None);
 }

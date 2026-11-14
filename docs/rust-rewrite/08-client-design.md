@@ -446,8 +446,10 @@ which square is kept (`PictureCrop`), and cutting, scaling and storing the
 new shortcut (the page shows the capture; the keys come from the core),
 asking the address typed
 into the join dialog (the fixture knows one party), a picture for a party,
-and the other flows a button starts: show the recovery phrase, pop a stream
-out or to full screen.
+and popping a stream out or to full screen. "Show recovery phrase" on the
+Keys page opens a dialog with the twelve words, "Copy" and "Save as file":
+the core hands the words over only after whatever unlock the key needs, and
+the window's state holds them only while the dialog is open.
 
 #### Text rendering
 
