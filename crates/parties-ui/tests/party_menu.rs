@@ -316,3 +316,159 @@ fn kicking_asks_first() {
         vec![AuditPart::Text("banned Maks".to_owned())]
     );
 }
+
+// --- The menu of a channel ---
+
+/// A press of the right button in the middle of the element.
+fn right_press(shell: &mut Harness, id: &str) {
+    let (x, y, width, height) = shell.bounds(id);
+    let (x, y) = (x + width / 2.0, y + height / 2.0);
+    shell.tree.mouse_move(x, y);
+    shell.tree.mouse_down(x, y, MouseButton::Right);
+    shell.tree.mouse_up(x, y, MouseButton::Right);
+    shell.pass();
+}
+
+#[test]
+fn a_right_press_opens_the_menu_of_a_channel_under_its_row() {
+    let mut shell = Harness::new();
+    assert!(!shell.exists("channel-menu"));
+    right_press(&mut shell, "room-2");
+    assert_eq!(
+        shell.model.snapshot().channel_menu,
+        Some(AdminChannel::Voice(ROOM_LATE_NIGHT))
+    );
+    let row = shell.bounds("room-2");
+    let menu = shell.bounds("channel-menu");
+    assert!(close(menu.0, row.0));
+    assert!(close(menu.1, row.1 + row.3 + 4.0));
+    assert_eq!((menu.2, menu.3), (200.0, 12.0 + 4.0 * 34.0 + 9.0));
+    // A right press is not a click: the room was not joined.
+    assert_eq!(
+        shell.model.snapshot().me.room.map(|room| room.id),
+        Some(ROOM_GENERAL)
+    );
+
+    // The first row goes to the channel.
+    shell.click("channel-menu-go");
+    let state = shell.model.snapshot();
+    assert_eq!(state.channel_menu, None);
+    assert_eq!(state.me.room.map(|room| room.id), Some(ROOM_LATE_NIGHT));
+    assert!(!shell.exists("channel-menu"));
+}
+
+#[test]
+fn the_menu_of_a_channel_renames_opens_its_settings_and_deletes() {
+    let mut shell = Harness::new();
+    right_press(&mut shell, "channel-3");
+    shell.click("channel-menu-rename");
+    assert_eq!(shell.text("prompt-title"), "Rename channel");
+    assert_eq!(
+        shell.model.prompt_name_signal().get_untracked(),
+        "off-topic"
+    );
+    shell.click("prompt-cancel");
+
+    right_press(&mut shell, "channel-3");
+    shell.click("channel-menu-delete");
+    assert_eq!(shell.text("prompt-title"), "Delete #off-topic?");
+    shell.click("prompt-accept");
+    assert!(!shell.exists("channel-3"));
+
+    right_press(&mut shell, "room-3");
+    shell.click("channel-menu-settings");
+    let state = shell.model.snapshot();
+    assert_eq!(state.party_settings, Some(PartySettingsPage::Channels));
+    assert_eq!(shell.text("admin-channel-title"), "Quiet focus");
+    assert!(shell.has_class("admin-room-3", "current"));
+}
+
+#[test]
+fn only_one_menu_is_open_at_a_time() {
+    let mut shell = Harness::new();
+    shell.model.dispatch(Command::TogglePartyMenu);
+    shell
+        .model
+        .dispatch(Command::OpenChannelMenu(AdminChannel::Text(
+            CHANNEL_GENERAL,
+        )));
+    let state = shell.model.snapshot();
+    assert!(!state.party_menu_open);
+    assert_eq!(
+        state.channel_menu,
+        Some(AdminChannel::Text(CHANNEL_GENERAL))
+    );
+
+    shell.model.dispatch(Command::TogglePresenceMenu);
+    let state = shell.model.snapshot();
+    assert_eq!(state.channel_menu, None);
+    assert!(state.open_menu.is_some());
+    shell.pass();
+    assert!(!shell.exists("channel-menu"));
+}
+
+// --- Notices ---
+
+#[test]
+fn the_reconnect_banner_and_the_notices_stand_in_a_column_at_the_top() {
+    use parties_ui::theme::metrics::TITLE_BAR_HEIGHT;
+
+    let mut shell = Harness::with(fixtures::glass_notices(&Pictures::none()));
+    let top = TITLE_BAR_HEIGHT + 8.0;
+    assert_eq!(shell.bounds("reconnecting"), (512.0, top, 416.0, 56.0));
+    assert_eq!(
+        shell.text("reconnecting-title"),
+        "Reconnecting to Night Shift, attempt 2"
+    );
+    assert_eq!(
+        shell.text("reconnecting-detail"),
+        "Next try in 4 s. You will rejoin General."
+    );
+    // Three notices under it, 8 px apart, each in the middle of the column.
+    for (index, id) in ["toast-1", "toast-2", "toast-3"].into_iter().enumerate() {
+        let toast = shell.bounds(id);
+        assert_eq!(toast.1, top + 64.0 + 52.0 * index as f32);
+        assert_eq!(toast.3, 44.0);
+        assert!(close(toast.0 + toast.2 / 2.0, 720.0));
+    }
+    assert_eq!(shell.text("toast-1-text"), "Join code copied");
+
+    // The column is only as large as what it holds: the panels under the
+    // rest of the window still take presses.
+    let column = shell.bounds("notices");
+    assert_eq!(column.3, 56.0 + 3.0 * 52.0);
+    shell.click("channel-3");
+    assert_eq!(shell.text("chat-title"), "off-topic");
+
+    // A click sends a notice away; Cancel gives the reconnect up.
+    shell.click("toast-2");
+    assert!(!shell.exists("toast-2"));
+    assert_eq!(shell.bounds("toast-3").1, top + 64.0 + 52.0);
+    shell.click("reconnecting-cancel");
+    assert!(!shell.exists("reconnecting"));
+    assert_eq!(shell.bounds("toast-1").1, top);
+    shell.click("toast-1");
+    shell.click("toast-3");
+    assert!(!shell.exists("notices"));
+}
+
+#[test]
+fn copying_says_so_and_old_notices_give_way() {
+    let mut shell = Harness::new();
+    assert!(!shell.exists("notices"));
+    shell.click("party-menu");
+    shell.click("party-menu-address");
+    let state = shell.model.snapshot();
+    assert_eq!(state.toasts.len(), 1);
+    assert_eq!(state.toasts[0].text, "Address copied");
+    assert!(shell.exists("toast-1"));
+
+    for _ in 0..3 {
+        shell.model.dispatch(Command::CopyPartyKey);
+    }
+    let toasts = shell.model.snapshot().toasts;
+    assert_eq!(toasts.len(), 3);
+    assert!(toasts.iter().all(|toast| toast.text == "Party key copied"));
+    let ids: Vec<u32> = toasts.iter().map(|toast| toast.id).collect();
+    assert_eq!(ids, [2, 3, 4]);
+}

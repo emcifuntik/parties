@@ -2,7 +2,11 @@
 //! their members, and the text channels.
 
 use lurq::{
-    app::{component::Component, ctx::Ctx, events::MouseEvent},
+    app::{
+        component::Component,
+        ctx::Ctx,
+        events::{MouseButton, MouseEvent},
+    },
     components::{Column, Placement, Popup, Rect, Row, ScrollVertical, Spacer, Stack},
     core::ElementRef,
     layout::{Alignment, layout_kind::Justify},
@@ -19,8 +23,8 @@ use super::{
 use crate::{
     commands::{AdminCommand, Command},
     model::{
-        CenterView, PartyHeader, PartyIcon, PartySettingsPage, RoomActivity, RoomMember,
-        TextChannel, UserId, VoiceRoom,
+        AdminChannel, CenterView, PartyHeader, PartyIcon, PartySettingsPage, RoomActivity, RoomId,
+        RoomMember, TextChannel, UserId, VoiceRoom,
     },
     theme::{TextRole, Tokens, tokens::RADIUS_CONTROL, typography::text},
     view_model::ShellModel,
@@ -37,10 +41,14 @@ const MENU_ROW: f32 = 34.0;
 const MENU_PADDING: f32 = 6.0;
 const MENU_RULE: f32 = 9.0;
 const MENU_OFFSET: (f32, f32) = (26.0, 16.0);
+/// Width of the menu of a channel.
+const CHANNEL_MENU_WIDTH: f32 = 200.0;
 
 pub(crate) struct ChannelList {
     /// The button in the header: trigger and anchor of the party menu.
     menu: ElementRef,
+    /// The row whose menu is open: the anchor of the menu of a channel.
+    channel_menu: ElementRef,
 }
 
 impl Component for ChannelList {
@@ -49,6 +57,7 @@ impl Component for ChannelList {
     fn create(_ctx: &mut Ctx) -> Self {
         Self {
             menu: ElementRef::new(),
+            channel_menu: ElementRef::new(),
         }
     }
 
@@ -68,9 +77,12 @@ impl Component for ChannelList {
             8.0,
         ));
 
+        let menu_of = model.channel_menu();
         for room in model.voice_rooms() {
             let lit = own_room == Some(room.id);
-            list = list.child(voice_room(&tokens, &model, &room, lit, me.user));
+            let anchor =
+                (menu_of == Some(AdminChannel::Voice(room.id))).then_some(&self.channel_menu);
+            list = list.child(voice_room(&tokens, &model, &room, lit, me.user, anchor));
         }
 
         list = list.child(group_header(
@@ -80,17 +92,31 @@ impl Component for ChannelList {
             14.0,
         ));
         for channel in model.text_channels() {
+            let anchor =
+                (menu_of == Some(AdminChannel::Text(channel.id))).then_some(&self.channel_menu);
             list = list.child(text_channel(
                 &tokens,
                 &model,
                 &channel,
                 Some(channel.id) == selected,
+                anchor,
             ));
         }
 
+        // The menu of a channel hangs under its row.
+        let channel_popup = menu_of.map(|channel| {
+            Popup::new(
+                self.channel_menu.clone(),
+                channel_menu(&tokens, &model, channel, own_room),
+            )
+            .open_signal(model.channel_menu_signal())
+            .placement(Placement::BottomStart)
+            .offset(0.0, 4.0)
+        });
+
         // The header stays put; the rooms and channels take the height that
         // is left above the voice block and scroll when they need more.
-        Column::new()
+        let mut column = Column::new()
             .id("channel-list")
             .width(FILL)
             .flex(1.0)
@@ -109,7 +135,11 @@ impl Component for ChannelList {
                     .scrollbar(scrollbar(&tokens))
                     .width(FILL)
                     .flex(1.0),
-            )
+            );
+        if let Some(popup) = channel_popup {
+            column = column.child(popup);
+        }
+        column
     }
 }
 
@@ -299,12 +329,88 @@ fn group_header(
 
 /// A room row and the rows of its members. The room the user is in is drawn
 /// as a lit block around both.
+/// The menu of a channel: go to it, rename it, its settings, delete it.
+fn channel_menu(
+    tokens: &Tokens,
+    model: &ShellModel,
+    channel: AdminChannel,
+    own_room: Option<RoomId>,
+) -> Stack {
+    let go = match channel {
+        AdminChannel::Voice(room) if own_room == Some(room) => (
+            ("channel-menu-go", Icon::ArrowRight, "Show room"),
+            Command::ShowRoom,
+        ),
+        AdminChannel::Voice(room) => (
+            ("channel-menu-go", Icon::ArrowRight, "Join"),
+            Command::JoinRoom(room),
+        ),
+        AdminChannel::Text(text) => (
+            ("channel-menu-go", Icon::ArrowRight, "Open"),
+            Command::SelectChannel(text),
+        ),
+    };
+    let rows = Column::new()
+        .width(FILL)
+        .padding(MENU_PADDING)
+        .child(menu_row(tokens, model, go.0, go.1, false))
+        .child(menu_row(
+            tokens,
+            model,
+            ("channel-menu-rename", Icon::Edit, "Rename"),
+            Command::AskRenameChannel(channel),
+            false,
+        ))
+        .child(menu_row(
+            tokens,
+            model,
+            ("channel-menu-settings", Icon::Settings, "Channel settings"),
+            Command::ShowChannelSettings(channel),
+            false,
+        ))
+        .child(
+            Row::new()
+                .width(FILL)
+                .height(MENU_RULE)
+                .padding_custom(Padding::new().top(4.0).right(4.0).left(4.0))
+                .child(Rect::new(FILL, 1.0).background(tokens.hairline)),
+        )
+        .child(menu_row(
+            tokens,
+            model,
+            ("channel-menu-delete", Icon::Trash, "Delete channel"),
+            Command::AskDeleteChannel(channel),
+            true,
+        ));
+    // A popup is measured without a height limit, so the glass needs its
+    // height spelled out.
+    glass(&tokens.menu, rows)
+        .id("channel-menu")
+        .width(CHANNEL_MENU_WIDTH)
+        .height(MENU_PADDING * 2.0 + MENU_ROW * 4.0 + MENU_RULE)
+}
+
+/// Opens the menu of `channel` on a press of the right button.
+fn opens_menu(
+    model: &ShellModel,
+    channel: AdminChannel,
+) -> impl Fn(MouseEvent) + Send + Sync + 'static {
+    let model = model.clone();
+    move |event: MouseEvent| {
+        if event.button == MouseButton::Right {
+            event.stop_propagation();
+            model.dispatch(Command::OpenChannelMenu(channel));
+        }
+    }
+}
+
 fn voice_room(
     tokens: &Tokens,
     model: &ShellModel,
     room: &VoiceRoom,
     lit: bool,
     me: UserId,
+    anchor: Option<&ElementRef>,
 ) -> Column {
     let (icon_color, name_color) = if lit {
         (tokens.accent, tokens.text)
@@ -326,9 +432,13 @@ fn voice_room(
         } else {
             Command::JoinRoom(room.id)
         }))
+        .on_mouse_down(opens_menu(model, AdminChannel::Voice(room.id)))
         .child(icon(Icon::Speaker, 16.0, icon_color))
         .child(text(TextRole::Label, name_color, &room.name))
         .child(Spacer::new().flex(1.0));
+    if let Some(anchor) = anchor {
+        row = row.ref_element(anchor.clone());
+    }
     if !lit {
         let hover = tokens.row_hover.fill;
         row = row.hovered(move |style| style.background(hover));
@@ -400,7 +510,13 @@ fn room_member(tokens: &Tokens, member: &RoomMember, is_self: bool) -> Row {
     row
 }
 
-fn text_channel(tokens: &Tokens, model: &ShellModel, channel: &TextChannel, selected: bool) -> Row {
+fn text_channel(
+    tokens: &Tokens,
+    model: &ShellModel,
+    channel: &TextChannel,
+    selected: bool,
+    anchor: Option<&ElementRef>,
+) -> Row {
     let (icon_color, name) = if selected {
         (
             tokens.accent,
@@ -430,11 +546,15 @@ fn text_channel(tokens: &Tokens, model: &ShellModel, channel: &TextChannel, sele
         .align_items(Alignment::Center)
         .cursor(CursorIcon::Pointer)
         .on_click(model.command(Command::SelectChannel(channel.id)))
+        .on_mouse_down(opens_menu(model, AdminChannel::Text(channel.id)))
         .child(icon(Icon::Hash, 16.0, icon_color))
         .child(name)
         .child(Spacer::new().flex(1.0));
     if channel.unread {
         row = row.child(Rect::new(8.0, 8.0).rounded(4.0).background(tokens.accent));
+    }
+    if let Some(anchor) = anchor {
+        row = row.ref_element(anchor.clone());
     }
     if selected {
         surfaced!(row, tokens.row_selected).class("selected-channel")

@@ -156,6 +156,14 @@ pub enum Command {
     AskLeaveParty,
     /// Whether the text channel being created is private.
     SetPromptPrivate(bool),
+    /// Open the menu of a channel of the channel list.
+    OpenChannelMenu(AdminChannel),
+    /// Open the settings of the party on a channel.
+    ShowChannelSettings(AdminChannel),
+    /// Stop trying to get back to the party that was lost.
+    CancelReconnect,
+    /// Send a short notice away, by its id.
+    DismissToast(u32),
     /// Go through with what the small dialog holds.
     AcceptPrompt,
     /// Close the small dialog and change nothing.

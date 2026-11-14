@@ -17,6 +17,7 @@ use super::{
     dialog::DialogLayer,
     home::Home,
     member_list::MemberList,
+    notices::Notices,
     party_settings::PartySettings,
     room_stage::RoomStage,
     settings::Settings,
@@ -100,6 +101,13 @@ impl Component for Shell {
             .mount(ctx);
 
         let root = backdrop.child(chrome);
+        // What the window says without being asked lies over the view and
+        // under a dialog.
+        let root = if model.notices_shown() {
+            root.child(ctx.mount::<Notices>(model.clone()))
+        } else {
+            root
+        };
         // A dialog lies over everything, the title bar included.
         if model.dialog_open() {
             root.child(ctx.mount::<DialogLayer>(model.clone()))

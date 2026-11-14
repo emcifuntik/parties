@@ -5,13 +5,14 @@ use std::collections::HashMap;
 
 use parties_perm::Permissions;
 
+use super::toast;
 use crate::{
     commands::AdminCommand,
     fixtures::party_admin::{FIXTURE_NEW_CODE, effective_check, new_join_code},
     model::{
         AdminChannel, AuditActor, AuditCategory, AuditEntry, AuditPart, Avatar, Ban, ChannelId,
         ChannelOverride, CodeStatus, JoinCodeRow, PartyAdmin, Presence, Role, RoleColor, RoleId,
-        RoleKind, RoomId, ShellState, TextChannel, UserId, VoiceRoom,
+        RoleKind, RoomId, ShellState, TextChannel, ToastKind, UserId, VoiceRoom,
     },
 };
 
@@ -44,10 +45,11 @@ impl AdminCore {
             AdminCommand::ChangeMemberRoles(_) | AdminCommand::ChangeMemberNickname(_) => {
                 state.party_admin.members.menu = None;
             }
-            // The clipboard belongs to the shell.
-            AdminCommand::CopyPartyAddress
-            | AdminCommand::CopyNewJoinCode
-            | AdminCommand::CopyJoinLink => {}
+            // The clipboard belongs to the shell; the notice is what a
+            // person sees of it.
+            AdminCommand::CopyPartyAddress => toast(state, ToastKind::Done, "Address copied"),
+            AdminCommand::CopyNewJoinCode => toast(state, ToastKind::Done, "Join code copied"),
+            AdminCommand::CopyJoinLink => toast(state, ToastKind::Done, "Join link copied"),
 
             AdminCommand::SelectRole(role) => select_role(&mut state.party_admin, role),
             AdminCommand::SetRoleColor(color) => {

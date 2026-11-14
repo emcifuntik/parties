@@ -8,6 +8,7 @@ mod account;
 mod chat;
 mod home;
 mod hotkeys;
+mod notice;
 mod party_admin;
 pub mod permission_copy;
 mod picture;
@@ -25,6 +26,7 @@ pub use self::{
         TrustDialog, TrustKind, UpdateNotice,
     },
     hotkeys::{HotkeyAction, Hotkeys, Shortcut},
+    notice::{MAX_TOASTS, Reconnecting, Toast, ToastKind},
     party_admin::{
         AdminChannel, AuditActor, AuditCategory, AuditEntry, AuditFilter, AuditLog, AuditPart, Ban,
         ChannelOverride, ChannelSettings, CodeFilter, CodeStatus, EffectiveCheck, JoinCodeRow,
@@ -130,6 +132,13 @@ pub struct ShellState {
     pub party_menu_open: bool,
     /// The small dialog over the window, if one is open.
     pub prompt: Option<Prompt>,
+    /// The channel whose menu is open in the channel list. Never together
+    /// with another menu.
+    pub channel_menu: Option<AdminChannel>,
+    /// The client is trying to get back to a party it lost.
+    pub reconnecting: Option<Reconnecting>,
+    /// Short notices of what just happened, oldest first.
+    pub toasts: Vec<Toast>,
 }
 
 // --- Title bar ---

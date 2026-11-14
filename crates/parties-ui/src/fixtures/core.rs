@@ -9,11 +9,12 @@ use std::collections::HashMap;
 use self::admin::AdminCore;
 use super::other_chat;
 use crate::{
-    commands::Command,
+    commands::{AdminCommand, Command},
     model::{
-        Avatar, CenterView, ChannelId, Chat, ChatItem, Hotkeys, JoinDialog, JoinServer, Message,
-        MessageId, PartyId, PartyLink, Presence, Prompt, RoomActivity, RoomId, RoomMember, RoomRef,
-        ShellState, StreamView, Streams, TrustDialog, TrustKind, View, VoiceBlockMenu,
+        Avatar, CenterView, ChannelId, Chat, ChatItem, Hotkeys, JoinDialog, JoinServer, MAX_TOASTS,
+        Message, MessageId, PartyId, PartyLink, PartySettingsPage, Presence, Prompt, RoomActivity,
+        RoomId, RoomMember, RoomRef, ShellState, StreamView, Streams, Toast, ToastKind,
+        TrustDialog, TrustKind, View, VoiceBlockMenu,
     },
 };
 
@@ -96,14 +97,28 @@ impl FixtureCore {
             }
             Command::ToggleStreamMenu => toggle_menu(state, VoiceBlockMenu::Stream),
             Command::TogglePresenceMenu => toggle_menu(state, VoiceBlockMenu::Presence),
-            Command::CloseMenus => {
-                state.open_menu = None;
-                state.party_menu_open = false;
-            }
+            Command::CloseMenus => close_menus(state),
             Command::TogglePartyMenu => {
-                state.party_menu_open = !state.party_menu_open;
-                state.open_menu = None;
+                let open = !state.party_menu_open;
+                close_menus(state);
+                state.party_menu_open = open;
             }
+            Command::OpenChannelMenu(channel) => {
+                close_menus(state);
+                state.channel_menu = Some(channel);
+            }
+            Command::ShowChannelSettings(channel) => {
+                close_menus(state);
+                if matches!(state.switcher.view, View::Party(_)) {
+                    state.party_settings = Some(PartySettingsPage::Channels);
+                    self.admin
+                        .handle(state, AdminCommand::SelectAdminChannel(channel));
+                }
+            }
+            // A fixture reconnects to nothing: giving up takes the banner
+            // away.
+            Command::CancelReconnect => state.reconnecting = None,
+            Command::DismissToast(id) => state.toasts.retain(|toast| toast.id != id),
             Command::CancelPrompt => state.prompt = None,
             Command::SetPromptPrivate(private) => {
                 if let Some(Prompt::CreateChannel(create)) = &mut state.prompt {
@@ -115,8 +130,7 @@ impl FixtureCore {
             | Command::AskRenameChannel(_)
             | Command::AskDeleteChannel(_)
             | Command::AskLeaveParty => {
-                state.open_menu = None;
-                state.party_menu_open = false;
+                close_menus(state);
                 self.admin.ask(state, command);
             }
             Command::AcceptPrompt => {
@@ -210,8 +224,10 @@ impl FixtureCore {
             // An update restarts the process, which a fixture cannot do; it
             // takes the notice away as the restart would.
             Command::RestartToUpdate => state.update = None,
-            // The clipboard belongs to the shell.
-            Command::CopyFingerprint | Command::CopyPartyKey => {}
+            // The clipboard belongs to the shell; the notice is what a
+            // person sees of it.
+            Command::CopyFingerprint => toast(state, ToastKind::Done, "Fingerprint copied"),
+            Command::CopyPartyKey => toast(state, ToastKind::Done, "Party key copied"),
             Command::ShowPartySettings(page) => {
                 // The settings belong to the party in view.
                 if matches!(state.switcher.view, View::Party(_)) {
@@ -270,8 +286,29 @@ impl FixtureCore {
     }
 }
 
+/// Closes whichever menu is open.
+fn close_menus(state: &mut ShellState) {
+    state.open_menu = None;
+    state.party_menu_open = false;
+    state.channel_menu = None;
+}
+
+/// Adds a short notice; the oldest one gives way when there are too many.
+fn toast(state: &mut ShellState, kind: ToastKind, text: &str) {
+    let id = state.toasts.iter().map(|toast| toast.id).max().unwrap_or(0) + 1;
+    state.toasts.push(Toast {
+        id,
+        kind,
+        text: text.to_owned(),
+    });
+    if state.toasts.len() > MAX_TOASTS {
+        state.toasts.remove(0);
+    }
+}
+
 fn toggle_menu(state: &mut ShellState, menu: VoiceBlockMenu) {
     state.party_menu_open = false;
+    state.channel_menu = None;
     state.open_menu = if state.open_menu == Some(menu) {
         None
     } else {

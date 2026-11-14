@@ -20,11 +20,11 @@ use crate::{
         CodecChoice, Home, HotkeyAction, Hotkeys, IdentityCard, InputMode, JoinDialog, JoinServer,
         KeyEntry, KeyKind, KeyStorage, Keys, Member, MemberGroup, MemberList, Message, MessageId,
         PartyCard, PartyHeader, PartyIcon, PartyId, PartyLink, PartyName, PartySettingsPage,
-        PartyTab, Picture, Presence, Profile, Reaction, ReactionKind, ReplyReference, RoomActivity,
-        RoomId, RoomMember, RoomPreview, RoomRef, RoomStream, SelfState, SettingsPage, ShellState,
-        StreamSource, StreamStats, StreamView, Streams, Switcher, SystemLine, SystemPart,
-        TextChannel, TrustDialog, TrustKind, UpdateChannel, UpdateNotice, UserId, VideoSettings,
-        View, VoiceRoom, VoiceSettings,
+        PartyTab, Picture, Presence, Profile, Reaction, ReactionKind, Reconnecting, ReplyReference,
+        RoomActivity, RoomId, RoomMember, RoomPreview, RoomRef, RoomStream, SelfState,
+        SettingsPage, ShellState, StreamSource, StreamStats, StreamView, Streams, Switcher,
+        SystemLine, SystemPart, TextChannel, Toast, ToastKind, TrustDialog, TrustKind,
+        UpdateChannel, UpdateNotice, UserId, VideoSettings, View, VoiceRoom, VoiceSettings,
     },
     theme::LightId,
 };
@@ -412,6 +412,9 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
         open_menu: None,
         party_menu_open: false,
         prompt: None,
+        channel_menu: None,
+        reconnecting: None,
+        toasts: Vec::new(),
     }
 }
 
@@ -509,6 +512,34 @@ pub fn glass_party_settings(pictures: &Pictures, page: PartySettingsPage) -> She
         | PartySettingsPage::Bans
         | PartySettingsPage::AuditLog => {}
     }
+    state
+}
+
+/// What the window says without being asked, as the sheet of system states
+/// of the Glass design draws it: the banner of a reconnect and the three
+/// kinds of short notice.
+pub fn glass_notices(pictures: &Pictures) -> ShellState {
+    let mut state = glass_shell(pictures);
+    state.reconnecting = Some(Reconnecting {
+        party: "Night Shift".to_owned(),
+        attempt: 2,
+        next_try: "in 4 s".to_owned(),
+        rejoin: Some("General".to_owned()),
+    });
+    let toast = |id, kind, text: &str| Toast {
+        id,
+        kind,
+        text: text.to_owned(),
+    };
+    state.toasts = vec![
+        toast(1, ToastKind::Done, "Join code copied"),
+        toast(
+            2,
+            ToastKind::Member(Avatar::monogram("Nadia")),
+            "Nadia joined with your join code",
+        ),
+        toast(3, ToastKind::Failed, "Could not reach night.example.org"),
+    ];
     state
 }
 

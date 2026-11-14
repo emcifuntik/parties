@@ -20,6 +20,8 @@
 //!   in it and for every stream. [`stream_view`]: the same panel while a
 //!   stream is watched.
 //! - [`member_list`]: the members panel.
+//! - [`notices`]: the banner of a reconnect and the short notices, over the
+//!   view.
 //! - [`party_settings`]: the settings of a party, shown in place of its
 //!   channels and chat; its navigation and the Overview page. The other
 //!   pages: [`party_channels`], [`party_roles`], [`party_members`],
@@ -41,6 +43,7 @@ pub mod icon;
 pub mod join_dialog;
 pub mod member_list;
 pub mod message_list;
+pub mod notices;
 pub mod party_audit;
 pub mod party_channels;
 pub mod party_codes;

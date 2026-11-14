@@ -14,10 +14,11 @@ use crate::{
     commands::{AdminCommand, Command},
     fixtures::FixtureCore,
     model::{
-        AppSettings, CenterView, ChannelId, Chat, Home, Hotkeys, IdentityCard, JoinDialog, Keys,
-        MemberList, PartyAdmin, PartyCard, PartyHeader, PartySettingsPage, Profile, Prompt,
-        SelfState, SettingsPage, ShellState, StreamView, Switcher, TextChannel, TrustDialog,
-        UpdateNotice, VideoSettings, VoiceBlockMenu, VoiceRoom, VoiceSettings,
+        AdminChannel, AppSettings, CenterView, ChannelId, Chat, Home, Hotkeys, IdentityCard,
+        JoinDialog, Keys, MemberList, PartyAdmin, PartyCard, PartyHeader, PartySettingsPage,
+        Profile, Prompt, Reconnecting, SelfState, SettingsPage, ShellState, StreamView, Switcher,
+        TextChannel, Toast, TrustDialog, UpdateNotice, VideoSettings, VoiceBlockMenu, VoiceRoom,
+        VoiceSettings,
     },
     theme::LightId,
 };
@@ -81,6 +82,12 @@ struct Signals {
     stream_menu_open: Signal<bool>,
     presence_menu_open: Signal<bool>,
     party_menu_open: Signal<bool>,
+    /// The channel whose menu is open, and whether it still is: a popup
+    /// closes by writing `false`.
+    channel_menu: Signal<Option<AdminChannel>>,
+    channel_menu_open: Signal<bool>,
+    reconnecting: Signal<Option<Reconnecting>>,
+    toasts: Signal<Vec<Toast>>,
     /// The small dialog; the text of its name field is stale here, the
     /// input owns it.
     prompt: Signal<Option<Prompt>>,
@@ -309,6 +316,10 @@ impl ShellModel {
             stream_menu_open: Signal::new(state.open_menu == Some(VoiceBlockMenu::Stream)),
             presence_menu_open: Signal::new(state.open_menu == Some(VoiceBlockMenu::Presence)),
             party_menu_open: Signal::new(state.party_menu_open),
+            channel_menu_open: Signal::new(state.channel_menu.is_some()),
+            channel_menu: Signal::new(state.channel_menu),
+            reconnecting: Signal::new(state.reconnecting),
+            toasts: Signal::new(state.toasts),
             prompt_name: Signal::new(
                 state
                     .prompt
@@ -413,6 +424,12 @@ impl ShellModel {
                 None
             },
             party_menu_open: signals.party_menu_open.get_untracked(),
+            channel_menu: signals
+                .channel_menu
+                .get_untracked()
+                .filter(|_| signals.channel_menu_open.get_untracked()),
+            reconnecting: signals.reconnecting.get_untracked(),
+            toasts: signals.toasts.get_untracked(),
             prompt: prompt_now(
                 signals.prompt.get_untracked(),
                 signals.prompt_name.get_untracked(),
@@ -489,6 +506,15 @@ impl ShellModel {
         set_if_changed(&signals.stream_menu_open, stream);
         set_if_changed(&signals.presence_menu_open, presence);
         set_if_changed(&signals.party_menu_open, state.party_menu_open);
+        // Close before the state says whose menu it is, open after.
+        let channel_menu_open = state.channel_menu.is_some();
+        if !channel_menu_open {
+            set_if_changed(&signals.channel_menu_open, false);
+        }
+        set_if_changed(&signals.channel_menu, state.channel_menu);
+        set_if_changed(&signals.channel_menu_open, channel_menu_open);
+        set_if_changed(&signals.reconnecting, state.reconnecting);
+        set_if_changed(&signals.toasts, state.toasts);
         if let Some(name) = state.prompt.as_ref().and_then(Prompt::name) {
             set_if_changed(&signals.prompt_name, name.to_owned());
         }
@@ -730,6 +756,43 @@ impl ShellModel {
     /// place.
     pub fn prompt_name_signal(&self) -> Signal<String> {
         self.inner.signals.prompt_name.clone()
+    }
+
+    /// The channel whose menu is open in the channel list, if any.
+    pub fn channel_menu(&self) -> Option<AdminChannel> {
+        let signals = &self.inner.signals;
+        signals
+            .channel_menu
+            .get()
+            .filter(|_| signals.channel_menu_open.get())
+    }
+
+    /// Whether the menu of a channel is open; see
+    /// [`Self::stream_menu_signal`].
+    pub fn channel_menu_signal(&self) -> Signal<bool> {
+        self.inner.signals.channel_menu_open.clone()
+    }
+
+    /// The reconnect the window announces, if one is running.
+    pub fn reconnecting(&self) -> Option<Reconnecting> {
+        self.inner.signals.reconnecting.get()
+    }
+
+    /// The short notices on show, oldest first.
+    pub fn toasts(&self) -> Vec<Toast> {
+        self.inner.signals.toasts.get()
+    }
+
+    /// Whether anything lies over the window without stopping it. Cheaper
+    /// to follow than the notices themselves.
+    pub fn notices_shown(&self) -> bool {
+        let signals = &self.inner.signals;
+        signals
+            .reconnecting
+            .with(|banner: &Option<Reconnecting>| banner.is_some())
+            || signals
+                .toasts
+                .with(|toasts: &Vec<Toast>| !toasts.is_empty())
     }
 
     /// Whether the menu of the party is open; see

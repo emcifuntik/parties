@@ -320,7 +320,10 @@ as they are; the switch, the level meter and the radio cards are composed
 from rows and rectangles. The button in the header of a party opens its menu (a join
 code shown once, the settings, the address, and for a member the way out),
 and small dialogs over the scrim name a new room or channel, rename one, and
-ask before a kick, a ban, leaving, or deleting a role or a channel. Not
+ask before a kick, a ban, leaving, or deleting a role or a channel. A press
+of the right button on a channel opens its menu. A reconnect is announced by
+a banner under the title bar, and short notices ("Join code copied") stand
+under it until the core takes them away; in the fixture a click does. Not
 built yet in the settings of a party: drag to reorder
 roles and channels, the pickers behind "Add member", "Add" (a role to
 override), "Change roles" and the member the effective permission is shown

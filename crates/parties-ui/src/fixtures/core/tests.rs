@@ -196,10 +196,14 @@ fn retrying_only_changes_a_party_that_is_offline() {
 fn the_join_dialog_opens_with_the_code_from_home_and_closes_on_cancel() {
     let (mut core, mut state) = fixture();
     state.home.join_code = "K7QMD-4XR2P".to_owned();
-    let before = state.clone();
+    let mut before = state.clone();
 
+    // The clipboard belongs to the shell; the window only says it was done.
     core.handle(&mut state, Command::CopyFingerprint);
-    assert_eq!(state, before, "the clipboard changes nothing in the window");
+    assert_eq!(state.toasts.len(), 1);
+    assert_eq!(state.toasts[0].text, "Fingerprint copied");
+    before.toasts.clone_from(&state.toasts);
+    assert_eq!(state, before);
 
     core.handle(&mut state, Command::JoinWithCode);
     let dialog = state.join.clone().expect("the dialog is open");

@@ -19,7 +19,8 @@ two forms, the seven pages of Settings, and the settings of a party:
 Overview, Channels, Roles, Members, Join codes, Bans, and the audit log with
 the bans under it; the menu of a party and its small dialogs: a new voice
 room, a new text channel, a new name, the join code the menu creates, and
-the question before a kick).
+the question before a kick; the menu of a channel; and the banner of a
+reconnect with the three kinds of short notice).
 Compare `glass_shell.png` there with `glass-2026-11/chat-night.png`,
 the `glass_shell_party_settings_*.png` pictures with the
 `pages/party-settings-*.png` frames (`channels` with
@@ -34,9 +35,9 @@ the `glass_shell_party_settings_*.png` pictures with the
 `settings-voice-night.png`, `settings-appearance.png` and the
 `pages/settings-*.png` frames of the same names. Refresh them with
 `cargo run -p parties-ui --example glass_shell -- --capture <file>` (options
-`--view home|settings|party|room|stream|join|trust|key-changed`, `--page <settings page>`,
+`--view home|settings|party|room|stream|join|trust|key-changed|notices`, `--page <settings page>`,
 `--party-page <party settings page>`,
-`--open party-menu|create-room|create-channel|rename|join-code|kick`,
+`--open party-menu|channel-menu|create-room|create-channel|rename|join-code|kick`,
 `--menu stream|presence`, `--light <name>`, `--size WxH`). The window takes
 the pointer like any other: keep it away while a capture runs, or a row under
 it is drawn hovered.
@@ -68,7 +69,13 @@ something behind it, and no "Leave party" for the owner, who cannot leave
 (rule H10 of the permission design); a member's menu has it. Kick, ban,
 leaving, and deleting a role or a channel ask first, in a dialog the frames
 do not draw: the question, what follows from it, Cancel, and the way through
-in red.
+in red. The menu of a channel opens on a press of the right button; it has
+"Rename" and "Channel settings" where the frame has "Edit channel" and
+"Permissions" (the Channels page of the settings holds both), and no "Mute
+channel" until notifications exist. The frames do not say where the banner
+of a reconnect and the notices go: they stand in a column under the title
+bar, in the middle, and a notice of a failure has the dark base of the
+others under its red border so that it reads over text.
 
 The pictures inside `design.pen` (avatars, party covers, attachments) are files
 in the repository's `images/` folder, where Pencil writes what it generates.

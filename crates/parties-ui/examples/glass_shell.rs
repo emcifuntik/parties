@@ -21,9 +21,9 @@
 //!   overview, channels, roles, members, join-codes, bans or audit-log, each
 //!   as its frame of the design draws it.
 //! - `--menu stream|presence`: start with that menu open above the voice block.
-//! - `--open party-menu|create-room|create-channel|rename|join-code|kick`:
-//!   start with the menu of the party open, or with one of its small
-//!   dialogs: a new voice room, a new text channel, a new name for a room,
+//! - `--open party-menu|channel-menu|create-room|create-channel|rename|join-code|kick`:
+//!   start with the menu of the party or of a channel open, or with one of
+//!   the small dialogs: a new voice room, a new text channel, a new name for a room,
 //!   the join code the menu creates, the question before a kick.
 //! - `--light <name>`: Night, Ember, Smoke, Ocean, Dusk, Rose, Honey or Moss.
 //! - `--profile`: print the timings of every presented frame, and a summary
@@ -335,6 +335,7 @@ enum StartView {
     Trust,
     KeyChanged,
     PartySettings,
+    Notices,
 }
 
 struct Options {
@@ -399,6 +400,7 @@ fn parse_options() -> Options {
                     "join" => StartView::Join,
                     "trust" => StartView::Trust,
                     "key-changed" => StartView::KeyChanged,
+                    "notices" => StartView::Notices,
                     other => usage(&format!(
                         "unknown view {other}: use home, settings, party, room, stream, join, trust or key-changed"
                     )),
@@ -515,6 +517,9 @@ fn open_at_start(model: &ShellModel, what: &str) {
             ROOM_LATE_NIGHT,
         ))),
         "join-code" => model.dispatch(Command::CreatePartyJoinCode),
+        "channel-menu" => model.dispatch(Command::OpenChannelMenu(AdminChannel::Voice(
+            ROOM_LATE_NIGHT,
+        ))),
         "kick" => model.dispatch(Command::Admin(AdminCommand::KickMember(UserId(5)))),
         other => usage(&format!(
             "unknown --open {other}: use party-menu, create-room, create-channel, rename, join-code or kick"
@@ -538,6 +543,7 @@ fn main() {
         StartView::Join => fixtures::glass_join(&pictures),
         StartView::Trust => fixtures::glass_trust(&pictures),
         StartView::KeyChanged => fixtures::glass_key_changed(&pictures),
+        StartView::Notices => fixtures::glass_notices(&pictures),
         StartView::PartySettings => fixtures::glass_party_settings(&pictures, options.party_page),
     };
     state.light = options.light;
