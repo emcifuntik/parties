@@ -37,7 +37,11 @@
 > scripted server in its tests, and the window still runs on fixture
 > data. Measured with the test kit, no
 > stock congestion controller of the QUIC library passes all ten video
-> scenarios (decision D-02 in [12-decisions.md](12-decisions.md)).
+> scenarios. A controller of our own for media is in `parties-transport`
+> as an opt-in profile: it passes nine of the ten in every run and the
+> tenth (300 ms round trip with 3% loss) in 11 runs of 15, below the bar,
+> so the default is still CUBIC (decision D-02 in
+> [12-decisions.md](12-decisions.md)).
 
 This folder plans the complete rewrite of the Parties server and client in
 Rust: what exists, what the target is, how the protocol and permission system

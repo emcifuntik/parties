@@ -243,6 +243,22 @@ decision D-02 in [12](12-decisions.md).
 | Acknowledgement latency | On a clean 50 ms path "all acknowledged" came 51.7–51.9 ms after the write at the median and 53–68 ms at the 95th percentile, at 4 Mbit/s and at 800 kbit/s alike. Reordering makes it late by a whole round trip: a packet the library declared lost is not credited when its acknowledgement arrives after all, only when the retransmission is acknowledged. With 5 ms of jitter on a 300 ms path the median was 614 ms; with the reordering threshold raised from 3 to 16 packets, 309 ms |
 | The limit of 64 frame streams | The library hands stream credit back in batches of an eighth of the limit. At 60 fps a publisher on a 300 ms path had up to 49 of its 64 streams open. Frames waited for a stream toward a viewer whose link carries half the track (BBR: 5 to 49 frames a run, up to 251 ms) and once under burst loss (CUBIC: 48 frames, up to 502 ms). The C++ line allowed 1,024 |
 
+The controller for media (2026-11-14): `parties-transport` now chooses its
+congestion controller and loss detection per end (`TransportProfile`),
+reports the connection's statistics (`Connection::stats`), and brings its
+own controller, `CongestionControl::Media`, a BBR-family model in the module
+`congestion`. The opt-in profile `TransportProfile::media` pairs it with a
+packet threshold of 6. The default stays CUBIC with RFC 9002's loss
+detection. Measurements and what is open are under D-02 in
+[12](12-decisions.md).
+
+| Question | Measured with the media profile |
+|---|---|
+| A custom congestion controller | Built. Nine of ten scenarios pass in every run of six; `rtt-300ms-3pct` passed 11 of 15, under the bar of five of six, so it is not the default. No ProbeRTT freeze: on a link capped at 6 Mbit/s the longest gap was 33 ms and no ProbeRTT was entered, because the controller skips it for a flow that has been quiet (limited by the application) |
+| Datagrams against stream data | With a bulk stream filling the 2 Mbit/s uplink, the voice median was 71–77 ms (95th percentile 76–82 ms) and the control round trip 85–94 ms, with no packet dropped by the relay's queue; the default gave 192–198 ms and 207–217 ms with 68–70 dropped. On the 8 KB/s link with the ported gate, voice was 0.47 s at the 95th percentile |
+| Reordering | A packet threshold of 3 declared 17 % lost on the link that loses 2 %; 6 declared about 4 %, 16 about 3 % but found real loss later. The media profile takes 6 |
+| After an outage | Voice was back 19–60 ms after a 2 s outage, because the controller sends one packet beyond a stalled window every 50 ms instead of waiting for the library's backed-off timeout (CUBIC: 1.0–1.2 s). Video still took about 1.6 s in most runs; why was not found |
+
 ## 7. Storage
 
 ### 7.1 Database

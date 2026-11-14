@@ -11,7 +11,8 @@
 //! | Streams before authentication: 1 bidirectional, 0 unidirectional | The server's initial stream limits; raised when the handshake succeeds |
 //! | Streams after authentication: 16 bidirectional, 64 unidirectional | Granted by the server to its client. A client grants its server 64 unidirectional streams and no bidirectional one: a server only opens video frame streams |
 //! | Unidirectional stream receive window 4 MiB | [`TransportProfile::stream_receive_window`] |
-//! | Congestion control | The library's default; tuning is not part of this pass |
+//! | Stream limits after authentication | [`TransportProfile::max_uni_streams`], [`ServerConfig::max_bidi_streams`] |
+//! | Congestion control, loss detection | [`TransportProfile::congestion_control`], [`TransportProfile::loss_detection`]; see [`crate::congestion`] |
 //!
 //! An endpoint must be created inside a Tokio runtime.
 
@@ -20,13 +21,14 @@ use std::sync::Arc;
 
 use parties_identity::PublicKey;
 use parties_proto::codes::CloseCode;
-use parties_proto::limits::{MAX_BIDI_STREAMS_PRE_AUTH, MAX_UNI_STREAMS, MAX_UNI_STREAMS_PRE_AUTH};
+use parties_proto::limits::{MAX_BIDI_STREAMS_PRE_AUTH, MAX_UNI_STREAMS_PRE_AUTH};
 use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
 use thiserror::Error;
 use tokio::time::Instant;
 
 use crate::close::{ConnectionLost, lost};
 use crate::config::{ClientConfig, ServerConfig, TransportProfile};
+use crate::congestion;
 use crate::handshake::client::{ServerCheck, TrustedServer, UnknownServer};
 use crate::handshake::server::Unauthenticated;
 use crate::tls::{self, CertificateError, PinVerifier, ServerIdentity, ServerTrust, Verdict};
@@ -62,6 +64,18 @@ fn transport(profile: &TransportProfile) -> Result<quinn::TransportConfig, Endpo
     let mut transport = quinn::TransportConfig::default();
     let idle_timeout = quinn::IdleTimeout::try_from(profile.idle_timeout)
         .map_err(|_| EndpointError::OutOfRange("idle_timeout"))?;
+    let loss = profile.loss_detection;
+    // RFC 9002 section 6.1: a packet threshold below 3 or a time threshold
+    // below one round trip declares packets lost that are merely reordered.
+    if loss.packet_threshold < 3 {
+        return Err(EndpointError::OutOfRange("loss_detection.packet_threshold"));
+    }
+    if loss.time_threshold_permille < 1000 {
+        return Err(EndpointError::OutOfRange(
+            "loss_detection.time_threshold_permille",
+        ));
+    }
+    varint("max_uni_streams", profile.max_uni_streams)?;
     transport
         .max_idle_timeout(Some(idle_timeout))
         .stream_receive_window(varint(
@@ -69,7 +83,10 @@ fn transport(profile: &TransportProfile) -> Result<quinn::TransportConfig, Endpo
             profile.stream_receive_window,
         )?)
         .datagram_receive_buffer_size(Some(profile.datagram_receive_buffer))
-        .datagram_send_buffer_size(profile.datagram_send_buffer);
+        .datagram_send_buffer_size(profile.datagram_send_buffer)
+        .packet_threshold(loss.packet_threshold)
+        .time_threshold(f32::from(loss.time_threshold_permille) / 1000.0)
+        .congestion_controller_factory(congestion::factory(profile.congestion_control));
     Ok(transport)
 }
 
@@ -110,6 +127,7 @@ impl ServerEndpoint {
         // bidirectional stream and a small receive window. The handshake
         // raises both.
         let mut transport = transport(&config.profile)?;
+        varint("max_bidi_streams", config.max_bidi_streams)?;
         transport
             .max_concurrent_bidi_streams(varint("bidi streams", MAX_BIDI_STREAMS_PRE_AUTH)?)
             .max_concurrent_uni_streams(varint("uni streams", MAX_UNI_STREAMS_PRE_AUTH)?)
@@ -310,7 +328,7 @@ impl ClientEndpoint {
             // A server opens video frame streams toward its viewers and
             // nothing else.
             .max_concurrent_bidi_streams(quinn::VarInt::from_u32(0))
-            .max_concurrent_uni_streams(varint("uni streams", MAX_UNI_STREAMS)?);
+            .max_concurrent_uni_streams(varint("max_uni_streams", config.profile.max_uni_streams)?);
         let endpoint = quinn::Endpoint::client(local)?;
         Ok(Self {
             endpoint,

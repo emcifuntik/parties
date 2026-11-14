@@ -9,10 +9,12 @@
 use core::time::Duration;
 
 use parties_proto::limits::{
-    AUTH_DEADLINE, IDLE_TIMEOUT, KEEP_ALIVE_INTERVAL, MAX_BUFFERED_VIDEO_INGRESS,
-    MAX_CONTROL_FRAME_LEN_PRE_AUTH, UNI_STREAM_RECEIVE_WINDOW,
+    AUTH_DEADLINE, IDLE_TIMEOUT, KEEP_ALIVE_INTERVAL, MAX_BIDI_STREAMS, MAX_BUFFERED_VIDEO_INGRESS,
+    MAX_CONTROL_FRAME_LEN_PRE_AUTH, MAX_UNI_STREAMS, UNI_STREAM_RECEIVE_WINDOW,
 };
 use parties_proto::version::{ALPN, PROTOCOL_MINOR};
+
+use crate::congestion::CongestionControl;
 
 /// How many bytes of datagrams wait to be sent, per connection, before the
 /// oldest are dropped (`docs/rust-rewrite/03-protocol-v2.md` section 6.2,
@@ -39,6 +41,45 @@ pub const PRE_AUTH_RECEIVE_WINDOW: u64 = 4 * MAX_CONTROL_FRAME_LEN_PRE_AUTH as u
 /// `AuthResult` before it closes the connection.
 pub const DEFAULT_REFUSAL_LINGER: Duration = Duration::from_secs(1);
 
+/// When the loss detection declares a packet lost (RFC 9002 section 6.1):
+/// once this many later packets are acknowledged, or once it is this much
+/// older than the round-trip time. Larger values tell reordering from loss
+/// better and retransmit later.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct LossDetection {
+    /// How many later packets must be acknowledged; RFC 9002's
+    /// `kPacketThreshold` is 3. At least 3.
+    pub packet_threshold: u32,
+    /// How much older than the round-trip time a packet must be, in
+    /// thousandths; RFC 9002's `kTimeThreshold` is 9/8, 1,125. At least
+    /// 1,000.
+    pub time_threshold_permille: u16,
+}
+
+impl LossDetection {
+    /// The values of RFC 9002, which are also the QUIC library's.
+    pub const RFC_9002: Self = Self {
+        packet_threshold: 3,
+        time_threshold_permille: 1125,
+    };
+
+    /// The loss detection of [`TransportProfile::media`]: a packet threshold
+    /// of 6 and RFC 9002's time threshold. Paths with a few milliseconds of jitter reorder packets;
+    /// with a threshold of 3 the test kit's link that loses 2 % had 17 %
+    /// declared lost and sent again, with 6 about 4 %
+    /// (`docs/rust-rewrite/12-decisions.md`, D-02, 2026-11-14).
+    pub const MEDIA: Self = Self {
+        packet_threshold: 6,
+        time_threshold_permille: 1125,
+    };
+}
+
+impl Default for LossDetection {
+    fn default() -> Self {
+        Self::RFC_9002
+    }
+}
+
 /// What both ends of a connection configure the same way.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TransportProfile {
@@ -62,6 +103,31 @@ pub struct TransportProfile {
     /// end once the connection has authenticated. The default is the cap on
     /// buffered video ingress per session.
     pub receive_window: u64,
+    /// How many unidirectional streams (video frame streams) the peer may
+    /// have open toward this end at once, once the connection has
+    /// authenticated. The default is the protocol's limit.
+    pub max_uni_streams: u64,
+    /// The congestion controller of what this end sends.
+    pub congestion_control: CongestionControl,
+    /// When a packet this end sent counts as lost.
+    pub loss_detection: LossDetection,
+}
+
+impl TransportProfile {
+    /// The defaults with this crate's controller for live media
+    /// ([`CongestionControl::Media`]) and the loss detection measured with it
+    /// ([`LossDetection::MEDIA`]). On the test kit's scenarios it passes
+    /// nine of ten in every run, where the default passes three; the tenth,
+    /// 300 ms with 3 % loss, passed in 11 runs of 15
+    /// (`docs/rust-rewrite/12-decisions.md`, D-02, 2026-11-14).
+    #[must_use]
+    pub fn media() -> Self {
+        Self {
+            congestion_control: CongestionControl::Media,
+            loss_detection: LossDetection::MEDIA,
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for TransportProfile {
@@ -73,6 +139,9 @@ impl Default for TransportProfile {
             datagram_receive_buffer: DEFAULT_DATAGRAM_RECEIVE_BUFFER,
             stream_receive_window: UNI_STREAM_RECEIVE_WINDOW,
             receive_window: MAX_BUFFERED_VIDEO_INGRESS,
+            max_uni_streams: MAX_UNI_STREAMS,
+            congestion_control: CongestionControl::default(),
+            loss_detection: LossDetection::default(),
         }
     }
 }
@@ -98,6 +167,10 @@ pub struct ServerConfig {
     /// client below it gets the refusal `UNSUPPORTED_VERSION` in answer to
     /// its `Hello`.
     pub min_protocol_minor: u32,
+    /// How many bidirectional streams an authenticated client may have open
+    /// at once: the control stream, bulk requests and file transfers. The
+    /// default is the protocol's limit.
+    pub max_bidi_streams: u64,
 }
 
 impl Default for ServerConfig {
@@ -109,6 +182,7 @@ impl Default for ServerConfig {
             refusal_linger: DEFAULT_REFUSAL_LINGER,
             ready_timeout: IDLE_TIMEOUT,
             min_protocol_minor: 0,
+            max_bidi_streams: MAX_BIDI_STREAMS,
         }
     }
 }

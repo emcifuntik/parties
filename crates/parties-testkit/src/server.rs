@@ -54,7 +54,8 @@ use crate::sfu::{
     Action, ForwardedFrame, ForwardingCore, PathReading, PathSampler, SessionId, ViewerPath,
 };
 use crate::stack::{
-    Conn, ControlRx, ControlTx, Listener, PendingSession, ServerPin, StackConfig, StackError,
+    Conn, ControlRx, ControlTx, Listener, PathStats, PendingSession, ServerPin, StackConfig,
+    StackError,
 };
 
 /// How many frames may be outstanding toward one viewer at once. The
@@ -95,6 +96,8 @@ pub struct SessionReport {
     pub datagrams: DatagramOutStats,
     /// The path toward the session as last sampled.
     pub path: Option<ViewerPath>,
+    /// The connection's statistics when the path was last sampled.
+    pub path_stats: Option<PathStats>,
 }
 
 /// A complete frame as it arrived from its publisher.
@@ -153,6 +156,7 @@ struct PeerOut {
     stats: FrameSendStats,
     sampler: PathSampler,
     path: Option<ViewerPath>,
+    path_stats: Option<PathStats>,
     sampled_us: Option<i64>,
 }
 
@@ -274,6 +278,7 @@ impl ForwardingServer {
             outstanding_bytes: peer.outstanding.load(Ordering::Relaxed),
             datagrams: peer.datagrams.stats(),
             path: out.path,
+            path_stats: out.path_stats,
         })
     }
 }
@@ -772,6 +777,7 @@ async fn tick_loop(shared: Arc<Shared>) {
                 packets: stats.sent_packets.zip(stats.lost_packets),
             });
             out.path = Some(path);
+            out.path_stats = Some(stats);
             core.set_path(peer.id, path);
         }
     }

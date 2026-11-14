@@ -2672,6 +2672,7 @@ dependencies = [
  "parties-identity",
  "parties-proto",
  "quinn",
+ "quinn-proto",
  "rcgen",
  "rustls",
  "thiserror 2.0.21",

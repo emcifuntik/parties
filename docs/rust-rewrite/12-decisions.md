@@ -129,6 +129,84 @@ machine (its thresholds are taken from its test sources, the C++ tests were
 not run here); a custom congestion controller, which was not built; macOS,
 Linux or iOS.
 
+**A controller for media (2026-11-14):** `parties-transport` now chooses
+its congestion controller and its loss detection (`TransportProfile`) and
+reports the connection's statistics (`Connection::stats`), and it brings a
+controller of its own, `CongestionControl::Media`, in the module
+`congestion`. It is a model of the path in the BBR family, written as pure
+logic with a simulated path for its tests: delivery-rate samples
+(draft-cheng-iccrg-delivery-rate-estimation), a windowed maximum of the
+bandwidth over 10 rounds that application-limited samples may raise but
+not lower, a windowed minimum of the round-trip time over 10 s, start-up
+with BBR's gain and its window capped at the target, a window of two
+bandwidth-delay products after it, loss ignored unless it is persistent
+congestion (as the C++ line's MsQuic patch 0003), ProbeRTT at one BDP (as
+patch 0004) and only for a flow that has not been quiet for 5 s. Three
+parts are not in BBR: a queue guard that cuts the estimate when the
+round-trip time stays longer than the window explains for two rounds (a
+path whose rate collapsed); a window that does not fall below the initial
+window; and one packet beyond a stalled window every 50 ms, because the
+library's timeout probes back off exponentially. The module documents
+each part, what it follows and why it departs. The test kit selects it
+with `PARTIES_TESTKIT_STACK=wrapped-media` (the profile
+`TransportProfile::media`: this controller and a packet threshold of 6)
+and now feeds the send controller the wrapped stack's loss statistics, as
+it did on the raw stack. Measured as the entry above, at most two
+measurements at a time; runs that passed / runs, and what the runs that
+missed missed:
+
+| Scenario | CUBIC (above) | BBR (above) | Media, `TransportProfile::media` | Media, packet threshold 3 |
+|---|---|---|---|---|
+| `clean` | 3 of 3 | 6 of 6 | 6 of 6 | 6 of 6 |
+| `steady-rtt-50ms` | 3 | 6 | 6 | 5: one freeze of 114 ms, 100 allowed |
+| `viewer-loss-10pct` | 0 | 6 | 6 | 5: viewer D's latency 311 ms at the 95th percentile, 300 allowed |
+| `loss-2pct` | 0 | 6 | 6 | 6 |
+| `loss-10pct` | 0 | 5 | 6 | 6 |
+| `loss-25pct` | 0 | 6 | 6 | 6 |
+| `burst-loss` | 0 | 6 | 6 | 6 |
+| `rtt-300ms-3pct` | 0 | 5; 7 of 8 in later runs | 11 of 15 (3 of 6, 5 of 6 and 3 of 3 in three sets): 40.8 and 34.5 fps (42), freezes of 1.8 to 2.7 s (1.2 s), 20 clumped windows (16) | 4: 6 forced keyframes (5); 41.1 fps and a freeze of 1.7 s |
+| `viewer-collapse` | 3 | 2 | 6, with 3 forced keyframes (4 allowed) and no packet dropped by the relay's queue | 6 |
+| `sharer-collapse` | 3 | 6 | 6 | 6 |
+
+- **Nine scenarios pass in every run; `rtt-300ms-3pct` does not reach five
+  of six.** It is marginal for every controller here. What was tried, six
+  runs each unless stated: a window of three BDPs for a flow that is quiet
+  (4 of 6), eight BDPs (1 of 6), going back to start-up when a flow that
+  left it application-limited wants more (1 of 6; it then drained to one
+  BDP each time), packet thresholds of 3 (4 of 6), 6 (11 of 15 over three
+  sets), 8 (3 of 6) and 16 (2 of 6), a time threshold of 1.5 (1 of 3). In
+  the runs that miss, the publisher stays at 4 Mbit/s and the server's
+  backlog gate drops frames toward viewer V; in the runs that pass, the
+  publisher's send controller has gone down to 2 Mbit/s. quinn's BBR passes
+  more often because its window is never the limit. The default therefore
+  stays CUBIC, as the acceptance bar of this work asked; the media profile
+  is offered next to it.
+- **Reordering and loss detection.** The relay's jitter reorders packets
+  and the library credits no packet it declared lost. On the link that
+  loses 2 %, the share declared lost was 16.9–17.6 % with a packet
+  threshold of 3, 3.5–4.4 % with 6, 2.4–2.8 % with 8, 2.4–3.0 % with 16,
+  and 2.7–2.9 % with a time threshold of 1.5 instead; on the link that
+  loses 10 %, 23.7–25.9 % with 3 and 11.3–11.8 % with 6. Larger thresholds
+  find a real loss later: with 16 the 300 ms path had more clumped windows
+  (17 to 20, 16 allowed). The media profile takes 6; the library's default
+  of 3 stays in the default profile.
+- **Datagrams beside a saturating stream** (the 2 Mbit/s uplink of
+  [06](06-server-design.md) section 6.3): with the media profile the
+  voice median was 71–77 ms and the control round trip 85–94 ms, with the
+  bulk stream at 2.1 Mbit/s and no packet dropped by the relay's queue;
+  with the default, measured again, 192–198 ms and 207–217 ms, with 68–70
+  packets dropped.
+- **Voice under congestion** (8 KB/s link, the ported gate): 0.47 s at the
+  95th percentile in both directions, three runs each, against 0.86–1.01 s
+  above and 1.5 s allowed.
+- **After a 2 s outage**: voice back 19–60 ms after the path, video 47–87 ms
+  in about one run of three and about 1.6 s in the others. Without the probe beyond a stalled
+  window voice took 1.1–1.2 s, as with CUBIC: a full window holds
+  datagrams too. Why video still waits 1.6 s in most runs was not found.
+- **Not measured on the media profile**: `rtt-300ms-3pct` beyond the 15
+  runs above, anything on a real network, and the media controller as the
+  sender of a file transfer next to video.
+
 ### D-03 — Control-plane encoding
 **Proposed:** Protocol Buffers with `prost`; fixed binary headers for media.
 **Alternatives:** keep hand-written serialization; `postcard` or `bincode`

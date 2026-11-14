@@ -20,6 +20,10 @@ parties-identity = { path = "../parties-identity", default-features = false }
 # logging, no platform certificate verifier, no token bloom filter: trust is
 # the pinned key, and address-validation tokens are not handed out.
 quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+# quinn's protocol crate, already a dependency of quinn (one version is
+# built). Named only because the congestion-controller trait that quinn
+# re-exports takes its `RttEstimator`, which quinn does not re-export.
+quinn-proto = { version = "0.11.19", default-features = false }
 # TLS 1.3 (Apache-2.0 OR ISC OR MIT). Named for the certificate verifier, the
 # signing key of the server certificate and the two configurations. Without
 # the `tls12` feature the library holds no TLS 1.2 code at all.

@@ -15,6 +15,8 @@
 //! | [`handshake`] | 03, 4; 04, 6.1 | The handshake as [`handshake::client`] and [`handshake::server`]; [`Refusal`] |
 //! | [`ready`] | 03, 5.3 | [`ReadyFrames`]: a state snapshot split into frames |
 //! | [`connection`] | 03, 2 and 6 | [`Connection`]: datagrams, typed streams, video frame streams |
+//! | [`congestion`] | 06, 6.3; 12, D-02 | [`CongestionControl`]: the library's controllers and this crate's media controller |
+//! | [`stats`] | 06, 6.3 | [`ConnectionStats`]: round-trip times, window, packets and bytes sent, lost and acknowledged |
 //! | [`stream`] | 03, 2 and 3 | [`SendStream`], [`RecvStream`], [`FrameWriter`], [`FrameReader`], stream priorities |
 //! | [`close`] | 03, 10 | [`ConnectionLost`]: why a connection ended, as a close code |
 //!
@@ -105,9 +107,6 @@
 //!
 //! # Not in this pass
 //!
-//! - Congestion control: the library's default controller is used as it
-//!   is. Choosing and tuning one is the transport spike
-//!   (`docs/rust-rewrite/06-server-design.md` section 6.3).
 //! - The server query and the socket wrapper that answers it
 //!   (`docs/rust-rewrite/03-protocol-v2.md` section 8).
 //! - The network impairment relay of the test kit.
@@ -128,15 +127,18 @@
 
 pub mod close;
 pub mod config;
+pub mod congestion;
 pub mod connection;
 pub mod endpoint;
 pub mod handshake;
 pub mod ready;
+pub mod stats;
 pub mod stream;
 pub mod tls;
 
 pub use close::ConnectionLost;
-pub use config::{ClientConfig, ServerConfig, TransportProfile};
+pub use config::{ClientConfig, LossDetection, ServerConfig, TransportProfile};
+pub use congestion::CongestionControl;
 pub use connection::{
     Connection, IncomingStream, IncomingStreamError, IncomingVideoFrame, OpenStreamError,
     ReceivedDatagram, SendDatagramError, Side, VideoFrameReader, VideoFrameWriter,
@@ -146,6 +148,7 @@ pub use handshake::client::{ClientHandshakeError, ClientSession};
 pub use handshake::server::{ServerHandshakeError, ServerSession};
 pub use handshake::{ExporterUnavailable, ProtocolViolation, Refusal};
 pub use ready::{ReadyFrames, SnapshotSplitError};
+pub use stats::ConnectionStats;
 pub use stream::{
     FrameReadError, FrameReader, FrameWriteError, FrameWriter, RecvStream, SendStream, StreamError,
 };

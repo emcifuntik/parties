@@ -31,9 +31,7 @@ use parties_identity::{KeyError, PublicKey, Signature};
 use parties_proto::bytes::Bytes;
 use parties_proto::codes::{CloseCode, StreamResetCode};
 use parties_proto::frame::{FrameCodec, FrameError};
-use parties_proto::limits::{
-    MAX_AUTH_ATTEMPTS, MAX_BIDI_STREAMS, MAX_CONTROL_FRAME_LEN_PRE_AUTH, MAX_UNI_STREAMS,
-};
+use parties_proto::limits::{MAX_AUTH_ATTEMPTS, MAX_CONTROL_FRAME_LEN_PRE_AUTH};
 use parties_proto::prost::Message;
 use parties_proto::stream::StreamType;
 use parties_proto::v2::{
@@ -450,8 +448,8 @@ impl Unauthenticated {
 
         // The connection is authenticated: it gets the limits of a member.
         let config = &shared.config;
-        connection.set_max_concurrent_bi_streams(clamp(MAX_BIDI_STREAMS));
-        connection.set_max_concurrent_uni_streams(clamp(MAX_UNI_STREAMS));
+        connection.set_max_concurrent_bi_streams(clamp(config.max_bidi_streams));
+        connection.set_max_concurrent_uni_streams(clamp(config.profile.max_uni_streams));
         connection.set_receive_window(clamp(config.profile.receive_window));
         writer.set_max_len(FrameCodec::CONTROL.max_len());
 

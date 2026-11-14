@@ -102,7 +102,7 @@ impl KitConfig {
     ///
     /// | Variable | Values |
     /// |---|---|
-    /// | `PARTIES_TESTKIT_STACK` | `wrapped` (default), `raw-cubic`, `raw-newreno`, `raw-bbr` |
+    /// | `PARTIES_TESTKIT_STACK` | `wrapped` (default), `wrapped-cubic`, `wrapped-newreno`, `wrapped-bbr`, `wrapped-media`, `raw-cubic`, `raw-newreno`, `raw-bbr` |
     /// | `PARTIES_TESTKIT_TIMERS` | `fine` (default), `coarse` |
     /// | `PARTIES_TESTKIT_DATAGRAMS` | `gate` (default): the ported 1.3 gate; `transport`: the send buffer alone |
     /// | `PARTIES_TESTKIT_DATAGRAM_BUFFER` | The datagram send buffer in bytes (default 32768) |
@@ -112,8 +112,9 @@ impl KitConfig {
     /// | `PARTIES_TESTKIT_ACK_THRESHOLD` | Raw stack: packets per acknowledgement asked of the peer |
     /// | `PARTIES_TESTKIT_MAX_ACK_DELAY_MS` | Raw stack: the acknowledgement delay asked of the peer |
     /// | `PARTIES_TESTKIT_GSO` | Raw stack: `1` or `0`, segmentation offload |
-    /// | `PARTIES_TESTKIT_PACKET_THRESHOLD` | Raw stack: the reordering threshold of loss detection, in packets |
-    /// | `PARTIES_TESTKIT_UNI_STREAMS` | Raw stack: how many frame streams may be open at once |
+    /// | `PARTIES_TESTKIT_PACKET_THRESHOLD` | Both stacks: the reordering threshold of loss detection, in packets |
+    /// | `PARTIES_TESTKIT_TIME_THRESHOLD` | Both stacks: the time threshold of loss detection, in thousandths of the round-trip time |
+    /// | `PARTIES_TESTKIT_UNI_STREAMS` | Both stacks: how many frame streams may be open at once |
     ///
     /// A value that does not parse is ignored.
     #[must_use]
@@ -154,6 +155,8 @@ impl KitConfig {
         tuning.segmentation_offload = flag("PARTIES_TESTKIT_GSO");
         tuning.packet_threshold =
             number("PARTIES_TESTKIT_PACKET_THRESHOLD").and_then(|value| u32::try_from(value).ok());
+        tuning.time_threshold_permille =
+            number("PARTIES_TESTKIT_TIME_THRESHOLD").and_then(|value| u16::try_from(value).ok());
         tuning.uni_streams = number("PARTIES_TESTKIT_UNI_STREAMS");
         config
     }
@@ -625,7 +628,7 @@ impl VideoOutcome {
                 let acks = session.frames.ack_wait();
                 let _ = writeln!(
                     text,
-                    "[{}] {who:<2} server: {} frames sent, {} gate drops, {} aborted, {} failed, peak {} in flight, {} waited for a stream (max {} ms), ack wait p50 {} p95 {} max {} ms, path {:?}, datagrams {:?}",
+                    "[{}] {who:<2} server: {} frames sent, {} gate drops, {} aborted, {} failed, peak {} in flight, {} waited for a stream (max {} ms), ack wait p50 {} p95 {} max {} ms, path {:?}, datagrams {:?}, connection {:?}",
                     self.name,
                     session.frames.started,
                     session.gate_dropped,
@@ -639,6 +642,7 @@ impl VideoOutcome {
                     acks.max / 1000,
                     session.path,
                     session.datagrams,
+                    session.path_stats,
                 );
             }
         }

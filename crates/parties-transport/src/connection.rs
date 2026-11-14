@@ -28,6 +28,7 @@ use parties_proto::stream::{StreamDirection, StreamType};
 use thiserror::Error;
 
 use crate::close::{ConnectionLost, close, lost};
+use crate::stats::{self, ConnectionStats};
 use crate::stream::{
     RecvStream, SendStream, StreamError, priority, read_exact, read_stream_type, read_varint,
 };
@@ -164,6 +165,15 @@ impl Connection {
     #[must_use]
     pub fn rtt(&self) -> Duration {
         self.inner.rtt()
+    }
+
+    /// What the connection knows about its path: round-trip times, the
+    /// congestion window, packets and bytes sent, lost and acknowledged.
+    /// It copies the congestion controller's state; call it a few times a
+    /// second, not per packet.
+    #[must_use]
+    pub fn stats(&self) -> ConnectionStats {
+        stats::of(&self.inner)
     }
 
     /// Closes the connection with a code of the protocol. Data that was

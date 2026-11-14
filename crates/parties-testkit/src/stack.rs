@@ -6,12 +6,13 @@
 //!
 //! | [`StackKind`] | What it is | What it can do |
 //! |---|---|---|
-//! | [`Wrapped`](StackKind::Wrapped) | `parties-transport`: its endpoints, its handshake, its typed streams | Everything later crates will do. The congestion controller is the library's default, and the only statistic is the round-trip time |
+//! | [`Wrapped`](StackKind::Wrapped) | `parties-transport`: its endpoints, its handshake, its typed streams | Everything later crates will do, with the transport's default congestion controller; reads the connection's statistics |
+//! | [`WrappedWith`](StackKind::WrappedWith) | The same, with another of the transport's congestion controllers (`wrapped-media`, `wrapped-bbr`, ...) | As above |
 //! | [`Raw`](StackKind::Raw) | Endpoints built on quinn directly, with the transport profile of `parties-transport` copied value by value and no handshake of the protocol | Chooses the congestion controller and reads the connection's statistics |
 //!
-//! The raw stack exists because the transport spike has to measure every
-//! congestion controller the library offers and to feed the send controller
-//! with packet loss, and `parties-transport` exposes neither yet. It is the
+//! The raw stack exists because the transport spike measured every
+//! congestion controller the library offers and fed the send controller
+//! with packet loss before `parties-transport` exposed either. It is the
 //! same library in the same version, carrying the same bytes: stream types,
 //! frame headers, datagrams and control frames are those of `parties-proto`
 //! on both stacks. What it leaves out is the handshake of protocol 2.0
@@ -91,6 +92,9 @@ impl CongestionControl {
 pub enum StackKind {
     /// `parties-transport` as it is.
     Wrapped,
+    /// `parties-transport` with this congestion controller instead of its
+    /// default.
+    WrappedWith(parties_transport::CongestionControl),
     /// The QUIC library directly, with this congestion controller.
     Raw(CongestionControl),
 }
@@ -115,10 +119,16 @@ pub struct RawTuning {
     /// in one call.
     pub segmentation_offload: Option<bool>,
     /// How many later packets must be acknowledged before an earlier one is
-    /// declared lost. The library's default is 3 (RFC 9002).
+    /// declared lost. The library's default is 3 (RFC 9002). Applies to the
+    /// wrapped stack too.
     pub packet_threshold: Option<u32>,
+    /// How much older than the round-trip time a packet must be before it
+    /// is declared lost, in thousandths. RFC 9002 says 1,125. Applies to
+    /// the wrapped stack too.
+    pub time_threshold_permille: Option<u16>,
     /// How many video frame streams a peer may have open toward this end at
-    /// once. The protocol's limit is 64; the C++ line allowed 1024.
+    /// once. The protocol's limit is 64; the C++ line allowed 1024. Applies
+    /// to the wrapped stack too.
     pub uni_streams: Option<u64>,
 }
 
@@ -152,16 +162,19 @@ impl StackConfig {
                 max_ack_delay: None,
                 segmentation_offload: None,
                 packet_threshold: None,
+                time_threshold_permille: None,
                 uni_streams: None,
             },
         }
     }
 
-    /// A short name, for reports: `wrapped`, `raw-cubic`, `raw-bbr`, ...
+    /// A short name, for reports: `wrapped`, `wrapped-media`, `raw-cubic`,
+    /// `raw-bbr`, ...
     #[must_use]
     pub fn name(&self) -> String {
         match self.kind {
             StackKind::Wrapped => "wrapped".to_owned(),
+            StackKind::WrappedWith(controller) => format!("wrapped-{}", controller.name()),
             StackKind::Raw(controller) => format!("raw-{}", controller.name()),
         }
     }
@@ -172,11 +185,43 @@ impl StackConfig {
         if name == "wrapped" {
             return Some(Self::WRAPPED);
         }
+        if let Some(controller) = name.strip_prefix("wrapped-") {
+            return parties_transport::CongestionControl::from_name(controller)
+                .map(|controller| Self::new(StackKind::WrappedWith(controller)));
+        }
         let controller = name.strip_prefix("raw-")?;
         CongestionControl::ALL
             .into_iter()
             .find(|candidate| candidate.name() == controller)
             .map(|controller| Self::new(StackKind::Raw(controller)))
+    }
+
+    /// The transport profile of the wrapped stack: the transport's defaults
+    /// with this configuration's datagram buffer, controller and tuning.
+    /// `wrapped-media` starts from [`TransportProfile::media`], which brings
+    /// its own loss detection.
+    fn profile(&self) -> TransportProfile {
+        let mut profile = match self.kind {
+            StackKind::WrappedWith(parties_transport::CongestionControl::Media) => {
+                TransportProfile::media()
+            }
+            StackKind::WrappedWith(controller) => TransportProfile {
+                congestion_control: controller,
+                ..TransportProfile::default()
+            },
+            StackKind::Wrapped | StackKind::Raw(_) => TransportProfile::default(),
+        };
+        profile.datagram_send_buffer = self.datagram_send_buffer;
+        if let Some(threshold) = self.tuning.packet_threshold {
+            profile.loss_detection.packet_threshold = threshold;
+        }
+        if let Some(threshold) = self.tuning.time_threshold_permille {
+            profile.loss_detection.time_threshold_permille = threshold;
+        }
+        if let Some(streams) = self.tuning.uni_streams {
+            profile.max_uni_streams = streams;
+        }
+        profile
     }
 }
 
@@ -235,6 +280,12 @@ pub struct PathStats {
     pub cwnd: Option<u64>,
     /// How often the congestion controller was told of congestion.
     pub congestion_events: Option<u64>,
+    /// The media controller's estimate of the bottleneck, in bytes per
+    /// second.
+    pub bandwidth: Option<u64>,
+    /// How often the media controller cut its estimate on a standing
+    /// queue, and how often it probed for the round-trip time.
+    pub guard_cuts_and_probes: Option<(u64, u64)>,
 }
 
 // ---------------------------------------------------------------------------
@@ -317,10 +368,19 @@ impl Conn {
     #[must_use]
     pub fn path_stats(&self) -> PathStats {
         match self {
-            Self::Wrapped(connection) => PathStats {
-                rtt: connection.rtt(),
-                ..PathStats::default()
-            },
+            Self::Wrapped(connection) => {
+                let stats = connection.stats();
+                PathStats {
+                    rtt: stats.rtt,
+                    min_rtt: Some(stats.min_rtt),
+                    sent_packets: Some(stats.sent_packets),
+                    lost_packets: Some(stats.lost_packets),
+                    cwnd: Some(stats.congestion_window),
+                    congestion_events: Some(stats.congestion_events),
+                    bandwidth: stats.bandwidth_estimate,
+                    guard_cuts_and_probes: Some((stats.queue_guard_cuts, stats.round_trip_probes)),
+                }
+            }
             Self::Raw(connection) => {
                 let path = connection.stats().path;
                 PathStats {
@@ -330,6 +390,8 @@ impl Conn {
                     lost_packets: Some(path.lost_packets),
                     cwnd: Some(path.cwnd),
                     congestion_events: Some(path.congestion_events),
+                    bandwidth: None,
+                    guard_cuts_and_probes: None,
                 }
             }
         }
@@ -970,6 +1032,9 @@ fn raw_transport(
     if let Some(threshold) = tuning.packet_threshold {
         transport.packet_threshold(threshold);
     }
+    if let Some(permille) = tuning.time_threshold_permille {
+        transport.time_threshold(f32::from(permille) / 1000.0);
+    }
     Ok(transport)
 }
 
@@ -1007,12 +1072,9 @@ impl Listener {
             certificate: Bytes::copy_from_slice(identity.certificate_der()),
         };
         let inner = match config.kind {
-            StackKind::Wrapped => {
+            StackKind::Wrapped | StackKind::WrappedWith(_) => {
                 let server_config = ServerConfig {
-                    profile: TransportProfile {
-                        datagram_send_buffer: config.datagram_send_buffer,
-                        ..TransportProfile::default()
-                    },
+                    profile: config.profile(),
                     ..ServerConfig::default()
                 };
                 ListenerInner::Wrapped(
@@ -1260,12 +1322,9 @@ pub async fn connect(
     let failed = |error: &dyn fmt::Display| StackError::Connect(error.to_string());
     let loopback = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
     match config.kind {
-        StackKind::Wrapped => {
+        StackKind::Wrapped | StackKind::WrappedWith(_) => {
             let client_config = ClientConfig {
-                profile: TransportProfile {
-                    datagram_send_buffer: config.datagram_send_buffer,
-                    ..TransportProfile::default()
-                },
+                profile: config.profile(),
                 ..ClientConfig::default()
             };
             let endpoint =
