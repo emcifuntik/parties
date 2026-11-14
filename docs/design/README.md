@@ -44,10 +44,16 @@ the `glass_shell_party_settings_*.png` pictures with the
 `--open party-menu|channel-menu|profile|create-room|create-channel|rename|join-code|kick|crop`
 (and `--open key-unlock|key-intro|key-linked|key-problem|key-touch|key-pin|key-name|key-no-key`
 for the dialogs about keys of `pages/flow-passkey.png` and
-`pages/flow-hardware-key.png`; those, the grid of streams of
-`pages/party-streams-grid.png` (`--view streams`) and "Adjust your picture"
-of `pages/flow-picture-crop.png` (`--open crop` on `--view settings --page
-profile`) are built and tested but have no capture here yet), `--position <x>,<y>` to keep the window off the monitor someone is
+`pages/flow-hardware-key.png`: `glass_shell_key_pin.png` and
+`glass_shell_key_linked.png` are two of them; `--view streams` is the grid
+of `pages/party-streams-grid.png`, `glass_shell_streams.png`; `--open crop`
+on `--view settings --page profile` is "Adjust your picture" of
+`pages/flow-picture-crop.png`, `glass_shell_crop.png`; and the states no
+frame draws have theirs: `--open phrase`, `list`, `pick-holder`,
+`pick-roles`, `nickname`, `message-menu`, `pinned`, `search`, `reply` give
+`glass_shell_{phrase,list,pick_holder,pick_roles,nickname,message_menu,pinned,search,reply}.png`,
+and `glass_shell_roles_arrows.png` is the Roles page with the arrows that
+reorder), `--position <x>,<y>` to keep the window off the monitor someone is
 using,
 `--menu stream|presence`, `--light <name>`, `--size WxH`). The window takes
 the pointer like any other: keep it away while a capture runs, or a row under
@@ -91,6 +97,11 @@ others under its red border so that it reads over text. The card of a member
 members panel; it has "Ban" where the frame has "Move" (there is no list
 of rooms to move someone to yet), and it takes the place of the separate
 member menu of the sheet, whose rows it holds.
+
+The Roles page says "Higher outranks lower" where the frame says "Drag to
+reorder", and the Channels page points at the menu of a channel: the order
+changes with arrows and menu rows, one place at a time, until dragging is
+built.
 
 "Adjust your picture" follows `pages/flow-picture-crop.png`: the picture is
 dragged under the round frame and zoomed with the slider or its two steps.

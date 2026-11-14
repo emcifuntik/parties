@@ -214,7 +214,7 @@ fn roles_card(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> Stack {
                 .child(text(
                     TextRole::Caption,
                     tokens.text_muted,
-                    "Drag to reorder",
+                    "Higher outranks lower",
                 )),
             20.0,
         )

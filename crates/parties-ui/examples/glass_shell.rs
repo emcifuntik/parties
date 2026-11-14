@@ -69,8 +69,8 @@ use lurq::{
 use parties_ui::{
     Command, Shell, ShellModel,
     commands::AdminCommand,
-    fixtures::{self, CHANNEL_CLIPS, CHANNEL_GENERAL, Pictures, ROOM_LATE_NIGHT},
-    model::{AdminChannel, PartySettingsPage, SettingsPage, UserId, VoiceBlockMenu},
+    fixtures::{self, CHANNEL_CLIPS, CHANNEL_GENERAL, MESSAGE_SARA, Pictures, ROOM_LATE_NIGHT},
+    model::{AdminChannel, ListField, PartySettingsPage, SettingsPage, UserId, VoiceBlockMenu},
     theme::LightId,
     window,
 };
@@ -548,6 +548,29 @@ fn open_at_start(model: &ShellModel, what: &str) {
             model.crop_zoom_signal().set(160);
             model.crop_center_signal().set((0.5, 0.45));
         }
+        "phrase" => model.dispatch(Command::ShowRecoveryPhrase),
+        "list" => model.dispatch(Command::OpenList(ListField::InputDevice)),
+        "pick-holder" => model.dispatch(Command::Admin(AdminCommand::AddRoleHolder)),
+        "pick-roles" => model.dispatch(Command::Admin(AdminCommand::ChangeMemberRoles(UserId(4)))),
+        "nickname" => model.dispatch(Command::Admin(AdminCommand::ChangeMemberNickname(UserId(
+            4,
+        )))),
+        "message-menu" => model.dispatch(Command::OpenMessageMenu(MESSAGE_SARA)),
+        "pinned" => model.dispatch(Command::TogglePinned),
+        "search" => {
+            model.dispatch(Command::ToggleSearch);
+            model.chat_search_signal().set("the".to_owned());
+            model.dispatch(Command::RunSearch);
+        }
+        // The composer answering a message, with two files attached.
+        "reply" => {
+            model.dispatch(Command::ReplyTo(MESSAGE_SARA));
+            model.dispatch(Command::AttachFile);
+            model.dispatch(Command::AttachFile);
+            model
+                .draft_signal()
+                .set("Both are in the pins now".to_owned());
+        }
         // "key-unlock", "key-pin" and the others: a dialog about a key.
         key if key.starts_with("key-") => {
             let name = &key["key-".len()..];
@@ -561,7 +584,7 @@ fn open_at_start(model: &ShellModel, what: &str) {
             }
         }
         other => usage(&format!(
-            "unknown --open {other}: use party-menu, channel-menu, profile, create-room, create-channel, rename, join-code, kick, crop or key-<name>"
+            "unknown --open {other}: use party-menu, channel-menu, profile, create-room, create-channel, rename, join-code, kick, crop, phrase, list, pick-holder, pick-roles, nickname, message-menu, pinned, search, reply or key-<name>"
         )),
     }
 }

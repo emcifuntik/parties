@@ -233,7 +233,7 @@ fn list_card(
                     paragraph(
                         TextRole::Caption,
                         tokens.text_muted,
-                        "Drag to reorder or to move a channel between categories.",
+                        "A channel moves up and down from its menu in the channel list.",
                     )
                     .width(FILL),
                 ),
