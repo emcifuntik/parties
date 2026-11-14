@@ -15,9 +15,9 @@ use crate::{
     fixtures::FixtureCore,
     model::{
         AppSettings, CenterView, ChannelId, Chat, Home, Hotkeys, IdentityCard, JoinDialog, Keys,
-        MemberList, PartyAdmin, PartyCard, PartyHeader, PartySettingsPage, Profile, SelfState,
-        SettingsPage, ShellState, StreamView, Switcher, TextChannel, TrustDialog, UpdateNotice,
-        VideoSettings, VoiceBlockMenu, VoiceRoom, VoiceSettings,
+        MemberList, PartyAdmin, PartyCard, PartyHeader, PartySettingsPage, Profile, Prompt,
+        SelfState, SettingsPage, ShellState, StreamView, Switcher, TextChannel, TrustDialog,
+        UpdateNotice, VideoSettings, VoiceBlockMenu, VoiceRoom, VoiceSettings,
     },
     theme::LightId,
 };
@@ -80,6 +80,11 @@ struct Signals {
     me: Signal<SelfState>,
     stream_menu_open: Signal<bool>,
     presence_menu_open: Signal<bool>,
+    party_menu_open: Signal<bool>,
+    /// The small dialog; the text of its name field is stale here, the
+    /// input owns it.
+    prompt: Signal<Option<Prompt>>,
+    prompt_name: Signal<String>,
 }
 
 /// The texts of the party's settings that a text input owns, one value per
@@ -169,6 +174,14 @@ impl<T> AdminTexts<T> {
             channel_topic: (self.channel_topic, other.channel_topic),
         }
     }
+}
+
+/// The stored dialog with the text its name field holds.
+fn prompt_now(stored: Option<Prompt>, name: String) -> Option<Prompt> {
+    stored.map(|mut prompt| {
+        prompt.set_name(name);
+        prompt
+    })
 }
 
 /// The stored settings with what the toolkit holds itself: the texts of
@@ -295,6 +308,16 @@ impl ShellModel {
             me: Signal::new(state.me),
             stream_menu_open: Signal::new(state.open_menu == Some(VoiceBlockMenu::Stream)),
             presence_menu_open: Signal::new(state.open_menu == Some(VoiceBlockMenu::Presence)),
+            party_menu_open: Signal::new(state.party_menu_open),
+            prompt_name: Signal::new(
+                state
+                    .prompt
+                    .as_ref()
+                    .and_then(Prompt::name)
+                    .unwrap_or_default()
+                    .to_owned(),
+            ),
+            prompt: Signal::new(state.prompt),
         };
         Self {
             inner: Arc::new(Inner { signals, handler }),
@@ -389,6 +412,11 @@ impl ShellModel {
             } else {
                 None
             },
+            party_menu_open: signals.party_menu_open.get_untracked(),
+            prompt: prompt_now(
+                signals.prompt.get_untracked(),
+                signals.prompt_name.get_untracked(),
+            ),
         }
     }
 
@@ -460,6 +488,11 @@ impl ShellModel {
         }
         set_if_changed(&signals.stream_menu_open, stream);
         set_if_changed(&signals.presence_menu_open, presence);
+        set_if_changed(&signals.party_menu_open, state.party_menu_open);
+        if let Some(name) = state.prompt.as_ref().and_then(Prompt::name) {
+            set_if_changed(&signals.prompt_name, name.to_owned());
+        }
+        set_if_changed(&signals.prompt, state.prompt);
     }
 
     // --- Slices. Reading one during `render` subscribes the component. ---
@@ -682,6 +715,27 @@ impl ShellModel {
             || signals
                 .trust
                 .with(|dialog: &Option<TrustDialog>| dialog.is_some())
+            || signals
+                .prompt
+                .with(|prompt: &Option<Prompt>| prompt.is_some())
+    }
+
+    /// The small dialog with the text its name field holds right now.
+    pub fn prompt(&self) -> Option<Prompt> {
+        let signals = &self.inner.signals;
+        prompt_now(signals.prompt.get(), signals.prompt_name.get())
+    }
+
+    /// The name field of the small dialog. The text input edits it in
+    /// place.
+    pub fn prompt_name_signal(&self) -> Signal<String> {
+        self.inner.signals.prompt_name.clone()
+    }
+
+    /// Whether the menu of the party is open; see
+    /// [`Self::stream_menu_signal`].
+    pub fn party_menu_signal(&self) -> Signal<bool> {
+        self.inner.signals.party_menu_open.clone()
     }
 
     /// The check of a party's key, while its dialog is open.

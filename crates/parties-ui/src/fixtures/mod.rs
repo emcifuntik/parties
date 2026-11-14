@@ -287,6 +287,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
             name: "Night Shift".to_owned(),
             icon: PartyIcon::Moon,
             locked: true,
+            owned: true,
             online: 12,
             capacity: 64,
         },
@@ -409,6 +410,8 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
             streams: Streams::default(),
         },
         open_menu: None,
+        party_menu_open: false,
+        prompt: None,
     }
 }
 

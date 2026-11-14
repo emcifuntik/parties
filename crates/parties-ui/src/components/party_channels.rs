@@ -136,7 +136,7 @@ fn group_head(tokens: &Tokens, model: &ShellModel, title: &str, voice: bool) -> 
             } else {
                 "admin-add-channel"
             })
-            .on_click(model.admin(AdminCommand::NewChannel { voice })),
+            .on_click(model.command(Command::AskCreateChannel { voice })),
         )
 }
 
@@ -213,10 +213,9 @@ fn list_card(
                     .justify(Justify::Center)
                     .cursor(CursorIcon::Pointer)
                     .hovered(move |style| style.background(hover))
-                    // The dialog that asks which kind is not built: the
-                    // button adds a text channel, the "+" of a heading its
-                    // own kind.
-                    .on_click(model.admin(AdminCommand::NewChannel { voice: false })),
+                    // The dialog asks for one kind: this button makes a text
+                    // channel, the "+" of a heading its own kind.
+                    .on_click(model.command(Command::AskCreateChannel { voice: false })),
                 tokens.control
             )
             .child(icon(Icon::Plus, 14.0, tokens.text))

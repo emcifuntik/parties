@@ -317,12 +317,15 @@ audit log. The permission sets are `parties_perm::Permissions`, so the pages
 and the server name the same bits; the words a person reads for each bit are
 in the model of the crate. lurq's own slider and text input serve
 as they are; the switch, the level meter and the radio cards are composed
-from rows and rectangles. Not built yet in the settings of a party: the
-party menu (its button leads straight to the settings), drag to reorder
+from rows and rectangles. The button in the header of a party opens its menu (a join
+code shown once, the settings, the address, and for a member the way out),
+and small dialogs over the scrim name a new room or channel, rename one, and
+ask before a kick, a ban, leaving, or deleting a role or a channel. Not
+built yet in the settings of a party: drag to reorder
 roles and channels, the pickers behind "Add member", "Add" (a role to
 override), "Change roles" and the member the effective permission is shown
-for, the role preview, the QR code of a join link, and the questions before
-kick, ban and delete. Not built yet elsewhere: the lists behind the device, format,
+for, the role preview, the QR code of a join link, and the notification
+settings of a party. Not built yet elsewhere: the lists behind the device, format,
 sound and language fields, reading the keys of a new shortcut (the page shows
 the capture; the keys come from the core), asking the address typed into the
 join dialog (the fixture knows one party), and the other flows

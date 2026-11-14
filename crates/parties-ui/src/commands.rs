@@ -140,6 +140,26 @@ pub enum Command {
     ShowPartySettings(PartySettingsPage),
     /// Go back from the party's settings to its channels.
     ClosePartySettings,
+    /// Open the menu of the party, or close it when it is open.
+    TogglePartyMenu,
+    /// Create a join code from the party menu and show it once.
+    CreatePartyJoinCode,
+    /// Ask for the name of a new voice room (`true`) or text channel.
+    AskCreateChannel {
+        voice: bool,
+    },
+    /// Ask for a new name for a channel.
+    AskRenameChannel(AdminChannel),
+    /// Ask before a channel is deleted.
+    AskDeleteChannel(AdminChannel),
+    /// Ask before the user leaves the party in view.
+    AskLeaveParty,
+    /// Whether the text channel being created is private.
+    SetPromptPrivate(bool),
+    /// Go through with what the small dialog holds.
+    AcceptPrompt,
+    /// Close the small dialog and change nothing.
+    CancelPrompt,
     /// Something the settings of the party ask for.
     Admin(AdminCommand),
 }
@@ -170,7 +190,7 @@ pub enum AdminCommand {
     SaveRole,
     /// Add a role above `everyone` and put it into the editor.
     NewRole,
-    /// Delete the role in the editor.
+    /// Ask before the role in the editor is deleted.
     DeleteRole,
     /// Look at the party as a holder of the role in the editor would.
     ViewAsRole,
@@ -193,9 +213,9 @@ pub enum AdminCommand {
     ChangeMemberNickname(UserId),
     /// Mute a member for everyone, or lift that.
     SetServerMute(UserId, bool),
-    /// Remove a member from the party. They may join again.
+    /// Ask before a member is removed from the party. They may join again.
     KickMember(UserId),
-    /// Remove a member and keep their key out.
+    /// Ask before a member is removed and their key kept out.
     BanMember(UserId),
     /// Load the members the Members page does not list yet.
     LoadMoreMembers,
@@ -231,6 +251,4 @@ pub enum AdminCommand {
     SetOverride(Permissions, OverrideState),
     /// Choose another role to override in the channel in the editor.
     AddOverrideRole,
-    /// Add a voice room (`true`) or a text channel to the party.
-    NewChannel { voice: bool },
 }

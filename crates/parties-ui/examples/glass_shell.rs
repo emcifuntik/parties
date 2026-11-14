@@ -21,6 +21,10 @@
 //!   overview, channels, roles, members, join-codes, bans or audit-log, each
 //!   as its frame of the design draws it.
 //! - `--menu stream|presence`: start with that menu open above the voice block.
+//! - `--open party-menu|create-room|create-channel|rename|join-code|kick`:
+//!   start with the menu of the party open, or with one of its small
+//!   dialogs: a new voice room, a new text channel, a new name for a room,
+//!   the join code the menu creates, the question before a kick.
 //! - `--light <name>`: Night, Ember, Smoke, Ocean, Dusk, Rose, Honey or Moss.
 //! - `--profile`: print the timings of every presented frame, and a summary
 //!   at exit (with the GPU time of the frames, where the renderer measures
@@ -62,8 +66,9 @@ use lurq::{
 };
 use parties_ui::{
     Command, Shell, ShellModel,
-    fixtures::{self, CHANNEL_CLIPS, CHANNEL_GENERAL, Pictures},
-    model::{PartySettingsPage, SettingsPage, VoiceBlockMenu},
+    commands::AdminCommand,
+    fixtures::{self, CHANNEL_CLIPS, CHANNEL_GENERAL, Pictures, ROOM_LATE_NIGHT},
+    model::{AdminChannel, PartySettingsPage, SettingsPage, UserId, VoiceBlockMenu},
     theme::LightId,
     window,
 };
@@ -338,6 +343,7 @@ struct Options {
     page: SettingsPage,
     party_page: PartySettingsPage,
     menu: Option<VoiceBlockMenu>,
+    open: Option<String>,
     light: LightId,
     profile: bool,
     close_after: Option<Duration>,
@@ -365,6 +371,7 @@ fn parse_options() -> Options {
         page: SettingsPage::default(),
         party_page: PartySettingsPage::default(),
         menu: None,
+        open: None,
         light: LightId::Night,
         profile: false,
         close_after: None,
@@ -420,6 +427,7 @@ fn parse_options() -> Options {
                     other => usage(&format!("unknown menu {other}: use stream or presence")),
                 });
             }
+            "--open" => options.open = Some(value("--open")),
             "--light" => {
                 let name = value("--light");
                 options.light = LightId::from_name(&name)
@@ -490,6 +498,30 @@ fn spread(times: &mut [Duration]) -> (f64, f64, f64) {
     )
 }
 
+/// Opens what `--open` names, the way a person would: with commands.
+fn open_at_start(model: &ShellModel, what: &str) {
+    let typed = |name: &str| model.prompt_name_signal().set(name.to_owned());
+    match what {
+        "party-menu" => model.dispatch(Command::TogglePartyMenu),
+        "create-room" => {
+            model.dispatch(Command::AskCreateChannel { voice: true });
+            typed("Strategy");
+        }
+        "create-channel" => {
+            model.dispatch(Command::AskCreateChannel { voice: false });
+            typed("strategy-notes");
+        }
+        "rename" => model.dispatch(Command::AskRenameChannel(AdminChannel::Voice(
+            ROOM_LATE_NIGHT,
+        ))),
+        "join-code" => model.dispatch(Command::CreatePartyJoinCode),
+        "kick" => model.dispatch(Command::Admin(AdminCommand::KickMember(UserId(5)))),
+        other => usage(&format!(
+            "unknown --open {other}: use party-menu, create-room, create-channel, rename, join-code or kick"
+        )),
+    }
+}
+
 fn main() {
     let options = parse_options();
 
@@ -512,6 +544,9 @@ fn main() {
     state.open_menu = options.menu;
     state.backdrop_blur = options.backdrop_blur;
     let model = ShellModel::new(state);
+    if let Some(open) = &options.open {
+        open_at_start(&model, open);
+    }
 
     if let Some(path) = &options.capture {
         // The harness waits for this file to appear.

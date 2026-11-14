@@ -2,8 +2,9 @@
 //! their members, and the text channels.
 
 use lurq::{
-    app::{component::Component, ctx::Ctx},
-    components::{Column, Rect, Row, ScrollVertical, Spacer},
+    app::{component::Component, ctx::Ctx, events::MouseEvent},
+    components::{Column, Placement, Popup, Rect, Row, ScrollVertical, Spacer, Stack},
+    core::ElementRef,
     layout::{Alignment, layout_kind::Justify},
     node::{CursorIcon, Element, color::Color, padding::Padding},
 };
@@ -12,11 +13,11 @@ use super::{
     avatar::{AvatarLook, avatar},
     icon::{Icon, icon},
     icon_button,
-    surface::{FILL, scrollbar, surfaced},
+    surface::{FILL, glass, scrollbar, surfaced},
     tokens,
 };
 use crate::{
-    commands::Command,
+    commands::{AdminCommand, Command},
     model::{
         CenterView, PartyHeader, PartyIcon, PartySettingsPage, RoomActivity, RoomMember,
         TextChannel, UserId, VoiceRoom,
@@ -29,36 +30,55 @@ use crate::{
 const ROW: f32 = 32.0;
 /// Height of a member row under a room.
 const MEMBER_ROW: f32 = 28.0;
+/// The party menu: its width, its rows, and where it hangs from its
+/// button (to the right of the button's right edge, below its bottom).
+const MENU_WIDTH: f32 = 262.0;
+const MENU_ROW: f32 = 34.0;
+const MENU_PADDING: f32 = 6.0;
+const MENU_RULE: f32 = 9.0;
+const MENU_OFFSET: (f32, f32) = (26.0, 16.0);
 
-pub(crate) struct ChannelList;
+pub(crate) struct ChannelList {
+    /// The button in the header: trigger and anchor of the party menu.
+    menu: ElementRef,
+}
 
 impl Component for ChannelList {
     type Props = ShellModel;
 
     fn create(_ctx: &mut Ctx) -> Self {
-        Self
+        Self {
+            menu: ElementRef::new(),
+        }
     }
 
     fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
         let tokens = tokens(ctx);
         let model = ctx.props::<ShellModel>().clone();
         let me = model.me();
+        let party = model.party();
         let own_room = me.room.as_ref().map(|room| room.id);
         // No channel is marked while the middle panel shows the voice room.
         let selected = (model.center() == CenterView::Chat).then(|| model.selected_channel());
 
-        let mut list =
-            Column::new()
-                .width(FILL)
-                .spacing(2.0)
-                .child(group_header(&tokens, "Voice rooms", 8.0));
+        let mut list = Column::new().width(FILL).spacing(2.0).child(group_header(
+            &tokens,
+            &model,
+            ("Voice rooms", true),
+            8.0,
+        ));
 
         for room in model.voice_rooms() {
             let lit = own_room == Some(room.id);
             list = list.child(voice_room(&tokens, &model, &room, lit, me.user));
         }
 
-        list = list.child(group_header(&tokens, "Text channels", 14.0));
+        list = list.child(group_header(
+            &tokens,
+            &model,
+            ("Text channels", false),
+            14.0,
+        ));
         for channel in model.text_channels() {
             list = list.child(text_channel(
                 &tokens,
@@ -75,7 +95,15 @@ impl Component for ChannelList {
             .width(FILL)
             .flex(1.0)
             .spacing(2.0)
-            .child(party_header(&tokens, &model, &model.party()))
+            .child(party_header(&tokens, &model, &party, &self.menu))
+            // The menu hangs under the header, from the left edge of the
+            // panel's content to a little past its right edge.
+            .child(
+                Popup::new(self.menu.clone(), party_menu(&tokens, &model, &party))
+                    .open_signal(model.party_menu_signal())
+                    .placement(Placement::BottomEnd)
+                    .offset(MENU_OFFSET.0, MENU_OFFSET.1),
+            )
             .child(
                 ScrollVertical::new(list)
                     .scrollbar(scrollbar(&tokens))
@@ -94,7 +122,12 @@ const fn party_icon(icon: PartyIcon) -> Icon {
     }
 }
 
-fn party_header(tokens: &Tokens, model: &ShellModel, party: &PartyHeader) -> Row {
+fn party_header(
+    tokens: &Tokens,
+    model: &ShellModel,
+    party: &PartyHeader,
+    menu: &ElementRef,
+) -> Row {
     let mut name_row = Row::new()
         .spacing(6.0)
         .align_items(Alignment::Center)
@@ -139,13 +172,105 @@ fn party_header(tokens: &Tokens, model: &ShellModel, party: &PartyHeader) -> Row
                 tokens.row_hover.fill,
             )
             .id("party-menu")
-            // The party menu is not built yet: its button leads straight to
-            // the settings of the party.
-            .on_click(model.command(Command::ShowPartySettings(PartySettingsPage::Overview))),
+            .ref_element(menu.clone())
+            .on_click(model.command(Command::TogglePartyMenu)),
         )
 }
 
-fn group_header(tokens: &Tokens, title: &str, padding_top: f32) -> Row {
+/// A row of the party menu. Choosing it closes the menu.
+fn menu_row(
+    tokens: &Tokens,
+    model: &ShellModel,
+    (id, glyph, label): (&'static str, Icon, &str),
+    command: Command,
+    danger: bool,
+) -> Row {
+    let hover = tokens.menu_row_current.fill;
+    let (icon_color, label_color) = if danger {
+        (tokens.danger_icon, tokens.danger_label)
+    } else {
+        (tokens.text_secondary, tokens.text)
+    };
+    let model = model.clone();
+    Row::new()
+        .id(id)
+        .width(FILL)
+        .height(MENU_ROW)
+        .padding_horizontal(10.0)
+        .spacing(10.0)
+        .align_items(Alignment::Center)
+        .rounded(tokens.menu_row_current.radius)
+        .cursor(CursorIcon::Pointer)
+        .hovered(move |style| style.background(hover))
+        .on_click(move |event: MouseEvent| {
+            event.stop_propagation();
+            model.dispatch(Command::CloseMenus);
+            model.dispatch(command.clone());
+        })
+        .child(icon(glyph, 16.0, icon_color))
+        .child(text(TextRole::Label, label_color, label).flex(1.0))
+}
+
+/// The menu of the party: a join code, its settings, its address, and
+/// the way out. An owner cannot leave, so their menu ends before that.
+fn party_menu(tokens: &Tokens, model: &ShellModel, party: &PartyHeader) -> Stack {
+    let mut rows = Column::new()
+        .width(FILL)
+        .padding(MENU_PADDING)
+        .child(menu_row(
+            tokens,
+            model,
+            ("party-menu-code", Icon::Ticket, "Create a join code"),
+            Command::CreatePartyJoinCode,
+            false,
+        ))
+        .child(menu_row(
+            tokens,
+            model,
+            ("party-menu-settings", Icon::Settings, "Party settings"),
+            Command::ShowPartySettings(PartySettingsPage::Overview),
+            false,
+        ))
+        .child(menu_row(
+            tokens,
+            model,
+            ("party-menu-address", Icon::Copy, "Copy address"),
+            Command::Admin(AdminCommand::CopyPartyAddress),
+            false,
+        ));
+    let mut height = MENU_PADDING * 2.0 + MENU_ROW * 3.0;
+    if !party.owned {
+        rows = rows
+            .child(
+                Row::new()
+                    .width(FILL)
+                    .height(MENU_RULE)
+                    .padding_custom(Padding::new().top(4.0).right(4.0).left(4.0))
+                    .child(Rect::new(FILL, 1.0).background(tokens.hairline)),
+            )
+            .child(menu_row(
+                tokens,
+                model,
+                ("party-menu-leave", Icon::Leave, "Leave party"),
+                Command::AskLeaveParty,
+                true,
+            ));
+        height += MENU_RULE + MENU_ROW;
+    }
+    // A popup is measured without a height limit, so the glass needs its
+    // height spelled out.
+    glass(&tokens.menu, rows)
+        .id("party-menu-list")
+        .width(MENU_WIDTH)
+        .height(height)
+}
+
+fn group_header(
+    tokens: &Tokens,
+    model: &ShellModel,
+    (title, voice): (&str, bool),
+    padding_top: f32,
+) -> Row {
     Row::new()
         .width(FILL)
         .padding_custom(
@@ -158,7 +283,18 @@ fn group_header(tokens: &Tokens, title: &str, padding_top: f32) -> Row {
         .align_items(Alignment::Center)
         .justify(Justify::SpaceBetween)
         .child(text(TextRole::Control, tokens.text_muted, title))
-        .child(icon(Icon::Plus, 14.0, tokens.text_muted))
+        .child(
+            icon_button(
+                Icon::Plus,
+                14.0,
+                tokens.text_muted,
+                (20.0, 20.0),
+                6.0,
+                tokens.row_hover.fill,
+            )
+            .id(if voice { "add-room" } else { "add-channel" })
+            .on_click(model.command(Command::AskCreateChannel { voice })),
+        )
 }
 
 /// A room row and the rows of its members. The room the user is in is drawn

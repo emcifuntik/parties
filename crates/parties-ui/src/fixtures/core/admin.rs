@@ -15,6 +15,8 @@ use crate::{
     },
 };
 
+mod prompts;
+
 /// The codes the fixture hands out after the first one.
 const MORE_CODES: [&str; 3] = ["M3VXH8T2QK", "B9RLC5WD7N", "Z4GTY6PJ1E"];
 
@@ -82,7 +84,7 @@ impl AdminCore {
             }
             AdminCommand::SaveRole => save_role(state),
             AdminCommand::NewRole => self.new_role(&mut state.party_admin),
-            AdminCommand::DeleteRole => delete_role(state),
+            AdminCommand::DeleteRole => prompts::ask_delete_role(state),
             AdminCommand::RemoveRoleHolder(user) => remove_holder(state, user),
 
             AdminCommand::SetMemberFilter(filter) => {
@@ -97,12 +99,8 @@ impl AdminCore {
             }
             AdminCommand::CloseMemberMenu => state.party_admin.members.menu = None,
             AdminCommand::SetServerMute(user, on) => set_server_mute(state, user, on),
-            AdminCommand::KickMember(user) => {
-                if let Some(name) = remove_member(state, user) {
-                    log(state, &format!("kicked {name}"), AuditCategory::Members);
-                }
-            }
-            AdminCommand::BanMember(user) => ban_member(state, user),
+            AdminCommand::KickMember(user) => prompts::ask_kick(state, user),
+            AdminCommand::BanMember(user) => prompts::ask_ban(state, user),
             // A fixture has no members beyond the ones it lists.
             AdminCommand::LoadMoreMembers => {}
 
@@ -135,7 +133,6 @@ impl AdminCore {
                 }
             }
             AdminCommand::AddOverrideRole => add_override_role(&mut state.party_admin),
-            AdminCommand::NewChannel { voice } => self.new_channel(state, voice),
         }
     }
 
@@ -256,13 +253,13 @@ impl AdminCore {
         channels.target = everyone;
     }
 
-    fn new_channel(&mut self, state: &mut ShellState, voice: bool) {
+    fn new_channel(&mut self, state: &mut ShellState, voice: bool, name: String) {
         let n = self.next();
         let channel = if voice {
             let id = RoomId(1000 + n);
             state.voice_rooms.push(VoiceRoom {
                 id,
-                name: "New room".to_owned(),
+                name,
                 topic: String::new(),
                 members: Vec::new(),
                 streams: Vec::new(),
@@ -273,7 +270,7 @@ impl AdminCore {
             let id = ChannelId(1000 + n);
             state.text_channels.push(TextChannel {
                 id,
-                name: "new-channel".to_owned(),
+                name,
                 unread: false,
             });
             state.party_admin.stats.text_channels += 1;

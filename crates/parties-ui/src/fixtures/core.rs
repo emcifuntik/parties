@@ -12,7 +12,7 @@ use crate::{
     commands::Command,
     model::{
         Avatar, CenterView, ChannelId, Chat, ChatItem, Hotkeys, JoinDialog, JoinServer, Message,
-        MessageId, PartyId, PartyLink, Presence, RoomActivity, RoomId, RoomMember, RoomRef,
+        MessageId, PartyId, PartyLink, Presence, Prompt, RoomActivity, RoomId, RoomMember, RoomRef,
         ShellState, StreamView, Streams, TrustDialog, TrustKind, View, VoiceBlockMenu,
     },
 };
@@ -96,7 +96,36 @@ impl FixtureCore {
             }
             Command::ToggleStreamMenu => toggle_menu(state, VoiceBlockMenu::Stream),
             Command::TogglePresenceMenu => toggle_menu(state, VoiceBlockMenu::Presence),
-            Command::CloseMenus => state.open_menu = None,
+            Command::CloseMenus => {
+                state.open_menu = None;
+                state.party_menu_open = false;
+            }
+            Command::TogglePartyMenu => {
+                state.party_menu_open = !state.party_menu_open;
+                state.open_menu = None;
+            }
+            Command::CancelPrompt => state.prompt = None,
+            Command::SetPromptPrivate(private) => {
+                if let Some(Prompt::CreateChannel(create)) = &mut state.prompt {
+                    create.private = private;
+                }
+            }
+            Command::CreatePartyJoinCode
+            | Command::AskCreateChannel { .. }
+            | Command::AskRenameChannel(_)
+            | Command::AskDeleteChannel(_)
+            | Command::AskLeaveParty => {
+                state.open_menu = None;
+                state.party_menu_open = false;
+                self.admin.ask(state, command);
+            }
+            Command::AcceptPrompt => {
+                // A text channel that was open in the chat and is gone gives
+                // its place to another.
+                if let Some(channel) = self.admin.accept(state) {
+                    self.select_channel(state, channel);
+                }
+            }
             Command::ToggleStream(source) => {
                 // Streams go to a voice room; outside one there is nothing to start.
                 if state.me.room.is_some() {
@@ -242,6 +271,7 @@ impl FixtureCore {
 }
 
 fn toggle_menu(state: &mut ShellState, menu: VoiceBlockMenu) {
+    state.party_menu_open = false;
     state.open_menu = if state.open_menu == Some(menu) {
         None
     } else {

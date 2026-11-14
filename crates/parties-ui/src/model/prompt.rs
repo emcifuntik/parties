@@ -1,0 +1,90 @@
+//! The small dialogs of a party: a few fields, a code shown once, or a
+//! question before something that cannot be taken back.
+
+use super::{AdminChannel, NewJoinCode, UserId};
+
+/// A small dialog over the window. One is open at a time.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Prompt {
+    /// "Create a voice room" or "Create a text channel".
+    CreateChannel(CreateChannel),
+    RenameChannel(RenameChannel),
+    /// The join code the party menu created, shown in full this once.
+    JoinCode(NewJoinCode),
+    Confirm(Confirm),
+}
+
+impl Prompt {
+    /// The text of the name field, for the dialogs that have one.
+    pub fn name(&self) -> Option<&str> {
+        match self {
+            Self::CreateChannel(create) => Some(&create.name),
+            Self::RenameChannel(rename) => Some(&rename.name),
+            Self::JoinCode(_) | Self::Confirm(_) => None,
+        }
+    }
+
+    /// Puts `name` into the name field, where there is one.
+    pub fn set_name(&mut self, name: String) {
+        match self {
+            Self::CreateChannel(create) => create.name = name,
+            Self::RenameChannel(rename) => rename.name = name,
+            Self::JoinCode(_) | Self::Confirm(_) => {}
+        }
+    }
+}
+
+/// What "Create a voice room" and "Create a text channel" hold.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CreateChannel {
+    /// A voice room, or else a text channel.
+    pub voice: bool,
+    /// The text in the name field.
+    pub name: String,
+    /// How many people fit, ready to show: "No limit". Voice rooms only.
+    pub user_limit: String,
+    /// Only chosen roles can read it. Text channels only.
+    pub private: bool,
+}
+
+impl CreateChannel {
+    pub fn new(voice: bool) -> Self {
+        Self {
+            voice,
+            name: String::new(),
+            user_limit: "No limit".to_owned(),
+            private: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RenameChannel {
+    pub channel: AdminChannel,
+    /// The text in the name field.
+    pub name: String,
+}
+
+/// A question before something that cannot be taken back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Confirm {
+    pub action: ConfirmAction,
+    /// "Kick Maks?"
+    pub title: String,
+    /// What follows from it, in a sentence or two.
+    pub body: String,
+    /// The word on the button that goes through with it: "Kick".
+    pub accept: String,
+}
+
+/// What a [`Confirm`] goes through with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConfirmAction {
+    /// Leave the party in view.
+    LeaveParty,
+    Kick(UserId),
+    Ban(UserId),
+    /// Delete the role in the role editor.
+    DeleteRole,
+    DeleteChannel(AdminChannel),
+}

@@ -22,6 +22,7 @@ fn the_button_in_the_party_header_opens_the_settings_and_back_returns() {
     assert!(!shell.exists("party-settings-nav"));
 
     shell.click("party-menu");
+    shell.click("party-menu-settings");
     assert_eq!(
         shell.model.snapshot().party_settings,
         Some(PartySettingsPage::Overview)
@@ -284,7 +285,11 @@ fn a_role_is_added_above_everyone_and_deleted_again() {
     assert_eq!(now.draft.name, "New role");
     assert_eq!(now.list[5].id, ROLE_EVERYONE);
 
+    // Deleting asks first.
     shell.click("role-delete");
+    assert_eq!(shell.text("prompt-title"), "Delete New role?");
+    assert_eq!(roles(&shell).list.len(), 6);
+    shell.click("prompt-accept");
     let now = roles(&shell);
     assert_eq!(now.list.len(), 5);
     assert!(now.get(now.draft.id).is_some());
@@ -413,6 +418,7 @@ fn the_menu_mutes_kicks_and_bans() {
     shell.click("member-row-5-more");
     assert_eq!(members(&shell).menu, Some(UserId(5)));
     shell.click("member-menu-kick");
+    shell.click("prompt-accept");
     assert!(maks(&shell).is_none());
     assert!(!shell.exists("member-row-5"));
     assert_eq!(shell.text("members-summary"), "Showing 9 of 30 members");
@@ -429,6 +435,7 @@ fn the_menu_mutes_kicks_and_bans() {
 
     shell.click("member-row-7-more");
     shell.click("member-menu-ban");
+    shell.click("prompt-accept");
     let admin = shell.model.snapshot().party_admin;
     assert_eq!(admin.bans.len(), 4);
     assert_eq!(admin.bans[0].name.as_deref(), Some("Liam"));
@@ -450,6 +457,7 @@ fn the_menu_of_the_own_row_offers_only_the_nickname() {
     shell
         .model
         .dispatch(Command::Admin(AdminCommand::KickMember(USER_TUXICK)));
+    assert_eq!(shell.model.snapshot().prompt, None);
     assert_eq!(members(&shell).rows.len(), 10);
 }
 
@@ -702,7 +710,10 @@ fn a_channel_is_renamed_and_a_new_one_is_added() {
     assert_eq!(state.me.room.as_ref().unwrap().name, "Lobby");
     assert_eq!(shell.text("admin-channel-title"), "Lobby");
 
+    // A new channel is named in a dialog first.
     shell.click("admin-add-room");
+    shell.model.prompt_name_signal().set("War room".to_owned());
+    shell.click("prompt-accept");
     assert_eq!(shell.text("admin-channel-count"), "7");
     let state = shell.model.snapshot();
     assert_eq!(state.voice_rooms.len(), 4);
@@ -711,11 +722,13 @@ fn a_channel_is_renamed_and_a_new_one_is_added() {
         state.party_admin.channels.selected,
         AdminChannel::Voice(added.id)
     );
-    assert_eq!(shell.text("admin-channel-title"), "New room");
+    assert_eq!(shell.text("admin-channel-title"), "War room");
 
     shell.click("admin-new-channel");
+    shell.model.prompt_name_signal().set("Map Notes".to_owned());
+    shell.click("prompt-accept");
     assert_eq!(shell.model.snapshot().text_channels.len(), 4);
-    assert_eq!(shell.text("admin-channel-title"), "new-channel");
+    assert_eq!(shell.text("admin-channel-title"), "map-notes");
 }
 
 #[test]

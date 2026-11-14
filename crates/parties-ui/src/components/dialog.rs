@@ -3,8 +3,8 @@
 //!
 //! The title bar under the scrim keeps working (the window can still be
 //! moved and closed); a press on the scrim over the rest sends the dialog's
-//! way out. One dialog is open at a time: the join dialog, or the check of a
-//! party's key that follows it.
+//! way out. One dialog is open at a time: the join dialog, the check of a
+//! party's key that follows it, or one of the small dialogs of a party.
 
 use lurq::{
     app::{component::Component, ctx::Ctx, events::MouseEvent},
@@ -13,7 +13,7 @@ use lurq::{
 };
 
 use super::{
-    join_dialog,
+    join_dialog, prompts,
     surface::{FILL, glass},
     tokens, trust_dialog,
 };
@@ -60,6 +60,16 @@ impl Component for DialogLayer {
                 ("trust-dialog", trust_dialog::size(&trust)),
                 trust_dialog::content(&tokens, &model, &trust),
                 Command::CancelTrust,
+            )
+        } else if let Some(prompt) = model.prompt() {
+            let roles = model.party_admin().roles.list;
+            layer(
+                &tokens,
+                &model,
+                window,
+                ("prompt", prompts::size(&prompt)),
+                prompts::content(&tokens, &model, &prompt, &roles),
+                Command::CancelPrompt,
             )
         } else {
             // Closed between two state updates: nothing to draw.

@@ -17,7 +17,9 @@ Stream menu open, the Ember light, the window at 1020 × 640, the voice room,
 a watched stream, Home, the join dialog, the check of a party's key in its
 two forms, the seven pages of Settings, and the settings of a party:
 Overview, Channels, Roles, Members, Join codes, Bans, and the audit log with
-the bans under it).
+the bans under it; the menu of a party and its small dialogs: a new voice
+room, a new text channel, a new name, the join code the menu creates, and
+the question before a kick).
 Compare `glass_shell.png` there with `glass-2026-11/chat-night.png`,
 the `glass_shell_party_settings_*.png` pictures with the
 `pages/party-settings-*.png` frames (`channels` with
@@ -34,6 +36,7 @@ the `glass_shell_party_settings_*.png` pictures with the
 `cargo run -p parties-ui --example glass_shell -- --capture <file>` (options
 `--view home|settings|party|room|stream|join|trust|key-changed`, `--page <settings page>`,
 `--party-page <party settings page>`,
+`--open party-menu|create-room|create-channel|rename|join-code|kick`,
 `--menu stream|presence`, `--light <name>`, `--size WxH`). The window takes
 the pointer like any other: keep it away while a capture runs, or a row under
 it is drawn hovered.
@@ -57,6 +60,15 @@ navigation has both "Bans" and "Audit log", and the frame draws them on one
 page: "Audit log" is that page, "Bans" shows the bans alone. The roles of the
 fixture add up (no member holds Admin, 28 hold Member), where the frame's
 counts do not match its own Members page.
+
+The party menu and the small dialogs follow
+`pages/party-menu.png` and `pages/dialogs-menus-and-system-states.png`, with
+three differences. The menu has no "Notifications" row until there is
+something behind it, and no "Leave party" for the owner, who cannot leave
+(rule H10 of the permission design); a member's menu has it. Kick, ban,
+leaving, and deleting a role or a channel ask first, in a dialog the frames
+do not draw: the question, what follows from it, Cancel, and the way through
+in red.
 
 The pictures inside `design.pen` (avatars, party covers, attachments) are files
 in the repository's `images/` folder, where Pencil writes what it generates.

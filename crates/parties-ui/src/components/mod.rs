@@ -5,7 +5,9 @@
 //! - [`home`]: the Home view; the user's parties, identity, "Add a party".
 //! - [`dialog`]: the layer a dialog lies in, over the window.
 //!   [`join_dialog`]: "Join a party", which Home opens. [`trust_dialog`]:
-//!   the check of a party's key, which follows it.
+//!   the check of a party's key, which follows it. [`prompts`]: the small
+//!   dialogs of a party (a new channel, a new name, a join code, a
+//!   question).
 //! - [`settings`]: the Settings view; its navigation, the Appearance page
 //!   and what its pages are built from. The other pages: [`settings_account`]
 //!   (Profile and Keys), [`settings_voice`], [`settings_video`],
@@ -45,6 +47,7 @@ pub mod party_codes;
 pub mod party_members;
 pub mod party_roles;
 pub mod party_settings;
+pub mod prompts;
 pub mod room_stage;
 pub mod settings;
 pub mod settings_account;

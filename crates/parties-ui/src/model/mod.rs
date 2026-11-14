@@ -11,6 +11,7 @@ mod hotkeys;
 mod party_admin;
 pub mod permission_copy;
 mod picture;
+mod prompt;
 mod settings;
 
 pub use self::{
@@ -32,6 +33,7 @@ pub use self::{
         RoleId, RoleKind, Roles,
     },
     picture::{Avatar, Picture},
+    prompt::{Confirm, ConfirmAction, CreateChannel, Prompt, RenameChannel},
     settings::{
         AppSettings, AppSwitch, CodecChoice, InputMode, SettingsGroup, SettingsPage, UpdateChannel,
         VideoSettings, VoiceSettings,
@@ -123,6 +125,11 @@ pub struct ShellState {
     pub me: SelfState,
     /// The menu open above the voice block, if any. One at most.
     pub open_menu: Option<VoiceBlockMenu>,
+    /// The menu of the party is open under its header. Never together
+    /// with a menu of the voice block.
+    pub party_menu_open: bool,
+    /// The small dialog over the window, if one is open.
+    pub prompt: Option<Prompt>,
 }
 
 // --- Title bar ---
@@ -170,6 +177,8 @@ pub struct PartyHeader {
     pub icon: PartyIcon,
     /// The party only admits members with a join code.
     pub locked: bool,
+    /// The user owns the party. An owner cannot leave it.
+    pub owned: bool,
     pub online: u32,
     pub capacity: u32,
 }
