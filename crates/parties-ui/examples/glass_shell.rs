@@ -31,6 +31,8 @@
 //!   it). An idle window prints nothing: it does not redraw.
 //! - `--size <width>x<height>`: the window's size in logical pixels
 //!   (1440x900 when omitted).
+//! - `--position <x>,<y>`: where the window opens, in screen coordinates.
+//!   Use it to put a capture run on a monitor nobody is looking at.
 //! - `--seconds <n>`: close the window after `n` seconds.
 //! - `--exercise`: send a command every 250 ms (mute, channel, light), to
 //!   measure frames that change something.
@@ -357,6 +359,7 @@ struct Options {
     backdrop_blur: bool,
     renderer: Renderer,
     size: Option<(u32, u32)>,
+    position: Option<(i32, i32)>,
 }
 
 fn usage(problem: &str) -> ! {
@@ -364,7 +367,7 @@ fn usage(problem: &str) -> ! {
     eprintln!(
         "usage: glass_shell [--capture <path>] [--view home|settings|party|room|stream|join|trust|key-changed] [--page <settings page>] [--party-page <party settings page>] [--menu \
          stream|presence] [--light <name>] [--profile] [--seconds <n>] [--exercise] [--sweep] [--no-blur] \
-         [--renderer wgpu|dx12] [--size <width>x<height>]"
+         [--renderer wgpu|dx12] [--size <width>x<height>] [--position <x>,<y>]"
     );
     std::process::exit(2);
 }
@@ -385,6 +388,7 @@ fn parse_options() -> Options {
         backdrop_blur: true,
         renderer: Renderer::Wgpu,
         size: None,
+        position: None,
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -444,6 +448,13 @@ fn parse_options() -> Options {
                     .unwrap_or_else(|| usage(&format!("unknown light {name}")));
             }
             "--profile" => options.profile = true,
+            "--position" => {
+                let text = value("--position");
+                options.position = text
+                    .split_once(',')
+                    .and_then(|(x, y)| Some((x.trim().parse().ok()?, y.trim().parse().ok()?)))
+                    .or_else(|| usage("--position takes <x>,<y>"));
+            }
             "--seconds" => {
                 let seconds: u64 = value("--seconds")
                     .parse()
@@ -599,6 +610,9 @@ fn main() {
     let mut shell = window::frameless(WinitWindow::new(app, tree));
     if let Some((width, height)) = options.size {
         shell = shell.with_size(width, height);
+    }
+    if let Some((x, y)) = options.position {
+        shell = shell.with_position(x, y);
     }
     let mut shell = shell
         // A run that ends by itself should not take the keyboard from whoever
