@@ -1,7 +1,7 @@
 //! The small dialogs of a party: a few fields, a code shown once, or a
 //! question before something that cannot be taken back.
 
-use super::{AdminChannel, NewJoinCode, PartyId, Picker, UserId};
+use super::{AdminChannel, MessageId, NewJoinCode, PartyId, Picker, UserId};
 
 /// A small dialog over the window. One is open at a time.
 #[derive(Clone, Debug, PartialEq)]
@@ -131,4 +131,6 @@ pub enum ConfirmAction {
     /// Delete the role in the role editor.
     DeleteRole,
     DeleteChannel(AdminChannel),
+    /// Delete a message of the chat in view.
+    DeleteMessage(MessageId),
 }

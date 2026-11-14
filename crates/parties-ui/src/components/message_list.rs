@@ -6,7 +6,9 @@
 //! `VirtualizedList`.
 
 use lurq::{
-    components::{Column, Image, Rect, Row, ScrollVertical, Spacer, TextOverflow},
+    app::events::{MouseButton, MouseEvent},
+    components::{Column, Image, Rect, Row, ScrollVertical, Spacer, Stack, TextOverflow},
+    core::ElementRef,
     images::{ImageKey, ImageSource},
     layout::{
         Alignment,
@@ -17,15 +19,16 @@ use lurq::{
 
 use super::{
     avatar::{AvatarLook, avatar},
+    channel_list::{MENU_PADDING, MENU_ROW, MENU_RULE, menu_row},
     icon::{Icon, icon},
     icon_button,
-    surface::{FILL, scrollbar, surfaced},
+    surface::{FILL, glass, scrollbar, surfaced},
 };
 use crate::{
     commands::Command,
     model::{
-        Attachment, Chat, ChatItem, Message, Picture, Reaction, ReactionKind, ReplyReference,
-        SystemLine, SystemPart,
+        Attachment, Chat, ChatItem, Delivery, Message, MessageId, Picture, Reaction, ReactionKind,
+        ReplyReference, SystemLine, SystemPart,
     },
     theme::{
         TextRole, Tokens,
@@ -43,22 +46,35 @@ const GUTTER: f32 = 12.0;
 const IMAGE_PREVIEW: (f32, f32) = (248.0, 140.0);
 /// Width of a file attachment card.
 const FILE_CARD: f32 = 340.0;
+/// Width of the menu of a message.
+const MENU_WIDTH: f32 = 208.0;
+/// The line that says who is typing.
+pub(crate) const TYPING_LINE: f32 = 20.0;
 
+/// The messages. `menu` is what the menu of a message hangs from: the
+/// message whose menu is open takes it.
 pub(crate) fn message_list(
     tokens: &Tokens,
     model: &ShellModel,
     chat: &Chat,
     scroll: &ScrollState,
+    menu: &ElementRef,
 ) -> Column {
     let mut rows = Column::new()
         .id("messages")
         .width(FILL)
         .padding_custom(Padding::new().top(12.0).right(20.0).bottom(10.0).left(20.0))
         .spacing(12.0);
+    if chat.has_older {
+        rows = rows.child(load_older(tokens, model));
+    }
     for item in &chat.items {
         rows = match item {
             ChatItem::DayDivider(day) => rows.child(day_divider(tokens, day)),
-            ChatItem::Message(entry) => rows.child(message(tokens, model, entry)),
+            ChatItem::Message(entry) => {
+                let anchor = (chat.menu == Some(entry.id)).then_some(menu);
+                rows.child(message(tokens, model, entry, anchor))
+            }
             ChatItem::System(line) => rows.child(system_line(tokens, line)),
             ChatItem::NewMessages => rows.child(new_messages(tokens)),
         };
@@ -133,24 +149,72 @@ fn system_line(tokens: &Tokens, line: &SystemLine) -> Row {
         .child(text(TextRole::Micro, tokens.text_muted, &line.time))
 }
 
-fn message(tokens: &Tokens, model: &ShellModel, entry: &Message) -> Column {
-    let mut body = Column::new()
-        .flex(1.0)
-        .spacing(3.0)
-        .child(
-            Row::new()
-                .spacing(8.0)
-                .align_items(Alignment::Center)
-                .child(text(TextRole::BodyStrong, tokens.text, &entry.author))
-                .child(text(TextRole::Micro, tokens.text_muted, &entry.time)),
-        )
-        .child(
-            paragraph(TextRole::Body, tokens.text_body, &entry.text)
-                .id(format!("message-text-{}", entry.id.0))
-                .selectable(true)
-                .selection_color(tokens.accent_line)
-                .width(FILL),
+/// The row at the top of a chat that has messages before its first.
+fn load_older(tokens: &Tokens, model: &ShellModel) -> Row {
+    let hover = tokens.row_hover.fill;
+    Row::new().width(FILL).justify(Justify::Center).child(
+        Row::new()
+            .id("chat-load-older")
+            .height(28.0)
+            .padding_horizontal(12.0)
+            .align_items(Alignment::Center)
+            .rounded(RADIUS_CHIP)
+            .cursor(CursorIcon::Pointer)
+            .hovered(move |style| style.background(hover))
+            .on_click(model.command(Command::LoadOlderMessages))
+            .child(text(
+                TextRole::Control,
+                tokens.text_secondary,
+                "Load older messages",
+            )),
+    )
+}
+
+/// Opens the menu of `message` on a press of the right button.
+fn opens_menu(
+    model: &ShellModel,
+    message: MessageId,
+) -> impl Fn(MouseEvent) + Send + Sync + 'static {
+    let model = model.clone();
+    move |event: MouseEvent| {
+        if event.button == MouseButton::Right {
+            event.stop_propagation();
+            model.dispatch(Command::OpenMessageMenu(message));
+        }
+    }
+}
+
+fn message(
+    tokens: &Tokens,
+    model: &ShellModel,
+    entry: &Message,
+    anchor: Option<&ElementRef>,
+) -> Column {
+    let mut heading = Row::new()
+        .spacing(8.0)
+        .align_items(Alignment::Center)
+        .child(text(TextRole::BodyStrong, tokens.text, &entry.author))
+        .child(text(TextRole::Micro, tokens.text_muted, &entry.time));
+    if entry.edited {
+        heading = heading.child(
+            text(TextRole::Micro, tokens.text_muted, "edited")
+                .id(format!("message-{}-edited", entry.id.0)),
         );
+    }
+    if entry.pinned {
+        heading = heading.child(
+            Row::new()
+                .id(format!("message-{}-pinned", entry.id.0))
+                .child(icon(Icon::Pin, 12.0, tokens.accent)),
+        );
+    }
+    let mut body = Column::new().flex(1.0).spacing(3.0).child(heading).child(
+        paragraph(TextRole::Body, tokens.text_body, &entry.text)
+            .id(format!("message-text-{}", entry.id.0))
+            .selectable(true)
+            .selection_color(tokens.accent_line)
+            .width(FILL),
+    );
     if let Some(attachment) = &entry.attachment {
         body = body.child(Row::new().padding_top(5.0).child(match attachment {
             Attachment::Image {
@@ -174,6 +238,33 @@ fn message(tokens: &Tokens, model: &ShellModel, entry: &Message) -> Column {
         body = body.child(reactions);
     }
 
+    match entry.delivery {
+        Delivery::Sent => {}
+        // On its way: nothing to say, the message is only fainter.
+        Delivery::Sending => {}
+        Delivery::Failed => {
+            body = body.child(
+                Row::new()
+                    .padding_top(2.0)
+                    .spacing(8.0)
+                    .align_items(Alignment::Center)
+                    .child(icon(Icon::Warning, 13.0, tokens.danger_icon))
+                    .child(text(TextRole::Caption, tokens.danger_label, "Not sent"))
+                    .child(
+                        Row::new()
+                            .id(format!("message-{}-retry", entry.id.0))
+                            .cursor(CursorIcon::Pointer)
+                            .on_click(model.command(Command::RetryMessage(entry.id)))
+                            .child(text(
+                                TextRole::CaptionStrong,
+                                tokens.accent_text,
+                                "Try again",
+                            )),
+                    ),
+            );
+        }
+    }
+
     let row = Row::new()
         .width(FILL)
         .spacing(GUTTER)
@@ -183,7 +274,14 @@ fn message(tokens: &Tokens, model: &ShellModel, entry: &Message) -> Column {
         .id(format!("message-{}", entry.id.0))
         .class("message")
         .width(FILL)
-        .spacing(5.0);
+        .spacing(5.0)
+        .on_mouse_down(opens_menu(model, entry.id));
+    if entry.delivery == Delivery::Sending {
+        block = block.opacity(0.6).class("sending");
+    }
+    if let Some(anchor) = anchor {
+        block = block.ref_element(anchor.clone());
+    }
     if let Some(reply) = &entry.reply_to {
         block = block.child(reply_reference(tokens, reply));
     }
@@ -314,4 +412,109 @@ fn reaction_chip(tokens: &Tokens, reaction: &Reaction) -> Row {
     } else {
         chip
     }
+}
+
+/// The menu of a message: answer it, react, copy it, and for those who
+/// may: change it, pin it, delete it.
+pub(crate) fn message_menu(
+    tokens: &Tokens,
+    model: &ShellModel,
+    chat: &Chat,
+    entry: &Message,
+) -> Stack {
+    let id = entry.id;
+    let mut rows = Column::new()
+        .width(FILL)
+        .padding(MENU_PADDING)
+        .child(menu_row(
+            tokens,
+            model,
+            ("message-menu-reply", Icon::Reply, "Reply"),
+            Command::ReplyTo(id),
+            false,
+        ))
+        .child(menu_row(
+            tokens,
+            model,
+            ("message-menu-thumbs-up", Icon::ThumbsUp, "Thumbs up"),
+            Command::React {
+                message: id,
+                kind: ReactionKind::ThumbsUp,
+            },
+            false,
+        ))
+        .child(menu_row(
+            tokens,
+            model,
+            ("message-menu-fire", Icon::Fire, "Fire"),
+            Command::React {
+                message: id,
+                kind: ReactionKind::Fire,
+            },
+            false,
+        ))
+        .child(menu_row(
+            tokens,
+            model,
+            ("message-menu-copy", Icon::Copy, "Copy text"),
+            Command::CopyMessage(id),
+            false,
+        ));
+    let mut height = MENU_PADDING * 2.0 + MENU_ROW * 4.0;
+    if entry.mine {
+        rows = rows.child(menu_row(
+            tokens,
+            model,
+            ("message-menu-edit", Icon::Edit, "Edit"),
+            Command::EditMessage(id),
+            false,
+        ));
+        height += MENU_ROW;
+    }
+    if chat.can_moderate {
+        let label = if entry.pinned { "Unpin" } else { "Pin" };
+        rows = rows.child(menu_row(
+            tokens,
+            model,
+            ("message-menu-pin", Icon::Pin, label),
+            Command::TogglePin(id),
+            false,
+        ));
+        height += MENU_ROW;
+    }
+    if entry.mine || chat.can_moderate {
+        rows = rows
+            .child(
+                Row::new()
+                    .width(FILL)
+                    .height(MENU_RULE)
+                    .padding_custom(Padding::new().top(4.0).right(4.0).left(4.0))
+                    .child(Rect::new(FILL, 1.0).background(tokens.hairline)),
+            )
+            .child(menu_row(
+                tokens,
+                model,
+                ("message-menu-delete", Icon::Trash, "Delete message"),
+                Command::AskDeleteMessage(id),
+                true,
+            ));
+        height += MENU_RULE + MENU_ROW;
+    }
+    // A popup is measured without a height limit, so the glass needs its
+    // height spelled out.
+    glass(&tokens.menu, rows)
+        .id("message-menu")
+        .width(MENU_WIDTH)
+        .height(height)
+}
+
+/// Who is typing, under the messages. The line is there only while
+/// someone is, so a chat nobody types in loses no height to it.
+pub(crate) fn typing_line(tokens: &Tokens, line: &str) -> Row {
+    Row::new()
+        .width(FILL)
+        .height(TYPING_LINE)
+        .padding_horizontal(22.0)
+        .align_items(Alignment::Center)
+        .child(text(TextRole::Caption, tokens.text_muted, line).id("chat-typing"))
 }

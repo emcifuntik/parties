@@ -20,9 +20,9 @@ use crate::{
         AdminChannel, AppSettings, CenterView, ChannelId, Chat, CreateIdentity, Home, Hotkeys,
         IdentityCard, JoinDialog, KeyDialog, Keys, ListField, MemberList, Onboarding, OpenList,
         PartyAdmin, PartyCard, PartyHeader, PartySettingsPage, PictureCrop, Profile, ProfileCard,
-        Prompt, Reconnecting, RestoreIdentity, SelfState, SettingsPage, SharePicker, ShellState,
-        StreamView, Switcher, TextChannel, Toast, TrustDialog, UpdateNotice, UserId, VideoSettings,
-        VoiceBlockMenu, VoiceRoom, VoiceSettings,
+        Prompt, Reconnecting, ReplyDraft, RestoreIdentity, SelfState, SettingsPage, SharePicker,
+        ShellState, StreamView, Switcher, TextChannel, Toast, TrustDialog, UpdateNotice, UserId,
+        VideoSettings, VoiceBlockMenu, VoiceRoom, VoiceSettings,
     },
     theme::LightId,
 };
@@ -82,7 +82,13 @@ struct Signals {
     /// The watched stream; its volume is stale here, the slider owns it.
     stream_view: Signal<Option<StreamView>>,
     stream_volume: Signal<i32>,
+    /// The chat; whether the menu of one of its messages is still open
+    /// is in `message_menu_open`: a popup closes by writing `false`.
     chat: Signal<Chat>,
+    message_menu_open: Signal<bool>,
+    /// What the composer answers or edits: a slice of the chat of its own,
+    /// so that a new message does not redraw the composer.
+    composer_mode: Signal<ComposerMode>,
     draft: Signal<String>,
     members: Signal<MemberList>,
     member_search: Signal<String>,
@@ -228,6 +234,37 @@ fn onboarding_now(stored: Option<Onboarding>, name: String, phrase: String) -> O
         }
         backup @ Onboarding::Backup(_) => backup,
     })
+}
+
+/// What the composer does besides writing a new message.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum ComposerMode {
+    #[default]
+    Writing,
+    /// The next message answers this one.
+    Replying(ReplyDraft),
+    /// The draft is the text of a message being changed.
+    Editing,
+}
+
+impl ComposerMode {
+    fn of(chat: &Chat) -> Self {
+        if chat.editing.is_some() {
+            Self::Editing
+        } else if let Some(reply) = &chat.replying {
+            Self::Replying(reply.clone())
+        } else {
+            Self::Writing
+        }
+    }
+}
+
+/// The stored chat, without the menu of a message once its popup closed.
+fn chat_now(mut stored: Chat, menu_open: bool) -> Chat {
+    if !menu_open {
+        stored.menu = None;
+    }
+    stored
 }
 
 /// The stored card with the volume its slider holds.
@@ -384,6 +421,8 @@ impl ShellModel {
             center: Signal::new(state.center),
             stream_volume: Signal::new(state.stream_view.as_ref().map_or(100, |view| view.volume)),
             stream_view: Signal::new(state.stream_view),
+            message_menu_open: Signal::new(state.chat.menu.is_some()),
+            composer_mode: Signal::new(ComposerMode::of(&state.chat)),
             chat: Signal::new(state.chat),
             draft: Signal::new(state.draft),
             members: Signal::new(state.members),
@@ -520,7 +559,10 @@ impl ShellModel {
                 volume: signals.stream_volume.get_untracked(),
                 ..view
             }),
-            chat: signals.chat.get_untracked(),
+            chat: chat_now(
+                signals.chat.get_untracked(),
+                signals.message_menu_open.get_untracked(),
+            ),
             draft: signals.draft.get_untracked(),
             members: signals.members.get_untracked(),
             member_search: signals.member_search.get_untracked(),
@@ -629,7 +671,14 @@ impl ShellModel {
             set_if_changed(&signals.stream_volume, view.volume);
         }
         set_if_changed(&signals.stream_view, state.stream_view);
+        set_if_changed(&signals.composer_mode, ComposerMode::of(&state.chat));
+        // Close before the state says whose menu it is, open after.
+        let message_menu_open = state.chat.menu.is_some();
+        if !message_menu_open {
+            set_if_changed(&signals.message_menu_open, false);
+        }
         set_if_changed(&signals.chat, state.chat);
+        set_if_changed(&signals.message_menu_open, message_menu_open);
         set_if_changed(&signals.draft, state.draft);
         set_if_changed(&signals.members, state.members);
         set_if_changed(&signals.member_search, state.member_search);
@@ -825,7 +874,19 @@ impl ShellModel {
     }
 
     pub fn chat(&self) -> Chat {
-        self.inner.signals.chat.get()
+        let signals = &self.inner.signals;
+        chat_now(signals.chat.get(), signals.message_menu_open.get())
+    }
+
+    /// Whether the menu of a message is open; see
+    /// [`Self::stream_menu_signal`].
+    pub fn message_menu_signal(&self) -> Signal<bool> {
+        self.inner.signals.message_menu_open.clone()
+    }
+
+    /// What the composer answers or edits.
+    pub fn composer_mode(&self) -> ComposerMode {
+        self.inner.signals.composer_mode.get()
     }
 
     pub fn members(&self) -> MemberList {

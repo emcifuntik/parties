@@ -8,6 +8,104 @@ pub struct Chat {
     pub name: String,
     pub topic: String,
     pub items: Vec<ChatItem>,
+    /// There are messages before the first one listed.
+    pub has_older: bool,
+    /// The message the composer answers, if any.
+    pub replying: Option<ReplyDraft>,
+    /// The message the composer edits, if any. Its text is the draft.
+    pub editing: Option<MessageId>,
+    /// Who is typing in the channel right now, the user aside.
+    pub typing: Vec<String>,
+    /// The user may pin messages here and delete those of others.
+    pub can_moderate: bool,
+    /// The message whose menu is open. Never together with another menu.
+    pub menu: Option<MessageId>,
+}
+
+impl Chat {
+    /// A chat as it opens: nothing answered, nothing edited, nobody
+    /// typing.
+    pub fn new(channel: ChannelId, name: &str, topic: &str, items: Vec<ChatItem>) -> Self {
+        Self {
+            channel,
+            name: name.to_owned(),
+            topic: topic.to_owned(),
+            items,
+            has_older: false,
+            replying: None,
+            editing: None,
+            typing: Vec::new(),
+            can_moderate: false,
+            menu: None,
+        }
+    }
+
+    pub fn message(&self, id: MessageId) -> Option<&Message> {
+        self.items.iter().find_map(|item| match item {
+            ChatItem::Message(entry) if entry.id == id => Some(&**entry),
+            _ => None,
+        })
+    }
+
+    pub fn message_mut(&mut self, id: MessageId) -> Option<&mut Message> {
+        self.items.iter_mut().find_map(|item| match item {
+            ChatItem::Message(entry) if entry.id == id => Some(&mut **entry),
+            _ => None,
+        })
+    }
+
+    /// Who is typing, as the line under the messages says it. `None` when
+    /// nobody is.
+    pub fn typing_line(&self) -> Option<String> {
+        match self.typing.as_slice() {
+            [] => None,
+            [one] => Some(format!("{one} is typing\u{2026}")),
+            [one, other] => Some(format!("{one} and {other} are typing\u{2026}")),
+            _ => Some("Several people are typing\u{2026}".to_owned()),
+        }
+    }
+
+    /// Whether the user may delete the message `id`: their own, or any
+    /// where they moderate.
+    pub fn can_delete(&self, id: MessageId) -> bool {
+        self.message(id)
+            .is_some_and(|message| message.mine || self.can_moderate)
+    }
+}
+
+/// The message the composer answers, as the bar above the composer shows
+/// it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReplyDraft {
+    pub message: MessageId,
+    pub author: String,
+    /// The start of its text.
+    pub excerpt: String,
+}
+
+impl ReplyDraft {
+    /// The most characters of a message the bar quotes.
+    pub const EXCERPT_MAX: usize = 120;
+
+    pub fn of(message: &Message) -> Self {
+        Self {
+            message: message.id,
+            author: message.author.clone(),
+            excerpt: message.text.chars().take(Self::EXCERPT_MAX).collect(),
+        }
+    }
+}
+
+/// How far a message of the user got.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Delivery {
+    /// The party has it.
+    #[default]
+    Sent,
+    /// On its way.
+    Sending,
+    /// The party did not take it; the user can try again.
+    Failed,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -37,6 +135,12 @@ pub struct Message {
     pub reply_to: Option<ReplyReference>,
     pub attachment: Option<Attachment>,
     pub reactions: Vec<Reaction>,
+    /// The user wrote it.
+    pub mine: bool,
+    /// Its text was changed after it was sent.
+    pub edited: bool,
+    pub pinned: bool,
+    pub delivery: Delivery,
 }
 
 /// The message a reply answers, shown as one line above it.

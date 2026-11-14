@@ -16,8 +16,8 @@ use crate::{
     model::{
         AdminChannel, Avatar, BackupPhrase, CenterView, ChannelId, Chat, ChatItem, CreateIdentity,
         HardwareKeyName, Hotkeys, JoinDialog, JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind,
-        KeyProblem, MAX_TOASTS, Message, MessageId, Nickname, NicknameOf, Onboarding, PHRASE_WORDS,
-        PartyId, PartyLink, PartySettingsPage, PictureCrop, Presence, Prompt, RestoreIdentity,
+        KeyProblem, MAX_TOASTS, MessageId, Nickname, NicknameOf, Onboarding, PHRASE_WORDS, PartyId,
+        PartyLink, PartySettingsPage, PictureCrop, Presence, Prompt, RestoreIdentity,
         RestoreMethod, RoomActivity, RoomId, RoomMember, RoomRef, ShareKind, ShellState,
         StreamSource, StreamView, Streams, Toast, ToastKind, TrustDialog, TrustKind, UserId, View,
         VoiceBlockMenu,
@@ -352,6 +352,23 @@ impl FixtureCore {
             Command::ToggleReaction { message, index } => toggle_reaction(state, message, index),
             Command::ToggleMembersPanel => state.members_panel_open = !state.members_panel_open,
             Command::SendDraft => self.send_draft(state),
+            Command::OpenMessageMenu(message) => {
+                close_menus(state);
+                chat::open_menu(state, message);
+            }
+            Command::ReplyTo(message) => chat::reply_to(state, message),
+            Command::CancelReply => state.chat.replying = None,
+            Command::EditMessage(message) => chat::edit(state, message),
+            Command::CancelEdit => chat::cancel_edit(state),
+            Command::React { message, kind } => chat::react(state, message, kind),
+            Command::TogglePin(message) => chat::toggle_pin(state, message),
+            Command::CopyMessage(message) => chat::copy(state, message),
+            Command::AskDeleteMessage(message) => {
+                close_menus(state);
+                chat::ask_delete(state, message);
+            }
+            Command::RetryMessage(message) => chat::retry(state, message),
+            Command::LoadOlderMessages => chat::load_older(state),
             Command::RetryParty(party) => retry_party(state, party),
             Command::JoinWithCode => {
                 let code = state.home.join_code.clone();
@@ -428,22 +445,10 @@ impl FixtureCore {
     }
 
     fn send_draft(&mut self, state: &mut ShellState) {
-        let text = state.draft.trim();
-        if text.is_empty() {
-            return;
+        // A new message takes the next id; an edit needs none.
+        if chat::send(state, MessageId(self.next_message + 1)) {
+            self.next_message += 1;
         }
-        self.next_message += 1;
-        state.chat.items.push(ChatItem::from(Message {
-            id: MessageId(self.next_message),
-            author: state.me.name.clone(),
-            avatar: state.me.avatar.clone(),
-            time: "now".to_owned(),
-            text: text.to_owned(),
-            reply_to: None,
-            attachment: None,
-            reactions: Vec::new(),
-        }));
-        state.draft.clear();
     }
 }
 
@@ -624,6 +629,7 @@ fn move_channel(state: &mut ShellState, channel: AdminChannel, up: bool) {
 
 fn close_menus(state: &mut ShellState) {
     state.open_menu = None;
+    state.chat.menu = None;
     state.open_list = None;
     state.party_menu_open = false;
     state.channel_menu = None;
@@ -1019,6 +1025,7 @@ fn toggle_reaction(state: &mut ShellState, message: MessageId, index: usize) {
 }
 
 mod admin;
+pub(crate) mod chat;
 mod lists;
 #[cfg(test)]
 mod tests;

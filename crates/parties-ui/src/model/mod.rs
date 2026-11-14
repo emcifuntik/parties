@@ -25,8 +25,8 @@ mod share;
 pub use self::{
     account::{KeyEntry, KeyKind, Keys, PartyName, Profile},
     chat::{
-        Attachment, Chat, ChatItem, Message, Reaction, ReactionKind, ReplyReference, SystemLine,
-        SystemPart,
+        Attachment, Chat, ChatItem, Delivery, Message, Reaction, ReactionKind, ReplyDraft,
+        ReplyReference, SystemLine, SystemPart,
     },
     home::{
         Home, IdentityCard, JoinDialog, JoinServer, KeyStorage, PartyCard, PartyLink, RoomPreview,

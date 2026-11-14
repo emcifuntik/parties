@@ -4,7 +4,8 @@ use std::sync::{Mutex, PoisonError};
 
 use lurq::{
     app::{component::Component, ctx::Ctx},
-    components::{Column, Rect, Row, TextOverflow},
+    components::{Column, Placement, Popup, Rect, Row, TextOverflow},
+    core::ElementRef,
     layout::{Alignment, layout_kind::ScrollState},
     node::{Element, border::Border, padding::Padding},
 };
@@ -13,7 +14,7 @@ use super::{
     composer::Composer,
     icon::{Icon, icon},
     icon_button,
-    message_list::message_list,
+    message_list::{message_list, message_menu, typing_line},
     surface::{FILL, surfaced},
     tokens,
 };
@@ -34,6 +35,8 @@ pub(crate) struct ChatPanel {
     /// The channel and the number of rows the list last showed, to tell when
     /// to jump to the newest message.
     shown: Mutex<Option<(ChannelId, usize)>>,
+    /// The message the menu of a message hangs from.
+    menu: ElementRef,
 }
 
 impl Component for ChatPanel {
@@ -43,6 +46,7 @@ impl Component for ChatPanel {
         Self {
             scroll: ScrollState::new(),
             shown: Mutex::new(None),
+            menu: ElementRef::new(),
         }
     }
 
@@ -61,13 +65,34 @@ impl Component for ChatPanel {
         }
         drop(shown);
 
-        Column::new()
+        let mut column = Column::new()
             .id("chat")
             .width(FILL)
             .height(FILL)
             .child(header(&tokens, &model, &chat, model.members_panel_open()))
-            .child(message_list(&tokens, &model, &chat, &self.scroll))
-            .child(ctx.mount::<Composer>(model.clone()))
+            .child(message_list(
+                &tokens,
+                &model,
+                &chat,
+                &self.scroll,
+                &self.menu,
+            ));
+        if let Some(line) = chat.typing_line() {
+            column = column.child(typing_line(&tokens, &line));
+        }
+        // The menu of a message hangs under it, from its left edge.
+        if let Some(entry) = chat.menu.and_then(|id| chat.message(id)) {
+            column = column.child(
+                Popup::new(
+                    self.menu.clone(),
+                    message_menu(&tokens, &model, &chat, entry),
+                )
+                .open_signal(model.message_menu_signal())
+                .placement(Placement::BottomStart)
+                .offset(48.0, 4.0),
+            );
+        }
+        column.child(ctx.mount::<Composer>(model.clone()))
     }
 }
 

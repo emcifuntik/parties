@@ -11,8 +11,8 @@ use crate::{
     model::{
         AdminChannel, AppSwitch, AuditFilter, ChannelId, CodeFilter, CodecChoice, HotkeyAction,
         InputMode, KeyHome, ListField, MemberFilter, MessageId, OverrideState, PartyId,
-        PartySettingsPage, Presence, RestoreMethod, RoleColor, RoleId, RoomId, SettingsPage,
-        ShareKind, StreamSource, UpdateChannel, UserId, View,
+        PartySettingsPage, Presence, ReactionKind, RestoreMethod, RoleColor, RoleId, RoomId,
+        SettingsPage, ShareKind, StreamSource, UpdateChannel, UserId, View,
     },
     theme::LightId,
 };
@@ -23,6 +23,31 @@ pub enum Command {
     ShowView(View),
     /// Open a text channel in the chat panel.
     SelectChannel(ChannelId),
+    /// Open the menu of a message of the chat.
+    OpenMessageMenu(MessageId),
+    /// Answer a message: the next message the composer sends refers to it.
+    ReplyTo(MessageId),
+    /// Stop answering; the draft stays.
+    CancelReply,
+    /// Put one of the user's messages into the composer to change it.
+    EditMessage(MessageId),
+    /// Stop editing and keep the message as it was.
+    CancelEdit,
+    /// Add the user's reaction of a kind to a message, or take it away.
+    React {
+        message: MessageId,
+        kind: ReactionKind,
+    },
+    /// Pin a message of the channel, or unpin it.
+    TogglePin(MessageId),
+    /// Copy the text of a message.
+    CopyMessage(MessageId),
+    /// Ask before a message is deleted for everyone.
+    AskDeleteMessage(MessageId),
+    /// Send a message again that the party did not take.
+    RetryMessage(MessageId),
+    /// Load the messages before the first one listed.
+    LoadOlderMessages,
     /// Join a voice room, leaving the current one.
     JoinRoom(RoomId),
     /// Leave the current voice room.

@@ -41,9 +41,9 @@ const MEMBER_ROW: f32 = 28.0;
 /// The party menu: its width, its rows, and where it hangs from its
 /// button (to the right of the button's right edge, below its bottom).
 const MENU_WIDTH: f32 = 262.0;
-const MENU_ROW: f32 = 34.0;
-const MENU_PADDING: f32 = 6.0;
-const MENU_RULE: f32 = 9.0;
+pub(crate) const MENU_ROW: f32 = 34.0;
+pub(crate) const MENU_PADDING: f32 = 6.0;
+pub(crate) const MENU_RULE: f32 = 9.0;
 const MENU_OFFSET: (f32, f32) = (26.0, 16.0);
 /// Width of the menu of a channel.
 const CHANNEL_MENU_WIDTH: f32 = 200.0;
@@ -228,7 +228,7 @@ fn party_header(
 }
 
 /// A row of the party menu. Choosing it closes the menu.
-fn menu_row(
+pub(crate) fn menu_row(
     tokens: &Tokens,
     model: &ShellModel,
     (id, glyph, label): (&'static str, Icon, &str),

@@ -1,0 +1,223 @@
+//! The chat in the fixture core: answering, editing, reacting, pinning and
+//! deleting messages, and the older ones a chat can load.
+
+use super::toast;
+use crate::model::{
+    Avatar, ChatItem, Confirm, ConfirmAction, Delivery, Message, MessageId, Prompt, Reaction,
+    ReactionKind, ReplyDraft, ReplyReference, ShellState, ToastKind,
+};
+
+/// Opens the menu of a message that is in the chat.
+pub(super) fn open_menu(state: &mut ShellState, message: MessageId) {
+    if state.chat.message(message).is_some() {
+        state.chat.menu = Some(message);
+    }
+}
+
+/// The next message answers `message`. Answering ends an edit: the
+/// composer does one thing at a time.
+pub(super) fn reply_to(state: &mut ShellState, message: MessageId) {
+    let Some(draft) = state.chat.message(message).map(ReplyDraft::of) else {
+        return;
+    };
+    if state.chat.editing.take().is_some() {
+        state.draft.clear();
+    }
+    state.chat.replying = Some(draft);
+}
+
+/// Puts a message of the user into the composer to be changed.
+pub(super) fn edit(state: &mut ShellState, message: MessageId) {
+    let Some(entry) = state.chat.message(message).filter(|entry| entry.mine) else {
+        return;
+    };
+    state.draft = entry.text.clone();
+    state.chat.editing = Some(message);
+    state.chat.replying = None;
+}
+
+pub(super) fn cancel_edit(state: &mut ShellState) {
+    if state.chat.editing.take().is_some() {
+        state.draft.clear();
+    }
+}
+
+/// What the composer holds goes out: as the new text of the message being
+/// edited, or as a new message, which answers another when the composer
+/// says so. `id` is the id a new message gets.
+pub(super) fn send(state: &mut ShellState, id: MessageId) -> bool {
+    let text = state.draft.trim().to_owned();
+    if text.is_empty() {
+        return false;
+    }
+    state.draft.clear();
+    if let Some(edited) = state.chat.editing.take() {
+        if let Some(entry) = state.chat.message_mut(edited)
+            && entry.text != text
+        {
+            entry.text = text;
+            entry.edited = true;
+        }
+        return false;
+    }
+    let reply_to = state.chat.replying.take().map(|reply| ReplyReference {
+        avatar: state.chat.message(reply.message).map_or_else(
+            || Avatar::monogram(&reply.author),
+            |entry| entry.avatar.clone(),
+        ),
+        author: reply.author,
+        excerpt: reply.excerpt,
+    });
+    state.chat.items.push(ChatItem::from(Message {
+        id,
+        author: state.me.name.clone(),
+        avatar: state.me.avatar.clone(),
+        time: "now".to_owned(),
+        text,
+        reply_to,
+        attachment: None,
+        reactions: Vec::new(),
+        mine: true,
+        edited: false,
+        pinned: false,
+        delivery: Delivery::Sent,
+    }));
+    true
+}
+
+/// The user's reaction of `kind` on a message: added, or taken away when
+/// it is there. A reaction nobody holds any more is gone.
+pub(super) fn react(state: &mut ShellState, message: MessageId, kind: ReactionKind) {
+    let Some(entry) = state.chat.message_mut(message) else {
+        return;
+    };
+    match entry
+        .reactions
+        .iter_mut()
+        .find(|reaction| reaction.kind == kind)
+    {
+        Some(reaction) if reaction.mine => {
+            reaction.mine = false;
+            reaction.count = reaction.count.saturating_sub(1);
+        }
+        Some(reaction) => {
+            reaction.mine = true;
+            reaction.count += 1;
+        }
+        None => entry.reactions.push(Reaction {
+            kind,
+            count: 1,
+            mine: true,
+        }),
+    }
+    entry.reactions.retain(|reaction| reaction.count > 0);
+}
+
+/// Pins a message, or unpins it, where the user may.
+pub(super) fn toggle_pin(state: &mut ShellState, message: MessageId) {
+    if !state.chat.can_moderate {
+        return;
+    }
+    let Some(entry) = state.chat.message_mut(message) else {
+        return;
+    };
+    entry.pinned = !entry.pinned;
+    let notice = if entry.pinned {
+        "Message pinned"
+    } else {
+        "Message unpinned"
+    };
+    toast(state, ToastKind::Done, notice);
+}
+
+/// The clipboard belongs to the shell; the notice is what a person sees
+/// of it.
+pub(super) fn copy(state: &mut ShellState, message: MessageId) {
+    if state.chat.message(message).is_some() {
+        toast(state, ToastKind::Done, "Message copied");
+    }
+}
+
+/// Asks before a message is deleted: the user's own, or any where they
+/// moderate.
+pub(super) fn ask_delete(state: &mut ShellState, message: MessageId) {
+    if !state.chat.can_delete(message) {
+        return;
+    }
+    state.prompt = Some(Prompt::Confirm(Confirm {
+        action: ConfirmAction::DeleteMessage(message),
+        title: "Delete this message?".to_owned(),
+        body: "It is deleted for everyone in the channel. This cannot be undone.".to_owned(),
+        accept: "Delete".to_owned(),
+    }));
+}
+
+/// Deletes a message for good. What the composer was doing with it ends.
+pub(in crate::fixtures::core) fn delete(state: &mut ShellState, message: MessageId) {
+    let chat = &mut state.chat;
+    chat.items
+        .retain(|item| !matches!(item, ChatItem::Message(entry) if entry.id == message));
+    if chat
+        .replying
+        .as_ref()
+        .is_some_and(|reply| reply.message == message)
+    {
+        chat.replying = None;
+    }
+    if chat.editing == Some(message) {
+        chat.editing = None;
+        state.draft.clear();
+    }
+}
+
+/// A message the party did not take goes out again; a fixture's party
+/// takes everything.
+pub(super) fn retry(state: &mut ShellState, message: MessageId) {
+    if let Some(entry) = state.chat.message_mut(message)
+        && entry.delivery == Delivery::Failed
+    {
+        entry.delivery = Delivery::Sent;
+    }
+}
+
+/// The messages before the first one: a fixture has two of them, from the
+/// day before, and then the start of the channel.
+pub(super) fn load_older(state: &mut ShellState) {
+    let chat = &mut state.chat;
+    if !chat.has_older {
+        return;
+    }
+    chat.has_older = false;
+    let older = |id: u64, author: &str, time: &str, text: &str| {
+        ChatItem::from(Message {
+            id: MessageId(id),
+            author: author.to_owned(),
+            avatar: Avatar::monogram(author),
+            time: time.to_owned(),
+            text: text.to_owned(),
+            reply_to: None,
+            attachment: None,
+            reactions: Vec::new(),
+            mine: false,
+            edited: false,
+            pinned: false,
+            delivery: Delivery::Sent,
+        })
+    };
+    chat.items.splice(
+        0..0,
+        [
+            ChatItem::DayDivider("Yesterday".to_owned()),
+            older(
+                OLDER_MESSAGES[0],
+                "Maks",
+                "23:12",
+                "Anyone up for a late round tomorrow?",
+            ),
+            older(OLDER_MESSAGES[1], "Sara", "23:15", "After nine, yes."),
+        ],
+    );
+}
+
+/// The ids of the two messages a fixture chat loads from before its first.
+pub const OLDER_MESSAGES: [u64; 2] = [9_001, 9_002];

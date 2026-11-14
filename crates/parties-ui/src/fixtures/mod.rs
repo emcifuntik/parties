@@ -17,9 +17,9 @@ pub use self::{
 use crate::{
     model::{
         AppSettings, AppSwitch, Attachment, Avatar, BackupPhrase, CenterView, ChannelId, Chat,
-        ChatItem, CodecChoice, CreateIdentity, HardwareKeyName, Home, HotkeyAction, Hotkeys,
-        IdentityCard, InputMode, JoinDialog, JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind,
-        KeyLinkState, KeyPin, KeyProblem, KeyStorage, KeyWait, Keys, Member, MemberGroup,
+        ChatItem, CodecChoice, CreateIdentity, Delivery, HardwareKeyName, Home, HotkeyAction,
+        Hotkeys, IdentityCard, InputMode, JoinDialog, JoinServer, KeyDialog, KeyEntry, KeyHome,
+        KeyKind, KeyLinkState, KeyPin, KeyProblem, KeyStorage, KeyWait, Keys, Member, MemberGroup,
         MemberList, Message, MessageId, Onboarding, PHRASE_WORDS, PartyCard, PartyHeader,
         PartyIcon, PartyId, PartyLink, PartyLinkLine, PartyName, PartySettingsPage, PartyTab,
         Picture, PictureCrop, Presence, Profile, Reaction, ReactionKind, Reconnecting,
@@ -904,6 +904,11 @@ fn message(id: u64, author: &str, avatar: &Avatar, time: &str, text: &str) -> Me
         reply_to: None,
         attachment: None,
         reactions: Vec::new(),
+        // The user of the fixture is tuxick.
+        mine: author == "tuxick",
+        edited: false,
+        pinned: false,
+        delivery: Delivery::Sent,
     }
 }
 
@@ -916,83 +921,90 @@ fn clips_chat(
     maya: &Avatar,
 ) -> Chat {
     let scoreboard = "Final scoreboard from last night. The 1v3 at the end still makes no sense.";
+    let items = vec![
+        ChatItem::DayDivider("Today".to_owned()),
+        ChatItem::from(Message {
+            attachment: Some(Attachment::Image {
+                name: "scoreboard-final.png".to_owned(),
+                size: "1.4 MB".to_owned(),
+                picture: pictures.load("graphite-scoreboard.png"),
+            }),
+            ..message(1, "IceTroll", ice_troll, "18:41", scoreboard)
+        }),
+        ChatItem::from(Message {
+            reply_to: Some(ReplyReference {
+                author: "IceTroll".to_owned(),
+                avatar: ice_troll.clone(),
+                excerpt: scoreboard.to_owned(),
+            }),
+            attachment: Some(Attachment::File {
+                name: "capture-1440p60-av1.json".to_owned(),
+                size: "4.2 KB".to_owned(),
+            }),
+            ..message(
+                2,
+                "ivan",
+                ivan,
+                "18:43",
+                "Recorded the whole thing. These are the capture settings I used for 1440p at 60 fps.",
+            )
+        }),
+        ChatItem::from(Message {
+            reactions: vec![
+                Reaction {
+                    kind: ReactionKind::ThumbsUp,
+                    count: 4,
+                    mine: true,
+                },
+                Reaction {
+                    kind: ReactionKind::Fire,
+                    count: 2,
+                    mine: false,
+                },
+            ],
+            ..message(
+                MESSAGE_SARA.0,
+                "Sara",
+                sara,
+                "18:44",
+                "Pinned both so they do not get buried. Keep them coming.",
+            )
+        }),
+        ChatItem::System(SystemLine {
+            parts: vec![
+                SystemPart::Name("Nadia".to_owned()),
+                SystemPart::Text("joined with a join code from".to_owned()),
+                SystemPart::Name("Sara".to_owned()),
+            ],
+            time: "19:02".to_owned(),
+        }),
+        ChatItem::NewMessages,
+        ChatItem::from(message(
+            4,
+            "Maks",
+            maks,
+            "21:14",
+            "Welcome, Nadia. Voice is in General whenever you want to drop in.",
+        )),
+        ChatItem::from(message(
+            5,
+            "Maya",
+            maya,
+            "21:16",
+            "Adding the map callouts here too, so everything lives in one place.",
+        )),
+    ];
     Chat {
-        channel: CHANNEL_CLIPS,
-        name: "clips-and-links".to_owned(),
-        topic: "Clips, screenshots and links worth keeping.".to_owned(),
-        items: vec![
-            ChatItem::DayDivider("Today".to_owned()),
-            ChatItem::from(Message {
-                attachment: Some(Attachment::Image {
-                    name: "scoreboard-final.png".to_owned(),
-                    size: "1.4 MB".to_owned(),
-                    picture: pictures.load("graphite-scoreboard.png"),
-                }),
-                ..message(1, "IceTroll", ice_troll, "18:41", scoreboard)
-            }),
-            ChatItem::from(Message {
-                reply_to: Some(ReplyReference {
-                    author: "IceTroll".to_owned(),
-                    avatar: ice_troll.clone(),
-                    excerpt: scoreboard.to_owned(),
-                }),
-                attachment: Some(Attachment::File {
-                    name: "capture-1440p60-av1.json".to_owned(),
-                    size: "4.2 KB".to_owned(),
-                }),
-                ..message(
-                    2,
-                    "ivan",
-                    ivan,
-                    "18:43",
-                    "Recorded the whole thing. These are the capture settings I used for 1440p at 60 fps.",
-                )
-            }),
-            ChatItem::from(Message {
-                reactions: vec![
-                    Reaction {
-                        kind: ReactionKind::ThumbsUp,
-                        count: 4,
-                        mine: true,
-                    },
-                    Reaction {
-                        kind: ReactionKind::Fire,
-                        count: 2,
-                        mine: false,
-                    },
-                ],
-                ..message(
-                    MESSAGE_SARA.0,
-                    "Sara",
-                    sara,
-                    "18:44",
-                    "Pinned both so they do not get buried. Keep them coming.",
-                )
-            }),
-            ChatItem::System(SystemLine {
-                parts: vec![
-                    SystemPart::Name("Nadia".to_owned()),
-                    SystemPart::Text("joined with a join code from".to_owned()),
-                    SystemPart::Name("Sara".to_owned()),
-                ],
-                time: "19:02".to_owned(),
-            }),
-            ChatItem::NewMessages,
-            ChatItem::from(message(
-                4,
-                "Maks",
-                maks,
-                "21:14",
-                "Welcome, Nadia. Voice is in General whenever you want to drop in.",
-            )),
-            ChatItem::from(message(
-                5,
-                "Maya",
-                maya,
-                "21:16",
-                "Adding the map callouts here too, so everything lives in one place.",
-            )),
-        ],
+        // The user owns the party: every message is theirs to pin or
+        // delete.
+        can_moderate: true,
+        has_older: true,
+        ..Chat::new(
+            CHANNEL_CLIPS,
+            "clips-and-links",
+            "Clips, screenshots and links worth keeping.",
+            items,
+        )
     }
 }
 
@@ -1011,18 +1023,21 @@ fn other_chat(channel: &TextChannel) -> Chat {
         _ => ("", "Nothing here yet."),
     };
     Chat {
-        channel: channel.id,
-        name: channel.name.clone(),
-        topic: topic.to_owned(),
-        items: vec![
-            ChatItem::DayDivider("Today".to_owned()),
-            ChatItem::from(message(
-                100 + channel.id.0,
-                "Sara",
-                &Avatar::monogram("Sara"),
-                "17:20",
-                line,
-            )),
-        ],
+        can_moderate: true,
+        ..Chat::new(
+            channel.id,
+            &channel.name,
+            topic,
+            vec![
+                ChatItem::DayDivider("Today".to_owned()),
+                ChatItem::from(message(
+                    100 + channel.id.0,
+                    "Sara",
+                    &Avatar::monogram("Sara"),
+                    "17:20",
+                    line,
+                )),
+            ],
+        )
     }
 }

@@ -113,6 +113,10 @@ impl AdminCore {
                     ban_member(state, user);
                     None
                 }
+                ConfirmAction::DeleteMessage(message) => {
+                    super::super::chat::delete(state, message);
+                    None
+                }
                 ConfirmAction::DeleteRole => {
                     delete_role(state);
                     None

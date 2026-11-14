@@ -451,6 +451,18 @@ Keys page opens a dialog with the twelve words, "Copy" and "Save as file":
 the core hands the words over only after whatever unlock the key needs, and
 the window's state holds them only while the dialog is open.
 
+In the chat a press of the right button on a message opens its menu:
+reply, the two reactions, copy, and for those who may: edit (one's own),
+pin and delete (one's own, or any for a moderator; deleting asks first).
+The composer does one thing at a time: it writes a new message, answers
+one (a bar above the field names it) or changes one (the draft is its
+text; sending saves the change, Escape gives it up). A line under the
+messages says who is typing, a row above the first message loads the
+older ones, and a message the party did not take says so and offers to
+send it again. Not built yet in the chat: attaching and downloading
+files, the emoji picker, the lists behind "Pinned" and "Search" in the
+header, mentions, and a list that draws only the rows in view.
+
 #### Text rendering
 
 Text is most of what the client draws, so lurq's text path was benchmarked on
