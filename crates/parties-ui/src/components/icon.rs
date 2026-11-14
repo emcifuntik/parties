@@ -114,6 +114,7 @@ pub enum Icon {
     Laptop,
     Hidden,
     Photo,
+    Plug,
 }
 
 impl Icon {
@@ -213,6 +214,7 @@ impl Icon {
             Self::Laptop => regular::LAPTOP,
             Self::Hidden => regular::EYE_SLASH,
             Self::Photo => regular::CAMERA,
+            Self::Plug => regular::PLUGS,
         }
     }
 }

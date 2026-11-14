@@ -7,15 +7,16 @@
 use std::collections::HashMap;
 
 use self::admin::AdminCore;
-use super::{FIXTURE_PHRASE, Pictures, other_chat, share_picker};
+use super::{FIXTURE_PHRASE, Pictures, hardware_key_wait, other_chat, passkey_links, share_picker};
 use crate::{
     commands::{AdminCommand, Command},
     model::{
-        Avatar, BackupPhrase, CenterView, ChannelId, Chat, ChatItem, CreateIdentity, Hotkeys,
-        JoinDialog, JoinServer, KeyHome, MAX_TOASTS, Message, MessageId, Onboarding, PHRASE_WORDS,
-        PartyId, PartyLink, PartySettingsPage, Presence, Prompt, RestoreIdentity, RestoreMethod,
-        RoomActivity, RoomId, RoomMember, RoomRef, ShareKind, ShellState, StreamSource, StreamView,
-        Streams, Toast, ToastKind, TrustDialog, TrustKind, View, VoiceBlockMenu,
+        Avatar, BackupPhrase, CenterView, ChannelId, Chat, ChatItem, CreateIdentity,
+        HardwareKeyName, Hotkeys, JoinDialog, JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind,
+        KeyProblem, MAX_TOASTS, Message, MessageId, Onboarding, PHRASE_WORDS, PartyId, PartyLink,
+        PartySettingsPage, Presence, Prompt, RestoreIdentity, RestoreMethod, RoomActivity, RoomId,
+        RoomMember, RoomRef, ShareKind, ShellState, StreamSource, StreamView, Streams, Toast,
+        ToastKind, TrustDialog, TrustKind, View, VoiceBlockMenu,
     },
 };
 
@@ -260,12 +261,26 @@ impl FixtureCore {
                 state.keys.remove(key);
             }
             Command::SetAlwaysAskHardwareKey(on) => state.keys.always_ask_hardware_key = on,
-            // The flows these start (rename in a party, add a key, show the
-            // recovery phrase) are not built yet.
-            Command::EditPartyName(_)
-            | Command::AddPasskey
-            | Command::AddHardwareKey
-            | Command::ShowRecoveryPhrase => {}
+            // The flows these start (rename in a party, show the recovery
+            // phrase) are not built yet.
+            Command::EditPartyName(_) | Command::ShowRecoveryPhrase => {}
+            Command::AddPasskey => state.key_dialog = Some(KeyDialog::PasskeyIntro),
+            // A fixture has no key to insert and touch: the dialog opens on
+            // its last step, with the name the key reports.
+            Command::AddHardwareKey => {
+                state.key_dialog = Some(KeyDialog::NameHardwareKey(HardwareKeyName {
+                    name: "YubiKey 5C NFC".to_owned(),
+                }));
+            }
+            Command::KeyDialogAccept => key_dialog_accept(state),
+            // Another key, this device, the recovery phrase: each is a flow
+            // of its own that starts where this dialog ends.
+            Command::KeyDialogAlternative | Command::KeyDialogCancel => state.key_dialog = None,
+            Command::SetPinShown(shown) => {
+                if let Some(KeyDialog::Pin(pin)) = &mut state.key_dialog {
+                    pin.shown = shown;
+                }
+            }
             Command::SetInputMode(mode) => state.voice.input_mode = mode,
             Command::SetNoiseSuppression(on) => state.voice.noise_suppression = on,
             Command::SetEchoCancellation(on) => state.voice.echo_cancellation = on,
@@ -382,6 +397,61 @@ impl FixtureCore {
         }));
         state.draft.clear();
     }
+}
+
+/// The PIN the fixture's hardware key refuses.
+pub const WRONG_PIN: &str = "000000";
+
+fn add_key(state: &mut ShellState, kind: KeyKind, name: &str) {
+    let id = state.keys.keys.iter().map(|key| key.id).max().unwrap_or(0) + 1;
+    state.keys.keys.push(KeyEntry {
+        id,
+        kind,
+        name: name.to_owned(),
+        detail: "Added just now".to_owned(),
+    });
+}
+
+/// Goes on from the dialog about a key, as the system and the key would
+/// answer: a fixture has neither.
+fn key_dialog_accept(state: &mut ShellState) {
+    let Some(dialog) = state.key_dialog.take() else {
+        return;
+    };
+    state.key_dialog = match dialog {
+        // The system answers a wait, not a button.
+        waiting @ KeyDialog::Waiting(_) => Some(waiting),
+        KeyDialog::PasskeyIntro => {
+            add_key(state, KeyKind::Passkey, "Passkey \u{b7} Windows Hello");
+            Some(KeyDialog::PasskeyLinked(passkey_links()))
+        }
+        KeyDialog::PasskeyLinked(_) => None,
+        KeyDialog::NameHardwareKey(name) => {
+            let trimmed = name.name.trim().to_owned();
+            if trimmed.is_empty() {
+                Some(KeyDialog::NameHardwareKey(name))
+            } else {
+                add_key(state, KeyKind::HardwareKey, &trimmed);
+                None
+            }
+        }
+        KeyDialog::Pin(mut pin) => {
+            if pin.pin.is_empty() {
+                Some(KeyDialog::Pin(pin))
+            } else if pin.pin == WRONG_PIN {
+                pin.pin.clear();
+                pin.attempts_left = pin.attempts_left.saturating_sub(1);
+                Some(KeyDialog::Pin(pin))
+            } else {
+                None
+            }
+        }
+        // "Try again" starts over where the problem came up.
+        KeyDialog::Problem(KeyProblem::PasskeyUnsupported) => Some(KeyDialog::PasskeyIntro),
+        KeyDialog::Problem(KeyProblem::NoHardwareKey) => {
+            Some(KeyDialog::Waiting(hardware_key_wait()))
+        }
+    };
 }
 
 /// The first run is over: the window shows Home.

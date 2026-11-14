@@ -541,6 +541,18 @@ fn open_at_start(model: &ShellModel, what: &str) {
             ROOM_LATE_NIGHT,
         ))),
         "kick" => model.dispatch(Command::Admin(AdminCommand::KickMember(UserId(5)))),
+        // "key-unlock", "key-pin" and the others: a dialog about a key.
+        key if key.starts_with("key-") => {
+            let name = &key["key-".len()..];
+            match fixtures::glass_key_dialog(&Pictures::none(), name) {
+                Some(state) => {
+                    let mut now = model.snapshot();
+                    now.key_dialog = state.key_dialog;
+                    model.apply(now);
+                }
+                None => usage(&format!("unknown dialog about a key: {name}")),
+            }
+        }
         other => usage(&format!(
             "unknown --open {other}: use party-menu, create-room, create-channel, rename, join-code or kick"
         )),

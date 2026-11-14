@@ -41,7 +41,12 @@ the `glass_shell_party_settings_*.png` pictures with the
 `cargo run -p parties-ui --example glass_shell -- --capture <file>` (options
 `--view home|settings|party|room|stream|join|trust|key-changed|notices|share|welcome|restore|backup`, `--page <settings page>`,
 `--party-page <party settings page>`,
-`--open party-menu|channel-menu|profile|create-room|create-channel|rename|join-code|kick`,
+`--open party-menu|channel-menu|profile|create-room|create-channel|rename|join-code|kick`
+(and `--open key-unlock|key-intro|key-linked|key-problem|key-touch|key-pin|key-name|key-no-key`
+for the dialogs about keys of `pages/flow-passkey.png` and
+`pages/flow-hardware-key.png`, which are built and tested but have no capture
+here yet), `--position <x>,<y>` to keep the window off the monitor someone is
+using,
 `--menu stream|presence`, `--light <name>`, `--size WxH`). The window takes
 the pointer like any other: keep it away while a capture runs, or a row under
 it is drawn hovered.

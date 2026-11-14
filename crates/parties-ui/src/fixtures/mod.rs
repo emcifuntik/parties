@@ -11,16 +11,17 @@ mod party_admin;
 use std::path::{Path, PathBuf};
 
 pub use self::{
-    core::{FixtureCore, REFUSED_JOIN_CODE},
+    core::{FixtureCore, REFUSED_JOIN_CODE, WRONG_PIN},
     party_admin::{ROLE_ADMIN, ROLE_EVERYONE, ROLE_MEMBER, ROLE_MODERATOR, ROLE_OWNER},
 };
 use crate::{
     model::{
         AppSettings, AppSwitch, Attachment, Avatar, BackupPhrase, CenterView, ChannelId, Chat,
-        ChatItem, CodecChoice, CreateIdentity, Home, HotkeyAction, Hotkeys, IdentityCard,
-        InputMode, JoinDialog, JoinServer, KeyEntry, KeyHome, KeyKind, KeyStorage, Keys, Member,
-        MemberGroup, MemberList, Message, MessageId, Onboarding, PHRASE_WORDS, PartyCard,
-        PartyHeader, PartyIcon, PartyId, PartyLink, PartyName, PartySettingsPage, PartyTab,
+        ChatItem, CodecChoice, CreateIdentity, HardwareKeyName, Home, HotkeyAction, Hotkeys,
+        IdentityCard, InputMode, JoinDialog, JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind,
+        KeyLinkState, KeyPin, KeyProblem, KeyStorage, KeyWait, Keys, Member, MemberGroup,
+        MemberList, Message, MessageId, Onboarding, PHRASE_WORDS, PartyCard, PartyHeader,
+        PartyIcon, PartyId, PartyLink, PartyLinkLine, PartyName, PartySettingsPage, PartyTab,
         Picture, Presence, Profile, Reaction, ReactionKind, Reconnecting, ReplyReference,
         RestoreIdentity, RestoreMethod, RoomActivity, RoomId, RoomMember, RoomPreview, RoomRef,
         RoomStream, SelfState, SettingsPage, ShareKind, SharePicker, ShareSource, ShellState,
@@ -415,6 +416,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
         open_menu: None,
         party_menu_open: false,
         prompt: None,
+        key_dialog: None,
         share: None,
         channel_menu: None,
         profile_card: None,
@@ -559,6 +561,72 @@ pub fn glass_backup(pictures: &Pictures) -> ShellState {
         written: true,
     }));
     state
+}
+
+/// The parties a new passkey is linked to, as its frame draws them.
+pub(crate) fn passkey_links() -> Vec<PartyLinkLine> {
+    [
+        ("Night Shift", KeyLinkState::Linked),
+        ("Cinema Sunday", KeyLinkState::Linked),
+        ("Basement LAN", KeyLinkState::Linking),
+        ("Old Guild", KeyLinkState::Later),
+    ]
+    .into_iter()
+    .map(|(party, state)| PartyLinkLine {
+        party: party.to_owned(),
+        state,
+    })
+    .collect()
+}
+
+/// The passkey being asked for, as its frame draws it.
+pub(crate) fn passkey_wait() -> KeyWait {
+    KeyWait {
+        kind: KeyKind::Passkey,
+        title: "Unlock with your passkey".to_owned(),
+        line: "Windows Hello is asking for your face, fingerprint or PIN".to_owned(),
+        note: "Needed once on this PC".to_owned(),
+        another_key: true,
+    }
+}
+
+/// The hardware key being asked for a touch, as its frame draws it.
+pub(crate) fn hardware_key_wait() -> KeyWait {
+    KeyWait {
+        kind: KeyKind::HardwareKey,
+        title: "Touch your security key".to_owned(),
+        line: "YubiKey 5C NFC is blinking".to_owned(),
+        note: "Signing in to Night Shift".to_owned(),
+        another_key: false,
+    }
+}
+
+/// One of the dialogs about keys of the Glass design over Home, by the
+/// name of its frame: unlock, intro, linked, problem (a passkey), touch,
+/// pin, name, no-key (a hardware key). `None` for another name.
+pub fn glass_key_dialog(pictures: &Pictures, name: &str) -> Option<ShellState> {
+    let dialog = match name {
+        "unlock" => KeyDialog::Waiting(passkey_wait()),
+        "intro" => KeyDialog::PasskeyIntro,
+        "linked" => KeyDialog::PasskeyLinked(passkey_links()),
+        "problem" => KeyDialog::Problem(KeyProblem::PasskeyUnsupported),
+        "touch" => KeyDialog::Waiting(hardware_key_wait()),
+        "pin" => KeyDialog::Pin(KeyPin {
+            party: "Night Shift".to_owned(),
+            pin: "482913".to_owned(),
+            shown: false,
+            attempts_left: 3,
+        }),
+        "name" => KeyDialog::NameHardwareKey(HardwareKeyName {
+            name: "YubiKey 5C NFC".to_owned(),
+        }),
+        "no-key" => KeyDialog::Problem(KeyProblem::NoHardwareKey),
+        _ => return None,
+    };
+    let mut state = glass_home(pictures);
+    state.update = None;
+    state.key_dialog = Some(dialog);
+    Some(state)
 }
 
 /// What the fixture can share: six windows, two screens and a camera. The

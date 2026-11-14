@@ -340,8 +340,14 @@ key), "Restore your identity" (how the key was kept; a recovery phrase is
 typed into twelve boxes through one input that lies over them, so a pasted
 phrase fills them all), and "Save your recovery phrase" for a key made on
 this device, which lets the user on only after "I wrote it down". The
-fixture knows one phrase; the steps of a passkey, a hardware key and a key
-file need the system and are not built. The "Screen" and "Camera" rows of the Stream menu open "Share your
+fixture knows one phrase. The dialogs around keys are built as dialogs over
+the scrim: a passkey being asked for, explained before it is made, and the
+parties it is then linked to; a hardware key being touched, unlocked with its
+PIN (masked, with the tries the key still allows) and named; and the two
+problems, each with "Try again" and a way around. "Add passkey" and "Add
+hardware key" on the Keys page open them. What starts them during the first
+run and during a sign-in is the core's to decide and is not wired; choosing a
+key file needs the system's file dialog. The "Screen" and "Camera" rows of the Stream menu open "Share your
 screen" before anything goes out: screens, windows and cameras in tabs, the
 source to share, and how (the lists for resolution, frame rate, codec and the
 audio scope show a value and do not open yet); the same row stops a share

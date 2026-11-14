@@ -209,6 +209,16 @@ pub enum Command {
     SetPhraseWritten(bool),
     /// Leave the recovery phrase behind and enter the application.
     FinishBackup,
+    /// Go on from the dialog about a key: make the passkey, add the key,
+    /// give the PIN, try again.
+    KeyDialogAccept,
+    /// Take the way around the dialog offers: another key, this device, the
+    /// recovery phrase.
+    KeyDialogAlternative,
+    /// Close the dialog about a key and change nothing.
+    KeyDialogCancel,
+    /// Show the PIN as it is typed, or hide it again.
+    SetPinShown(bool),
     /// Go through with what the small dialog holds.
     AcceptPrompt,
     /// Close the small dialog and change nothing.

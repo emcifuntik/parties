@@ -15,10 +15,11 @@ use crate::{
     fixtures::FixtureCore,
     model::{
         AdminChannel, AppSettings, CenterView, ChannelId, Chat, CreateIdentity, Home, Hotkeys,
-        IdentityCard, JoinDialog, Keys, MemberList, Onboarding, PartyAdmin, PartyCard, PartyHeader,
-        PartySettingsPage, Profile, ProfileCard, Prompt, Reconnecting, RestoreIdentity, SelfState,
-        SettingsPage, SharePicker, ShellState, StreamView, Switcher, TextChannel, Toast,
-        TrustDialog, UpdateNotice, UserId, VideoSettings, VoiceBlockMenu, VoiceRoom, VoiceSettings,
+        IdentityCard, JoinDialog, KeyDialog, Keys, MemberList, Onboarding, PartyAdmin, PartyCard,
+        PartyHeader, PartySettingsPage, Profile, ProfileCard, Prompt, Reconnecting,
+        RestoreIdentity, SelfState, SettingsPage, SharePicker, ShellState, StreamView, Switcher,
+        TextChannel, Toast, TrustDialog, UpdateNotice, UserId, VideoSettings, VoiceBlockMenu,
+        VoiceRoom, VoiceSettings,
     },
     theme::LightId,
 };
@@ -101,6 +102,10 @@ struct Signals {
     prompt: Signal<Option<Prompt>>,
     prompt_name: Signal<String>,
     share: Signal<Option<SharePicker>>,
+    /// The dialog about a key; the text of its field is stale here, the
+    /// input owns it.
+    key_dialog: Signal<Option<KeyDialog>>,
+    key_dialog_text: Signal<String>,
 }
 
 /// The texts of the party's settings that a text input owns, one value per
@@ -212,6 +217,14 @@ fn onboarding_now(stored: Option<Onboarding>, name: String, phrase: String) -> O
 /// The stored card with the volume its slider holds.
 fn card_now(stored: Option<ProfileCard>, volume: i32) -> Option<ProfileCard> {
     stored.map(|card| ProfileCard { volume, ..card })
+}
+
+/// The stored dialog about a key with the text its field holds.
+fn key_dialog_now(stored: Option<KeyDialog>, text: String) -> Option<KeyDialog> {
+    stored.map(|mut dialog| {
+        dialog.set_text(text);
+        dialog
+    })
 }
 
 /// The stored dialog with the text its name field holds.
@@ -372,6 +385,15 @@ impl ShellModel {
             ),
             prompt: Signal::new(state.prompt),
             share: Signal::new(state.share),
+            key_dialog_text: Signal::new(
+                state
+                    .key_dialog
+                    .as_ref()
+                    .and_then(KeyDialog::text)
+                    .unwrap_or_default()
+                    .to_owned(),
+            ),
+            key_dialog: Signal::new(state.key_dialog),
         };
         Self {
             inner: Arc::new(Inner { signals, handler }),
@@ -487,6 +509,10 @@ impl ShellModel {
                 signals.prompt_name.get_untracked(),
             ),
             share: signals.share.get_untracked(),
+            key_dialog: key_dialog_now(
+                signals.key_dialog.get_untracked(),
+                signals.key_dialog_text.get_untracked(),
+            ),
         }
     }
 
@@ -587,6 +613,10 @@ impl ShellModel {
         }
         set_if_changed(&signals.prompt, state.prompt);
         set_if_changed(&signals.share, state.share);
+        if let Some(text) = state.key_dialog.as_ref().and_then(KeyDialog::text) {
+            set_if_changed(&signals.key_dialog_text, text.to_owned());
+        }
+        set_if_changed(&signals.key_dialog, state.key_dialog);
     }
 
     // --- Slices. Reading one during `render` subscribes the component. ---
@@ -845,6 +875,21 @@ impl ShellModel {
             || signals
                 .share
                 .with(|share: &Option<SharePicker>| share.is_some())
+            || signals
+                .key_dialog
+                .with(|dialog: &Option<KeyDialog>| dialog.is_some())
+    }
+
+    /// The dialog about a key, with the text its field holds right now.
+    pub fn key_dialog(&self) -> Option<KeyDialog> {
+        let signals = &self.inner.signals;
+        key_dialog_now(signals.key_dialog.get(), signals.key_dialog_text.get())
+    }
+
+    /// The field of the dialog about a key: a name, or a PIN. The text
+    /// input edits it in place.
+    pub fn key_dialog_text_signal(&self) -> Signal<String> {
+        self.inner.signals.key_dialog_text.clone()
     }
 
     /// The share dialog, while it is open.

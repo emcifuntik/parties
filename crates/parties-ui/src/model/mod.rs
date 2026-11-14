@@ -8,6 +8,7 @@ mod account;
 mod chat;
 mod home;
 mod hotkeys;
+mod key_dialog;
 mod notice;
 mod onboarding;
 mod party_admin;
@@ -29,6 +30,9 @@ pub use self::{
         TrustDialog, TrustKind, UpdateNotice,
     },
     hotkeys::{HotkeyAction, Hotkeys, Shortcut},
+    key_dialog::{
+        HardwareKeyName, KeyDialog, KeyLinkState, KeyPin, KeyProblem, KeyWait, PartyLinkLine,
+    },
     notice::{MAX_TOASTS, Reconnecting, Toast, ToastKind},
     onboarding::{
         BackupPhrase, CreateIdentity, KeyHome, Onboarding, PHRASE_WORDS, RestoreIdentity,
@@ -144,6 +148,8 @@ pub struct ShellState {
     pub party_menu_open: bool,
     /// The small dialog over the window, if one is open.
     pub prompt: Option<Prompt>,
+    /// A dialog about a key, while it is open.
+    pub key_dialog: Option<KeyDialog>,
     /// The "Share your screen" dialog, while it is open.
     pub share: Option<SharePicker>,
     /// The channel whose menu is open in the channel list. Never together
