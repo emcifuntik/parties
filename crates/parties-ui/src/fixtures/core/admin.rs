@@ -11,8 +11,9 @@ use crate::{
     fixtures::party_admin::{FIXTURE_NEW_CODE, effective_check, new_join_code},
     model::{
         AdminChannel, AuditActor, AuditCategory, AuditEntry, AuditPart, Avatar, Ban, ChannelId,
-        ChannelOverride, CodeStatus, JoinCodeRow, PartyAdmin, Presence, ProfileCard, Role,
-        RoleColor, RoleId, RoleKind, RoomId, ShellState, TextChannel, ToastKind, UserId, VoiceRoom,
+        ChannelOverride, CodeStatus, JoinCodeRow, JoinQr, PartyAdmin, Presence, ProfileCard,
+        Prompt, Role, RoleColor, RoleId, RoleKind, RoomId, ShellState, TextChannel, ToastKind,
+        UserId, VoiceRoom,
     },
 };
 
@@ -42,9 +43,16 @@ impl AdminCore {
             // nickname of a member, the role preview, the member and role
             // pickers, the QR code) are not built yet. The ones that come
             // from a menu close it.
-            AdminCommand::ChangePartyPicture
-            | AdminCommand::ViewAsRole
-            | AdminCommand::ShowJoinQr => {}
+            AdminCommand::ChangePartyPicture | AdminCommand::ViewAsRole => {}
+            // The link of the code that was just created, as a picture.
+            AdminCommand::ShowJoinQr => {
+                if let Some(created) = &state.party_admin.join_codes.created {
+                    state.prompt = Some(Prompt::JoinQr(JoinQr {
+                        link: created.link.clone(),
+                        party: state.party.name.clone(),
+                    }));
+                }
+            }
             AdminCommand::ChangeMemberNickname(user) => {
                 state.party_admin.members.menu = None;
                 prompts::ask_nickname(state, user);

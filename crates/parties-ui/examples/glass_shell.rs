@@ -549,6 +549,8 @@ fn open_at_start(model: &ShellModel, what: &str) {
             model.crop_center_signal().set((0.5, 0.45));
         }
         "phrase" => model.dispatch(Command::ShowRecoveryPhrase),
+        // The link of the code the Join codes page just created.
+        "qr" => model.dispatch(Command::Admin(AdminCommand::ShowJoinQr)),
         "list" => model.dispatch(Command::OpenList(ListField::InputDevice)),
         "pick-holder" => model.dispatch(Command::Admin(AdminCommand::AddRoleHolder)),
         "pick-roles" => model.dispatch(Command::Admin(AdminCommand::ChangeMemberRoles(UserId(4)))),
@@ -584,7 +586,7 @@ fn open_at_start(model: &ShellModel, what: &str) {
             }
         }
         other => usage(&format!(
-            "unknown --open {other}: use party-menu, channel-menu, profile, create-room, create-channel, rename, join-code, kick, crop, phrase, list, pick-holder, pick-roles, nickname, message-menu, pinned, search, reply or key-<name>"
+            "unknown --open {other}: use party-menu, channel-menu, profile, create-room, create-channel, rename, join-code, kick, crop, phrase, qr, list, pick-holder, pick-roles, nickname, message-menu, pinned, search, reply or key-<name>"
         )),
     }
 }

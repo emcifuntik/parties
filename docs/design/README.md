@@ -52,8 +52,8 @@ on `--view settings --page profile` is "Adjust your picture" of
 frame draws have theirs: `--open phrase`, `list`, `pick-holder`,
 `pick-roles`, `nickname`, `message-menu`, `pinned`, `search`, `reply` give
 `glass_shell_{phrase,list,pick_holder,pick_roles,nickname,message_menu,pinned,search,reply}.png`,
-and `glass_shell_roles_arrows.png` is the Roles page with the arrows that
-reorder), `--position <x>,<y>` to keep the window off the monitor someone is
+`glass_shell_roles_arrows.png` is the Roles page with the arrows that
+reorder, and `--party-page join-codes --open qr` gives `glass_shell_qr.png`), `--position <x>,<y>` to keep the window off the monitor someone is
 using,
 `--menu stream|presence`, `--light <name>`, `--size WxH`). The window takes
 the pointer like any other: keep it away while a capture runs, or a row under

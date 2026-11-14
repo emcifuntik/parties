@@ -89,7 +89,7 @@ impl AdminCore {
                 None
             }
             // The code was shown; closing the dialog is all that is left.
-            Prompt::JoinCode(_) => None,
+            Prompt::JoinCode(_) | Prompt::JoinQr(_) => None,
             Prompt::Pick(picker) => {
                 super::picks::accept(state, picker);
                 None

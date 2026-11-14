@@ -26,6 +26,9 @@ lurq = { version = "0.61", features = ["svg", "image"] }
 # Phosphor icons as SVG source strings (MIT). Only the icons named in
 # `components/icon.rs` end up in the binary.
 phosphor-svgs = "0.5"
+# QR codes (MIT OR Apache-2.0): a join link as a picture a phone can scan.
+# Without its image output: the window draws the modules itself.
+qrcode = { version = "0.14", default-features = false }
 
 [dev-dependencies]
 # The example saves frames (`--capture`), prints frame timings (`--profile`)

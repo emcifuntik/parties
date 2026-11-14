@@ -18,6 +18,7 @@ use super::{
     icon_button,
     list_popup::opens_list,
     party_settings::{BUTTON, list_field, plain_button, primary_button, role_color},
+    qr::qr_code,
     settings::switch,
     settings_voice::field_label,
     surface::{FILL, scrollbar, surfaced},
@@ -25,8 +26,8 @@ use super::{
 use crate::{
     commands::{AdminCommand, Command},
     model::{
-        AdminChannel, Confirm, CreateChannel, ListField, NewJoinCode, Nickname, PickMark, PickRow,
-        Picker, Prompt, RenameChannel, Role,
+        AdminChannel, Confirm, CreateChannel, JoinQr, ListField, NewJoinCode, Nickname, PickMark,
+        PickRow, Picker, Prompt, RenameChannel, Role,
     },
     theme::{
         Surface, TextRole, Tokens,
@@ -50,6 +51,8 @@ const CODE_BOX: f32 = 56.0;
 const QUESTION: f32 = 40.0;
 /// A person or a role to pick.
 const PICK_ROW: f32 = 40.0;
+/// The side of the QR code of a join link.
+const QR: f32 = 232.0;
 /// The line under the title of a list to pick from.
 const EXPLANATION: f32 = 20.0;
 
@@ -75,6 +78,7 @@ pub(crate) fn size(prompt: &Prompt) -> (f32, f32) {
             frame + 5.0 + 17.0 + 13.0 + CODE_BOX + 14.0 + BUTTON + 14.0 + LABELLED + 14.0 + 20.0
         }
         Prompt::Confirm(_) => frame + 10.0 + QUESTION + 20.0 + BUTTON,
+        Prompt::JoinQr(_) => frame + 6.0 + EXPLANATION + 16.0 + QR + 12.0 + 18.0 + 20.0 + BUTTON,
         Prompt::Pick(picker) => {
             let search = if picker.searchable() {
                 FIELD + 10.0
@@ -103,6 +107,7 @@ pub(crate) fn content(
         Prompt::Confirm(confirm) => question(tokens, model, column, confirm),
         Prompt::Pick(picker) => pick(tokens, model, column, picker),
         Prompt::Nickname(nickname) => name_in_party(tokens, model, column, nickname),
+        Prompt::JoinQr(qr) => join_qr(tokens, model, column, qr),
     }
 }
 
@@ -635,4 +640,66 @@ fn name_in_party(
         )
         .child(Spacer::new().height(20.0))
         .child(buttons(tokens, model, accept_button(tokens, model, "Save")))
+}
+
+/// A join link as a QR code: a phone scans it and joins with the address,
+/// the code and the party's key.
+fn join_qr(tokens: &Tokens, model: &ShellModel, column: Column, qr: &JoinQr) -> Column {
+    column
+        .child(title(tokens, "Scan to join"))
+        .child(Spacer::new().height(6.0))
+        .child(
+            Row::new()
+                .width(FILL)
+                .height(EXPLANATION)
+                .align_items(Alignment::Center)
+                .child(
+                    text(
+                        TextRole::Detail,
+                        tokens.text_secondary,
+                        &format!("Point the camera of a phone at it to join {}.", qr.party),
+                    )
+                    .id("prompt-body"),
+                ),
+        )
+        .child(Spacer::new().height(16.0))
+        .child(
+            Row::new()
+                .width(FILL)
+                .height(QR)
+                .justify(Justify::Center)
+                .child(qr_code(tokens, &qr.link, QR)),
+        )
+        .child(Spacer::new().height(12.0))
+        .child(
+            Row::new()
+                .width(FILL)
+                .height(18.0)
+                .align_items(Alignment::Center)
+                .justify(Justify::Center)
+                .child(
+                    text(
+                        TextRole::Caption,
+                        tokens.text_muted,
+                        "Single use. Anyone who scans it first gets in.",
+                    )
+                    .id("qr-warning"),
+                ),
+        )
+        .child(Spacer::new().height(20.0))
+        .child(
+            Row::new()
+                .width(FILL)
+                .height(BUTTON)
+                .spacing(8.0)
+                .justify(Justify::End)
+                .child(
+                    plain_button(tokens, "qr-copy-link", "Copy link")
+                        .on_click(model.admin(AdminCommand::CopyJoinLink)),
+                )
+                .child(
+                    primary_button(tokens, "prompt-cancel", None, "Done")
+                        .on_click(model.command(Command::CancelPrompt)),
+                ),
+        )
 }

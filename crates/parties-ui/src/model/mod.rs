@@ -54,7 +54,9 @@ pub use self::{
     picture::{Avatar, Picture},
     picture_crop::{CropRegion, PictureCrop},
     profile_card::ProfileCard,
-    prompt::{Confirm, ConfirmAction, CreateChannel, Nickname, NicknameOf, Prompt, RenameChannel},
+    prompt::{
+        Confirm, ConfirmAction, CreateChannel, JoinQr, Nickname, NicknameOf, Prompt, RenameChannel,
+    },
     settings::{
         AppSettings, AppSwitch, CodecChoice, InputMode, SettingsGroup, SettingsPage, UpdateChannel,
         VideoSettings, VoiceSettings,

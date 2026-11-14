@@ -62,6 +62,7 @@ pub mod party_settings;
 pub mod picture_crop;
 pub mod profile_card;
 pub mod prompts;
+pub mod qr;
 pub mod room_stage;
 pub mod settings;
 pub mod settings_account;

@@ -17,6 +17,8 @@ pub enum Prompt {
     Pick(Picker),
     /// The name someone goes by in a party.
     Nickname(Nickname),
+    /// A join link as a QR code, for a phone to scan.
+    JoinQr(JoinQr),
 }
 
 impl Prompt {
@@ -28,7 +30,7 @@ impl Prompt {
             Self::Nickname(nickname) => Some(&nickname.name),
             // The search field of a list of people.
             Self::Pick(picker) if picker.searchable() => Some(&picker.search),
-            Self::JoinCode(_) | Self::Confirm(_) | Self::Pick(_) => None,
+            Self::JoinCode(_) | Self::Confirm(_) | Self::Pick(_) | Self::JoinQr(_) => None,
         }
     }
 
@@ -39,7 +41,7 @@ impl Prompt {
             Self::RenameChannel(rename) => rename.name = name,
             Self::Nickname(nickname) => nickname.name = name,
             Self::Pick(picker) if picker.searchable() => picker.search = name,
-            Self::JoinCode(_) | Self::Confirm(_) | Self::Pick(_) => {}
+            Self::JoinCode(_) | Self::Confirm(_) | Self::Pick(_) | Self::JoinQr(_) => {}
         }
     }
 }
@@ -73,6 +75,16 @@ pub struct RenameChannel {
     pub channel: AdminChannel,
     /// The text in the name field.
     pub name: String,
+}
+
+/// A join link shown as a QR code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JoinQr {
+    /// The link the code holds: the address, the join code and the
+    /// party's key.
+    pub link: String,
+    /// The party it lets into.
+    pub party: String,
 }
 
 /// Whose name in a party a dialog changes.
