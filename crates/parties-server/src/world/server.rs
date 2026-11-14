@@ -1,0 +1,755 @@
+//! The requests of the area "Server": the runtime settings, join codes,
+//! the claim of ownership and the statistics
+//! (`docs/rust-rewrite/03-protocol-v2.md` section 5.4,
+//! `docs/rust-rewrite/07-server-management.md`,
+//! `docs/rust-rewrite/13-profiles-access-and-hardware-keys.md` section 5).
+//!
+//! Settings are validated one by one and against each other; a refusal
+//! names the field (`docs/rust-rewrite/07-server-management.md` section 9).
+//! What the host fixed is a ceiling no setting passes.
+//!
+//! A join code is shown once, in the response to `CreateJoinCode`. The
+//! server keeps a hash of it.
+//!
+//! A server without an owner can be claimed once: the host asks the world
+//! for a token ([`World::issue_owner_claim`]) and shows it as a link; the
+//! member who presents it with `ClaimOwnership` becomes the owner. The
+//! world keeps a hash of the token and when it expires. Who owns a server
+//! that has an owner is decided on its host (decision D-27).
+//!
+//! `FetchServerStats` is answered with the figures the world knows. The
+//! network part fills in the three it alone knows before it sends the
+//! response: `unauthenticated_connections`, `ingress_bps`, `egress_bps`
+//! (`gate::completed_by_connection`).
+
+use std::collections::BTreeSet;
+
+use parties_identity::JoinCode;
+use parties_identity::handshake::{PASSWORD_KEY_LEN, PasswordKdfParams};
+use parties_identity::level::MAX_IDENTITY_LEVEL;
+use parties_perm::{ChannelId, Permissions, RoleId, Timestamp, check_assign_role, require};
+use parties_proto::ids::JoinCodeId;
+use parties_proto::limits::{
+    DEFAULT_JOIN_CODE_LIFETIME, MAX_JOIN_CODE_USES, MAX_MESSAGE_CHARS_CEILING,
+    MIN_AUDIT_RETENTION_DAYS, OWNER_CLAIM_TOKEN_LIFETIME,
+};
+use parties_proto::text;
+use parties_proto::v2::{self, response::Payload};
+use sha2::{Digest, Sha256};
+
+use super::access::{Authorized, Perm, Reject, Reply, field};
+use super::admission::join_code_hash;
+use super::moderation::HostError;
+use super::{Scope, World};
+use crate::audit::{AuditAction, AuditChanges, AuditTarget};
+use crate::bounds::{
+    MAX_AFK_TIMEOUT_SECONDS, MAX_JOIN_CODE_LIFETIME_SECONDS, MAX_JOIN_CODE_ROLES, MAX_JOIN_CODES,
+    MAX_NEW_MEMBER_PERIOD_MS, MAX_RETENTION_DAYS, MAX_SLOW_MODE_SECONDS,
+    MIN_JOIN_CODE_LIFETIME_SECONDS,
+};
+use crate::model::{
+    CLAIM_TOKEN_LEN, ChannelKind, JoinCodeRecord, JoinCodeStatus, OwnerClaim, limits_to_json,
+};
+use crate::outcome::Outcome;
+use crate::routing::TrackKind;
+use crate::settings::{
+    JoinPassword, JoinPolicy, QueryVisibility, Settings, caps_from_wire, new_members_from_wire,
+};
+
+/// The domain label of the stored form of a claim token.
+const CLAIM_HASH_LABEL: &[u8] = b"parties-owner-claim-v1";
+
+/// The stored form of a claim token: SHA-256 over a domain label, a zero
+/// byte and the token.
+fn claim_hash(token: &[u8]) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(CLAIM_HASH_LABEL);
+    hasher.update([0]);
+    hasher.update(token);
+    hasher.finalize().into()
+}
+
+/// A retention in days: 0 keeps, and nothing is kept longer than ten
+/// years by a number.
+fn retention(field: &str, days: u32, floor: u32) -> Result<u32, Reject> {
+    if days != 0 && days < floor {
+        return Err(Reject::invalid(&format!("{field}: less than {floor} days")));
+    }
+    if days > MAX_RETENTION_DAYS {
+        return Err(Reject::invalid(&format!("{field}: more than ten years")));
+    }
+    Ok(days)
+}
+
+/// How often a new join code is drawn again when its hash is taken. With
+/// fifty random bits a second draw is already not expected to happen.
+const JOIN_CODE_DRAWS: usize = 4;
+
+impl World {
+    /// A channel a setting may name: one the member who asks can see, of
+    /// the kind the setting needs. 0 stands for none.
+    fn setting_channel(
+        &self,
+        auth: &Authorized,
+        id: u64,
+        field: &str,
+        voice_only: bool,
+    ) -> Result<Option<ChannelId>, Reject> {
+        if id == 0 {
+            return Ok(None);
+        }
+        let id = ChannelId(id);
+        let channel = self
+            .d
+            .channels
+            .get(&id)
+            .filter(|_| self.session_sees(auth.session(), id))
+            .ok_or_else(Reject::not_found)?;
+        let fits = match channel.kind {
+            ChannelKind::Category => false,
+            ChannelKind::Voice => true,
+            ChannelKind::Text => !voice_only,
+        };
+        if !fits {
+            return Err(Reject::invalid(&format!(
+                "{field}: not a channel of the kind this setting needs"
+            )));
+        }
+        Ok(Some(id))
+    }
+
+    /// `UpdateServerSettings`: the runtime settings.
+    pub(super) fn update_server_settings(
+        &mut self,
+        auth: &Authorized,
+        request: &v2::UpdateServerSettings,
+        reason: &str,
+    ) -> Result<Reply, Reject> {
+        let current = self.d.settings.clone();
+        if request.base_revision != current.revision {
+            let settings = self.settings_for(auth.session());
+            return Err(
+                Reject::conflict("the settings changed in the meantime").with_payload(Some(
+                    Payload::UpdateServerSettings(v2::UpdateServerSettingsResult { settings }),
+                )),
+            );
+        }
+
+        let mut next = current.clone();
+        let mut changes = AuditChanges::new();
+        if let Some(value) = &request.name {
+            next.name = field("name", text::server_name(value))?;
+        }
+        if let Some(value) = &request.description {
+            next.description = field("description", text::description(value))?;
+        }
+        if let Some(value) = request.default_channel_id {
+            next.default_channel =
+                self.setting_channel(auth, value, "default_channel_id", false)?;
+        }
+        if let Some(value) = request.afk_channel_id {
+            next.afk_channel = self.setting_channel(auth, value, "afk_channel_id", true)?;
+        }
+        if let Some(value) = request.afk_timeout_seconds {
+            if value > MAX_AFK_TIMEOUT_SECONDS {
+                return Err(Reject::invalid("afk_timeout_seconds: more than a day"));
+            }
+            next.afk_timeout_seconds = value;
+        }
+        if let Some(value) = request.join_policy {
+            next.join_policy = JoinPolicy::from_wire(value)
+                .ok_or_else(|| Reject::invalid("join_policy: unknown"))?;
+        }
+        if let Some(password) = &request.join_password {
+            let kdf = password
+                .kdf
+                .as_ref()
+                .ok_or_else(|| Reject::invalid("join_password: no parameters"))?;
+            if kdf.algorithm != v2::KdfAlgorithm::Argon2id as i32 {
+                return Err(Reject::invalid("join_password: unknown algorithm"));
+            }
+            // The bounds keep a proof from being cheap to attack and a
+            // client from being exhausted
+            // (docs/rust-rewrite/04-connection-security.md section 5.3).
+            let params =
+                PasswordKdfParams::new(kdf.memory_kib, kdf.iterations, kdf.parallelism, &kdf.salt)
+                    .map_err(|error| Reject::invalid(&format!("join_password: {error}")))?;
+            let key = <[u8; PASSWORD_KEY_LEN]>::try_from(password.key.as_ref())
+                .map_err(|_| Reject::invalid("join_password: the key does not have 32 bytes"))?;
+            next.join_password = Some(JoinPassword::new(params, key));
+            changes.secret("join_password");
+        }
+        if let Some(value) = request.min_identity_level {
+            if value > MAX_IDENTITY_LEVEL {
+                return Err(Reject::invalid("min_identity_level: more than 256"));
+            }
+            next.min_identity_level = value;
+        }
+        if let Some(policy) = &request.new_members {
+            let policy = new_members_from_wire(policy)
+                .ok_or_else(|| Reject::invalid("new_members: the mask has bit 63 set"))?;
+            if policy.period_ms > MAX_NEW_MEMBER_PERIOD_MS {
+                return Err(Reject::invalid(
+                    "new_members: a period of more than 30 days",
+                ));
+            }
+            next.new_members = policy;
+        }
+        if let Some(value) = request.max_members {
+            next.max_members = value;
+        }
+        if let Some(value) = request.max_sessions {
+            if value > self.config.max_sessions {
+                return Err(Reject::invalid(
+                    "max_sessions: above the ceiling of the host",
+                ));
+            }
+            next.max_sessions = value;
+        }
+        if let Some(value) = request.max_sessions_per_member {
+            next.max_sessions_per_member = value;
+        }
+        if let Some(value) = request.query_visibility {
+            next.query_visibility = QueryVisibility::from_wire(value)
+                .ok_or_else(|| Reject::invalid("query_visibility: unknown"))?;
+        }
+        if let Some(caps) = &request.limit_caps {
+            next.limit_caps = caps_from_wire(caps);
+        }
+        if let Some(value) = request.speaker_limit {
+            next.speaker_limit = value;
+        }
+        if let Some(value) = request.pictures_enabled {
+            next.pictures_enabled = value;
+        }
+        if let Some(value) = request.show_last_seen {
+            next.show_last_seen = value;
+        }
+        if let Some(value) = request.max_join_code_lifetime_seconds {
+            if !(MIN_JOIN_CODE_LIFETIME_SECONDS..=MAX_JOIN_CODE_LIFETIME_SECONDS).contains(&value) {
+                return Err(Reject::invalid(
+                    "max_join_code_lifetime_seconds: between a minute and a year",
+                ));
+            }
+            next.max_join_code_lifetime_seconds = value;
+        }
+        if let Some(value) = request.max_unused_join_codes_per_member {
+            next.max_unused_join_codes_per_member = value;
+        }
+        if let Some(value) = request.max_message_chars {
+            if value > MAX_MESSAGE_CHARS_CEILING {
+                return Err(Reject::invalid("max_message_chars: more than 8000"));
+            }
+            next.max_message_chars = value;
+        }
+        if let Some(value) = request.default_slow_mode_seconds {
+            if value > MAX_SLOW_MODE_SECONDS {
+                return Err(Reject::invalid(
+                    "default_slow_mode_seconds: more than six hours",
+                ));
+            }
+            next.default_slow_mode_seconds = value;
+        }
+        if let Some(value) = request.message_retention_days {
+            next.message_retention_days = retention("message_retention_days", value, 0)?;
+        }
+        if let Some(value) = request.file_retention_days {
+            next.file_retention_days = retention("file_retention_days", value, 0)?;
+        }
+        if let Some(value) = request.file_storage_quota {
+            let ceiling = self.config.max_file_storage;
+            if ceiling != 0 && value > ceiling {
+                return Err(Reject::invalid(
+                    "file_storage_quota: above the ceiling of the host",
+                ));
+            }
+            next.file_storage_quota = value;
+        }
+        if let Some(value) = request.audit_retention_days {
+            next.audit_retention_days =
+                retention("audit_retention_days", value, MIN_AUDIT_RETENTION_DAYS)?;
+        }
+
+        // Settings that depend on each other.
+        if next.join_policy == JoinPolicy::Password && next.join_password.is_none() {
+            return Err(Reject::invalid(
+                "join_policy: the password policy needs a join password",
+            ));
+        }
+        if next == current {
+            return Ok(Reply::Settings);
+        }
+        next.revision += 1;
+        record_settings(&mut changes, &current, &next);
+        let entry = self.audit_by(
+            auth,
+            AuditAction::ServerUpdated,
+            AuditTarget::Server,
+            changes,
+            reason,
+        );
+        self.persist(|tx| {
+            tx.put_settings(&next)?;
+            tx.audit(&entry)
+        })?;
+
+        let resolution_changed =
+            next.new_members != current.new_members || next.limit_caps != current.limit_caps;
+        let routing_changed = next.speaker_limit != current.speaker_limit;
+        let retention_changed = (
+            next.message_retention_days,
+            next.file_retention_days,
+            next.file_storage_quota,
+            next.audit_retention_days,
+        ) != (
+            current.message_retention_days,
+            current.file_retention_days,
+            current.file_storage_quota,
+            current.audit_retention_days,
+        );
+        self.d.settings = next;
+        self.emit_settings();
+        if retention_changed {
+            self.retention_changed();
+        }
+        if resolution_changed {
+            self.touch_perms(Scope::All, Scope::All);
+            self.deadline = None;
+        }
+        if routing_changed {
+            self.routing_dirty = true;
+        }
+        Ok(Reply::Settings)
+    }
+
+    /// `CreateJoinCode`: a code that admits new identities, single-use
+    /// unless the member holds `ManageJoinCodes`, with roles the member
+    /// could assign anyway (H3, H4).
+    pub(super) fn create_join_code(
+        &mut self,
+        auth: &Authorized,
+        request: &v2::CreateJoinCode,
+        reason: &str,
+    ) -> Result<Reply, Reject> {
+        let now = self.now;
+        let user = auth.user();
+        let label = field("label", text::label(&request.label))?;
+        let max_uses = request.max_uses.max(1);
+        if max_uses > 1 {
+            require(auth.held(), Permissions::MANAGE_JOIN_CODES)?;
+        }
+        if max_uses > MAX_JOIN_CODE_USES {
+            return Err(Reject::invalid("max_uses: more than a code can have"));
+        }
+        let longest = self.d.settings.max_join_code_lifetime_seconds;
+        let lifetime = match request.lifetime_seconds {
+            0 => u32::try_from(DEFAULT_JOIN_CODE_LIFETIME.as_secs())
+                .unwrap_or(longest)
+                .min(longest),
+            seconds if seconds > longest => {
+                return Err(Reject::invalid(
+                    "lifetime_seconds: longer than the server allows",
+                ));
+            }
+            seconds => seconds,
+        };
+
+        let roles: BTreeSet<RoleId> = request.role_ids.iter().map(|id| RoleId(*id)).collect();
+        if roles.len() != request.role_ids.len() {
+            return Err(Reject::invalid("role_ids: a role is named twice"));
+        }
+        if roles.len() > MAX_JOIN_CODE_ROLES {
+            return Err(Reject::invalid("role_ids: too many"));
+        }
+        let actor = self
+            .perm(user)
+            .ok_or_else(|| Reject::precondition("the session has no member"))?;
+        // Whoever redeems the code is a new member without a role.
+        let newcomer = Perm::stranger(&self.d, self.everyone);
+        for role in &roles {
+            let role = self.d.roles.get(role).ok_or_else(Reject::not_found)?;
+            check_assign_role(
+                &actor.member(),
+                &newcomer.member(),
+                actor.server(),
+                now,
+                &role.role,
+            )?;
+        }
+
+        let cap =
+            usize::try_from(self.d.settings.max_unused_join_codes_per_member).unwrap_or(usize::MAX);
+        let unused = self
+            .d
+            .join_codes
+            .values()
+            .filter(|code| code.creator == user && code.status(now) == JoinCodeStatus::Active)
+            .count();
+        if cap > 0 && unused >= cap {
+            return Err(Reject::limit(
+                "the member holds as many unused join codes as the server allows",
+            ));
+        }
+        if self.d.join_codes.len() >= MAX_JOIN_CODES {
+            return Err(Reject::limit("the server keeps no more join codes"));
+        }
+
+        let mut drawn = None;
+        for _ in 0..JOIN_CODE_DRAWS {
+            let code = JoinCode::generate();
+            let hash = join_code_hash(&code);
+            if !self.codes.contains_key(&hash) {
+                drawn = Some((code, hash));
+                break;
+            }
+        }
+        let Some((code, code_hash)) = drawn else {
+            return Err(Reject::internal());
+        };
+        let record = JoinCodeRecord {
+            id: JoinCodeId(self.next_id()),
+            code_hash,
+            label,
+            creator: user,
+            max_uses,
+            expires_at: Timestamp(now.0.saturating_add(u64::from(lifetime) * 1000)),
+            revoked_at: None,
+            roles: roles.into_iter().collect(),
+            redeemed_by: Vec::new(),
+        };
+        let id = record.id;
+        let mut changes = AuditChanges::new();
+        changes.set("label", &record.label);
+        changes.set("max_uses", max_uses);
+        changes.set("expires_at_ms", record.expires_at.0);
+        if !record.roles.is_empty() {
+            changes.set(
+                "roles",
+                record
+                    .roles
+                    .iter()
+                    .map(|role| role.0.to_string())
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
+        }
+        let mut entry = self.audit_by(
+            auth,
+            AuditAction::JoinCodeCreated,
+            AuditTarget::JoinCode(id),
+            changes,
+            reason,
+        );
+        entry.target_name.clone_from(&record.label);
+        self.persist(|tx| {
+            tx.put_join_code(&record)?;
+            tx.audit(&entry)
+        })?;
+        let join_code = self.wire_join_code(&record);
+        self.codes.insert(code_hash, id);
+        self.d.join_codes.insert(id, record);
+        self.deadline = None;
+        self.emit_join_code(id);
+        Ok(Reply::from(Payload::CreateJoinCode(
+            v2::CreateJoinCodeResult {
+                join_code: Some(join_code),
+                code: code.expose_compact().as_str().to_owned(),
+            },
+        )))
+    }
+
+    /// `RevokeJoinCode`: a code that is still active stops admitting
+    /// anyone. One's own code needs no permission, someone else's needs
+    /// `ManageJoinCodes`.
+    pub(super) fn revoke_join_code(
+        &mut self,
+        auth: &Authorized,
+        request: v2::RevokeJoinCode,
+        reason: &str,
+    ) -> Result<Reply, Reject> {
+        let id = JoinCodeId(request.join_code_id);
+        let mut record = self
+            .d
+            .join_codes
+            .get(&id)
+            .cloned()
+            .ok_or_else(Reject::not_found)?;
+        if record.creator != auth.user() {
+            require(auth.held(), Permissions::MANAGE_JOIN_CODES)?;
+        }
+        if record.status(self.now) != JoinCodeStatus::Active {
+            return Err(Reject::precondition("the join code is no longer active"));
+        }
+        record.revoked_at = Some(self.now);
+        let entry = self.audit_by(
+            auth,
+            AuditAction::JoinCodeRevoked,
+            AuditTarget::JoinCode(id),
+            AuditChanges::new(),
+            reason,
+        );
+        self.persist(|tx| {
+            tx.put_join_code(&record)?;
+            tx.audit(&entry)
+        })?;
+        self.d.join_codes.insert(id, record);
+        self.emit_join_code(id);
+        Ok(Reply::Empty)
+    }
+
+    // ------------------------------------------------------------------
+    // Ownership
+    // ------------------------------------------------------------------
+
+    /// Opens the claim of ownership of a server that has no owner and
+    /// returns its token: 32 random bytes, good for a day and for one
+    /// claim. The executable shows it once, as the claim link of its first
+    /// start (`docs/rust-rewrite/07-server-management.md` section 2). The
+    /// world keeps a hash. Asking again replaces the claim that was open.
+    ///
+    /// A claim is for a server whose host names no owner key. Where the
+    /// configuration names one, the configuration decides again at every
+    /// start (decision D-27): the account that holds that key is the
+    /// owner, whoever claimed in between.
+    ///
+    /// The claim makes a member the owner; it admits nobody. A new
+    /// identity still needs what the join policy asks for.
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::FailedPrecondition`] when the server has an owner,
+    /// [`HostError::NoRandomness`] when the operating system gave no
+    /// random bytes, [`HostError::Storage`] when the database failed.
+    pub fn issue_owner_claim(
+        &mut self,
+        now: Timestamp,
+    ) -> (Result<[u8; CLAIM_TOKEN_LEN], HostError>, Outcome) {
+        self.begin(now);
+        let result = self.issue_owner_claim_inner();
+        (result, self.finish())
+    }
+
+    fn issue_owner_claim_inner(&mut self) -> Result<[u8; CLAIM_TOKEN_LEN], HostError> {
+        if self.d.owner.is_some() {
+            return Err(HostError::FailedPrecondition);
+        }
+        let mut token = [0; CLAIM_TOKEN_LEN];
+        getrandom::fill(&mut token).map_err(|_| HostError::NoRandomness)?;
+        let lifetime = u64::try_from(OWNER_CLAIM_TOKEN_LIFETIME.as_millis()).unwrap_or(u64::MAX);
+        let claim = OwnerClaim {
+            token_hash: claim_hash(&token),
+            expires_at: Timestamp(self.now.0.saturating_add(lifetime)),
+        };
+        self.persist(|tx| tx.put_claim(Some(&claim)))
+            .map_err(|_| HostError::Storage)?;
+        self.d.claim = Some(claim);
+        Ok(token)
+    }
+
+    /// `ClaimOwnership`: the member becomes the owner of a server that has
+    /// none, with the token of the claim. The token is spent by it.
+    pub(super) fn claim_ownership(
+        &mut self,
+        auth: &Authorized,
+        request: &v2::ClaimOwnership,
+        reason: &str,
+    ) -> Result<Reply, Reject> {
+        let user = auth.user();
+        if self.d.owner.is_some() {
+            return Err(Reject::conflict("the server has an owner"));
+        }
+        // A token that is wrong, spent or expired: all the same to whoever
+        // presents it.
+        let open = self
+            .d
+            .claim
+            .filter(|claim| claim.expires_at > self.now)
+            .filter(|claim| {
+                request.token.len() == CLAIM_TOKEN_LEN
+                    && claim.token_hash == claim_hash(&request.token)
+            });
+        if open.is_none() {
+            return Err(Reject::not_found());
+        }
+        let mut entry = self.owner_entry(Some(user), Some(user));
+        reason.clone_into(&mut entry.reason);
+        self.persist(|tx| {
+            tx.put_owner(Some(user))?;
+            tx.put_claim(None)?;
+            tx.audit(&entry)
+        })?;
+        self.d.owner = Some(user);
+        self.d.claim = None;
+        self.emit_owner();
+        // The owner holds every permission and sees every channel.
+        self.touch_perms(Scope::All, Scope::All);
+        Ok(Reply::Empty)
+    }
+
+    // ------------------------------------------------------------------
+    // Statistics
+    // ------------------------------------------------------------------
+
+    /// `FetchServerStats`: the figures the world knows. The three the
+    /// network part knows are left 0 for it to fill in.
+    pub(super) fn fetch_server_stats(&mut self) -> Result<Reply, Reject> {
+        let count = |count: usize| u32::try_from(count).unwrap_or(u32::MAX);
+        let message_count = self.read(|storage| storage.message_count())?;
+        let database_bytes = self.read(|storage| storage.database_bytes())?;
+        let (attachment_count, attachment_bytes) =
+            self.read(|storage| storage.attachment_stats())?;
+        let audio = |kind: TrackKind| {
+            matches!(
+                kind,
+                TrackKind::Voice | TrackKind::AuxAudio | TrackKind::ScreenAudio
+            )
+        };
+        let audio_tracks = self
+            .tracks
+            .values()
+            .filter(|track| audio(track.kind))
+            .count();
+        Ok(Reply::from(Payload::FetchServerStats(
+            v2::FetchServerStatsResult {
+                server_version: env!("CARGO_PKG_VERSION").to_owned(),
+                started_at_ms: self.started_at.0,
+                sessions: count(self.sessions.len()),
+                unauthenticated_connections: 0,
+                members: count(self.d.members.len()),
+                members_online: count(
+                    self.online
+                        .values()
+                        .filter(|online| !online.sessions.is_empty())
+                        .count(),
+                ),
+                active_voice_channels: count(self.rooms.len()),
+                voice_participants: count(self.rooms.values().map(BTreeSet::len).sum()),
+                audio_tracks: count(audio_tracks),
+                video_tracks: count(self.tracks.len() - audio_tracks),
+                ingress_bps: 0,
+                egress_bps: 0,
+                message_count,
+                database_bytes,
+                attachment_count,
+                attachment_bytes,
+                host: Some(self.config.to_wire()),
+            },
+        )))
+    }
+}
+
+/// The changed settings, for the audit entry. The join password is a
+/// secret and was recorded as "changed" where it was read.
+fn record_settings(changes: &mut AuditChanges, before: &Settings, after: &Settings) {
+    let channel = |channel: Option<ChannelId>| channel.map_or(0, |channel| channel.0);
+    changes.change("name", &before.name, &after.name);
+    changes.change("description", &before.description, &after.description);
+    changes.change(
+        "default_channel_id",
+        &channel(before.default_channel),
+        &channel(after.default_channel),
+    );
+    changes.change(
+        "afk_channel_id",
+        &channel(before.afk_channel),
+        &channel(after.afk_channel),
+    );
+    changes.change(
+        "afk_timeout_seconds",
+        &before.afk_timeout_seconds,
+        &after.afk_timeout_seconds,
+    );
+    changes.change(
+        "join_policy",
+        &format!("{:?}", before.join_policy),
+        &format!("{:?}", after.join_policy),
+    );
+    changes.change(
+        "min_identity_level",
+        &before.min_identity_level,
+        &after.min_identity_level,
+    );
+    changes.change(
+        "new_members.period_ms",
+        &before.new_members.period_ms,
+        &after.new_members.period_ms,
+    );
+    changes.change(
+        "new_members.require_role",
+        &before.new_members.require_role,
+        &after.new_members.require_role,
+    );
+    changes.change(
+        "new_members.restricted",
+        &before.new_members.restricted.bits(),
+        &after.new_members.restricted.bits(),
+    );
+    changes.change("max_members", &before.max_members, &after.max_members);
+    changes.change("max_sessions", &before.max_sessions, &after.max_sessions);
+    changes.change(
+        "max_sessions_per_member",
+        &before.max_sessions_per_member,
+        &after.max_sessions_per_member,
+    );
+    changes.change(
+        "query_visibility",
+        &format!("{:?}", before.query_visibility),
+        &format!("{:?}", after.query_visibility),
+    );
+    changes.change(
+        "limit_caps",
+        &limits_to_json(&before.limit_caps, u32::MAX),
+        &limits_to_json(&after.limit_caps, u32::MAX),
+    );
+    changes.change("speaker_limit", &before.speaker_limit, &after.speaker_limit);
+    changes.change(
+        "pictures_enabled",
+        &before.pictures_enabled,
+        &after.pictures_enabled,
+    );
+    changes.change(
+        "show_last_seen",
+        &before.show_last_seen,
+        &after.show_last_seen,
+    );
+    changes.change(
+        "max_join_code_lifetime_seconds",
+        &before.max_join_code_lifetime_seconds,
+        &after.max_join_code_lifetime_seconds,
+    );
+    changes.change(
+        "max_unused_join_codes_per_member",
+        &before.max_unused_join_codes_per_member,
+        &after.max_unused_join_codes_per_member,
+    );
+    changes.change(
+        "max_message_chars",
+        &before.max_message_chars,
+        &after.max_message_chars,
+    );
+    changes.change(
+        "default_slow_mode_seconds",
+        &before.default_slow_mode_seconds,
+        &after.default_slow_mode_seconds,
+    );
+    changes.change(
+        "message_retention_days",
+        &before.message_retention_days,
+        &after.message_retention_days,
+    );
+    changes.change(
+        "file_retention_days",
+        &before.file_retention_days,
+        &after.file_retention_days,
+    );
+    changes.change(
+        "file_storage_quota",
+        &before.file_storage_quota,
+        &after.file_storage_quota,
+    );
+    changes.change(
+        "audit_retention_days",
+        &before.audit_retention_days,
+        &after.audit_retention_days,
+    );
+}

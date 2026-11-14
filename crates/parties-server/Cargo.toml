@@ -1,0 +1,47 @@
+[package]
+name = "parties-server"
+description = "Server library of Parties 2.0, part 1: storage and the world. Members, roles, channels, chat, moderation, admission, authorization, visibility and the routing table, as plain values without sockets."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# The wire schema: requests, responses, events, the state snapshot and how it
+# is split into frames, the pages of bulk requests, the rules for text, limits.
+parties-proto = { path = "../parties-proto" }
+# Every authorization decision: resolution, hierarchy rules, limits.
+parties-perm = { path = "../parties-perm" }
+# Keys, the password proof, join codes, the identity level, key links. The
+# random-number generator is needed for new join codes.
+parties-identity = { path = "../parties-identity" }
+# Only its types, no socket: the verified login the handshake hands over
+# (`AdmissionRequest`) and the refusals (`Refusal`).
+parties-transport = { path = "../parties-transport" }
+# SQLite (MIT). `bundled` compiles SQLite itself with the C compiler of the
+# host, so a server needs no system library; `cache` keeps prepared
+# statements between calls.
+rusqlite = { version = "0.42", default-features = false, features = ["bundled", "cache"] }
+# SHA-256 and SHA-512 (MIT OR Apache-2.0): the stored form of a join code and
+# of an ownership claim token, and the check of a profile picture against the
+# hash it was announced with.
+sha2 = { version = "0.11", default-features = false }
+# JSON (MIT OR Apache-2.0): the limits column of a role, the caps of a
+# channel, the `changes` of an audit entry, the mentions of a message.
+serde_json = { version = "1", default-features = false, features = ["std"] }
+# Random bytes from the operating system (MIT OR Apache-2.0): upload tokens
+# and the token of an ownership claim.
+getrandom = { version = "0.4", default-features = false }
+# Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
+thiserror = { version = "2", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+# Property tests: no sequence of requests makes storage and world disagree,
+# and no event reaches a session that may not see its channel.
+proptest = { version = "1", default-features = false, features = ["std"] }
+# A second connection to a database file, to make a write of the world fail.
+rusqlite = { version = "0.42", default-features = false, features = ["bundled"] }

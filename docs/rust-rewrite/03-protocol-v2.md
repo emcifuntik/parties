@@ -295,14 +295,14 @@ Every text channel has a chat, and so has every voice channel.
 | Part of a message | Rule |
 |---|---|
 | Id | Time-sortable: it says when the message was sent, and the messages of a channel sort by id |
-| Author | A member; none for a message the server wrote and for one whose author deleted their account |
+| Author | A member; none for a message the server wrote and for one whose author is no longer a member |
 | Text | Kept as sent (section 9, "Text"). A message has text that is more than white space, or an attachment |
 | Reply | The id of the message answered, in the same channel. The server adds a copy of what the line above a reply shows: author, the first 100 characters, whether it has attachments, whether it was deleted since |
 | Attachments | At most 10, each uploaded first (section 7): name, size, media type as the server found it, SHA-512, and the pixel size the uploader stated as a layout hint |
 | Reactions | At most 20 different emoji per message, each with a count and whether the reader is among them |
 | Mentions | Lists of members and roles, and "everyone". The server never parses the text: a mention is what the lists say. In the text its place is written `<@id>` for a member and `<@&id>` for a role, the id in decimal. Mentioning everyone, or a role that is not mentionable, needs `MentionEveryone`. At most 50 members and roles together |
 | Marks | When the text was last edited; whether the message is pinned (at most 50 per channel) |
-| System message | Written by the server, with a typed notice in place of text. 2.0 has one: a member joined, with the member whose join code they used |
+| System message | Written by the server, with a typed notice in place of text. 2.0 has one: a member joined, with the member whose join code they used. It is posted in the server's default channel, when the server has one |
 
 A deleted message is never sent again: not in history, not in search, not
 among the pins. A reply to it keeps a reference that says "deleted".

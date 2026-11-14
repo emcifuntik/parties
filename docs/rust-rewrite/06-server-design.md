@@ -255,17 +255,17 @@ binary; the server backs up the database file before applying one.
 |---|---|
 | `users` | Display name, nickname, joined and last-seen times, identity level, picture hash, moderation state |
 | `user_keys` | The identity keys of an account, each with a label and the time of its last use ([13](13-profiles-access-and-hardware-keys.md) section 6.4) |
-| `pictures` | The profile pictures the server holds, by hash ([13](13-profiles-access-and-hardware-keys.md) section 3) |
+| `pictures` | The profile pictures the server holds, by hash, with their bytes ([13](13-profiles-access-and-hardware-keys.md) section 3) |
 | `roles`, `member_roles`, `overwrites` | See [05](05-permissions-and-roles.md) section 11 |
 | `channels` | Kind, parent, position, name, topic, user limit, bitrate, slow mode, flags, revision |
-| `messages` | Channel, author, text, reply-to, edited time, deleted flag |
+| `messages`, `message_mentions` | Channel, author, text, reply-to, mentions, edited time, pinned. A deleted message is a deleted row |
 | `messages_fts` | Full-text index over `messages` |
-| `attachments` | Message, name, size, detected media type, storage key, state |
+| `attachments` | Message, name, size, detected media type, state; the id is the storage key. An upload that no message names yet is a row without a message |
 | `reactions` | Message, user, emoji |
-| `read_states` | Per user and channel: last read message, mention count |
+| `read_states` | Per user and channel: last read message. Unread mentions are counted from `message_mentions` |
 | `join_codes` | Hashed code, label, creator, uses and use limit, expiry, roles granted, who redeemed it |
 | `join_requests` | Pending approvals |
-| `bans` | Identity and/or address range, reason, actor, expiry |
+| `bans`, `ban_keys` | The name and the keys of the removed member and/or an address range, reason, actor, expiry |
 | `audit_log` | Actor, action, target, changes, reason, time |
 | `server_settings` | Runtime settings, with a revision counter |
 | `address_events` | Short-lived records for rate limiting and bans, expired on schedule |
@@ -273,11 +273,12 @@ binary; the server backs up the database file before applying one.
 All identifiers are the 64-bit time-sortable ids from the protocol.
 
 The first migration (2026-11-14) creates the tables of members, roles,
-channels, join codes, bans, the audit log, the settings and the pictures.
-`messages`, `messages_fts`, `attachments`, `reactions`, `read_states`,
-`join_requests` and `address_events` are added by later migrations, with the
-code that uses them. A ban keeps the account it names: roles and history
-belong to the account, and the member is back when the ban ends.
+channels, join codes, bans, the audit log, the settings, the pictures and
+the chat. `join_requests` and `address_events` are added by later
+migrations, with the code that uses them. A banned member is removed
+([03](03-protocol-v2.md) section 5.4), so a ban keeps what refuses them
+until it ends: the name they had, the keys of their account and, when the
+ban says so, the address they last connected from.
 
 ### 7.2 Files
 
