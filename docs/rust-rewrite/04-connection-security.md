@@ -118,6 +118,11 @@ list. The words are for people to compare; a pin is always the whole key.
 | Self-signed (default) | Self-signed with the identity key, generated automatically | The key must match a pin |
 | CA-issued | Operator-supplied chain for a host name, reloadable without restart | Standard WebPKI validation of the host name; the identity key is still proven in `HelloAck` and pinned on first contact |
 
+A self-signed certificate is made from the identity key alone, so it is the
+same on every start and only the key has to be stored. A client checks
+nothing in it but the key: neither its names nor its validity period. It
+sends no server name either, because in this mode a name means nothing.
+
 How a pin is obtained, in order of preference:
 
 1. **From a join link or QR code.** Links have the form
@@ -129,7 +134,9 @@ How a pin is obtained, in order of preference:
 2. **From a previous connection** (the stored pin).
 3. **Confirmed by the user.** When neither exists, the client finishes the
    handshake, sends nothing, and shows the server's six words with the choice
-   to trust or cancel. Nothing is trusted silently.
+   to trust or cancel. Nothing is trusted silently. The server's deadline to
+   authenticate keeps running meanwhile; a client whose user took longer
+   connects again, with the accepted key as its pin.
 
 A pinned server that presents a different key is a hard failure. The connect
 path offers no "accept anyway" button. Re-pinning is a deliberate action in
@@ -143,7 +150,10 @@ rotation = Sign(old_key, "parties-server-rotation-v1" || 0x00 || old_key || new_
 A server that changed its key more than once presents all its statements (at
 most 32), and the client follows them from its pin (at most 16 in a row). A
 statement is as trustworthy as the old key: it serves a planned change and is
-no help once the old key has been stolen.
+no help once the old key has been stolen. The pin is checked inside the TLS
+handshake, before the server can send anything, so the statements have to
+reach the client another way. Which way is open; until it is settled a client
+follows only the statements it holds before it connects.
 
 Pins are stored per server record, keyed by the identity key, not by host
 name; a server that moves to a new address keeps its identity.

@@ -1,0 +1,37 @@
+[package]
+name = "parties-transport"
+description = "QUIC layer of Parties protocol 2.0: endpoints, server key pinning, the handshake, typed streams, framing and datagrams. The only crate that names the QUIC library."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+parties-proto = { path = "../parties-proto" }
+# Keys, the handshake proofs and the pin check. No random-number generator is
+# needed here: every key comes from the caller.
+parties-identity = { path = "../parties-identity", default-features = false }
+# QUIC (MIT OR Apache-2.0). `rustls-ring` selects rustls with the `ring`
+# provider, so a build needs a C compiler and neither cmake nor nasm. No
+# logging, no platform certificate verifier, no token bloom filter: trust is
+# the pinned key, and address-validation tokens are not handed out.
+quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+# TLS 1.3 (Apache-2.0 OR ISC OR MIT). Named for the certificate verifier, the
+# signing key of the server certificate and the two configurations. Without
+# the `tls12` feature the library holds no TLS 1.2 code at all.
+rustls = { version = "0.23.31", default-features = false, features = ["ring", "std"] }
+# The self-signed server certificate (MIT OR Apache-2.0). No crypto backend:
+# the certificate is signed by the identity key itself.
+rcgen = { version = "0.14", default-features = false }
+# Deadlines and `select!` (MIT). The runtime itself comes with quinn.
+tokio = { version = "1.44", default-features = false, features = ["macros", "time"] }
+# Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
+thiserror = { version = "2", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+# The tests run both ends of a connection in one process.
+tokio = { version = "1.44", default-features = false, features = ["macros", "rt", "sync", "time"] }

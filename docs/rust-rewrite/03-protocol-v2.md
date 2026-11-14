@@ -27,7 +27,8 @@ fixed roles, positional streams, hand-written serialization).
 0-RTT and resumption are off because early data is replayable and tickets add
 client-side state that has already caused a fail-open edge case in 1.x.
 Resumption can come back later as a pure latency optimisation; authentication
-never depends on it.
+never depends on it. For the same reason the server hands out no
+address-validation tokens (`NEW_TOKEN`); it validates an address with Retry.
 
 ## 2. What flows where
 
@@ -37,7 +38,7 @@ never depends on it.
 | Bulk requests: history, search, member pages, audit log | One bidirectional stream per request, type `0x01` | Client | Normal |
 | File upload / download | One bidirectional stream per transfer, types `0x02` / `0x03` | Client | Lowest |
 | Profile picture upload ([13](13-profiles-access-and-hardware-keys.md) section 3) | One bidirectional stream per upload, type `0x04` | Client | Lowest |
-| Video frames | One unidirectional stream per frame, type `0x10` | Publisher to server, server to viewer | Below control; keyframes above delta frames |
+| Video frames | One unidirectional stream per frame, type `0x10` | Publisher to server, server to viewer | Below control and above bulk; keyframes above delta frames |
 | Audio, keyframe requests | Datagrams | Both | Sent ahead of stream data, bounded queue |
 
 Every stream starts with its type as a QUIC variable-length integer. A peer
@@ -83,7 +84,8 @@ sequenceDiagram
 The server enforces a deadline of 10 seconds from accepting the connection to
 a successful `AuthResult`. Until then the connection may open exactly one
 bidirectional stream, no unidirectional streams, and its datagrams are
-dropped unread.
+dropped unread. That one stream must be the control stream: a first stream
+of any other type closes the connection with `PROTOCOL_VIOLATION`.
 
 ### 4.1 Channel binding
 
@@ -113,7 +115,8 @@ frame from the client until authentication has succeeded is a
 up to the last `Ready` is a `ServerHandshake` (`HelloAck`, `AuthResult` or
 `Ready`). The envelope of section 5.1 starts after that. A server that cannot
 serve the client's version answers `Hello` with the `AuthResult` refusal
-directly.
+directly. A wrapper that holds none of these messages, or a message out of
+this order, is a protocol violation.
 
 ```
 server_proof = Sign(server_identity_key,
@@ -139,7 +142,11 @@ both are specified in [13](13-profiles-access-and-hardware-keys.md).
 
 There is no timestamp and no clock dependency. A connection gets at most three
 `Authenticate` attempts; a failed attempt counts against the source address
-(see [04](04-connection-security.md) section 6).
+(see [04](04-connection-security.md) section 6). Only the refusal
+`JOIN_REQUIRED` leaves the connection open for another attempt. After any
+other refusal, and after the third attempt, the server closes the connection
+with `AUTH_FAILED`, once the client has acknowledged the `AuthResult` or one
+second has passed.
 
 A client that already trusts the server key from the TLS handshake (pinned
 self-signed key, or WebPKI with no pin on record) may send `Authenticate`
@@ -214,7 +221,8 @@ servers send the online members and page the rest on demand
 A snapshot that does not fit one control frame is sent as several `Ready`
 frames in a row, at most 16; every frame but the last has `more` set. The
 client appends the repeated fields in the order received; every other field
-is sent in one frame only.
+is sent in one frame only. A client that has not taken `AuthResult` and the
+whole snapshot within 30 seconds is closed with `SLOW_CONSUMER`.
 
 After `Ready`, the server sends events with a strictly increasing `seq`. The
 client applies them in order. `seq` is the server's own event counter:
@@ -290,7 +298,7 @@ ignored, so that a later minor version can append to it.
 | Codec | Opus, 48 kHz. Voice: mono, 20 ms frames, in-band FEC. Auxiliary and screen audio: stereo allowed |
 | Who receives | Voice and auxiliary tracks: every member in the channel who is not deafened. Screen audio: only subscribers of the linked video track |
 | Server drops audio when | The sender lacks `Speak` (or `UseAuxAudio` for auxiliary tracks), is self-muted, server-muted, or timed out; or the recipient's datagram queue is stale |
-| Send queue | Bounded in bytes per peer; when full the oldest datagrams are dropped. This is the 1.3 "datagram backlog" rule, enforced by the transport's send buffer plus an age check |
+| Send queue | Bounded in bytes per peer; when full the oldest datagrams are dropped. This takes the place of the 1.3 "datagram backlog" rule, which bounds the queue by count (32 datagrams on the client, 64 per peer on the server) and by the wait of its oldest datagram (200 ms), refuses **new** media datagrams while either is reached, and holds media off for 100 ms after such an episode has drained the queue (`DatagramSendBacklog`, ported in `parties-media`). Enforced by the transport's send buffer plus an age check |
 | Rate cap | At most 120 audio datagrams per second per track; excess is dropped |
 
 ### 6.3 Video frame streams
@@ -329,11 +337,17 @@ when the room's membership changes.
 
 ### 6.4 Flow control rules carried over from 1.4
 
-These are ported unchanged, with their tests. `docs/protocol.md` section 7
-remains the description.
+These are ported unchanged, with their tests (`parties-media`).
+`docs/video-pipeline.md`, "Transport and latency", is the description of the
+C++ as it is. `docs/protocol.md` section 7 describes the framing, but an
+earlier state of the publisher's adaptation, of the server's threshold and of
+the reorder buffer's bounds.
 
-- Publisher: admission before encode and AIMD bitrate adaptation driven by
-  outstanding bytes, RTT and loss (`VideoSendController`).
+- Publisher: admission before encode and bitrate adaptation
+  (`VideoSendController`). A standing queue of outstanding bytes or a high
+  share of admission drops lowers the bitrate, to just below the measured
+  goodput when that is lower. RTT and loss size the data expected to be in
+  flight; loss by itself never lowers the bitrate.
 - Server: per-viewer backlog gate with whole-frame drops, hold until the next
   keyframe, and coalesced keyframe requests to the publisher.
 - Viewer: reorder buffer keyed by `frame_seq`, paced keyframe requests,
@@ -404,8 +418,11 @@ party cannot spoof lobby information for a known server.
 | State snapshot | 16 `Ready` frames, and 16,384 entries in their repeated fields together |
 | Time to authenticate | 10 s |
 | Streams before authentication | 1 bidirectional, 0 unidirectional |
-| Streams after authentication | 16 bidirectional (1 control, 4 bulk, 4 file, spare), 64 unidirectional |
-| Unidirectional stream receive window | 4 MiB |
+| Stream data sent and not yet read, before authentication | 16 KiB per connection: four control frames |
+| Streams after authentication | 16 bidirectional (1 control, 4 bulk, 4 file, spare), 64 unidirectional, granted by the server. The client grants the server 64 unidirectional streams and no bidirectional one |
+| Stream data sent and not yet read, after authentication | 16 MiB per connection: the cap on buffered video ingress |
+| Unidirectional stream receive window | 4 MiB. The QUIC library has one window for every kind of stream, so a bidirectional stream gets the same |
+| Datagram queues | Send: 32 KiB per connection, about 200 ms of eight speakers; the oldest datagrams are dropped. Receive: 64 KiB, with the same rule |
 | Video frame stream | 4 MiB |
 | Buffered video ingress per session | 16 MiB |
 | Audio payload | 1000 bytes |
@@ -446,6 +463,12 @@ abuse closes the connection.
 
 The auto-reconnect policy from 1.x keys off these codes instead of matching
 error strings.
+
+An end that goes away without one of these reasons closes with code 0. Two
+closes carry no code of this table, because the QUIC layer makes them itself:
+a connection that ends before the TLS handshake is done, and a peer that
+breaks a rule of QUIC, such as a stream limit. Both are reported with the
+QUIC transport error code.
 
 ### Stream reset codes
 

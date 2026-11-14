@@ -166,9 +166,12 @@ For each inbound audio datagram the connection task:
 5. Sends the same buffer to each recipient's connection.
 
 Each connection's datagram send buffer is sized for roughly 200 ms of audio.
-When it is full the transport drops the oldest datagrams, which is the
-behaviour the 1.3 datagram-backlog work had to build by hand on MsQuic. An
-age check on top keeps the "hold off for 100 ms after a drop episode" rule.
+When it is full the transport drops the oldest datagrams. The 1.3
+datagram-backlog work had to build a bounded queue by hand on MsQuic, and
+built it the other way round: it refuses **new** media datagrams at the
+source while the queue holds 64 of them or its oldest has waited 200 ms
+(`DatagramSendBacklog`, ported in `parties-media`). An age check on top keeps
+the "hold off for 100 ms after a drop episode" rule.
 
 ### 6.2 Video
 
@@ -178,9 +181,11 @@ The per-track forwarder is a port of the current forwarding logic:
   buffered ingress per session.
 - Reorder by `frame_seq` before gating.
 - For each subscribed viewer, compare bytes outstanding toward that viewer
-  with the backlog threshold (`viewer_rate × (MinRtt + 250 ms) + keyframe
-  headroom`, clamped 64 KiB–2 MiB). Over threshold: drop the whole frame for
-  that viewer and hold them until the next keyframe.
+  with the backlog threshold (`viewer_rate × (400 ms + (2.5 + min(loss ‰ /
+  30, 2)) × max(MinRtt, smoothed RTT / 2)) + keyframe headroom`, clamped
+  64 KiB–2 MiB; `video_backlog_threshold_bytes_loss_aware` in
+  `parties-media`). Over threshold: drop the whole frame for that viewer and
+  hold them until the next keyframe.
 - Ask the publisher for a keyframe when a held viewer can resume, at most
   once per cooldown per track.
 
@@ -200,6 +205,14 @@ acknowledged all of the stream's data. Stale queued frames are reset.
 
 The acceptance tests are the existing impairment scenarios, ported to the
 test kit. See [10](10-migration-plan.md), Phase 0.
+
+The first pass of `parties-transport` (2026-11-13) answers the fourth
+question: the stream limits and the connection's receive window are raised
+after authentication, and its tests show both. On the first, the library
+writes datagrams into a packet ahead of stream data; that was read in its
+source and not measured under congestion. The signal of the fifth exists
+(a finished stream reports when all of it is acknowledged); its latency is
+not measured. The second and third questions are open.
 
 ## 7. Storage
 

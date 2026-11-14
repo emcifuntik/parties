@@ -81,7 +81,7 @@ xtask/                     packaging, signing, iOS archive, schema checks
 | `parties-proto` | prost, bytes, thiserror | Forbidden | Generated control messages, hand-written media headers, all constants. No I/O |
 | `parties-perm` | `parties-proto` | Forbidden | Pure functions; property-tested. See [05](05-permissions-and-roles.md) |
 | `parties-identity` | ed25519-dalek, sha2, hkdf, hmac, pbkdf2, argon2, zeroize | Forbidden | Secrets are `Zeroize` types that do not implement `Debug`. Holds the handshake labels and proofs; depends on no workspace crate |
-| `parties-transport` | quinn, rustls, `parties-proto` | Forbidden | The only crate that names the QUIC library |
+| `parties-transport` | quinn, rustls, rcgen, tokio, `parties-proto`, `parties-identity` | Forbidden | The only crate that names the QUIC library |
 | `parties-media` | `parties-proto` | Forbidden | Ports of `common/src/video_*`, `datagram_backlog.h`, mixer logic |
 | `parties-audio` | cpal, opus, DSP crates | Allowed | Real-time rules in section 6 |
 | `parties-amf`, `parties-nvcodec` | Vendor headers, loaded at run time | Allowed | Thin, complete, reusable outside Parties; each owns its handles through RAII types. Decision D-12 |

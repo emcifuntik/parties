@@ -3,12 +3,16 @@
 > Status: first draft, 2026-11-10. Decisions are proposals unless
 > [12-decisions.md](12-decisions.md) marks them as decided by the project
 > owner. Implementation started on 2026-11-12; as of 2026-11-13 the Cargo
-> workspace holds four crates of Phase 0 and of the first window:
+> workspace holds six crates of Phase 0 and of the first window:
 > `parties-perm` (the permission engine), `parties-identity` (keys, recovery
 > phrases, handshake proofs, server trust), `parties-proto` (the first wire
-> schema, framing, media headers, limits) and `parties-ui` (the Glass window
-> on fixture data: a party, Home and Settings). Nothing connects to anything
-> yet: there is no transport, no server and no client core.
+> schema, framing, media headers, limits), `parties-transport` (a first pass
+> of the QUIC layer: endpoints, key pinning, the handshake, typed streams and
+> datagrams), `parties-media` (the video and datagram flow-control logic of
+> the C++ client and server, ported with its tests) and `parties-ui` (the
+> Glass window on fixture data: a party with its voice room, Home, Settings,
+> the join flow). The transport connects only in its own tests: there is no
+> server and no client core yet.
 
 This folder plans the complete rewrite of the Parties server and client in
 Rust: what exists, what the target is, how the protocol and permission system

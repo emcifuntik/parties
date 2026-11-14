@@ -26,6 +26,23 @@ socket hook that replaces patch 0001; a pluggable congestion controller; a
 TLS exporter for channel binding.
 **Risk:** congestion behaviour must be re-validated (R-01). MsQuic stays the
 fallback.
+**First evidence (2026-11-13):** `crates/parties-transport` implements the
+transport profile, key pinning and the handshake of
+[03](03-protocol-v2.md) on quinn 0.11.12 and rustls 0.23 with the `ring`
+provider, and tests them over loopback. What the proposal assumed holds: the
+datagram send buffer is bounded and drops the oldest; the TLS exporter is
+available on both sides; stream limits and the connection's receive window
+can be raised after authentication; a connection attempt can be refused,
+ignored or sent a Retry before any state exists. Streams have priorities;
+they are set, and their effect is not measured yet.
+What had to be worked around: datagrams cannot be switched off before
+authentication, so they are read and dropped; there is one stream receive
+window for every kind of stream; a failed certificate check surfaces only as
+a TLS alert, so the verifier records its own verdict; a dropped stream is
+finished or stopped with code 0, so the crate resets it with a code of the
+protocol; a close discards unsent data, so a final `AuthResult` is
+acknowledged before the close. Not answered yet: behaviour under congestion
+and loss, which is what the decision is gated on.
 
 ### D-03 — Control-plane encoding
 **Proposed:** Protocol Buffers with `prost`; fixed binary headers for media.
@@ -261,6 +278,7 @@ time).
 | Q14 | Join password: is it acceptable that what the server stores is enough to join (the stored Argon2id output makes valid proofs), or should the server store only something it can verify with? | Found while writing `parties-identity` (2026-11-13). As specified in [03](03-protocol-v2.md) section 4.2, a stolen server database lets the thief join without cracking the password. Deriving a signing key from the Argon2id output and storing only its public half closes that, at the price of a different proof formula |
 | Q15 | Are six words (66 bits) enough for a person to confirm a server that has no pin yet, or should the client show more? | Found the same day. The words are the only check on a first contact without a join link ([04](04-connection-security.md) section 4); 66 bits is out of reach for most attackers and not for all |
 | Q16 | Linking a second key to an account: is the proposed proof acceptable? | [13](13-profiles-access-and-hardware-keys.md) section 6.4 now gives its bytes, marked proposed; the documents had none |
+| Q17 | A party presents another key than the pinned one: may the dialog offer "Trust the new key"? | The Glass frame draws that link; [04](04-connection-security.md) section 4 says the connect path offers no "accept anyway" and re-pinning is a deliberate act on the party's entry. The window was built without the link (2026-11-13). One of the two has to give |
 
 ## 3. How to change a decision
 
