@@ -157,7 +157,9 @@ async fn a_user_who_takes_longer_than_the_deadline_still_connects() {
     );
     // Accepting connects again, with the accepted key as the pin.
     let session = soon(prompt.accept(true)).await.expect("the session");
-    server.peer().await;
+    // Kept: a peer that is dropped closes its connection, and the session
+    // would be on its way out while it is looked at.
+    let _peer = server.peer().await;
     assert_eq!(client.state(session).connection, ConnectionState::Connected);
     assert_eq!(
         parties(&client).await[0].pin.map(|pin| pin.key),

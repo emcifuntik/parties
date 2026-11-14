@@ -16,8 +16,9 @@ mod change;
 mod connection;
 mod perms;
 mod table;
+mod voice;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use parties_identity::PublicKey;
@@ -31,6 +32,7 @@ use parties_store::{PartyAddress, PartyId};
 pub use self::change::{Change, ChangeBatch, Row};
 pub use self::connection::{ConnectionState, DisconnectReason, Removal, RemovalKind};
 pub use self::table::Table;
+pub use self::voice::VoiceDiagnostics;
 
 pub(crate) use self::apply::EventFault;
 
@@ -113,6 +115,13 @@ pub struct SessionState {
     pub limits: RoleLimits,
     /// The user's voice intent on this server.
     pub voice: VoiceIntent,
+    /// The sessions of the user's voice room that are speaking right now,
+    /// by the session id of their voice state: members whose voice
+    /// arrives, and the user's own session while its microphone is sent.
+    /// Empty outside a voice room. A row turns on with the first audible
+    /// packet and off a quarter of a second after the last, so that it
+    /// does not flicker between words.
+    pub speaking: Arc<BTreeSet<u64>>,
     /// What the server said in `Removed`, until the connection ends.
     pub(crate) removal: Option<Removal>,
 }
@@ -151,6 +160,7 @@ impl SessionState {
             channel_permissions: Arc::default(),
             limits: RoleLimits::NONE,
             voice: VoiceIntent::default(),
+            speaking: Arc::default(),
             removal: None,
         };
         state.install(ready, accepted);

@@ -1,5 +1,11 @@
 //! A scripted server, and an engine to connect to it.
 //!
+//! | Module | What it holds |
+//! |---|---|
+//! | this one | [`TestServer`] and [`Peer`]: a server a test scripts request by request. [`Client`]: an engine with an identity |
+//! | [`room`] | [`room::RoomServer`]: a server with voice rooms that answers by itself and forwards audio |
+//! | [`sound`] | Tones for a virtual microphone, and how much of a tone the virtual speakers played |
+//!
 //! No real server exists yet. [`TestServer`] is the transport's server
 //! endpoint and handshake with a script in place of a world: it admits a
 //! session with the snapshot the test gave it, and hands the test a
@@ -14,11 +20,15 @@
 // Every test binary uses a different part of this module.
 #![allow(dead_code)]
 
+pub mod room;
+pub mod sound;
+
 use core::future::Future;
 use core::net::SocketAddr;
 use core::time::Duration;
 use std::sync::{Arc, Mutex};
 
+use parties_audio::device::virtual_device::VirtualBackend;
 use parties_core::{
     Change, ChangeStream, Connect, Engine, EngineConfig, HeadlessPlatform, ReconnectPolicy,
     ServerRef, SessionId, SessionReader, SessionState, Update,
@@ -34,6 +44,7 @@ use parties_proto::v2::{
     Hello, JoinPolicy, JoinRequirements, Member, Presence, Ready, Response, Role, ServerFrame,
     ServerSettings, Status, StatusCode, event, response,
 };
+use parties_store::settings::VoiceSettings;
 use parties_store::{
     IdentitySecret, Keystore, MemoryKeystore, NewKey, PartyAddress, Store, Timestamp,
 };
@@ -315,6 +326,7 @@ async fn accept(
                     authenticate,
                     session_id: ok.session_id,
                     seq,
+                    microphone_requests: Vec::new(),
                 })
                 .await;
         });
@@ -334,15 +346,36 @@ pub struct Peer {
     pub session_id: u64,
     /// The sequence number of the last event sent, or of the snapshot.
     seq: u64,
+    /// The ids of the requests for the microphone's track that
+    /// [`Peer::request`] put aside.
+    pub microphone_requests: Vec<u32>,
 }
 
 impl Peer {
-    /// The next request of the client.
+    /// The next request of the client that a test's script is about.
+    ///
+    /// A session that is in a voice room asks for the track of its
+    /// microphone by itself (`PublishTrack` of kind voice). That request
+    /// is nobody's script: it is put aside, unanswered, in
+    /// [`Peer::microphone_requests`], and the next request is returned.
+    /// A session without that track listens and does not send, which is
+    /// all the control-plane tests need. The voice tests run against
+    /// `room::RoomServer`, which answers it.
     pub async fn request(&mut self) -> ClientFrame {
-        soon(self.rx.next())
-            .await
-            .expect("the control stream is good")
-            .expect("the client sends a request")
+        loop {
+            let frame = soon(self.rx.next())
+                .await
+                .expect("the control stream is good")
+                .expect("the client sends a request");
+            match &frame.body {
+                Some(v2::client_frame::Body::PublishTrack(publish))
+                    if publish.kind == v2::TrackKind::Voice as i32 =>
+                {
+                    self.microphone_requests.push(frame.request_id);
+                }
+                _ => return frame,
+            }
+        }
     }
 
     /// The next request, which must be the one `read` recognises.
@@ -514,8 +547,34 @@ impl Client {
     }
 
     pub fn with_config(seed: u8, config: EngineConfig) -> Self {
+        Self::build(seed, config, None, None)
+    }
+
+    /// A client with synthetic audio devices: the test keeps a clone of
+    /// `audio` to feed the microphone and to read what was played.
+    pub fn with_audio(seed: u8, config: EngineConfig, audio: VirtualBackend) -> Self {
+        Self::build(seed, config, Some(audio), None)
+    }
+
+    /// A client with synthetic audio devices whose database holds audio
+    /// settings from an earlier run.
+    pub fn with_saved_audio(seed: u8, audio: VirtualBackend, saved: &VoiceSettings) -> Self {
+        Self::build(seed, config(), Some(audio), Some(saved))
+    }
+
+    fn build(
+        seed: u8,
+        config: EngineConfig,
+        audio: Option<VirtualBackend>,
+        saved: Option<&VoiceSettings>,
+    ) -> Self {
         let keystore = Arc::new(MemoryKeystore::new());
         let mut store = Store::open_in_memory().expect("a database in memory");
+        if let Some(saved) = saved {
+            store
+                .set_voice_settings(saved)
+                .expect("the settings are stored");
+        }
         let phrase = PhraseV2::from_entropy(&[seed; 16]).expect("a phrase");
         let secret = IdentitySecret::from_phrase(phrase.into()).expect("a secret");
         store
@@ -529,7 +588,7 @@ impl Client {
             )
             .expect("the identity is stored");
         let keystore: Arc<dyn Keystore> = keystore;
-        let platform = HeadlessPlatform::new(
+        let mut platform = HeadlessPlatform::new(
             keystore,
             ClientInfo {
                 name: "parties-core tests".to_owned(),
@@ -537,6 +596,9 @@ impl Client {
                 platform: "test".to_owned(),
             },
         );
+        if let Some(audio) = audio {
+            platform = platform.with_audio(audio);
+        }
         let engine =
             Engine::with_config(Arc::new(platform), store, config).expect("inside a runtime");
         Self { engine }
@@ -545,8 +607,12 @@ impl Client {
     /// Connects through a join link: the key is vouched for, nobody is
     /// asked.
     pub async fn join(&self, server: &TestServer) -> SessionId {
-        let link = server.link(None);
-        match soon(self.engine.connect(ServerRef::link(&link).expect("a link")))
+        self.join_link(&server.link(None)).await
+    }
+
+    /// Connects through `link`.
+    pub async fn join_link(&self, link: &JoinLink) -> SessionId {
+        match soon(self.engine.connect(ServerRef::link(link).expect("a link")))
             .await
             .expect("the server admits the session")
         {

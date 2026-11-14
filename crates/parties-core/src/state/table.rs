@@ -44,6 +44,13 @@ impl<K: Ord + Copy, V> Table<K, V> {
         self.rows.get(&id)
     }
 
+    /// Whether this table and `other` are one and the same: no row was
+    /// added, changed or removed between the two. It compares one pointer,
+    /// so `false` does not say that the rows differ.
+    pub(crate) fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.rows, &other.rows)
+    }
+
     /// Whether there is a row with this id.
     #[must_use]
     pub fn contains(&self, id: K) -> bool {

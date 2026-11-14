@@ -12,6 +12,8 @@ use parties_transport::{ClientConfig, ClientEndpoint, EndpointError};
 use tokio::runtime::Handle;
 use tokio::sync::watch;
 
+use crate::audio::AudioControl;
+use crate::audio::service::AudioService;
 use crate::connect::{Connect, ServerRef};
 use crate::error::{ConnectError, EngineError, RequestError};
 use crate::limits::{BULK_TIMEOUT, REQUEST_TIMEOUT};
@@ -20,6 +22,7 @@ use crate::reconnect::ReconnectPolicy;
 use crate::request::{BulkRequest, Request};
 use crate::session::{SessionHandle, SessionReader};
 use crate::state::ConnectionState;
+use crate::voice::microphone::Microphone;
 
 /// The id of a session in its engine. It is local to this process and is
 /// not the id the server gives a connection
@@ -86,9 +89,12 @@ pub struct SessionSummary {
 pub struct EngineState {
     /// The sessions, in the order they were connected.
     pub sessions: Vec<SessionSummary>,
-    /// The session that owns the microphone: at most one at a time
-    /// (decision D-14). In this pass it is a flag; the audio pipeline will
-    /// follow it.
+    /// The session that has the microphone: at most one at a time
+    /// (decision D-14). It is the session whose voice room the user is
+    /// in: the only one that sends the microphone and plays what it
+    /// receives. Joining a voice room gives a session the microphone, and
+    /// the session that had it leaves its room; see
+    /// [`Engine::set_microphone_owner`].
     pub microphone: Option<SessionId>,
 }
 
@@ -121,6 +127,12 @@ pub(crate) struct Shared {
     state: watch::Sender<Arc<EngineState>>,
     /// Set when the engine is dropped: every session task ends.
     shutdown: watch::Sender<bool>,
+    /// The audio of the engine: one microphone and one pair of speakers
+    /// for all sessions.
+    pub audio: AudioService,
+    /// Which session has the microphone. Taken after `registry`, never
+    /// before it.
+    microphone: Mutex<Microphone>,
 }
 
 /// Takes a lock that only guards plain data. A panic while it was held
@@ -216,16 +228,79 @@ impl Shared {
     }
 
     /// Removes a session that ended. The microphone is free again when it
-    /// owned it.
+    /// had it, and what was set for the session's members is forgotten.
     pub(crate) fn unregister(&self, id: SessionId) {
-        lock(&self.registry).sessions.remove(&id);
+        let owner = {
+            let mut registry = lock(&self.registry);
+            registry.sessions.remove(&id);
+            let mut microphone = lock(&self.microphone);
+            microphone.left(id);
+            microphone.owner()
+        };
         self.state.send_modify(|state| {
             let state = Arc::make_mut(state);
             state.sessions.retain(|session| session.id != id);
-            if state.microphone == Some(id) {
-                state.microphone = None;
-            }
+            state.microphone = owner;
         });
+        self.audio.forget_session(id);
+    }
+
+    /// Whether the engine has this session.
+    pub(crate) fn has_session(&self, id: SessionId) -> bool {
+        lock(&self.registry).sessions.contains_key(&id)
+    }
+
+    /// The state of the engine as it changes: a session learns from it
+    /// when the microphone moves.
+    pub(crate) fn engine_state(&self) -> watch::Receiver<Arc<EngineState>> {
+        self.state.subscribe()
+    }
+
+    /// The session that has the microphone.
+    pub(crate) fn microphone_owner(&self) -> Option<SessionId> {
+        self.state.borrow().microphone
+    }
+
+    fn publish_microphone(&self, owner: Option<SessionId>) {
+        self.state.send_if_modified(|state| {
+            if state.microphone == owner {
+                return false;
+            }
+            Arc::make_mut(state).microphone = owner;
+            true
+        });
+    }
+
+    /// A session is in a voice room now: it takes the microphone, and a
+    /// session on another server that was in a room leaves it.
+    pub(crate) fn voice_joined(&self, id: SessionId) {
+        let displaced = {
+            let mut microphone = lock(&self.microphone);
+            let displaced = microphone.joined(id);
+            self.publish_microphone(microphone.owner());
+            displaced
+        };
+        self.displace(displaced);
+    }
+
+    /// A session is in no voice room any more.
+    pub(crate) fn voice_left(&self, id: SessionId) {
+        let mut microphone = lock(&self.microphone);
+        microphone.left(id);
+        self.publish_microphone(microphone.owner());
+    }
+
+    /// Tells sessions that lost the microphone to leave their rooms. The
+    /// telling waits for room in each session's command queue, so it runs
+    /// as a task of its own.
+    fn displace(&self, sessions: Vec<SessionId>) {
+        for session in sessions {
+            if let Some(handle) = self.handle(session) {
+                self.runtime.spawn(async move {
+                    handle.yield_voice().await;
+                });
+            }
+        }
     }
 
     /// Brings the summary of a session up to date.
@@ -293,6 +368,14 @@ impl Engine {
             Some(runtime) => runtime.clone(),
             None => Handle::try_current().map_err(|_| EngineError::NoRuntime)?,
         };
+        // The audio starts from what the client database keeps. A row
+        // that cannot be read is the defaults: audio is not worth failing
+        // an engine for.
+        let voice = store.voice_settings().unwrap_or_else(|error| {
+            tracing::warn!(%error, "the audio settings could not be read");
+            Default::default()
+        });
+        let audio = AudioService::new(&voice, platform.audio_host());
         Ok(Self {
             shared: Arc::new(Shared {
                 platform,
@@ -303,8 +386,23 @@ impl Engine {
                 registry: Mutex::new(Registry::default()),
                 state: watch::Sender::new(Arc::default()),
                 shutdown: watch::Sender::new(false),
+                audio,
+                microphone: Mutex::new(Microphone::default()),
             }),
         })
+    }
+
+    /// The audio of the engine: devices, settings, push-to-talk, the
+    /// volumes of members and the input meter. There is one for all
+    /// sessions; the session that has the microphone is the one it
+    /// serves.
+    ///
+    /// The first call lists the audio devices of the platform. No device
+    /// is opened before the user is in a voice room or the input meter is
+    /// turned on.
+    #[must_use]
+    pub fn audio(&self) -> AudioControl {
+        AudioControl::new(Arc::clone(&self.shared))
     }
 
     /// A reader of the engine's state: the list of sessions, and each
@@ -432,32 +530,44 @@ impl Engine {
 
     /// Gives the microphone to one session, or to none. Returns whether
     /// the session exists; the owner stays as it was when it does not.
+    ///
+    /// A session gets the microphone by itself when it joins a voice
+    /// room, so most callers never call this. What it is for:
+    ///
+    /// - `None` puts the voice on hold: the session that had the
+    ///   microphone stays in its room, sends nothing and plays nothing,
+    ///   until the microphone is given back to it.
+    /// - `Some` gives it to a session that is in no room yet, or back to
+    ///   one on hold. The user is in one voice room at a time: any other
+    ///   session that is in a room leaves it.
     pub fn set_microphone_owner(&self, owner: Option<SessionId>) -> bool {
-        // The registry lock keeps a session from ending in between.
-        let registry = lock(&self.shared.registry);
-        if owner.is_some_and(|id| !registry.sessions.contains_key(&id)) {
-            return false;
-        }
-        self.shared.state.send_if_modified(|state| {
-            if state.microphone == owner {
+        let displaced = {
+            // The registry lock keeps a session from ending in between.
+            let registry = lock(&self.shared.registry);
+            if owner.is_some_and(|id| !registry.sessions.contains_key(&id)) {
                 return false;
             }
-            Arc::make_mut(state).microphone = owner;
-            true
-        });
+            let mut microphone = lock(&self.shared.microphone);
+            let displaced = microphone.claim(owner);
+            self.shared.publish_microphone(microphone.owner());
+            displaced
+        };
+        self.shared.displace(displaced);
         true
     }
 
-    /// The session that owns the microphone.
+    /// The session that has the microphone.
     #[must_use]
     pub fn microphone_owner(&self) -> Option<SessionId> {
-        self.shared.state.borrow().microphone
+        self.shared.microphone_owner()
     }
 }
 
 impl Drop for Engine {
     fn drop(&mut self) {
         self.shared.shutdown.send_replace(true);
+        // The devices close and the audio worker stops.
+        self.shared.audio.shutdown();
     }
 }
 

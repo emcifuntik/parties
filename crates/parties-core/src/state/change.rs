@@ -74,6 +74,17 @@ pub enum Change {
     /// An event the mirror keeps no state for, as the server sent it: the
     /// chat events, `SubscriberChanged` and `JoinCodeChanged`.
     Event(Arc<v2::event::Body>),
+    /// A session in the user's voice room started or stopped speaking
+    /// ([`SessionState::speaking`](crate::SessionState::speaking)). The id
+    /// is the one of its voice state; the user's own session is among
+    /// them. A row changes at most every
+    /// [`SPEAKING_MIN_INTERVAL`](crate::limits::SPEAKING_MIN_INTERVAL).
+    Speaking {
+        /// The session, as the server numbers it.
+        session_id: u64,
+        /// Whether it speaks now.
+        speaking: bool,
+    },
 }
 
 /// The changes one input made: one event, one response, one snapshot.

@@ -473,8 +473,20 @@ async fn the_voice_helpers_carry_the_users_flags() {
         assert_eq!((flags.self_muted, flags.self_deafened), (None, Some(true)));
         peer.refuse(id, StatusCode::RateLimited).await;
     });
-    // The server refused; the flag is set all the same.
+    // The server refused: the flag was set at once, and is put back so
+    // that the user and the server agree.
     assert!(matches!(answer, Err(RequestError::RateLimited { .. })));
+    assert_eq!(next_changes(&mut changes).await, [Change::Voice]);
+    assert_eq!(next_changes(&mut changes).await, [Change::Voice]);
+    assert!(!reader.snapshot().voice.deafened);
+
+    // The server agrees: the flag stays.
+    let (answer, ()) = tokio::join!(handle.set_deafened(true), async {
+        let frame = peer.request().await;
+        assert!(matches!(frame.body, Some(Body::SetVoiceState(_))));
+        peer.ok(frame.request_id, None).await;
+    });
+    assert_eq!(answer, Ok(()));
     assert_eq!(next_changes(&mut changes).await, [Change::Voice]);
     assert!(reader.snapshot().voice.deafened);
 

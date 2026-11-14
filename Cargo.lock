@@ -2538,10 +2538,14 @@ dependencies = [
 name = "parties-core"
 version = "0.0.0"
 dependencies = [
+ "assert_no_alloc",
+ "parties-audio",
  "parties-identity",
+ "parties-media",
  "parties-perm",
  "parties-proto",
  "parties-store",
+ "parties-testkit",
  "parties-transport",
  "thiserror 2.0.21",
  "tokio",

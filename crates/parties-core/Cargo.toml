@@ -1,6 +1,6 @@
 [package]
 name = "parties-core"
-description = "Client engine of Parties 2.0: one session per server, a mirror of each server's state, typed requests, server trust and reconnect. Headless: no UI toolkit."
+description = "Client engine of Parties 2.0: one session per server, a mirror of each server's state, typed requests, server trust, reconnect, and voice. Headless: no UI toolkit."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -21,9 +21,15 @@ parties-perm = { path = "../parties-perm" }
 parties-identity = { path = "../parties-identity", default-features = false }
 # QUIC endpoints, pinning, the handshake, typed streams.
 parties-transport = { path = "../parties-transport" }
-# The client database (parties and their pins, identity keys) and the
-# keystore trait.
+# The client database (parties and their pins, identity keys, the audio
+# settings) and the keystore trait.
 parties-store = { path = "../parties-store" }
+# The voice path: devices behind a trait, the audio worker with its capture
+# and playback chains, and the lock-free queues to and from it.
+parties-audio = { path = "../parties-audio" }
+# The datagram backlog gate: voice datagrams are refused while the
+# transport's send queue does not drain.
+parties-media = { path = "../parties-media" }
 # The runtime of the session tasks (MIT): tasks, timers, the channels between
 # a session and its callers, and name resolution of a party's address.
 tokio = { version = "1.44", default-features = false, features = ["macros", "net", "rt", "sync", "time"] }
@@ -38,3 +44,10 @@ tracing = { version = "0.1", default-features = false, features = ["std"] }
 # The tests run a scripted server and the engine in one process, on several
 # worker threads so that the two ends really run concurrently.
 tokio = { version = "1.44", default-features = false, features = ["macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
+# The impaired UDP relay: the voice tests put loss and reordering between
+# an engine and the test server.
+parties-testkit = { path = "../parties-testkit" }
+# A global allocator that counts the allocations made inside a marked
+# region (MIT): the check that a voice packet allocates nothing on the
+# session's side. `warn_debug` makes it count instead of aborting.
+assert_no_alloc = { version = "1.1", features = ["warn_debug"] }

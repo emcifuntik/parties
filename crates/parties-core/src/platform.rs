@@ -2,14 +2,19 @@
 //! (`docs/rust-rewrite/08-client-design.md` section 2).
 //!
 //! The shell knows the operating system; the engine asks it through
-//! [`PlatformServices`]. This pass needs three things of it. Notifications,
-//! hotkeys, power management, file dialogs, deep links and the clipboard
-//! join the trait with the passes that use them.
+//! [`PlatformServices`]. So far it needs four things of it: the keystore,
+//! what the client says about itself, the wall clock and the audio
+//! devices. Notifications, hotkeys (the push-to-talk key among them),
+//! power management, file dialogs, deep links and the clipboard join the
+//! trait with the passes that use them.
 
 use std::sync::Arc;
 
+use parties_audio::device::virtual_device::VirtualBackend;
 use parties_store::{Keystore, MemoryKeystore, Timestamp};
 use parties_transport::handshake::client::ClientInfo;
+
+use crate::audio::{AudioHost, AudioHostFactory};
 
 /// What the engine needs from the platform it runs on.
 pub trait PlatformServices: Send + Sync + 'static {
@@ -28,6 +33,20 @@ pub trait PlatformServices: Send + Sync + 'static {
     fn now(&self) -> Timestamp {
         Timestamp::now()
     }
+
+    /// The audio devices of the platform, as a way to make them: the
+    /// engine calls the factory once, on the thread that owns the devices
+    /// from then on. A shell returns the backend of the operating system
+    /// ([`AudioHost::devices`] around
+    /// `parties_audio::device::cpal_backend::CpalBackend`).
+    ///
+    /// The default is a client without a sound card: a microphone that
+    /// hears nothing and speakers nobody listens to
+    /// ([`AudioHost::silent`]). Such a client can sit in a voice room; it
+    /// says nothing and nothing it hears is played anywhere.
+    fn audio_host(&self) -> AudioHostFactory {
+        Box::new(AudioHost::silent)
+    }
 }
 
 /// The platform of a client without a shell: the test kit's bot,
@@ -35,13 +54,28 @@ pub trait PlatformServices: Send + Sync + 'static {
 pub struct HeadlessPlatform {
     keystore: Arc<dyn Keystore>,
     client: ClientInfo,
+    audio: Option<VirtualBackend>,
 }
 
 impl HeadlessPlatform {
     /// A platform around a keystore, which says `client` about itself.
     #[must_use]
     pub fn new(keystore: Arc<dyn Keystore>, client: ClientInfo) -> Self {
-        Self { keystore, client }
+        Self {
+            keystore,
+            client,
+            audio: None,
+        }
+    }
+
+    /// Gives the platform synthetic audio devices. The caller keeps a
+    /// clone of `backend`: what it feeds the virtual microphone is what
+    /// the client says in a voice room, and what the virtual speakers
+    /// record is what it hears. No hardware is opened.
+    #[must_use]
+    pub fn with_audio(mut self, backend: VirtualBackend) -> Self {
+        self.audio = Some(backend);
+        self
     }
 
     /// A platform whose keystore lives in memory and is gone with it.
@@ -66,5 +100,15 @@ impl PlatformServices for HeadlessPlatform {
 
     fn client_info(&self) -> ClientInfo {
         self.client.clone()
+    }
+
+    fn audio_host(&self) -> AudioHostFactory {
+        match &self.audio {
+            Some(backend) => {
+                let backend = backend.clone();
+                Box::new(move || AudioHost::synthetic(backend))
+            }
+            None => Box::new(AudioHost::silent),
+        }
     }
 }

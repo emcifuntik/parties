@@ -20,6 +20,7 @@
 //! at all: its state is its own.
 
 pub(crate) mod link;
+pub(crate) mod media;
 pub(crate) mod task;
 
 use std::sync::Arc;
@@ -30,7 +31,7 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use crate::engine::SessionId;
 use crate::error::RequestError;
 use crate::request::{BulkRequest, Request};
-use crate::state::{ChangeBatch, SessionState};
+use crate::state::{ChangeBatch, SessionState, VoiceDiagnostics};
 
 /// Where the answer to a command goes.
 pub(crate) type Reply<T> = oneshot::Sender<Result<T, RequestError>>;
@@ -52,6 +53,9 @@ pub(crate) enum Command {
         deafened: Option<bool>,
         reply: Reply<()>,
     },
+    /// Leave the voice channel: the microphone went to a session on
+    /// another server, and the user is in one voice room at a time.
+    YieldVoice,
     /// Connect again now: skip the wait of a reconnect, or leave
     /// `Disconnected`.
     Reconnect,
@@ -160,11 +164,24 @@ impl SessionHandle {
         B::page(response.payload)
     }
 
+    /// The diagnostics of the session's voice, as last sampled.
+    #[must_use]
+    pub fn voice_diagnostics(&self) -> VoiceDiagnostics {
+        self.reader.voice_diagnostics()
+    }
+
     /// Joins a voice channel, leaving the current one, with the user's
     /// mute and deafen flags as they are
     /// ([`SessionState::voice`](crate::SessionState::voice)).
     /// `decode_codecs` are the video codecs this client can decode; the
     /// session remembers them for the rejoin after a reconnect.
+    ///
+    /// Once the server has confirmed the join the session has the
+    /// microphone
+    /// ([`EngineState::microphone`](crate::EngineState::microphone)): it
+    /// asks the server for the microphone's track by itself, sends the
+    /// microphone and plays the room. A session on another server that was
+    /// in a voice room leaves it.
     ///
     /// # Errors
     ///
@@ -197,10 +214,16 @@ impl SessionHandle {
     /// while the session is in no voice channel and across reconnects, and
     /// the server is told whenever the session is in one.
     ///
+    /// The flag takes effect at once: the microphone stops, or starts,
+    /// before the server has answered.
+    ///
     /// # Errors
     ///
-    /// As [`SessionHandle::request`], when the server was told and
-    /// refused. The flag is set all the same.
+    /// As [`SessionHandle::request`], when the server was told. When it
+    /// refused, or the request could not be sent, the flag is back to
+    /// what it was: the user and the server agree again. A connection
+    /// that is lost before the answer leaves the flag set; the rejoin
+    /// carries it.
     pub async fn set_muted(&self, muted: bool) -> Result<(), RequestError> {
         self.ask(|reply| Command::VoiceFlags {
             muted: Some(muted),
@@ -210,7 +233,8 @@ impl SessionHandle {
         .await
     }
 
-    /// Deafens or undeafens the user; see [`SessionHandle::set_muted`].
+    /// Deafens or undeafens the user; see [`SessionHandle::set_muted`]. A
+    /// deafened user hears nothing and, as in 1.x, sends nothing.
     ///
     /// # Errors
     ///
@@ -227,6 +251,14 @@ impl SessionHandle {
     /// Asks the session to connect again now.
     pub(crate) async fn reconnect(&self) -> bool {
         self.commands.send(Command::Reconnect).await.is_ok()
+    }
+
+    /// Tells the session to leave its voice channel: the microphone went
+    /// to another session.
+    pub(crate) async fn yield_voice(&self) {
+        // An error means the session has ended, which leaves the channel
+        // too.
+        let _ = self.commands.send(Command::YieldVoice).await;
     }
 
     /// Disconnects and ends the session; returns once it is gone.
@@ -261,6 +293,7 @@ pub struct SessionReader {
     snapshot: watch::Receiver<Arc<SessionState>>,
     /// Never read: new subscribers are made from it.
     changes: broadcast::Receiver<ChangeBatch>,
+    diagnostics: watch::Receiver<VoiceDiagnostics>,
 }
 
 impl Clone for SessionReader {
@@ -268,6 +301,7 @@ impl Clone for SessionReader {
         Self {
             snapshot: self.snapshot.clone(),
             changes: self.changes.resubscribe(),
+            diagnostics: self.diagnostics.clone(),
         }
     }
 }
@@ -282,8 +316,32 @@ impl SessionReader {
     pub(crate) const fn new(
         snapshot: watch::Receiver<Arc<SessionState>>,
         changes: broadcast::Receiver<ChangeBatch>,
+        diagnostics: watch::Receiver<VoiceDiagnostics>,
     ) -> Self {
-        Self { snapshot, changes }
+        Self {
+            snapshot,
+            changes,
+            diagnostics,
+        }
+    }
+
+    /// The diagnostics of the session's voice, as last sampled: the
+    /// round-trip time and what became of the voice datagrams. They are
+    /// not part of the snapshot, and a change of them is not a change of
+    /// the state: a view that shows them asks here.
+    #[must_use]
+    pub fn voice_diagnostics(&self) -> VoiceDiagnostics {
+        *self.diagnostics.borrow()
+    }
+
+    /// Waits for diagnostics newer than the last ones this reader
+    /// returned from here. They change at most every
+    /// [`DIAGNOSTICS_INTERVAL`](crate::limits::DIAGNOSTICS_INTERVAL), and
+    /// only while the session is in a voice room. `None` once the session
+    /// has ended.
+    pub async fn voice_diagnostics_changed(&mut self) -> Option<VoiceDiagnostics> {
+        self.diagnostics.changed().await.ok()?;
+        Some(*self.diagnostics.borrow_and_update())
     }
 
     /// The state right now. After the session ended it is the last state

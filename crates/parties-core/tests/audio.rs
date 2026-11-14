@@ -1,0 +1,443 @@
+//! The audio service of an engine without any server: devices, settings
+//! and the input meter (`docs/rust-rewrite/08-client-design.md` sections 2
+//! and 4).
+//!
+//! The devices are the virtual ones of `parties-audio`. A test plugs them
+//! in and out, makes one refuse to open and changes the default, as an
+//! operating system would; no device of the machine is opened.
+
+mod support;
+
+use core::time::Duration;
+
+use parties_audio::device::virtual_device::VirtualBackend;
+use parties_audio::device::{DeviceList, Direction, StreamStatus};
+use parties_core::audio::MAX_VOLUME;
+use parties_core::limits::LEVEL_INTERVAL;
+use parties_core::{
+    AudioControl, AudioSettings, AudioState, DeviceChoice, DeviceError, DeviceId, DeviceInfo,
+    DeviceProblem, InputMode,
+};
+use parties_store::settings::VoiceSettings;
+use support::sound::tone;
+use support::{Client, config, soon};
+
+fn device(id: &str, name: &str) -> DeviceInfo {
+    DeviceInfo::new(id, name)
+}
+
+fn list(devices: &[DeviceInfo], default: &str) -> DeviceList {
+    DeviceList {
+        devices: devices.to_vec(),
+        default: Some(DeviceId::new(default)),
+    }
+}
+
+fn specific(id: &str) -> DeviceChoice {
+    DeviceChoice::Specific(DeviceId::new(id))
+}
+
+/// An engine on virtual devices: two microphones and two outputs.
+fn engine() -> (Client, VirtualBackend, AudioControl) {
+    let devices = two_of_each();
+    let client = Client::with_audio(31, config(), devices.clone());
+    let audio = client.engine.audio();
+    (client, devices, audio)
+}
+
+/// Virtual devices: two microphones and two outputs.
+fn two_of_each() -> VirtualBackend {
+    let devices = VirtualBackend::null();
+    devices.set_devices(
+        Direction::Capture,
+        list(
+            &[
+                device("desk", "Desk microphone"),
+                device("headset", "Headset"),
+            ],
+            "desk",
+        ),
+    );
+    devices.set_devices(
+        Direction::Playback,
+        list(
+            &[
+                device("speakers", "Speakers"),
+                device("phones", "Headphones"),
+            ],
+            "speakers",
+        ),
+    );
+    devices
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_devices_of_the_last_run_are_found_by_name() {
+    // The client database remembers two devices by name. One of them is
+    // there; the other was unplugged since.
+    let saved = VoiceSettings {
+        input_device: Some("Headset".to_owned()),
+        output_device: Some("Studio monitors".to_owned()),
+        output_volume: 60,
+        ..VoiceSettings::default()
+    };
+    let devices = two_of_each();
+    let client = Client::with_saved_audio(32, devices.clone(), &saved);
+    let mut audio = client.engine.audio();
+    assert!((audio.state().settings.output_volume - 0.6).abs() < 1e-6);
+
+    // Listed: the name that is there stands for its device, the other is
+    // still wanted.
+    let state = until(&mut audio, |state| state.input.devices.len() == 2).await;
+    assert_eq!(state.input.choice, specific("headset"));
+    assert_eq!(state.input.wanted_name, None);
+    assert_eq!(state.output.choice, DeviceChoice::Default);
+    assert_eq!(state.output.wanted_name.as_deref(), Some("Studio monitors"));
+
+    // Running: the headset, and the default output with the reason.
+    audio.set_monitoring(true);
+    let state = until(&mut audio, |state| {
+        state.running && state.output.active.is_some()
+    })
+    .await;
+    assert_eq!(active(&state), (Some("Headset"), Some("Speakers")));
+    assert_eq!(state.input.problem, None);
+    assert_eq!(
+        state.output.problem,
+        Some(DeviceProblem::FellBack {
+            wanted: "Studio monitors".to_owned(),
+            error: None,
+        })
+    );
+
+    // The monitors are plugged in: they are used, and the row is as it
+    // was.
+    devices.set_devices(
+        Direction::Playback,
+        list(
+            &[
+                device("speakers", "Speakers"),
+                device("monitors", "Studio monitors"),
+            ],
+            "speakers",
+        ),
+    );
+    let state = until(&mut audio, |state| {
+        active(state).1 == Some("Studio monitors")
+    })
+    .await;
+    assert_eq!(state.output.problem, None);
+    assert_eq!(state.output.choice, specific("monitors"));
+    let stored = client
+        .store(|store| store.voice_settings())
+        .await
+        .expect("the row is read");
+    assert_eq!(stored, saved);
+}
+
+async fn until(audio: &mut AudioControl, wanted: impl FnMut(&AudioState) -> bool) -> AudioState {
+    let state = soon(audio.wait_for(wanted)).await;
+    AudioState::clone(&state)
+}
+
+fn active(state: &AudioState) -> (Option<&str>, Option<&str>) {
+    (
+        state
+            .input
+            .active
+            .as_ref()
+            .map(|device| device.name.as_str()),
+        state
+            .output
+            .active
+            .as_ref()
+            .map(|device| device.name.as_str()),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn devices_are_listed_chosen_followed_and_fall_back() {
+    let (_client, devices, mut audio) = engine();
+
+    // The first use of the audio lists the devices. Nothing is open.
+    let state = until(&mut audio, |state| {
+        state.input.devices.len() == 2 && state.output.devices.len() == 2
+    })
+    .await;
+    assert_eq!(state.input.default, Some(DeviceId::new("desk")));
+    assert_eq!(state.output.devices[1].name, "Headphones");
+    assert_eq!(state.input.choice, DeviceChoice::Default);
+    assert!(!state.running);
+    assert_eq!(active(&state), (None, None));
+    assert_eq!(devices.opened(Direction::Capture), 0);
+
+    // A choice opens nothing either. The input meter does: the chosen
+    // microphone and the default output run.
+    audio.set_input_device(specific("headset"));
+    let state = until(&mut audio, |state| {
+        state.input.choice == specific("headset")
+    })
+    .await;
+    assert!(!state.running);
+    audio.set_monitoring(true);
+    let state = until(&mut audio, |state| {
+        state.running && active(state) == (Some("Headset"), Some("Speakers"))
+    })
+    .await;
+    assert!(state.monitoring);
+    assert_eq!(
+        (&state.input.problem, &state.output.problem),
+        (&None, &None)
+    );
+
+    // The headset is unplugged: the default microphone takes over, and
+    // the state says what happened. The choice stays the user's.
+    devices.set_devices(
+        Direction::Capture,
+        list(&[device("desk", "Desk microphone")], "desk"),
+    );
+    let state = until(&mut audio, |state| {
+        active(state).0 == Some("Desk microphone") && state.input.problem.is_some()
+    })
+    .await;
+    assert_eq!(
+        state.input.problem,
+        Some(DeviceProblem::FellBack {
+            wanted: "Headset".to_owned(),
+            error: None,
+        })
+    );
+    assert_eq!(state.input.choice, specific("headset"));
+    assert_eq!(state.input.devices.len(), 1);
+
+    // Plugged in again: it is used again, by itself.
+    devices.set_devices(
+        Direction::Capture,
+        list(
+            &[
+                device("desk", "Desk microphone"),
+                device("headset", "Headset"),
+            ],
+            "desk",
+        ),
+    );
+    until(&mut audio, |state| {
+        active(state).0 == Some("Headset") && state.input.problem.is_none()
+    })
+    .await;
+
+    // The system's default output changes: it is followed.
+    devices.set_devices(
+        Direction::Playback,
+        list(
+            &[
+                device("speakers", "Speakers"),
+                device("phones", "Headphones"),
+            ],
+            "phones",
+        ),
+    );
+    devices.set_stream_status(Direction::Playback, StreamStatus::Invalidated);
+    let state = until(&mut audio, |state| active(state).1 == Some("Headphones")).await;
+    assert_eq!(state.output.choice, DeviceChoice::Default);
+    assert_eq!(state.output.default, Some(DeviceId::new("phones")));
+    assert_eq!(state.output.problem, None);
+
+    // A device that is there and does not open: the default instead, with
+    // the reason.
+    devices.set_failing(&DeviceId::new("speakers"), true);
+    audio.set_output_device(specific("speakers"));
+    let state = until(&mut audio, |state| state.output.problem.is_some()).await;
+    assert_eq!(active(&state).1, Some("Headphones"));
+    assert!(matches!(
+        &state.output.problem,
+        Some(DeviceProblem::FellBack { wanted, error: Some(DeviceError::Backend(_)) })
+            if wanted == "Speakers"
+    ));
+    devices.set_failing(&DeviceId::new("speakers"), false);
+    audio.set_output_device(DeviceChoice::Default);
+    until(&mut audio, |state| {
+        state.output.problem.is_none() && active(state).1 == Some("Headphones")
+    })
+    .await;
+
+    // No microphone at all: nothing is captured, and the state says so.
+    devices.set_devices(Direction::Capture, DeviceList::default());
+    let state = until(&mut audio, |state| state.input.active.is_none()).await;
+    assert_eq!(
+        state.input.problem,
+        Some(DeviceProblem::Unavailable(DeviceError::NoDevice(
+            Direction::Capture
+        )))
+    );
+    assert!(state.running, "the output runs on");
+
+    // The meter is turned off: everything closes.
+    audio.set_monitoring(false);
+    let state = until(&mut audio, |state| !state.running).await;
+    assert_eq!(active(&state), (None, None));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_input_meter_follows_the_microphone_at_a_bounded_rate() {
+    let (_client, devices, mut audio) = engine();
+    audio.update_settings(|settings| settings.noise_suppression = false);
+    assert_eq!(audio.levels().input, 0.0);
+    devices.feed_capture(&tone(440.0, 30.0));
+    audio.set_monitoring(true);
+
+    // The tone shows on the meter, and the gate is open for it.
+    let loud = soon(async {
+        loop {
+            let levels = audio.levels_changed().await;
+            if levels.input > 0.7 && levels.gate_open {
+                break levels;
+            }
+        }
+    })
+    .await;
+    assert!(loud.input < 0.85, "a tone of -13 dB reads {}", loud.input);
+
+    // The meter is not told more often than its interval: over a second
+    // of a microphone whose volume is turned up and down all the time.
+    let started = tokio::time::Instant::now();
+    let mut updates = 0u32;
+    let mut volume = 0.2;
+    while started.elapsed() < Duration::from_secs(1) {
+        volume = if volume > 1.0 { 0.2 } else { volume + 0.07 };
+        audio.update_settings(|settings| settings.input_volume = volume);
+        if tokio::time::timeout(Duration::from_millis(5), audio.levels_changed())
+            .await
+            .is_ok()
+        {
+            updates += 1;
+        }
+    }
+    let most = (Duration::from_secs(1).as_millis() / LEVEL_INTERVAL.as_millis()) as u32 + 2;
+    assert!(
+        (2..=most).contains(&updates),
+        "{updates} updates in a second"
+    );
+
+    // The input volume is in front of the meter: all the way down, the
+    // meter is at rest and the gate is closed.
+    audio.update_settings(|settings| settings.input_volume = 0.0);
+    soon(async {
+        loop {
+            let levels = audio.levels_changed().await;
+            if levels.input == 0.0 && !levels.gate_open {
+                break;
+            }
+        }
+    })
+    .await;
+    // Push-to-talk with the key up: the level shows, the gate is closed.
+    audio.update_settings(|settings| {
+        settings.input_volume = 1.0;
+        settings.input_mode = InputMode::PushToTalk;
+    });
+    soon(async {
+        loop {
+            let levels = audio.levels_changed().await;
+            if levels.input > 0.7 && !levels.gate_open {
+                break;
+            }
+        }
+    })
+    .await;
+    audio.set_talking(true);
+    soon(async {
+        loop {
+            if audio.levels_changed().await.gate_open {
+                break;
+            }
+        }
+    })
+    .await;
+
+    // Off: the meter falls back to nothing.
+    audio.set_monitoring(false);
+    soon(audio.wait_for(|state| !state.running)).await;
+    assert_eq!(audio.levels().input, 0.0);
+    assert!(!audio.levels().gate_open);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn settings_are_reported_and_kept_in_the_client_database() {
+    let (client, _devices, mut audio) = engine();
+    // The defaults of the client database.
+    let defaults = audio.state().settings;
+    assert_eq!(defaults, AudioSettings::default());
+    assert_eq!(defaults.input_mode, InputMode::VoiceActivity);
+    assert!(defaults.noise_suppression);
+
+    let wanted = AudioSettings {
+        input_mode: InputMode::PushToTalk,
+        sensitivity: 0.5,
+        noise_suppression: false,
+        input_volume: 1.5,
+        output_volume: 0.8,
+    };
+    audio.set_settings(wanted);
+    let state = until(&mut audio, |state| state.settings != defaults).await;
+    assert_eq!(state.settings, wanted);
+
+    // A number out of range is brought into it; one that is none keeps
+    // what was set.
+    audio.update_settings(|settings| {
+        settings.sensitivity = f32::NAN;
+        settings.output_volume = 9.0;
+        settings.input_volume = -3.0;
+    });
+    let settings = audio.state().settings;
+    assert_eq!(
+        (
+            settings.sensitivity,
+            settings.output_volume,
+            settings.input_volume
+        ),
+        (0.5, MAX_VOLUME, 0.0)
+    );
+
+    // The devices, once the lists are there.
+    until(&mut audio, |state| state.input.devices.len() == 2).await;
+    audio.set_input_device(specific("headset"));
+    audio.set_output_device(specific("phones"));
+
+    // The row of the client database follows, a moment later.
+    let stored = soon(async {
+        loop {
+            let voice = client
+                .store(|store| store.voice_settings())
+                .await
+                .expect("the row is read");
+            if voice.input_device.is_some() && voice.output_volume == 200 {
+                break voice;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    assert_eq!(stored.input_mode, InputMode::PushToTalk);
+    assert_eq!(stored.sensitivity_db, -30);
+    assert!(!stored.noise_suppression);
+    // Devices are kept by name.
+    assert_eq!(stored.input_device.as_deref(), Some("Headset"));
+    assert_eq!(stored.output_device.as_deref(), Some("Headphones"));
+
+    // Back to the default device: the row forgets the name.
+    audio.set_input_device(DeviceChoice::Default);
+    soon(async {
+        loop {
+            let voice = client
+                .store(|store| store.voice_settings())
+                .await
+                .expect("the row is read");
+            if voice.input_device.is_none() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+}

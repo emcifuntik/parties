@@ -1,0 +1,576 @@
+//! The audio service of the engine: [`Engine::audio`](crate::Engine::audio)
+//! (`docs/rust-rewrite/08-client-design.md` sections 2 and 4).
+//!
+//! There is one per engine, not one per session: a client has one
+//! microphone and one pair of speakers, and the session that has the
+//! microphone ([`EngineState::microphone`](crate::EngineState::microphone))
+//! is the one they serve.
+//!
+//! | Module | What it holds |
+//! |---|---|
+//! | this one | [`AudioControl`]: what a caller sets and reads. [`AudioState`], [`AudioSettings`], [`AudioLevels`] |
+//! | [`host`] | [`AudioHost`]: where the devices come from. The seam to the platform, and the synthetic devices of tests and headless clients |
+//! | `service` | What the sessions and the callers share with the thread that owns the devices |
+//! | `thread` | That thread: devices, the audio worker of `parties-audio`, and bringing both to what is wanted |
+//!
+//! # Shape
+//!
+//! ```text
+//! AudioControl ──┐ wanted state (plain data, one lock) ──> audio thread ──> devices (parties-audio)
+//! session task ──┘                                              │                 │ rings
+//!      │   ▲                                                    └─ commands ─> audio worker (parties-audio)
+//!      │   └──────────── encoded packets, lock-free queue ◀─────────────────────────┘
+//!      └──────────────── received packets, lock-free queue ─────────────────────────▶
+//! ```
+//!
+//! - **State out, commands in**, as everywhere in this crate. A caller sets
+//!   plain data; [`AudioControl::state`] and [`AudioControl::changed`]
+//!   report it, with what the devices did. Nothing a caller does waits for
+//!   a device.
+//! - **Wanted and applied.** A setter writes what is wanted and wakes the
+//!   audio thread, which brings the devices and the worker to it. There is
+//!   no queue of commands that could fill: a hundred changes of a slider
+//!   are one value.
+//! - **The audio worker is the one of `parties-audio`**, with its queues
+//!   and its rules for the real-time side
+//!   (`docs/rust-rewrite/02-target-architecture.md` section 6). This
+//!   crate puts two things on that side, and neither allocates or logs.
+//!   One is the hook that scales the microphone: an atomic load and a
+//!   multiplication. The other is the wake-up of the session that sends
+//!   (`tokio::sync::Notify::notify_one`), called once after a step that
+//!   encoded packets, as the worker's interface provides for: it takes a
+//!   lock inside the runtime that nobody holds for longer than it takes
+//!   to move a list entry.
+//! - **Idle costs nothing.** The devices are open and the worker runs
+//!   while the user is in a voice room or the input meter is on
+//!   ([`AudioControl::set_monitoring`]), and at no other time, as in 1.x.
+//!
+//! # What is kept between runs
+//!
+//! The client database has a row for the page "Voice and audio"
+//! (`parties_store::settings::VoiceSettings`). The service starts from it
+//! and writes back what a caller changes: the two devices (by name), the
+//! input mode, the sensitivity, noise suppression and the output volume.
+//! The input volume, the volumes of members and the local mutes have no
+//! row yet: keeping those is the caller's business.
+
+pub mod host;
+pub(crate) mod service;
+mod thread;
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+pub use parties_audio::device::{DeviceChoice, DeviceError, DeviceId, DeviceInfo, Direction};
+use parties_store::settings::{SENSITIVITY_RANGE, VOLUME_RANGE, VoiceSettings};
+use thiserror::Error;
+use tokio::sync::watch;
+
+pub use self::host::{AudioHost, AudioHostFactory};
+use self::service::Wish;
+use crate::engine::{SessionId, Shared};
+use crate::limits::SETTINGS_PERSIST_DELAY;
+
+/// How the microphone is opened: by voice activity or by a key. It is the
+/// type of the client database's row.
+pub use parties_store::settings::InputMode;
+
+/// The highest position of a volume: twice the unchanged one, +6 dB.
+pub const MAX_VOLUME: f32 = parties_audio::constants::VOLUME_MAX_POSITION;
+
+/// What the user set on the page "Voice and audio". Plain data: a caller
+/// reads it, changes it and sets it.
+///
+/// Volumes are positions of a slider between 0 and [`MAX_VOLUME`]: 0 is
+/// silence, 1 leaves the sound as it is, 2 is +6 dB.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AudioSettings {
+    /// Whether the microphone opens when the user speaks, or while the
+    /// push-to-talk key is held ([`AudioControl::set_talking`]).
+    pub input_mode: InputMode,
+    /// The level at which voice activity opens the microphone, as a
+    /// position on the input meter between 0 (-60 dB) and 1 (0 dB): the
+    /// scale of [`AudioLevels::input`]. Not used with push-to-talk.
+    pub sensitivity: f32,
+    /// Noise suppression on the microphone.
+    pub noise_suppression: bool,
+    /// The volume of the microphone.
+    pub input_volume: f32,
+    /// The volume of everything that is played.
+    pub output_volume: f32,
+}
+
+impl Default for AudioSettings {
+    /// The defaults of the client database.
+    fn default() -> Self {
+        Self::from_store(&VoiceSettings::default())
+    }
+}
+
+impl AudioSettings {
+    /// The settings a row of the client database holds. The input volume
+    /// has no column: it is unchanged.
+    pub(crate) fn from_store(voice: &VoiceSettings) -> Self {
+        let floor = *SENSITIVITY_RANGE.start() as f32;
+        let sensitivity_db = voice
+            .sensitivity_db
+            .clamp(*SENSITIVITY_RANGE.start(), *SENSITIVITY_RANGE.end());
+        Self {
+            input_mode: voice.input_mode,
+            sensitivity: (sensitivity_db as f32 - floor) / -floor,
+            noise_suppression: voice.noise_suppression,
+            input_volume: 1.0,
+            output_volume: f32::from(voice.output_volume.min(*VOLUME_RANGE.end())) / 100.0,
+        }
+    }
+
+    /// Writes the settings into a row of the client database.
+    pub(crate) fn to_store(self, voice: &mut VoiceSettings) {
+        let floor = *SENSITIVITY_RANGE.start() as f32;
+        voice.input_mode = self.input_mode;
+        // Within the range by construction; the cast saturates.
+        voice.sensitivity_db = (self.sensitivity * -floor + floor).round() as i32;
+        voice.noise_suppression = self.noise_suppression;
+        voice.output_volume = (self.output_volume * 100.0).round() as u16;
+    }
+
+    /// The settings with every number inside its range. A value that is
+    /// not a number is replaced by the one of `previous`.
+    pub(crate) fn sanitized(self, previous: &Self) -> Self {
+        let within = |value: f32, previous: f32, max: f32| {
+            if value.is_nan() {
+                previous
+            } else {
+                value.clamp(0.0, max)
+            }
+        };
+        Self {
+            input_mode: self.input_mode,
+            sensitivity: within(self.sensitivity, previous.sensitivity, 1.0),
+            noise_suppression: self.noise_suppression,
+            input_volume: within(self.input_volume, previous.input_volume, MAX_VOLUME),
+            output_volume: within(self.output_volume, previous.output_volume, MAX_VOLUME),
+        }
+    }
+}
+
+/// How the user hears one member of one server.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UserAudio {
+    /// The volume of the member's voice, between 0 and [`MAX_VOLUME`].
+    pub volume: f32,
+    /// The user muted the member for themselves. Nobody else is told.
+    pub muted: bool,
+}
+
+impl Default for UserAudio {
+    fn default() -> Self {
+        Self {
+            volume: 1.0,
+            muted: false,
+        }
+    }
+}
+
+/// Why a direction does not run on the device the user chose, or does not
+/// run at all.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeviceProblem {
+    /// The chosen device is not there, or does not open: the default
+    /// device is used. Once the chosen one is back it is used again.
+    FellBack {
+        /// The name of the chosen device, or its identifier when the
+        /// system no longer says its name.
+        wanted: String,
+        /// Why it did not open; `None` when it is not in the list.
+        error: Option<DeviceError>,
+    },
+    /// No device of this direction opens. Nothing is captured, or nothing
+    /// is played.
+    Unavailable(DeviceError),
+    /// The devices could not be listed.
+    ListFailed(DeviceError),
+    /// The device runs at a sample rate the audio worker cannot convert.
+    UnsupportedRate(u32),
+}
+
+/// The devices of one direction: what there is, what the user chose, and
+/// what runs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DeviceState {
+    /// The devices, in the order of the system. The list is read when the
+    /// engine's audio is first used, when
+    /// [`AudioControl::refresh_devices`] is called, and every second while
+    /// the devices run.
+    pub devices: Vec<DeviceInfo>,
+    /// The device the system uses by default.
+    pub default: Option<DeviceId>,
+    /// What the user chose: a device, or whatever the system's default is,
+    /// also when that changes.
+    pub choice: DeviceChoice,
+    /// The name of the chosen device as the client database kept it, until
+    /// a device of that name is found.
+    pub wanted_name: Option<String>,
+    /// The device that runs right now. `None` while the devices are
+    /// closed, which they are outside a voice room.
+    pub active: Option<DeviceInfo>,
+    /// What is wrong, if anything.
+    pub problem: Option<DeviceProblem>,
+}
+
+/// Why the audio of the engine does not run at all.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AudioFault {
+    /// The thread that owns the devices could not be started.
+    NoThread(String),
+    /// The audio worker could not be started: the codec, or its thread.
+    NoWorker(String),
+    /// The audio worker ended unexpectedly. It is started again when it is
+    /// next needed.
+    WorkerLost,
+}
+
+/// The audio of an engine at one moment.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AudioState {
+    /// What the user set.
+    pub settings: AudioSettings,
+    /// The microphones.
+    pub input: DeviceState,
+    /// The speakers and headphones.
+    pub output: DeviceState,
+    /// Whether the devices are open: the user is in a voice room, or the
+    /// input meter is on.
+    pub running: bool,
+    /// Whether the push-to-talk key is held.
+    pub talking: bool,
+    /// Whether the input meter is on outside a voice room.
+    pub monitoring: bool,
+    /// How the user hears single members, by session and user id. Only
+    /// what differs from [`UserAudio::default`] is held.
+    pub users: Arc<BTreeMap<(SessionId, u64), UserAudio>>,
+    /// Why nothing runs, if so.
+    pub fault: Option<AudioFault>,
+}
+
+impl AudioState {
+    /// How the user hears a member: what was set, or the default.
+    #[must_use]
+    pub fn user(&self, session: SessionId, user_id: u64) -> UserAudio {
+        self.users
+            .get(&(session, user_id))
+            .copied()
+            .unwrap_or_default()
+    }
+}
+
+/// What the input meter of the settings page shows. It is published at
+/// most every [`LEVEL_INTERVAL`](crate::limits::LEVEL_INTERVAL), and only
+/// while the devices run.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AudioLevels {
+    /// The level of the microphone after the input volume and noise
+    /// suppression, as a position between 0 (-60 dB) and 1 (0 dB).
+    /// [`AudioSettings::sensitivity`] is a position on the same scale.
+    pub input: f32,
+    /// Whether the input gate is open: the microphone would be sent now.
+    pub gate_open: bool,
+}
+
+/// Why a setting was not taken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+pub enum AudioError {
+    /// The engine has no such session.
+    #[error("there is no such session")]
+    NoSuchSession,
+    /// The value is not a number.
+    #[error("the value is not a number")]
+    NotANumber,
+    /// As many members have a volume or a local mute as the engine keeps
+    /// ([`MAX_USER_AUDIO_ENTRIES`](crate::limits::MAX_USER_AUDIO_ENTRIES)).
+    #[error("too many members have a volume or a mute of their own")]
+    TooManyUsers,
+}
+
+/// The handle to the audio of an engine: devices, settings, push-to-talk,
+/// the volumes of members and the input meter. Cloning it is cheap.
+///
+/// Nothing here waits: a setter writes what is wanted and returns, and the
+/// state says when the devices followed.
+#[derive(Clone)]
+pub struct AudioControl {
+    engine: Arc<Shared>,
+    state: watch::Receiver<Arc<AudioState>>,
+    levels: watch::Receiver<AudioLevels>,
+}
+
+impl core::fmt::Debug for AudioControl {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("AudioControl").finish_non_exhaustive()
+    }
+}
+
+impl AudioControl {
+    pub(crate) fn new(engine: Arc<Shared>) -> Self {
+        let state = engine.audio.state();
+        let levels = engine.audio.levels();
+        // The first use of the engine's audio: the devices are listed.
+        engine.audio.wake();
+        Self {
+            engine,
+            state,
+            levels,
+        }
+    }
+
+    /// The audio right now.
+    #[must_use]
+    pub fn state(&self) -> Arc<AudioState> {
+        Arc::clone(&self.state.borrow())
+    }
+
+    /// Waits for a state newer than the last one this handle returned
+    /// from here.
+    pub async fn changed(&mut self) -> Arc<AudioState> {
+        // The engine keeps the sender alive; if it did not, the state it
+        // has is the last there will be.
+        let _ = self.state.changed().await;
+        Arc::clone(&self.state.borrow_and_update())
+    }
+
+    /// Waits until the state satisfies `wanted` and returns it.
+    pub async fn wait_for(
+        &mut self,
+        mut wanted: impl FnMut(&AudioState) -> bool,
+    ) -> Arc<AudioState> {
+        loop {
+            {
+                let state = self.state.borrow_and_update();
+                if wanted(&state) {
+                    return Arc::clone(&state);
+                }
+            }
+            if self.state.changed().await.is_err() {
+                return Arc::clone(&self.state.borrow());
+            }
+        }
+    }
+
+    /// The input meter right now.
+    #[must_use]
+    pub fn levels(&self) -> AudioLevels {
+        *self.levels.borrow()
+    }
+
+    /// Waits for the input meter to change. It changes at most every
+    /// [`LEVEL_INTERVAL`](crate::limits::LEVEL_INTERVAL).
+    pub async fn levels_changed(&mut self) -> AudioLevels {
+        let _ = self.levels.changed().await;
+        *self.levels.borrow_and_update()
+    }
+
+    /// Sets the settings. Numbers are brought into their ranges; one that
+    /// is not a number keeps what was set. What the client database has a
+    /// column for is written to it, a moment later.
+    pub fn set_settings(&self, settings: AudioSettings) {
+        if self.engine.audio.set_settings(settings) {
+            self.persist();
+        }
+    }
+
+    /// Changes the settings in place: reads them, lets `change` edit them
+    /// and sets them.
+    pub fn update_settings(&self, change: impl FnOnce(&mut AudioSettings)) {
+        let mut settings = self.state().settings;
+        change(&mut settings);
+        self.set_settings(settings);
+    }
+
+    /// Chooses the microphone. A device that is not there, or does not
+    /// open, falls back to the default one and says so in
+    /// [`DeviceState::problem`].
+    pub fn set_input_device(&self, choice: DeviceChoice) {
+        self.set_device(Direction::Capture, choice);
+    }
+
+    /// Chooses the speakers or headphones; see
+    /// [`AudioControl::set_input_device`].
+    pub fn set_output_device(&self, choice: DeviceChoice) {
+        self.set_device(Direction::Playback, choice);
+    }
+
+    fn set_device(&self, direction: Direction, choice: DeviceChoice) {
+        let wish = match choice {
+            DeviceChoice::Default => Wish::Default,
+            DeviceChoice::Specific(id) => Wish::Device(id),
+        };
+        if self.engine.audio.set_device(direction, wish) {
+            self.persist();
+        }
+    }
+
+    /// Reads the lists of devices again. While the devices run this
+    /// happens by itself.
+    pub fn refresh_devices(&self) {
+        self.engine.audio.refresh_devices();
+    }
+
+    /// Push-to-talk: the key went down or up. The key itself, and how long
+    /// the microphone stays open after it is released, are the shell's.
+    /// With voice activity as the input mode this changes nothing.
+    pub fn set_talking(&self, talking: bool) {
+        self.engine.audio.set_talking(talking);
+    }
+
+    /// Turns the input meter on outside a voice room: the settings page is
+    /// open. The microphone is opened for it; nothing is sent.
+    pub fn set_monitoring(&self, monitoring: bool) {
+        self.engine.audio.set_monitoring(monitoring);
+    }
+
+    /// Sets the volume of one member of one server, between 0 and
+    /// [`MAX_VOLUME`].
+    ///
+    /// # Errors
+    ///
+    /// An [`AudioError`]; nothing changed.
+    pub fn set_user_volume(
+        &self,
+        session: SessionId,
+        user_id: u64,
+        volume: f32,
+    ) -> Result<(), AudioError> {
+        if volume.is_nan() {
+            return Err(AudioError::NotANumber);
+        }
+        self.set_user(session, user_id, |user| {
+            user.volume = volume.clamp(0.0, MAX_VOLUME);
+        })
+    }
+
+    /// Mutes one member of one server for this user only, or ends that.
+    /// What a muted member sends is not decoded.
+    ///
+    /// # Errors
+    ///
+    /// An [`AudioError`]; nothing changed.
+    pub fn set_user_muted(
+        &self,
+        session: SessionId,
+        user_id: u64,
+        muted: bool,
+    ) -> Result<(), AudioError> {
+        self.set_user(session, user_id, |user| user.muted = muted)
+    }
+
+    fn set_user(
+        &self,
+        session: SessionId,
+        user_id: u64,
+        change: impl FnOnce(&mut UserAudio),
+    ) -> Result<(), AudioError> {
+        if !self.engine.has_session(session) {
+            return Err(AudioError::NoSuchSession);
+        }
+        self.engine.audio.set_user(session, user_id, change)
+    }
+
+    /// Writes the settings to the client database, once for all the
+    /// changes of [`SETTINGS_PERSIST_DELAY`]: a slider that is dragged is
+    /// one write.
+    fn persist(&self) {
+        if !self.engine.audio.begin_persist() {
+            // A write is on its way and will take the newest values.
+            return;
+        }
+        let engine = Arc::clone(&self.engine);
+        self.engine.runtime.spawn(async move {
+            tokio::time::sleep(SETTINGS_PERSIST_DELAY).await;
+            let (settings, input, output) = engine.audio.saved();
+            let written = engine
+                .with_store(move |store, _| {
+                    let mut voice = store.voice_settings()?;
+                    settings.to_store(&mut voice);
+                    voice.input_device = input;
+                    voice.output_device = output;
+                    store.set_voice_settings(&voice)
+                })
+                .await;
+            if let Some(Err(error)) = written {
+                tracing::warn!(%error, "the audio settings were not written");
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_settings_of_the_database_map_to_positions_and_back() {
+        let mut voice = VoiceSettings {
+            sensitivity_db: -30,
+            output_volume: 150,
+            noise_suppression: false,
+            input_mode: InputMode::PushToTalk,
+            ..VoiceSettings::default()
+        };
+        let settings = AudioSettings::from_store(&voice);
+        assert_eq!(settings.input_mode, InputMode::PushToTalk);
+        assert!((settings.sensitivity - 0.5).abs() < 1e-6);
+        assert!(!settings.noise_suppression);
+        assert!((settings.output_volume - 1.5).abs() < 1e-6);
+        assert!((settings.input_volume - 1.0).abs() < 1e-6);
+
+        let changed = AudioSettings {
+            sensitivity: 0.25,
+            output_volume: 0.8,
+            input_mode: InputMode::VoiceActivity,
+            noise_suppression: true,
+            ..settings
+        };
+        changed.to_store(&mut voice);
+        assert_eq!(voice.sensitivity_db, -45);
+        assert_eq!(voice.output_volume, 80);
+        assert_eq!(voice.input_mode, InputMode::VoiceActivity);
+        assert!(voice.noise_suppression);
+        // Every value of the row comes back as it was.
+        for db in -60..=0 {
+            voice.sensitivity_db = db;
+            AudioSettings::from_store(&voice).to_store(&mut voice);
+            assert_eq!(voice.sensitivity_db, db);
+        }
+        for percent in 0..=200 {
+            voice.output_volume = percent;
+            AudioSettings::from_store(&voice).to_store(&mut voice);
+            assert_eq!(voice.output_volume, percent);
+        }
+    }
+
+    #[test]
+    fn numbers_are_brought_into_their_ranges() {
+        let previous = AudioSettings {
+            sensitivity: 0.3,
+            input_volume: 1.2,
+            output_volume: 0.7,
+            ..AudioSettings::default()
+        };
+        let wild = AudioSettings {
+            sensitivity: 4.0,
+            input_volume: f32::NAN,
+            output_volume: -1.0,
+            ..previous
+        };
+        let sane = wild.sanitized(&previous);
+        assert_eq!(
+            (sane.sensitivity, sane.input_volume, sane.output_volume),
+            (1.0, 1.2, 0.0)
+        );
+        let loud = AudioSettings {
+            input_volume: f32::INFINITY,
+            ..previous
+        };
+        assert_eq!(loud.sanitized(&previous).input_volume, MAX_VOLUME);
+    }
+}

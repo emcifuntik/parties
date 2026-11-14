@@ -20,9 +20,11 @@
 > helpers and software AV1 decoding),
 > `parties-testkit` (a link that loses, delays and throttles packets, a
 > forwarding test server and synthetic peers, with the network scenarios of
-> the C++ tests), `parties-core` (the client engine, so far its control
-> plane: sessions, the mirrored state of a server with row-level changes,
-> typed requests, the trust decision on connect, reconnecting),
+> the C++ tests), `parties-core` (the client engine: sessions, the mirrored
+> state of a server with row-level changes, typed requests, the trust
+> decision on connect, reconnecting, and voice: one room at a time, the
+> microphone out and the others in through `parties-audio`, who is
+> speaking, devices and levels; video, chat and files are not in it yet),
 > `parties-server` (the server without its network part: storage and the
 > world, which carries out every request of the schema: members, roles,
 > channels, chat with search and uploads' bookkeeping, moderation, bulk

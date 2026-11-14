@@ -1,6 +1,6 @@
 //! The task of one session: the single writer of its state.
 //!
-//! The task is a loop over four inputs, and none of them makes it wait on
+//! The task is a loop over its inputs, and none of them makes it wait on
 //! another:
 //!
 //! - frames of the server on the control stream: a response goes to the
@@ -8,7 +8,10 @@
 //! - commands of callers: a request is encoded and queued, never awaited;
 //! - the transport taking queued bytes;
 //! - timers: the deadline of the oldest request, the next reconnect
-//!   attempt.
+//!   attempt, the tick of the speaking rows;
+//! - voice ([`super::media`]): datagrams of the server, the audio worker
+//!   saying that it has encoded packets, and the microphone moving to or
+//!   from this session.
 //!
 //! After every input that changed something it publishes one new snapshot
 //! and one batch of changes.
@@ -30,27 +33,31 @@ use parties_proto::frame::FrameCodec;
 use parties_proto::request::RequestKind;
 use parties_proto::stream::StreamType;
 use parties_proto::v2::{
-    self, ClientFrame, Response, ServerFrame, StatusCode, client_frame::Body, server_frame::Kind,
+    self, ClientFrame, Response, ServerFrame, StatusCode, TrackKind, client_frame::Body,
+    response::Payload, server_frame::Kind,
 };
 use parties_store::{Store, StoreError, Timestamp};
 use parties_transport::{
     ClientSession, Connection, FrameReadError, FrameReader, FrameWriteError, FrameWriter,
-    OpenStreamError, StreamError,
+    OpenStreamError, ReceivedDatagram, StreamError,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinSet;
-use tokio::time::{Instant, sleep_until, timeout};
+use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until, timeout};
 
 use super::link::{self, Credentials};
+use super::media::Media;
 use super::{Command, Reply};
-use crate::engine::{SessionId, Shared};
+use crate::engine::{EngineState, SessionId, Shared};
 use crate::error::RequestError;
 use crate::limits::{
-    MAX_BULK_STREAMS, MAX_IN_FLIGHT_REQUESTS, MAX_QUEUED_BULK_REQUESTS, MAX_REQUEST_OUTBOX_BYTES,
+    DATAGRAM_READ_BATCH, MAX_BULK_STREAMS, MAX_IN_FLIGHT_REQUESTS, MAX_QUEUED_BULK_REQUESTS,
+    MAX_REQUEST_OUTBOX_BYTES, SPEAKING_TICK,
 };
 use crate::reconnect::{Reconnect, Step, Verdict, verdict_of_loss};
 use crate::state::{
     Change, ChangeBatch, ConnectionState, DisconnectReason, EventFault, SessionState,
+    VoiceDiagnostics,
 };
 
 /// Acknowledges a `Close` command once the session is gone.
@@ -116,15 +123,53 @@ impl Effect {
     }
 }
 
+/// What a change of the mute and deafen flags replaced, to put it back
+/// when the server refuses: for each flag that was set, the value before
+/// and the value asked for.
+#[derive(Clone, Copy, Default)]
+struct FlagsUndo {
+    muted: Option<(bool, bool)>,
+    deafened: Option<(bool, bool)>,
+}
+
 /// Who waits for a response.
 enum Answer {
     /// A caller of `request`.
     Caller(Reply<Response>),
     /// A caller of `set_muted` or `set_deafened`.
-    Flags(Reply<()>),
+    Flags { reply: Reply<()>, undo: FlagsUndo },
     /// The session itself: the rejoin of a voice channel after a
     /// reconnect.
     Rejoin(u64),
+    /// The session itself: the track of the microphone, asked for once
+    /// the session is in a voice room.
+    Publish,
+    /// The session itself: leaving the voice channel because the
+    /// microphone went to another session.
+    Yield,
+}
+
+/// Whether a failed change of the flags is undone. After a refusal the
+/// server holds the old flags, and after a request that was never sent it
+/// does too: the user's flags follow. When the connection ended, or the
+/// answer did not come, the flags stay as the user set them: the next
+/// join carries them.
+const fn undoes_flags(error: &RequestError) -> bool {
+    !matches!(
+        error,
+        RequestError::Disconnected | RequestError::NotConnected | RequestError::TimedOut
+    )
+}
+
+/// A datagram that has arrived already, without waiting for one.
+fn ready_datagram(connection: &Connection) -> Option<ReceivedDatagram> {
+    let mut context = Context::from_waker(Waker::noop());
+    match pin!(connection.read_datagram()).poll(&mut context) {
+        Poll::Ready(Ok(datagram)) => Some(datagram),
+        // None has arrived, or the connection is gone: the control
+        // stream says so.
+        Poll::Ready(Err(_)) | Poll::Pending => None,
+    }
 }
 
 /// A request that waits for its response.
@@ -237,6 +282,17 @@ pub(crate) struct SessionTask {
     origin: Instant,
     /// The video codecs of the last `JoinVoice`, for the rejoin.
     decode_codecs: Vec<i32>,
+    /// The voice of the session on the media plane.
+    media: Media,
+    /// Something the voice depends on changed since it was last brought
+    /// in line: the microphone moved, a track was answered, a tick passed.
+    media_stale: bool,
+    /// The state of the engine: it says which session has the microphone.
+    engine: watch::Receiver<Arc<EngineState>>,
+    diagnostics: watch::Sender<VoiceDiagnostics>,
+    /// The session was told to leave its voice channel for another
+    /// session and the server has not answered yet.
+    yielding: bool,
 }
 
 impl SessionTask {
@@ -247,9 +303,12 @@ impl SessionTask {
         state: SessionState,
         snapshot: watch::Sender<Arc<SessionState>>,
         changes: broadcast::Sender<ChangeBatch>,
+        diagnostics: watch::Sender<VoiceDiagnostics>,
     ) -> Self {
         let shutdown = shared.shutdown();
         let reconnect = Reconnect::new(shared.config.reconnect, Duration::ZERO);
+        let media = Media::new(id, shared.config.transport.profile.datagram_send_buffer);
+        let engine = shared.engine_state();
         Self {
             id,
             shared,
@@ -262,6 +321,11 @@ impl SessionTask {
             reconnect,
             origin: Instant::now(),
             decode_codecs: Vec::new(),
+            media,
+            media_stale: true,
+            engine,
+            diagnostics,
+            yielding: false,
         }
     }
 
@@ -418,6 +482,13 @@ impl SessionTask {
                 let _ = reply.send(Ok(()));
                 None
             }
+            Command::YieldVoice => {
+                // Nothing to tell a server that is not there: the session
+                // simply does not come back to its room.
+                self.set_voice_channel(None);
+                self.publish();
+                None
+            }
             Command::Reconnect => Some(Idle::Reconnect),
             Command::Close { done } => Some(Idle::Shutdown(Some(done))),
         }
@@ -450,6 +521,22 @@ impl SessionTask {
             }
         }
         self.publish();
+
+        // The voice of this connection.
+        let shared = Arc::clone(&self.shared);
+        let audio = &shared.audio;
+        let mut ticker = interval(SPEAKING_TICK);
+        ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        // Turned off when reading a datagram fails: the connection is
+        // gone, and the control stream says why.
+        let mut datagrams = true;
+        self.media_stale = true;
+        if let Err(error) = self.sync_media(&mut control_tx, &mut wire) {
+            return self.ended(
+                Ended::Lost(write_failed(&connection, &FrameWriteError::Stream(error))),
+                wire,
+            );
+        }
 
         let ended = loop {
             let deadline = wire.next_deadline();
@@ -499,6 +586,14 @@ impl SessionTask {
                         self.bulk(&connection, &mut wire, BulkJob { body, reply });
                     }
                     Some(Command::VoiceFlags { muted, deafened, reply }) => {
+                        let voice = &self.state.voice;
+                        let undo = FlagsUndo {
+                            muted: muted.map(|wanted| (voice.muted, wanted)),
+                            deafened: deafened.map(|wanted| (voice.deafened, wanted)),
+                        };
+                        // The user hears the effect at once: the voice
+                        // follows the flags at the end of this round, and
+                        // does not wait for the server.
                         self.set_flags(muted, deafened);
                         // In a voice channel, or on the way into one: the
                         // server is told. The join that is under way was
@@ -508,7 +603,7 @@ impl SessionTask {
                                 self_muted: muted,
                                 self_deafened: deafened,
                             });
-                            let sent = self.send(&mut control_tx, &mut wire, flags, String::new(), Answer::Flags(reply));
+                            let sent = self.send(&mut control_tx, &mut wire, flags, String::new(), Answer::Flags { reply, undo });
                             if let Err(error) = sent {
                                 break Ended::Lost(write_failed(&connection, &FrameWriteError::Stream(error)));
                             }
@@ -516,6 +611,18 @@ impl SessionTask {
                             // The state says so before the caller hears.
                             self.publish();
                             let _ = reply.send(Ok(()));
+                        }
+                    }
+                    Some(Command::YieldVoice) => {
+                        // The microphone went to a session on another
+                        // server: this one leaves its room.
+                        if self.state.voice.channel_id.is_some() {
+                            self.yielding = true;
+                            let leave = Body::LeaveVoice(v2::LeaveVoice {});
+                            let sent = self.send(&mut control_tx, &mut wire, leave, String::new(), Answer::Yield);
+                            if let Err(error) = sent {
+                                break Ended::Lost(write_failed(&connection, &FrameWriteError::Stream(error)));
+                            }
                         }
                     }
                 },
@@ -529,16 +636,134 @@ impl SessionTask {
                         self.bulk(&connection, &mut wire, job);
                     }
                 }
+                datagram = connection.read_datagram(), if datagrams => match datagram {
+                    Ok(datagram) => {
+                        self.media.received(datagram.bytes(), audio);
+                        // Whatever else has arrived, up to a bound: the
+                        // other inputs get their turn.
+                        for _ in 1..DATAGRAM_READ_BATCH {
+                            match ready_datagram(&connection) {
+                                Some(datagram) => self.media.received(datagram.bytes(), audio),
+                                None => break,
+                            }
+                        }
+                    }
+                    Err(_) => datagrams = false,
+                },
+                // The audio worker has encoded packets. Only the session
+                // that has the microphone waits for this.
+                () = audio.packets_ready(), if self.media.drains() => {
+                    self.media.pump(&connection, audio, self.state.server_session_id);
+                }
+                _ = ticker.tick(), if self.media.in_room() || self.media.speaking_pending() => {
+                    self.media.tick();
+                    // A local mute may have changed, which no input of
+                    // this task says.
+                    self.media_stale = true;
+                    if let Some(sample) = self.media.diagnostics(Some(&connection), audio, false) {
+                        self.report(sample);
+                    }
+                }
+                // The microphone moved to this session or away from it.
+                Ok(()) = self.engine.changed() => {
+                    self.media_stale = true;
+                }
+            }
+            if let Err(error) = self.sync_media(&mut control_tx, &mut wire) {
+                break Ended::Lost(write_failed(&connection, &FrameWriteError::Stream(error)));
             }
             self.publish();
         };
+        self.ended(ended, wire)
+    }
 
+    /// The connection is over: what belonged to it goes.
+    fn ended(&mut self, ended: Ended, wire: Wire) -> Ended {
         // Dropping the wire drops every reply: the callers that wait get
         // `Disconnected`, and the bulk streams are abandoned. A rejoin
         // that was under way is tried again on the next connection.
         drop(wire);
+        if core::mem::take(&mut self.yielding) {
+            // The leave went down with the connection. The session does
+            // not come back to a room it was on its way out of.
+            self.set_voice_channel(None);
+        }
+        // Nobody speaks in a room the session is not connected to, and
+        // nothing is sent or played.
+        let shared = Arc::clone(&self.shared);
+        self.media.disconnected(&shared.audio);
+        self.apply_spoken();
+        if let Some(sample) = self.media.diagnostics(None, &shared.audio, true) {
+            self.report(sample);
+        }
         self.publish();
         ended
+    }
+
+    /// Brings the voice in line with the mirror, the flags and the owner
+    /// of the microphone, when any of them changed in this round, and
+    /// asks for the microphone's track when the session is in a voice
+    /// room without one.
+    ///
+    /// # Errors
+    ///
+    /// As [`SessionTask::send`].
+    fn sync_media(
+        &mut self,
+        control: &mut FrameWriter<ClientFrame>,
+        wire: &mut Wire,
+    ) -> Result<(), StreamError> {
+        if !self.media_stale && self.batch.is_empty() {
+            return Ok(());
+        }
+        self.media_stale = false;
+        let owner = self.engine.borrow().microphone == Some(self.id);
+        let shared = Arc::clone(&self.shared);
+        let publish = self.media.sync(&self.state, &shared.audio, owner, true);
+        self.apply_spoken();
+        if publish {
+            self.media.publish_requested();
+            let request = Body::PublishTrack(v2::PublishTrack {
+                kind: TrackKind::Voice as i32,
+                ..v2::PublishTrack::default()
+            });
+            self.send(control, wire, request, String::new(), Answer::Publish)?;
+        }
+        Ok(())
+    }
+
+    /// Moves the speaking rows that changed into the state.
+    fn apply_spoken(&mut self) {
+        for (session_id, speaking) in self.media.take_spoken() {
+            let changed = if speaking {
+                !self.state.speaking.contains(&session_id)
+            } else {
+                self.state.speaking.contains(&session_id)
+            };
+            if !changed {
+                continue;
+            }
+            let rows = Arc::make_mut(&mut self.state.speaking);
+            if speaking {
+                rows.insert(session_id);
+            } else {
+                rows.remove(&session_id);
+            }
+            self.batch.push(Change::Speaking {
+                session_id,
+                speaking,
+            });
+        }
+    }
+
+    /// Publishes a sample of the diagnostics, when it differs from the
+    /// last one.
+    fn report(&self, sample: VoiceDiagnostics) {
+        self.diagnostics.send_if_modified(|current| {
+            let changed = *current != sample;
+            *current = sample;
+            changed
+        });
     }
 
     /// One frame of the server.
@@ -601,8 +826,14 @@ impl SessionTask {
             Answer::Caller(reply) => {
                 let _ = reply.send(result);
             }
-            Answer::Flags(reply) => {
-                let _ = reply.send(result.map(|_| ()));
+            Answer::Flags { reply, undo } => {
+                let result = result.map(|_| ());
+                if result.as_ref().is_err_and(undoes_flags) {
+                    self.undo_flags(undo);
+                    // The state says so before the caller hears.
+                    self.publish();
+                }
+                let _ = reply.send(result);
             }
             Answer::Rejoin(channel_id) => {
                 let result = result.map(|_| ());
@@ -611,7 +842,36 @@ impl SessionTask {
                 }
                 self.batch.push(Change::Rejoin { channel_id, result });
             }
+            Answer::Publish => {
+                // A refusal leaves the session listening: a member
+                // without `Speak` is in the room all the same.
+                let track = match result {
+                    Ok(Response {
+                        payload: Some(Payload::PublishTrack(published)),
+                        ..
+                    }) => published.track.map(|track| track.id),
+                    Ok(_) | Err(_) => None,
+                };
+                self.media.published(track);
+                self.media_stale = true;
+            }
+            // Left, or not: either way the microphone is elsewhere and
+            // this session neither sends nor plays.
+            Answer::Yield => self.yielding = false,
         }
+    }
+
+    /// Puts the flags back that a refused request had changed. A flag
+    /// that was changed again meanwhile is left alone.
+    fn undo_flags(&mut self, undo: FlagsUndo) {
+        let voice = &self.state.voice;
+        let restore = |current: bool, change: Option<(bool, bool)>| match change {
+            Some((before, wanted)) if current == wanted => Some(before),
+            _ => None,
+        };
+        let muted = restore(voice.muted, undo.muted);
+        let deafened = restore(voice.deafened, undo.deafened);
+        self.set_flags(muted, deafened);
     }
 
     /// What a request the server carried out means for the voice intent.
@@ -790,6 +1050,17 @@ impl SessionTask {
     /// The voice channel the user is in, and the one a reconnect joins
     /// again. The client database remembers it too.
     fn set_voice_channel(&mut self, channel_id: Option<u64>) {
+        // The user is in one voice room at a time: the session that is in
+        // it has the microphone. Said every time, also for the room the
+        // session is in already: joining it again takes the microphone
+        // back from a hold.
+        match channel_id {
+            // A join that was answered while the session is on its way
+            // out takes nothing: the leave behind it undoes it.
+            Some(_) if self.yielding => {}
+            Some(_) => self.shared.voice_joined(self.id),
+            None => self.shared.voice_left(self.id),
+        }
         if self.state.voice.channel_id == channel_id {
             return;
         }

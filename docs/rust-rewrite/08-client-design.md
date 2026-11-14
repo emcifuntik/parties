@@ -66,11 +66,12 @@ impl Engine {
 `PlatformServices` is the seam to the shell: keystore, notifications,
 hotkeys, power management, file dialogs, deep links, clipboard.
 
-`crates/parties-core` implements the control plane of this section: the
-sessions, the mirror of each server's state, a typed request for everything
-but the chat, server trust and reconnect. Audio, video, the chat, file
-transfers and the diagnostics are not in it yet. What the documents left
-open and the crate settles:
+`crates/parties-core` implements the control plane of this section and
+voice: the sessions, the mirror of each server's state, a typed request for
+everything but the chat, server trust, reconnect, and `Engine::audio()` with
+the voice datagrams of each session. Video, the chat, file transfers and the
+diagnostics recorder are not in it yet. What the documents left open and
+the crate settles:
 
 - **State out** is two things per session. The whole state is an immutable
   snapshot that shares its rows (latest wins, a `watch` channel); the changes
@@ -110,6 +111,40 @@ open and the crate settles:
   [03](03-protocol-v2.md) does not say how a client learns that it may no
   longer view a channel; the mirror is ready for `ChannelDeleted` to be
   that.
+- **One voice room at a time.** "One session at a time owning the
+  microphone" is taken to its end: the user is in one voice room across all
+  servers, and the session whose room that is sends the microphone and plays
+  what it receives. A join that a server confirms gives that session the
+  microphone, and a session on another server that was in a room leaves it.
+  The microphone can also be taken from every session: the room is kept and
+  the voice is on hold in both directions.
+- **The microphone's track** is asked for by the session itself
+  (`PublishTrack`) once the server lists it in a room, and again after a
+  reconnect or when the server ends the track. A session the server gives
+  no track listens.
+- **Mute and deafen** take effect before the server answers. When the
+  server refuses the change, or the request could not be sent, the flag goes
+  back to what it was; a connection that is lost meanwhile keeps it, and the
+  next join carries it. A deafened user does not send, as in 1.x. Server
+  mute and server deafen are read from the member's own record and close
+  the same two paths, whatever the user set.
+- **The devices are open only in a voice room**, as in 1.x, or while the
+  settings page asks for the input meter. Outside of that the audio worker
+  has no thread and no device is open.
+- **Who is speaking** comes from the level byte of the audio datagrams: of
+  those that arrive for a member, and of those that leave for the user. A
+  row turns on with the first audible packet, off 250 ms after the last
+  (1.x: 200 ms), and changes at most every 100 ms.
+- **What a client drops** of received audio, and counts: a datagram that
+  does not decode; a track the mirror does not list in the user's room, or
+  whose publisher is not in it; a track beyond 120 datagrams a second;
+  everything while deafened; what a member sends whom the user muted for
+  themselves.
+- **The audio settings** start from the row of the client database
+  ([section 3](#3-persistence-and-secrets)) and are written back to it:
+  devices by name, the input mode, the sensitivity as the level at which
+  the gate opens, noise suppression and the output volume. The input
+  volume, the volumes of members and local mutes have no row yet.
 
 ## 3. Persistence and secrets
 

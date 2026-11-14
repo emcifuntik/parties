@@ -32,7 +32,7 @@ use crate::limits::{CHANGE_STREAM_CAPACITY, COMMAND_QUEUE_CAPACITY, MAX_SESSIONS
 use crate::session::link::{self, Credentials, JoinSecret, LinkError, SignedIn};
 use crate::session::task::SessionTask;
 use crate::session::{SessionHandle, SessionReader};
-use crate::state::SessionState;
+use crate::state::{SessionState, VoiceDiagnostics};
 
 /// Which server to connect to, and what the caller brings along.
 #[derive(Clone)]
@@ -418,8 +418,18 @@ fn start(
         let (commands, queue) = mpsc::channel(COMMAND_QUEUE_CAPACITY);
         let (snapshot, snapshots) = watch::channel(Arc::new(state.clone()));
         let (changes, subscription) = broadcast::channel(CHANGE_STREAM_CAPACITY);
-        let handle = SessionHandle::new(id, commands, SessionReader::new(snapshots, subscription));
-        let task = SessionTask::new(id, Arc::clone(shared), queue, state, snapshot, changes);
+        let (diagnostics, sampled) = watch::channel(VoiceDiagnostics::default());
+        let reader = SessionReader::new(snapshots, subscription, sampled);
+        let handle = SessionHandle::new(id, commands, reader);
+        let task = SessionTask::new(
+            id,
+            Arc::clone(shared),
+            queue,
+            state,
+            snapshot,
+            changes,
+            diagnostics,
+        );
         (handle, summary, task)
     })?;
     shared.runtime.spawn(task.run(session));

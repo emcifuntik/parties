@@ -358,9 +358,10 @@ ignored, so that a later minor version can append to it.
 | Rule | Value |
 |---|---|
 | Codec | Opus, 48 kHz. Voice: mono, 20 ms frames, in-band FEC. Auxiliary and screen audio: stereo allowed |
+| Sequence and time | `seq` starts at 0 with each track and grows by one per packet the sender means to send. A pause in speech leaves no gap in it; `timestamp` jumps instead. A packet the sender's own send queue rule drops keeps its number, so the receiver sees the gap that loss is |
 | Who receives | Voice and auxiliary tracks: every member in the channel who is not deafened. Screen audio: only subscribers of the linked video track |
 | Server drops audio when | The sender lacks `Speak` (or `UseAuxAudio` for auxiliary tracks), is self-muted, server-muted, or timed out; or the recipient's datagram queue is stale |
-| Send queue | Bounded in bytes per peer; when full the oldest datagrams are dropped. This takes the place of the 1.3 "datagram backlog" rule, which bounds the queue by count (32 datagrams on the client, 64 per peer on the server) and by the wait of its oldest datagram (200 ms), refuses **new** media datagrams while either is reached, and holds media off for 100 ms after such an episode has drained the queue (`DatagramSendBacklog`, ported in `parties-media`). Enforced by the transport's send buffer plus an age check |
+| Send queue | Bounded in bytes per peer; when full the oldest datagrams are dropped. This takes the place of the 1.3 "datagram backlog" rule, which bounds the queue by count (32 datagrams on the client, 64 per peer on the server) and by the wait of its oldest datagram (200 ms), refuses **new** media datagrams while either is reached, and holds media off for 100 ms after such an episode has drained the queue (`DatagramSendBacklog`, ported in `parties-media`). Enforced by the transport's send buffer plus an age check. The client (`parties-core`) keeps the ported rule in front of the transport's buffer: the transport does not say when a datagram leaves its queue, so the client reads that from the buffer's free space |
 | Rate cap | At most 120 audio datagrams per second per track; excess is dropped |
 
 ### 6.3 Video frame streams
