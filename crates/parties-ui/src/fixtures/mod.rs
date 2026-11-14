@@ -926,6 +926,7 @@ fn clips_chat(
     let items = vec![
         ChatItem::DayDivider("Today".to_owned()),
         ChatItem::from(Message {
+            pinned: true,
             attachments: vec![Attachment::Image {
                 name: "scoreboard-final.png".to_owned(),
                 size: "1.4 MB".to_owned(),
@@ -939,6 +940,7 @@ fn clips_chat(
                 avatar: ice_troll.clone(),
                 excerpt: scoreboard.to_owned(),
             }),
+            pinned: true,
             attachments: vec![Attachment::File {
                 id: ATTACHMENT_CAPTURE,
                 name: "capture-1440p60-av1.json".to_owned(),

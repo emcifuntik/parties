@@ -48,6 +48,16 @@ pub enum Command {
     RetryMessage(MessageId),
     /// Load the messages before the first one listed.
     LoadOlderMessages,
+    /// Open the list of the pinned messages of the chat, or close it.
+    TogglePinned,
+    /// Open the search of the chat, or close it.
+    ToggleSearch,
+    /// Search the chat for the text in the search field.
+    RunSearch,
+    /// Close whichever list hangs from the header of the chat.
+    CloseChatDrawer,
+    /// Go to a message a list of the header shows.
+    JumpToMessage(MessageId),
     /// Choose a file to attach to the message being written.
     AttachFile,
     /// Take a file off the message being written, by its id.

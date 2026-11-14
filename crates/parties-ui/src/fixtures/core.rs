@@ -372,6 +372,11 @@ impl FixtureCore {
             }
             Command::RetryMessage(message) => chat::retry(state, message),
             Command::LoadOlderMessages => chat::load_older(state),
+            Command::TogglePinned => chat::toggle_pinned(state),
+            Command::ToggleSearch => chat::toggle_search(state),
+            Command::RunSearch => chat::run_search(state),
+            Command::CloseChatDrawer => state.chat.drawer = None,
+            Command::JumpToMessage(message) => chat::jump_to(state, message),
             Command::AttachFile => {
                 if chat::attach(state, self.next_upload + 1) {
                     self.next_upload += 1;

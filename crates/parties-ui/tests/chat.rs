@@ -8,8 +8,8 @@ use parties_ui::{
     Command,
     fixtures::{ATTACHMENT_CAPTURE, MESSAGE_SARA},
     model::{
-        Attachment, Chat, ChatItem, ConfirmAction, Delivery, Message, MessageId, Prompt,
-        ReactionKind, ToastKind, Transfer,
+        Attachment, Chat, ChatDrawer, ChatItem, ConfirmAction, Delivery, Message, MessageId,
+        Prompt, ReactionKind, ToastKind, Transfer,
     },
     view_model::ComposerMode,
 };
@@ -214,28 +214,28 @@ fn a_reaction_is_added_and_taken_away() {
 #[test]
 fn a_message_is_pinned_where_the_user_may() {
     let mut shell = Harness::new();
-    right_press(&mut shell, "message-1");
+    right_press(&mut shell, "message-4");
     shell.click("message-menu-pin");
-    assert!(message(&shell, MessageId(1)).pinned);
-    assert!(shell.exists("message-1-pinned"));
+    assert!(message(&shell, MessageId(4)).pinned);
+    assert!(shell.exists("message-4-pinned"));
     let state = shell.model.snapshot();
     let toast = state.toasts.last().expect("a notice of the pin");
     assert_eq!(
         (&toast.kind, toast.text.as_str()),
         (&ToastKind::Done, "Message pinned")
     );
-    shell.model.dispatch(Command::TogglePin(MessageId(1)));
-    assert!(!message(&shell, MessageId(1)).pinned);
+    shell.model.dispatch(Command::TogglePin(MessageId(4)));
+    assert!(!message(&shell, MessageId(4)).pinned);
 
     // Without the permission nothing is pinned, and the menu has no row
     // for it.
     let mut state = shell.model.snapshot();
     state.chat.can_moderate = false;
     shell.model.apply(state);
-    shell.model.dispatch(Command::TogglePin(MessageId(1)));
-    assert!(!message(&shell, MessageId(1)).pinned);
+    shell.model.dispatch(Command::TogglePin(MessageId(4)));
+    assert!(!message(&shell, MessageId(4)).pinned);
     shell.pass();
-    right_press(&mut shell, "message-1");
+    right_press(&mut shell, "message-4");
     assert!(!shell.exists("message-menu-pin"));
     assert!(!shell.exists("message-menu-delete"));
     assert!(close(shell.bounds("message-menu").3, 12.0 + 4.0 * 34.0));
@@ -503,4 +503,128 @@ fn a_message_takes_ten_files_at_most() {
     let mut ids: Vec<_> = state.chat.uploads.iter().map(|upload| upload.id).collect();
     ids.dedup();
     assert_eq!(ids.len(), Chat::MAX_UPLOADS);
+}
+
+#[test]
+fn the_pin_of_the_header_lists_the_pinned_messages() {
+    let mut shell = Harness::new();
+    assert!(!shell.exists("chat-drawer"));
+    shell.click("chat-pinned");
+    let Some(ChatDrawer::Pinned(pinned)) = chat(&shell).drawer else {
+        panic!("the pinned messages are listed");
+    };
+    // The two messages of the fixture that are pinned, newest first.
+    let ids: Vec<_> = pinned.iter().map(|entry| entry.message).collect();
+    assert_eq!(ids, [MessageId(2), MessageId(1)]);
+    assert!(shell.has_class("chat-pinned", "on"));
+    assert_eq!(shell.text("chat-drawer-title"), "Pinned messages");
+
+    // The panel hangs under the header at the right edge of the chat.
+    let (panel, drawer) = (shell.bounds("chat-panel"), shell.bounds("chat-drawer"));
+    assert_eq!(drawer.2, 380.0);
+    assert!(close(drawer.0 + drawer.2, panel.0 + panel.2 - 10.0));
+    assert!(close(drawer.1, panel.1 + 52.0 + 6.0));
+    assert!(close(drawer.3, 24.0 + 20.0 + 8.0 + 2.0 * 52.0));
+
+    // A press on a message goes to it: the list closes and the message is
+    // lit in the chat.
+    shell.click("chat-drawer-message-1");
+    assert_eq!(chat(&shell).drawer, None);
+    assert_eq!(chat(&shell).highlighted, Some(MessageId(1)));
+    assert!(shell.has_class("message-1", "highlighted"));
+    assert!(!shell.has_class("message-2", "highlighted"));
+    assert!(!shell.has_class("chat-pinned", "on"));
+
+    // The button closes its list, and a press beside the panel does too.
+    shell.click("chat-pinned");
+    shell.click("chat-pinned");
+    assert_eq!(chat(&shell).drawer, None);
+    shell.click("chat-pinned");
+    let composer = shell.bounds("composer");
+    shell.tree.mouse_move(composer.0 + 40.0, composer.1 - 40.0);
+    shell
+        .tree
+        .mouse_down(composer.0 + 40.0, composer.1 - 40.0, MouseButton::Left);
+    shell
+        .tree
+        .mouse_up(composer.0 + 40.0, composer.1 - 40.0, MouseButton::Left);
+    shell.pass();
+    assert_eq!(chat(&shell).drawer, None);
+
+    // What is unpinned leaves the list; with nothing pinned it says so.
+    shell.model.dispatch(Command::TogglePin(MessageId(1)));
+    shell.model.dispatch(Command::TogglePin(MessageId(2)));
+    shell.click("chat-pinned");
+    assert_eq!(chat(&shell).drawer, Some(ChatDrawer::Pinned(Vec::new())));
+    assert!(shell.exists("chat-drawer-empty"));
+}
+
+#[test]
+fn the_search_finds_messages_by_their_text() {
+    let mut shell = Harness::new();
+    shell.click("chat-search");
+    let Some(ChatDrawer::Search(search)) = chat(&shell).drawer else {
+        panic!("the search is open");
+    };
+    assert_eq!((search.query.as_str(), search.results), ("", None));
+    assert!(shell.has_class("chat-search", "on"));
+    // Before the first search the panel is its field.
+    assert!(close(shell.bounds("chat-drawer").3, 24.0 + 36.0));
+    assert!(!shell.exists("chat-drawer-empty"));
+
+    // Any case, anywhere in the text; newest first.
+    shell.model.chat_search_signal().set("  NADIA ".to_owned());
+    shell.model.dispatch(Command::RunSearch);
+    shell.pass();
+    let Some(ChatDrawer::Search(search)) = chat(&shell).drawer else {
+        panic!("the search stays open");
+    };
+    assert_eq!(search.query, "NADIA");
+    let found: Vec<_> = search
+        .results
+        .expect("something was searched")
+        .into_iter()
+        .map(|entry| entry.message)
+        .collect();
+    assert_eq!(found, [MessageId(4)]);
+    assert!(shell.exists("chat-drawer-message-4"));
+    assert!(close(
+        shell.bounds("chat-drawer").3,
+        24.0 + 36.0 + 8.0 + 52.0
+    ));
+
+    // Nothing found says so; an empty field forgets what was found.
+    shell
+        .model
+        .chat_search_signal()
+        .set("no such words".to_owned());
+    shell.model.dispatch(Command::RunSearch);
+    shell.pass();
+    assert!(shell.exists("chat-drawer-empty"));
+    shell.model.chat_search_signal().set("   ".to_owned());
+    shell.model.dispatch(Command::RunSearch);
+    shell.pass();
+    assert!(!shell.exists("chat-drawer-empty"));
+    assert!(matches!(
+        chat(&shell).drawer,
+        Some(ChatDrawer::Search(search)) if search.results.is_none()
+    ));
+
+    // A result leads to its message.
+    shell.model.chat_search_signal().set("settings".to_owned());
+    shell.model.dispatch(Command::RunSearch);
+    shell.pass();
+    shell.click("chat-drawer-message-2");
+    assert_eq!(chat(&shell).drawer, None);
+    assert!(shell.has_class("message-2", "highlighted"));
+
+    // The pin's list takes the place of the search, and the other way
+    // round: one list at a time.
+    shell.click("chat-search");
+    shell.click("chat-pinned");
+    assert!(matches!(chat(&shell).drawer, Some(ChatDrawer::Pinned(_))));
+    shell.click("chat-search");
+    assert!(matches!(chat(&shell).drawer, Some(ChatDrawer::Search(_))));
+    // It opens empty each time.
+    assert_eq!(shell.model.chat_search_signal().get_untracked(), "");
 }

@@ -73,7 +73,8 @@ pub(crate) fn message_list(
             ChatItem::DayDivider(day) => rows.child(day_divider(tokens, day)),
             ChatItem::Message(entry) => {
                 let anchor = (chat.menu == Some(entry.id)).then_some(menu);
-                rows.child(message(tokens, model, entry, anchor))
+                let lit = chat.highlighted == Some(entry.id);
+                rows.child(message(tokens, model, entry, anchor, lit))
             }
             ChatItem::System(line) => rows.child(system_line(tokens, line)),
             ChatItem::NewMessages => rows.child(new_messages(tokens)),
@@ -184,11 +185,13 @@ fn opens_menu(
     }
 }
 
+/// A message. `lit` marks the one a list of the header led to.
 fn message(
     tokens: &Tokens,
     model: &ShellModel,
     entry: &Message,
     anchor: Option<&ElementRef>,
+    lit: bool,
 ) -> Column {
     let mut heading = Row::new()
         .spacing(8.0)
@@ -283,6 +286,12 @@ fn message(
         .on_mouse_down(opens_menu(model, entry.id));
     if entry.delivery == Delivery::Sending {
         block = block.opacity(0.6).class("sending");
+    }
+    if lit {
+        block = block
+            .class("highlighted")
+            .background(tokens.row_selected.fill)
+            .rounded(RADIUS_CONTROL);
     }
     if let Some(anchor) = anchor {
         block = block.ref_element(anchor.clone());

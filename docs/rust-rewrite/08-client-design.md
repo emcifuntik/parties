@@ -465,9 +465,14 @@ far the party has it and a cross, and the message goes out once all of
 them arrived; files alone are a message. The card of a file in a message
 saves it to this device, shows how far that got, stops it, and asks again
 after it broke off. The system's file dialog is the shell's, and moving
-the bytes is the core's. Not built yet in the chat: the emoji picker, the
-lists behind "Pinned" and "Search" in the header, mentions, opening an
-image, dropping files onto the window, and a list that draws only the
+the bytes is the core's. The pin and the magnifier of the header open a
+panel under themselves: the pinned messages, or a search field with what
+it found (Enter searches; the core asks the server, whose search is whole
+words). A press on a message of either list closes it and lights the
+message in the chat; scrolling to a message that is out of view is not
+built. The panel is part of the chat and not a popup, for the pictures in
+its rows. Not built yet in the chat: the emoji picker, mentions, opening
+an image, dropping files onto the window, and a list that draws only the
 rows in view.
 
 #### Text rendering

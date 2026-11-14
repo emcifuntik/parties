@@ -40,6 +40,7 @@
 
 pub mod avatar;
 pub mod channel_list;
+pub mod chat_drawer;
 pub mod chat_panel;
 pub mod composer;
 pub mod dialog;

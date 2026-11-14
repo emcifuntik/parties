@@ -11,6 +11,7 @@ use lurq::{
 };
 
 use super::{
+    chat_drawer::{drawer_layer, lit, over},
     composer::Composer,
     icon::{Icon, icon},
     icon_button,
@@ -20,7 +21,7 @@ use super::{
 };
 use crate::{
     commands::Command,
-    model::{ChannelId, Chat},
+    model::{ChannelId, Chat, ChatDrawer},
     theme::{TextRole, Tokens, tokens::RADIUS_CONTROL, typography::text},
     view_model::ShellModel,
 };
@@ -92,7 +93,12 @@ impl Component for ChatPanel {
                 .offset(48.0, 4.0),
             );
         }
-        column.child(ctx.mount::<Composer>(model.clone()))
+        // A list of the header lies over the messages and the composer.
+        let layer = chat
+            .drawer
+            .as_ref()
+            .map(|drawer| drawer_layer(&tokens, &model, drawer, HEADER));
+        over(column.child(ctx.mount::<Composer>(model.clone())), layer)
     }
 }
 
@@ -144,12 +150,33 @@ fn header(tokens: &Tokens, model: &ShellModel, chat: &Chat, members_open: bool) 
             Row::new()
                 .spacing(4.0)
                 .align_items(Alignment::Center)
-                .child(action(Icon::Pin).id("chat-pinned"))
-                .child(action(Icon::Search).id("chat-search"))
+                .child(
+                    header_list(
+                        tokens,
+                        action(Icon::Pin),
+                        matches!(chat.drawer, Some(ChatDrawer::Pinned(_))),
+                    )
+                    .id("chat-pinned")
+                    .on_click(model.command(Command::TogglePinned)),
+                )
+                .child(
+                    header_list(
+                        tokens,
+                        action(Icon::Search),
+                        matches!(chat.drawer, Some(ChatDrawer::Search(_))),
+                    )
+                    .id("chat-search")
+                    .on_click(model.command(Command::ToggleSearch)),
+                )
                 .child(
                     members
                         .id("chat-members")
                         .on_click(model.command(Command::ToggleMembersPanel)),
                 ),
         )
+}
+
+/// A header button that opens a list: lit while its list is open.
+fn header_list(tokens: &Tokens, button: Row, open: bool) -> Row {
+    if open { lit(tokens, button) } else { button }
 }

@@ -17,12 +17,12 @@ use crate::{
     commands::{AdminCommand, Command},
     fixtures::FixtureCore,
     model::{
-        AdminChannel, AppSettings, CenterView, ChannelId, Chat, CreateIdentity, Home, Hotkeys,
-        IdentityCard, JoinDialog, KeyDialog, Keys, ListField, MemberList, Onboarding, OpenList,
-        PartyAdmin, PartyCard, PartyHeader, PartySettingsPage, PictureCrop, Profile, ProfileCard,
-        Prompt, Reconnecting, ReplyDraft, RestoreIdentity, SelfState, SettingsPage, SharePicker,
-        ShellState, StreamView, Switcher, TextChannel, Toast, TrustDialog, UpdateNotice, Upload,
-        UserId, VideoSettings, VoiceBlockMenu, VoiceRoom, VoiceSettings,
+        AdminChannel, AppSettings, CenterView, ChannelId, Chat, ChatDrawer, CreateIdentity, Home,
+        Hotkeys, IdentityCard, JoinDialog, KeyDialog, Keys, ListField, MemberList, Onboarding,
+        OpenList, PartyAdmin, PartyCard, PartyHeader, PartySettingsPage, PictureCrop, Profile,
+        ProfileCard, Prompt, Reconnecting, ReplyDraft, RestoreIdentity, SelfState, SettingsPage,
+        SharePicker, ShellState, StreamView, Switcher, TextChannel, Toast, TrustDialog,
+        UpdateNotice, Upload, UserId, VideoSettings, VoiceBlockMenu, VoiceRoom, VoiceSettings,
     },
     theme::LightId,
 };
@@ -90,6 +90,8 @@ struct Signals {
     /// so that a new message does not redraw the composer.
     composer_mode: Signal<ComposerMode>,
     uploads: Signal<Vec<Upload>>,
+    /// The text of the search field of the chat, which its input owns.
+    chat_search: Signal<String>,
     draft: Signal<String>,
     members: Signal<MemberList>,
     member_search: Signal<String>,
@@ -260,12 +262,24 @@ impl ComposerMode {
     }
 }
 
-/// The stored chat, without the menu of a message once its popup closed.
-fn chat_now(mut stored: Chat, menu_open: bool) -> Chat {
+/// The stored chat, without the menu of a message once its popup closed,
+/// and with the text its search field holds.
+fn chat_now(mut stored: Chat, menu_open: bool, search: String) -> Chat {
     if !menu_open {
         stored.menu = None;
     }
+    if let Some(ChatDrawer::Search(open)) = &mut stored.drawer {
+        open.query = search;
+    }
     stored
+}
+
+/// The text of the search of `chat`, while it is open.
+fn search_text(chat: &Chat) -> Option<String> {
+    match &chat.drawer {
+        Some(ChatDrawer::Search(search)) => Some(search.query.clone()),
+        _ => None,
+    }
 }
 
 /// The stored card with the volume its slider holds.
@@ -425,6 +439,7 @@ impl ShellModel {
             message_menu_open: Signal::new(state.chat.menu.is_some()),
             composer_mode: Signal::new(ComposerMode::of(&state.chat)),
             uploads: Signal::new(state.chat.uploads.clone()),
+            chat_search: Signal::new(search_text(&state.chat).unwrap_or_default()),
             chat: Signal::new(state.chat),
             draft: Signal::new(state.draft),
             members: Signal::new(state.members),
@@ -564,6 +579,7 @@ impl ShellModel {
             chat: chat_now(
                 signals.chat.get_untracked(),
                 signals.message_menu_open.get_untracked(),
+                signals.chat_search.get_untracked(),
             ),
             draft: signals.draft.get_untracked(),
             members: signals.members.get_untracked(),
@@ -675,6 +691,9 @@ impl ShellModel {
         set_if_changed(&signals.stream_view, state.stream_view);
         set_if_changed(&signals.composer_mode, ComposerMode::of(&state.chat));
         set_if_changed(&signals.uploads, state.chat.uploads.clone());
+        if let Some(query) = search_text(&state.chat) {
+            set_if_changed(&signals.chat_search, query);
+        }
         // Close before the state says whose menu it is, open after.
         let message_menu_open = state.chat.menu.is_some();
         if !message_menu_open {
@@ -878,7 +897,18 @@ impl ShellModel {
 
     pub fn chat(&self) -> Chat {
         let signals = &self.inner.signals;
-        chat_now(signals.chat.get(), signals.message_menu_open.get())
+        // The text of the search field is not followed: typing in it
+        // redraws the field, not the chat.
+        chat_now(
+            signals.chat.get(),
+            signals.message_menu_open.get(),
+            signals.chat_search.get_untracked(),
+        )
+    }
+
+    /// The search field of the chat. The text input edits it in place.
+    pub fn chat_search_signal(&self) -> Signal<String> {
+        self.inner.signals.chat_search.clone()
     }
 
     /// Whether the menu of a message is open; see

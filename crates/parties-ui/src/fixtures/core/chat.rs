@@ -3,9 +3,9 @@
 
 use super::toast;
 use crate::model::{
-    Attachment, Avatar, Chat, ChatItem, Confirm, ConfirmAction, Delivery, Message, MessageId,
-    Prompt, Reaction, ReactionKind, ReplyDraft, ReplyReference, ShellState, ToastKind, Transfer,
-    Upload,
+    Attachment, Avatar, Chat, ChatDrawer, ChatItem, ChatSearch, Confirm, ConfirmAction, Delivery,
+    Message, MessageId, MessageSummary, Prompt, Reaction, ReactionKind, ReplyDraft, ReplyReference,
+    ShellState, ToastKind, Transfer, Upload,
 };
 
 /// Opens the menu of a message that is in the chat.
@@ -300,5 +300,60 @@ pub(super) fn cancel_download(state: &mut ShellState, attachment: u64) {
         && matches!(transfer, Transfer::Running(_))
     {
         *transfer = Transfer::Idle;
+    }
+}
+
+/// The messages of the chat `admits` lets through, newest first, as a
+/// list of the header shows them.
+fn summaries(chat: &Chat, admits: impl Fn(&Message) -> bool) -> Vec<MessageSummary> {
+    chat.items
+        .iter()
+        .rev()
+        .filter_map(|item| match item {
+            ChatItem::Message(entry) if admits(entry) => Some(MessageSummary::of(entry)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Opens the list of pinned messages, or closes it when it is open.
+pub(super) fn toggle_pinned(state: &mut ShellState) {
+    let chat = &mut state.chat;
+    chat.drawer = match chat.drawer {
+        Some(ChatDrawer::Pinned(_)) => None,
+        _ => Some(ChatDrawer::Pinned(summaries(chat, |entry| entry.pinned))),
+    };
+}
+
+/// Opens the search with an empty field, or closes it when it is open.
+pub(super) fn toggle_search(state: &mut ShellState) {
+    let chat = &mut state.chat;
+    chat.drawer = match chat.drawer {
+        Some(ChatDrawer::Search(_)) => None,
+        _ => Some(ChatDrawer::Search(ChatSearch::default())),
+    };
+}
+
+/// Finds the messages that hold the text of the search field, in any
+/// case. An empty field finds nothing and forgets what was found.
+pub(super) fn run_search(state: &mut ShellState) {
+    let chat = &mut state.chat;
+    let Some(ChatDrawer::Search(search)) = &chat.drawer else {
+        return;
+    };
+    let query = search.query.trim().to_owned();
+    let wanted = query.to_lowercase();
+    let results = (!wanted.is_empty())
+        .then(|| summaries(chat, |entry| entry.text.to_lowercase().contains(&wanted)));
+    chat.drawer = Some(ChatDrawer::Search(ChatSearch { query, results }));
+}
+
+/// Leaves the list for a message it shows: the message is lit in the
+/// chat.
+pub(super) fn jump_to(state: &mut ShellState, message: MessageId) {
+    let chat = &mut state.chat;
+    if chat.message(message).is_some() {
+        chat.drawer = None;
+        chat.highlighted = Some(message);
     }
 }
