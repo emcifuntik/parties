@@ -16,10 +16,11 @@ use crate::{
     model::{
         Avatar, BackupPhrase, CenterView, ChannelId, Chat, ChatItem, CreateIdentity,
         HardwareKeyName, Hotkeys, JoinDialog, JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind,
-        KeyProblem, MAX_TOASTS, Message, MessageId, Onboarding, PHRASE_WORDS, PartyId, PartyLink,
-        PartySettingsPage, PictureCrop, Presence, Prompt, RestoreIdentity, RestoreMethod,
-        RoomActivity, RoomId, RoomMember, RoomRef, ShareKind, ShellState, StreamSource, StreamView,
-        Streams, Toast, ToastKind, TrustDialog, TrustKind, View, VoiceBlockMenu,
+        KeyProblem, MAX_TOASTS, Message, MessageId, Nickname, NicknameOf, Onboarding, PHRASE_WORDS,
+        PartyId, PartyLink, PartySettingsPage, PictureCrop, Presence, Prompt, RestoreIdentity,
+        RestoreMethod, RoomActivity, RoomId, RoomMember, RoomRef, ShareKind, ShellState,
+        StreamSource, StreamView, Streams, Toast, ToastKind, TrustDialog, TrustKind, UserId, View,
+        VoiceBlockMenu,
     },
 };
 
@@ -300,9 +301,9 @@ impl FixtureCore {
                 state.keys.remove(key);
             }
             Command::SetAlwaysAskHardwareKey(on) => state.keys.always_ask_hardware_key = on,
-            // The flows these start (rename in a party, show the recovery
-            // phrase) are not built yet.
-            Command::EditPartyName(_) | Command::ShowRecoveryPhrase => {}
+            // Showing the recovery phrase is not built yet.
+            Command::ShowRecoveryPhrase => {}
+            Command::EditPartyName(party) => ask_own_name(state, party),
             Command::AddPasskey => state.key_dialog = Some(KeyDialog::PasskeyIntro),
             // A fixture has no key to insert and touch: the dialog opens on
             // its last step, with the name the key reports.
@@ -812,10 +813,50 @@ fn commit_rename(state: &mut ShellState) {
     show_own_name(state, &name);
 }
 
-/// Shows `name` wherever the user appears in the party in view.
-fn show_own_name(state: &mut ShellState, name: &str) {
+/// Opens the dialog that changes the user's name in `party`.
+fn ask_own_name(state: &mut ShellState, party: PartyId) {
+    let Some(entry) = state
+        .profile
+        .party_names
+        .iter()
+        .find(|entry| entry.party == party)
+    else {
+        return;
+    };
+    state.prompt = Some(Prompt::Nickname(Nickname {
+        of: NicknameOf::Own {
+            party,
+            party_name: entry.party_name.clone(),
+        },
+        name: entry
+            .nickname
+            .clone()
+            .unwrap_or_else(|| state.profile.display_name.clone()),
+    }));
+}
+
+/// The name the dialog holds becomes the user's name in `party`; an empty
+/// field, or the display name itself, leaves no name of its own there.
+pub(super) fn set_own_name(state: &mut ShellState, party: PartyId, typed: &str) {
+    let display_name = state.profile.display_name.clone();
+    let name = match typed.trim() {
+        "" => display_name.clone(),
+        name => name.to_owned(),
+    };
+    for entry in &mut state.profile.party_names {
+        if entry.party == party {
+            entry.nickname = (name != display_name).then(|| name.clone());
+        }
+    }
+    // The party in view shows it at once.
+    if state.switcher.connected == Some(party) {
+        show_own_name(state, &name);
+    }
+}
+
+/// Shows `name` wherever the member `user` appears in the party in view.
+pub(super) fn show_name(state: &mut ShellState, user: UserId, name: &str) {
     let name = name.to_owned();
-    let user = state.me.user;
     for member in state
         .voice_rooms
         .iter_mut()
@@ -840,6 +881,12 @@ fn show_own_name(state: &mut ShellState, name: &str) {
             row.name.clone_from(&name);
         }
     }
+}
+
+/// Shows `name` wherever the user appears in the party in view.
+fn show_own_name(state: &mut ShellState, name: &str) {
+    show_name(state, state.me.user, name);
+    let name = name.to_owned();
     state.me.name.clone_from(&name);
     // Without a picture the name is what the avatar shows.
     if state.me.avatar.picture.is_none() {

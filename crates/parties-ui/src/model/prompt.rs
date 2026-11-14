@@ -1,7 +1,7 @@
 //! The small dialogs of a party: a few fields, a code shown once, or a
 //! question before something that cannot be taken back.
 
-use super::{AdminChannel, NewJoinCode, Picker, UserId};
+use super::{AdminChannel, NewJoinCode, PartyId, Picker, UserId};
 
 /// A small dialog over the window. One is open at a time.
 #[derive(Clone, Debug, PartialEq)]
@@ -15,6 +15,8 @@ pub enum Prompt {
     /// People or roles to pick from: who gets a role, which roles a member
     /// holds.
     Pick(Picker),
+    /// The name someone goes by in a party.
+    Nickname(Nickname),
 }
 
 impl Prompt {
@@ -23,6 +25,7 @@ impl Prompt {
         match self {
             Self::CreateChannel(create) => Some(&create.name),
             Self::RenameChannel(rename) => Some(&rename.name),
+            Self::Nickname(nickname) => Some(&nickname.name),
             // The search field of a list of people.
             Self::Pick(picker) if picker.searchable() => Some(&picker.search),
             Self::JoinCode(_) | Self::Confirm(_) | Self::Pick(_) => None,
@@ -34,6 +37,7 @@ impl Prompt {
         match self {
             Self::CreateChannel(create) => create.name = name,
             Self::RenameChannel(rename) => rename.name = name,
+            Self::Nickname(nickname) => nickname.name = name,
             Self::Pick(picker) if picker.searchable() => picker.search = name,
             Self::JoinCode(_) | Self::Confirm(_) | Self::Pick(_) => {}
         }
@@ -69,6 +73,40 @@ pub struct RenameChannel {
     pub channel: AdminChannel,
     /// The text in the name field.
     pub name: String,
+}
+
+/// Whose name in a party a dialog changes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NicknameOf {
+    /// A member of the party in view, renamed by someone who may.
+    Member { user: UserId, current: String },
+    /// The user themself, in one of their parties.
+    Own { party: PartyId, party_name: String },
+}
+
+/// The dialog that changes the name someone goes by in a party.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Nickname {
+    pub of: NicknameOf,
+    /// The text in the name field.
+    pub name: String,
+}
+
+impl Nickname {
+    pub fn title(&self) -> String {
+        match &self.of {
+            NicknameOf::Member { current, .. } => format!("Nickname of {current}"),
+            NicknameOf::Own { party_name, .. } => format!("Your name in {party_name}"),
+        }
+    }
+
+    /// The line under the field: what an empty field means.
+    pub fn hint(&self) -> &'static str {
+        match self.of {
+            NicknameOf::Member { .. } => "Only this party sees it. Empty keeps the name they have.",
+            NicknameOf::Own { .. } => "Only this party sees it. Empty uses your display name.",
+        }
+    }
 }
 
 /// A question before something that cannot be taken back.

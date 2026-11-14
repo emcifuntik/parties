@@ -422,7 +422,10 @@ override in a channel) and the member whose permission the Channels page
 explains open one small dialog that picks from a list (`Picker`): people
 are searched and picked with one press, the roles of a member are ticked
 and saved. The core fills the rows, so it decides who is on the list and
-which rows are locked (a role above the user's own). Not
+which rows are locked (a role above the user's own). "Change nickname"
+of a member and the pencil next to a party on the Profile page open the
+dialog of a name in a party: an empty field goes back to the display
+name. Not
 built yet in the settings of a party: drag to reorder
 roles and channels, the role preview, the QR code of a join link, and the
 notification settings of a party. A field that shows one of several choices (in Settings:

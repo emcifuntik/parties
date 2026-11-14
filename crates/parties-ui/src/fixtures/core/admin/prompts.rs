@@ -9,7 +9,7 @@ use crate::{
     commands::Command,
     model::{
         AdminChannel, AuditCategory, CenterView, ChannelId, Confirm, ConfirmAction, CreateChannel,
-        Prompt, RenameChannel, RoleKind, ShellState, UserId, View,
+        Nickname, NicknameOf, Prompt, RenameChannel, RoleKind, ShellState, UserId, View,
     },
 };
 
@@ -92,6 +92,10 @@ impl AdminCore {
             Prompt::JoinCode(_) => None,
             Prompt::Pick(picker) => {
                 super::picks::accept(state, picker);
+                None
+            }
+            Prompt::Nickname(nickname) => {
+                set_nickname(state, nickname);
                 None
             }
             Prompt::Confirm(confirm) => match confirm.action {
@@ -280,6 +284,55 @@ fn other_member(state: &ShellState, user: UserId) -> Option<String> {
         .iter()
         .find(|row| row.user == user && !row.is_self)
         .map(|row| row.name.clone())
+}
+
+/// Opens the dialog that changes the name `user` goes by in the party.
+pub(super) fn ask_nickname(state: &mut ShellState, user: UserId) {
+    let Some(row) = state
+        .party_admin
+        .members
+        .rows
+        .iter()
+        .find(|row| row.user == user)
+    else {
+        return;
+    };
+    state.prompt = Some(Prompt::Nickname(Nickname {
+        of: NicknameOf::Member {
+            user,
+            current: row.name.clone(),
+        },
+        name: row.name.clone(),
+    }));
+}
+
+/// Goes through with the dialog of a name in a party.
+fn set_nickname(state: &mut ShellState, nickname: Nickname) {
+    match nickname.of {
+        NicknameOf::Own { party, .. } => {
+            super::super::set_own_name(state, party, &nickname.name);
+        }
+        NicknameOf::Member { user, current } => {
+            // A fixture knows no other name of a member: an empty field
+            // keeps the one they have.
+            let name = nickname.name.trim();
+            if name.is_empty() || name == current {
+                return;
+            }
+            if user == state.me.user {
+                if let Some(party) = state.switcher.connected {
+                    super::super::set_own_name(state, party, name);
+                }
+            } else {
+                super::super::show_name(state, user, name);
+            }
+            log(
+                state,
+                &format!("changed the nickname of {current} to {name}"),
+                AuditCategory::Members,
+            );
+        }
+    }
 }
 
 pub(super) fn ask_kick(state: &mut ShellState, user: UserId) {

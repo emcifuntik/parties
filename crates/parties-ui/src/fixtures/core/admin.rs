@@ -45,8 +45,9 @@ impl AdminCore {
             AdminCommand::ChangePartyPicture
             | AdminCommand::ViewAsRole
             | AdminCommand::ShowJoinQr => {}
-            AdminCommand::ChangeMemberNickname(_) => {
+            AdminCommand::ChangeMemberNickname(user) => {
                 state.party_admin.members.menu = None;
+                prompts::ask_nickname(state, user);
             }
             AdminCommand::AddRoleHolder => picks::ask_role_holder(state),
             AdminCommand::ChangeMemberRoles(user) => {

@@ -25,8 +25,8 @@ use super::{
 use crate::{
     commands::{AdminCommand, Command},
     model::{
-        AdminChannel, Confirm, CreateChannel, ListField, NewJoinCode, PickMark, PickRow, Picker,
-        Prompt, RenameChannel, Role,
+        AdminChannel, Confirm, CreateChannel, ListField, NewJoinCode, Nickname, PickMark, PickRow,
+        Picker, Prompt, RenameChannel, Role,
     },
     theme::{
         Surface, TextRole, Tokens,
@@ -68,7 +68,9 @@ pub(crate) fn size(prompt: &Prompt) -> (f32, f32) {
             frame + 16.0 + LABELLED + 16.0 + LABELLED + 20.0 + BUTTON
         }
         Prompt::CreateChannel(_) => frame + 16.0 + LABELLED + 16.0 + SWITCH_LINE + 20.0 + BUTTON,
-        Prompt::RenameChannel(_) => frame + 16.0 + LABELLED + 6.0 + 16.0 + 20.0 + BUTTON,
+        Prompt::RenameChannel(_) | Prompt::Nickname(_) => {
+            frame + 16.0 + LABELLED + 6.0 + 16.0 + 20.0 + BUTTON
+        }
         Prompt::JoinCode(_) => {
             frame + 5.0 + 17.0 + 13.0 + CODE_BOX + 14.0 + BUTTON + 14.0 + LABELLED + 14.0 + 20.0
         }
@@ -100,6 +102,7 @@ pub(crate) fn content(
         Prompt::JoinCode(code) => join_code(tokens, model, column, code, roles),
         Prompt::Confirm(confirm) => question(tokens, model, column, confirm),
         Prompt::Pick(picker) => pick(tokens, model, column, picker),
+        Prompt::Nickname(nickname) => name_in_party(tokens, model, column, nickname),
     }
 }
 
@@ -603,4 +606,33 @@ fn tick(tokens: &Tokens, on: bool) -> Element {
             .border_inside(1.5, tokens.text_muted)
             .into()
     }
+}
+
+/// The name someone goes by in a party: a field, and what an empty one
+/// means.
+fn name_in_party(
+    tokens: &Tokens,
+    model: &ShellModel,
+    column: Column,
+    nickname: &Nickname,
+) -> Column {
+    column
+        .child(title(tokens, &nickname.title()))
+        .child(Spacer::new().height(16.0))
+        .child(labelled(
+            tokens,
+            "Name in this party",
+            name_field(tokens, model, Icon::Members, "A name"),
+        ))
+        .child(Spacer::new().height(6.0))
+        .child(
+            Row::new()
+                .height(16.0)
+                .align_items(Alignment::Center)
+                .child(
+                    text(TextRole::Caption, tokens.text_muted, nickname.hint()).id("prompt-hint"),
+                ),
+        )
+        .child(Spacer::new().height(20.0))
+        .child(buttons(tokens, model, accept_button(tokens, model, "Save")))
 }
