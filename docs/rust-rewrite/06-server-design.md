@@ -129,6 +129,16 @@ transactions. Requests that read a lot (history, search, audit log, member
 pages) do not go through the world's write path at all; they are authorized
 by the world and executed on the reader pool.
 
+The first pass of `parties-server` (2026-11-14) builds the world as a plain
+value with no task around it: the task that owns it calls it with the
+current time, and every call returns the events it caused with, for each
+event, the sessions that may see it. The audit entry is written in the
+transaction of step 3, so there is no change without its entry. Time is an
+input like any other: the world names the next instant at which something
+becomes due without a request (a timeout or a ban ends, a new member stops
+being new, a join code expires) and carries it out when it is called then.
+The interface is the crate documentation.
+
 ### 5.3 Routing snapshot
 
 ```rust
@@ -149,6 +159,10 @@ The table is immutable and swapped atomically. A forwarder loads the current
 pointer, looks up the track, and sends. It takes no lock shared with the
 world and never calls into the permission code. This replaces the per-packet
 scan of all sessions under a mutex in the current server.
+
+The table the world publishes names owners and recipients by session. The
+network part turns each new table into one that holds connection handles, so
+that the world itself holds none.
 
 ## 6. Media plane
 
@@ -224,7 +238,9 @@ binary; the server backs up the database file before applying one.
 
 | Table | Contents |
 |---|---|
-| `users` | Identity key, display name, nickname, joined and last-seen times, identity level, moderation state |
+| `users` | Display name, nickname, joined and last-seen times, identity level, picture hash, moderation state |
+| `user_keys` | The identity keys of an account, each with a label and the time of its last use ([13](13-profiles-access-and-hardware-keys.md) section 6.4) |
+| `pictures` | The profile pictures the server holds, by hash ([13](13-profiles-access-and-hardware-keys.md) section 3) |
 | `roles`, `member_roles`, `overwrites` | See [05](05-permissions-and-roles.md) section 11 |
 | `channels` | Kind, parent, position, name, topic, user limit, bitrate, slow mode, flags, revision |
 | `messages` | Channel, author, text, reply-to, edited time, deleted flag |
@@ -240,6 +256,13 @@ binary; the server backs up the database file before applying one.
 | `address_events` | Short-lived records for rate limiting and bans, expired on schedule |
 
 All identifiers are the 64-bit time-sortable ids from the protocol.
+
+The first migration (2026-11-14) creates the tables of members, roles,
+channels, join codes, bans, the audit log, the settings and the pictures.
+`messages`, `messages_fts`, `attachments`, `reactions`, `read_states`,
+`join_requests` and `address_events` are added by later migrations, with the
+code that uses them. A ban keeps the account it names: roles and history
+belong to the account, and the member is back when the ban ends.
 
 ### 7.2 Files
 

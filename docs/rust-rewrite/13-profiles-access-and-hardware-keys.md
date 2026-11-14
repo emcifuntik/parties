@@ -42,7 +42,9 @@ Delivery:
   nickname, role ids, picture hash, presence. Larger servers send the online
   members and page the rest through `ListMembers`.
 - `PresenceUpdated` and `MemberUpdated` keep it current. Presence changes are
-  coalesced per member so a flapping connection cannot flood the server.
+  coalesced per member so a flapping connection cannot flood the server: a
+  member is shown as offline five seconds after their last session ended, and
+  one who is back before that causes no event.
 - A member only learns about members of a server they belong to. Presence is
   not sent to anyone else, and the unauthenticated server query still reports
   a count at most.

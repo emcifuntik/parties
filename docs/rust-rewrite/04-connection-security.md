@@ -289,7 +289,7 @@ with the counter as an unsigned 64-bit number in little-endian byte order.
 
 | Input | Rule |
 |---|---|
-| Display names, nicknames | NFC, trimmed, 1–32 characters, no control, bidirectional-override or invisible formatting characters; optional uniqueness per server |
+| Display names, nicknames | NFC, trimmed, 1–32 characters, no control, bidirectional-override or invisible formatting characters (the zero-width joiner and non-joiner included, so an emoji sequence that needs one is not accepted); optional uniqueness per server |
 | Channel and role names | Same character rules, 1–64 characters |
 | Messages | Length limit in characters, no NUL |
 | File names | Metadata only; path separators and control characters removed; never used to build a path |

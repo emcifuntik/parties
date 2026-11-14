@@ -150,6 +150,15 @@ other refusal, and after the third attempt, the server closes the connection
 with `AUTH_FAILED`, once the client has acknowledged the `AuthResult` or one
 second has passed.
 
+What the server checks about a verified login, and in which order, is
+written down with the code (`parties-server`, `src/world/admission.rs`). Two
+points go beyond the table above. A join code that can still be redeemed
+admits a new identity under every join policy: it is what vouches for a
+person, and the only credential that grants roles. And a member who is at
+their session limit is admitted while their oldest session is closed with
+`SESSION_REPLACED`, as in 1.x; the refusal `SESSION_LIMIT` stays in the schema
+and the 2.0 server does not send it.
+
 A client that already trusts the server key from the TLS handshake (pinned
 self-signed key, or WebPKI with no pin on record) may send `Authenticate`
 immediately after `Hello` without waiting for `HelloAck`. This saves one round
@@ -236,7 +245,11 @@ connect; resuming from a sequence number is reserved for a later minor
 version.
 
 Visibility is enforced in the snapshot and in events: a member never receives
-the name, members or activity of a channel it cannot view.
+the name, members or activity of a channel it cannot view. Nor its
+identifier: a reference to such a channel (the category a channel is in, the
+default and the AFK channel of the settings, the channel of a voice state) is
+sent as 0, and sent again with its value once the member can view the
+channel.
 
 ### 5.4 Request catalogue
 

@@ -378,7 +378,10 @@ checks do not need the request types and live in `parties-perm`.
 world filters the `Ready` snapshot and every event per recipient: a hidden
 channel's name, members, voice states, tracks and messages are never sent.
 When a member gains or loses `ViewChannel`, they receive a channel-created or
-channel-deleted event for it.
+channel-deleted event for it. A channel created this way is followed by the
+voice states and tracks in it; with a deleted channel the client drops them.
+The overwrite that hides a channel is not shown to the member it hides the
+channel from.
 
 ### 7.4 Media path
 
