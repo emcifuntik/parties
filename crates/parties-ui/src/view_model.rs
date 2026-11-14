@@ -95,6 +95,10 @@ struct Signals {
     /// The card of a member; its volume is stale here, the slider owns it.
     profile_card: Signal<Option<ProfileCard>>,
     card_volume: Signal<i32>,
+    /// Whether the user's own name is being edited, and the text of the
+    /// field, which its input owns.
+    renaming: Signal<bool>,
+    rename_text: Signal<String>,
     reconnecting: Signal<Option<Reconnecting>>,
     toasts: Signal<Vec<Toast>>,
     /// The small dialog; the text of its name field is stale here, the
@@ -373,6 +377,8 @@ impl ShellModel {
             channel_menu: Signal::new(state.channel_menu),
             card_volume: Signal::new(state.profile_card.as_ref().map_or(100, |card| card.volume)),
             profile_card: Signal::new(state.profile_card),
+            renaming: Signal::new(state.renaming.is_some()),
+            rename_text: Signal::new(state.renaming.unwrap_or_default()),
             reconnecting: Signal::new(state.reconnecting),
             toasts: Signal::new(state.toasts),
             prompt_name: Signal::new(
@@ -502,6 +508,10 @@ impl ShellModel {
                 signals.profile_card.get_untracked(),
                 signals.card_volume.get_untracked(),
             ),
+            renaming: signals
+                .renaming
+                .get_untracked()
+                .then(|| signals.rename_text.get_untracked()),
             reconnecting: signals.reconnecting.get_untracked(),
             toasts: signals.toasts.get_untracked(),
             prompt: prompt_now(
@@ -606,6 +616,10 @@ impl ShellModel {
             set_if_changed(&signals.card_volume, card.volume);
         }
         set_if_changed(&signals.profile_card, state.profile_card);
+        if let Some(text) = &state.renaming {
+            set_if_changed(&signals.rename_text, text.clone());
+        }
+        set_if_changed(&signals.renaming, state.renaming.is_some());
         set_if_changed(&signals.reconnecting, state.reconnecting);
         set_if_changed(&signals.toasts, state.toasts);
         if let Some(name) = state.prompt.as_ref().and_then(Prompt::name) {
@@ -943,6 +957,16 @@ impl ShellModel {
     /// edits it in place.
     pub fn card_volume_signal(&self) -> Signal<i32> {
         self.inner.signals.card_volume.clone()
+    }
+
+    /// Whether the user's own name is being edited in the channel list.
+    pub fn renaming(&self) -> bool {
+        self.inner.signals.renaming.get()
+    }
+
+    /// The field that renames the user. The text input edits it in place.
+    pub fn rename_signal(&self) -> Signal<String> {
+        self.inner.signals.rename_text.clone()
     }
 
     /// The reconnect the window announces, if one is running.

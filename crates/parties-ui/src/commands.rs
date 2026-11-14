@@ -219,6 +219,12 @@ pub enum Command {
     KeyDialogCancel,
     /// Show the PIN as it is typed, or hide it again.
     SetPinShown(bool),
+    /// Edit the user's own name in this party, in place.
+    StartRename,
+    /// Take the edited name as the user's name in this party.
+    CommitRename,
+    /// Stop editing the name and keep the old one.
+    CancelRename,
     /// Go through with what the small dialog holds.
     AcceptPrompt,
     /// Close the small dialog and change nothing.

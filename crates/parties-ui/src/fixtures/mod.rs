@@ -419,6 +419,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
         key_dialog: None,
         share: None,
         channel_menu: None,
+        renaming: None,
         profile_card: None,
         reconnecting: None,
         toasts: Vec::new(),

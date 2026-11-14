@@ -5,7 +5,7 @@ use lurq::{
     app::{
         component::Component,
         ctx::Ctx,
-        events::{MouseButton, MouseEvent},
+        events::{KeyboardEvent, MouseButton, MouseEvent},
     },
     components::{Column, Placement, Popup, Rect, Row, ScrollVertical, Spacer, Stack},
     core::ElementRef,
@@ -26,7 +26,11 @@ use crate::{
         AdminChannel, CenterView, PartyHeader, PartyIcon, PartySettingsPage, RoomActivity, RoomId,
         RoomMember, TextChannel, UserId, VoiceRoom,
     },
-    theme::{TextRole, Tokens, tokens::RADIUS_CONTROL, typography::text},
+    theme::{
+        TextRole, Tokens,
+        tokens::RADIUS_CONTROL,
+        typography::{text, text_input},
+    },
     view_model::ShellModel,
 };
 
@@ -49,6 +53,9 @@ pub(crate) struct ChannelList {
     menu: ElementRef,
     /// The row whose menu is open: the anchor of the menu of a channel.
     channel_menu: ElementRef,
+    /// The field that renames the user, to give it the caret when it
+    /// appears.
+    rename: ElementRef,
 }
 
 impl Component for ChannelList {
@@ -58,6 +65,7 @@ impl Component for ChannelList {
         Self {
             menu: ElementRef::new(),
             channel_menu: ElementRef::new(),
+            rename: ElementRef::new(),
         }
     }
 
@@ -78,11 +86,23 @@ impl Component for ChannelList {
         ));
 
         let menu_of = model.channel_menu();
+        // While the user edits their own name, its field has the caret.
+        let renaming = model.renaming().then_some(&self.rename);
+        if renaming.is_some() {
+            ctx.focus(&self.rename);
+        }
         for room in model.voice_rooms() {
             let lit = own_room == Some(room.id);
             let anchor =
                 (menu_of == Some(AdminChannel::Voice(room.id))).then_some(&self.channel_menu);
-            list = list.child(voice_room(&tokens, &model, &room, lit, me.user, anchor));
+            list = list.child(voice_room(
+                &tokens,
+                &model,
+                &room,
+                (lit, me.user),
+                anchor,
+                renaming,
+            ));
         }
 
         list = list.child(group_header(
@@ -408,9 +428,9 @@ fn voice_room(
     tokens: &Tokens,
     model: &ShellModel,
     room: &VoiceRoom,
-    lit: bool,
-    me: UserId,
+    (lit, me): (bool, UserId),
     anchor: Option<&ElementRef>,
+    renaming: Option<&ElementRef>,
 ) -> Column {
     let (icon_color, name_color) = if lit {
         (tokens.accent, tokens.text)
@@ -458,7 +478,11 @@ fn voice_room(
         .spacing(if lit { 0.0 } else { 2.0 })
         .child(row);
     for member in &room.members {
-        block = block.child(room_member(tokens, member, member.user == me));
+        let is_self = member.user == me;
+        block = match renaming.filter(|_| is_self) {
+            Some(field) => block.child(rename_row(tokens, model, member, field)),
+            None => block.child(room_member(tokens, model, member, is_self)),
+        };
     }
     if lit {
         surfaced!(
@@ -481,7 +505,80 @@ fn activity_mark(tokens: &Tokens, activity: RoomActivity) -> Option<(Icon, Color
     }
 }
 
-fn room_member(tokens: &Tokens, member: &RoomMember, is_self: bool) -> Row {
+/// The user's own row while they rename themself: the field in place of
+/// the name, and how to leave it. Enter saves, Escape keeps the old name.
+fn rename_row(
+    tokens: &Tokens,
+    model: &ShellModel,
+    member: &RoomMember,
+    field: &ElementRef,
+) -> Column {
+    let keys = model.clone();
+    Column::new()
+        .id("rename-self")
+        .width(FILL)
+        .padding_custom(Padding::new().top(2.0).right(6.0).bottom(4.0).left(32.0))
+        .spacing(5.0)
+        .child(
+            Row::new()
+                .width(FILL)
+                .height(MEMBER_ROW)
+                .spacing(8.0)
+                .align_items(Alignment::Center)
+                .child(avatar(tokens, &member.avatar, AvatarLook::plain(20.0)))
+                .child(
+                    surfaced!(
+                        Row::new()
+                            .flex(1.0)
+                            .height(26.0)
+                            .padding_horizontal(7.0)
+                            .align_items(Alignment::Center),
+                        crate::theme::Surface {
+                            border: tokens.accent,
+                            radius: 7.0,
+                            ..tokens.field
+                        }
+                    )
+                    .child(
+                        text_input(
+                            TextRole::Detail,
+                            tokens.text,
+                            tokens.text_muted,
+                            model.rename_signal(),
+                        )
+                        .id("rename-self-input")
+                        .ref_element(field.clone())
+                        .caret_color(tokens.accent)
+                        .selection_color(tokens.accent_line)
+                        .flex(1.0)
+                        .on_key_down(move |event: KeyboardEvent| match event.key.as_str() {
+                            "Enter" => {
+                                event.prevent_default();
+                                keys.dispatch(Command::CommitRename);
+                            }
+                            "Escape" => {
+                                event.prevent_default();
+                                keys.dispatch(Command::CancelRename);
+                            }
+                            _ => {}
+                        }),
+                    ),
+                ),
+        )
+        .child(
+            Row::new()
+                .height(14.0)
+                .padding_left(28.0)
+                .align_items(Alignment::Center)
+                .child(text(
+                    TextRole::Micro,
+                    tokens.text_muted,
+                    "Enter to save, Esc to cancel",
+                )),
+        )
+}
+
+fn room_member(tokens: &Tokens, model: &ShellModel, member: &RoomMember, is_self: bool) -> Row {
     let speaking = member.activity == RoomActivity::Speaking;
     let name = if speaking {
         text(TextRole::Label, tokens.text, &member.name)
@@ -501,7 +598,11 @@ fn room_member(tokens: &Tokens, member: &RoomMember, is_self: bool) -> Row {
         ))
         .child(name);
     if is_self {
-        row = row.child(text(TextRole::Caption, tokens.text_muted, "you"));
+        // A double click on one's own name renames oneself in this party.
+        row = row
+            .id("own-room-row")
+            .on_dblclick(model.command(Command::StartRename))
+            .child(text(TextRole::Caption, tokens.text_muted, "you"));
     }
     row = row.child(Spacer::new().flex(1.0));
     if let Some((glyph, color)) = activity_mark(tokens, member.activity) {

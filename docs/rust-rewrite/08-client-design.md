@@ -362,7 +362,9 @@ key file needs the system's file dialog. The "Screen" and "Camera" rows of the S
 screen" before anything goes out: screens, windows and cameras in tabs, the
 source to share, and how (the lists for resolution, frame rate, codec and the
 audio scope show a value and do not open yet); the same row stops a share
-that is live. A click on a member of the
+that is live. A double click on the user's own name in the channel list turns it
+into a field (Enter saves, Escape keeps the old name): the new name is
+theirs in that party only. A click on a member of the
 members panel opens their card next to the panel: who they are in the party,
 their volume for the user and "Mute for me" (kept per member), and for a
 moderator server mute, kick and ban. The card is a layer of the shell and not

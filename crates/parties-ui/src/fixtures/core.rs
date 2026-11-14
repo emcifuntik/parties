@@ -211,6 +211,12 @@ impl FixtureCore {
             Command::RefreshShareSources => {}
             Command::StartSharing => start_sharing(state),
             Command::CancelShare => state.share = None,
+            Command::StartRename => {
+                close_menus(state);
+                state.renaming = Some(state.me.name.clone());
+            }
+            Command::CommitRename => commit_rename(state),
+            Command::CancelRename => state.renaming = None,
             // A fixture reconnects to nothing: giving up takes the banner
             // away.
             Command::CancelReconnect => state.reconnecting = None,
@@ -713,6 +719,34 @@ fn commit_display_name(state: &mut ShellState) {
         state.profile.display_name.clone_from(&state.me.name);
         return;
     }
+    state.profile.display_name.clone_from(&name);
+    show_own_name(state, &name);
+}
+
+/// The name typed in place becomes the user's name in the party in view:
+/// a name of its own there when it differs from the display name. An empty
+/// field keeps the name.
+fn commit_rename(state: &mut ShellState) {
+    let Some(typed) = state.renaming.take() else {
+        return;
+    };
+    let name = typed.trim().to_owned();
+    if name.is_empty() || name == state.me.name {
+        return;
+    }
+    let connected = state.switcher.connected;
+    let display_name = state.profile.display_name.clone();
+    for entry in &mut state.profile.party_names {
+        if Some(entry.party) == connected {
+            entry.nickname = (name != display_name).then(|| name.clone());
+        }
+    }
+    show_own_name(state, &name);
+}
+
+/// Shows `name` wherever the user appears in the party in view.
+fn show_own_name(state: &mut ShellState, name: &str) {
+    let name = name.to_owned();
     let user = state.me.user;
     for member in state
         .voice_rooms
@@ -733,7 +767,11 @@ fn commit_display_name(state: &mut ShellState) {
             member.name.clone_from(&name);
         }
     }
-    state.profile.display_name.clone_from(&name);
+    for row in &mut state.party_admin.members.rows {
+        if row.user == user {
+            row.name.clone_from(&name);
+        }
+    }
     state.me.name.clone_from(&name);
     // Without a picture the name is what the avatar shows.
     if state.me.avatar.picture.is_none() {

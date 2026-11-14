@@ -155,6 +155,9 @@ pub struct ShellState {
     /// The channel whose menu is open in the channel list. Never together
     /// with another menu.
     pub channel_menu: Option<AdminChannel>,
+    /// The text of the field that renames the user in this party, while
+    /// their own name is being edited in the channel list.
+    pub renaming: Option<String>,
     /// The card of a member, open next to their row of the members panel.
     /// Never together with a menu.
     pub profile_card: Option<ProfileCard>,
