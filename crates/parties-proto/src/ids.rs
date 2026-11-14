@@ -2,7 +2,7 @@
 //!
 //! | Identifier | Type | Notes |
 //! |---|---|---|
-//! | User, role, channel, message, join code, attachment, audit entry | `u64`, time-sortable | [`TimeSortableId`]: 42-bit millisecond timestamp, 22-bit sequence |
+//! | User, role, channel, message, join code, attachment, audit entry, ban | `u64`, time-sortable | [`TimeSortableId`]: 42-bit millisecond timestamp, 22-bit sequence |
 //! | Session | `u64` | One per authenticated connection |
 //! | Track | `u32` | The only identifier on the media plane |
 //!
@@ -243,6 +243,11 @@ time_sortable_id_type! {
 time_sortable_id_type! {
     /// Identifies an entry of the audit log.
     AuditEntryId
+}
+
+time_sortable_id_type! {
+    /// Identifies a ban.
+    BanId
 }
 
 id_type! {

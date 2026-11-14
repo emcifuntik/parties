@@ -11,7 +11,7 @@ publish.workspace = true
 workspace = true
 
 # No build script and no other workspace crate on purpose: building this
-# crate needs only the three crates below, on every host and for every
+# crate needs only the four crates below, on every host and for every
 # target. The schema compiler is a dev-dependency (see `tests/schema.rs`).
 [dependencies]
 # Buffers of the frame codec and of the media headers; `Bytes` fields of the
@@ -21,6 +21,10 @@ bytes = { version = "1", default-features = false, features = ["std"] }
 prost = { version = "0.14", default-features = false, features = ["derive", "std"] }
 # Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
 thiserror = { version = "2", default-features = false, features = ["std"] }
+# Unicode Normalization Form C for the text rules (`src/text.rs`): names are
+# compared and stored in NFC (docs/rust-rewrite/04-connection-security.md
+# section 7). Tables only, no build script.
+unicode-normalization = { version = "0.1.25", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 # Property tests: decoders never panic, encode-then-decode is the identity.

@@ -4,8 +4,10 @@
 > `.proto` files and constants in `parties-proto`, written in Phase 0. The
 > first schema (2026-11-13) covers the handshake, the envelope, the state
 > snapshot, the media plane and the areas Session, Voice, Structure and Roles,
-> plus server settings and join codes; Chat, Bulk, Moderation and file
-> transfer follow.
+> plus server settings and join codes. The second pass (2026-11-14) adds Chat,
+> Bulk, Moderation, file transfer, the ownership claim, the statistics, the
+> server query and the text rules. Of the catalogue only `ListSessions` is not
+> in the schema: the first version leaves it out (D-30).
 
 Protocol 2.0 is a clean break from 1.4. It keeps what works (one QUIC
 connection, voice in datagrams, one unidirectional stream per video frame,
@@ -188,13 +190,15 @@ Field numbers in the three `oneof`s (requests, results, events) are assigned
 in one range per area of section 5.4: Session 16–31, Voice 32–63, Chat 64–95,
 Moderation 96–127, Structure 128–159, Roles 160–191, Server 192–223, Bulk
 224–255. A typed result has the number of its request. An area added later
-therefore breaks nothing.
+therefore breaks nothing. Bulk requests use the same envelope on their own
+streams (section 7). Number 197 of the area Server is reserved for
+`ListSessions`.
 
 ### 5.2 Identifiers
 
 | Identifier | Type | Notes |
 |---|---|---|
-| User, role, channel, message, join code, attachment, audit entry | `u64`, time-sortable (42-bit millisecond timestamp, 22-bit sequence) | Assigned by the server |
+| User, role, channel, message, join code, attachment, audit entry, ban | `u64`, time-sortable (42-bit millisecond timestamp, 22-bit sequence) | Assigned by the server |
 | Session | `u64` | One per authenticated connection; a user may have several |
 | Track | `u32` | Assigned by the server per published media track; the only identifier on the media plane |
 
@@ -242,7 +246,7 @@ the name, members or activity of a channel it cannot view.
 | Voice | `JoinVoice`, `LeaveVoice`, `SetVoiceState`, `PublishTrack`, `UpdateTrack`, `UnpublishTrack`, `Subscribe`, `Unsubscribe` |
 | Chat | `SendMessage`, `EditMessage`, `DeleteMessage`, `AddReaction`, `RemoveReaction`, `PinMessage`, `UnpinMessage`, `AckRead`, `Typing`, `BeginUpload` |
 | Bulk (own stream) | `FetchHistory`, `SearchMessages`, `FetchPins`, `ListMembers`, `ListBans`, `ListJoinCodes`, `FetchAuditLog`, `FetchPicture` |
-| Moderation | `KickMember`, `BanMember`, `UnbanMember`, `TimeoutMember`, `SetNickname`, `ServerMute`, `ServerDeafen`, `MoveMember`, `DisconnectMember` |
+| Moderation | `KickMember`, `BanMember`, `UnbanMember`, `TimeoutMember`, `SetNickname`, `ServerMute`, `ServerDeafen`, `MoveMember`, `DisconnectMember`, `RemovePicture` |
 | Structure | `CreateChannel`, `UpdateChannel`, `DeleteChannel`, `ReorderChannels`, `SetOverwrite`, `DeleteOverwrite`, `SyncChannelPermissions` |
 | Roles | `CreateRole`, `UpdateRole`, `DeleteRole`, `ReorderRoles`, `AssignRole`, `RevokeRole` |
 | Server | `UpdateServerSettings`, `CreateJoinCode`, `RevokeJoinCode`, `ClaimOwnership`, `FetchServerStats`, `ListSessions` |
@@ -250,6 +254,16 @@ the name, members or activity of a channel it cannot view.
 Each request names the permission it needs and how the role hierarchy applies
 in one table in `parties-perm`; see [05](05-permissions-and-roles.md)
 section 7.
+
+`ListSessions` is not part of the first version (D-30). `ClaimOwnership` is
+the claim of [07](07-server-management.md) section 2: it sets the owner of a
+server that has none, with the one-time token of the claim link, and nothing
+else in the protocol sets an owner (D-27). `SetNickname` without a member
+renames oneself ([13](13-profiles-access-and-hardware-keys.md) section 4), and
+`RemovePicture` is the moderation of section 3.4 of the same document. A
+request names a time span in seconds, counted by the server's clock (a
+timeout, a ban, the lifetime of a join code), never an instant of the
+client's clock.
 
 ### 5.5 Event catalogue
 
@@ -260,6 +274,41 @@ section 7.
 `MessageUpdated`, `MessageDeleted`, `ReactionChanged`, `TypingStarted`,
 `PermissionsUpdated`, `JoinCodeChanged`, `Removed` (kick or ban, sent just
 before the server closes the connection).
+
+### 5.6 Chat
+
+Every text channel has a chat, and so has every voice channel.
+
+| Part of a message | Rule |
+|---|---|
+| Id | Time-sortable: it says when the message was sent, and the messages of a channel sort by id |
+| Author | A member; none for a message the server wrote and for one whose author deleted their account |
+| Text | Kept as sent (section 9, "Text"). A message has text that is more than white space, or an attachment |
+| Reply | The id of the message answered, in the same channel. The server adds a copy of what the line above a reply shows: author, the first 100 characters, whether it has attachments, whether it was deleted since |
+| Attachments | At most 10, each uploaded first (section 7): name, size, media type as the server found it, SHA-512, and the pixel size the uploader stated as a layout hint |
+| Reactions | At most 20 different emoji per message, each with a count and whether the reader is among them |
+| Mentions | Lists of members and roles, and "everyone". The server never parses the text: a mention is what the lists say. In the text its place is written `<@id>` for a member and `<@&id>` for a role, the id in decimal. Mentioning everyone, or a role that is not mentionable, needs `MentionEveryone`. At most 50 members and roles together |
+| Marks | When the text was last edited; whether the message is pinned (at most 50 per channel) |
+| System message | Written by the server, with a typed notice in place of text. 2.0 has one: a member joined, with the member whose join code they used |
+
+A deleted message is never sent again: not in history, not in search, not
+among the pins. A reply to it keeps a reference that says "deleted".
+
+`MessageCreated` carries the whole message. `MessageUpdated` names what
+changed (the new text and mentions, or the pin), `ReactionChanged` names the
+emoji, the member and the new count, so that each event is the same bytes for
+every recipient.
+
+**Unread markers.** `Ready` carries, for every channel sent that has a message
+or a marker, the newest message, the newest message the member acknowledged,
+and how many messages since then mention them. `AckRead` moves the marker
+forward, never back. After `Ready` a client keeps the markers current from
+the chat events; another session of the same member learns of an `AckRead`
+with its next snapshot.
+
+**Typing.** `Typing` is repeated every 5 seconds while the user types; a
+client shows `TypingStarted` for 10 seconds or until a message of that member
+arrives.
 
 ## 6. Media plane
 
@@ -375,19 +424,70 @@ packet layout. See decision D-11.
 server writes any number of framed result chunks and finishes the stream.
 Either side may reset it. At most four are open per connection.
 
+The request is a `ClientFrame` whose body is a request of the area Bulk; the
+chunks are `Response` frames. A bulk request on the control stream, and any
+other request on a bulk stream, gets the status `INVALID`.
+
+| Frame of the server | Meaning |
+|---|---|
+| Status other than OK | The request is refused or failed. The frame has no page, nothing follows it, and what came before it is discarded |
+| Otherwise | A part of the request's page: the result in `Response` with the number of the request. The receiver appends the repeated field of the page in the order received; every other field of the page is sent in one frame only, as in `Ready` |
+| End of the stream | The end of the result. A stream that is reset has no result, whatever arrived |
+
+A request with a `limit` gets at most that many entries; 0 asks for the
+default, and more than the maximum reads as the maximum (section 9). A client
+closes a stream that carries more entries than it asked for. A page says
+itself whether the end was reached; a short page does not. `FetchHistory`
+takes at most one anchor (before, after or around a message) and returns
+messages without a gap, oldest first. The other listings continue from the
+id of the last entry received.
+
+`FetchPicture` asks for up to 16 pictures by hash. A picture is larger than a
+frame, so it comes as parts: each part names the picture by its index in the
+request, the first part of a picture gives its format and size, and every
+part but the last of a picture carries exactly 32 KiB. A picture the server
+does not hold is one part that says so. The pictures come in the order of the
+request; the client checks each against its hash.
+
+**File transfer streams** carry, after the stream type, frames of at most
+4 KiB from each side (headers and replies, protobuf like control frames) and
+then the bytes of the file with no framing. A stream carries exactly the
+bytes announced: one byte more is reset with `TOO_LARGE` as it arrives, and a
+stream that ends early is not a file. A side reads and writes 64 KiB at a
+time, to and from disk. A server that refuses a transfer says so in a reply
+frame with a `Status`, finishes its side and stops the client's; a transfer
+it cannot even answer is reset. Either side cancels by resetting its half
+with `CANCELLED`.
+
 **Upload** (`0x02`): the client first sends `BeginUpload` (channel, file
-name, size, media type) on the control stream. The server checks `AttachFiles`
-and the member's upload limit and returns an upload token. The client then
-opens the stream, writes the 16-byte token and the bytes, and finishes. The
-server writes to a temporary file as data arrives, aborts the moment the
-declared size is exceeded, and replies with the attachment id. The message is
-sent afterwards and references finished attachments, so a message never
-points at a missing file.
+name, size, media type, SHA-512) on the control stream. The server checks
+`AttachFiles` and the member's upload limit and returns an upload token. The
+client then opens the stream, writes the 16-byte token and the bytes, and
+finishes. The server writes to a temporary file as data arrives, aborts the
+moment the declared size is exceeded, checks the bytes against the announced
+hash, and replies with the attachment. The message is sent afterwards and
+references finished attachments, so a message never points at a missing file.
+
+The server answers an upload header with `accepted` and an offset, and the
+last byte with `completed`. An upload that was cut off resumes on a new stream
+with the same token and `resume` set: the client then waits for `accepted`,
+which names how much of the file the server holds, and sends from there.
+Without `resume` the bytes follow the header at once, from the first byte. A
+token is good until its upload is complete or cancelled, or until ten minutes
+have passed with no stream carrying it; a finished upload that no message
+names within an hour is removed. A member has at most ten uploads under way or
+unsent.
 
 **Download** (`0x03`): the client writes the attachment id and an optional
 start offset. The server checks that the member may read the channel of the
 message that owns the attachment and that the message is not deleted, then
-streams the file from disk.
+streams the file from disk. Its reply before the bytes gives the size, the
+offset and the SHA-512 of the whole file; a client checks what it holds in
+the end against the hash of the attachment record.
+
+**Picture upload** (`0x04`): after `picture_wanted`, the client writes the
+hash, the format and the size of the picture, then its bytes. The server
+answers once, with `completed` or a refusal.
 
 File names from clients are metadata only. On-disk names are generated by the
 server.
@@ -409,6 +509,32 @@ by patching the QUIC library.
 A client that has pinned the server's key verifies the signature, so a third
 party cannot spoof lobby information for a known server.
 
+The reply, integers little-endian:
+
+```
+offset  length
+     0       4  marker 'P' 'Q' 'R' '2'
+     4       4  token, as received
+     8       1  flags: bit 0 FULL, bit 1 REQUIRES_JOIN_CREDENTIAL
+     9       1  protocol major version
+    10       2  lowest protocol minor version the server serves
+    12       2  highest protocol minor version the server speaks
+    14       4  user count: sessions signed in              (0 without FULL)
+    18       4  capacity: sessions admitted, 0 for no limit (0 without FULL)
+    22       2  n, the length of the name in bytes, at most 256
+    24       n  name, UTF-8
+  24+n     ...  fields of a later minor version: ignored, but signed
+   end      64  Ed25519 signature
+```
+
+The signature is over `"parties-server-query-v2" || 0x00 || token || fields`,
+where the fields are everything between the token and the signature. With
+privacy `basic` the flags and both counts are zero; `FULL` says that they
+mean what they say. The reply is at most 344 bytes, so it is shorter than
+any request that is answered: a request under 512 bytes gets no reply. The
+magic cannot start a QUIC packet the server would accept: its first byte has
+the long-header form, and the four bytes after it are not a QUIC version.
+
 ## 9. Limits
 
 | Limit | Value |
@@ -426,25 +552,70 @@ party cannot spoof lobby information for a known server.
 | Video frame stream | 4 MiB |
 | Buffered video ingress per session | 16 MiB |
 | Audio payload | 1000 bytes |
-| Chat message | 4000 characters by default (server setting) |
+| Chat message | 4000 characters by default (server setting, at most 8000) |
 | Display name | 1–32 characters after normalisation |
 | Outbox per connection | 2 MiB of control frames, twice the largest snapshot; overflow closes with `SLOW_CONSUMER` |
+| Video backlog per viewer | The byte budget toward one viewer stays between 64 KiB and 2 MiB |
+| Reorder buffer per video track | 240 frames and 8 MiB; a missing frame is waited for at most 1.5 s; 64 aborted frames remembered |
+| Playout queue per video track | 64 frames; a frame is delayed at most 300 ms, from 3 s of transit history |
+| Message | 10 attachments, 20 different reaction emoji, 50 mentioned members and roles; 50 pins per channel |
+| Bulk pages (default / maximum) | History 50 / 100, search 25 / 50, members 100 / 200, bans 50 / 100, join codes 50 / 100, audit log 50 / 100; 100 members by id; 16 pictures |
+| Audit entry | 16 changed values of at most 256 characters each |
+| File transfer frame | 4 KiB |
+| Uploads per member | 10 under way or finished and not yet sent |
+| Timeout of a member | At most 28 days |
+| Uses of one join code | At most 1000 |
+| Ownership claim token | 32 bytes |
 
 ### Rate classes
 
-| Class | Budget (rate / burst) |
-|---|---|
-| Authentication | 3 attempts per connection; per-address backoff |
-| Presence, typing, voice state | 5/s, burst 10 |
-| Join, leave, move | 1/s, burst 5 |
-| Chat send | 5 per 5 s, plus per-channel slow mode |
-| History and member pages | 2/s, burst 4 |
-| Search | 1/s, burst 2 |
-| Administrative changes | 2/s, burst 10 |
-| Keyframe requests | 4/s, burst 4 |
+| Class | Budget (rate / burst) | Requests |
+|---|---|---|
+| Authentication | 3 attempts per connection; per-address backoff | `Authenticate` |
+| Presence, typing, voice state | 5/s, burst 10 | `SetPresence`, `Typing`, `AckRead`, `SetVoiceState`, `UpdateTrack`, `Subscribe`, `Unsubscribe`, `LinkReport` |
+| Join, leave, move | 1/s, burst 5 | `JoinVoice`, `LeaveVoice`, `PublishTrack`, `UnpublishTrack` |
+| Chat send | 5 per 5 s, plus per-channel slow mode | `SendMessage`, `EditMessage`, `AddReaction`, `RemoveReaction`, `BeginUpload` |
+| History and member pages | 2/s, burst 4 | Every bulk request but the search; `ListKeys`, `FetchServerStats` |
+| Search | 1/s, burst 2 | `SearchMessages` |
+| Administrative changes | 2/s, burst 10 | Every request of Structure, Roles and Moderation; of Server all but `FetchServerStats`; `DeleteMessage`, `PinMessage`, `UnpinMessage`; the member's own `UpdateProfile`, `LinkKey`, `UnlinkKey` |
+| Keyframe requests | 4/s, burst 4 | The keyframe request datagram |
 
 A request over budget gets `RATE_LIMITED` with `retry_after_ms`. Sustained
 abuse closes the connection.
+
+### Text
+
+Text is validated once, where it enters, by the same code on the client and
+on the server (`parties_proto::text`); the rules of
+[04](04-connection-security.md) section 7 in full:
+
+| Text | Normal form | Characters | Not allowed |
+|---|---|---|---|
+| Display name, nickname | NFC, trimmed | 1–32; an empty nickname restores the display name | The forbidden characters below |
+| Channel, role and server name | NFC, trimmed | 1–64 | The same |
+| Topic, server description | NFC, trimmed | 0–1024, one line | The same |
+| Reason of an administrative request | NFC, trimmed | 0–512, one line | The same |
+| Label of a join code or of a key | NFC, trimmed | 0–64 | The same |
+| Search query | NFC, trimmed | 1–256 | The same |
+| File name | Path separators and forbidden characters removed, then NFC, trimmed | 1–255 | Nothing is refused but an empty or overlong result |
+| Message | As sent: not normalised, not trimmed | Up to the server's setting | U+0000 |
+| Emoji of a reaction | As sent | 1–32 bytes | Anything that is not an emoji sequence: letters, digits (but for keycaps), white space |
+| Media type | As sent | At most 127 bytes | Anything but `type/subtype` |
+
+A character is a Unicode scalar value, counted after normalisation. Trimmed
+means without the white space at both ends.
+
+The forbidden characters are those that draw nothing or change how the text
+around them is drawn: control characters, the line and paragraph separators,
+format characters (the bidirectional marks, embeddings, overrides and
+isolates, the zero-width space, joiner and non-joiner, the soft hyphen, the
+tag characters), and the other invisible ones (Hangul fillers, the Braille
+blank, the combining grapheme joiner, the code points Unicode keeps aside as
+ignorable). Variation selectors are allowed. The exact list is
+`parties_proto::text::FORBIDDEN_IN_NAMES`; it is part of the protocol and does
+not follow new Unicode versions by itself. The price: an emoji joined with
+the zero-width joiner, and the few words that need a joiner or non-joiner,
+cannot be part of a name. They can be part of a message.
 
 ## 10. Connection close codes
 

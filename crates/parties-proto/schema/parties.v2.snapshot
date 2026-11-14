@@ -4,6 +4,52 @@
 # Do not edit. Regenerate:
 #   PARTIES_PROTO_BLESS=1 cargo test -p parties-proto --test schema
 
+enum parties.v2.AuditAction
+  0 AUDIT_ACTION_UNSPECIFIED
+  1 AUDIT_ACTION_SERVER_UPDATED
+  2 AUDIT_ACTION_OWNERSHIP_CLAIMED
+  10 AUDIT_ACTION_CHANNEL_CREATED
+  11 AUDIT_ACTION_CHANNEL_UPDATED
+  12 AUDIT_ACTION_CHANNEL_DELETED
+  13 AUDIT_ACTION_CHANNELS_REORDERED
+  14 AUDIT_ACTION_OVERWRITE_SET
+  15 AUDIT_ACTION_OVERWRITE_DELETED
+  16 AUDIT_ACTION_CHANNEL_PERMISSIONS_SYNCED
+  20 AUDIT_ACTION_ROLE_CREATED
+  21 AUDIT_ACTION_ROLE_UPDATED
+  22 AUDIT_ACTION_ROLE_DELETED
+  23 AUDIT_ACTION_ROLES_REORDERED
+  24 AUDIT_ACTION_ROLE_ASSIGNED
+  25 AUDIT_ACTION_ROLE_REVOKED
+  30 AUDIT_ACTION_MEMBER_KICKED
+  31 AUDIT_ACTION_MEMBER_BANNED
+  32 AUDIT_ACTION_MEMBER_UNBANNED
+  33 AUDIT_ACTION_MEMBER_TIMED_OUT
+  34 AUDIT_ACTION_MEMBER_TIMEOUT_ENDED
+  35 AUDIT_ACTION_NICKNAME_CHANGED
+  36 AUDIT_ACTION_PICTURE_REMOVED
+  37 AUDIT_ACTION_MEMBER_SERVER_MUTED
+  38 AUDIT_ACTION_MEMBER_SERVER_DEAFENED
+  39 AUDIT_ACTION_MEMBER_MOVED
+  40 AUDIT_ACTION_MEMBER_DISCONNECTED
+  50 AUDIT_ACTION_MESSAGE_DELETED
+  51 AUDIT_ACTION_MESSAGE_PINNED
+  52 AUDIT_ACTION_MESSAGE_UNPINNED
+  60 AUDIT_ACTION_JOIN_CODE_CREATED
+  61 AUDIT_ACTION_JOIN_CODE_REDEEMED
+  62 AUDIT_ACTION_JOIN_CODE_REVOKED
+  63 AUDIT_ACTION_JOIN_LOCKOUT
+
+enum parties.v2.AuditTargetKind
+  0 AUDIT_TARGET_KIND_UNSPECIFIED
+  1 AUDIT_TARGET_KIND_SERVER
+  2 AUDIT_TARGET_KIND_CHANNEL
+  3 AUDIT_TARGET_KIND_ROLE
+  4 AUDIT_TARGET_KIND_MEMBER
+  5 AUDIT_TARGET_KIND_MESSAGE
+  6 AUDIT_TARGET_KIND_JOIN_CODE
+  7 AUDIT_TARGET_KIND_BAN
+
 enum parties.v2.AuthRefusalReason
   0 AUTH_REFUSAL_REASON_UNSPECIFIED
   1 AUTH_REFUSAL_REASON_BAD_SIGNATURE
@@ -57,6 +103,11 @@ enum parties.v2.KeyAlgorithm
   2 KEY_ALGORITHM_WEBAUTHN_ES256
   3 KEY_ALGORITHM_WEBAUTHN_ED25519
 
+enum parties.v2.PictureFormat
+  0 PICTURE_FORMAT_UNSPECIFIED
+  1 PICTURE_FORMAT_JPEG
+  2 PICTURE_FORMAT_PNG
+
 enum parties.v2.Presence
   0 PRESENCE_UNSPECIFIED
   1 PRESENCE_OFFLINE
@@ -69,6 +120,11 @@ enum parties.v2.QueryVisibility
   1 QUERY_VISIBILITY_OFF
   2 QUERY_VISIBILITY_BASIC
   3 QUERY_VISIBILITY_FULL
+
+enum parties.v2.RemovalKind
+  0 REMOVAL_KIND_UNSPECIFIED
+  1 REMOVAL_KIND_KICKED
+  2 REMOVAL_KIND_BANNED
 
 enum parties.v2.StatusCode
   0 STATUS_CODE_OK
@@ -103,9 +159,53 @@ message parties.v2.AccountKey
   4 last_used_at_ms: uint64
   5 current: bool
 
+message parties.v2.AckRead
+  1 channel_id: uint64
+  2 message_id: uint64
+
+message parties.v2.AddReaction
+  1 message_id: uint64
+  2 emoji: string
+
+message parties.v2.AddressRange
+  1 address: bytes
+  2 prefix_len: uint32
+
 message parties.v2.AssignRole
   1 user_id: uint64
   2 role_id: uint64
+
+message parties.v2.Attachment
+  1 id: uint64
+  2 name: string
+  3 size: uint64
+  4 media_type: string
+  5 sha512: bytes
+  6 width: uint32
+  7 height: uint32
+
+message parties.v2.AuditChange
+  1 field: string
+  2 before: string
+  3 after: string
+  4 secret: bool
+
+message parties.v2.AuditEntry
+  1 id: uint64
+  2 actor_id: uint64
+  3 action: enum parties.v2.AuditAction
+  4 target: message parties.v2.AuditTarget
+  5 changes: repeated message parties.v2.AuditChange
+  6 reason: string
+
+message parties.v2.AuditPage
+  1 entries: repeated message parties.v2.AuditEntry
+  2 reached_end: bool
+
+message parties.v2.AuditTarget
+  1 kind: enum parties.v2.AuditTargetKind
+  2 id: uint64
+  3 name: string
 
 message parties.v2.AuthOk
   1 user_id: uint64
@@ -130,6 +230,42 @@ message parties.v2.Authenticate
   7 password_proof: bytes (oneof join_credential)
   8 display_name: string
   9 picture_sha512: bytes
+
+message parties.v2.Ban
+  1 id: uint64
+  2 user_id: uint64
+  3 display_name: string
+  4 address_range: message parties.v2.AddressRange
+  5 with_address: bool
+  6 actor_id: uint64
+  7 reason: string
+  8 expires_at_ms: uint64
+
+message parties.v2.BanMember
+  1 user_id: uint64
+  2 address_range: message parties.v2.AddressRange
+  3 with_address: bool
+  4 duration_seconds: uint32
+  5 revoke_join_codes: bool
+
+message parties.v2.BanPage
+  1 bans: repeated message parties.v2.Ban
+  2 reached_end: bool
+
+message parties.v2.BanResult
+  1 ban: message parties.v2.Ban
+
+message parties.v2.BeginUpload
+  1 channel_id: uint64
+  2 name: string
+  3 size: uint64
+  4 media_type: string
+  5 sha512: bytes
+  6 width: uint32
+  7 height: uint32
+
+message parties.v2.BeginUploadResult
+  1 token: bytes
 
 message parties.v2.Channel
   1 id: uint64
@@ -160,6 +296,9 @@ message parties.v2.ChannelResult
 message parties.v2.ChannelUpdated
   1 channels: repeated message parties.v2.Channel
 
+message parties.v2.ClaimOwnership
+  1 token: bytes
+
 message parties.v2.ClientFrame
   1 request_id: uint32
   2 reason: string
@@ -177,6 +316,26 @@ message parties.v2.ClientFrame
   37 unpublish_track: message parties.v2.UnpublishTrack (oneof body)
   38 subscribe: message parties.v2.Subscribe (oneof body)
   39 unsubscribe: message parties.v2.Unsubscribe (oneof body)
+  64 send_message: message parties.v2.SendMessage (oneof body)
+  65 edit_message: message parties.v2.EditMessage (oneof body)
+  66 delete_message: message parties.v2.DeleteMessage (oneof body)
+  67 add_reaction: message parties.v2.AddReaction (oneof body)
+  68 remove_reaction: message parties.v2.RemoveReaction (oneof body)
+  69 pin_message: message parties.v2.PinMessage (oneof body)
+  70 unpin_message: message parties.v2.UnpinMessage (oneof body)
+  71 ack_read: message parties.v2.AckRead (oneof body)
+  72 typing: message parties.v2.Typing (oneof body)
+  73 begin_upload: message parties.v2.BeginUpload (oneof body)
+  96 kick_member: message parties.v2.KickMember (oneof body)
+  97 ban_member: message parties.v2.BanMember (oneof body)
+  98 unban_member: message parties.v2.UnbanMember (oneof body)
+  99 timeout_member: message parties.v2.TimeoutMember (oneof body)
+  100 set_nickname: message parties.v2.SetNickname (oneof body)
+  101 server_mute: message parties.v2.ServerMute (oneof body)
+  102 server_deafen: message parties.v2.ServerDeafen (oneof body)
+  103 move_member: message parties.v2.MoveMember (oneof body)
+  104 disconnect_member: message parties.v2.DisconnectMember (oneof body)
+  105 remove_picture: message parties.v2.RemovePicture (oneof body)
   128 create_channel: message parties.v2.CreateChannel (oneof body)
   129 update_channel: message parties.v2.UpdateChannel (oneof body)
   130 delete_channel: message parties.v2.DeleteChannel (oneof body)
@@ -193,6 +352,18 @@ message parties.v2.ClientFrame
   192 update_server_settings: message parties.v2.UpdateServerSettings (oneof body)
   193 create_join_code: message parties.v2.CreateJoinCode (oneof body)
   194 revoke_join_code: message parties.v2.RevokeJoinCode (oneof body)
+  195 claim_ownership: message parties.v2.ClaimOwnership (oneof body)
+  196 fetch_server_stats: message parties.v2.FetchServerStats (oneof body)
+  224 fetch_history: message parties.v2.FetchHistory (oneof body)
+  225 search_messages: message parties.v2.SearchMessages (oneof body)
+  226 fetch_pins: message parties.v2.FetchPins (oneof body)
+  227 list_members: message parties.v2.ListMembers (oneof body)
+  228 list_bans: message parties.v2.ListBans (oneof body)
+  229 list_join_codes: message parties.v2.ListJoinCodes (oneof body)
+  230 fetch_audit_log: message parties.v2.FetchAuditLog (oneof body)
+  231 fetch_picture: message parties.v2.FetchPicture (oneof body)
+  reserved 197
+  reserved name list_sessions
 
 message parties.v2.ClientHandshake
   1 hello: message parties.v2.Hello (oneof kind)
@@ -229,6 +400,9 @@ message parties.v2.CreateRole
 message parties.v2.DeleteChannel
   1 channel_id: uint64
 
+message parties.v2.DeleteMessage
+  1 message_id: uint64
+
 message parties.v2.DeleteOverwrite
   1 channel_id: uint64
   2 base_revision: uint64
@@ -237,6 +411,28 @@ message parties.v2.DeleteOverwrite
 
 message parties.v2.DeleteRole
   1 role_id: uint64
+
+message parties.v2.DisconnectMember
+  1 user_id: uint64
+  2 session_id: uint64
+
+message parties.v2.DownloadAccepted
+  1 size: uint64
+  2 offset: uint64
+  3 sha512: bytes
+
+message parties.v2.DownloadHeader
+  1 attachment_id: uint64
+  2 offset: uint64
+
+message parties.v2.DownloadReply
+  1 accepted: message parties.v2.DownloadAccepted (oneof kind)
+  2 refused: message parties.v2.Status (oneof kind)
+
+message parties.v2.EditMessage
+  1 message_id: uint64
+  2 text: string
+  3 mentions: message parties.v2.Mentions
 
 message parties.v2.Event
   1 seq: uint64
@@ -250,6 +446,12 @@ message parties.v2.Event
   34 track_updated: message parties.v2.TrackUpdated (oneof body)
   35 track_unpublished: message parties.v2.TrackUnpublished (oneof body)
   36 subscriber_changed: message parties.v2.SubscriberChanged (oneof body)
+  64 message_created: message parties.v2.MessageCreated (oneof body)
+  65 message_updated: message parties.v2.MessageUpdated (oneof body)
+  66 message_deleted: message parties.v2.MessageDeleted (oneof body)
+  67 reaction_changed: message parties.v2.ReactionChanged (oneof body)
+  68 typing_started: message parties.v2.TypingStarted (oneof body)
+  96 removed: message parties.v2.Removed (oneof body)
   128 channel_created: message parties.v2.ChannelCreated (oneof body)
   129 channel_updated: message parties.v2.ChannelUpdated (oneof body)
   130 channel_deleted: message parties.v2.ChannelDeleted (oneof body)
@@ -258,6 +460,50 @@ message parties.v2.Event
   162 role_deleted: message parties.v2.RoleDeleted (oneof body)
   192 server_updated: message parties.v2.ServerUpdated (oneof body)
   193 join_code_changed: message parties.v2.JoinCodeChanged (oneof body)
+
+message parties.v2.FetchAuditLog
+  1 before_id: uint64 (oneof anchor)
+  2 after_id: uint64 (oneof anchor)
+  3 limit: uint32
+  4 actor_id: uint64
+  5 action: enum parties.v2.AuditAction
+  6 target: message parties.v2.AuditTarget
+  7 since_ms: uint64
+  8 until_ms: uint64
+
+message parties.v2.FetchHistory
+  1 channel_id: uint64
+  2 before_id: uint64 (oneof anchor)
+  3 after_id: uint64 (oneof anchor)
+  4 around_id: uint64 (oneof anchor)
+  5 limit: uint32
+
+message parties.v2.FetchPicture
+  1 sha512: repeated bytes
+
+message parties.v2.FetchPins
+  1 channel_id: uint64
+
+message parties.v2.FetchServerStats
+
+message parties.v2.FetchServerStatsResult
+  1 server_version: string
+  2 started_at_ms: uint64
+  3 sessions: uint32
+  4 unauthenticated_connections: uint32
+  5 members: uint32
+  6 members_online: uint32
+  7 active_voice_channels: uint32
+  8 voice_participants: uint32
+  9 audio_tracks: uint32
+  10 video_tracks: uint32
+  11 ingress_bps: uint64
+  12 egress_bps: uint64
+  13 message_count: uint64
+  14 database_bytes: uint64
+  15 attachment_count: uint64
+  16 attachment_bytes: uint64
+  17 host: message parties.v2.HostConfiguration
 
 message parties.v2.Hello
   1 protocol_minor: uint32
@@ -273,6 +519,18 @@ message parties.v2.HelloAck
   4 server_proof: bytes
   5 join: message parties.v2.JoinRequirements
   6 server_name: string
+
+message parties.v2.HistoryPage
+  1 messages: repeated message parties.v2.Message
+  2 reached_start: bool
+  3 reached_end: bool
+
+message parties.v2.HostConfiguration
+  1 listen_addresses: repeated string
+  2 port: uint32
+  3 max_connections: uint32
+  4 max_unauthenticated: uint32
+  5 max_file_storage: uint32
 
 message parties.v2.IdentityKey
   1 algorithm: enum parties.v2.KeyAlgorithm
@@ -292,6 +550,10 @@ message parties.v2.JoinCode
 message parties.v2.JoinCodeChanged
   1 join_code: message parties.v2.JoinCode
 
+message parties.v2.JoinCodePage
+  1 join_codes: repeated message parties.v2.JoinCode
+  2 reached_end: bool
+
 message parties.v2.JoinPassword
   1 kdf: message parties.v2.PasswordKdf
   2 key: bytes
@@ -306,6 +568,9 @@ message parties.v2.JoinVoice
   2 decode_codecs: repeated enum parties.v2.VideoCodec
   3 self_muted: bool
   4 self_deafened: bool
+
+message parties.v2.KickMember
+  1 user_id: uint64
 
 message parties.v2.LeaveVoice
 
@@ -334,10 +599,27 @@ message parties.v2.LinkReportResult
   5 video_frames_dropped: uint64
   6 video_streams_reset: uint64
 
+message parties.v2.ListBans
+  1 before_id: uint64
+  2 limit: uint32
+
+message parties.v2.ListJoinCodes
+  1 before_id: uint64
+  2 limit: uint32
+  3 include_inactive: bool
+  4 creator_id: uint64
+
 message parties.v2.ListKeys
 
 message parties.v2.ListKeysResult
   1 keys: repeated message parties.v2.AccountKey
+
+message parties.v2.ListMembers
+  1 after_id: uint64
+  2 limit: uint32
+  3 query: string
+  4 role_id: uint64
+  5 user_ids: repeated uint64
 
 message parties.v2.Member
   1 user_id: uint64
@@ -355,11 +637,63 @@ message parties.v2.Member
 message parties.v2.MemberJoined
   1 member: message parties.v2.Member
 
+message parties.v2.MemberJoinedNotice
+  1 user_id: uint64
+  2 join_code_creator_id: uint64
+
 message parties.v2.MemberLeft
   1 user_id: uint64
 
+message parties.v2.MemberPage
+  1 members: repeated message parties.v2.Member
+  2 reached_end: bool
+
 message parties.v2.MemberUpdated
   1 member: message parties.v2.Member
+
+message parties.v2.Mentions
+  1 user_ids: repeated uint64
+  2 role_ids: repeated uint64
+  3 everyone: bool
+
+message parties.v2.Message
+  1 id: uint64
+  2 channel_id: uint64
+  3 author_id: uint64
+  4 text: string
+  5 reply_to: message parties.v2.ReplyReference
+  6 attachments: repeated message parties.v2.Attachment
+  7 reactions: repeated message parties.v2.Reaction
+  8 mentions: message parties.v2.Mentions
+  9 edited_at_ms: uint64
+  10 pinned: bool
+  11 system: message parties.v2.SystemNotice
+
+message parties.v2.MessageCreated
+  1 message: message parties.v2.Message
+
+message parties.v2.MessageDeleted
+  1 channel_id: uint64
+  2 message_id: uint64
+
+message parties.v2.MessageEdit
+  1 text: string
+  2 mentions: message parties.v2.Mentions
+  3 edited_at_ms: uint64
+
+message parties.v2.MessageResult
+  1 message: message parties.v2.Message
+
+message parties.v2.MessageUpdated
+  1 channel_id: uint64
+  2 message_id: uint64
+  3 edit: message parties.v2.MessageEdit
+  4 pinned: optional bool
+
+message parties.v2.MoveMember
+  1 user_id: uint64
+  2 channel_id: uint64
+  3 session_id: uint64
 
 message parties.v2.NewMemberPolicy
   1 period_ms: uint64
@@ -384,6 +718,27 @@ message parties.v2.PermissionsUpdated
   2 channel_permissions: repeated message parties.v2.ChannelPermissions
   3 limits: message parties.v2.RoleLimits
 
+message parties.v2.PicturePage
+  1 parts: repeated message parties.v2.PicturePart
+
+message parties.v2.PicturePart
+  1 index: uint32
+  2 format: enum parties.v2.PictureFormat
+  3 size: uint32
+  4 data: bytes
+  5 missing: bool
+
+message parties.v2.PictureUploadHeader
+  1 sha512: bytes
+  2 format: enum parties.v2.PictureFormat
+  3 size: uint32
+
+message parties.v2.PinMessage
+  1 message_id: uint64
+
+message parties.v2.PinsPage
+  1 messages: repeated message parties.v2.Message
+
 message parties.v2.PresenceUpdated
   1 user_id: uint64
   2 presence: enum parties.v2.Presence
@@ -398,6 +753,25 @@ message parties.v2.PublishTrack
 
 message parties.v2.PublishTrackResult
   1 track: message parties.v2.Track
+
+message parties.v2.Reaction
+  1 emoji: string
+  2 count: uint32
+  3 me: bool
+
+message parties.v2.ReactionChanged
+  1 channel_id: uint64
+  2 message_id: uint64
+  3 emoji: string
+  4 user_id: uint64
+  5 added: bool
+  6 count: uint32
+
+message parties.v2.ReadState
+  1 channel_id: uint64
+  2 last_read_id: uint64
+  3 last_message_id: uint64
+  4 mention_count: uint32
 
 message parties.v2.Ready
   1 more: bool
@@ -416,6 +790,20 @@ message parties.v2.Ready
   14 members: repeated message parties.v2.Member
   15 members_partial: bool
   16 member_count: uint32
+  17 read_states: repeated message parties.v2.ReadState
+
+message parties.v2.RemovePicture
+  1 user_id: uint64
+
+message parties.v2.RemoveReaction
+  1 message_id: uint64
+  2 emoji: string
+  3 user_id: uint64
+
+message parties.v2.Removed
+  1 kind: enum parties.v2.RemovalKind
+  2 reason: string
+  3 ban_expires_at_ms: uint64
 
 message parties.v2.ReorderChannels
   1 parent_id: uint64
@@ -424,6 +812,13 @@ message parties.v2.ReorderChannels
 message parties.v2.ReorderRoles
   1 role_ids: repeated uint64
 
+message parties.v2.ReplyReference
+  1 message_id: uint64
+  2 author_id: uint64
+  3 excerpt: string
+  4 deleted: bool
+  5 has_attachments: bool
+
 message parties.v2.Response
   1 request_id: uint32
   2 status: message parties.v2.Status
@@ -431,6 +826,10 @@ message parties.v2.Response
   18 link_report: message parties.v2.LinkReportResult (oneof payload)
   19 list_keys: message parties.v2.ListKeysResult (oneof payload)
   35 publish_track: message parties.v2.PublishTrackResult (oneof payload)
+  64 send_message: message parties.v2.MessageResult (oneof payload)
+  65 edit_message: message parties.v2.MessageResult (oneof payload)
+  73 begin_upload: message parties.v2.BeginUploadResult (oneof payload)
+  97 ban_member: message parties.v2.BanResult (oneof payload)
   128 create_channel: message parties.v2.ChannelResult (oneof payload)
   129 update_channel: message parties.v2.ChannelResult (oneof payload)
   132 set_overwrite: message parties.v2.ChannelResult (oneof payload)
@@ -440,6 +839,17 @@ message parties.v2.Response
   161 update_role: message parties.v2.RoleResult (oneof payload)
   192 update_server_settings: message parties.v2.UpdateServerSettingsResult (oneof payload)
   193 create_join_code: message parties.v2.CreateJoinCodeResult (oneof payload)
+  196 fetch_server_stats: message parties.v2.FetchServerStatsResult (oneof payload)
+  224 fetch_history: message parties.v2.HistoryPage (oneof payload)
+  225 search_messages: message parties.v2.SearchPage (oneof payload)
+  226 fetch_pins: message parties.v2.PinsPage (oneof payload)
+  227 list_members: message parties.v2.MemberPage (oneof payload)
+  228 list_bans: message parties.v2.BanPage (oneof payload)
+  229 list_join_codes: message parties.v2.JoinCodePage (oneof payload)
+  230 fetch_audit_log: message parties.v2.AuditPage (oneof payload)
+  231 fetch_picture: message parties.v2.PicturePage (oneof payload)
+  reserved 197
+  reserved name list_sessions
 
 message parties.v2.RevokeJoinCode
   1 join_code_id: uint64
@@ -481,6 +891,29 @@ message parties.v2.RoleResult
 message parties.v2.RoleUpdated
   1 roles: repeated message parties.v2.Role
 
+message parties.v2.SearchMessages
+  1 query: string
+  2 channel_id: uint64
+  3 author_id: uint64
+  4 has_attachment: bool
+  5 before_id: uint64
+  6 limit: uint32
+
+message parties.v2.SearchPage
+  1 messages: repeated message parties.v2.Message
+  2 reached_end: bool
+
+message parties.v2.SendMessage
+  1 channel_id: uint64
+  2 text: string
+  3 reply_to_id: uint64
+  4 attachment_ids: repeated uint64
+  5 mentions: message parties.v2.Mentions
+
+message parties.v2.ServerDeafen
+  1 user_id: uint64
+  2 deafened: bool
+
 message parties.v2.ServerFrame
   1 response: message parties.v2.Response (oneof kind)
   2 event: message parties.v2.Event (oneof kind)
@@ -489,6 +922,10 @@ message parties.v2.ServerHandshake
   1 hello_ack: message parties.v2.HelloAck (oneof kind)
   2 auth_result: message parties.v2.AuthResult (oneof kind)
   3 ready: message parties.v2.Ready (oneof kind)
+
+message parties.v2.ServerMute
+  1 user_id: uint64
+  2 muted: bool
 
 message parties.v2.ServerSettings
   1 revision: uint64
@@ -511,9 +948,20 @@ message parties.v2.ServerSettings
   18 show_last_seen: bool
   19 max_join_code_lifetime_seconds: uint32
   20 max_unused_join_codes_per_member: uint32
+  32 max_message_chars: uint32
+  33 default_slow_mode_seconds: uint32
+  34 message_retention_days: uint32
+  35 file_retention_days: uint32
+  36 file_storage_quota: uint32
+  37 audit_retention_days: uint32
 
 message parties.v2.ServerUpdated
   1 settings: message parties.v2.ServerSettings
+  2 owner_id: uint64
+
+message parties.v2.SetNickname
+  1 user_id: uint64
+  2 nickname: string
 
 message parties.v2.SetOverwrite
   1 channel_id: uint64
@@ -547,6 +995,13 @@ message parties.v2.SyncChannelPermissions
   1 channel_id: uint64
   2 base_revision: uint64
 
+message parties.v2.SystemNotice
+  1 member_joined: message parties.v2.MemberJoinedNotice (oneof kind)
+
+message parties.v2.TimeoutMember
+  1 user_id: uint64
+  2 duration_seconds: uint32
+
 message parties.v2.Track
   1 id: uint32
   2 kind: enum parties.v2.TrackKind
@@ -567,8 +1022,21 @@ message parties.v2.TrackUnpublished
 message parties.v2.TrackUpdated
   1 track: message parties.v2.Track
 
+message parties.v2.Typing
+  1 channel_id: uint64
+
+message parties.v2.TypingStarted
+  1 channel_id: uint64
+  2 user_id: uint64
+
+message parties.v2.UnbanMember
+  1 ban_id: uint64
+
 message parties.v2.UnlinkKey
   1 key: message parties.v2.IdentityKey
+
+message parties.v2.UnpinMessage
+  1 message_id: uint64
 
 message parties.v2.UnpublishTrack
   1 track_id: uint32
@@ -625,6 +1093,12 @@ message parties.v2.UpdateServerSettings
   18 show_last_seen: optional bool
   19 max_join_code_lifetime_seconds: optional uint32
   20 max_unused_join_codes_per_member: optional uint32
+  32 max_message_chars: optional uint32
+  33 default_slow_mode_seconds: optional uint32
+  34 message_retention_days: optional uint32
+  35 file_retention_days: optional uint32
+  36 file_storage_quota: optional uint32
+  37 audit_retention_days: optional uint32
 
 message parties.v2.UpdateServerSettingsResult
   1 settings: message parties.v2.ServerSettings
@@ -634,6 +1108,21 @@ message parties.v2.UpdateTrack
   2 codec: enum parties.v2.VideoCodec
   3 width: uint32
   4 height: uint32
+
+message parties.v2.UploadAccepted
+  1 offset: uint64
+
+message parties.v2.UploadCompleted
+  1 attachment: message parties.v2.Attachment
+
+message parties.v2.UploadHeader
+  1 token: bytes
+  2 resume: bool
+
+message parties.v2.UploadReply
+  1 accepted: message parties.v2.UploadAccepted (oneof kind)
+  2 completed: message parties.v2.UploadCompleted (oneof kind)
+  3 refused: message parties.v2.Status (oneof kind)
 
 message parties.v2.VoiceState
   1 session_id: uint64

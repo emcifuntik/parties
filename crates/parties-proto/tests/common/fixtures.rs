@@ -1,12 +1,14 @@
 //! A realistic state snapshot: a small community with roles, categories, a
-//! moderated voice channel, people in voice and a few published tracks.
+//! moderated voice channel, people in voice and a few published tracks; and
+//! an evening of chat in its text channel.
 
 use bytes::Bytes;
 use parties_proto::ids::TimeSortableId;
 use parties_proto::v2::{
-    Channel, ChannelKind, ChannelPermissions, JoinPolicy, LimitCaps, Member, NewMemberPolicy,
-    Overwrite, Presence, QueryVisibility, Ready, Role, RoleLimits, ServerSettings, Track,
-    TrackKind, VideoCodec, VoiceState, overwrite,
+    Attachment, Channel, ChannelKind, ChannelPermissions, HistoryPage, JoinPolicy, LimitCaps,
+    Member, MemberJoinedNotice, Mentions, Message, NewMemberPolicy, Overwrite, Presence,
+    QueryVisibility, Reaction, ReadState, Ready, ReplyReference, Role, RoleLimits, ServerSettings,
+    SystemNotice, Track, TrackKind, VideoCodec, VoiceState, overwrite, system_notice,
 };
 
 /// 2026-11-13T12:00:00Z in milliseconds since the Unix epoch.
@@ -446,6 +448,12 @@ fn settings() -> ServerSettings {
         show_last_seen: true,
         max_join_code_lifetime_seconds: 30 * 24 * 60 * 60,
         max_unused_join_codes_per_member: 10,
+        max_message_chars: 4000,
+        default_slow_mode_seconds: 0,
+        message_retention_days: 0,
+        file_retention_days: 365,
+        file_storage_quota: 20 * 1024,
+        audit_retention_days: 90,
     }
 }
 
@@ -504,6 +512,202 @@ pub fn ready() -> Ready {
         member_count: u32::try_from(members.len()).expect("a handful of members"),
         members,
         members_partial: false,
+        read_states: read_states(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Chat
+// ---------------------------------------------------------------------------
+
+/// The id of the text channel the chat fixture lives in.
+pub fn general_channel() -> u64 {
+    channel_id(GENERAL)
+}
+
+/// The id of the member with the given number: 1 is the owner, 2 the
+/// moderator who receives the snapshot.
+pub fn member_id(number: u64) -> u64 {
+    user(number)
+}
+
+/// The id of the message sent `minutes` before [`NOW_UNIX_MS`].
+pub fn message_id(minutes: u64, sequence: u32) -> u64 {
+    TimeSortableId::from_unix_ms(NOW_UNIX_MS - minutes * MINUTE_MS, sequence)
+        .expect("after the epoch")
+        .get()
+}
+
+/// A stand-in for the SHA-512 of a file: 64 bytes that depend on `seed`.
+pub fn file_hash(seed: u8) -> Bytes {
+    (0..64u8)
+        .map(|index| index.wrapping_mul(17).wrapping_add(seed).rotate_left(3))
+        .collect()
+}
+
+fn read_states() -> Vec<ReadState> {
+    vec![
+        // The moderator has read #general up to an hour ago; two messages
+        // since then mention them.
+        ReadState {
+            channel_id: channel_id(GENERAL),
+            last_read_id: message_id(60, 0),
+            last_message_id: message_id(2, 0),
+            mention_count: 2,
+        },
+        // #mods is read to its end.
+        ReadState {
+            channel_id: channel_id(MODS),
+            last_read_id: message_id(300, 0),
+            last_message_id: message_id(300, 0),
+            mention_count: 0,
+        },
+        // The chat of the Lobby voice channel has messages the moderator
+        // has never opened.
+        ReadState {
+            channel_id: channel_id(LOBBY),
+            last_read_id: 0,
+            last_message_id: message_id(15, 0),
+            mention_count: 0,
+        },
+    ]
+}
+
+fn text_message(minutes: u64, author: u64, text: &str) -> Message {
+    Message {
+        id: message_id(minutes, 0),
+        channel_id: channel_id(GENERAL),
+        author_id: user(author),
+        text: text.to_owned(),
+        ..Message::default()
+    }
+}
+
+fn reaction(emoji: &str, count: u32, me: bool) -> Reaction {
+    Reaction {
+        emoji: emoji.to_owned(),
+        count,
+        me,
+    }
+}
+
+/// An evening in #general, oldest message first: plain text in several
+/// scripts, a reply, an edit, a pin, reactions, mentions, an image and a
+/// file, and the line the server writes when someone joins with a join
+/// code.
+pub fn messages() -> Vec<Message> {
+    let screenshot = Attachment {
+        id: id(179, 900),
+        name: "boss-fight.png".to_owned(),
+        size: 1_482_133,
+        media_type: "image/png".to_owned(),
+        sha512: file_hash(1),
+        width: 2560,
+        height: 1440,
+    };
+    let build = Attachment {
+        id: id(179, 901),
+        name: "Сборка — финал (2).zip".to_owned(),
+        size: 48 * 1024 * 1024,
+        media_type: "application/zip".to_owned(),
+        sha512: file_hash(2),
+        width: 0,
+        height: 0,
+    };
+    let ask = format!("<@{}> can you open the stage for tonight?", user(ME));
+    vec![
+        Message {
+            pinned: true,
+            reactions: vec![reaction("👍", 4, true), reaction("🔥", 2, false)],
+            ..text_message(
+                95,
+                OWNER,
+                "Raid starts at **21:00**. Bring potions.\nRules are in the pins.",
+            )
+        },
+        Message {
+            mentions: Some(Mentions {
+                user_ids: vec![user(ME)],
+                role_ids: Vec::new(),
+                everyone: false,
+            }),
+            ..text_message(80, 3, &ask)
+        },
+        Message {
+            reply_to: Some(ReplyReference {
+                message_id: message_id(80, 0),
+                author_id: user(3),
+                excerpt: ask.clone(),
+                deleted: false,
+                has_attachments: false,
+            }),
+            edited_at_ms: NOW_UNIX_MS - 78 * MINUTE_MS,
+            ..text_message(
+                79,
+                ME,
+                "Done. Speakers can talk, everyone else raises a hand.",
+            )
+        },
+        Message {
+            attachments: vec![screenshot],
+            reactions: vec![reaction("😱", 1, false)],
+            ..text_message(40, 4, "昨日のボス戦、見て！")
+        },
+        // A message that is only a file.
+        Message {
+            attachments: vec![build],
+            ..text_message(31, OWNER, "")
+        },
+        // A reply to a message that was deleted since.
+        Message {
+            reply_to: Some(ReplyReference {
+                message_id: message_id(35, 0),
+                deleted: true,
+                ..ReplyReference::default()
+            }),
+            ..text_message(30, 3, "why did you delete that 😄")
+        },
+        // Written by the server.
+        Message {
+            id: message_id(12, 0),
+            channel_id: channel_id(GENERAL),
+            system: Some(SystemNotice {
+                kind: Some(system_notice::Kind::MemberJoined(MemberJoinedNotice {
+                    user_id: user(6),
+                    join_code_creator_id: user(3),
+                })),
+            }),
+            ..Message::default()
+        },
+        Message {
+            mentions: Some(Mentions {
+                user_ids: Vec::new(),
+                role_ids: vec![role_id(MODERATOR)],
+                everyone: false,
+            }),
+            reactions: vec![
+                reaction("👋", 3, true),
+                reaction("1\u{FE0F}\u{20E3}", 1, false),
+            ],
+            ..text_message(
+                2,
+                4,
+                &format!(
+                    "welcome! <@&{}> please give them a role",
+                    role_id(MODERATOR)
+                ),
+            )
+        },
+    ]
+}
+
+/// The newest page of the chat of #general: every message of [`messages`],
+/// which is all the channel has.
+pub fn history_page() -> HistoryPage {
+    HistoryPage {
+        messages: messages(),
+        reached_start: true,
+        reached_end: true,
     }
 }
 

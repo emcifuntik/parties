@@ -1,7 +1,10 @@
-// Area "Server": the runtime settings and join codes
+// Area "Server": the runtime settings, join codes, the ownership claim and
+// the statistics
 // (docs/rust-rewrite/03-protocol-v2.md sections 5.4 and 5.5,
+// docs/rust-rewrite/07-server-management.md sections 2 and 3,
 // docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 5).
-// `ClaimOwnership`, `FetchServerStats` and `ListSessions` are added later.
+// `ListSessions` is not part of the first version (decision D-30); its
+// number is reserved in the envelope.
 
 syntax = "proto3";
 
@@ -51,6 +54,12 @@ message UpdateServerSettings {
   optional bool show_last_seen = 18;
   optional uint32 max_join_code_lifetime_seconds = 19;
   optional uint32 max_unused_join_codes_per_member = 20;
+  optional uint32 max_message_chars = 32;
+  optional uint32 default_slow_mode_seconds = 33;
+  optional uint32 message_retention_days = 34;
+  optional uint32 file_retention_days = 35;
+  optional uint32 file_storage_quota = 36;
+  optional uint32 audit_retention_days = 37;
 }
 
 // Result of `UpdateServerSettings`: the settings as they are now.
@@ -58,9 +67,87 @@ message UpdateServerSettingsResult {
   ServerSettings settings = 1;
 }
 
-// The runtime settings changed.
+// The runtime settings changed, or the server got its owner.
 message ServerUpdated {
+  // The settings as they are now. Not set when only the owner changed.
   ServerSettings settings = 1;
+  // The owner of the server, when an ownership claim just set it; 0
+  // otherwise.
+  uint64 owner_id = 2;
+}
+
+// ---------------------------------------------------------------------------
+// Ownership (docs/rust-rewrite/07-server-management.md section 2)
+// ---------------------------------------------------------------------------
+
+// Makes the member the owner of a server that has none yet, with the token
+// of the one-time claim link the server printed on its first start. The
+// token is spent by the claim. Nothing else sets the owner through the
+// protocol: who owns a server that has an owner is decided on its host
+// (decision D-27).
+//
+// The status is NOT_FOUND for a token that is wrong, spent or expired, and
+// CONFLICT when the server has an owner.
+message ClaimOwnership {
+  // The 32 bytes of the claim token.
+  bytes token = 1;
+}
+
+// ---------------------------------------------------------------------------
+// Statistics (docs/rust-rewrite/07-server-management.md section 3)
+// ---------------------------------------------------------------------------
+
+// Asks for the live figures of the statistics page. Needs `ManageServer`.
+message FetchServerStats {}
+
+// What the host is configured to do. Shown read-only: none of it can be
+// changed through the protocol
+// (docs/rust-rewrite/07-server-management.md section 8).
+message HostConfiguration {
+  // The addresses the server listens on, as text.
+  repeated string listen_addresses = 1;
+  uint32 port = 2;
+  // The ceilings of docs/rust-rewrite/06-server-design.md section 8.
+  uint32 max_connections = 3;
+  uint32 max_unauthenticated = 4;
+  // In MiB.
+  uint32 max_file_storage = 5;
+}
+
+// Result of `FetchServerStats`.
+message FetchServerStatsResult {
+  // The version of the server software.
+  string server_version = 1;
+  // When the server process started.
+  uint64 started_at_ms = 2;
+
+  // Connections.
+  // Sessions that are signed in.
+  uint32 sessions = 3;
+  // Connections that have not authenticated yet.
+  uint32 unauthenticated_connections = 4;
+  uint32 members = 5;
+  // Members with at least one session.
+  uint32 members_online = 6;
+
+  // Voice.
+  // Voice channels with at least one participant.
+  uint32 active_voice_channels = 7;
+  uint32 voice_participants = 8;
+  uint32 audio_tracks = 9;
+  uint32 video_tracks = 10;
+
+  // Bandwidth, in bits per second over the last ten seconds.
+  uint64 ingress_bps = 11;
+  uint64 egress_bps = 12;
+
+  // Storage.
+  uint64 message_count = 13;
+  uint64 database_bytes = 14;
+  uint64 attachment_count = 15;
+  uint64 attachment_bytes = 16;
+
+  HostConfiguration host = 17;
 }
 
 // ---------------------------------------------------------------------------

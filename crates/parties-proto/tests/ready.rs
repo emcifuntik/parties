@@ -10,10 +10,10 @@ use parties_proto::limits::{
     MAX_CONTROL_FRAME_LEN, MAX_MEMBERS_IN_READY, MAX_READY_FRAMES, MAX_READY_ITEMS,
 };
 use parties_proto::prost::Message;
-use parties_proto::snapshot::{ReadyAssembler, SnapshotError};
+use parties_proto::snapshot::{ReadyAssembler, ReadyFrames, SnapshotError, SnapshotSplitError};
 use parties_proto::v2::{
-    ChannelKind, ChannelPermissions, JoinPolicy, Member, Presence, Ready, Role, ServerHandshake,
-    TrackKind, VideoCodec, overwrite, server_handshake,
+    ChannelKind, ChannelPermissions, JoinPolicy, Member, Presence, ReadState, Ready, Role,
+    ServerHandshake, TrackKind, VideoCodec, overwrite, server_handshake,
 };
 
 /// Sends `frames` through the control stream's codec and reads them back.
@@ -416,4 +416,219 @@ fn per_channel_permissions_may_span_frames() {
     let ready = assembler.push(last).expect("two frames").expect("complete");
     assert_eq!(ready.server_permissions, 7);
     assert_eq!(ready.channel_permissions, [entry(1), entry(2), entry(3)]);
+}
+
+#[test]
+fn unread_markers_are_part_of_the_snapshot() {
+    let encoded = fixtures::ready().encode_to_vec();
+    let ready = Ready::decode(encoded.as_slice()).expect("decodes");
+    assert_eq!(ready.read_states.len(), 3);
+    // Every marker is for a channel the snapshot sent.
+    for state in &ready.read_states {
+        assert!(
+            ready
+                .channels
+                .iter()
+                .any(|channel| channel.id == state.channel_id)
+        );
+        assert!(state.last_read_id <= state.last_message_id);
+    }
+    let unread: Vec<_> = ready
+        .read_states
+        .iter()
+        .filter(|state| state.last_message_id > state.last_read_id)
+        .collect();
+    assert_eq!(unread.len(), 2, "#general and the chat of the Lobby");
+    assert_eq!(unread[0].mention_count, 2);
+    assert_eq!(unread[1].last_read_id, 0, "never opened");
+
+    // They count toward the bound on the entries of a snapshot, and they
+    // may span frames like every other list.
+    let part = |more, count| Ready {
+        more,
+        read_states: vec![ReadState::default(); count],
+        ..Ready::default()
+    };
+    let mut assembler = ReadyAssembler::new();
+    assert_eq!(assembler.push(part(true, MAX_READY_ITEMS - 1)), Ok(None));
+    let whole = assembler
+        .push(part(false, 1))
+        .expect("exactly the limit")
+        .expect("complete");
+    assert_eq!(whole.read_states.len(), MAX_READY_ITEMS);
+    assert_eq!(assembler.push(part(true, MAX_READY_ITEMS)), Ok(None));
+    assert_eq!(
+        assembler.push(part(false, 1)),
+        Err(SnapshotError::TooManyItems)
+    );
+}
+
+// ---------------------------------------------------------------------------
+// The server's side: splitting
+// ---------------------------------------------------------------------------
+
+/// Reads the frames of a split snapshot back, with a codec of the given
+/// limit, and assembles them.
+fn assemble(frames: &ReadyFrames, max_frame_len: usize) -> Ready {
+    let codec = FrameCodec::new(max_frame_len);
+    let mut wire = BytesMut::new();
+    for frame in frames.frames() {
+        wire.extend_from_slice(frame);
+    }
+    assert_eq!(wire.len(), frames.wire_len());
+    let mut assembler = ReadyAssembler::new();
+    let mut assembled = None;
+    let mut count = 0;
+    while let Some(frame) = codec
+        .decode_message::<ServerHandshake>(&mut wire)
+        .expect("every frame is within the limit")
+    {
+        assert!(assembled.is_none(), "nothing follows the last frame");
+        assembled = assembler
+            .push(ready_of(frame))
+            .expect("within the limits of a snapshot");
+        count += 1;
+    }
+    assert_eq!(count, frames.len());
+    assembled.expect("the last frame completes the snapshot")
+}
+
+#[test]
+fn a_small_snapshot_splits_into_one_frame() {
+    let ready = fixtures::ready();
+    let frames = ReadyFrames::split(ready.clone()).expect("fits");
+    assert_eq!(frames.len(), 1);
+    assert!(!frames.is_empty());
+    assert_eq!(assemble(&frames, MAX_CONTROL_FRAME_LEN), ready);
+    // The one frame is the snapshot as a `ServerHandshake`, with its
+    // length in front.
+    let direct = ServerHandshake::from(ready);
+    let mut expected = BytesMut::new();
+    FrameCodec::CONTROL
+        .encode(&direct, &mut expected)
+        .expect("fits");
+    assert_eq!(frames.frames()[0], expected);
+}
+
+#[test]
+fn a_large_snapshot_splits_into_full_frames_and_comes_back() {
+    let ready = large_snapshot();
+    let frames = ReadyFrames::split(ready.clone()).expect("a thousand members fit");
+    assert!(frames.len() > 1 && frames.len() <= MAX_READY_FRAMES);
+    // No frame but the last is sent half empty: the splitter counts one
+    // byte more per entry than the entry takes, which leaves under 1 KiB of
+    // a frame unused.
+    for frame in &frames.frames()[..frames.len() - 1] {
+        assert!(frame.len() > MAX_CONTROL_FRAME_LEN - 1024);
+        assert!(frame.len() <= MAX_CONTROL_FRAME_LEN + 4);
+    }
+    let needed = ready.encoded_len().div_ceil(MAX_CONTROL_FRAME_LEN - 1024);
+    assert!(frames.len() <= needed, "{} frames", frames.len());
+    assert_eq!(assemble(&frames, MAX_CONTROL_FRAME_LEN), ready);
+}
+
+#[test]
+fn every_repeated_field_is_spread_and_keeps_its_order() {
+    // A frame of 700 bytes cuts every list of the fixture, the unread
+    // markers included.
+    let ready = Ready {
+        read_states: (1..=60)
+            .map(|channel_id| ReadState {
+                channel_id,
+                last_read_id: channel_id * 1000,
+                last_message_id: channel_id * 1000 + 5,
+                mention_count: 1,
+            })
+            .collect(),
+        members: fixtures::member_directory(40),
+        ..fixtures::ready()
+    };
+    let frames = ReadyFrames::split_with(ready.clone(), 700).expect("splits");
+    assert!(frames.len() > 8, "{} frames", frames.len());
+    assert_eq!(assemble(&frames, 700), ready);
+
+    // The first frame carries what is sent once; every frame but the last
+    // says that more follow.
+    let mut wire = BytesMut::new();
+    for frame in frames.frames() {
+        assert!(frame.len() <= 700 + 2);
+        wire.extend_from_slice(frame);
+    }
+    let mut parts = Vec::new();
+    while let Some(frame) = FrameCodec::new(700)
+        .decode_message::<ServerHandshake>(&mut wire)
+        .expect("within the limit")
+    {
+        parts.push(ready_of(frame));
+    }
+    assert_eq!(parts[0].seq, ready.seq);
+    assert!(parts[0].settings.is_some() && parts[0].me.is_some());
+    for part in &parts[1..] {
+        assert_eq!(part.seq, 0);
+        assert!(part.settings.is_none() && part.me.is_none() && part.limits.is_none());
+    }
+    let last = parts.len() - 1;
+    assert!(parts[..last].iter().all(|part| part.more));
+    assert!(!parts[last].more);
+    // The unread markers come last, after the members.
+    assert!(!parts[last].read_states.is_empty());
+    assert!(parts[0].read_states.is_empty());
+}
+
+#[test]
+fn a_snapshot_a_client_would_refuse_is_not_split() {
+    // Too many entries, counted over every repeated field.
+    let too_many = Ready {
+        channel_permissions: vec![ChannelPermissions::default(); MAX_READY_ITEMS - 1],
+        read_states: vec![ReadState::default(); 2],
+        ..Ready::default()
+    };
+    assert_eq!(
+        ReadyFrames::split(too_many),
+        Err(SnapshotSplitError::TooManyItems {
+            found: MAX_READY_ITEMS + 1
+        })
+    );
+    let at_the_limit = Ready {
+        read_states: vec![ReadState::default(); MAX_READY_ITEMS],
+        ..Ready::default()
+    };
+    let frames = ReadyFrames::split(at_the_limit.clone()).expect("at the limit");
+    assert_eq!(assemble(&frames, MAX_CONTROL_FRAME_LEN), at_the_limit);
+
+    // More frames than a client accepts: sixteen thousand members.
+    let huge = Ready {
+        members: fixtures::member_directory(16_000),
+        ..fixtures::ready()
+    };
+    assert_eq!(
+        ReadyFrames::split(huge),
+        Err(SnapshotSplitError::TooManyFrames)
+    );
+    assert_eq!(
+        SnapshotSplitError::TooManyFrames.to_string(),
+        "the state snapshot needs more than 16 frames"
+    );
+
+    // One entry that does not fit a frame by itself.
+    let mut huge_entry = fixtures::ready();
+    huge_entry.channels[0].topic = "t".repeat(70_000);
+    assert!(matches!(
+        ReadyFrames::split(huge_entry),
+        Err(SnapshotSplitError::PartTooLarge { len }) if len > 70_000
+    ));
+    // The fields that are sent once do not fit a frame.
+    let mut huge_head = fixtures::ready();
+    huge_head.settings.as_mut().expect("settings").description = "d".repeat(70_000);
+    assert!(matches!(
+        ReadyFrames::split(huge_head),
+        Err(SnapshotSplitError::PartTooLarge { len }) if len > 70_000
+    ));
+}
+
+#[test]
+fn a_frame_limit_above_the_control_streams_is_lowered_to_it() {
+    let ready = large_snapshot();
+    let lowered = ReadyFrames::split_with(ready.clone(), usize::MAX).expect("splits");
+    assert_eq!(lowered, ReadyFrames::split(ready).expect("splits"));
 }

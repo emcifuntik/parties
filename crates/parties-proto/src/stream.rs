@@ -13,6 +13,43 @@ use thiserror::Error;
 use crate::codes::StreamResetCode;
 use crate::varint::VarInt;
 
+/// The send priority of each kind of stream (section 2, column
+/// "Priority"). Data of a stream with a higher priority is sent first; only
+/// the order of the numbers matters, and they are not on the wire.
+/// Datagrams are not streams: a QUIC library puts them into a packet ahead
+/// of any stream data.
+///
+/// Twin of `parties_transport::stream::priority`.
+pub mod priority {
+    use super::StreamType;
+
+    /// The control stream: highest.
+    pub const CONTROL: i32 = 100;
+    /// A video frame stream that carries a keyframe: below control, above
+    /// delta frames.
+    pub const VIDEO_KEYFRAME: i32 = 60;
+    /// A video frame stream that carries a delta frame: above bulk.
+    pub const VIDEO_DELTA: i32 = 50;
+    /// A bulk request: normal. It is also the priority a stream has when
+    /// nothing sets one.
+    pub const BULK: i32 = 0;
+    /// A file transfer or a profile picture upload: lowest.
+    pub const FILE: i32 = -50;
+
+    /// The priority of a stream of the given type. A video frame stream
+    /// starts as a delta frame; the keyframe flag of its header raises it
+    /// to [`VIDEO_KEYFRAME`].
+    #[must_use]
+    pub const fn of(stream_type: StreamType) -> i32 {
+        match stream_type {
+            StreamType::Control => CONTROL,
+            StreamType::Bulk => BULK,
+            StreamType::Upload | StreamType::Download | StreamType::PictureUpload => FILE,
+            StreamType::VideoFrame => VIDEO_DELTA,
+        }
+    }
+}
+
 /// What a stream carries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StreamType {

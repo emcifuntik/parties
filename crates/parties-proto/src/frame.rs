@@ -48,7 +48,10 @@ use prost::Message;
 use thiserror::Error;
 
 use crate::codes::CloseCode;
-use crate::limits::{MAX_BULK_FRAME_LEN, MAX_CONTROL_FRAME_LEN, MAX_CONTROL_FRAME_LEN_PRE_AUTH};
+use crate::limits::{
+    MAX_BULK_FRAME_LEN, MAX_CONTROL_FRAME_LEN, MAX_CONTROL_FRAME_LEN_PRE_AUTH,
+    MAX_TRANSFER_FRAME_LEN,
+};
 use crate::varint::VarInt;
 
 /// Why a frame was refused. Both cases are protocol violations.
@@ -122,6 +125,10 @@ impl FrameCodec {
 
     /// A bulk stream: 64 KiB.
     pub const BULK: Self = Self::new(MAX_BULK_FRAME_LEN);
+
+    /// The headers and replies of a file transfer stream: 4 KiB. The bytes
+    /// of the file are not framed ([`crate::transfer`]).
+    pub const TRANSFER: Self = Self::new(MAX_TRANSFER_FRAME_LEN);
 
     /// A codec whose frames carry at most `max_len` bytes of message.
     #[must_use]

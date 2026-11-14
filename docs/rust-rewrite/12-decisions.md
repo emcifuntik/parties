@@ -213,7 +213,9 @@ configuration. The client has no "danger zone" and the protocol has no
 stopping it and deleting its data directory. See
 [07](07-server-management.md) sections 2 and 8.
 **Open:** whether the first-run claim link stays as the way the first owner is
-set, or the config file becomes the only way.
+set, or the config file becomes the only way. Until that is answered the
+schema has `ClaimOwnership` as [07](07-server-management.md) section 2
+describes it (2026-11-14): it works only on a server that has no owner.
 
 ### D-28 — The identity key can be kept in a passkey
 **Decided by the owner (2026-11-11):** passkeys are supported, and the passkey

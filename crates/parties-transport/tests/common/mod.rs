@@ -165,6 +165,7 @@ pub fn snapshot() -> Ready {
         members: vec![member(100, "Owner"), member(7, "Mila")],
         members_partial: false,
         member_count: 2,
+        read_states: Vec::new(),
     }
 }
 

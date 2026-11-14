@@ -190,5 +190,7 @@ message Ready {
   bool members_partial = 15;
   // How many members the server has.
   uint32 member_count = 16;
-  // 17 is kept for the unread markers of the chat area.
+  // The member's unread markers: one for every channel sent that has a
+  // message or a marker (section 5.6).
+  repeated ReadState read_states = 17;
 }

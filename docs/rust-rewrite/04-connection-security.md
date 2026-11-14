@@ -296,6 +296,9 @@ with the counter as an unsigned 64-bit number in little-endian byte order.
 | Media types | Determined by the server from content, not taken from the client |
 | Identifiers and enums | Typed; unknown enum values are rejected, not stored |
 
+The rules in full, with the list of forbidden characters and the bounds of
+topics, reasons and labels, are in [03](03-protocol-v2.md) section 9, "Text".
+
 The client applies the mirror-image rules to data from the server: every
 string from the network is untrusted text, images are decoded with size and
 memory limits, downloads are never opened automatically, and a

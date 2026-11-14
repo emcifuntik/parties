@@ -33,6 +33,8 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use model::{Item, Schema, breaking_changes};
+use parties_proto::request::{Area, RequestKind};
+use parties_proto::stream::StreamType;
 use prost_types::FileDescriptorSet;
 
 const GENERATED: &str = "src/generated/parties.v2.rs";
@@ -275,17 +277,16 @@ fn every_enum_starts_at_zero_with_an_unspecified_value() {
 
 /// The field-number ranges of the areas in the envelope's `oneof`s, and the
 /// file that defines each area's messages.
-const AREAS: &[(&str, u32, u32)] = &[
-    ("parties/v2/session.proto", 16, 31),
-    ("parties/v2/voice.proto", 32, 63),
-    ("parties/v2/structure.proto", 128, 159),
-    ("parties/v2/roles.proto", 160, 191),
-    ("parties/v2/server.proto", 192, 223),
+const AREAS: &[(&str, Area)] = &[
+    ("parties/v2/session.proto", Area::Session),
+    ("parties/v2/voice.proto", Area::Voice),
+    ("parties/v2/chat.proto", Area::Chat),
+    ("parties/v2/moderation.proto", Area::Moderation),
+    ("parties/v2/structure.proto", Area::Structure),
+    ("parties/v2/roles.proto", Area::Roles),
+    ("parties/v2/server.proto", Area::Server),
+    ("parties/v2/bulk.proto", Area::Bulk),
 ];
-
-/// The ranges kept free for the areas of a later pass: Chat, Moderation and
-/// Bulk.
-const RESERVED_FOR_LATER: &[(u32, u32)] = &[(64, 95), (96, 127), (224, 255)];
 
 /// The file that defines each message, by full name.
 fn defining_files() -> BTreeMap<String, String> {
@@ -328,19 +329,101 @@ fn oneof_numbers_follow_the_area_ranges() {
             let file = files
                 .get(&ty)
                 .unwrap_or_else(|| panic!("{message}.{name}: {ty} is not a top-level message"));
-            let (_, first, last) = AREAS
+            let (_, area) = AREAS
                 .iter()
-                .find(|(area_file, _, _)| area_file == file)
+                .find(|(area_file, _)| area_file == file)
                 .unwrap_or_else(|| panic!("{message}.{name}: {file} is not the file of an area"));
+            let (first, last) = area.field_numbers();
             assert!(
-                (*first..=*last).contains(&number),
+                (first..=last).contains(&number),
                 "{message}.{name} = {number} is outside {first} to {last}, the range of {file}"
             );
-            for (reserved_first, reserved_last) in RESERVED_FOR_LATER {
-                assert!(!(*reserved_first..=*reserved_last).contains(&number));
-            }
+            assert_eq!(Area::of_field_number(number), Some(*area));
         }
     }
+    // The ranges cover 16 to 255 without a gap or an overlap.
+    assert_eq!(Area::ALL.len(), AREAS.len());
+    let mut next = 16;
+    for area in Area::ALL {
+        let (first, last) = area.field_numbers();
+        assert_eq!(first, next, "{area:?}");
+        assert!(last > first);
+        next = last + 1;
+    }
+    assert_eq!(next, 256);
+    assert_eq!(Area::of_field_number(15), None);
+    assert_eq!(Area::of_field_number(256), None);
+}
+
+#[test]
+fn the_request_table_is_the_oneof_of_the_envelope() {
+    // `RequestKind` is written by hand; the schema is what is on the wire.
+    let requests = oneof_members("message parties.v2.ClientFrame", "body");
+    assert_eq!(RequestKind::ALL.len(), requests.len());
+    let mut previous = 0;
+    for kind in RequestKind::ALL {
+        let number = kind.field_number();
+        assert!(number > previous, "{kind:?} is out of order");
+        previous = number;
+        let (name, ty) = requests
+            .get(&number)
+            .unwrap_or_else(|| panic!("{kind:?} = {number} is not in ClientFrame.body"));
+        // The message has the name of the request; its field has the same
+        // name in snake case.
+        assert_eq!(ty, &format!("message {PACKAGE}.{}", kind.name()));
+        let snake: String = kind
+            .name()
+            .chars()
+            .enumerate()
+            .flat_map(|(index, c)| {
+                let separator = (c.is_ascii_uppercase() && index > 0).then_some('_');
+                separator.into_iter().chain([c.to_ascii_lowercase()])
+            })
+            .collect();
+        assert_eq!(name, &snake);
+        assert_eq!(RequestKind::from_field_number(number), Some(*kind));
+        assert_eq!(Area::of_field_number(number), Some(kind.area()));
+        // Only the requests of the area Bulk travel on a bulk stream.
+        assert_eq!(kind.is_bulk(), kind.area() == Area::Bulk);
+        assert_eq!(
+            kind.stream_type(),
+            if kind.is_bulk() {
+                StreamType::Bulk
+            } else {
+                StreamType::Control
+            }
+        );
+    }
+    assert_eq!(RequestKind::from_field_number(197), None);
+}
+
+#[test]
+fn list_sessions_stays_reserved() {
+    // Decision D-30: no list of sessions in the first version. Its number
+    // and its name cannot be given to anything else.
+    for message in [
+        "message parties.v2.ClientFrame",
+        "message parties.v2.Response",
+    ] {
+        let Some(Item::Message(definition)) = current_schema().items.get(message) else {
+            panic!("{message} is not a message of the schema");
+        };
+        assert!(
+            definition
+                .reserved
+                .ranges
+                .iter()
+                .any(|(first, last)| (*first..=*last).contains(&197)),
+            "{message} does not reserve 197"
+        );
+        assert!(definition.reserved.names.contains("list_sessions"));
+        assert!(!definition.fields.contains_key(&197));
+    }
+    assert!(
+        !current_schema()
+            .items
+            .contains_key("message parties.v2.ListSessions")
+    );
 }
 
 #[test]
@@ -367,8 +450,8 @@ fn the_envelope_keeps_its_first_fields_for_itself() {
     }
 }
 
-/// The requests of `docs/rust-rewrite/03-protocol-v2.md` section 5.4 that the
-/// schema defines so far, as the names of their fields in `ClientFrame`.
+/// The requests of `docs/rust-rewrite/03-protocol-v2.md` section 5.4, as the
+/// names of their fields in `ClientFrame`: all of them but `ListSessions`.
 const REQUESTS: &[&str] = &[
     // Session
     "update_profile",
@@ -401,14 +484,53 @@ const REQUESTS: &[&str] = &[
     "reorder_roles",
     "assign_role",
     "revoke_role",
-    // Server: settings and join codes
+    // Server
     "update_server_settings",
     "create_join_code",
     "revoke_join_code",
+    "claim_ownership",
+    "fetch_server_stats",
+    // Chat
+    "send_message",
+    "edit_message",
+    "delete_message",
+    "add_reaction",
+    "remove_reaction",
+    "pin_message",
+    "unpin_message",
+    "ack_read",
+    "typing",
+    "begin_upload",
+    // Moderation
+    "kick_member",
+    "ban_member",
+    "unban_member",
+    "timeout_member",
+    "set_nickname",
+    "server_mute",
+    "server_deafen",
+    "move_member",
+    "disconnect_member",
+    "remove_picture",
+    // Bulk
+    "fetch_history",
+    "search_messages",
+    "fetch_pins",
+    "list_members",
+    "list_bans",
+    "list_join_codes",
+    "fetch_audit_log",
+    "fetch_picture",
 ];
 
-/// The events of section 5.5 that the schema defines so far.
+/// The events of section 5.5.
 const EVENTS: &[&str] = &[
+    "message_created",
+    "message_updated",
+    "message_deleted",
+    "reaction_changed",
+    "typing_started",
+    "removed",
     "server_updated",
     "channel_created",
     "channel_updated",

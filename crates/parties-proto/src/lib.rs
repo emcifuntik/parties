@@ -7,20 +7,26 @@
 //!
 //! | Module | Section of the document | What it holds |
 //! |---|---|---|
-//! | [`v2`] | 4, 5 | The protobuf messages of package `parties.v2`, generated |
+//! | [`v2`] | 4, 5, 7 | The protobuf messages of package `parties.v2`, generated |
 //! | [`frame`] | 3 | `[length varint][protobuf message]` framing with a per-stream limit |
-//! | [`snapshot`] | 5.3 | Putting a `Ready` snapshot sent in several frames back together |
-//! | [`stream`] | 2 | Stream types, and what an unknown type means |
+//! | [`snapshot`] | 5.3 | Splitting a `Ready` snapshot into frames and putting it back together |
+//! | [`request`] | 5.1, 5.4, 9 | The request catalogue as a table: area, number, stream, rate class |
+//! | [`bulk`] | 7 | Bulk request streams: splitting a page into frames, collecting them, pictures in parts |
+//! | [`transfer`] | 7 | File transfer streams: opening one, checking its header, counting its bytes |
+//! | [`query`] | 8 | Server query 2: the request, the signed reply, the bytes that are signed |
+//! | [`stream`] | 2 | Stream types, what an unknown type means, send priorities |
 //! | [`media`] | 6 | Datagram layouts and the header of a video frame stream |
+//! | [`text`] | 9 | The rules for names, topics, messages, reasons and file names |
 //! | [`varint`] | | QUIC variable-length integers (RFC 9000 section 16) |
 //! | [`ids`] | 5.2 | The 64-bit time-sortable identifier, session and track ids |
 //! | [`limits`] | 9 | Every bound as a named constant, and the rate classes |
 //! | [`codes`] | 10 | Connection close codes and stream reset codes |
 //! | [`version`] | 1, 11 | ALPN token, protocol minor version, feature negotiation |
 //!
-//! Signatures, transcripts, the TLS exporter and the encodings of keys are
-//! not here: `parties-identity` owns everything cryptographic. This crate
-//! only names the fields that carry them.
+//! Signatures, hashes, transcripts, the TLS exporter and the encodings of
+//! keys are not here: `parties-identity` owns everything cryptographic.
+//! This crate names the fields that carry them, checks their lengths, and
+//! for the server query gives the exact bytes that are signed.
 //!
 //! # A connection, in the types of this crate
 //!
@@ -36,7 +42,9 @@
 //!    sends [`v2::ClientFrame`] and the server [`v2::ServerFrame`].
 //! 5. Audio travels in datagrams ([`media::datagram`]), each video frame on
 //!    a unidirectional stream of its own ([`media::video`]).
-//! 6. A close carries a [`codes::CloseCode`], a stream reset a
+//! 6. A request that reads a lot travels on a stream of its own
+//!    ([`bulk`]), and so does every file ([`transfer`]).
+//! 7. A close carries a [`codes::CloseCode`], a stream reset a
 //!    [`codes::StreamResetCode`].
 //!
 //! # Untrusted input
@@ -59,8 +67,8 @@
 //! because:
 //!
 //! - Building this crate, and so every crate above it, needs only `prost`,
-//!   `bytes` and `thiserror`: no `protoc` binary, and no compiler or code
-//!   generator among the build dependencies. That keeps builds short and
+//!   `bytes`, `thiserror` and `unicode-normalization`: no `protoc` binary,
+//!   and no compiler or code generator among the build dependencies. That keeps builds short and
 //!   cross-compiling to iOS exactly as easy as for any pure Rust crate.
 //! - A change of the schema shows up in review as a change of the code that
 //!   consumers compile against.
@@ -94,9 +102,9 @@
 //! - Field numbers are never reused; a removed field is reserved.
 //! - New fields are optional for the receiver; unknown fields are ignored.
 //! - The `oneof`s of the envelope assign field numbers by area, in ranges
-//!   documented in `proto/parties/v2/envelope.proto`. The ranges of Chat
-//!   (64 to 95), Moderation (96 to 127) and Bulk (224 to 255) are kept free
-//!   for a later pass.
+//!   documented in `proto/parties/v2/envelope.proto` and repeated in
+//!   [`request::Area`]. Number 197 of the area Server is reserved for
+//!   `ListSessions`, which the first version leaves out.
 //! - An enum value a receiver does not know is rejected by the code that
 //!   validates the request, never stored
 //!   (`docs/rust-rewrite/04-connection-security.md` section 7). The
@@ -129,19 +137,25 @@
 
 #![warn(missing_docs)]
 
+pub mod bulk;
 pub mod codes;
 pub mod frame;
 pub mod ids;
 pub mod limits;
 pub mod media;
+pub mod query;
+pub mod request;
 pub mod snapshot;
 pub mod stream;
+pub mod text;
+pub mod transfer;
 pub mod varint;
 pub mod version;
 
 /// The protobuf messages of package `parties.v2`: the handshake, the
-/// envelope, the state types of the `Ready` snapshot, and the requests and
-/// events of the areas Session, Voice, Structure, Roles and Server.
+/// envelope, the state types of the `Ready` snapshot and of the chat, the
+/// requests and events of every area, and what file transfer streams
+/// carry.
 ///
 /// Generated from `proto/parties/v2/*.proto`; see the crate documentation.
 /// The comments on the items come from the `.proto` files, where "section"
@@ -152,6 +166,7 @@ pub mod v2 {
 }
 
 mod convert;
+mod pack;
 
 // The crates whose types appear in this crate's API, so that a consumer
 // uses the same versions without naming them.
@@ -161,8 +176,9 @@ pub use prost;
 pub use codes::{CloseCode, StreamResetCode};
 pub use frame::{FrameCodec, FrameError};
 pub use ids::{
-    AttachmentId, AuditEntryId, ChannelId, JoinCodeId, MessageId, RoleId, SessionId,
+    AttachmentId, AuditEntryId, BanId, ChannelId, JoinCodeId, MessageId, RoleId, SessionId,
     TimeSortableId, TrackId, UserId,
 };
+pub use request::{Area, RequestKind};
 pub use stream::StreamType;
 pub use varint::VarInt;

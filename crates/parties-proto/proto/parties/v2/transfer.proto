@@ -1,0 +1,123 @@
+// What file transfer streams carry: uploads (`0x02`), downloads (`0x03`)
+// and profile picture uploads (`0x04`)
+// (docs/rust-rewrite/03-protocol-v2.md section 7,
+// docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 3).
+//
+// A transfer stream is opened by the client. After the stream type each
+// side first writes frames of `[length varint][message]`, at most 4 KiB
+// each, like the frames of the control stream; the file itself follows as
+// plain bytes, with no framing:
+//
+//   upload    client: UploadHeader, then the bytes of the file, then FIN
+//             server: UploadReply (accepted), UploadReply (completed), FIN
+//   download  client: DownloadHeader, FIN
+//             server: DownloadReply (accepted), then the bytes, then FIN
+//   picture   client: PictureUploadHeader, then the bytes, then FIN
+//             server: UploadReply (completed), FIN
+//
+// A server that refuses a transfer writes a reply with `refused` in place
+// of the reply above, finishes its side, and asks the client to stop
+// sending. Either side cancels a transfer by resetting its half of the
+// stream with `CANCELLED`. A stream that carries more bytes than announced
+// is reset with `TOO_LARGE`; one that ends before the announced size is not
+// a file.
+
+syntax = "proto3";
+
+package parties.v2;
+
+import "parties/v2/chat.proto";
+import "parties/v2/envelope.proto";
+import "parties/v2/state.proto";
+
+// ---------------------------------------------------------------------------
+// Upload (stream type 0x02)
+// ---------------------------------------------------------------------------
+
+// The first thing a client writes on an upload stream.
+message UploadHeader {
+  // The 16 bytes `BeginUpload` returned.
+  bytes token = 1;
+  // Not set: the bytes of the file follow at once, from its first byte, and
+  // the server drops what it may hold of an earlier attempt. Set: the
+  // client waits for `UploadAccepted` and sends from the offset it names.
+  bool resume = 2;
+}
+
+// The upload may proceed.
+message UploadAccepted {
+  // The offset in the file at which the server expects the next byte: 0
+  // for a new upload, and how much of the file the server already holds
+  // for one that resumes.
+  uint64 offset = 1;
+}
+
+// Every byte arrived and passed the server's checks.
+message UploadCompleted {
+  // The stored file, ready to be named in `SendMessage`. Not set on a
+  // picture upload stream.
+  Attachment attachment = 1;
+}
+
+// One frame of the server on an upload stream or a picture upload stream.
+message UploadReply {
+  oneof kind {
+    UploadAccepted accepted = 1;
+    UploadCompleted completed = 2;
+    // The transfer was refused or failed; nothing follows. NOT_FOUND: no
+    // such token. INVALID: the content does not have the announced hash,
+    // or a picture breaks the rules for pictures. LIMIT_EXCEEDED: a quota
+    // would be exceeded. PERMISSION_DENIED: the member may no longer
+    // attach files there.
+    Status refused = 3;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Download (stream type 0x03)
+// ---------------------------------------------------------------------------
+
+// The one thing a client writes on a download stream.
+message DownloadHeader {
+  uint64 attachment_id = 1;
+  // The offset in the file to start at: how much the client already holds.
+  // 0 for the whole file.
+  uint64 offset = 2;
+}
+
+// The download proceeds: the bytes of the file from `offset` to its end
+// follow this frame.
+message DownloadAccepted {
+  // The length of the whole file in bytes.
+  uint64 size = 1;
+  // The offset the bytes start at: the one asked for.
+  uint64 offset = 2;
+  // SHA-512 of the whole file, as in the attachment record.
+  bytes sha512 = 3;
+}
+
+// The first frame of the server on a download stream.
+message DownloadReply {
+  oneof kind {
+    DownloadAccepted accepted = 1;
+    // The download was refused; nothing follows. NOT_FOUND: no such
+    // attachment, its message was deleted, or the member may not read the
+    // channel. INVALID: the offset lies behind the end of the file.
+    Status refused = 2;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Profile picture upload (stream type 0x04)
+// ---------------------------------------------------------------------------
+
+// The first thing a client writes on a picture upload stream. The server
+// asked for the picture with `picture_wanted`; the bytes follow at once.
+message PictureUploadHeader {
+  // SHA-512 of the picture: the hash the client put in `Authenticate` or
+  // in `UpdateProfile`.
+  bytes sha512 = 1;
+  PictureFormat format = 2;
+  // The length of the picture in bytes, at most 128 KiB.
+  uint32 size = 3;
+}

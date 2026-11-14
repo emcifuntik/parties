@@ -6,21 +6,31 @@
 
 mod common;
 
-use bytes::{Buf, BytesMut};
+use bytes::{Buf, Bytes, BytesMut};
 use common::strategies::{
-    audio_header, client_frame, config, keyframe_request, ready, server_frame, track_id,
-    varint_value, video_frame_header, video_stream_header,
+    audio_header, bulk_page, bulk_request, client_frame, config, history_page, keyframe_request,
+    ready, server_frame, track_id, varint_value, video_frame_header, video_stream_header,
 };
+use parties_proto::bulk::{self, BulkCollector, BulkSplitError};
 use parties_proto::frame::{FrameCodec, FrameError, peek_frame};
 use parties_proto::ids::TimeSortableId;
-use parties_proto::limits::{MAX_AUDIO_PAYLOAD_LEN, MAX_READY_FRAMES};
+use parties_proto::limits::{
+    MAX_AUDIO_PAYLOAD_LEN, MAX_PICTURE_LEN, MAX_READY_FRAMES, PICTURE_PART_LEN,
+};
 use parties_proto::media::{
     AudioDatagram, Datagram, DatagramError, VideoFrameHeader, VideoStreamHeader,
 };
 use parties_proto::prost::Message;
-use parties_proto::snapshot::ReadyAssembler;
+use parties_proto::query::{self, QueryError, QueryFlags, QueryInfo, QueryReply, QueryRequest};
+use parties_proto::snapshot::{ReadyAssembler, ReadyFrames, SnapshotSplitError};
 use parties_proto::stream::StreamType;
-use parties_proto::v2::{ClientFrame, ClientHandshake, Ready, ServerFrame, ServerHandshake};
+use parties_proto::text::{self, TextError};
+use parties_proto::transfer::{self, TransferProgress};
+use parties_proto::v2::{
+    ClientFrame, ClientHandshake, DownloadHeader, DownloadReply, FetchPicture, PictureFormat,
+    PicturePage, PicturePart, PictureUploadHeader, Ready, Response, ServerFrame, ServerHandshake,
+    Status, UploadHeader, UploadReply, response, server_frame, server_handshake,
+};
 use parties_proto::varint::VarInt;
 use proptest::collection::vec;
 use proptest::prelude::*;
@@ -471,6 +481,413 @@ proptest! {
             decode_is_stable::<ClientFrame>(&bytes)?;
             decode_is_stable::<ServerFrame>(&bytes)?;
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Snapshot frames, bulk streams and file transfers
+// ---------------------------------------------------------------------------
+
+proptest! {
+    #![proptest_config(config(256, REGRESSIONS))]
+
+    #[test]
+    fn splitting_a_snapshot_and_assembling_it_is_the_identity(
+        snapshot in ready(),
+        max_frame_len in 1500_usize..70_000,
+    ) {
+        let frames = match ReadyFrames::split_with(snapshot.clone(), max_frame_len) {
+            Ok(frames) => frames,
+            // A generated entry may be larger than a small frame.
+            Err(SnapshotSplitError::PartTooLarge { len }) => {
+                prop_assert!(len + 16 > max_frame_len);
+                return Ok(());
+            }
+            Err(SnapshotSplitError::TooManyFrames) => return Ok(()),
+            Err(error) => return Err(TestCaseError::fail(error.to_string())),
+        };
+        prop_assert!(!frames.is_empty() && frames.len() <= MAX_READY_FRAMES);
+        let codec = FrameCodec::new(max_frame_len.min(FrameCodec::CONTROL.max_len()));
+        let mut wire = BytesMut::new();
+        for frame in frames.frames() {
+            wire.extend_from_slice(frame);
+        }
+        prop_assert_eq!(wire.len(), frames.wire_len());
+        let mut assembler = ReadyAssembler::new();
+        let mut assembled = None;
+        while let Some(frame) = codec.decode_message::<ServerHandshake>(&mut wire).expect("fits") {
+            prop_assert!(assembled.is_none(), "nothing follows the last frame");
+            let Some(server_handshake::Kind::Ready(part)) = frame.kind else {
+                return Err(TestCaseError::fail("not a Ready frame"));
+            };
+            assembled = assembler.push(part).expect("within the limits");
+        }
+        prop_assert_eq!(assembled, Some(snapshot));
+    }
+
+    #[test]
+    fn splitting_a_page_and_collecting_it_is_the_identity(
+        page in bulk_page(),
+        request_id in any::<u32>(),
+        max_frame_len in 3000_usize..70_000,
+    ) {
+        let frames = match bulk::split_with(request_id, page.clone(), max_frame_len) {
+            Ok(frames) => frames,
+            Err(BulkSplitError::PartTooLarge { len }) => {
+                prop_assert!(len + 16 > max_frame_len);
+                return Ok(());
+            }
+            Err(error) => return Err(TestCaseError::fail(error.to_string())),
+        };
+        prop_assert!(!frames.is_empty());
+        let codec = FrameCodec::new(max_frame_len.min(FrameCodec::BULK.max_len()));
+        let mut wire = BytesMut::new();
+        for frame in &frames {
+            prop_assert_eq!(frame.request_id, request_id);
+            codec.encode(frame, &mut wire).expect("a frame fits its limit");
+        }
+        // Protobuf's own merge of the frames gives the page back.
+        let mut merged = Response::default();
+        let mut decoded = Vec::new();
+        while let Some(frame) = codec.decode(&mut wire).expect("well-formed") {
+            merged.merge(frame.clone()).expect("decodes");
+            decoded.push(Response::decode(frame).expect("decodes"));
+        }
+        prop_assert_eq!(&decoded, &frames);
+        prop_assert_eq!(merged.payload, Some(page));
+    }
+
+    #[test]
+    fn a_collector_never_panics_and_never_exceeds_its_bound(
+        request in bulk_request(),
+        frames in vec(server_frame(), 0..6),
+        own in vec((bulk_page(), any::<bool>()), 0..4),
+    ) {
+        let request = ClientFrame { request_id: 7, reason: String::new(), body: Some(request) };
+        let Ok(mut collector) = BulkCollector::new(&request) else {
+            return Ok(());
+        };
+        let max = collector.max_entries();
+        // Frames a server might send: responses of any kind, some with a
+        // failure. A wrong request id is refused at once, so all of them
+        // carry the right one and reach the checks behind it.
+        let responses = frames
+            .into_iter()
+            .filter_map(|frame| match frame.kind {
+                Some(server_frame::Kind::Response(response)) => Some(response),
+                _ => None,
+            })
+            .chain(own.into_iter().map(|(payload, fail)| Response {
+                request_id: 7,
+                status: fail.then(|| Status { code: 9, ..Status::default() }),
+                payload: Some(payload),
+            }));
+        let mut accepted = true;
+        for mut response in responses {
+            response.request_id = 7;
+            if collector.push(response).is_err() {
+                accepted = false;
+                break;
+            }
+        }
+        if accepted && let Ok(result) = collector.finish() {
+            let entries = match result.payload {
+                Some(response::Payload::FetchHistory(page)) => page.messages.len(),
+                Some(response::Payload::SearchMessages(page)) => page.messages.len(),
+                Some(response::Payload::ListMembers(page)) => page.members.len(),
+                Some(response::Payload::FetchAuditLog(page)) => page.entries.len(),
+                Some(response::Payload::FetchPicture(page)) => page.parts.len(),
+                _ => 0,
+            };
+            prop_assert!(entries <= max);
+        }
+    }
+
+    #[test]
+    fn joining_picture_parts_never_panics(
+        hashes in 0_usize..20,
+        parts in vec(
+            (0_u32..4, 0_i32..4, any::<u32>(), 0_usize..3, any::<bool>()),
+            0..12,
+        ),
+    ) {
+        // Lengths around the ones the chunking rule cares about.
+        let lengths = [0, 10, PICTURE_PART_LEN];
+        let request = FetchPicture { sha512: vec![Bytes::new(); hashes] };
+        let page = PicturePage {
+            parts: parts
+                .into_iter()
+                .map(|(index, format, size, length, missing)| PicturePart {
+                    index,
+                    format,
+                    size: if size % 3 == 0 { size } else { size % 70_000 },
+                    data: Bytes::from(vec![0; lengths[length]]),
+                    missing,
+                })
+                .collect(),
+        };
+        if let Ok(pictures) = bulk::pictures(&request, page) {
+            prop_assert_eq!(pictures.len(), hashes);
+            for picture in pictures.into_iter().flatten() {
+                prop_assert!(!picture.data.is_empty());
+                prop_assert!(picture.data.len() <= MAX_PICTURE_LEN);
+            }
+        }
+    }
+
+    #[test]
+    fn a_picture_survives_being_cut_into_parts(
+        lengths in vec(prop_oneof![1_usize..100, 32_700_usize..32_900, 65_500_usize..65_600, Just(131_072_usize)], 1..5),
+        missing in vec(any::<bool>(), 5),
+    ) {
+        let mut parts = Vec::new();
+        let mut expected = Vec::new();
+        for (index, len) in lengths.iter().enumerate() {
+            let place = u32::try_from(index).expect("a handful");
+            if missing[index] {
+                parts.push(bulk::missing_picture(place));
+                expected.push(None);
+            } else {
+                let data: Bytes = (0..*len).map(|byte| byte.to_le_bytes()[0]).collect();
+                let cut = bulk::picture_parts(place, PictureFormat::Png, &data);
+                prop_assert_eq!(cut.len(), len.div_ceil(PICTURE_PART_LEN));
+                parts.extend(cut);
+                expected.push(Some(data));
+            }
+        }
+        let request = FetchPicture { sha512: vec![Bytes::new(); lengths.len()] };
+        let pictures = bulk::pictures(&request, PicturePage { parts }).expect("well-formed");
+        let data: Vec<_> = pictures.into_iter().map(|picture| picture.map(|p| p.data)).collect();
+        prop_assert_eq!(data, expected);
+    }
+
+    #[test]
+    fn transfer_progress_never_passes_the_announced_size(
+        size in prop_oneof![0_u64..300_000, any::<u64>()],
+        offset in prop_oneof![0_u64..300_000, any::<u64>()],
+        reads in vec(0_usize..200_000, 0..12),
+    ) {
+        let Ok(mut progress) = TransferProgress::new(size, offset) else {
+            prop_assert!(offset > size);
+            return Ok(());
+        };
+        for read in reads {
+            let before = progress.transferred();
+            match progress.advance(read) {
+                Ok(()) => prop_assert_eq!(progress.transferred() - before, read as u64),
+                Err(_) => prop_assert_eq!(progress.transferred(), before),
+            }
+            prop_assert!(progress.transferred() <= size);
+            prop_assert!(progress.next_chunk_len() as u64 <= progress.remaining());
+            prop_assert_eq!(progress.finish().is_ok(), progress.is_complete());
+        }
+    }
+
+    #[test]
+    fn decoding_a_transfer_frame_never_panics(bytes in vec(any::<u8>(), 0..200)) {
+        decode_is_stable::<UploadHeader>(&bytes)?;
+        decode_is_stable::<UploadReply>(&bytes)?;
+        decode_is_stable::<DownloadHeader>(&bytes)?;
+        decode_is_stable::<DownloadReply>(&bytes)?;
+        decode_is_stable::<PictureUploadHeader>(&bytes)?;
+        // Whatever decodes is checked without a panic too.
+        if let Ok(header) = UploadHeader::decode(bytes.as_slice()) {
+            let _ = transfer::upload_token(&header);
+        }
+        if let Ok(header) = PictureUploadHeader::decode(bytes.as_slice()) {
+            let _ = transfer::check_picture_header(&header);
+        }
+    }
+
+    #[test]
+    fn decoding_a_damaged_chat_frame_never_panics(
+        page in history_page(6),
+        damage in vec((any::<Index>(), any::<u8>()), 1..6),
+        cut in any::<Index>(),
+    ) {
+        let frame = ServerFrame::from(Response {
+            request_id: 1,
+            status: None,
+            payload: Some(response::Payload::FetchHistory(page)),
+        });
+        let mut bytes = frame.encode_to_vec();
+        for (position, value) in &damage {
+            let position = position.index(bytes.len());
+            bytes[position] = *value;
+        }
+        bytes.truncate(cut.index(bytes.len() + 1));
+        decode_is_stable::<ServerFrame>(&bytes)?;
+        decode_is_stable::<Response>(&bytes)?;
+        decode_is_stable::<ClientFrame>(&bytes)?;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Server query
+// ---------------------------------------------------------------------------
+
+fn query_info() -> impl Strategy<Value = QueryInfo> {
+    (
+        any::<u8>(),
+        any::<u8>(),
+        any::<[u16; 2]>(),
+        any::<[u32; 2]>(),
+        vec(any::<char>(), 0..=64),
+    )
+        .prop_map(|(flags, major, minors, counts, name)| QueryInfo {
+            flags: QueryFlags::from_bits_truncate(flags),
+            protocol_major: major,
+            protocol_minor_min: minors[0],
+            protocol_minor_max: minors[1],
+            users: counts[0],
+            capacity: counts[1],
+            name: name.into_iter().collect(),
+        })
+}
+
+proptest! {
+    #![proptest_config(config(1024, REGRESSIONS))]
+
+    #[test]
+    fn a_query_round_trips(
+        token in any::<[u8; 4]>(),
+        info in query_info(),
+        signature in any::<[u8; 32]>(),
+        extra in vec(any::<u8>(), 0..40),
+    ) {
+        let request = QueryRequest { token };
+        let datagram = request.encode();
+        prop_assert!(query::is_request(&datagram));
+        prop_assert_eq!(QueryRequest::decode(&datagram), Ok(request));
+
+        let signature: [u8; 64] = core::array::from_fn(|index| signature[index / 2]);
+        let reply = info.encode_reply(token, &signature).expect("64 characters fit");
+        prop_assert!(reply.len() <= query::MAX_REPLY_LEN);
+        prop_assert!(reply.len() <= datagram.len(), "never longer than the request");
+        let decoded = QueryReply::decode(&reply).expect("well-formed");
+        prop_assert_eq!(decoded.token, token);
+        prop_assert_eq!(&decoded.info, &info);
+        prop_assert_eq!(decoded.signature, signature);
+        let signed = info.signed_bytes(token).expect("fits");
+        prop_assert_eq!(decoded.signed_bytes(), signed.clone());
+
+        // Fields a later version appends are skipped and stay signed.
+        let split = reply.len() - 64;
+        let extended = [&reply[..split], &extra[..], &signature[..]].concat();
+        let decoded = QueryReply::decode(&extended).expect("well-formed");
+        prop_assert_eq!(&decoded.info, &info);
+        prop_assert_eq!(decoded.signed_bytes(), [&signed[..], &extra[..]].concat());
+    }
+
+    #[test]
+    fn decoding_a_query_never_panics(bytes in vec(any::<u8>(), 0..700), known in any::<bool>()) {
+        // Random bytes rarely start with the magic or the marker; half of
+        // the inputs are made to.
+        let mut bytes = bytes;
+        if known {
+            let marker = if bytes.len() % 2 == 0 { &query::REQUEST_MAGIC[..] } else { &query::REPLY_MARKER[..] };
+            for (byte, value) in bytes.iter_mut().zip(marker) {
+                *byte = *value;
+            }
+        }
+        match QueryRequest::decode(&bytes) {
+            Ok(request) => {
+                prop_assert!(bytes.len() >= query::MIN_REQUEST_LEN);
+                prop_assert_eq!(&request.token[..], &bytes[8..12]);
+            }
+            Err(QueryError::NotAQuery) => prop_assert!(!query::is_request(&bytes)),
+            Err(_) => prop_assert!(query::is_request(&bytes) && bytes.len() < 512),
+        }
+        if let Ok(reply) = QueryReply::decode(&bytes) {
+            prop_assert!(reply.info.name.len() <= query::MAX_NAME_LEN);
+            // What was accepted encodes to a reply that decodes to the
+            // same values.
+            let again = reply.info.encode_reply(reply.token, &reply.signature).expect("fits");
+            let decoded = QueryReply::decode(&again).expect("well-formed");
+            prop_assert_eq!(&decoded.info, &reply.info);
+            prop_assert!(reply.signed_bytes().starts_with(query::SIGNATURE_LABEL));
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Text
+// ---------------------------------------------------------------------------
+
+/// Text with the characters the rules care about drawn often.
+fn tricky_text() -> impl Strategy<Value = String> {
+    let character = prop_oneof![
+        4 => any::<char>(),
+        4 => prop::char::range('a', 'z'),
+        1 => prop::sample::select(vec![
+            ' ', '\t', '\n', '\0', '/', '\\', '\u{301}', '\u{323}', '\u{200B}', '\u{200D}',
+            '\u{202E}', '\u{FE0F}', '\u{20E3}', '\u{3000}', '\u{1F600}', '\u{E0041}', '1', '#',
+        ]),
+    ];
+    vec(character, 0..80).prop_map(|chars| chars.into_iter().collect())
+}
+
+proptest! {
+    #![proptest_config(config(1024, REGRESSIONS))]
+
+    #[test]
+    fn the_text_rules_never_panic_and_keep_their_promises(input in tricky_text()) {
+        type Rule = for<'a> fn(&'a str) -> Result<std::borrow::Cow<'a, str>, TextError>;
+        let rules: [(Rule, usize, usize); 9] = [
+            (text::display_name, 1, 32),
+            (text::channel_name, 1, 64),
+            (text::role_name, 1, 64),
+            (text::server_name, 1, 64),
+            (text::topic, 0, 1024),
+            (text::description, 0, 1024),
+            (text::reason, 0, 512),
+            (text::label, 0, 64),
+            (text::search_query, 1, 256),
+        ];
+        for (rule, min, max) in rules {
+            if let Ok(output) = rule(&input) {
+                let chars = output.chars().count();
+                prop_assert!((min..=max).contains(&chars));
+                prop_assert!(!output.chars().any(text::is_forbidden_in_names));
+                prop_assert_eq!(output.trim(), &*output, "trimmed");
+                // The normal form is a fixed point: what was accepted is
+                // accepted again, unchanged and without a copy.
+                let again = rule(&output).expect("the normal form is valid");
+                prop_assert_eq!(&*again, &*output);
+                prop_assert!(matches!(again, std::borrow::Cow::Borrowed(_)));
+            }
+        }
+        if let Ok(Some(nickname)) = text::nickname(&input) {
+            let as_name = text::display_name(&input);
+            prop_assert_eq!(as_name.as_deref(), Ok(&*nickname));
+        }
+        if let Ok(name) = text::file_name(&input) {
+            prop_assert!((1..=255).contains(&name.chars().count()));
+            prop_assert!(!name.contains(['/', '\\']));
+            prop_assert!(!name.chars().any(text::is_forbidden_in_names));
+            let again = text::file_name(&name);
+            prop_assert_eq!(again.as_deref(), Ok(&*name));
+        }
+        match text::message(&input, 40, 0) {
+            Ok(()) => {
+                prop_assert!(!input.contains('\0'));
+                prop_assert!(input.chars().count() <= 40);
+                prop_assert!(!input.trim().is_empty());
+            }
+            Err(TextError::Empty) => prop_assert!(input.trim().is_empty()),
+            Err(TextError::TooLong { chars, max }) => {
+                prop_assert_eq!((chars, max), (input.chars().count(), 40));
+            }
+            Err(error) => prop_assert_eq!(error, TextError::Forbidden {
+                character: '\0',
+                index: input.chars().position(|c| c == '\0').expect("a NUL"),
+            }),
+        }
+        if text::reaction_emoji(&input).is_ok() {
+            prop_assert!(!input.is_empty() && input.len() <= 32);
+            prop_assert!(!input.chars().any(|c| c.is_whitespace() || c.is_ascii_alphabetic()));
+        }
+        let _ = text::media_type(&input);
     }
 }
 

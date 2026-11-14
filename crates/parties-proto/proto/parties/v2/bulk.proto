@@ -1,0 +1,346 @@
+// Area "Bulk": the requests that read a lot and travel on a stream of their
+// own (docs/rust-rewrite/03-protocol-v2.md sections 5.4 and 7).
+//
+// A bulk stream has the type `0x01`. The client writes one `ClientFrame`
+// whose body is one of the requests of this file and finishes its side. The
+// server writes one or more `Response` frames and finishes the stream:
+//
+// - A frame with a status other than OK refuses the request or reports a
+//   failure. It carries no page, it is the last frame, and whatever came
+//   before it is discarded.
+// - Otherwise every frame carries a part of the request's page: the message
+//   in `Response.payload` that has the number of the request. The receiver
+//   appends the repeated fields in the order received; every other field of
+//   the page is sent in one frame only. This is the rule of `Ready`.
+// - The end of the result is the end of the stream. A stream that is reset
+//   has no result, whatever frames arrived.
+//
+// A page never holds more entries than the request allows: the `limit`
+// asked, or the default and the maximum of the request (section 9). A limit
+// of 0 asks for the default; a limit above the maximum reads as the maximum.
+// A page with fewer entries than its limit does not mean the end was
+// reached: the page says so itself.
+
+syntax = "proto3";
+
+package parties.v2;
+
+import "parties/v2/chat.proto";
+import "parties/v2/moderation.proto";
+import "parties/v2/server.proto";
+import "parties/v2/state.proto";
+
+// ---------------------------------------------------------------------------
+// Messages
+// ---------------------------------------------------------------------------
+
+// Reads a part of the chat of a channel. Needs `ViewChannel` and
+// `ReadMessageHistory` there.
+message FetchHistory {
+  uint64 channel_id = 1;
+  // Where the page lies. With none of the three it is the newest messages.
+  oneof anchor {
+    // The messages just before this one: older ones.
+    uint64 before_id = 2;
+    // The messages just after this one: newer ones.
+    uint64 after_id = 3;
+    // This message, with as many older as newer ones around it. The status
+    // is NOT_FOUND when it does not exist any more.
+    uint64 around_id = 4;
+  }
+  // How many messages at most. Default 50, maximum 100.
+  uint32 limit = 5;
+}
+
+// A part of the chat of a channel: messages that follow one another without
+// a gap, oldest first.
+message HistoryPage {
+  repeated Message messages = 1;
+  // The channel has no message older than the first one of the page.
+  bool reached_start = 2;
+  // The channel has no message newer than the last one of the page.
+  bool reached_end = 3;
+}
+
+// Searches the messages the member may read: the channels where they have
+// `ViewChannel` and `ReadMessageHistory`.
+message SearchMessages {
+  // Words separated by white space. A message matches when its text holds
+  // every one of them, whatever their case. There are no operators.
+  string query = 1;
+  // The channel to search; 0 for every channel the member may read.
+  uint64 channel_id = 2;
+  // Only messages of this author; 0 for anyone's.
+  uint64 author_id = 3;
+  // Only messages that have an attachment.
+  bool has_attachment = 4;
+  // Continues a search: only messages older than this one. 0 starts at the
+  // newest.
+  uint64 before_id = 5;
+  // How many messages at most. Default 25, maximum 50.
+  uint32 limit = 6;
+}
+
+// The messages a search found, newest first.
+message SearchPage {
+  repeated Message messages = 1;
+  // No older message matches.
+  bool reached_end = 2;
+}
+
+// Lists the pinned messages of a channel. Needs `ViewChannel` and
+// `ReadMessageHistory` there.
+message FetchPins {
+  uint64 channel_id = 1;
+}
+
+// The pinned messages of a channel, newest first: all of them, at most 50.
+message PinsPage {
+  repeated Message messages = 1;
+}
+
+// ---------------------------------------------------------------------------
+// Members, bans and join codes
+// ---------------------------------------------------------------------------
+
+// Pages through the member directory
+// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 2), or
+// looks members up by id. Every member may ask.
+message ListMembers {
+  // Continues a listing: only members with a greater id. 0 starts at the
+  // first.
+  uint64 after_id = 1;
+  // How many members at most. Default 100, maximum 200.
+  uint32 limit = 2;
+  // Only members whose display name or nickname contains this text,
+  // whatever its case. Empty for every member.
+  string query = 3;
+  // Only members who have this role; 0 for any.
+  uint64 role_id = 4;
+  // Exactly these members, at most 100: what a client asks when a message
+  // names a member its directory does not hold. The other fields are then
+  // ignored.
+  repeated uint64 user_ids = 5;
+}
+
+// Members in ascending order of their ids.
+message MemberPage {
+  repeated Member members = 1;
+  // No member with a greater id matches.
+  bool reached_end = 2;
+}
+
+// Lists the bans. Needs `BanMembers`.
+message ListBans {
+  // Continues a listing: only bans made before this one. 0 starts at the
+  // newest.
+  uint64 before_id = 1;
+  // How many bans at most. Default 50, maximum 100.
+  uint32 limit = 2;
+}
+
+// Bans, newest first.
+message BanPage {
+  repeated Ban bans = 1;
+  // There is no older ban.
+  bool reached_end = 2;
+}
+
+// Lists join codes: the member's own, or with `ManageJoinCodes` everyone's
+// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 5).
+message ListJoinCodes {
+  // Continues a listing: only codes created before this one. 0 starts at
+  // the newest.
+  uint64 before_id = 1;
+  // How many codes at most. Default 50, maximum 100.
+  uint32 limit = 2;
+  // Also lists codes that are spent, expired or revoked.
+  bool include_inactive = 3;
+  // Only codes this member created; 0 for every code the member may see.
+  uint64 creator_id = 4;
+}
+
+// Join codes, newest first.
+message JoinCodePage {
+  repeated JoinCode join_codes = 1;
+  // There is no older code.
+  bool reached_end = 2;
+}
+
+// ---------------------------------------------------------------------------
+// Audit log (docs/rust-rewrite/07-server-management.md section 6)
+// ---------------------------------------------------------------------------
+
+// What an audit entry records. The numbers are grouped: 1 to 9 the server,
+// 10 to 19 channels, 20 to 29 roles, 30 to 49 members, 50 to 59 messages, 60
+// to 69 join codes.
+enum AuditAction {
+  AUDIT_ACTION_UNSPECIFIED = 0;
+
+  AUDIT_ACTION_SERVER_UPDATED = 1;
+  AUDIT_ACTION_OWNERSHIP_CLAIMED = 2;
+
+  AUDIT_ACTION_CHANNEL_CREATED = 10;
+  AUDIT_ACTION_CHANNEL_UPDATED = 11;
+  AUDIT_ACTION_CHANNEL_DELETED = 12;
+  AUDIT_ACTION_CHANNELS_REORDERED = 13;
+  AUDIT_ACTION_OVERWRITE_SET = 14;
+  AUDIT_ACTION_OVERWRITE_DELETED = 15;
+  AUDIT_ACTION_CHANNEL_PERMISSIONS_SYNCED = 16;
+
+  AUDIT_ACTION_ROLE_CREATED = 20;
+  AUDIT_ACTION_ROLE_UPDATED = 21;
+  AUDIT_ACTION_ROLE_DELETED = 22;
+  AUDIT_ACTION_ROLES_REORDERED = 23;
+  AUDIT_ACTION_ROLE_ASSIGNED = 24;
+  AUDIT_ACTION_ROLE_REVOKED = 25;
+
+  AUDIT_ACTION_MEMBER_KICKED = 30;
+  AUDIT_ACTION_MEMBER_BANNED = 31;
+  AUDIT_ACTION_MEMBER_UNBANNED = 32;
+  AUDIT_ACTION_MEMBER_TIMED_OUT = 33;
+  // A timeout was lifted, or it ran out; the actor of the second is the
+  // server.
+  AUDIT_ACTION_MEMBER_TIMEOUT_ENDED = 34;
+  // Someone changed another member's nickname.
+  AUDIT_ACTION_NICKNAME_CHANGED = 35;
+  AUDIT_ACTION_PICTURE_REMOVED = 36;
+  // A server mute was set or cleared; the change says which.
+  AUDIT_ACTION_MEMBER_SERVER_MUTED = 37;
+  // A server deafen was set or cleared; the change says which.
+  AUDIT_ACTION_MEMBER_SERVER_DEAFENED = 38;
+  AUDIT_ACTION_MEMBER_MOVED = 39;
+  AUDIT_ACTION_MEMBER_DISCONNECTED = 40;
+
+  // Someone deleted another member's message.
+  AUDIT_ACTION_MESSAGE_DELETED = 50;
+  AUDIT_ACTION_MESSAGE_PINNED = 51;
+  AUDIT_ACTION_MESSAGE_UNPINNED = 52;
+
+  AUDIT_ACTION_JOIN_CODE_CREATED = 60;
+  AUDIT_ACTION_JOIN_CODE_REDEEMED = 61;
+  AUDIT_ACTION_JOIN_CODE_REVOKED = 62;
+  // A burst of wrong join credentials locked an address out
+  // (docs/rust-rewrite/04-connection-security.md section 6.1).
+  AUDIT_ACTION_JOIN_LOCKOUT = 63;
+}
+
+// What kind of thing an audit entry is about.
+enum AuditTargetKind {
+  AUDIT_TARGET_KIND_UNSPECIFIED = 0;
+  AUDIT_TARGET_KIND_SERVER = 1;
+  AUDIT_TARGET_KIND_CHANNEL = 2;
+  AUDIT_TARGET_KIND_ROLE = 3;
+  AUDIT_TARGET_KIND_MEMBER = 4;
+  AUDIT_TARGET_KIND_MESSAGE = 5;
+  AUDIT_TARGET_KIND_JOIN_CODE = 6;
+  AUDIT_TARGET_KIND_BAN = 7;
+}
+
+// What an audit entry is about.
+message AuditTarget {
+  AuditTargetKind kind = 1;
+  // The id of the channel, role, member, message, join code or ban; 0 for
+  // the server.
+  uint64 id = 2;
+  // The name the target had when the entry was written, so that the entry
+  // still reads after the target is gone. Empty for a message.
+  string name = 3;
+}
+
+// One changed value of an audit entry.
+message AuditChange {
+  // The name of the field in this schema, for example "name" or
+  // "permissions".
+  string field = 1;
+  // The values as text, at most 256 characters each; a longer value is cut.
+  // Empty for a value that was not set.
+  string before = 2;
+  string after = 3;
+  // The value is a secret: the entry records that it changed, never the
+  // value. `before` and `after` are empty.
+  bool secret = 4;
+}
+
+// One entry of the audit log. Entries are never edited or deleted through
+// the protocol.
+message AuditEntry {
+  // Time-sortable, so it also says when the entry was written.
+  uint64 id = 1;
+  // Who did it; 0 for the server itself, for example when a timeout ran
+  // out.
+  uint64 actor_id = 2;
+  AuditAction action = 3;
+  AuditTarget target = 4;
+  // At most 16.
+  repeated AuditChange changes = 5;
+  // The reason the actor gave with the request, if any.
+  string reason = 6;
+}
+
+// Reads the audit log. Needs `ViewAuditLog`.
+message FetchAuditLog {
+  // Where the page lies. With neither it is the newest entries.
+  oneof anchor {
+    // The entries just before this one: older ones.
+    uint64 before_id = 1;
+    // The entries just after this one: newer ones. What a client that
+    // follows the log asks.
+    uint64 after_id = 2;
+  }
+  // How many entries at most. Default 50, maximum 100.
+  uint32 limit = 3;
+  // Only entries of this actor; 0 for anyone's.
+  uint64 actor_id = 4;
+  // Only entries of this action; unspecified for any.
+  AuditAction action = 5;
+  // Only entries about this target. A kind with the id 0 matches every
+  // target of that kind.
+  AuditTarget target = 6;
+  // Only entries written at or after this instant; 0 for no lower bound.
+  uint64 since_ms = 7;
+  // Only entries written before this instant; 0 for no upper bound.
+  uint64 until_ms = 8;
+}
+
+// Audit entries, newest first; after `after_id`, oldest first.
+message AuditPage {
+  repeated AuditEntry entries = 1;
+  // There is no further entry in the direction of the listing.
+  bool reached_end = 2;
+}
+
+// ---------------------------------------------------------------------------
+// Profile pictures
+// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 3.3)
+// ---------------------------------------------------------------------------
+
+// Fetches profile pictures by their hashes: the ones of member records that
+// the client's cache does not hold. Every member may ask.
+message FetchPicture {
+  // The SHA-512 hashes of the pictures, at least 1 and at most 16.
+  repeated bytes sha512 = 1;
+}
+
+// A piece of one picture. A picture is sent as consecutive parts; every
+// part but its last carries exactly 32 KiB.
+message PicturePart {
+  // Which picture the part belongs to: an index into `FetchPicture.sha512`.
+  uint32 index = 1;
+  // First part of a picture: its format.
+  PictureFormat format = 2;
+  // First part of a picture: the length of the whole picture in bytes, at
+  // most 128 KiB.
+  uint32 size = 3;
+  // The next bytes of the picture.
+  bytes data = 4;
+  // The server does not hold a picture with this hash. This is then the
+  // only part with this index, and it has no data.
+  bool missing = 5;
+}
+
+// The pictures asked for, in the order of the request, each as its parts in
+// order. A client checks every picture against the hash it asked for.
+message PicturePage {
+  repeated PicturePart parts = 1;
+}

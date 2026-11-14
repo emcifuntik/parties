@@ -2,8 +2,9 @@
 //! sender writes `Hello { .. }.into()` instead of spelling out the `oneof`.
 
 use crate::v2::{
-    AuthResult, Authenticate, ClientHandshake, Event, Hello, HelloAck, Ready, Response,
-    ServerFrame, ServerHandshake, client_handshake, server_frame, server_handshake,
+    AuthResult, Authenticate, ClientHandshake, DownloadAccepted, DownloadReply, Event, Hello,
+    HelloAck, Ready, Response, ServerFrame, ServerHandshake, UploadAccepted, UploadCompleted,
+    UploadReply, client_handshake, download_reply, server_frame, server_handshake, upload_reply,
 };
 
 impl From<Hello> for ClientHandshake {
@@ -58,6 +59,30 @@ impl From<Event> for ServerFrame {
     fn from(event: Event) -> Self {
         Self {
             kind: Some(server_frame::Kind::Event(event)),
+        }
+    }
+}
+
+impl From<UploadAccepted> for UploadReply {
+    fn from(accepted: UploadAccepted) -> Self {
+        Self {
+            kind: Some(upload_reply::Kind::Accepted(accepted)),
+        }
+    }
+}
+
+impl From<UploadCompleted> for UploadReply {
+    fn from(completed: UploadCompleted) -> Self {
+        Self {
+            kind: Some(upload_reply::Kind::Completed(completed)),
+        }
+    }
+}
+
+impl From<DownloadAccepted> for DownloadReply {
+    fn from(accepted: DownloadAccepted) -> Self {
+        Self {
+            kind: Some(download_reply::Kind::Accepted(accepted)),
         }
     }
 }

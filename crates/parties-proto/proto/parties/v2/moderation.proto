@@ -1,0 +1,173 @@
+// Area "Moderation": kick, ban, timeout, nicknames, and the voice
+// moderation of a member
+// (docs/rust-rewrite/03-protocol-v2.md sections 5.4 and 5.5,
+// docs/rust-rewrite/05-permissions-and-roles.md sections 5 and 8).
+//
+// Every request here that names another member needs that member to rank
+// strictly below the actor (rule H5), and writes an audit entry with the
+// `reason` of its `ClientFrame`. Durations are given in seconds and counted
+// by the server's clock, so that a client's clock never matters.
+
+syntax = "proto3";
+
+package parties.v2;
+
+// ---------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------
+
+// A range of network addresses: an address and how many of its leading bits
+// count.
+message AddressRange {
+  // 4 bytes for IPv4, 16 bytes for IPv6, in network byte order. The bits
+  // after the prefix are zero.
+  bytes address = 1;
+  // At most 32 for IPv4 and 128 for IPv6; that many for a single address.
+  uint32 prefix_len = 2;
+}
+
+// A ban (docs/rust-rewrite/04-connection-security.md section 6.3): it names
+// a member, an address range, or both.
+message Ban {
+  // Time-sortable, so it also says when the ban was made.
+  uint64 id = 1;
+  // The banned member; 0 for a ban of an address range alone.
+  uint64 user_id = 2;
+  // The name the member had when they were banned: they are no longer in
+  // the member directory.
+  string display_name = 3;
+  // The address range a moderator named, if one did.
+  AddressRange address_range = 4;
+  // The address the member connected from is banned too. The address itself
+  // is not shown to moderators.
+  bool with_address = 5;
+  // Who made the ban.
+  uint64 actor_id = 6;
+  string reason = 7;
+  // When the ban ends; 0 when it does not.
+  uint64 expires_at_ms = 8;
+}
+
+// ---------------------------------------------------------------------------
+// Requests
+// ---------------------------------------------------------------------------
+
+// Removes a member from the server. Their sessions are closed with
+// `KICKED`. They may join again as any new identity may. Needs
+// `KickMembers`.
+message KickMember {
+  uint64 user_id = 1;
+}
+
+// Bans a member, an address range, or both. A banned member is removed and
+// their sessions are closed with `BANNED`. Needs `BanMembers`.
+message BanMember {
+  // The member to ban; 0 to ban an address range alone.
+  uint64 user_id = 1;
+  // An address range to ban.
+  AddressRange address_range = 2;
+  // Also bans the address the member last connected from; for IPv6, its
+  // /64.
+  bool with_address = 3;
+  // How long the ban lasts; 0 for a ban that does not end.
+  uint32 duration_seconds = 4;
+  // Also revokes the join codes of the member that are still unused
+  // (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 5.3).
+  bool revoke_join_codes = 5;
+}
+
+// Result of `BanMember`.
+message BanResult {
+  Ban ban = 1;
+}
+
+// Lifts a ban. Needs `BanMembers`.
+message UnbanMember {
+  uint64 ban_id = 1;
+}
+
+// Times a member out: until the timeout ends they can only read
+// (docs/rust-rewrite/05-permissions-and-roles.md section 4). Needs
+// `TimeoutMembers`.
+message TimeoutMember {
+  uint64 user_id = 1;
+  // How long from now, at most 28 days; 0 lifts the timeout.
+  uint32 duration_seconds = 2;
+}
+
+// Sets the name a member has on this server
+// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 4).
+// One's own needs `ChangeNickname` and no rank; someone else's needs
+// `ManageNicknames`.
+message SetNickname {
+  // The member; 0 for oneself.
+  uint64 user_id = 1;
+  // The new nickname; empty restores the default display name.
+  string nickname = 2;
+}
+
+// Removes a member's profile picture
+// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 3.4).
+// Needs `ManageNicknames`.
+message RemovePicture {
+  uint64 user_id = 1;
+}
+
+// Sets or clears a member's server mute: while it is set their voice is not
+// forwarded, in any channel. Needs `MuteMembers` in the voice channel the
+// member is in.
+message ServerMute {
+  uint64 user_id = 1;
+  bool muted = 2;
+}
+
+// Sets or clears a member's server deafen: while it is set they receive no
+// audio. Needs `DeafenMembers` in the voice channel the member is in.
+message ServerDeafen {
+  uint64 user_id = 1;
+  bool deafened = 2;
+}
+
+// Moves a member to another voice channel. Needs `MoveMembers` in the
+// channel they are in and `Connect` in the one they are moved to.
+message MoveMember {
+  uint64 user_id = 1;
+  // The voice channel to move them to.
+  uint64 channel_id = 2;
+  // The session to move; 0 for every session of the member that is in a
+  // voice channel.
+  uint64 session_id = 3;
+}
+
+// Removes a member from the voice channel they are in. Needs
+// `DisconnectMembers` in that channel.
+message DisconnectMember {
+  uint64 user_id = 1;
+  // The session to remove; 0 for every session of the member that is in a
+  // voice channel.
+  uint64 session_id = 2;
+}
+
+// ---------------------------------------------------------------------------
+// Events
+// ---------------------------------------------------------------------------
+
+// Why a member was removed.
+enum RemovalKind {
+  REMOVAL_KIND_UNSPECIFIED = 0;
+  // A moderator removed the member; the close code `KICKED` follows.
+  REMOVAL_KIND_KICKED = 1;
+  // The member was banned; the close code `BANNED` follows.
+  REMOVAL_KIND_BANNED = 2;
+}
+
+// The receiving member was removed from the server. Sent to each of their
+// sessions just before the server closes the connection. The other members
+// receive `MemberLeft`.
+message Removed {
+  RemovalKind kind = 1;
+  // The reason the moderator gave, if any.
+  string reason = 2;
+  // Banned: when the ban ends; 0 when it does not.
+  uint64 ban_expires_at_ms = 3;
+}

@@ -15,12 +15,17 @@ use parties_proto::media::{
     VideoFrameHeader, VideoLayer, VideoStreamHeader,
 };
 use parties_proto::v2::{
-    AssignRole, Channel, ChannelPermissions, ClientFrame, CreateJoinCode, Event, JoinVoice,
-    LimitCaps, Member, NewMemberPolicy, Overwrite, PermissionsUpdated, PresenceUpdated,
-    PublishTrack, PublishTrackResult, Ready, Response, Role, RoleLimits, RoleResult, RoleUpdated,
-    ServerFrame, ServerSettings, SetOverwrite, SetVoiceState, Status, Subscribe, Track,
-    UpdateChannel, UpdateProfile, UpdateRole, VoiceState, VoiceStateUpdated, client_frame, event,
-    overwrite, response,
+    AddReaction, AddressRange, AssignRole, Attachment, AuditChange, AuditEntry, AuditPage,
+    AuditTarget, Ban, BanMember, BanPage, BeginUpload, Channel, ChannelPermissions, ClientFrame,
+    CreateJoinCode, EditMessage, Event, FetchAuditLog, FetchHistory, FetchPicture, HistoryPage,
+    JoinVoice, LimitCaps, ListMembers, Member, MemberJoinedNotice, MemberPage, Mentions, Message,
+    MessageCreated, MessageEdit, MessageResult, MessageUpdated, NewMemberPolicy, Overwrite,
+    PermissionsUpdated, PinsPage, PresenceUpdated, PublishTrack, PublishTrackResult, Reaction,
+    ReactionChanged, ReadState, Ready, Removed, ReplyReference, Response, Role, RoleLimits,
+    RoleResult, RoleUpdated, SearchMessages, SearchPage, SendMessage, ServerFrame, ServerSettings,
+    SetNickname, SetOverwrite, SetVoiceState, Status, Subscribe, SystemNotice, TimeoutMember,
+    Track, UpdateChannel, UpdateProfile, UpdateRole, VoiceState, VoiceStateUpdated, client_frame,
+    event, fetch_audit_log, fetch_history, overwrite, response, system_notice,
 };
 use proptest::collection::vec;
 use proptest::option;
@@ -347,14 +352,19 @@ fn server_settings() -> BoxedStrategy<ServerSettings> {
             enumeration(),
             option::of(limit_caps()),
         ),
-        (any::<u32>(), any::<[bool; 2]>(), any::<[u32; 2]>()),
+        (
+            any::<u32>(),
+            any::<[bool; 2]>(),
+            any::<[u32; 2]>(),
+            any::<[u32; 6]>(),
+        ),
     )
         .prop_map(
             |(
                 (revision, name, description, default_channel_id, afk_channel_id, afk_timeout),
                 (join_policy, join_password_set, min_identity_level, maxima),
                 (new_members, query_visibility, limit_caps),
-                (speaker_limit, flags, join_codes),
+                (speaker_limit, flags, join_codes, chat),
             )| ServerSettings {
                 revision,
                 name,
@@ -382,6 +392,12 @@ fn server_settings() -> BoxedStrategy<ServerSettings> {
                 show_last_seen: flags[1],
                 max_join_code_lifetime_seconds: join_codes[0],
                 max_unused_join_codes_per_member: join_codes[1],
+                max_message_chars: chat[0],
+                default_slow_mode_seconds: chat[1],
+                message_retention_days: chat[2],
+                file_retention_days: chat[3],
+                file_storage_quota: chat[4],
+                audit_retention_days: chat[5],
             },
         )
         .boxed()
@@ -409,14 +425,14 @@ pub fn ready() -> BoxedStrategy<Ready> {
             vec(track(), 0..6),
             vec(member(), 0..12),
         ),
-        (any::<bool>(), any::<u32>()),
+        (any::<bool>(), any::<u32>(), vec(read_state(), 0..6)),
     )
         .prop_map(
             |(
                 (seq, settings, owner_id, everyone_role_id, me),
                 (roles, channels, server_permissions, channel_permissions, limits),
                 (voice_states, tracks, members),
-                (members_partial, member_count),
+                (members_partial, member_count, read_states),
             )| Ready {
                 more: false,
                 seq,
@@ -434,9 +450,225 @@ pub fn ready() -> BoxedStrategy<Ready> {
                 members,
                 members_partial,
                 member_count,
+                read_states,
             },
         )
         .boxed()
+}
+
+fn read_state() -> BoxedStrategy<ReadState> {
+    (id(), id(), id(), any::<u32>())
+        .prop_map(
+            |(channel_id, last_read_id, last_message_id, mention_count)| ReadState {
+                channel_id,
+                last_read_id,
+                last_message_id,
+                mention_count,
+            },
+        )
+        .boxed()
+}
+
+// ---------------------------------------------------------------------------
+// Chat
+// ---------------------------------------------------------------------------
+
+fn mentions() -> BoxedStrategy<Mentions> {
+    (vec(id(), 0..4), vec(id(), 0..3), any::<bool>())
+        .prop_map(|(user_ids, role_ids, everyone)| Mentions {
+            user_ids,
+            role_ids,
+            everyone,
+        })
+        .boxed()
+}
+
+fn attachment() -> BoxedStrategy<Attachment> {
+    (
+        (id(), text(40), any::<u64>(), text(20)),
+        (blob(64), any::<[u32; 2]>()),
+    )
+        .prop_map(
+            |((id, name, size, media_type), (sha512, pixels))| Attachment {
+                id,
+                name,
+                size,
+                media_type,
+                sha512,
+                width: pixels[0],
+                height: pixels[1],
+            },
+        )
+        .boxed()
+}
+
+/// A chat message: any combination of what a message can hold.
+pub fn message() -> BoxedStrategy<Message> {
+    let reply = (id(), id(), text(100), any::<[bool; 2]>()).prop_map(
+        |(message_id, author_id, excerpt, flags)| ReplyReference {
+            message_id,
+            author_id,
+            excerpt,
+            deleted: flags[0],
+            has_attachments: flags[1],
+        },
+    );
+    let reaction = (text(4), any::<u32>(), any::<bool>()).prop_map(|(emoji, count, me)| Reaction {
+        emoji,
+        count,
+        me,
+    });
+    let system = option::of((id(), id())).prop_map(|joined| SystemNotice {
+        kind: joined.map(|(user_id, join_code_creator_id)| {
+            system_notice::Kind::MemberJoined(MemberJoinedNotice {
+                user_id,
+                join_code_creator_id,
+            })
+        }),
+    });
+    (
+        (id(), id(), id(), text(200), option::of(reply)),
+        (
+            vec(attachment(), 0..3),
+            vec(reaction, 0..4),
+            option::of(mentions()),
+        ),
+        (any::<u64>(), any::<bool>(), option::of(system)),
+    )
+        .prop_map(
+            |(
+                (id, channel_id, author_id, text, reply_to),
+                (attachments, reactions, mentions),
+                (edited_at_ms, pinned, system),
+            )| Message {
+                id,
+                channel_id,
+                author_id,
+                text,
+                reply_to,
+                attachments,
+                reactions,
+                mentions,
+                edited_at_ms,
+                pinned,
+                system,
+            },
+        )
+        .boxed()
+}
+
+/// A page of chat history of at most `max` messages.
+pub fn history_page(max: usize) -> BoxedStrategy<HistoryPage> {
+    (vec(message(), 0..=max), any::<[bool; 2]>())
+        .prop_map(|(messages, flags)| HistoryPage {
+            messages,
+            reached_start: flags[0],
+            reached_end: flags[1],
+        })
+        .boxed()
+}
+
+fn audit_entry() -> BoxedStrategy<AuditEntry> {
+    let target =
+        (enumeration(), id(), text(20)).prop_map(|(kind, id, name)| AuditTarget { kind, id, name });
+    let change =
+        (text(12), text(30), text(30), any::<bool>()).prop_map(|(field, before, after, secret)| {
+            AuditChange {
+                field,
+                before,
+                after,
+                secret,
+            }
+        });
+    (
+        id(),
+        id(),
+        enumeration(),
+        option::of(target),
+        vec(change, 0..4),
+        text(40),
+    )
+        .prop_map(
+            |(id, actor_id, action, target, changes, reason)| AuditEntry {
+                id,
+                actor_id,
+                action,
+                target,
+                changes,
+                reason,
+            },
+        )
+        .boxed()
+}
+
+fn ban() -> BoxedStrategy<Ban> {
+    let range = (blob(16), any::<u32>()).prop_map(|(address, prefix_len)| AddressRange {
+        address,
+        prefix_len,
+    });
+    (
+        (id(), id(), text(32), option::of(range)),
+        (any::<bool>(), id(), text(40), any::<u64>()),
+    )
+        .prop_map(
+            |(
+                (id, user_id, display_name, address_range),
+                (with_address, actor_id, reason, expires_at_ms),
+            )| Ban {
+                id,
+                user_id,
+                display_name,
+                address_range,
+                with_address,
+                actor_id,
+                reason,
+                expires_at_ms,
+            },
+        )
+        .boxed()
+}
+
+/// The page of a bulk request, of any of the kinds whose entries are not
+/// pieces of a picture.
+pub fn bulk_page() -> BoxedStrategy<response::Payload> {
+    Union::new([
+        history_page(12)
+            .prop_map(response::Payload::FetchHistory)
+            .boxed(),
+        (vec(message(), 0..8), any::<bool>())
+            .prop_map(|(messages, reached_end)| {
+                response::Payload::SearchMessages(SearchPage {
+                    messages,
+                    reached_end,
+                })
+            })
+            .boxed(),
+        vec(message(), 0..8)
+            .prop_map(|messages| response::Payload::FetchPins(PinsPage { messages }))
+            .boxed(),
+        (vec(member(), 0..20), any::<bool>())
+            .prop_map(|(members, reached_end)| {
+                response::Payload::ListMembers(MemberPage {
+                    members,
+                    reached_end,
+                })
+            })
+            .boxed(),
+        (vec(ban(), 0..10), any::<bool>())
+            .prop_map(|(bans, reached_end)| {
+                response::Payload::ListBans(BanPage { bans, reached_end })
+            })
+            .boxed(),
+        (vec(audit_entry(), 0..10), any::<bool>())
+            .prop_map(|(entries, reached_end)| {
+                response::Payload::FetchAuditLog(AuditPage {
+                    entries,
+                    reached_end,
+                })
+            })
+            .boxed(),
+    ])
+    .boxed()
 }
 
 // ---------------------------------------------------------------------------
@@ -576,11 +808,169 @@ fn request_body() -> BoxedStrategy<client_frame::Body> {
         update_role,
         assign_role,
         create_join_code,
+        chat_request(),
+        moderation_request(),
+        bulk_request(),
     ])
     .boxed()
 }
 
-/// A request of one of the areas of this pass.
+fn chat_request() -> BoxedStrategy<client_frame::Body> {
+    let send = (
+        id(),
+        text(200),
+        id(),
+        vec(id(), 0..4),
+        option::of(mentions()),
+    )
+        .prop_map(
+            |(channel_id, text, reply_to_id, attachment_ids, mentions)| {
+                client_frame::Body::SendMessage(SendMessage {
+                    channel_id,
+                    text,
+                    reply_to_id,
+                    attachment_ids,
+                    mentions,
+                })
+            },
+        )
+        .boxed();
+    let edit = (id(), text(200), option::of(mentions()))
+        .prop_map(|(message_id, text, mentions)| {
+            client_frame::Body::EditMessage(EditMessage {
+                message_id,
+                text,
+                mentions,
+            })
+        })
+        .boxed();
+    let react = (id(), text(4))
+        .prop_map(|(message_id, emoji)| {
+            client_frame::Body::AddReaction(AddReaction { message_id, emoji })
+        })
+        .boxed();
+    let upload = (
+        (id(), text(40), any::<u64>(), text(20)),
+        (blob(64), any::<[u32; 2]>()),
+    )
+        .prop_map(|((channel_id, name, size, media_type), (sha512, pixels))| {
+            client_frame::Body::BeginUpload(BeginUpload {
+                channel_id,
+                name,
+                size,
+                media_type,
+                sha512,
+                width: pixels[0],
+                height: pixels[1],
+            })
+        })
+        .boxed();
+    Union::new([send, edit, react, upload]).boxed()
+}
+
+fn moderation_request() -> BoxedStrategy<client_frame::Body> {
+    let range = (blob(16), any::<u32>()).prop_map(|(address, prefix_len)| AddressRange {
+        address,
+        prefix_len,
+    });
+    let ban = (id(), option::of(range), any::<[bool; 2]>(), any::<u32>())
+        .prop_map(|(user_id, address_range, flags, duration_seconds)| {
+            client_frame::Body::BanMember(BanMember {
+                user_id,
+                address_range,
+                with_address: flags[0],
+                duration_seconds,
+                revoke_join_codes: flags[1],
+            })
+        })
+        .boxed();
+    let timeout = (id(), any::<u32>())
+        .prop_map(|(user_id, duration_seconds)| {
+            client_frame::Body::TimeoutMember(TimeoutMember {
+                user_id,
+                duration_seconds,
+            })
+        })
+        .boxed();
+    let nickname = (id(), text(32))
+        .prop_map(|(user_id, nickname)| {
+            client_frame::Body::SetNickname(SetNickname { user_id, nickname })
+        })
+        .boxed();
+    Union::new([ban, timeout, nickname]).boxed()
+}
+
+/// A request that travels on a bulk stream.
+pub fn bulk_request() -> BoxedStrategy<client_frame::Body> {
+    let anchor = option::of(prop_oneof![
+        id().prop_map(fetch_history::Anchor::BeforeId),
+        id().prop_map(fetch_history::Anchor::AfterId),
+        id().prop_map(fetch_history::Anchor::AroundId),
+    ]);
+    let history = (id(), anchor, any::<u32>())
+        .prop_map(|(channel_id, anchor, limit)| {
+            client_frame::Body::FetchHistory(FetchHistory {
+                channel_id,
+                anchor,
+                limit,
+            })
+        })
+        .boxed();
+    let search = (text(40), id(), id(), any::<bool>(), id(), any::<u32>())
+        .prop_map(
+            |(query, channel_id, author_id, has_attachment, before_id, limit)| {
+                client_frame::Body::SearchMessages(SearchMessages {
+                    query,
+                    channel_id,
+                    author_id,
+                    has_attachment,
+                    before_id,
+                    limit,
+                })
+            },
+        )
+        .boxed();
+    let members = (id(), any::<u32>(), text(20), id(), vec(id(), 0..6))
+        .prop_map(|(after_id, limit, query, role_id, user_ids)| {
+            client_frame::Body::ListMembers(ListMembers {
+                after_id,
+                limit,
+                query,
+                role_id,
+                user_ids,
+            })
+        })
+        .boxed();
+    let audit_anchor = option::of(prop_oneof![
+        id().prop_map(fetch_audit_log::Anchor::BeforeId),
+        id().prop_map(fetch_audit_log::Anchor::AfterId),
+    ]);
+    let audit = (
+        audit_anchor,
+        any::<u32>(),
+        id(),
+        enumeration(),
+        any::<[u64; 2]>(),
+    )
+        .prop_map(|(anchor, limit, actor_id, action, times)| {
+            client_frame::Body::FetchAuditLog(FetchAuditLog {
+                anchor,
+                limit,
+                actor_id,
+                action,
+                target: None,
+                since_ms: times[0],
+                until_ms: times[1],
+            })
+        })
+        .boxed();
+    let pictures = vec(blob(64), 0..20)
+        .prop_map(|sha512| client_frame::Body::FetchPicture(FetchPicture { sha512 }))
+        .boxed();
+    Union::new([history, search, members, audit, pictures]).boxed()
+}
+
+/// A request of any area.
 pub fn client_frame() -> BoxedStrategy<ClientFrame> {
     (any::<u32>(), text(40), option::of(request_body()))
         .prop_map(|(request_id, reason, body)| ClientFrame {
@@ -605,12 +995,15 @@ fn status() -> BoxedStrategy<Status> {
         .boxed()
 }
 
-/// A response or an event of one of the areas of this pass.
+/// A response or an event of any area.
 pub fn server_frame() -> BoxedStrategy<ServerFrame> {
     let payload = prop_oneof![
         option::of(track())
             .prop_map(|track| { response::Payload::PublishTrack(PublishTrackResult { track }) }),
         option::of(role()).prop_map(|role| response::Payload::UpdateRole(RoleResult { role })),
+        option::of(message())
+            .prop_map(|message| response::Payload::SendMessage(MessageResult { message })),
+        bulk_page(),
     ];
     let response = (any::<u32>(), option::of(status()), option::of(payload)).prop_map(
         |(request_id, status, payload)| Response {
@@ -642,6 +1035,45 @@ pub fn server_frame() -> BoxedStrategy<ServerFrame> {
                     limits,
                 })
             }),
+        option::of(message())
+            .prop_map(|message| event::Body::MessageCreated(MessageCreated { message })),
+        (
+            id(),
+            id(),
+            option::of((text(200), option::of(mentions()), any::<u64>())),
+            option::of(any::<bool>())
+        )
+            .prop_map(|(channel_id, message_id, edit, pinned)| {
+                event::Body::MessageUpdated(MessageUpdated {
+                    channel_id,
+                    message_id,
+                    edit: edit.map(|(text, mentions, edited_at_ms)| MessageEdit {
+                        text,
+                        mentions,
+                        edited_at_ms,
+                    }),
+                    pinned,
+                })
+            }),
+        (id(), id(), text(4), id(), any::<bool>(), any::<u32>()).prop_map(
+            |(channel_id, message_id, emoji, user_id, added, count)| {
+                event::Body::ReactionChanged(ReactionChanged {
+                    channel_id,
+                    message_id,
+                    emoji,
+                    user_id,
+                    added,
+                    count,
+                })
+            }
+        ),
+        (enumeration(), text(40), any::<u64>()).prop_map(|(kind, reason, ban_expires_at_ms)| {
+            event::Body::Removed(Removed {
+                kind,
+                reason,
+                ban_expires_at_ms,
+            })
+        }),
     ];
     let event = (any::<u64>(), option::of(body)).prop_map(|(seq, body)| Event { seq, body });
     prop_oneof![
