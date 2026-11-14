@@ -7,7 +7,10 @@
 //! | `context_lost()` | [`DecodeError::DeviceLost`] |
 //! | `info`, `codec` | [`VideoDecoder::info`] |
 //! | `DecodedFrame` | [`GpuFrame`] |
-//! | `set_stop_token` | Not in the interface yet: only the NVDEC decoder observes it (its decode callback gives up when a stop was requested), so it arrives with that backend ([`crate::backends::nvidia`]) |
+//! | `set_stop_token` | [`StopToken`], taken by the NVDEC decoder only (`NvdecDecoder::set_stop_token` in [`crate::backends::nvidia`]), the one C++ backend that observes it; not in the trait |
+
+use core::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use crate::codec::{Backend, Codec};
 use crate::error::DecodeError;
@@ -56,4 +59,32 @@ pub trait VideoDecoder: Send {
 
     /// What the decoder is.
     fn info(&self) -> DecoderInfo;
+}
+
+/// A request to stop decoding, set from another thread (the C++
+/// `std::stop_token` of `set_stop_token`): the owner of a decoder that is
+/// being torn down asks its decode thread to give up early.
+///
+/// Clones share the request. A decoder that observes it stops delivering
+/// pictures once [`request_stop`](Self::request_stop) was called.
+#[derive(Clone, Debug, Default)]
+pub struct StopToken(Arc<AtomicBool>);
+
+impl StopToken {
+    /// A token whose stop is not requested.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Requests the stop. It cannot be taken back.
+    pub fn request_stop(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    /// Whether the stop was requested.
+    #[must_use]
+    pub fn stop_requested(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
 }

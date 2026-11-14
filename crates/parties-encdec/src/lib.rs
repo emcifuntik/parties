@@ -4,8 +4,10 @@
 //!
 //! The second pass brought the backends that need no vendor wrapper:
 //! software H.264 (OpenH264), and Media Foundation encoding and decoding on
-//! Windows. NVENC, NVDEC and AMF (on `parties-nvcodec` and `parties-amf`)
-//! and VideoToolbox are still to come; [`backends`] says what goes where.
+//! Windows. The third pass brought the vendor backends on Windows: NVENC
+//! and NVDEC (on `parties-nvcodec`) and AMF encoding and decoding (on
+//! `parties-amf`). They are written and compiled but have not run on a GPU
+//! yet. VideoToolbox is still to come; [`backends`] says what goes where.
 //!
 //! | Module | C++ unit | What it holds |
 //! |---|---|---|
@@ -21,7 +23,7 @@
 //! | [`probe`] | The adapter checks of `factory.cpp`'s callers | The display adapters and their vendors, listed through DXGI without a device |
 //! | [`bitstream`] | Helpers inside `mft_encoder.cpp`, `VideoDecoderIOS.mm`, `video_encoder_macos.mm` | Annex B and OBU helpers |
 //! | [`convert`] | The pixel loops of `openh264_encoder.cpp` and `mft_decoder.cpp` | BGRA to I420, NV12 to and from I420, padding |
-//! | [`backends`] | `encdec/src/*/` | OpenH264, Media Foundation, the software AV1 decoder, and the seams and policies of the backends still to come |
+//! | [`backends`] | `encdec/src/*/` | OpenH264, Media Foundation, NVENC and NVDEC, AMF, the software AV1 decoder, what the vendor backends share (`vendor`), the Direct3D 12 frame contract (`d3d12`), and the seams and policies of the backends still to come |
 //! | [`limits`] | | The named bounds |
 //!
 //! # Shape
@@ -32,7 +34,9 @@
 //!   [`NativeHandle`]s, so this crate names no `windows` or `objc2` type
 //!   in its interface and frames are shared, not copied. On Windows a
 //!   handle holds the `windows` crate's interface type (`ID3D11Device`,
-//!   `ID3D11Texture2D`; see `backends::d3d11`).
+//!   `ID3D11Texture2D`; see `backends::d3d11`), an `ID3D12Device` as a
+//!   decoder's render device, or a decoded picture's `D3d12Payload` (see
+//!   `backends::d3d12`).
 //! - **Results, not callbacks.** `encode` returns the access unit and
 //!   `decode` returns the picture, where the C++ fires `on_encoded` and
 //!   `on_decoded`.
@@ -62,10 +66,15 @@
 //!
 //! - `backends::software_av1`, around the AV1 decoder's C-style interface;
 //! - `backends::openh264`, around OpenH264's table of function pointers;
-//! - `backends::d3d11` (the staging texture of OpenH264's texture input),
-//!   `backends::media_foundation` (its `com`, `encoder` and `decoder`
-//!   modules) and `probe`: calls into Direct3D 11, DXGI and Media
-//!   Foundation, all of it Windows only. COM objects are owned by the
+//! - `backends::d3d11` (the staging texture of OpenH264's texture input, and
+//!   the texture creation, copies and device checks of the vendor
+//!   encoders), `backends::media_foundation` (its `com`, `encoder` and
+//!   `decoder` modules), `backends::nvidia::decoder` and
+//!   `backends::amf::decoder` (the render adapter's LUID, and the AMF
+//!   decoder's own Direct3D 11 device) and `probe`: calls into Direct3D 11,
+//!   Direct3D 12, DXGI and Media Foundation, all of it Windows only. The
+//!   NVENC, NVDEC and AMF calls themselves are behind the safe interfaces
+//!   of `parties-nvcodec` and `parties-amf`. COM objects are owned by the
 //!   `windows` crate's reference-counted interface types; Media Foundation
 //!   objects that cross threads are wrapped in a type that says why they
 //!   may.
@@ -86,10 +95,18 @@
 //! | `software_h264.rs` | OpenH264 round trips with PSNR floors at several sizes (odd ones too), bitrate changes in place, forced keyframes, frame skipping, truncated and corrupted streams |
 //! | `convert.rs` | The pixel conversions, against the C++ arithmetic |
 //! | `media_foundation.rs` | The Media Foundation policies (run everywhere), and the encoder and decoder themselves (ignored: they need a GPU) |
+//! | `vendor_backends.rs` | What the NVIDIA and AMD backends share: input registration, the owed keyframe, the input checks, the meaning of a vendor failure, the decoder's state machine |
+//! | `nvidia.rs` | The NVENC settings against the C++, the reading of `parties-nvcodec` errors, the factory without a device (run without a GPU), and NVENC and NVDEC themselves (ignored) |
+//! | `amd.rs` | The AMF settings and re-create rule, the decoder's adapter, the reading of `parties-amf` errors, the factory without a device (run without a GPU), and the AMF encoder and decoder themselves (ignored) |
+//!
+//! `tests/gpu_common/` holds what the GPU tests of `nvidia.rs` and
+//! `amd.rs` share (devices, pictures, PSNR); it is not a test target.
 //!
 //! Tests that need a GPU or a hardware codec are `#[ignore = "needs a
 //! GPU"]`; run them on a machine with one with
-//! `cargo test -p parties-encdec -- --ignored`.
+//! `cargo test -p parties-encdec -- --ignored`, or one backend at a time
+//! with `cargo test -p parties-encdec --test media_foundation -- --ignored`,
+//! `--test nvidia` (an NVIDIA GPU) or `--test amd` (an AMD GPU).
 //!
 //! One unit test lives next to its code, in `src/backends/software_av1.rs`:
 //! the frame size limit of the decoder, which needs a private constructor
@@ -152,7 +169,7 @@ pub mod selection;
 
 pub use codec::{Backend, BackendKind, Codec, CodecSet, UnknownCodec};
 pub use config::{DecoderConfig, EncoderConfig, HardwareDecode};
-pub use decoder::{DecoderInfo, VideoDecoder};
+pub use decoder::{DecoderInfo, StopToken, VideoDecoder};
 pub use encoder::{EncoderInfo, VideoEncoder};
 pub use error::{
     BackendFailure, ConfigError, CreateError, DecodeError, DecodeRecovery, EncodeError,

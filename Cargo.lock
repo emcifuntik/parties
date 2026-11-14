@@ -2586,6 +2586,8 @@ version = "0.0.0"
 dependencies = [
  "libc",
  "openh264-sys2",
+ "parties-amf",
+ "parties-nvcodec",
  "parties-proto",
  "rav1d",
  "rav1e",

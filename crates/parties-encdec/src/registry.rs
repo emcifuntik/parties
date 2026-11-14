@@ -15,10 +15,19 @@
 //!
 //! A backend that is not registered is not present, so it is never tried:
 //! there are no placeholders. [`Registry::with_builtin`] registers what
-//! this crate implements (Media Foundation on Windows, OpenH264, the
-//! software AV1 decoder); [`Registry::with_software`] only the software
-//! part. NVENC, NVDEC and AMF are not written yet and are not registered
-//! ([`crate::backends`]).
+//! this crate implements (on Windows NVENC and NVDEC with an NVIDIA
+//! adapter, AMF with an AMD adapter, Media Foundation; everywhere OpenH264
+//! and the software AV1 decoder); [`Registry::with_software`] only the
+//! software part.
+//!
+//! A failed `create` is not the end of the walk: its typed reason
+//! ([`CreateError`]) goes into [`Created::failed`] or
+//! [`SelectionError::NoBackend`] and the next candidate is tried, so a
+//! machine whose NVIDIA driver refuses AV1 ends up on NVENC's H.265, then
+//! on AMF or Media Foundation. A decoder whose device was lost is made
+//! again with [`HardwareDecode::Disabled`](crate::config::HardwareDecode::Disabled),
+//! which leaves the vendor decoders out of the plan and lands on Media
+//! Foundation or software.
 //!
 //! One difference from the C++ walk: there, a backend's `init` tries its
 //! codecs itself and gives up as a whole when a later step fails (NVENC
@@ -177,24 +186,59 @@ impl Registry {
     }
 
     /// A registry for the platform this crate was compiled for, with every
-    /// backend this crate implements: on Windows the Media Foundation
-    /// encoder (when [`crate::probe`] finds a hardware adapter) and decoder,
-    /// then the software backends of [`with_software`](Self::with_software).
+    /// backend this crate implements. On Windows: NVENC and NVDEC when
+    /// [`crate::probe`] finds an NVIDIA adapter, AMF (encoder and decoder)
+    /// when it finds an AMD adapter, the Media Foundation encoder when it
+    /// finds a hardware adapter, and the Media Foundation decoder; then the
+    /// software backends of [`with_software`](Self::with_software).
+    /// [`crate::selection`] tries them in the order of `factory.cpp`:
+    /// NVENC, AMF, Media Foundation, OpenH264 for encoding; NVDEC, AMF,
+    /// Media Foundation, OpenH264 or the AV1 decoder for decoding.
     ///
     /// Making the registry and asking it for [`machine`](Self::machine)
-    /// touches no GPU; creating an encoder or decoder through it may.
+    /// touches no GPU and loads no vendor library: the vendor factories
+    /// report every codec from the adapter list alone, and `create` asks
+    /// the driver. Creating an encoder or decoder through it may touch the
+    /// GPU.
     #[must_use]
     pub fn with_builtin() -> Self {
         #[allow(unused_mut)]
         let mut registry = Self::with_software();
         #[cfg(windows)]
         {
+            use crate::backends::amf::{AmfDecoderFactory, AmfEncoderFactory};
             use crate::backends::media_foundation::{
                 MediaFoundationDecoderFactory, MediaFoundationEncoderFactory,
             };
+            use crate::backends::nvidia::{NvdecDecoderFactory, NvencEncoderFactory};
+            use crate::probe::{GpuVendor, has_vendor};
+
+            let adapters = crate::probe::adapters();
+            if has_vendor(&adapters, GpuVendor::Nvidia) {
+                registry
+                    .encoders
+                    .push(Box::new(NvencEncoderFactory::with_adapters(
+                        adapters.clone(),
+                    )));
+                registry
+                    .decoders
+                    .push(Box::new(NvdecDecoderFactory::with_adapters(
+                        adapters.clone(),
+                    )));
+            }
+            if has_vendor(&adapters, GpuVendor::Amd) {
+                registry
+                    .encoders
+                    .push(Box::new(AmfEncoderFactory::with_adapters(adapters.clone())));
+                registry
+                    .decoders
+                    .push(Box::new(AmfDecoderFactory::with_adapters(adapters.clone())));
+            }
             registry
                 .encoders
-                .push(Box::new(MediaFoundationEncoderFactory::probe()));
+                .push(Box::new(MediaFoundationEncoderFactory::with_adapters(
+                    adapters,
+                )));
             registry
                 .decoders
                 .push(Box::new(MediaFoundationDecoderFactory));

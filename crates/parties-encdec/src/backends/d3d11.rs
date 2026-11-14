@@ -1,6 +1,8 @@
-//! What travels in the [`NativeHandle`]s of the Windows encoders, and the
-//! one Direct3D 11 operation that the software encoder needs: reading a
-//! texture back to system memory.
+//! What travels in the [`NativeHandle`]s of the Windows encoders, the one
+//! Direct3D 11 operation that the software encoder needs (reading a texture
+//! back to system memory), and the few the vendor encoders need (making a
+//! BGRA texture, copying into it, telling textures and devices apart,
+//! asking whether a device was removed).
 //!
 //! # The contract of the handles
 //!
@@ -20,10 +22,16 @@
 //! it: one copy to system memory, which is what the C++ OpenH264 encoder
 //! does (`CopyResource` into a staging texture, then `Map`). No other
 //! backend of this crate reads a texture back.
+//!
+//! The vendor encoders read their first textures in place and copy any
+//! further one, on the GPU, into a texture of their own
+//! ([`create_bgra_texture`], [`copy_texture`]): see the copies tables of
+//! `backends::nvidia` and `backends::amf`.
 
+pub use windows::Win32::Graphics::Direct3D11::ID3D11DeviceContext;
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_TEXTURE2D_DESC,
-    D3D11_USAGE_STAGING, ID3D11DeviceContext,
+    D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING,
 };
 pub use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
@@ -40,6 +48,119 @@ pub fn device_of(handle: Option<&NativeHandle>) -> Option<ID3D11Device> {
 #[must_use]
 pub fn texture_of(handle: &NativeHandle) -> Option<ID3D11Texture2D> {
     handle.downcast_ref::<ID3D11Texture2D>().cloned()
+}
+
+/// Makes a BGRA texture of `width` by `height` on `device` that the GPU
+/// copies into and an encoder reads: `D3D11_USAGE_DEFAULT`, no bind flags,
+/// the given misc flags (`D3D11_RESOURCE_MISC_SHARED` for AMF, as its C++
+/// staging texture has, none for NVENC). The copy target of the vendor
+/// encoders for a texture they have not registered.
+///
+/// # Errors
+///
+/// The `HRESULT` of the failed call.
+pub fn create_bgra_texture(
+    device: &ID3D11Device,
+    width: u32,
+    height: u32,
+    misc_flags: u32,
+) -> windows::core::Result<ID3D11Texture2D> {
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: width,
+        Height: height,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        Usage: D3D11_USAGE_DEFAULT,
+        BindFlags: 0,
+        CPUAccessFlags: 0,
+        MiscFlags: misc_flags,
+    };
+    let mut texture = None;
+    // SAFETY: `desc` is a complete description and `texture` is valid to
+    // write the new texture to; no initial data is passed.
+    #[allow(unsafe_code)]
+    unsafe {
+        device.CreateTexture2D(&desc, None, Some(&mut texture))?;
+    }
+    texture.ok_or_else(windows::core::Error::empty)
+}
+
+/// Whether `texture` was made by `device`. A copy or a registration needs
+/// the texture on the encoder's own device; one of another device is
+/// refused before Direct3D sees it.
+#[must_use]
+pub fn is_on_device(texture: &ID3D11Texture2D, device: &ID3D11Device) -> bool {
+    use windows::core::Interface as _;
+    // SAFETY: a live texture; the call returns its device with a reference.
+    #[allow(unsafe_code)]
+    let owner = unsafe { texture.GetDevice() };
+    owner.is_ok_and(|owner| owner.as_raw() == device.as_raw())
+}
+
+/// The identity of a texture: the address of its COM object, which the
+/// vendor encoders use to recognise a texture they have registered.
+#[must_use]
+pub fn texture_key(texture: &ID3D11Texture2D) -> usize {
+    use windows::core::Interface as _;
+    texture.as_raw() as usize
+}
+
+/// The `HRESULT` that says why `device` was removed, or `None` while it
+/// works (`GetDeviceRemovedReason`, the C++ `check_device_health`).
+#[must_use]
+pub fn removed_reason(device: &ID3D11Device) -> Option<i32> {
+    // SAFETY: a live device; the call only reads its state.
+    #[allow(unsafe_code)]
+    let reason = unsafe { device.GetDeviceRemovedReason() };
+    reason.err().map(|error| error.code().0)
+}
+
+/// Whether `device` was removed: [`removed_reason`] is one of the codes of
+/// [`is_device_lost`](super::hresult::is_device_lost), or any other
+/// failure, which a working device does not report.
+#[must_use]
+pub fn is_removed(device: &ID3D11Device) -> bool {
+    removed_reason(device).is_some()
+}
+
+/// Copies `source` into `target` on the immediate context of their device
+/// and submits the copy (`CopyResource`, then `Flush`, as the C++ AMF
+/// encoder does before it hands the copy to the runtime).
+pub fn copy_texture(
+    context: &ID3D11DeviceContext,
+    target: &ID3D11Texture2D,
+    source: &ID3D11Texture2D,
+    flush: bool,
+) {
+    // SAFETY: both textures are live textures of the context's device (the
+    // caller checked with `is_on_device`) with the same size and format,
+    // which `CopyResource` requires; a mismatch is a no-op, not memory
+    // unsafety.
+    #[allow(unsafe_code)]
+    unsafe {
+        context.CopyResource(target, source);
+        if flush {
+            context.Flush();
+        }
+    }
+}
+
+/// The immediate context of `device`.
+///
+/// # Errors
+///
+/// The `HRESULT` of the failed call.
+pub fn immediate_context(device: &ID3D11Device) -> windows::core::Result<ID3D11DeviceContext> {
+    // SAFETY: a live device; the call only returns its immediate context.
+    #[allow(unsafe_code)]
+    unsafe {
+        device.GetImmediateContext()
+    }
 }
 
 /// A staging texture of one size, and the device context to copy into it

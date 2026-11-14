@@ -647,17 +647,25 @@ fn the_machine_is_what_the_backends_report() {
     assert!(logged(&log).is_empty());
 }
 
-/// What the built-in registry holds: on Windows Media Foundation (the
-/// encoder only with a hardware adapter) and the software backends; the
-/// vendor backends (NVENC, NVDEC, AMF) are not written yet, so they are not
-/// there to pretend. Listing them touches no GPU.
+/// What the built-in registry holds: on Windows NVENC and NVDEC when the
+/// machine has an NVIDIA adapter, AMF when it has an AMD adapter (each
+/// reporting every codec: the driver has the last word at `create`), Media
+/// Foundation (the encoder only with a hardware adapter); everywhere the
+/// software backends. Listing them touches no GPU and loads no vendor
+/// library.
 #[test]
 fn builtin_registry_holds_only_what_is_implemented() {
+    use parties_encdec::probe::{GpuVendor, adapters, has_hardware, has_vendor};
     use parties_encdec::selection::Direction;
 
     let registry = Registry::with_builtin();
     assert_eq!(registry.platform(), Platform::current());
     let machine = registry.machine();
+    let adapters = adapters();
+    let present =
+        |vendor| (cfg!(windows) && has_vendor(&adapters, vendor)).then_some(CodecSet::ALL);
+    let nvidia = present(GpuVendor::Nvidia);
+    let amd = present(GpuVendor::Amd);
     let h264 = cfg!(feature = "software-h264");
     for backend in Backend::ALL {
         let expected_decode = match backend {
@@ -668,6 +676,8 @@ fn builtin_registry_holds_only_what_is_implemented() {
             Backend::MediaFoundation if cfg!(windows) => {
                 Some(CodecSet::of(Codec::H264).with(Codec::H265))
             }
+            Backend::Nvdec => nvidia,
+            Backend::Amf => amd,
             _ => None,
         };
         assert_eq!(
@@ -675,16 +685,130 @@ fn builtin_registry_holds_only_what_is_implemented() {
             expected_decode,
             "{backend}"
         );
-        let encode = machine.reported(backend, Direction::Encode);
-        match backend {
-            Backend::OpenH264 if h264 => assert_eq!(encode, Some(CodecSet::of(Codec::H264))),
-            // Present or not depending on the machine's adapters.
-            Backend::MediaFoundation if cfg!(windows) => {
-                assert!(matches!(encode, None | Some(CodecSet::ALL)));
+        let expected_encode = match backend {
+            Backend::OpenH264 if h264 => Some(CodecSet::of(Codec::H264)),
+            Backend::MediaFoundation if cfg!(windows) && has_hardware(&adapters) => {
+                Some(CodecSet::ALL)
             }
-            _ => assert_eq!(encode, None, "{backend}"),
+            Backend::Nvenc => nvidia,
+            Backend::Amf => amd,
+            _ => None,
+        };
+        assert_eq!(
+            machine.reported(backend, Direction::Encode),
+            expected_encode,
+            "{backend}"
+        );
+    }
+}
+
+/// The encoder plan of the built-in registry, at plan level only (nothing
+/// is made): the vendor encoders first, in the order of `factory.cpp`
+/// (NVENC, AMF, Media Foundation, OpenH264), each with every allowed codec,
+/// the preferred one first.
+#[test]
+fn builtin_encoder_plan_puts_the_vendor_encoders_first() {
+    use parties_encdec::probe::{GpuVendor, adapters, has_hardware, has_vendor};
+    use parties_encdec::selection::encoder_plan;
+
+    let machine = Registry::with_builtin().machine();
+    let adapters = adapters();
+    let windows = cfg!(windows);
+    let mut expected = Vec::new();
+    for (backend, present) in [
+        (
+            Backend::Nvenc,
+            windows && has_vendor(&adapters, GpuVendor::Nvidia),
+        ),
+        (
+            Backend::Amf,
+            windows && has_vendor(&adapters, GpuVendor::Amd),
+        ),
+        (Backend::MediaFoundation, windows && has_hardware(&adapters)),
+    ] {
+        if present {
+            for codec in [Codec::Av1, Codec::H265, Codec::H264] {
+                expected.push(Candidate { backend, codec });
+            }
         }
     }
+    if cfg!(feature = "software-h264") {
+        expected.push(Candidate {
+            backend: Backend::OpenH264,
+            codec: Codec::H264,
+        });
+    }
+    let plan = encoder_plan(&machine, Codec::Av1, CodecSet::ALL);
+    assert_eq!(plan.candidates, expected);
+
+    // A publisher narrowed to H.264 keeps the order of the backends.
+    let plan = encoder_plan(&machine, Codec::H264, CodecSet::of(Codec::H264));
+    let h264_only: Vec<Candidate> = expected
+        .iter()
+        .filter(|candidate| candidate.codec == Codec::H264)
+        .copied()
+        .collect();
+    assert_eq!(plan.candidates, h264_only);
+}
+
+/// The decoder plans of the built-in registry: NVDEC, AMF, Media
+/// Foundation, then software, as `create_decoder`; with the hardware
+/// disabled (after a lost device) the vendor decoders are gone, as
+/// `create_software_decoder`.
+#[test]
+fn builtin_decoder_plans_follow_the_factory() {
+    use parties_encdec::probe::{GpuVendor, adapters, has_vendor};
+    use parties_encdec::selection::decoder_plan;
+
+    let machine = Registry::with_builtin().machine();
+    let adapters = adapters();
+    let windows = cfg!(windows);
+    let nvidia = windows && has_vendor(&adapters, GpuVendor::Nvidia);
+    let amd = windows && has_vendor(&adapters, GpuVendor::Amd);
+    let backends = |codec, hardware| -> Vec<Backend> {
+        decoder_plan(&machine, codec, hardware)
+            .candidates
+            .iter()
+            .map(|candidate| candidate.backend)
+            .collect()
+    };
+    let vendors = || {
+        let mut list = Vec::new();
+        if nvidia {
+            list.push(Backend::Nvdec);
+        }
+        if amd {
+            list.push(Backend::Amf);
+        }
+        list
+    };
+
+    let mut h264 = vendors();
+    if windows {
+        h264.push(Backend::MediaFoundation);
+    }
+    if cfg!(feature = "software-h264") {
+        h264.push(Backend::OpenH264);
+    }
+    assert_eq!(backends(Codec::H264, HardwareDecode::Allowed), h264);
+    let without: Vec<Backend> = h264
+        .iter()
+        .copied()
+        .filter(|backend| !matches!(backend, Backend::Nvdec | Backend::Amf))
+        .collect();
+    assert_eq!(backends(Codec::H264, HardwareDecode::Disabled), without);
+
+    let mut av1 = vendors();
+    if cfg!(feature = "software-av1") {
+        av1.push(Backend::SoftwareAv1);
+    }
+    assert_eq!(backends(Codec::Av1, HardwareDecode::Allowed), av1);
+
+    let mut h265 = vendors();
+    if windows {
+        h265.push(Backend::MediaFoundation);
+    }
+    assert_eq!(backends(Codec::H265, HardwareDecode::Allowed), h265);
 }
 
 /// The software registry: no H.265 decoder exists in software (the C++

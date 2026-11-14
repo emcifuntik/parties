@@ -17,10 +17,10 @@
 > (wrappers for the video encoders and decoders of AMD and NVIDIA),
 > `parties-encdec` (the video codec library: the traits, the choice of back
 > end, rate control, bitstream helpers, software AV1 decoding, software
-> H.264 in both directions through OpenH264, and the Media Foundation
-> encoder and decoder, which are written and compiled but have never run:
-> their tests need the GPU; the NVIDIA and AMD back ends are not written
-> yet and there is no software H.265 decoder),
+> H.264 in both directions through OpenH264, and the hardware back ends:
+> Media Foundation, NVENC and NVDEC, and AMF in both directions, which are
+> written and compiled but have never run: their 38 tests need the GPU and
+> wait for it; there is no software H.265 decoder),
 > `parties-testkit` (a link that loses, delays and throttles packets, a
 > forwarding test server and synthetic peers, with the network scenarios of
 > the C++ tests), `parties-core` (the client engine: sessions, the mirrored
