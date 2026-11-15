@@ -300,6 +300,16 @@ graphics card once, as NV12 into a buffer of a bounded pool of the decoder
 (`ReceiveStats::host_copies`; NVDEC's `DecodeStats::host_copies`). Both copies end
 when the window samples the decoder's texture.
 
+A third one is the user's own preview of a capture on the GPU (a screen or
+a window), for the same reason. It is not the stream: the capture's device
+scales the frame into a box of 1280 x 720 and converts it to NV12 in a
+shader, and the two planes are read back, at most 15 pictures a second and
+only while the user's own tile is on show, into a bounded pool
+(`parties_video::preview`). The capture thread maps a ring of two staging
+pairs without waiting for the GPU. The pictures read back, those skipped
+and whether the preview was given up are counted (`PreviewStats`, in
+`VideoDiagnostics::previews` of `parties-core`). It ends with the second.
+
 ### Memory
 
 1. **Every buffer has an owner and a bound.** Queues are bounded; pools are

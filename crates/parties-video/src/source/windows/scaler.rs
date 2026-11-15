@@ -90,9 +90,11 @@ pub const MAX_INPUT_VIEWS: usize = 8;
 /// Bytes per pixel of a BGRA target.
 const BGRA_BYTES: u64 = 4;
 
-/// The shaders. Registers: `t0` the source texture, `s0` a linear sampler
-/// that clamps, `b0` the [`Constants`].
-const SHADER: &str = r"
+/// The shaders' common part: the vertex shader and the box filter, which
+/// the preview reader (`super::preview`) draws with too. Registers: `t0`
+/// the source texture, `s0` a linear sampler that clamps, `b0` the
+/// [`Constants`].
+pub(super) const BOX_FILTER: &str = r"
 Texture2D<float4> source : register(t0);
 SamplerState linear_clamp : register(s0);
 
@@ -121,11 +123,11 @@ Vertex vs_main(uint id : SV_VertexID)
     return vertex;
 }
 
-// A box over the source texels the output pixel covers, made of
+// A box over the source texels the output pixel at `uv` covers, made of
 // taps.x * taps.y bilinear samples evenly spread over it.
-float4 ps_main(Vertex input) : SV_Target
+float4 box_filter(float2 uv)
 {
-    float2 centre = origin + input.uv * extent;
+    float2 centre = origin + uv * extent;
     float2 first = centre - 0.5 * ratio + 0.5 * tap_step;
     float4 sum = 0.0;
     [loop] for (uint y = 0; y < taps.y; ++y)
@@ -140,10 +142,18 @@ float4 ps_main(Vertex input) : SV_Target
 }
 ";
 
+/// The scaler's pixel shader, after [`BOX_FILTER`].
+const SCALE_SHADER: &str = r"
+float4 ps_main(Vertex input) : SV_Target
+{
+    return box_filter(input.uv);
+}
+";
+
 /// The constant buffer, as the shader declares it: 48 bytes.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Constants {
+pub(super) struct Constants {
     origin: [f32; 2],
     extent: [f32; 2],
     inv_source: [f32; 2],
@@ -155,7 +165,12 @@ struct Constants {
 impl Constants {
     /// The constants for a visible picture of `visible` at `crop` in a
     /// surface of `surface`, drawn into `placed` pixels.
-    fn new(surface: (u32, u32), crop: (u32, u32), visible: (u32, u32), placed: (u32, u32)) -> Self {
+    pub(super) fn new(
+        surface: (u32, u32),
+        crop: (u32, u32),
+        visible: (u32, u32),
+        placed: (u32, u32),
+    ) -> Self {
         let axis = |visible: u32, placed: u32| {
             let ratio = visible as f32 / placed.max(1) as f32;
             let taps = box_taps(visible, placed);
@@ -243,10 +258,10 @@ impl core::fmt::Debug for D3d11Scaler {
 }
 
 /// Holds the device's lock while alive.
-struct Locked<'a>(&'a ID3D11Multithread);
+pub(super) struct Locked<'a>(&'a ID3D11Multithread);
 
 impl<'a> Locked<'a> {
-    fn new(multithread: &'a ID3D11Multithread) -> Self {
+    pub(super) fn new(multithread: &'a ID3D11Multithread) -> Self {
         // SAFETY: a live interface of the device; `Enter` takes the
         // device's critical section, which `Drop` leaves on this thread.
         #[allow(unsafe_code)]
@@ -267,8 +282,14 @@ impl Drop for Locked<'_> {
     }
 }
 
-/// Compiles one entry point of [`SHADER`].
-fn compile(entry: PCSTR, target: PCSTR) -> Result<ID3DBlob, ScaleError> {
+/// Compiles one entry point of `source`, named `name` in the compiler's
+/// messages. `Err(None)`: the compiler succeeded and gave nothing.
+pub(super) fn compile_hlsl(
+    source: &str,
+    name: PCSTR,
+    entry: PCSTR,
+    target: PCSTR,
+) -> Result<ID3DBlob, Option<windows::core::Error>> {
     let mut code = None;
     let mut errors = None;
     // SAFETY: the source pointer and length are those of a live `&str`;
@@ -277,9 +298,9 @@ fn compile(entry: PCSTR, target: PCSTR) -> Result<ID3DBlob, ScaleError> {
     #[allow(unsafe_code)]
     let compiled = unsafe {
         D3DCompile(
-            SHADER.as_ptr().cast(),
-            SHADER.len(),
-            s!("parties-scale"),
+            source.as_ptr().cast(),
+            source.len(),
+            name,
             None,
             None,
             entry,
@@ -292,13 +313,22 @@ fn compile(entry: PCSTR, target: PCSTR) -> Result<ID3DBlob, ScaleError> {
     };
     match (compiled, code) {
         (Ok(()), Some(code)) => Ok(code),
-        (Err(error), _) => Err(platform_error("D3DCompile", &error)),
-        (Ok(()), None) => Err(ScaleError::Unavailable("the shader compiler gave nothing")),
+        (Err(error), _) => Err(Some(error)),
+        (Ok(()), None) => Err(None),
     }
 }
 
+/// Compiles one entry point of the scaler's shaders.
+fn compile(entry: PCSTR, target: PCSTR) -> Result<ID3DBlob, ScaleError> {
+    let source = format!("{BOX_FILTER}{SCALE_SHADER}");
+    compile_hlsl(&source, s!("parties-scale"), entry, target).map_err(|error| match error {
+        Some(error) => platform_error("D3DCompile", &error),
+        None => ScaleError::Unavailable("the shader compiler gave nothing"),
+    })
+}
+
 /// The bytes of a compiled shader.
-fn bytes(blob: &ID3DBlob) -> &[u8] {
+pub(super) fn bytes(blob: &ID3DBlob) -> &[u8] {
     // SAFETY: a blob from `D3DCompile` holds `GetBufferSize` bytes at
     // `GetBufferPointer`, alive and unchanged as long as the blob is, which
     // the borrow of `blob` covers.

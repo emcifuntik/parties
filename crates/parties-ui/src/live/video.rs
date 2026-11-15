@@ -34,15 +34,16 @@
 //!   pixels in place. The view model learns of a surface when it is made
 //!   and when the size of its stream changes; a frame changes nothing the
 //!   projection makes.
-//! - **Pictures on the graphics card are not drawn yet.** A capture of
-//!   the screen hands out a texture (`parties_encdec::Surface`), and so
-//!   would a hardware decoder that was given the renderer's device; this
-//!   window does not hand the toolkit a texture yet. Such a picture is
-//!   counted ([`Look::Undrawable`], [`PictureCounters::undrawable`]) and
-//!   the stream is shown without one. Reading it back would be a copy
-//!   from the graphics card for every frame, which the rules of
-//!   `02-target-architecture.md` section 10 rule out; the engine gives the
-//!   decoders no render device, so their pictures arrive in memory.
+//! - **Pictures on the graphics card are not drawn yet.** This window
+//!   does not hand the toolkit a texture. The engine keeps such pictures
+//!   away from it: decoders get no render device, so their pictures
+//!   arrive in memory, and the user's own preview of a captured screen
+//!   is a small copy the capture's device reads back for it
+//!   (`parties_core::video::preview`, at most 1280 x 720 and 15 a
+//!   second, only while this surface reads it). A texture reaches this
+//!   surface only when that preview was given up; it is counted
+//!   ([`Look::Undrawable`], [`PictureCounters::undrawable`]) and the
+//!   stream is shown without a picture.
 //! - **An odd size loses a line.** The toolkit's NV12 has even sides; a
 //!   picture with an odd one is drawn without its last column or row.
 

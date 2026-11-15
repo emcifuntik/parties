@@ -76,7 +76,7 @@ pub use parties_perm::LimitKind;
 pub use parties_video::sizing::Scale;
 pub use parties_video::source::targets::{CameraTarget, ScreenTarget, WindowTarget};
 pub use parties_video::{
-    CapturedFrame, DisplayFrame, LatestFrame, ReceiveStats, SendStats, SourceError,
+    CapturedFrame, DisplayFrame, LatestFrame, PreviewStats, ReceiveStats, SendStats, SourceError,
 };
 
 pub use self::host::{OpenedSource, SyntheticSources, VideoHost, VideoSources};
@@ -587,6 +587,19 @@ impl SentStream {
     }
 }
 
+/// What became of the user's own preview of a share
+/// ([`VideoDiagnostics::previews`]): for a capture on the GPU, the
+/// pictures read back to memory for it, those skipped, and whether it was
+/// given up ([`PreviewSlot::stats`]). All zero for a source whose pictures
+/// are in memory, and while the preview is not on show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SharePreview {
+    /// The share.
+    pub kind: ShareKind,
+    /// The counters.
+    pub stats: PreviewStats,
+}
+
 /// The statistics of a stream the user watches.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WatchedStream {
@@ -746,9 +759,17 @@ pub struct VideoDiagnostics {
     /// For each share of the user that runs, the current ceiling of its
     /// bitrate and frame rate next to the configured one.
     pub ceilings: Vec<ShareCeiling>,
+    /// For each share of the user that runs, what became of its preview.
+    pub previews: Vec<SharePreview>,
 }
 
 impl VideoDiagnostics {
+    /// The preview of a share of the user.
+    #[must_use]
+    pub fn preview(&self, kind: ShareKind) -> Option<&SharePreview> {
+        self.previews.iter().find(|preview| preview.kind == kind)
+    }
+
     /// The ceiling of a share of the user.
     #[must_use]
     pub fn ceiling(&self, kind: ShareKind) -> Option<&ShareCeiling> {

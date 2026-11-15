@@ -971,6 +971,7 @@ impl VideoSources for ClosingSources {
             }),
             device: opened.device,
             scaler: opened.scaler,
+            preview: opened.preview,
         })
     }
 }

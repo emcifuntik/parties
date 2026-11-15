@@ -21,7 +21,7 @@ use parties_encdec::{Codec, CodecSet, NativeHandle};
 use parties_video::limits::{MAX_FPS, MIN_ENCODE_DIMENSION, MIN_FPS};
 use parties_video::source::synthetic::SyntheticSource;
 use parties_video::stream_audio::StreamAudioProvider;
-use parties_video::{Codecs, ScalerFactory, SourceError, VideoSource};
+use parties_video::{Codecs, PreviewReaderFactory, ScalerFactory, SourceError, VideoSource};
 
 use super::{ShareKind, ShareSource, ShareTargets, SyntheticPattern, SyntheticTarget};
 
@@ -41,6 +41,12 @@ pub struct OpenedSource {
     /// higher than the limits allow then ends when the server refuses its
     /// size.
     pub scaler: Option<ScalerFactory>,
+    /// The reader of the source's pictures on that device for the user's
+    /// own preview: a small copy in memory at a bounded size and rate
+    /// (parties_video::preview). None for pictures in system memory,
+    /// which are previewed as they are; a source on the GPU without one
+    /// is previewed without a picture.
+    pub preview: Option<PreviewReaderFactory>,
 }
 
 impl core::fmt::Debug for OpenedSource {
@@ -49,6 +55,7 @@ impl core::fmt::Debug for OpenedSource {
             .field("kind", &self.source.kind())
             .field("device", &self.device.is_some())
             .field("scaler", &self.scaler.is_some())
+            .field("preview", &self.preview.is_some())
             .finish()
     }
 }
@@ -134,6 +141,7 @@ impl SyntheticSources {
             ),
             device: None,
             scaler: None,
+            preview: None,
         })
     }
 }
@@ -241,10 +249,12 @@ mod system {
             let source = ScreenSource::new(target, None)?;
             let device = source.device_handle();
             let scaler = source.scaler_factory();
+            let preview = source.preview_reader_factory();
             Ok(OpenedSource {
                 source: Box::new(source),
                 device: Some(device),
                 scaler: Some(scaler),
+                preview: Some(preview),
             })
         }
     }
@@ -269,6 +279,7 @@ mod system {
                     source: Box::new(CameraSource::new(id.clone())),
                     device: None,
                     scaler: None,
+                    preview: None,
                 }),
                 ShareSource::Synthetic(_) => SyntheticSources::open_pattern(source),
             }
@@ -344,7 +355,7 @@ mod tests {
             .expect("a pattern opens");
         assert!(opened.device.is_none());
         // Pictures in memory: the pipeline scales them itself.
-        assert!(opened.scaler.is_none());
+        assert!(opened.scaler.is_none() && opened.preview.is_none());
         opened
             .source
             .start(&SourceRequest {

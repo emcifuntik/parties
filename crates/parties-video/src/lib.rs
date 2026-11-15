@@ -23,7 +23,8 @@
 //! frame rate, scale and codecs, takes keyframe requests (paced at one a
 //! second) and the connection's statistics, and reads [`SendStats`]. A
 //! frame on the GPU is scaled on its device by the [`GpuScaler`] its
-//! source gives ([`scale`]). A
+//! source gives ([`scale`]). The user's own preview of such a frame is a
+//! small copy read back at a bounded size and rate ([`preview`]). A
 //! frame the server refused for a limit of the publisher's roles
 //! ([`FrameCompletion::refused`]) is answered with a hold and one keyframe
 //! ([`refusal`]).
@@ -49,8 +50,9 @@
 //!
 //! The pipelines have none. The Windows capture modules
 //! (`source::windows`) call Direct3D, Windows Graphics Capture, Media
-//! Foundation and the window list, and the Direct3D 11 scaler
-//! (`source::windows::scaler`) the shader compiler and the draw; each block is allowed
+//! Foundation and the window list, and the Direct3D 11 scaler and preview
+//! reader (`source::windows::scaler`, `source::windows::preview`) the
+//! shader compiler, the draw and the mapping of staging textures; each block is allowed
 //! one at a time and
 //! carries a `SAFETY:` comment.
 
@@ -63,6 +65,7 @@ pub mod keyframe;
 pub mod limits;
 pub mod meter;
 pub mod pacing;
+pub mod preview;
 pub mod receive;
 pub mod refusal;
 pub mod scale;
@@ -77,6 +80,7 @@ pub mod transport;
 pub use codecs::Codecs;
 pub use display::{DisplayFrame, LatestFrame, PictureQueue};
 pub use keyframe::KeyframeDecision;
+pub use preview::{GpuPreview, PreviewError, PreviewReader, PreviewReaderFactory, PreviewStats};
 pub use receive::{ReceiveConfig, ReceiveInput, ReceivePipeline};
 pub use scale::{GpuScaler, ScaleError, ScalerFactory};
 pub use send::{SendConfig, SendHandle, SendPipeline, StartError};

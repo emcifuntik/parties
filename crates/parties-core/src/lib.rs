@@ -179,7 +179,9 @@
 //!   ([`VideoControl::watch`]). The pictures of a watched stream are read
 //!   from the latest-frame slot of `parties-video`
 //!   ([`VideoControl::frames`]), without waiting. The user's own share is
-//!   shown as it was captured, without the encoder and the network.
+//!   shown as it was captured, without the encoder and the network; a
+//!   capture on the GPU as a small copy read back to memory, at most
+//!   1280 x 720 and 15 pictures a second (`parties_video::preview`).
 //! - **Frames do not pass through the session task.** Two tasks per
 //!   connection move them, each frame on a stream of its own, and report
 //!   what became of every frame sent to its pipeline exactly once.
@@ -426,7 +428,7 @@ pub use transfer::{
 };
 pub use video::{
     AppliedSettings, FramePicture, SentStream, Share, ShareCeiling, ShareEnd, ShareKind,
-    SharePhase, ShareSettings, ShareSource, ShareTargets, SyntheticPattern, SyntheticTarget,
-    VideoControl, VideoCounters, VideoDiagnostics, VideoError, VideoFrames, VideoHost,
-    VideoSources, VideoStream, WatchState, WatchedStream,
+    SharePhase, SharePreview, ShareSettings, ShareSource, ShareTargets, SyntheticPattern,
+    SyntheticTarget, VideoControl, VideoCounters, VideoDiagnostics, VideoError, VideoFrames,
+    VideoHost, VideoSources, VideoStream, WatchState, WatchedStream,
 };

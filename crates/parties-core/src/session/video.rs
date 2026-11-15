@@ -131,8 +131,8 @@ use crate::video::share::{
 use crate::video::watch::{Added, RouteTable, Routed, WatchRefusal, WatchSet, Watching};
 use crate::video::{
     AppliedSettings, PreviewSlot, SentStream, Share, ShareCeiling, ShareEnd, ShareKind, SharePhase,
-    ShareSettings, ShareSource, VideoCounters, VideoDiagnostics, VideoError, VideoFrames,
-    VideoHost, VideoStream, WatchState, WatchedStream,
+    SharePreview, ShareSettings, ShareSource, VideoCounters, VideoDiagnostics, VideoError,
+    VideoFrames, VideoHost, VideoStream, WatchState, WatchedStream,
 };
 
 /// Where the answer to a video command goes.
@@ -906,7 +906,7 @@ impl StartJob {
     /// pool: a capture may take seconds to open.
     fn run(self) -> Result<Running, VideoError> {
         let opened = self.host.sources.open(&self.source)?;
-        let (source, preview) = PreviewTee::new(opened.source);
+        let (source, preview) = PreviewTee::new(opened.source, opened.preview);
         let config = SendConfig {
             device: opened.device,
             scaler: opened.scaler,
@@ -2125,11 +2125,22 @@ impl SessionTask {
                 })
             })
             .collect();
+        let previews = ShareKind::ALL
+            .into_iter()
+            .filter_map(|kind| {
+                let running = self.video.slots[kind.index()].running.as_ref()?;
+                Some(SharePreview {
+                    kind,
+                    stats: running.preview.stats(),
+                })
+            })
+            .collect();
         let sample = VideoDiagnostics {
             sent,
             watched,
             counters: self.video.counters.snapshot(),
             ceilings,
+            previews,
         };
         self.video_diagnostics.send_if_modified(|current| {
             if **current == sample {

@@ -547,7 +547,21 @@ Three things did not, and they decide what comes next for video:
   (section 6.4).
 - **The sharer sees no preview** of a real capture: its frames are
   textures of another device than the window draws with (section 6.1).
-  The tile is empty and a notice says so.
+  The tile is empty and a notice says so. Since then the screen source
+  gives the preview a reader of its device (`parties_video::preview`,
+  `source::windows::preview`): while the user's own tile is on show, a
+  pixel shader on the capture's device scales the frame into a box of
+  1280 x 720 (aspect kept, never enlarged) and converts it to BT.709
+  limited-range NV12, at most 15 pictures a second; the two planes are
+  read back through a ring of two staging pairs mapped without waiting,
+  and copied into a bounded pool. The capture thread never waits for the
+  graphics card, and a share nobody previews reads nothing back. This is
+  the third exception recorded in [02](02-target-architecture.md) section
+  10. A reader that cannot be made or fails gives the preview up for the
+  share, which goes on; the tile is then empty with its notice, as
+  before. The reader's test passes on WARP and on the RTX 5090; still
+  open: the preview of a real capture has not been seen on screen, and
+  the copy goes away only once the window draws textures (section 6.1).
 
 ### 5.3 Codec choice
 
@@ -652,7 +666,7 @@ most of them in lurq itself:
 
 | Gap | Why it matters | Work |
 |---|---|---|
-| Showing a GPU texture the app already owns | The documented video path (`StreamingImage`) takes pixels in memory and uploads them on every change. Since 0.61 it takes NV12 and converts the colours in its shader, which the window uses for the pictures that are in memory (section 6.4): one copy into a reused buffer and one upload per picture. A picture that is already a texture can only go that way by being read back, against the rules in [02](02-target-architecture.md) section 10, so the window does not show such pictures yet, and the hardware decoders hand out NV12 in memory instead (section 6.4) | 0.61 has two starts, not used yet: on the wgpu renderer (the one `parties-ui` uses) a `WgpuExternalImageSlot` samples a texture view made on lurq's own device, which a `WgpuFrameExtension` receives, but only RGBA; on the DX12 renderer a `Dx12VideoSurfaceAllocator` makes or opens shared NV12 textures (as one NV12 resource or as R8 and R8G8 planes) on the renderer's device and gives its adapter's LUID. Neither takes a fence: nothing says when the decoder has finished writing a texture or when the renderer has finished sampling it. Still needed: NV12 on the wgpu side, a producer fence with its value per picture and a release signal (section 6.4) |
+| Showing a GPU texture the app already owns | The documented video path (`StreamingImage`) takes pixels in memory and uploads them on every change. Since 0.61 it takes NV12 and converts the colours in its shader, which the window uses for the pictures that are in memory (section 6.4): one copy into a reused buffer and one upload per picture. A picture that is already a texture can only go that way by being read back, against the rules in [02](02-target-architecture.md) section 10, so the window does not show such pictures yet, and the hardware decoders hand out NV12 in memory instead (section 6.4); the user's own preview of a captured screen is read back small, at most 1280 x 720 and 15 pictures a second (section 5.2.1) | 0.61 has two starts, not used yet: on the wgpu renderer (the one `parties-ui` uses) a `WgpuExternalImageSlot` samples a texture view made on lurq's own device, which a `WgpuFrameExtension` receives, but only RGBA; on the DX12 renderer a `Dx12VideoSurfaceAllocator` makes or opens shared NV12 textures (as one NV12 resource or as R8 and R8G8 planes) on the renderer's device and gives its adapter's LUID. Neither takes a fence: nothing says when the decoder has finished writing a texture or when the renderer has finished sampling it. Still needed: NV12 on the wgpu side, a producer fence with its value per picture and a release signal (section 6.4) |
 | One GPU device for UI and video | A decoder's texture can only be sampled without a copy on the device that owns it | Let the application supply the device and queue, or hand out the renderer's |
 | iOS | Only desktop shells are documented; nothing on touch, safe areas or the software keyboard | lurq allows custom shells that drive the tree themselves: a UIKit and Metal shell with touch input, safe-area insets and keyboard handling |
 | Accessibility | A public product needs screen-reader support; lurq has a semantic tree (used by its MCP server) but no platform accessibility | Map that tree to UI Automation on Windows and to the Apple accessibility interfaces |
@@ -1034,9 +1048,12 @@ has four parts, three of them pure:
   every 4 ms while a stream is on show and not at all otherwise.
   **Open:** a picture that lives on the graphics card is not drawn: lurq
   cannot take a texture of another device (section 6.1). Such a stream
-  is shown without a picture, and the window says so once. Today that is
-  the user's own preview of a captured screen or window, which is a
-  Direct3D 11 texture. Every decoder hands out pictures in memory as long
+  is shown without a picture, and the window says so once. The user's
+  own preview of a captured screen or window, a Direct3D 11 texture, no
+  longer is one: the engine reads it back small, as NV12 in memory, at
+  most 1280 x 720 and 15 pictures a second (section 5.2.1); only a
+  preview whose reader failed still reaches the window as a texture.
+  Every decoder hands out pictures in memory as long
   as the engine gives it no render device, and so do the cameras; once
   decoders output textures, watched streams are in the same place. And a
   picture slot that could be waited on would remove the looking.

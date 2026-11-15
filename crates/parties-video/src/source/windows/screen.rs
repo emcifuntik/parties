@@ -62,10 +62,12 @@ use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemIntero
 use windows::Win32::UI::WindowsAndMessaging::IsWindow;
 use windows::core::{IInspectable, Interface};
 
+use super::preview::D3d11PreviewReader;
 use super::scaler::D3d11Scaler;
 use super::{create_d3d11_device, ensure_com, platform_error};
 use crate::clock::now_us;
 use crate::pacing::frame_interval_us;
+use crate::preview::PreviewReaderFactory;
 use crate::scale::ScalerFactory;
 use crate::source::{CapturedFrame, SourceError, SourceKind, SourceRequest, VideoSource};
 
@@ -215,6 +217,14 @@ impl ScreenSource {
     #[must_use]
     pub fn scaler_factory(&self) -> ScalerFactory {
         D3d11Scaler::factory(self.device.clone())
+    }
+
+    /// The reader of the user's own preview of the frames' textures, on
+    /// the same device: a small copy in memory at a bounded size and rate
+    /// ([`crate::preview`]).
+    #[must_use]
+    pub fn preview_reader_factory(&self) -> PreviewReaderFactory {
+        D3d11PreviewReader::factory(self.device.clone())
     }
 
     const fn kind(&self) -> SourceKind {
