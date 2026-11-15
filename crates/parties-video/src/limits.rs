@@ -18,6 +18,7 @@
 //! | [`ENCODER_REINIT_MIN_INTERVAL_US`] | 2 s | An encoder that asks to be made anew for a bitrate change waits until then |
 //! | [`ENCODER_RETRY_INTERVAL_US`] | 1 s | After a failed encoder creation, frames are dropped ([`SendDrop::NoEncoder`](crate::stats::SendDrop::NoEncoder)) until then |
 //! | [`MAX_CONSECUTIVE_ENCODE_FAILURES`] | 10 | The encoder is dropped and made anew from the software codecs |
+//! | [`SCALE_POOL_TARGETS`](crate::scale::SCALE_POOL_TARGETS), [`MAX_CONSECUTIVE_SCALE_FAILURES`](crate::scale::MAX_CONSECUTIVE_SCALE_FAILURES) | 4, 10 | The GPU scaler writes its oldest target again; the scaler is given up and frames on the GPU go at their captured size ([`crate::scale`]) |
 //! | [`REFUSAL_HOLD_US`](crate::refusal::REFUSAL_HOLD_US), [`REFUSAL_HOLD_MAX_US`](crate::refusal::REFUSAL_HOLD_MAX_US), [`REFUSAL_PROBE_US`](crate::refusal::REFUSAL_PROBE_US) | 1 s, 4 s, 2 s | After the server refused a frame for a limit nothing is sent for the hold ([`SendDrop::LimitHold`](crate::stats::SendDrop::LimitHold)), then one keyframe; a refusal within the probe time after it doubles the next hold, up to the longest |
 //! | [`RECEIVE_EVENT_QUEUE`] | 512 | A transport event beyond it is dropped and counted ([`ReceiveDrop::EventQueueFull`](crate::stats::ReceiveDrop::EventQueueFull)); the reorder buffer then sees a gap |
 //! | [`ROUTER_TICK_US`] | 5 ms | How often the router expires gaps and retries keyframe requests |

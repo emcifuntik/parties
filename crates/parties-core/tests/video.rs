@@ -942,6 +942,7 @@ impl VideoSources for ClosingSources {
                 left: self.pictures,
             }),
             device: opened.device,
+            scaler: opened.scaler,
         })
     }
 }

@@ -5,7 +5,7 @@
 //!  capture thread                        encode thread
 //!  ──────────────                        ─────────────
 //!  source.next_frame ─► pacer ─► [latest frame slot] ─► admission (VideoSendController)
-//!                                                       ─► scale (system memory)
+//!                                                       ─► scale (memory: here; GPU: the source's scaler)
 //!                                                       ─► encoder (made, re-made, fallen back)
 //!                                                       ─► frame stream ─► FrameTransport
 //!  completions of the transport ─────────────────────► controller accounting, keyframes
@@ -65,10 +65,15 @@
 //!   thread here. A frame the encoder is too slow for is replaced in the
 //!   slot before admission sees it, which costs nothing either.
 //! - Scaling of frames in system memory is done here, on the CPU
-//!   ([`crate::sizing::scale_i420`]). Frames on the GPU are not scaled by
-//!   this crate yet: they are encoded at their captured size (rounded to
-//!   even), and the scale setting does not apply to them. The C++ scales
-//!   them with a shader before the encoder.
+//!   ([`crate::sizing::scale_i420`]). Frames on the GPU are scaled on
+//!   their device by the scaler the source gives with it
+//!   ([`SendConfig::scaler`], [`crate::scale`]), to the same encode size;
+//!   one already of that size goes to the encoder as it is. The C++ scales
+//!   with a one-tap bilinear shader; the Direct3D 11 scaler here is a
+//!   shader with a box filter, which filters properly beyond 2:1. Without a scaler
+//!   (none given, or given up after failures) such frames go at their
+//!   captured size, rounded to even, and neither the scale setting nor the
+//!   size ceiling applies to them.
 
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -98,6 +103,7 @@ use crate::limits::{
 use crate::meter::{DurationMeter, RateMeter};
 use crate::pacing::FramePacer;
 use crate::refusal::{HoldDecision, RefusalHold};
+use crate::scale::{GpuScaler, MAX_CONSECUTIVE_SCALE_FAILURES, ScaleError, ScalerFactory, fits};
 use crate::sizing::{Scale, encode_size, even, scale_i420};
 use crate::source::{CapturedFrame, SourceError, SourceRequest, VideoSource};
 use crate::stats::{SendDrop, SendDrops, SendStats};
@@ -139,6 +145,10 @@ pub struct SendConfig {
     /// The Direct3D 11 device the source's textures live on, for the
     /// encoders that take textures (Windows).
     pub device: Option<NativeHandle>,
+    /// The scaler of the source's frames on the GPU, on that device
+    /// ([`crate::scale`]). `None`: such frames are encoded at their
+    /// captured size.
+    pub scaler: Option<ScalerFactory>,
     /// Overrides of the send controller's settings; the target and the
     /// floor above win over the ones in it.
     pub controller: VideoSendControllerConfig,
@@ -159,6 +169,7 @@ impl SendConfig {
             scale: Scale::Full,
             max_size: None,
             device: None,
+            scaler: None,
             controller: VideoSendControllerConfig::default(),
         }
     }
@@ -550,6 +561,18 @@ struct ActiveEncoder {
     settings_generation: u64,
 }
 
+/// The scaler of frames on the GPU, as far as the encode thread got with it.
+enum ScalerState {
+    /// Not made yet, or dropped after a lost device: made by the factory
+    /// when a frame needs it.
+    Idle,
+    /// Made.
+    Ready(Box<dyn GpuScaler>),
+    /// None was given, or it could not be made, or failed too often: frames
+    /// on the GPU go at their captured size ([`crate::scale`]).
+    Unavailable,
+}
+
 /// Everything the encode thread owns.
 struct SendCore {
     track: TrackId,
@@ -558,6 +581,13 @@ struct SendCore {
     transport: Box<dyn FrameTransport>,
     device: Option<NativeHandle>,
     controller: VideoSendController,
+
+    scaler_factory: Option<ScalerFactory>,
+    scaler: ScalerState,
+    /// Scale failures in a row (other than a lost device).
+    scale_failures: u32,
+    /// Frames scaled on the GPU.
+    gpu_scaled: u64,
 
     encoder: Option<ActiveEncoder>,
     /// Make encoders from the software codecs from now on.
@@ -609,6 +639,14 @@ impl SendCore {
             transport,
             device: config.device.clone(),
             controller,
+            scaler_factory: config.scaler.clone(),
+            scaler: if config.scaler.is_some() {
+                ScalerState::Idle
+            } else {
+                ScalerState::Unavailable
+            },
+            scale_failures: 0,
+            gpu_scaled: 0,
             encoder: None,
             use_software: false,
             retry_after_us: None,
@@ -714,10 +752,14 @@ impl SendCore {
         let generation = shared.settings_generation.load(Ordering::Acquire);
         let fps = shared.fps.load(Ordering::Acquire);
         let frame = captured.frame;
-        // Frames in memory are scaled here; frames on the GPU go at their
-        // captured size (see the module documentation).
-        let (width, height) = if matches!(frame.surface, Surface::I420(_)) {
-            encode_size(frame.width, frame.height, settings.scale, settings.max_size)
+        // Frames in memory are scaled here, frames on the GPU by the
+        // source's scaler; without one they go at their captured size (see
+        // the module documentation).
+        let wanted = encode_size(frame.width, frame.height, settings.scale, settings.max_size);
+        let in_memory = matches!(frame.surface, Surface::I420(_));
+        let scaled = in_memory || self.gpu_scaler_for(&frame, wanted);
+        let (width, height) = if scaled {
+            wanted
         } else {
             (
                 even(frame.width).max(MIN_ENCODE_DIMENSION),
@@ -731,17 +773,25 @@ impl SendCore {
                 || active.fps != fps
                 || active.settings_generation != generation
         });
-        if stale && !self.make_encoder(&frame, width, height, fps, settings, generation, now) {
+        if stale
+            && !self.make_encoder(
+                &frame, width, height, scaled, fps, settings, generation, now,
+            )
+        {
             self.drops.add(SendDrop::NoEncoder);
             return;
         }
 
-        let input = match prepare(frame, width, height) {
-            Some(input) => input,
-            None => {
-                self.drops.add(SendDrop::Convert);
-                return;
-            }
+        let input = if in_memory {
+            prepare_in_memory(frame, width, height)
+        } else if scaled {
+            self.scale_on_gpu(frame, width, height)
+        } else {
+            Some(frame)
+        };
+        let Some(input) = input else {
+            self.drops.add(SendDrop::Convert);
+            return;
         };
 
         let force = core::mem::take(&mut self.force_keyframe)
@@ -778,13 +828,73 @@ impl SendCore {
         }
     }
 
+    /// Whether a frame on the GPU will be scaled to `wanted`: one that is
+    /// of that size already needs no scaler and is "scaled" as it is; one
+    /// that is not needs a scaler, which is made here the first time.
+    /// `false` when there is none (see the module documentation).
+    fn gpu_scaler_for(&mut self, frame: &GpuFrame, wanted: (u32, u32)) -> bool {
+        if fits(frame, wanted.0, wanted.1) {
+            return true;
+        }
+        if matches!(self.scaler, ScalerState::Idle) {
+            let made = self.scaler_factory.as_ref().map(ScalerFactory::create);
+            self.scaler = match made {
+                Some(Ok(scaler)) => ScalerState::Ready(scaler),
+                // A device without a scaler, or one that was lost: the
+                // frames go at their captured size from now on.
+                Some(Err(_)) | None => ScalerState::Unavailable,
+            };
+        }
+        matches!(self.scaler, ScalerState::Ready(_))
+    }
+
+    /// A frame on the GPU at `width` x `height`: as it is when it has that
+    /// size, scaled otherwise. `None` when it could not be scaled; what
+    /// follows a failure is in the module documentation of
+    /// [`crate::scale`].
+    fn scale_on_gpu(&mut self, frame: GpuFrame, width: u32, height: u32) -> Option<GpuFrame> {
+        if fits(&frame, width, height) {
+            return Some(frame);
+        }
+        let ScalerState::Ready(scaler) = &mut self.scaler else {
+            return None;
+        };
+        match scaler.scale(&frame, width, height) {
+            Ok(scaled) => {
+                self.scale_failures = 0;
+                self.gpu_scaled = self.gpu_scaled.saturating_add(1);
+                Some(scaled)
+            }
+            Err(ScaleError::DeviceLost) => {
+                // As for the encoder's lost device: the next encoder comes
+                // from the software codecs, and the scaler is made anew.
+                self.scaler = ScalerState::Idle;
+                self.scale_failures = 0;
+                self.encoder = None;
+                self.use_software = true;
+                self.force_keyframe = true;
+                None
+            }
+            Err(_) => {
+                self.scale_failures = self.scale_failures.saturating_add(1);
+                if self.scale_failures >= MAX_CONSECUTIVE_SCALE_FAILURES {
+                    self.scaler = ScalerState::Unavailable;
+                }
+                self.force_keyframe = true;
+                None
+            }
+        }
+    }
+
     /// Makes an encoder for the frame. `false` when none could be made.
+    /// `scaled`: the frames will reach it at its own size.
     #[allow(clippy::too_many_arguments)]
     fn make_encoder(
         &mut self,
         frame: &GpuFrame,
         width: u32,
         height: u32,
+        scaled: bool,
         fps: u32,
         settings: Settings,
         generation: u64,
@@ -798,8 +908,8 @@ impl SendCore {
         let mut config = EncoderConfig::new(width, height);
         config.input_width = frame.width;
         config.input_height = frame.height;
-        if matches!(frame.surface, Surface::I420(_)) {
-            // Scaled here, so the encoder sees frames of its own size.
+        if scaled {
+            // Scaled before it, so the encoder sees frames of its own size.
             config.input_width = width;
             config.input_height = height;
         }
@@ -836,7 +946,9 @@ impl SendCore {
                     // Nothing in the primary chain worked: the software
                     // codecs are the last resort.
                     self.use_software = true;
-                    return self.make_encoder(frame, width, height, fps, settings, generation, now);
+                    return self.make_encoder(
+                        frame, width, height, scaled, fps, settings, generation, now,
+                    );
                 }
                 self.retry_after_us = Some(now.saturating_add(ENCODER_RETRY_INTERVAL_US));
                 false
@@ -980,14 +1092,21 @@ impl SendCore {
             encode_max_us: self.encode_time.max_us(),
             controller: self.controller.stats(),
             peak_outstanding_bytes: self.peak_outstanding,
+            gpu_frames_scaled: self.gpu_scaled,
+            scaler_memory_bytes: match &self.scaler {
+                ScalerState::Ready(scaler) => scaler.memory_bytes(),
+                ScalerState::Idle | ScalerState::Unavailable => 0,
+            },
+            scaler_given_up: self.scaler_factory.is_some()
+                && matches!(self.scaler, ScalerState::Unavailable),
         };
         *lock(&shared.stats) = stats;
     }
 }
 
-/// The frame as the encoder takes it: scaled to the encode size when it is
-/// in memory, as it is otherwise. `None` when it cannot be scaled.
-fn prepare(frame: GpuFrame, width: u32, height: u32) -> Option<GpuFrame> {
+/// A frame in memory as the encoder takes it: scaled to the encode size.
+/// `None` when it cannot be scaled.
+fn prepare_in_memory(frame: GpuFrame, width: u32, height: u32) -> Option<GpuFrame> {
     match &frame.surface {
         Surface::I420(planes) if planes.width() != width || planes.height() != height => {
             let scaled = scale_i420(planes, width, height).ok()?;

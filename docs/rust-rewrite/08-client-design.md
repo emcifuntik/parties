@@ -499,12 +499,17 @@ the hardware AV1 encoder (about 48 frames a second at 7 to 9 Mbit/s for
 a mostly still screen), the server and the viewer's picture all worked.
 Three things did not, and they decide what comes next for video:
 
-- **A screen larger than the role limit cannot be shared.** The default
-  role allows 1080 lines. Captured frames stay on the graphics card, the
-  send pipeline does not scale such frames, and the share ends at once
-  (`ShareEnd::Limit(MaxVideoHeight)`). On a 4K monitor a member with the
-  default role cannot share a screen at all until frames are scaled on
-  the graphics card.
+- **A screen larger than the role limit could not be shared.** The
+  default role allows 1080 lines. Captured frames stay on the graphics
+  card, the send pipeline did not scale such frames, and the share ended
+  at once (`ShareEnd::Limit(MaxVideoHeight)`). Since then the screen
+  source gives the pipeline a scaler of its device
+  (`parties_video::scale`, `source::windows::scaler`): a pixel shader with
+  a box filter draws each frame into a texture of the encode size on the
+  same device, so the scale setting and the size ceiling apply to screens
+  as to cameras, and such a share goes out at the height the role allows.
+  It ends for the size only when the scaler cannot be made or keeps
+  failing. The scaler's test has run on WARP, not yet on a GPU.
 - **Software AV1 decoding is far too slow for that picture.** Without
   the decoder's assembly routines one frame took six seconds and kept
   six processor cores busy; nothing turned the routines on, although

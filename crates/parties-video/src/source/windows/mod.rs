@@ -1,6 +1,7 @@
 //! Capture on Windows: Windows Graphics Capture for screens and windows
-//! ([`screen`]), Media Foundation for cameras ([`camera`]), and the lists
-//! of what can be shared ([`enumerate`]).
+//! ([`screen`]), Media Foundation for cameras ([`camera`]), the lists
+//! of what can be shared ([`enumerate`]), and the scaler of captured
+//! textures ([`scaler`]).
 //!
 //! **Written and compiled, never run**: the work this crate was written in
 //! could not touch the screen, a camera or a GPU. The tests that would run
@@ -11,6 +12,7 @@
 
 pub mod camera;
 pub mod enumerate;
+pub mod scaler;
 pub mod screen;
 
 use windows::Win32::Foundation::HMODULE;

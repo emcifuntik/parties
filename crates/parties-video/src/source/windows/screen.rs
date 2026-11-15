@@ -60,9 +60,11 @@ use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemIntero
 use windows::Win32::UI::WindowsAndMessaging::IsWindow;
 use windows::core::{IInspectable, Interface};
 
+use super::scaler::D3d11Scaler;
 use super::{create_d3d11_device, ensure_com, platform_error};
 use crate::clock::now_us;
 use crate::pacing::frame_interval_us;
+use crate::scale::ScalerFactory;
 use crate::source::{CapturedFrame, SourceError, SourceKind, SourceRequest, VideoSource};
 
 /// Buffers of the frame pool (`kFramePoolBuffers`).
@@ -203,6 +205,14 @@ impl ScreenSource {
     #[must_use]
     pub fn device_handle(&self) -> NativeHandle {
         NativeHandle::new(self.device.clone())
+    }
+
+    /// The scaler of the frames' textures, on the same device: pass it as
+    /// the send pipeline's scaler, so that the scale setting and the size
+    /// ceiling apply to these frames ([`crate::scale`]).
+    #[must_use]
+    pub fn scaler_factory(&self) -> ScalerFactory {
+        D3d11Scaler::factory(self.device.clone())
     }
 
     const fn kind(&self) -> SourceKind {

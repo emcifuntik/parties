@@ -22,6 +22,8 @@
 //! [`FrameTransport`]; the clonable [`SendHandle`] changes the bitrate,
 //! frame rate, scale and codecs, takes keyframe requests (paced at one a
 //! second) and the connection's statistics, and reads [`SendStats`]. A
+//! frame on the GPU is scaled on its device by the [`GpuScaler`] its
+//! source gives ([`scale`]). A
 //! frame the server refused for a limit of the publisher's roles
 //! ([`FrameCompletion::refused`]) is answered with a hold and one keyframe
 //! ([`refusal`]).
@@ -47,7 +49,9 @@
 //!
 //! The pipelines have none. The Windows capture modules
 //! (`source::windows`) call Direct3D, Windows Graphics Capture, Media
-//! Foundation and the window list; each block is allowed one at a time and
+//! Foundation and the window list, and the Direct3D 11 scaler
+//! (`source::windows::scaler`) the shader compiler and the draw; each block is allowed
+//! one at a time and
 //! carries a `SAFETY:` comment.
 
 #![warn(missing_docs)]
@@ -61,6 +65,7 @@ pub mod meter;
 pub mod pacing;
 pub mod receive;
 pub mod refusal;
+pub mod scale;
 pub mod send;
 pub mod sizing;
 pub mod source;
@@ -73,6 +78,7 @@ pub use codecs::Codecs;
 pub use display::{DisplayFrame, LatestFrame, PictureQueue};
 pub use keyframe::KeyframeDecision;
 pub use receive::{ReceiveConfig, ReceiveInput, ReceivePipeline};
+pub use scale::{GpuScaler, ScaleError, ScalerFactory};
 pub use send::{SendConfig, SendHandle, SendPipeline, StartError};
 pub use source::{CapturedFrame, SourceError, SourceKind, SourceRequest, VideoSource};
 pub use stats::{ReceiveDrop, ReceiveDrops, ReceiveStats, SendDrop, SendDrops, SendStats};

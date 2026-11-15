@@ -21,7 +21,7 @@ use parties_encdec::{Codec, CodecSet, NativeHandle};
 use parties_video::limits::{MAX_FPS, MIN_ENCODE_DIMENSION, MIN_FPS};
 use parties_video::source::synthetic::SyntheticSource;
 use parties_video::stream_audio::StreamAudioProvider;
-use parties_video::{Codecs, SourceError, VideoSource};
+use parties_video::{Codecs, ScalerFactory, SourceError, VideoSource};
 
 use super::{ShareKind, ShareSource, ShareTargets, SyntheticPattern, SyntheticTarget};
 
@@ -33,6 +33,14 @@ pub struct OpenedSource {
     /// take them where they are (a Direct3D 11 device on Windows). `None`
     /// for pictures in system memory.
     pub device: Option<NativeHandle>,
+    /// The scaler of the source's pictures on that device, so that the
+    /// scale setting and the height the limits leave apply to them
+    /// (`parties_video::scale`). `None` for pictures in system memory,
+    /// which the pipeline scales itself; a source on the GPU without one
+    /// sends its pictures at their captured size, and a share of a picture
+    /// higher than the limits allow then ends when the server refuses its
+    /// size.
+    pub scaler: Option<ScalerFactory>,
 }
 
 impl core::fmt::Debug for OpenedSource {
@@ -40,6 +48,7 @@ impl core::fmt::Debug for OpenedSource {
         f.debug_struct("OpenedSource")
             .field("kind", &self.source.kind())
             .field("device", &self.device.is_some())
+            .field("scaler", &self.scaler.is_some())
             .finish()
     }
 }
@@ -124,6 +133,7 @@ impl SyntheticSources {
                     .with_detail(pattern.detail),
             ),
             device: None,
+            scaler: None,
         })
     }
 }
@@ -227,12 +237,14 @@ mod system {
     impl SystemSources {
         fn capture(target: CaptureTarget) -> Result<OpenedSource, SourceError> {
             // The source makes a Direct3D 11 device of its own; the
-            // encoder is given the same one.
+            // scaler and the encoder are given the same one.
             let source = ScreenSource::new(target, None)?;
             let device = source.device_handle();
+            let scaler = source.scaler_factory();
             Ok(OpenedSource {
                 source: Box::new(source),
                 device: Some(device),
+                scaler: Some(scaler),
             })
         }
     }
@@ -256,6 +268,7 @@ mod system {
                 ShareSource::Camera { id } => Ok(OpenedSource {
                     source: Box::new(CameraSource::new(id.clone())),
                     device: None,
+                    scaler: None,
                 }),
                 ShareSource::Synthetic(_) => SyntheticSources::open_pattern(source),
             }
@@ -330,6 +343,8 @@ mod tests {
             .open(&ShareSource::Synthetic(pattern))
             .expect("a pattern opens");
         assert!(opened.device.is_none());
+        // Pictures in memory: the pipeline scales them itself.
+        assert!(opened.scaler.is_none());
         opened
             .source
             .start(&SourceRequest {

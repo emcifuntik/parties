@@ -909,6 +909,7 @@ impl StartJob {
         let (source, preview) = PreviewTee::new(opened.source);
         let config = SendConfig {
             device: opened.device,
+            scaler: opened.scaler,
             ..self.config
         };
         let pipeline = SendPipeline::start(
@@ -1410,8 +1411,10 @@ impl SessionTask {
                 }
             }
             // The size is over what the member's roles allow, and the
-            // pipeline could not bring it under: a picture on the GPU is
-            // not scaled yet.
+            // pipeline could not bring it under: a picture on the GPU of a
+            // source that gave no scaler, or whose scaler was given up
+            // (`parties_video::scale`). Every other picture is scaled under
+            // the height before it is announced.
             Err(RequestError::LimitExceeded { .. }) => {
                 self.video_end_share(kind, ShareEnd::Limit(LimitKind::MaxVideoHeight));
             }

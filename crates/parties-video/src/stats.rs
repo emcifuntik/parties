@@ -229,6 +229,14 @@ pub struct SendStats {
     pub controller: VideoSendStats,
     /// The most bytes that were outstanding at once since the start.
     pub peak_outstanding_bytes: i64,
+    /// Frames scaled on the GPU by the source's scaler
+    /// ([`crate::scale`]).
+    pub gpu_frames_scaled: u64,
+    /// The GPU memory the scaler's targets hold now, in bytes.
+    pub scaler_memory_bytes: u64,
+    /// Whether a scaler was given and given up (it could not be made, or
+    /// failed too often): frames on the GPU go at their captured size.
+    pub scaler_given_up: bool,
 }
 
 /// The statistics of a receive pipeline.

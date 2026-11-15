@@ -41,6 +41,13 @@
 //! | The same | More frames and more bits | [`Cause::Both`] | Both |
 //! | The same | More bits, or neither | [`Cause::Bitrate`] | The bitrate |
 //!
+//! A refusal for the size is rare: every picture, in memory or on the GPU,
+//! is scaled under the height before its format is announced, and a change
+//! of the height makes a new encoder. What is left is a moment after the
+//! limits fell, and a picture on the GPU of a source without a scaler,
+//! whose announcement the server refuses at once (the share ends then,
+//! `SessionTask::video_announced`).
+//!
 //! The server's word decides where the share's own numbers cannot: the
 //! server measures frames as they arrive, and the share measures them as
 //! they leave. Frames that were queued behind a stall arrive in a burst

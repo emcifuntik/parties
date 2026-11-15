@@ -306,10 +306,11 @@
 //!   (a capture of the platform starts and stops with the share,
 //!   [`VideoHost::with_stream_audio`]); nothing publishes or sends a
 //!   screen-audio track, and the screen-audio tracks of others are not
-//!   played. Scaling a picture that lives on the GPU: `parties-video`
-//!   encodes it at its captured size, so a capture higher than the roles
-//!   allow ends when the server refuses its size
-//!   ([`ShareEnd::Limit`]). The system's video host
+//!   played. A picture on the GPU is scaled on its device by the scaler
+//!   its source gives ([`OpenedSource::scaler`](video::OpenedSource));
+//!   one of a source without a scaler goes at its captured size, and a
+//!   capture higher than the roles allow then ends when the server
+//!   refuses its size ([`ShareEnd::Limit`]). The system's video host
 //!   ([`VideoHost::system`]) is written and has never run. A bound on
 //!   hardware decoders per device class. Thumbnails for the picker.
 //!   Keeping the share settings between runs. Classifying freezes by
