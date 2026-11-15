@@ -4,8 +4,10 @@
 //! A list has a source, or it does not open. The settings the client
 //! database keeps as one of a few values offer those values; the lists of a
 //! party's settings offer what the session mirrors and send a request. The
-//! lists of devices, of notification sounds and of the share dialog have no
-//! source yet: [`listed`] gives `None` for them.
+//! lists of the share dialog offer the formats a share can have, and keep
+//! the choice for the share the dialog starts. The lists of cameras, of
+//! notification sounds and of whose sound a share carries have no source
+//! yet: [`listed`] gives `None` for them.
 
 use core::time::Duration;
 
@@ -14,12 +16,15 @@ use parties_proto::v2::{self, ChannelKind};
 use parties_store::settings as stored;
 
 use super::effect::{Effect, PartyRequest, Then};
-use super::project::{admin_channel, channel_row, role_list};
+use super::project::{
+    admin_channel, channel_row, codec_choice, picker_frame_rate, picker_resolution, role_list,
+};
 use super::route::{ask, front, save};
 use super::source::{PartyData, Sources};
 use super::view::ViewState;
 use crate::model::{
-    AdminChannel, JoinPolicy, ListField, NewJoinCode, OpenList, Prompt, Role, RoleKind,
+    AdminChannel, CodecChoice, JoinPolicy, ListField, NewJoinCode, OpenList, Prompt, Role,
+    RoleKind, ShareKind,
 };
 
 /// How many people a voice room can be limited to, as the lists offer it.
@@ -212,18 +217,42 @@ pub fn listed(field: ListField, sources: &Sources, view: &ViewState) -> Option<L
     let listed = match field {
         ListField::InputDevice => devices(&sources.audio.input)?,
         ListField::OutputDevice => devices(&sources.audio.output)?,
-        // No camera is listed and no sound is known by name yet; the share
-        // dialog never opens.
+        // No camera is chosen ahead of a share and no sound is known by
+        // name yet; the engine has one scope for the sound of a share.
         ListField::Camera
         | ListField::NotificationSound
-        | ListField::PickerResolution
-        | ListField::PickerFrameRate
-        | ListField::PickerCodec
         | ListField::PickerAudioScope
         // A channel has no voice bitrate on the wire, and how long a code
         // lives when nobody chooses is the protocol's seven days.
         | ListField::ChannelBitrate
         | ListField::CodeDefaultExpiry => return None,
+
+        // The formats of the share dialog: those of what its tab lists.
+        ListField::PickerResolution => {
+            let pick = view.share.as_ref()?;
+            match pick.tab {
+                ShareKind::Camera => of(
+                    stored::CameraResolution::ALL
+                        .iter()
+                        .map(|resolution| camera_resolution_label(*resolution)),
+                    picker_resolution(pick),
+                ),
+                ShareKind::Screen | ShareKind::Window => of(
+                    stored::ShareScale::ALL
+                        .iter()
+                        .map(|scale| share_scale_label(*scale)),
+                    picker_resolution(pick),
+                ),
+            }
+        }
+        ListField::PickerFrameRate => of(
+            stored::FrameRate::ALL.iter().map(|rate| frame_rate_label(*rate)),
+            picker_frame_rate(view.share.as_ref()?),
+        ),
+        ListField::PickerCodec => of(
+            CodecChoice::ALL.iter().map(|codec| codec.label()),
+            codec_choice(view.share.as_ref()?.codec).label(),
+        ),
 
         ListField::CameraResolution => of(
             stored::CameraResolution::ALL
@@ -512,14 +541,47 @@ pub fn choose(view: &mut ViewState, sources: &Sources, index: usize) -> Vec<Effe
             }
             Vec::new()
         }
+        // The dialog keeps the choice until it shares: it is this share's,
+        // not the Video and sharing page's.
+        ListField::PickerResolution => {
+            if let Some(pick) = &mut view.share {
+                match pick.tab {
+                    ShareKind::Camera => {
+                        if let Some(resolution) = stored::CameraResolution::ALL.get(index) {
+                            pick.camera_resolution = *resolution;
+                        }
+                    }
+                    ShareKind::Screen | ShareKind::Window => {
+                        if let Some(scale) = stored::ShareScale::ALL.get(index) {
+                            pick.scale = *scale;
+                        }
+                    }
+                }
+            }
+            Vec::new()
+        }
+        ListField::PickerFrameRate => {
+            if let (Some(pick), Some(rate)) = (&mut view.share, stored::FrameRate::ALL.get(index)) {
+                match pick.tab {
+                    ShareKind::Camera => pick.camera_rate = *rate,
+                    ShareKind::Screen | ShareKind::Window => pick.share_rate = *rate,
+                }
+            }
+            Vec::new()
+        }
+        ListField::PickerCodec => {
+            if let (Some(pick), Some(codec)) =
+                (&mut view.share, stored::CodecChoice::ALL.get(index))
+            {
+                pick.codec = *codec;
+            }
+            Vec::new()
+        }
         // No list of these opens, so there is no choice to take.
         ListField::Camera
         | ListField::NotificationSound
         | ListField::ChannelBitrate
         | ListField::CodeDefaultExpiry
-        | ListField::PickerResolution
-        | ListField::PickerFrameRate
-        | ListField::PickerCodec
         | ListField::PickerAudioScope => Vec::new(),
     }
 }

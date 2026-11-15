@@ -1,0 +1,801 @@
+//! Video behind the window, end to end: two windows (their view models,
+//! without a window) in one voice room of the real server in process. One
+//! shares, the other sees the stream appear, watches it and is shown
+//! pictures; the share stops and leaves both.
+//!
+//! Nothing here opens a window, a screen, a camera or a graphics card. The
+//! clients share test patterns and run on the software codecs. The pattern
+//! draws its number into every picture, so what a window is about to draw
+//! is read back from its surface and checked: it is a picture of the
+//! pattern, and a later one than the one before.
+//!
+//! These run in real time, in debug builds and next to each other: the
+//! pictures are small and the bounds generous.
+
+#![cfg(feature = "live")]
+
+mod live_support;
+
+use core::time::Duration;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use live_support::real::RealServer;
+use live_support::{Live, POLL, Setup, soon};
+use parties_core::video::{OpenedSource, SourceError, SyntheticSources, VideoSources};
+use parties_core::{
+    ShareKind as VideoKind, ShareSource as EngineSource, ShareTargets, SyntheticPattern,
+    SyntheticTarget, VideoHost,
+};
+use parties_encdec::convert::nv12_to_i420;
+use parties_encdec::{Codec, CodecSet};
+use parties_identity::JoinLink;
+use parties_perm::Permissions;
+use parties_ui::commands::AdminCommand;
+use parties_ui::live::video::PictureCounters;
+use parties_ui::live::{ApplyOn, LiveOptions};
+use parties_ui::model::{
+    ListField, PartySettingsPage, Prompt, RoleKind, RoomId, RoomStream, ShareKind, ShellState,
+    StreamSource, ToastKind, UserId, View,
+};
+use parties_ui::view_model::StreamSurface;
+use parties_ui::{Command, ShellModel};
+use parties_video::Codecs;
+use parties_video::source::synthetic::read_index;
+
+/// The size of the pattern a test shares as a screen, and as a camera.
+const SCREEN: (u32, u32) = (320, 180);
+const CAMERA: (u32, u32) = (192, 144);
+
+/// Small test patterns in place of the screens and cameras of a machine.
+/// The engine's own patterns are 720 pixels high, which the software
+/// encoder of a debug build does not keep up with.
+struct SmallPatterns;
+
+impl SmallPatterns {
+    const fn pattern(kind: VideoKind, (width, height): (u32, u32)) -> SyntheticPattern {
+        SyntheticPattern {
+            kind,
+            width,
+            height,
+            fps: 30,
+            detail: 0,
+        }
+    }
+}
+
+impl VideoSources for SmallPatterns {
+    fn targets(&self) -> ShareTargets {
+        ShareTargets {
+            synthetic: vec![
+                SyntheticTarget {
+                    name: "Small pattern".to_owned(),
+                    pattern: Self::pattern(VideoKind::Screen, SCREEN),
+                },
+                SyntheticTarget {
+                    name: "Small pattern (camera)".to_owned(),
+                    pattern: Self::pattern(VideoKind::Camera, CAMERA),
+                },
+            ],
+            ..ShareTargets::default()
+        }
+    }
+
+    fn open(&self, source: &EngineSource) -> Result<OpenedSource, SourceError> {
+        SyntheticSources::open_pattern(source)
+    }
+}
+
+/// Small test patterns and the software codecs.
+fn host() -> VideoHost {
+    VideoHost::new(
+        Codecs::software(),
+        CodecSet::of(Codec::Av1).with(Codec::H264),
+        SmallPatterns,
+    )
+}
+
+/// A client with the identity of `seed` and the name `name`, on small test
+/// patterns and the software codecs.
+async fn client(seed: u8, name: &'static str) -> Live {
+    Live::with(Setup {
+        identity: Some(seed),
+        name,
+        video: Some(host()),
+        ..Setup::default()
+    })
+    .await
+}
+
+/// The claim token of a server as its operator reads it.
+fn hex(token: &[u8; 32]) -> String {
+    token.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Comes into a new server as its owner, with the claim token typed into
+/// the field of the join code.
+async fn claim(live: &Live, server: &RealServer) {
+    live.dispatch(Command::AddPartyByAddress);
+    live.model
+        .join_address_signal()
+        .set(server.link(None).to_uri().as_str().to_owned());
+    live.model
+        .join_code_dialog_signal()
+        .set(hex(&server.claim.expect("an open claim")));
+    live.dispatch(Command::ContinueJoin);
+    live.until("the party it owns", |state| {
+        matches!(state.switcher.view, View::Party(_)) && state.party.owned
+    })
+    .await;
+}
+
+/// The owner makes a join code through the party menu; this is its link.
+async fn invite(owner: &Live) -> JoinLink {
+    owner.dispatch(Command::CreatePartyJoinCode);
+    let state = owner
+        .until("the new join code", |state| {
+            matches!(state.prompt, Some(Prompt::JoinCode(_)))
+        })
+        .await;
+    let Some(Prompt::JoinCode(code)) = state.prompt else {
+        unreachable!("the dialog shows the code");
+    };
+    owner.dispatch(Command::CancelPrompt);
+    code.link.parse().expect("a join link")
+}
+
+/// Joins through a link pasted into the join dialog.
+async fn join(live: &Live, link: &JoinLink) {
+    live.dispatch(Command::AddPartyByAddress);
+    live.model
+        .join_address_signal()
+        .set(link.to_uri().as_str().to_owned());
+    live.dispatch(Command::ContinueJoin);
+    live.until("the party it joined", |state| {
+        matches!(state.switcher.view, View::Party(_)) && state.me.user.0 != 0
+    })
+    .await;
+}
+
+/// A server with its owner Mila and a member Jonas, both in the voice room
+/// a new server has.
+struct Stage {
+    server: RealServer,
+    mila: Live,
+    jonas: Live,
+    room: RoomId,
+}
+
+impl Stage {
+    async fn start(seed: u8) -> Self {
+        let server = RealServer::start(seed);
+        let mila = client(seed.wrapping_add(1), "Mila").await;
+        claim(&mila, &server).await;
+        let link = invite(&mila).await;
+        let jonas = client(seed.wrapping_add(2), "Jonas").await;
+        join(&jonas, &link).await;
+        let room = mila
+            .until("a voice room", |state| !state.voice_rooms.is_empty())
+            .await
+            .voice_rooms[0]
+            .id;
+        for live in [&mila, &jonas] {
+            live.dispatch(Command::JoinRoom(room));
+            live.until("the room", |state| {
+                state.me.room.as_ref().is_some_and(|own| own.id == room)
+                    // Both are there: the member list of the room is whole.
+                    && own_room(state).is_some()
+            })
+            .await;
+        }
+        for live in [&mila, &jonas] {
+            live.until("the two of them in the room", |state| {
+                own_room(state).is_some_and(|room| room.members.len() == 2)
+            })
+            .await;
+        }
+        Self {
+            server,
+            mila,
+            jonas,
+            room,
+        }
+    }
+
+    async fn stop(self) {
+        self.mila.core.stop().await;
+        self.jonas.core.stop().await;
+        self.server.shutdown().await;
+    }
+}
+
+/// The voice room the user is in.
+fn own_room(state: &ShellState) -> Option<&parties_ui::model::VoiceRoom> {
+    let own = state.me.room.as_ref()?;
+    state.voice_rooms.iter().find(|room| room.id == own.id)
+}
+
+/// The stream `owner` shares into the room the user is in.
+fn stream_of(state: &ShellState, owner: UserId, source: StreamSource) -> Option<&RoomStream> {
+    own_room(state)?
+        .streams
+        .iter()
+        .find(|stream| stream.owner == owner && stream.source == source)
+}
+
+/// Opens the share dialog for `source`, waits for what can be shared, and
+/// shares what the dialog chose.
+async fn share(live: &Live, source: StreamSource) -> ShellState {
+    live.dispatch(Command::ChooseShare(source));
+    let state = live
+        .until("what can be shared", |state| {
+            state
+                .share
+                .as_ref()
+                .is_some_and(|dialog| dialog.chosen().is_some())
+        })
+        .await;
+    live.dispatch(Command::StartSharing);
+    state
+}
+
+/// The surface the window draws the stream of `owner` on, once it has one.
+async fn surface(model: &ShellModel, owner: UserId, source: StreamSource) -> StreamSurface {
+    soon(async {
+        loop {
+            let found = model
+                .stream_surfaces()
+                .into_iter()
+                .find(|surface| surface.owner == owner && surface.source == source);
+            if let Some(found) = found {
+                return found;
+            }
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await
+}
+
+/// The number the pattern drew into the picture a surface holds right now.
+fn number(surface: &StreamSurface) -> u32 {
+    let image = &surface.image;
+    let (width, height) = (image.width(), image.height());
+    let pixels = image.data_arc();
+    let planes = nv12_to_i420(
+        &pixels,
+        width as usize,
+        width as usize * height as usize,
+        width,
+        height,
+    )
+    .expect("the surface holds an NV12 picture of its size");
+    read_index(&planes).expect("the picture is one of the pattern, with its number")
+}
+
+/// Reads a surface as the window draws it until it has shown `count`
+/// pictures, and returns the numbers the pattern drew into them.
+async fn numbers(surface: &StreamSurface, count: usize) -> Vec<u32> {
+    soon(async {
+        let mut drawn = Vec::new();
+        let mut seen = None;
+        while drawn.len() < count {
+            let version = surface.image.version();
+            if seen != Some(version) {
+                seen = Some(version);
+                drawn.push(number(surface));
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        drawn
+    })
+    .await
+}
+
+/// A surface shows pictures of the pattern, and later ones as time goes
+/// on. Two reads may see the same picture, and the reader may miss some:
+/// what must hold is that the numbers never go back and do move.
+fn assert_moving(drawn: &[u32], what: &str) {
+    assert!(
+        drawn.windows(2).all(|pair| pair[1] >= pair[0]),
+        "{what}: the pictures go forward: {drawn:?}"
+    );
+    assert!(
+        drawn.last() > drawn.first(),
+        "{what}: the picture moves: {drawn:?}"
+    );
+}
+
+fn failures(state: &ShellState) -> Vec<&str> {
+    state
+        .toasts
+        .iter()
+        .filter(|toast| toast.kind == ToastKind::Failed)
+        .map(|toast| toast.text.as_str())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_window_shares_and_the_other_watches() {
+    let stage = Stage::start(220).await;
+    let (mila, jonas) = (&stage.mila, &stage.jonas);
+    let mila_id = mila.state().me.user;
+    assert!(mila.model.stream_surfaces().is_empty());
+
+    // ----- The share dialog lists what the engine can share -----
+    let state = share(mila, StreamSource::Screen).await;
+    let dialog = state.share.clone().expect("the share dialog");
+    assert_eq!(dialog.room, own_room(&state).expect("the room").name);
+    assert_eq!(
+        dialog
+            .sources
+            .iter()
+            .map(|source| (source.kind, source.title.as_str(), source.detail.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (ShareKind::Screen, "Small pattern", "320 x 180, 30 fps"),
+            (
+                ShareKind::Camera,
+                "Small pattern (camera)",
+                "192 x 144, 30 fps"
+            ),
+        ]
+    );
+    // A client without windows opens on its screens.
+    assert_eq!(dialog.tab, ShareKind::Screen);
+
+    // ----- The share is the user's, and live -----
+    let state = mila
+        .until("her own stream, live", |state| {
+            state.share.is_none()
+                && state.me.streams.screen
+                && stream_of(state, mila_id, StreamSource::Screen)
+                    .is_some_and(|stream| stream.quality == "180p, H.264")
+        })
+        .await;
+    assert!(!state.me.streams.camera);
+    assert_eq!(
+        stream_of(&state, mila_id, StreamSource::Screen).map(|stream| stream.watching),
+        Some(0),
+        "nobody watches yet"
+    );
+
+    // ----- Her own preview: pictures as they were captured -----
+    // Nobody watches, so the party forwards nothing: these pictures did
+    // not come over the network.
+    let preview = surface(&mila.model, mila_id, StreamSource::Screen).await;
+    assert_eq!((preview.image.width(), preview.image.height()), SCREEN);
+    assert_moving(&numbers(&preview, 8).await, "the preview");
+    assert_eq!(stage.server.server.probe().video_forwarded, 0);
+
+    // A picture on show costs one copy, and every one of them could be
+    // drawn. The other window, which shows no stream, copied nothing.
+    let counted = mila.core.picture_counters();
+    assert!(counted.copied >= 8, "{counted:?}");
+    assert_eq!(counted.undrawable, 0);
+    assert_eq!(jonas.core.picture_counters(), PictureCounters::default());
+    // With the chat in the middle nobody sees the room: the surface goes,
+    // and nothing is copied, while the share itself goes on.
+    mila.dispatch(Command::ShowChat);
+    soon(async {
+        while !mila.model.stream_surfaces().is_empty() {
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await;
+    let at_rest = mila.core.picture_counters().copied;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        mila.core.picture_counters().copied,
+        at_rest,
+        "no picture is copied for a room nobody sees"
+    );
+    assert!(mila.state().me.streams.screen);
+    mila.dispatch(Command::ShowRoom);
+    let preview = surface(&mila.model, mila_id, StreamSource::Screen).await;
+    assert_moving(&numbers(&preview, 4).await, "the preview, in view again");
+
+    // ----- The other window sees the stream appear -----
+    let state = jonas
+        .until("the stream of Mila", |state| {
+            stream_of(state, mila_id, StreamSource::Screen)
+                .is_some_and(|stream| stream.quality == "180p, H.264")
+        })
+        .await;
+    assert_eq!(state.stream_view, None, "nothing is watched by itself");
+    assert!(!state.me.streams.screen);
+    assert!(
+        jonas.model.stream_surfaces().is_empty(),
+        "and nothing is drawn"
+    );
+    // Who shares a screen is marked among the people of the room.
+    assert!(own_room(&state).is_some_and(|room| {
+        room.members.iter().any(|member| {
+            member.user == mila_id
+                && member.activity == parties_ui::model::RoomActivity::SharingScreen
+        })
+    }));
+
+    // ----- It watches, and is shown pictures -----
+    jonas.dispatch(Command::WatchStream(mila_id));
+    let state = jonas
+        .until("the stream on show", |state| state.stream_view.is_some())
+        .await;
+    assert_eq!(state.stream_view.map(|view| view.owner), Some(mila_id));
+    let watched = surface(&jonas.model, mila_id, StreamSource::Screen).await;
+    assert_eq!((watched.image.width(), watched.image.height()), SCREEN);
+    assert_moving(&numbers(&watched, 12).await, "the watched stream");
+    assert!(stage.server.server.probe().video_forwarded > 0);
+
+    // The one who shares is told that somebody watches.
+    mila.until("one viewer", |state| {
+        stream_of(state, mila_id, StreamSource::Screen).is_some_and(|stream| stream.watching == 1)
+    })
+    .await;
+
+    // ----- The diagnostics card shows what the pipeline measured -----
+    jonas.dispatch(Command::SetStreamDiagnostics(true));
+    let state = jonas
+        .until("the numbers of the stream", |state| {
+            state.stream_view.as_ref().is_some_and(|view| {
+                view.diagnostics_open && view.stats.fps > 0 && view.stats.bitrate != "0 kbps"
+            })
+        })
+        .await;
+    let stats = state.stream_view.expect("on show").stats;
+    assert!(stats.rtt.ends_with(" ms"), "{stats:?}");
+    assert_eq!(stats.loss, "0.0 %", "{stats:?}");
+
+    // A turn of the projection is not what moves the picture: the surface
+    // is the same one, and it went on.
+    let again = surface(&jonas.model, mila_id, StreamSource::Screen).await;
+    assert!(again == watched, "the same surface as before");
+    assert!(again.image.version() > 12);
+
+    // ----- The Video and sharing page changes the share that runs -----
+    // Half the size: the encoder is made anew, the party is told the new
+    // size, and both windows show it.
+    mila.dispatch(Command::OpenList(ListField::ShareResolution));
+    assert_eq!(
+        mila.state().open_list.map(|list| list.options.len()),
+        Some(4)
+    );
+    mila.dispatch(Command::ChooseListOption(2));
+    for live in [mila, jonas] {
+        live.until("the stream at half its size", |state| {
+            stream_of(state, mila_id, StreamSource::Screen)
+                .is_some_and(|stream| stream.quality == "90p, H.264")
+        })
+        .await;
+    }
+    assert_eq!(mila.state().video.share_resolution, "Half");
+    // The pictures of the stream have another size now: the window that
+    // watches draws them on a new surface, without being asked.
+    let smaller = soon(async {
+        loop {
+            let found = surface(&jonas.model, mila_id, StreamSource::Screen).await;
+            if (found.image.width(), found.image.height()) == (SCREEN.0 / 2, SCREEN.1 / 2) {
+                break found;
+            }
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await;
+    assert!(smaller != watched, "another picture of the toolkit");
+    let drawn = smaller.image.version();
+    soon(async {
+        while smaller.image.version() < drawn + 4 {
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await;
+    // The preview is what was captured, before it is scaled.
+    let preview = surface(&mila.model, mila_id, StreamSource::Screen).await;
+    assert_eq!((preview.image.width(), preview.image.height()), SCREEN);
+    assert_eq!(jonas.core.picture_counters().undrawable, 0);
+
+    // ----- The share stops, and leaves both windows -----
+    mila.dispatch(Command::ChooseShare(StreamSource::Screen));
+    for live in [mila, jonas] {
+        let state = live
+            .until("no stream any more", |state| {
+                own_room(state).is_some_and(|room| room.streams.is_empty())
+                    && state.stream_view.is_none()
+                    && !state.me.streams.screen
+            })
+            .await;
+        assert_eq!(state.share, None);
+        soon(async {
+            while !live.model.stream_surfaces().is_empty() {
+                tokio::time::sleep(POLL).await;
+            }
+        })
+        .await;
+    }
+    // Stopping one's own share, and a stream that ended while it was
+    // watched, are no news: nobody was told anything.
+    mila.settled().await;
+    jonas.settled().await;
+    assert_eq!(failures(&mila.state()), Vec::<&str>::new());
+    assert_eq!(failures(&jonas.state()), Vec::<&str>::new());
+    stage.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_share_the_party_refuses_is_one_notice() {
+    let stage = Stage::start(224).await;
+    let (mila, jonas) = (&stage.mila, &stage.jonas);
+    let jonas_id = jonas.state().me.user;
+
+    // The owner takes the permission to share a screen from everyone,
+    // through the role editor.
+    mila.dispatch(Command::ShowPartySettings(PartySettingsPage::Roles));
+    let everyone = mila
+        .until("the roles", |state| {
+            state
+                .party_admin
+                .roles
+                .list
+                .iter()
+                .any(|role| role.kind == RoleKind::Everyone)
+        })
+        .await
+        .party_admin
+        .roles
+        .list
+        .into_iter()
+        .find(|role| role.kind == RoleKind::Everyone)
+        .expect("the role every member has");
+    assert!(everyone.permissions.contains(Permissions::STREAM_SCREEN));
+    mila.dispatch(Command::Admin(AdminCommand::SelectRole(everyone.id)));
+    mila.dispatch(Command::Admin(AdminCommand::SetRolePermission(
+        Permissions::STREAM_SCREEN,
+        false,
+    )));
+    mila.dispatch(Command::Admin(AdminCommand::SaveRole));
+    mila.until("the role as the party has it now", |state| {
+        state
+            .party_admin
+            .roles
+            .get(everyone.id)
+            .is_some_and(|role| !role.permissions.contains(Permissions::STREAM_SCREEN))
+    })
+    .await;
+    mila.dispatch(Command::ClosePartySettings);
+
+    // Jonas tries: the party says no, and the window says so once, in its
+    // own words.
+    share(jonas, StreamSource::Screen).await;
+    let state = jonas
+        .until("the refusal", |state| !state.toasts.is_empty())
+        .await;
+    jonas.settled().await;
+    let state_after = jonas.state();
+    assert_eq!(
+        failures(&state_after),
+        ["Could not share your screen. You need the permission \"Share screen\" for that."],
+        "one notice: {:?}",
+        state.toasts
+    );
+    let refusal = state_after.toasts[0].id;
+    assert_eq!(state_after.share, None, "the dialog closed with the try");
+    assert!(!state_after.me.streams.screen);
+    assert!(own_room(&state_after).is_some_and(|room| room.streams.is_empty()));
+    assert!(jonas.model.stream_surfaces().is_empty());
+    assert!(
+        mila.state()
+            .voice_rooms
+            .iter()
+            .all(|room| room.streams.is_empty()),
+        "nothing reached the room"
+    );
+
+    // The camera is another permission: it goes into the room.
+    share(jonas, StreamSource::Camera).await;
+    jonas
+        .until("the camera", |state| {
+            state.me.streams.camera
+                && stream_of(state, jonas_id, StreamSource::Camera)
+                    .is_some_and(|stream| stream.quality == "144p, H.264")
+        })
+        .await;
+    mila.until("the camera of Jonas", |state| {
+        stream_of(state, jonas_id, StreamSource::Camera).is_some()
+    })
+    .await;
+    let preview = surface(&jonas.model, jonas_id, StreamSource::Camera).await;
+    assert_eq!((preview.image.width(), preview.image.height()), CAMERA);
+    // Nothing else was said: the one notice, or by now none.
+    assert!(
+        jonas.state().toasts.iter().all(|toast| toast.id == refusal),
+        "no second notice"
+    );
+    stage.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_share_that_ends_with_its_room_is_said_once() {
+    let stage = Stage::start(228).await;
+    let (mila, jonas) = (&stage.mila, &stage.jonas);
+    let mila_id = mila.state().me.user;
+
+    share(mila, StreamSource::Screen).await;
+    jonas
+        .until("the stream of Mila", |state| {
+            stream_of(state, mila_id, StreamSource::Screen)
+                .is_some_and(|stream| stream.quality == "180p, H.264")
+        })
+        .await;
+    jonas.dispatch(Command::WatchStream(mila_id));
+    let watched = surface(&jonas.model, mila_id, StreamSource::Screen).await;
+    assert_moving(&numbers(&watched, 4).await, "the watched stream");
+    drop(watched);
+    // The room is in view in both windows: going back to the tiles gives
+    // the stream back, and opening it again asks for it again.
+    jonas.dispatch(Command::ShowRoom);
+    jonas
+        .until("the tiles again", |state| state.stream_view.is_none())
+        .await;
+    soon(async {
+        while !jonas.model.stream_surfaces().is_empty() {
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await;
+    mila.until("nobody watches", |state| {
+        stream_of(state, mila_id, StreamSource::Screen).is_some_and(|stream| stream.watching == 0)
+    })
+    .await;
+    jonas.dispatch(Command::WatchStream(mila_id));
+    let watched = surface(&jonas.model, mila_id, StreamSource::Screen).await;
+    assert_moving(&numbers(&watched, 4).await, "the stream, watched again");
+
+    // Mila leaves the room without stopping her share: it ends with the
+    // room, and her window says why, once.
+    mila.dispatch(Command::LeaveRoom);
+    let state = mila
+        .until("the share that ended", |state| !state.toasts.is_empty())
+        .await;
+    assert_eq!(state.toasts.len(), 1);
+    mila.until("out of the room", |state| {
+        state.me.room.is_none() && !state.me.streams.screen
+    })
+    .await;
+    mila.settled().await;
+    assert_eq!(
+        failures(&mila.state()),
+        ["Your screen share ended. You left the room."]
+    );
+    assert!(mila.model.stream_surfaces().is_empty());
+
+    // The stream leaves the other window: its tile, the stream on show and
+    // its last picture. That is no news there.
+    let state = jonas
+        .until("no stream any more", |state| {
+            own_room(state).is_some_and(|room| room.streams.is_empty())
+                && state.stream_view.is_none()
+        })
+        .await;
+    assert_eq!(state.me.room.map(|room| room.id), Some(stage.room));
+    soon(async {
+        while !jonas.model.stream_surfaces().is_empty() {
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await;
+    jonas.settled().await;
+    assert_eq!(failures(&jonas.state()), Vec::<&str>::new());
+    stage.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn with_a_pump_the_pictures_are_given_on_the_callers_thread() {
+    let server = RealServer::start(232);
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let live = Live::with(Setup {
+        identity: Some(233),
+        name: "Mila",
+        video: Some(host()),
+        options: LiveOptions {
+            apply: ApplyOn::Pump,
+            wake: Some({
+                let wakes = Arc::clone(&wakes);
+                Arc::new(move || {
+                    wakes.fetch_add(1, Ordering::Relaxed);
+                })
+            }),
+            ..LiveOptions::default()
+        },
+        ..Setup::default()
+    })
+    .await;
+    // The window's thread applies what the driver has: this test is it.
+    let pumped = async |what: &str, wanted: &dyn Fn(&ShellState) -> bool| {
+        let deadline = tokio::time::Instant::now() + live_support::STEP;
+        loop {
+            live.core.pump();
+            let state = live.state();
+            if wanted(&state) {
+                return state;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the window never showed: {what}"
+            );
+            tokio::time::sleep(POLL).await;
+        }
+    };
+
+    live.dispatch(Command::AddPartyByAddress);
+    live.model
+        .join_address_signal()
+        .set(server.link(None).to_uri().as_str().to_owned());
+    live.model
+        .join_code_dialog_signal()
+        .set(hex(&server.claim.expect("an open claim")));
+    live.dispatch(Command::ContinueJoin);
+    let state = pumped("the party", &|state| {
+        state.party.owned && !state.voice_rooms.is_empty()
+    })
+    .await;
+    live.dispatch(Command::JoinRoom(state.voice_rooms[0].id));
+    pumped("the room", &|state| state.me.room.is_some()).await;
+    live.dispatch(Command::ChooseShare(StreamSource::Screen));
+    pumped("what can be shared", &|state| {
+        state
+            .share
+            .as_ref()
+            .is_some_and(|dialog| dialog.chosen().is_some())
+    })
+    .await;
+    let me = live.state().me.user;
+
+    // From here on nothing pumps for a while. The share starts and its
+    // pictures flow; the driver makes the surface and says so, and writes
+    // nothing of the view model from its own threads.
+    let before = wakes.load(Ordering::Relaxed);
+    live.dispatch(Command::StartSharing);
+    soon(async {
+        while wakes.load(Ordering::Relaxed) == before {
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(
+        live.model.stream_surfaces().is_empty(),
+        "no surface before the pump"
+    );
+    assert!(!live.state().me.streams.screen, "and no state");
+
+    // The window's thread takes both.
+    pumped("the share", &|state| state.me.streams.screen).await;
+    let preview = soon(async {
+        loop {
+            live.core.pump();
+            if let Some(found) = live.model.stream_surfaces().into_iter().next() {
+                break found;
+            }
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await;
+    assert_eq!((preview.owner, preview.source), (me, StreamSource::Screen));
+    // The pictures themselves need no pump: they are drawn into the
+    // surface the window has.
+    assert_moving(&numbers(&preview, 6).await, "the preview");
+
+    // Stopping takes the surface away, on the pump again.
+    live.dispatch(Command::ChooseShare(StreamSource::Screen));
+    soon(async {
+        loop {
+            live.core.pump();
+            if live.model.stream_surfaces().is_empty() && !live.state().me.streams.screen {
+                break;
+            }
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await;
+    live.core.stop().await;
+    server.shutdown().await;
+}

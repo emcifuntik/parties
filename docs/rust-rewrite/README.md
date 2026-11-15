@@ -57,8 +57,11 @@
 > flow and the first run; on fixture data, or fed by the engine through its
 > module `live`: Home, the join and trust flow, a party with its rooms and
 > members, who is speaking, devices and levels, the party's settings, the
-> chat with its files, profile pictures and the ownership claim; the
-> engine's video is not fed to the window yet). A client
+> chat with its files, profile pictures and the ownership claim, and
+> video: the streams of the room, the share dialog, one watched stream
+> with live pictures and the own preview; pictures that stay on the
+> graphics card, which the preview of a real screen capture is, are not
+> drawn yet, and nothing of video was seen in a real window). A client
 > engine joins a real server process in the server's tests.
 > `apps/parties-desktop` is the client executable for Windows (`parties`):
 > it puts the engine, the client database, the audio devices and the

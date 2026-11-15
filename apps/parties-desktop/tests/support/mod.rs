@@ -22,7 +22,7 @@ use std::sync::{Arc, OnceLock};
 
 use parties_core::{EngineConfig, ReconnectPolicy};
 use parties_desktop::paths::DataDir;
-use parties_desktop::platform::{AudioChoice, KeystoreChoice};
+use parties_desktop::platform::{AudioChoice, KeystoreChoice, VideoChoice};
 use parties_desktop::policy::Start;
 use parties_desktop::services::fake::Fakes;
 use parties_desktop::shell::{Setup, Shell};
@@ -143,7 +143,8 @@ fn quick_engine() -> EngineConfig {
 }
 
 /// What a trial start is made of: a data directory of its own, keys in a
-/// file there, silent audio. With `may_register` the fake autostart entry
+/// file there, silent audio, and test patterns in place of the screen and
+/// the camera. With `may_register` the fake autostart entry
 /// and link handler are written, as the installed client writes the real
 /// ones.
 pub fn setup(data: &Path, may_register: bool) -> Setup {
@@ -151,6 +152,7 @@ pub fn setup(data: &Path, may_register: bool) -> Setup {
         data: DataDir::custom(data.to_owned()),
         keystore: KeystoreChoice::File,
         audio: AudioChoice::Silent,
+        video: VideoChoice::Synthetic,
         start: Start::default(),
         may_register,
         engine: quick_engine(),

@@ -1,5 +1,6 @@
-//! The composition: the engine, the client database, the audio devices and
-//! the window's feed put together, with the services of the system.
+//! The composition: the engine, the client database, the audio devices,
+//! the video and the window's feed put together, with the services of the
+//! system.
 //!
 //! [`Shell::start`] is what `main` runs and what the wiring test runs: the
 //! same code with other [`Services`]. Nothing here opens a window; the
@@ -71,7 +72,7 @@ use crate::facts::{self, Facts, NotifyFor};
 use crate::hotkeys::{self, HotkeyEvent, HotkeyService, HotkeySignal};
 use crate::instance::Handover;
 use crate::paths::DataDir;
-use crate::platform::{AudioChoice, DesktopPlatform, KeystoreChoice};
+use crate::platform::{AudioChoice, DesktopPlatform, KeystoreChoice, VideoChoice};
 use crate::policy::{self, AutostartStep, Close, Start};
 use crate::services::{
     Autostart, Clipboard, CueSink, FileDialogs, FileManager, LinkHandler, Notifier, Services,
@@ -109,6 +110,8 @@ pub struct Setup {
     pub keystore: KeystoreChoice,
     /// Which audio devices the engine runs on.
     pub audio: AudioChoice,
+    /// What the engine shares and which codecs it runs on.
+    pub video: VideoChoice,
     /// How the client was started.
     pub start: Start,
     /// Whether this client may write the autostart entry and the link
@@ -881,8 +884,11 @@ impl Shell {
         };
         let (store, settings, stored_place) = opened?;
 
-        let platform: Arc<dyn PlatformServices> =
-            Arc::new(DesktopPlatform::new(keystore, setup.audio.clone()));
+        let platform: Arc<dyn PlatformServices> = Arc::new(DesktopPlatform::new(
+            keystore,
+            setup.audio.clone(),
+            setup.video.clone(),
+        ));
         let engine = Engine::with_config(Arc::clone(&platform), store, setup.engine.clone())?;
         let audio = engine.audio();
         let state = engine.state();

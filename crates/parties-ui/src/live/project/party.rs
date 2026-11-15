@@ -2,16 +2,16 @@
 //! own state.
 
 use parties_perm::Permissions;
-use parties_proto::v2::{self, ChannelKind, TrackKind, VideoCodec};
+use parties_proto::v2::{self, ChannelKind, TrackKind};
 
 use super::super::source::{PartyData, SessionKey, SessionSource, Sources};
 use super::super::text;
 use super::super::view::ViewState;
-use super::{capacity, locked, online_count};
+use super::{capacity, locked, online_count, video};
 use crate::model::{
     AdminChannel, Avatar, ChannelId, Member, MemberGroup, MemberKey, MemberList, PartyHeader,
-    PartyIcon, Presence, ProfileCard, RoleId, RoomActivity, RoomId, RoomMember, RoomRef,
-    RoomStream, SelfState, StreamSource, Streams, TextChannel, UserId, VoiceRoom,
+    PartyIcon, Presence, ProfileCard, RoleId, RoomActivity, RoomId, RoomMember, RoomRef, SelfState,
+    SharePicker, StreamSource, StreamView, TextChannel, UserId, VoiceRoom,
 };
 
 /// The presence a member's record carries. A value this version does not
@@ -34,32 +34,6 @@ pub(super) fn people_in(data: &PartyData, room: u64) -> Vec<u64> {
         }
     }
     people
-}
-
-/// What a kind of track is to the window; `None` for a microphone and for
-/// the sound of a screen, which are not streams of their own.
-fn stream_source(kind: i32) -> Option<StreamSource> {
-    match TrackKind::try_from(kind) {
-        Ok(TrackKind::Screen) => Some(StreamSource::Screen),
-        Ok(TrackKind::Camera) => Some(StreamSource::Camera),
-        Ok(TrackKind::AuxAudio) => Some(StreamSource::Music),
-        _ => None,
-    }
-}
-
-/// "1440p, AV1", from what a track says about itself.
-fn track_quality(track: &v2::Track) -> String {
-    let codec = match VideoCodec::try_from(track.codec) {
-        Ok(VideoCodec::Av1) => "AV1",
-        Ok(VideoCodec::H265) => "H.265",
-        Ok(VideoCodec::H264) => "H.264",
-        _ => "",
-    };
-    match (track.height, codec) {
-        (0, codec) => codec.to_owned(),
-        (height, "") => format!("{height}p"),
-        (height, codec) => format!("{height}p, {codec}"),
-    }
 }
 
 /// One party, as the window is about to show it.
@@ -138,28 +112,7 @@ impl<'a> PartyView<'a> {
         data.channels_of(ChannelKind::Voice)
             .into_iter()
             .map(|room| {
-                let mut streams: Vec<RoomStream> = Vec::new();
-                for track in data.tracks.values() {
-                    let Some(source) = stream_source(track.kind) else {
-                        continue;
-                    };
-                    if track.channel_id != room.id
-                        || streams.iter().any(|stream| {
-                            stream.owner == UserId(track.user_id) && stream.source == source
-                        })
-                    {
-                        continue;
-                    }
-                    streams.push(RoomStream {
-                        owner: UserId(track.user_id),
-                        source,
-                        quality: track_quality(track),
-                        // Who watches is not mirrored, and there is no frame
-                        // to preview without the video pipeline.
-                        watching: 0,
-                        preview: None,
-                    });
-                }
+                let streams = video::room_streams(data, room.id);
                 let mut members: Vec<RoomMember> = Vec::new();
                 for state in data.voice_states.values() {
                     if state.channel_id != room.id
@@ -394,14 +347,6 @@ impl<'a> PartyView<'a> {
         let data = self.data;
         let own = data.own();
         let name = PartyData::name_of(own).to_owned();
-        let mut streams = Streams::default();
-        for track in data.tracks.values() {
-            if track.session_id == data.server_session_id
-                && let Some(source) = stream_source(track.kind)
-            {
-                streams.set(source, true);
-            }
-        }
         SelfState {
             user: UserId(data.user_id),
             avatar: self.own_avatar(&name),
@@ -414,8 +359,19 @@ impl<'a> PartyView<'a> {
             latency_ms: data.latency_ms(),
             muted: data.voice.muted,
             deafened: data.voice.deafened,
-            streams,
+            streams: video::own_streams(data),
         }
+    }
+
+    /// The stream on show, while its owner shares into the user's room.
+    pub fn stream_view(&self) -> Option<StreamView> {
+        video::stream_view(self.data, self.view)
+    }
+
+    /// The share dialog, while it is open.
+    pub fn share_picker(&self) -> Option<SharePicker> {
+        let room = self.own_room()?;
+        video::share_picker(self.data, &room.name, self.view)
     }
 
     /// Whether the user may mute, kick or ban this member, as far as the

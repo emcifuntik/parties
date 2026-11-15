@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use lurq::{
     app::events::MouseEvent,
     core::{ElementRef, Signal},
+    images::ImageData,
 };
 
 use crate::{
@@ -21,8 +22,9 @@ use crate::{
         Hotkeys, IdentityCard, JoinDialog, KeyDialog, Keys, ListField, MemberList, Onboarding,
         OpenList, PartyAdmin, PartyCard, PartyHeader, PartySettingsPage, PictureCrop, Profile,
         ProfileCard, Prompt, Reconnecting, ReplyDraft, RestoreIdentity, SelfState, SettingsPage,
-        SharePicker, ShellState, StreamView, Switcher, TextChannel, Toast, TrustDialog,
-        UpdateNotice, Upload, UserId, VideoSettings, VoiceBlockMenu, VoiceRoom, VoiceSettings,
+        SharePicker, ShellState, StreamSource, StreamView, Switcher, TextChannel, Toast,
+        TrustDialog, UpdateNotice, Upload, UserId, VideoSettings, VoiceBlockMenu, VoiceRoom,
+        VoiceSettings,
     },
     theme::LightId,
 };
@@ -131,6 +133,41 @@ struct Signals {
     /// popup closes by writing `false`.
     open_list: Signal<Option<OpenList>>,
     list_open: Signal<bool>,
+    /// The live pictures of the streams on show. Not part of the state: a
+    /// frame is not state ([`ShellModel::set_stream_surfaces`]).
+    stream_surfaces: Signal<Vec<StreamSurface>>,
+}
+
+/// Where the live picture of one stream is drawn: a picture of the toolkit
+/// whose pixels its owner replaces in place, frame by frame, without the
+/// view model hearing of it. The views know a stream by who shares it and
+/// what it is.
+#[derive(Clone)]
+pub struct StreamSurface {
+    /// Who shares the stream.
+    pub owner: UserId,
+    /// A screen or a camera.
+    pub source: StreamSource,
+    /// The picture. Two surfaces with the same picture are the same.
+    pub image: ImageData,
+}
+
+impl PartialEq for StreamSurface {
+    fn eq(&self, other: &Self) -> bool {
+        self.owner == other.owner
+            && self.source == other.source
+            && self.image.id() == other.image.id()
+    }
+}
+
+impl std::fmt::Debug for StreamSurface {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StreamSurface")
+            .field("owner", &self.owner)
+            .field("source", &self.source)
+            .field("size", &(self.image.width(), self.image.height()))
+            .finish_non_exhaustive()
+    }
 }
 
 /// The texts of the party's settings that a text input owns, one value per
@@ -486,6 +523,7 @@ impl ShellModel {
             crop: Signal::new(state.crop),
             list_open: Signal::new(state.open_list.is_some()),
             open_list: Signal::new(state.open_list),
+            stream_surfaces: Signal::new(Vec::new()),
         };
         Self {
             inner: Arc::new(Inner {
@@ -1272,6 +1310,37 @@ impl ShellModel {
             // fields, whichever of the two is written first.
             voice.update(|voice| voice.input_level = level);
         }
+    }
+}
+
+impl ShellModel {
+    /// The live pictures of the streams on show, by themselves.
+    ///
+    /// A surface is not part of the state: its pixels change with every
+    /// frame of its stream, in place, and nothing here hears of it. This
+    /// is written when a stream comes on show or leaves, and when the size
+    /// of its picture changes, which makes a new picture; the views that
+    /// draw a stream are drawn again then, and only then. May be called
+    /// from any thread.
+    pub fn set_stream_surfaces(&self, surfaces: Vec<StreamSurface>) {
+        set_if_changed(&self.inner.signals.stream_surfaces, surfaces);
+    }
+
+    /// The live picture of a stream, when it has one. A view that reads it
+    /// is drawn again when the surfaces change.
+    pub fn stream_surface(&self, owner: UserId, source: StreamSource) -> Option<ImageData> {
+        self.inner.signals.stream_surfaces.with(|surfaces| {
+            surfaces
+                .iter()
+                .find(|surface| surface.owner == owner && surface.source == source)
+                .map(|surface| surface.image.clone())
+        })
+    }
+
+    /// The live pictures there are, as an owner of the state or a test
+    /// reads them: nothing follows this read.
+    pub fn stream_surfaces(&self) -> Vec<StreamSurface> {
+        self.inner.signals.stream_surfaces.get_untracked()
     }
 }
 

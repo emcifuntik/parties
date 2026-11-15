@@ -35,7 +35,9 @@ use core::time::Duration;
 use std::sync::{Arc, Mutex};
 
 use parties_audio::device::virtual_device::VirtualBackend;
-use parties_core::{Engine, EngineConfig, HeadlessPlatform, PlatformServices, ReconnectPolicy};
+use parties_core::{
+    Engine, EngineConfig, HeadlessPlatform, PlatformServices, ReconnectPolicy, VideoHost,
+};
 use parties_identity::handshake::PasswordKey;
 use parties_identity::{Host, JoinLink, PhraseV2, PublicKey, SigningKey};
 use parties_proto::codes::CloseCode;
@@ -612,6 +614,11 @@ pub struct Setup {
     /// microphone and to change the lists. Without them the client has a
     /// microphone that hears nothing and speakers nobody listens to.
     pub audio: Option<VirtualBackend>,
+    /// The video host: other test patterns than the engine's own. Without
+    /// it the client has the engine's default, which is test patterns and
+    /// the software codecs too. No test opens a screen, a camera or a
+    /// graphics card.
+    pub video: Option<VideoHost>,
 }
 
 impl Default for Setup {
@@ -623,6 +630,7 @@ impl Default for Setup {
             options: LiveOptions::default(),
             config: config(),
             audio: None,
+            video: None,
         }
     }
 }
@@ -665,6 +673,9 @@ impl Live {
         );
         if let Some(audio) = setup.audio {
             headless = headless.with_audio(audio);
+        }
+        if let Some(video) = setup.video {
+            headless = headless.with_video(video);
         }
         let platform: Arc<dyn PlatformServices> = Arc::new(headless);
         let engine = Engine::with_config(Arc::clone(&platform), store, setup.config)

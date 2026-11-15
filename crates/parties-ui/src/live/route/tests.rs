@@ -2542,12 +2542,15 @@ fn commands_without_a_source_change_nothing() {
     view.draft = "kept".to_owned();
     let before = view.clone();
     for command in [
-        Command::WatchStream(UserId(JONAS)),
-        Command::SetStreamDiagnostics(true),
+        // A second window and the whole screen are the shell's.
         Command::PopOutStream,
         Command::FullscreenStream,
+        // Nothing sends music.
         Command::ToggleStream(StreamSource::Music),
-        Command::ChooseShare(StreamSource::Screen),
+        Command::ChooseShare(StreamSource::Music),
+        // Nobody shares, and no share dialog is open.
+        Command::WatchStream(UserId(JONAS)),
+        Command::SetStreamDiagnostics(true),
         Command::SetShareKind(ShareKind::Camera),
         Command::SelectShareSource(1),
         Command::SetShareWithAudio(false),
@@ -2574,11 +2577,11 @@ fn commands_without_a_source_change_nothing() {
         Command::OpenList(ListField::NotificationSound),
         Command::OpenList(ListField::ChannelBitrate),
         Command::OpenList(ListField::CodeDefaultExpiry),
+        Command::OpenList(ListField::PickerAudioScope),
+        // Neither do the lists of a dialog that is not open.
         Command::OpenList(ListField::PickerResolution),
         Command::OpenList(ListField::PickerFrameRate),
         Command::OpenList(ListField::PickerCodec),
-        Command::OpenList(ListField::PickerAudioScope),
-        // Neither do the lists of a dialog that is not open.
         Command::OpenList(ListField::NewRoomUserLimit),
         Command::OpenList(ListField::NewCodeRole),
         Command::OpenList(ListField::PromptCodeExpires),

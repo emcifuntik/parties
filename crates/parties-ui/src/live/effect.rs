@@ -2,7 +2,11 @@
 //! ([`Outcome`]). Both are plain values, so that routing and the handling of
 //! outcomes are tested without an engine.
 
-use parties_core::{AudioSettings, ChatError, ChatMessage, KeyChange, RequestError, TransferError};
+use parties_core::video::{Codec, Scale};
+use parties_core::{
+    AudioSettings, ChatError, ChatMessage, KeyChange, RequestError, ShareEnd,
+    ShareKind as VideoKind, ShareSettings, ShareSource, ShareTargets, TransferError, VideoError,
+};
 use parties_identity::{PublicKey, Zeroizing};
 use parties_proto::v2;
 use parties_store::Settings;
@@ -109,13 +113,38 @@ pub enum Effect {
     SavePicture(Box<PictureCrop>),
     /// Go back to having no profile picture.
     RemovePicture,
+    /// List what can be shared: the share dialog opened, or asks again.
+    ListShareTargets,
+    /// Share a source into the voice room the session is in.
+    Share {
+        session: SessionKey,
+        source: ShareSource,
+        settings: ShareSettings,
+    },
+    /// Change settings of a share that runs: the Video and sharing page
+    /// changed them.
+    UpdateShare {
+        session: SessionKey,
+        kind: VideoKind,
+        change: ShareChange,
+    },
+    /// Stop a share.
+    StopShare {
+        session: SessionKey,
+        kind: VideoKind,
+    },
 }
 
 impl Effect {
     /// Whether the effect runs in its turn: one after the other, in the
     /// order they were asked for. Those are the writes to the client
-    /// database, each of which is the whole of what it writes, and what
-    /// is set of the engine's audio, which waits for nothing.
+    /// database, each of which is the whole of what it writes, what is
+    /// set of the engine's audio, which waits for nothing, and a change of
+    /// the settings of a share that runs, which is made on the settings
+    /// the change before it left.
+    ///
+    /// Starting a share is not among them: a capture may take seconds to
+    /// open, and nothing else waits for it.
     pub fn in_order(&self) -> bool {
         matches!(
             self,
@@ -128,6 +157,7 @@ impl Effect {
                 | Self::SetMonitoring(_)
                 | Self::SetUserVolume { .. }
                 | Self::SetUserMuted { .. }
+                | Self::UpdateShare { .. }
         ) || matches!(self, Self::Chat(ask) if ask.call.in_order())
     }
 
@@ -230,6 +260,68 @@ pub struct ChatKey {
     pub session: SessionKey,
     pub party: u64,
     pub channel: u64,
+}
+
+/// What changes of the settings of a share that runs: only what the Video
+/// and sharing page changed. Everything else stays as the share has it,
+/// which is what the share dialog chose.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShareChange {
+    pub scale: Option<Scale>,
+    /// The highest picture, in pixels.
+    pub max_height: Option<u32>,
+    pub fps: Option<u32>,
+    pub bitrate_bps: Option<u32>,
+    pub codec: Option<Codec>,
+}
+
+impl ShareChange {
+    /// Whether nothing changes.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The settings with the change made.
+    #[must_use]
+    pub fn applied_to(&self, mut settings: ShareSettings) -> ShareSettings {
+        if let Some(scale) = self.scale {
+            settings.scale = scale;
+        }
+        if let Some(height) = self.max_height {
+            settings.max_height = Some(height);
+        }
+        if let Some(fps) = self.fps {
+            settings.fps = fps;
+        }
+        if let Some(bitrate) = self.bitrate_bps {
+            settings.bitrate_bps = bitrate;
+        }
+        if let Some(codec) = self.codec {
+            settings.codec = codec;
+        }
+        settings
+    }
+}
+
+/// A stream of a voice room: the track, and the session whose room it is
+/// in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct StreamKey {
+    pub session: SessionKey,
+    pub track: u32,
+}
+
+/// A stream whose pictures the window draws right now, and where: the
+/// window knows a stream by who shares it and what it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShownStream {
+    pub stream: StreamKey,
+    /// Who shares it.
+    pub owner: u64,
+    /// A screen or a camera.
+    pub kind: VideoKind,
+    /// It is a share of the user: its pictures are what was captured.
+    pub own: bool,
 }
 
 /// A call of the chat of one channel.
@@ -554,6 +646,20 @@ pub enum Outcome {
     PictureSaved(Result<usize, String>),
     /// The user's picture is gone, or could not be removed.
     PictureRemoved(Result<(), String>),
+    /// What can be shared, as the engine listed it.
+    ShareTargets(ShareTargets),
+    /// Something about video was refused: "share your screen", and why.
+    VideoRefused { doing: String, error: VideoError },
+    /// The stream the window wanted to watch could not be watched.
+    WatchRefused {
+        stream: StreamKey,
+        error: VideoError,
+    },
+    /// A share of the user ended without the user stopping it.
+    ShareEnded { kind: VideoKind, reason: ShareEnd },
+    /// A stream on show delivers pictures the window cannot draw: they
+    /// live on the graphics card.
+    Undrawable { own: bool },
     /// The queue of effects is full: nothing of the command was done.
     Busy,
     /// Time passed.

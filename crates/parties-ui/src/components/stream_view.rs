@@ -3,12 +3,13 @@
 //! bar of controls along the bottom, and the people of the room in a strip
 //! under it.
 //!
-//! The picture is the last frame the room has of the stream; live video
-//! comes with the video pipeline. Picture-in-picture and full screen send
-//! their commands and nothing opens yet.
+//! The picture is the live picture of the stream while it has one
+//! ([`stream_picture`]), else the last frame the room has of it.
+//! Picture-in-picture and full screen send their commands and nothing
+//! opens yet.
 
 use lurq::{
-    components::{Column, Image, Rect, Row, Slider, Spacer, Stack},
+    components::{Column, Image, Rect, Row, Slider, Spacer, Stack, Video},
     images::{ImageKey, ImageSource},
     layout::Alignment,
     node::{CursorIcon, Element},
@@ -45,6 +46,51 @@ const DIAGNOSTICS_WIDTH: f32 = 228.0;
 const VOLUME_WIDTH: f32 = 112.0;
 /// Side of a button of the bar.
 const BAR_BUTTON: f32 = 34.0;
+
+/// The picture of a stream, filling its box: the live picture while the
+/// stream has one ([`ShellModel::stream_surface`]), which shows whatever
+/// frame its owner drew into it last, else the recent frame the room has
+/// of the stream. `whole` fits the whole picture into the box; without it
+/// the picture covers the box and is cropped, as on a tile.
+///
+/// The live picture is lurq's `Video` node: the toolkit draws it again
+/// with every frame of the display while it is on screen, and takes the
+/// pixels the surface holds then. Nothing of the component is built again
+/// for a frame.
+pub(crate) fn stream_picture(
+    model: &ShellModel,
+    stream: &RoomStream,
+    whole: bool,
+) -> Option<Element> {
+    let slug = stream.source.label().to_lowercase();
+    if let Some(live) = model.stream_surface(stream.owner, stream.source) {
+        let video = Video::new(live);
+        let video = if whole {
+            video.contain()
+        } else {
+            video.cover()
+        };
+        return Some(
+            video
+                .id(format!("stream-live-{}-{slug}", stream.owner.0))
+                .width(FILL)
+                .height(FILL)
+                .into(),
+        );
+    }
+    let preview = stream.preview.as_ref()?;
+    Some(
+        Image::from_source(
+            ImageSource::Bytes(preview.bytes.clone()),
+            ImageKey::new(preview.key),
+        )
+        .cover()
+        .id(format!("stream-still-{}-{slug}", stream.owner.0))
+        .width(FILL)
+        .height(FILL)
+        .into(),
+    )
+}
 
 /// The middle panel while a stream is watched: the stream and the strip.
 pub(crate) fn stream_view(
@@ -96,16 +142,10 @@ fn picture(
             ..tokens.well
         }
     );
-    if let Some(preview) = &stream.preview {
-        stack = stack.child(
-            Image::from_source(
-                ImageSource::Bytes(preview.bytes.clone()),
-                ImageKey::new(preview.key),
-            )
-            .cover()
-            .width(FILL)
-            .height(FILL),
-        );
+    // The whole picture of a stream that is watched: a shared screen is not
+    // cropped.
+    if let Some(picture) = stream_picture(model, stream, true) {
+        stack = stack.child(picture);
     }
     // One layer over the picture holds everything that lies on it, so that
     // no overlay covers another's buttons: the chip and the diagnostics card

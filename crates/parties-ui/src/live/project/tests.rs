@@ -3,19 +3,21 @@
 use core::time::Duration;
 use std::sync::Arc;
 
-use parties_core::{ConnectionState, DisconnectReason};
+use parties_core::video::Codec;
+use parties_core::{ConnectionState, DisconnectReason, ShareKind as VideoKind, VideoStream};
 use parties_perm::Permissions;
 use parties_proto::v2::{self, ChannelKind, TrackKind, overwrite::Target};
 
 use super::super::testing::{
     EVERYONE, GENERAL, JONAS, LOBBY, ME, MY_SESSION, NOW, channel, data, member, one_party,
-    party_data, role, sources, table, voice_state,
+    party_data, role, sources, stream, streams, table, voice_state,
 };
 use super::super::view::ViewState;
 use super::*;
 use crate::model::{
-    AdminChannel, AuditActor, AuditCategory, AuditPart, CodeStatus, MemberFilter, OverrideState,
-    RoleColor, RoleId, RoleKind, RoomActivity, RoomId, SettingsPage, StreamSource, ToastKind,
+    AdminChannel, AuditActor, AuditCategory, AuditPart, CodeStatus, CodecChoice, MemberFilter,
+    OverrideState, RoleColor, RoleId, RoleKind, RoomActivity, RoomId, SettingsPage, StreamSource,
+    ToastKind,
 };
 
 /// The window on the party with the id 1.
@@ -500,6 +502,14 @@ fn a_room_lists_who_is_in_it_and_what_they_do() {
     )]
     .into_iter()
     .collect();
+    // The room is the user's own: the session lists its streams.
+    party.streams = streams(vec![VideoStream {
+        session_id: 74,
+        codec: Some(Codec::Av1),
+        width: 2560,
+        height: 1440,
+        ..stream(5, 11, VideoKind::Screen)
+    }]);
 
     let state = project(&sources, &on_party(), NOW);
     let room = &state.voice_rooms[0];

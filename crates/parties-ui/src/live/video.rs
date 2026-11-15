@@ -1,0 +1,496 @@
+//! The pictures of a stream on their way to the screen, and what the driver
+//! remembers of a stream's statistics between two samples.
+//!
+//! Nothing here waits, and nothing here is state of the window: a frame is
+//! not state. The driver holds one [`Surface`] per stream that is on show
+//! and looks at it ([`Surface::look`]); the window draws the picture of the
+//! toolkit the surface owns ([`Surface::image`]).
+//!
+//! # The way of a picture
+//!
+//! ```text
+//! engine: picture slot (latest picture wins)
+//!    │  Surface::look: is there a newer one? one comparison
+//!    ▼
+//! I420 planes of the decoder, or of the capture ── one copy ──▶ NV12 buffer, reused
+//!                                                                  │ lurq uploads it; the shader converts
+//!                                                                  ▼
+//!                                                          the picture in the window
+//! ```
+//!
+//! - **One copy on this side**, counted ([`PictureCounters::copied`]).
+//!   The decoder's planes are I420; the toolkit takes NV12
+//!   (`lurq::images::StreamingImage`) and converts the colours in its
+//!   shader, with the BT.709 limited-range matrix the decoders of Parties
+//!   output. The copy interleaves the two chroma planes on its way, into
+//!   a buffer the toolkit hands back once it has uploaded it: no
+//!   picture-sized allocation per frame. The toolkit then uploads the
+//!   buffer, which a picture in memory cannot be spared.
+//! - **No turn per picture.** The picture of the toolkit is given new
+//!   pixels in place. The view model learns of a surface when it is made
+//!   and when the size of its stream changes; a frame changes nothing the
+//!   projection makes.
+//! - **Pictures on the graphics card are not drawn yet.** A capture of
+//!   the screen hands out a texture (`parties_encdec::Surface`), and so
+//!   would a hardware decoder that was given the renderer's device; the
+//!   toolkit cannot take a texture of another device. Such a picture is
+//!   counted ([`Look::Undrawable`], [`PictureCounters::undrawable`]) and
+//!   the stream is shown without one. Reading it back would be a copy
+//!   from the graphics card for every frame, which the rules of
+//!   `02-target-architecture.md` section 10 rule out.
+//! - **An odd size loses a line.** The toolkit's NV12 has even sides; a
+//!   picture with an odd one is drawn without its last column or row.
+
+use core::time::Duration;
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::Arc;
+
+use lurq::images::{ImageData, StreamingImage};
+use parties_core::{VideoDiagnostics, VideoFrames};
+
+use super::limits::{FREEZE_WINDOW, MAX_FREEZE_MARKS, MAX_SURFACE_SIDE};
+
+/// Writes the NV12 picture of three I420 planes into `out`, which keeps its
+/// allocation: the Y plane as it is, then the U and V planes interleaved.
+/// The planes have no padding: `width` bytes a row of Y, half of it,
+/// rounded up, a row of U and of V.
+///
+/// Returns the size of the picture written: `width` and `height` with an
+/// odd side made even by leaving its last column or row out. `None` when
+/// nothing is left of the picture then, when a side is longer than
+/// [`MAX_SURFACE_SIDE`], or when a plane is shorter than its size says;
+/// `out` is empty then.
+pub fn nv12_from_i420(
+    out: &mut Vec<u8>,
+    (y, u, v): (&[u8], &[u8], &[u8]),
+    width: u32,
+    height: u32,
+) -> Option<(u32, u32)> {
+    out.clear();
+    if width > MAX_SURFACE_SIDE || height > MAX_SURFACE_SIDE {
+        return None;
+    }
+    let (source_width, source_height) = (width as usize, height as usize);
+    let (even_width, even_height) = (source_width & !1, source_height & !1);
+    if even_width == 0 || even_height == 0 {
+        return None;
+    }
+    let chroma_stride = source_width.div_ceil(2);
+    let chroma_rows = source_height.div_ceil(2);
+    let chroma_len = chroma_stride.checked_mul(chroma_rows)?;
+    if y.len() < source_width.checked_mul(source_height)?
+        || u.len() < chroma_len
+        || v.len() < chroma_len
+    {
+        return None;
+    }
+    let luma = even_width * even_height;
+    out.reserve(luma + luma / 2);
+    if even_width == source_width {
+        out.extend_from_slice(&y[..luma]);
+    } else {
+        for row in y.chunks_exact(source_width).take(even_height) {
+            out.extend_from_slice(&row[..even_width]);
+        }
+    }
+    out.resize(luma + luma / 2, 0);
+    let rows = out[luma..]
+        .chunks_exact_mut(even_width)
+        .zip(u.chunks_exact(chroma_stride))
+        .zip(v.chunks_exact(chroma_stride));
+    for ((pairs, u_row), v_row) in rows {
+        for ((pair, u), v) in pairs.chunks_exact_mut(2).zip(u_row).zip(v_row) {
+            pair[0] = *u;
+            pair[1] = *v;
+        }
+    }
+    // Even sides of at most `MAX_SURFACE_SIDE`: both fit.
+    Some((
+        u32::try_from(even_width).ok()?,
+        u32::try_from(even_height).ok()?,
+    ))
+}
+
+/// What became of the pictures of the streams on show, counted from the
+/// start of the core ([`LiveCore::picture_counters`](super::LiveCore::picture_counters)).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PictureCounters {
+    /// Pictures copied into a surface of the window: one copy each.
+    pub copied: u64,
+    /// Pictures that were not drawn: their pixels are on the graphics
+    /// card, or they have no size the window draws.
+    pub undrawable: u64,
+}
+
+/// What a look at a surface found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Look {
+    /// No picture newer than the one that is drawn.
+    Nothing,
+    /// A new picture was drawn into the picture the window has.
+    Drawn,
+    /// A new picture was drawn into a new picture of the toolkit: the
+    /// first one of the stream, or the first of another size. The window
+    /// has to be given [`Surface::image`] again.
+    Remade,
+    /// A new picture could not be drawn: its pixels are on the graphics
+    /// card, or it has no size the window draws. `first` for the first
+    /// such picture of the surface.
+    Undrawable { first: bool },
+}
+
+/// Where the pictures of one stream on show are drawn.
+pub struct Surface {
+    frames: VideoFrames,
+    /// The generation of the slot that was looked at last.
+    seen: u64,
+    /// The picture of the toolkit, with its size. Made with the first
+    /// picture of the stream, and again when the size changes.
+    image: Option<(StreamingImage, (u32, u32))>,
+    /// A buffer that was filled and then not taken: kept for the next
+    /// picture.
+    spare: Vec<u8>,
+    drawn: u64,
+    undrawable: u64,
+}
+
+impl core::fmt::Debug for Surface {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Surface")
+            .field("size", &self.image.as_ref().map(|(_, size)| *size))
+            .field("drawn", &self.drawn)
+            .field("undrawable", &self.undrawable)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Surface {
+    /// A surface for the pictures of `frames`. Nothing is drawn until the
+    /// first look finds a picture.
+    pub fn new(frames: VideoFrames) -> Self {
+        Self {
+            frames,
+            seen: 0,
+            image: None,
+            spare: Vec::new(),
+            drawn: 0,
+            undrawable: 0,
+        }
+    }
+
+    /// The picture the window draws, once the stream has had one.
+    pub fn image(&self) -> Option<ImageData> {
+        self.image.as_ref().map(|(image, _)| image.image_data())
+    }
+
+    /// How many pictures were drawn.
+    pub const fn drawn(&self) -> u64 {
+        self.drawn
+    }
+
+    /// Whether the surface reads the slot `frames` reads: the engine makes
+    /// a new slot when a stream is given back and asked for again.
+    pub fn reads(&self, frames: &VideoFrames) -> bool {
+        match (self.frames.received(), frames.received()) {
+            (Some(mine), Some(theirs)) => Arc::ptr_eq(mine, theirs),
+            (None, None) => match (self.frames.preview(), frames.preview()) {
+                (Some(mine), Some(theirs)) => Arc::ptr_eq(mine, theirs),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// Looks for a picture that is newer than the one drawn, and draws it.
+    /// Never waits: the slot hands out a pointer.
+    pub fn look(&mut self) -> Look {
+        let Some((generation, picture)) = self.frames.newer_than(self.seen) else {
+            return Look::Nothing;
+        };
+        self.seen = generation;
+        let frame = picture.picture();
+        let size = frame.as_i420().and_then(|planes| {
+            // The buffer the toolkit is done with, or the one kept here.
+            let mut buffer = self
+                .image
+                .as_ref()
+                .and_then(|(image, _)| image.take_nv12_buffer())
+                .unwrap_or_else(|| core::mem::take(&mut self.spare));
+            let size = nv12_from_i420(
+                &mut buffer,
+                (planes.y(), planes.u(), planes.v()),
+                planes.width(),
+                planes.height(),
+            );
+            self.spare = buffer;
+            size
+        });
+        let Some(size) = size else {
+            self.undrawable += 1;
+            return Look::Undrawable {
+                first: self.undrawable == 1,
+            };
+        };
+        let pixels = core::mem::take(&mut self.spare);
+        self.drawn += 1;
+        match &self.image {
+            Some((image, current)) if *current == size => {
+                image.set_nv12(pixels);
+                Look::Drawn
+            }
+            _ => {
+                self.image = Some((StreamingImage::new_nv12(pixels, size.0, size.1), size));
+                Look::Remade
+            }
+        }
+    }
+}
+
+/// When the count of freezes of one watched stream moved. The engine counts
+/// the freezes of a stream from its start; the window says how many there
+/// were lately.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FreezeWindow {
+    /// The count at the moments it changed, oldest first: at most
+    /// [`MAX_FREEZE_MARKS`], of which at most one is older than the
+    /// window.
+    marks: VecDeque<(Duration, u64)>,
+}
+
+impl FreezeWindow {
+    /// Takes a sample: `total` freezes since the stream started, at `at`
+    /// on a clock that only goes forward.
+    pub fn record(&mut self, at: Duration, total: u64) {
+        match self.marks.back() {
+            Some((_, last)) if *last == total => {}
+            // A count that went back is another pipeline's: it starts over.
+            Some((_, last)) if *last > total => {
+                self.marks.clear();
+                self.marks.push_back((at, total));
+            }
+            _ => self.marks.push_back((at, total)),
+        }
+        // Of what is older than the window, the newest mark says what the
+        // count was when the window began.
+        let start = at.saturating_sub(FREEZE_WINDOW);
+        while self.marks.len() >= 2 && self.marks[1].0 <= start {
+            self.marks.pop_front();
+        }
+        while self.marks.len() > MAX_FREEZE_MARKS {
+            self.marks.pop_front();
+        }
+    }
+
+    /// How many freezes there were in the window that ends at `at`.
+    pub fn recent(&self, at: Duration) -> u64 {
+        let start = at.saturating_sub(FREEZE_WINDOW);
+        let Some((_, latest)) = self.marks.back() else {
+            return 0;
+        };
+        // The count when the window began: that of the newest mark at or
+        // before it, or of the first sample there was.
+        let base = self
+            .marks
+            .iter()
+            .take_while(|(marked, _)| *marked <= start)
+            .last()
+            .or_else(|| self.marks.front())
+            .map_or(0, |(_, total)| *total);
+        latest.saturating_sub(base)
+    }
+}
+
+/// The freezes of every stream the sessions watch, by session and track.
+/// It holds a window for a stream only while its session's statistics list
+/// it: at most as many as the engine has sessions times the streams one
+/// watches.
+#[derive(Clone, Debug, Default)]
+pub struct FreezeBook {
+    windows: BTreeMap<(u32, u32), FreezeWindow>,
+}
+
+impl FreezeBook {
+    /// Takes the statistics a session published at `at`.
+    pub fn sample(&mut self, session: u32, diagnostics: &VideoDiagnostics, at: Duration) {
+        self.windows
+            .retain(|(of, track), _| *of != session || diagnostics.watched(*track).is_some());
+        for stream in &diagnostics.watched {
+            self.windows
+                .entry((session, stream.track_id))
+                .or_default()
+                .record(at, stream.stats.freezes);
+        }
+    }
+
+    /// Forgets the sessions that are gone.
+    pub fn keep_sessions(&mut self, alive: impl Fn(u32) -> bool) {
+        self.windows.retain(|(session, _), _| alive(*session));
+    }
+
+    /// How often each watched stream of a session froze lately, by track.
+    pub fn recent(&self, session: u32, at: Duration) -> BTreeMap<u32, u32> {
+        self.windows
+            .range((session, u32::MIN)..=(session, u32::MAX))
+            .map(|((_, track), window)| {
+                (*track, u32::try_from(window.recent(at)).unwrap_or(u32::MAX))
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A picture whose Y samples count up, with U all `u` and V all `v`.
+    fn planes(width: usize, height: usize, u: u8, v: u8) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+        let chroma = width.div_ceil(2) * height.div_ceil(2);
+        (
+            (0..width * height).map(|at| (at % 251) as u8).collect(),
+            vec![u; chroma],
+            vec![v; chroma],
+        )
+    }
+
+    #[test]
+    fn an_even_picture_keeps_its_luma_and_interleaves_its_chroma() {
+        let (y, mut u, mut v) = planes(4, 2, 0, 0);
+        u.copy_from_slice(&[10, 11]);
+        v.copy_from_slice(&[20, 21]);
+        let mut out = vec![0xff; 3];
+        let size = nv12_from_i420(&mut out, (&y, &u, &v), 4, 2);
+        assert_eq!(size, Some((4, 2)));
+        assert_eq!(out[..8], y[..]);
+        assert_eq!(out[8..], [10, 20, 11, 21]);
+    }
+
+    #[test]
+    fn an_odd_picture_loses_its_last_column_and_row() {
+        // 5 by 3: three chroma samples a row, two chroma rows.
+        let (y, u, v) = planes(5, 3, 7, 9);
+        let mut out = Vec::new();
+        assert_eq!(nv12_from_i420(&mut out, (&y, &u, &v), 5, 3), Some((4, 2)));
+        assert_eq!(out.len(), 4 * 2 + 4);
+        assert_eq!(out[..4], y[..4]);
+        assert_eq!(out[4..8], y[5..9]);
+        assert_eq!(out[8..], [7, 9, 7, 9]);
+    }
+
+    #[test]
+    fn what_is_no_picture_is_refused() {
+        let (y, u, v) = planes(4, 4, 1, 2);
+        let mut out = vec![1, 2, 3];
+        // A side of one pixel leaves nothing.
+        assert_eq!(nv12_from_i420(&mut out, (&y, &u, &v), 1, 4), None);
+        assert!(out.is_empty());
+        assert_eq!(nv12_from_i420(&mut out, (&y, &u, &v), 4, 0), None);
+        // Planes shorter than the size says.
+        assert_eq!(nv12_from_i420(&mut out, (&y[..15], &u, &v), 4, 4), None);
+        assert_eq!(nv12_from_i420(&mut out, (&y, &u[..3], &v), 4, 4), None);
+        assert_eq!(nv12_from_i420(&mut out, (&y, &u, &v[..3]), 4, 4), None);
+        // A size no codec makes.
+        assert_eq!(
+            nv12_from_i420(&mut out, (&y, &u, &v), MAX_SURFACE_SIDE + 2, 2),
+            None
+        );
+        assert_eq!(
+            nv12_from_i420(&mut out, (&y, &u, &v), u32::MAX, u32::MAX),
+            None
+        );
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn the_buffer_is_reused() {
+        let (y, u, v) = planes(64, 36, 3, 4);
+        let mut out = Vec::new();
+        nv12_from_i420(&mut out, (&y, &u, &v), 64, 36).expect("a picture");
+        let (pointer, capacity) = (out.as_ptr(), out.capacity());
+        nv12_from_i420(&mut out, (&y, &u, &v), 64, 36).expect("a picture");
+        assert_eq!((out.as_ptr(), out.capacity()), (pointer, capacity));
+    }
+
+    const fn minutes(minutes: u64) -> Duration {
+        Duration::from_secs(minutes * 60)
+    }
+
+    #[test]
+    fn freezes_are_counted_over_the_last_five_minutes() {
+        let mut window = FreezeWindow::default();
+        assert_eq!(window.recent(minutes(1)), 0);
+        // The stream had frozen twice before the window looked.
+        window.record(minutes(10), 2);
+        assert_eq!(
+            window.recent(minutes(10)),
+            0,
+            "what was before is not lately"
+        );
+        window.record(minutes(11), 3);
+        window.record(minutes(12), 3);
+        window.record(minutes(13), 5);
+        assert_eq!(window.recent(minutes(13)), 3);
+        // Five minutes on, the freeze of minute 11 is not lately any more.
+        assert_eq!(window.recent(minutes(16) + Duration::from_secs(1)), 2);
+        window.record(minutes(19), 5);
+        assert_eq!(window.recent(minutes(19)), 0);
+        // What is older than the window is one mark.
+        assert!(window.marks.len() <= 2, "{:?}", window.marks);
+    }
+
+    #[test]
+    fn a_count_that_starts_over_is_another_stream() {
+        let mut window = FreezeWindow::default();
+        window.record(minutes(1), 9);
+        window.record(minutes(2), 1);
+        assert_eq!(window.recent(minutes(2)), 0);
+        window.record(minutes(3), 2);
+        assert_eq!(window.recent(minutes(3)), 1);
+    }
+
+    #[test]
+    fn the_marks_are_bounded() {
+        let mut window = FreezeWindow::default();
+        for step in 0..1000_u64 {
+            window.record(Duration::from_millis(step * 100), step);
+        }
+        assert_eq!(window.marks.len(), MAX_FREEZE_MARKS);
+        // Fewer than there were: the oldest marks are gone.
+        assert_eq!(
+            window.recent(Duration::from_secs(100)),
+            (MAX_FREEZE_MARKS - 1) as u64
+        );
+    }
+
+    #[test]
+    fn the_book_holds_what_the_statistics_list() {
+        use parties_core::video::ReceiveStats;
+        use parties_core::{ShareKind, WatchedStream};
+
+        let watched = |track_id: u32, freezes: u64| WatchedStream {
+            track_id,
+            kind: ShareKind::Screen,
+            user_id: 8,
+            stats: ReceiveStats {
+                freezes,
+                ..ReceiveStats::default()
+            },
+        };
+        let sample = |streams: Vec<WatchedStream>| VideoDiagnostics {
+            watched: streams,
+            ..VideoDiagnostics::default()
+        };
+        let mut book = FreezeBook::default();
+        book.sample(1, &sample(vec![watched(5, 0), watched(6, 4)]), minutes(1));
+        book.sample(2, &sample(vec![watched(5, 1)]), minutes(1));
+        book.sample(1, &sample(vec![watched(5, 2), watched(6, 4)]), minutes(2));
+        assert_eq!(book.recent(1, minutes(2)), BTreeMap::from([(5, 2), (6, 0)]));
+        assert_eq!(book.recent(2, minutes(2)), BTreeMap::from([(5, 0)]));
+        // A stream that is not watched any more leaves; the other session
+        // keeps its own.
+        book.sample(1, &sample(vec![watched(6, 4)]), minutes(3));
+        assert_eq!(book.recent(1, minutes(3)), BTreeMap::from([(6, 0)]));
+        assert_eq!(book.recent(2, minutes(3)).len(), 1);
+        book.keep_sessions(|session| session == 1);
+        assert!(book.recent(2, minutes(3)).is_empty());
+    }
+}

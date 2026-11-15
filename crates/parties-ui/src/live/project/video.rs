@@ -1,0 +1,625 @@
+//! Video as the window shows it: what is shared into a room, the stream on
+//! show with its numbers, and the share dialog.
+//!
+//! The pictures themselves are not here: a frame is not state. They reach
+//! the screen on their own way (`super::super::video`).
+
+use parties_core::video::Codec;
+use parties_core::{ShareKind as VideoKind, SharePhase, VideoStream};
+use parties_proto::v2::{self, TrackKind, VideoCodec};
+use parties_store::settings as stored;
+
+use super::super::lists;
+use super::super::source::{PartyData, Sources};
+use super::super::text;
+use super::super::view::{SharePick, ViewState};
+use crate::model::{
+    CodecChoice, RoomStream, ShareKind, SharePicker, ShareSource, StreamSource, StreamStats,
+    StreamView, Streams, UserId,
+};
+
+/// What stands where a number does not apply: the decode time of the
+/// user's own stream, which nothing decodes.
+const NOT_APPLICABLE: &str = "\u{2014}";
+
+/// What the stream view says about the quality asked for. The engine asks
+/// for none: a stream is watched as its publisher sends it.
+const QUALITY: &str = "Source";
+
+/// What a kind of video is to the window.
+pub(in crate::live) const fn stream_source(kind: VideoKind) -> StreamSource {
+    match kind {
+        VideoKind::Screen => StreamSource::Screen,
+        VideoKind::Camera => StreamSource::Camera,
+    }
+}
+
+/// What a kind of track is to the window; `None` for a microphone and for
+/// the sound of a screen, which are not streams of their own.
+fn track_source(kind: i32) -> Option<StreamSource> {
+    match TrackKind::try_from(kind) {
+        Ok(TrackKind::Screen) => Some(StreamSource::Screen),
+        Ok(TrackKind::Camera) => Some(StreamSource::Camera),
+        Ok(TrackKind::AuxAudio) => Some(StreamSource::Music),
+        _ => None,
+    }
+}
+
+const fn codec_name(codec: Codec) -> &'static str {
+    match codec {
+        Codec::Av1 => "AV1",
+        Codec::H265 => "H.265",
+        Codec::H264 => "H.264",
+    }
+}
+
+/// "1440p, AV1", from what a track says about itself.
+fn track_quality(track: &v2::Track) -> String {
+    let codec = match VideoCodec::try_from(track.codec) {
+        Ok(VideoCodec::Av1) => "AV1",
+        Ok(VideoCodec::H265) => "H.265",
+        Ok(VideoCodec::H264) => "H.264",
+        _ => "",
+    };
+    match (track.height, codec) {
+        (0, codec) => codec.to_owned(),
+        (height, "") => format!("{height}p"),
+        (height, codec) => format!("{height}p, {codec}"),
+    }
+}
+
+/// "720p, H.264" once the publisher has said what it sends; "Starting"
+/// until then. The wire announces no frame rate.
+fn stream_quality(stream: &VideoStream) -> String {
+    match (stream.live, stream.codec) {
+        (false, _) => "Starting".to_owned(),
+        (true, Some(codec)) => format!("{}p, {}", stream.height, codec_name(codec)),
+        (true, None) => format!("{}p", stream.height),
+    }
+}
+
+/// What is shared into a room.
+///
+/// The room the user is in lists the streams the session mirrors: who
+/// shares what, what was announced, and for the user's own streams how
+/// many watch. Every other room lists what the tracks of the party say,
+/// which is who shares what. Music is a track and no video stream: it
+/// comes from the tracks in both.
+pub(super) fn room_streams(data: &PartyData, room: u64) -> Vec<RoomStream> {
+    let mut streams: Vec<RoomStream> = Vec::new();
+    let own_room = data.own_room() == Some(room);
+    if own_room {
+        for stream in data.room_streams() {
+            let (owner, source) = (UserId(stream.user_id), stream_source(stream.kind));
+            // The window knows a stream by who shares it and what it is:
+            // a second session of a member with the same kind is the same
+            // tile.
+            if streams
+                .iter()
+                .any(|listed| listed.owner == owner && listed.source == source)
+            {
+                continue;
+            }
+            streams.push(RoomStream {
+                owner,
+                source,
+                quality: stream_quality(stream),
+                // The party tells only the publisher who watches.
+                watching: stream.viewers.unwrap_or(0),
+                // The picture of a stream is not state.
+                preview: None,
+            });
+        }
+    }
+    for track in data.tracks.values() {
+        let Some(source) = track_source(track.kind) else {
+            continue;
+        };
+        if track.channel_id != room
+            || (own_room && source != StreamSource::Music)
+            || streams
+                .iter()
+                .any(|stream| stream.owner == UserId(track.user_id) && stream.source == source)
+        {
+            continue;
+        }
+        streams.push(RoomStream {
+            owner: UserId(track.user_id),
+            source,
+            quality: track_quality(track),
+            watching: 0,
+            preview: None,
+        });
+    }
+    streams
+}
+
+/// Which of the user's sources are shared: a share counts from the moment
+/// it was asked for, so that a second press stops it. Music is a track of
+/// this connection.
+pub(super) fn own_streams(data: &PartyData) -> Streams {
+    let mut streams = Streams::default();
+    for share in data.shares.values() {
+        streams.set(stream_source(share.kind), true);
+    }
+    for track in data.tracks.values() {
+        if track.session_id == data.server_session_id
+            && track_source(track.kind) == Some(StreamSource::Music)
+        {
+            streams.set(StreamSource::Music, true);
+        }
+    }
+    streams
+}
+
+/// "2 freezes in the last 5 min"; empty when there were none.
+fn freezes_text(freezes: u32) -> String {
+    match freezes {
+        0 => String::new(),
+        1 => "1 freeze in the last 5 min".to_owned(),
+        freezes => format!("{freezes} freezes in the last 5 min"),
+    }
+}
+
+/// The round-trip time of the session's connection.
+fn round_trip(data: &PartyData) -> String {
+    data.latency_ms()
+        .map_or_else(|| NOT_APPLICABLE.to_owned(), |ms| format!("{ms} ms"))
+}
+
+/// The numbers of the diagnostics card for a stream of the room.
+///
+/// A watched stream shows what its receive pipeline measured; the loss is
+/// the session's: of the frames the party began to send for the streams it
+/// watches, the share that did not arrive whole. The user's own stream
+/// shows what its send pipeline measured, and no decode time: nothing
+/// decodes it.
+fn stream_stats(data: &PartyData, stream: &VideoStream) -> StreamStats {
+    let video = &data.video;
+    if stream.own {
+        let sent = video.diagnostics.sent(stream.kind);
+        let stats = sent.map(|sent| sent.stats).unwrap_or_default();
+        return StreamStats {
+            fps: whole(stats.fps_sent),
+            bitrate: text::bitrate(stats.bitrate_sent_bps),
+            jitter: NOT_APPLICABLE.to_owned(),
+            loss: text::percent(stats.controller.loss_ratio),
+            decode: NOT_APPLICABLE.to_owned(),
+            rtt: match stats.controller.rtt_us {
+                0 => round_trip(data),
+                micros => text::whole_millis(i64::from(micros)),
+            },
+            freezes: String::new(),
+        };
+    }
+    let stats = video
+        .diagnostics
+        .watched(stream.track_id)
+        .map(|watched| watched.stats)
+        .unwrap_or_default();
+    let counters = &video.diagnostics.counters;
+    let begun = counters
+        .frames_received
+        .saturating_add(counters.frames_aborted);
+    let lost = if begun == 0 {
+        0.0
+    } else {
+        counters.frames_aborted as f64 / begun as f64
+    };
+    let recent = video
+        .recent_freezes
+        .get(&stream.track_id)
+        .copied()
+        .unwrap_or(0);
+    StreamStats {
+        fps: whole(stats.fps_decoded),
+        bitrate: text::bitrate(stats.bitrate_received_bps),
+        jitter: text::whole_millis(stats.router.playout_delay_us),
+        loss: text::percent(lost),
+        decode: text::fine_millis(stats.decode_mean_us),
+        rtt: round_trip(data),
+        // A freeze that has not ended is not counted yet, and is one.
+        freezes: freezes_text(recent.saturating_add(u32::from(stats.frozen))),
+    }
+}
+
+/// A rate as a whole number.
+fn whole(rate: f64) -> u32 {
+    if rate.is_finite() {
+        rate.round().clamp(0.0, f64::from(u32::MAX)) as u32
+    } else {
+        0
+    }
+}
+
+/// The stream on show: the one the user opened, while its owner still
+/// shares into the room the user is in.
+pub(super) fn stream_view(data: &PartyData, view: &ViewState) -> Option<StreamView> {
+    let shown = view.stream?;
+    if !data.in_room() {
+        return None;
+    }
+    let stream = data.stream_of(shown.owner)?;
+    Some(StreamView {
+        owner: UserId(stream.user_id),
+        // The sound of a stream is not played yet: the slider is the
+        // window's own.
+        volume: shown.volume,
+        quality: QUALITY.to_owned(),
+        diagnostics_open: shown.diagnostics,
+        stats: stream_stats(data, stream),
+    })
+}
+
+/// The codec choice as the window names it.
+pub(in crate::live) const fn codec_choice(codec: stored::CodecChoice) -> CodecChoice {
+    match codec {
+        stored::CodecChoice::Automatic => CodecChoice::Automatic,
+        stored::CodecChoice::Av1 => CodecChoice::Av1,
+        stored::CodecChoice::H265 => CodecChoice::H265,
+        stored::CodecChoice::H264 => CodecChoice::H264,
+    }
+}
+
+/// What the format lists of the share dialog show: the size and the frame
+/// rate of what the tab lists.
+pub(in crate::live) fn picker_resolution(pick: &SharePick) -> String {
+    match pick.tab {
+        ShareKind::Camera => lists::camera_resolution_label(pick.camera_resolution),
+        ShareKind::Screen | ShareKind::Window => lists::share_scale_label(pick.scale).to_owned(),
+    }
+}
+
+/// See [`picker_resolution`].
+pub(in crate::live) fn picker_frame_rate(pick: &SharePick) -> String {
+    lists::frame_rate_label(match pick.tab {
+        ShareKind::Camera => pick.camera_rate,
+        ShareKind::Screen | ShareKind::Window => pick.share_rate,
+    })
+}
+
+/// The share dialog, while it is open and the user is in a room to share
+/// into.
+pub(super) fn share_picker(data: &PartyData, room: &str, view: &ViewState) -> Option<SharePicker> {
+    let pick = view.share.as_ref()?;
+    if !data.in_room() {
+        return None;
+    }
+    Some(SharePicker {
+        room: room.to_owned(),
+        tab: pick.tab,
+        sources: pick
+            .targets
+            .iter()
+            .map(|target| ShareSource {
+                id: target.id,
+                kind: target.kind,
+                title: target.title.clone(),
+                detail: target.detail.clone(),
+                // The engine has no picture of what is not shared yet.
+                preview: None,
+            })
+            .collect(),
+        selected: pick.selected,
+        resolution: picker_resolution(pick),
+        frame_rate: picker_frame_rate(pick),
+        codec: codec_choice(pick.codec).label().to_owned(),
+        // A camera is shared without sound.
+        share_audio: pick.audio && pick.tab != ShareKind::Camera,
+        // The engine has one scope: the sound of what is shared.
+        audio_scope: String::new(),
+    })
+}
+
+/// The encoder the Video and sharing page names: the one of a share that
+/// runs, "OpenH264, software". Empty while nothing is shared: no encoder
+/// is looked for before one is needed.
+pub(super) fn encoder(sources: &Sources) -> String {
+    sources
+        .sessions
+        .iter()
+        .filter(|session| {
+            session
+                .data
+                .shares
+                .values()
+                .any(|share| share.phase == SharePhase::Live)
+        })
+        .flat_map(|session| &session.data.video.diagnostics.sent)
+        .find_map(|sent| {
+            let encoder = sent.stats.encoder?;
+            Some(format!(
+                "{}, {}",
+                encoder.backend,
+                if sent.hardware() {
+                    "hardware"
+                } else {
+                    "software"
+                }
+            ))
+        })
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use parties_core::video::{ReceiveStats, SendStats};
+    use parties_core::{SentStream, VideoCounters, VideoDiagnostics, WatchState, WatchedStream};
+
+    use super::super::super::source::VideoData;
+    use super::super::super::testing::{
+        JONAS, LOBBY, ME, NOW, data, in_lobby, one_party, share, stream, voice_state,
+    };
+    use super::super::super::view::StreamOnShow;
+    use super::super::project;
+    use super::*;
+    use crate::model::{PartyId, RoomActivity, View};
+
+    /// The window on the party with the id 1.
+    fn on_party() -> ViewState {
+        let mut view = ViewState::new(true, "Mila");
+        view.front = Some(1);
+        view.view = View::Party(PartyId(1));
+        view
+    }
+
+    #[test]
+    fn the_room_the_user_is_in_lists_the_streams_the_session_mirrors() {
+        let mut sources = one_party();
+        let mut starting = stream(9, 11, VideoKind::Camera);
+        starting.live = false;
+        starting.codec = None;
+        (starting.width, starting.height) = (0, 0);
+        in_lobby(
+            data(&mut sources),
+            vec![(VideoKind::Screen, 3)],
+            vec![
+                // Out of order, and Jonas with a camera and a screen.
+                stream(8, JONAS, VideoKind::Camera),
+                starting,
+                stream(12, JONAS, VideoKind::Screen),
+            ],
+        );
+        // Three people watch the user's screen.
+        let party = data(&mut sources);
+        party.streams = party
+            .streams
+            .values()
+            .map(|row| {
+                let mut row = VideoStream::clone(row);
+                if row.own {
+                    row.viewers = Some(3);
+                }
+                (row.track_id, row)
+            })
+            .collect();
+
+        let state = project(&sources, &on_party(), NOW);
+        let room = &state.voice_rooms[0];
+        let listed: Vec<_> = room
+            .streams
+            .iter()
+            .map(|stream| {
+                (
+                    stream.owner.0,
+                    stream.source,
+                    stream.quality.as_str(),
+                    stream.watching,
+                )
+            })
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                // By who shares, a screen before a camera.
+                (ME, StreamSource::Screen, "720p, H.264", 3),
+                (JONAS, StreamSource::Screen, "720p, H.264", 0),
+                (JONAS, StreamSource::Camera, "720p, H.264", 0),
+                (11, StreamSource::Camera, "Starting", 0),
+            ]
+        );
+        assert!(room.streams.iter().all(|stream| stream.preview.is_none()));
+        // The user's own row of the Stream menu is lit, and whoever shares
+        // a screen is marked in the channel list.
+        assert!(state.me.streams.screen && !state.me.streams.camera);
+        let jonas = room
+            .members
+            .iter()
+            .find(|member| member.user.0 == JONAS)
+            .expect("Jonas is in the room");
+        assert_eq!(jonas.activity, RoomActivity::SharingScreen);
+    }
+
+    #[test]
+    fn another_room_lists_what_the_tracks_say() {
+        let mut sources = one_party();
+        let party = data(&mut sources);
+        party.voice_states = [(71, voice_state(71, JONAS, LOBBY))].into_iter().collect();
+        party.tracks = [(
+            5,
+            v2::Track {
+                id: 5,
+                kind: TrackKind::Camera as i32,
+                session_id: 71,
+                user_id: JONAS,
+                channel_id: LOBBY,
+                codec: VideoCodec::H265 as i32,
+                height: 480,
+                ..v2::Track::default()
+            },
+        )]
+        .into_iter()
+        .collect();
+        let state = project(&sources, &on_party(), NOW);
+        let streams = &state.voice_rooms[0].streams;
+        assert_eq!(streams.len(), 1);
+        assert_eq!(
+            (
+                streams[0].owner.0,
+                streams[0].source,
+                streams[0].quality.as_str()
+            ),
+            (JONAS, StreamSource::Camera, "480p, H.265")
+        );
+        // Nothing of it can be opened from outside the room.
+        let mut view = on_party();
+        view.stream = Some(StreamOnShow {
+            diagnostics: true,
+            ..StreamOnShow::new(JONAS)
+        });
+        assert_eq!(project(&sources, &view, NOW).stream_view, None);
+    }
+
+    #[test]
+    fn a_share_counts_from_the_moment_it_was_asked_for() {
+        let mut sources = one_party();
+        in_lobby(data(&mut sources), vec![(VideoKind::Camera, 6)], Vec::new());
+        let party = data(&mut sources);
+        let (mut starting, _) = share(VideoKind::Camera, 6);
+        starting.phase = SharePhase::Starting;
+        starting.track_id = None;
+        party.shares = [(VideoKind::Camera, starting)].into_iter().collect();
+        party.streams = parties_core::Table::default();
+        let state = project(&sources, &on_party(), NOW);
+        assert!(state.me.streams.camera, "a second press stops it");
+        assert!(state.voice_rooms[0].streams.is_empty());
+        assert_eq!(state.video.encoder, "", "no encoder before it is live");
+    }
+
+    #[test]
+    fn the_card_of_a_watched_stream_shows_what_its_pipeline_measured() {
+        let mut sources = one_party();
+        let mut watched = stream(5, JONAS, VideoKind::Screen);
+        watched.watch = WatchState::Watching;
+        in_lobby(data(&mut sources), Vec::new(), vec![watched]);
+        let party = data(&mut sources);
+        party.rtt = Some(core::time::Duration::from_millis(24));
+        let mut stats = ReceiveStats {
+            fps_decoded: 59.6,
+            bitrate_received_bps: 8_240_000.0,
+            decode_mean_us: 2_140,
+            freezes: 40,
+            ..ReceiveStats::default()
+        };
+        stats.router.playout_delay_us = 3_400;
+        party.video.diagnostics = Arc::new(VideoDiagnostics {
+            watched: vec![WatchedStream {
+                track_id: 5,
+                kind: VideoKind::Screen,
+                user_id: JONAS,
+                stats,
+            }],
+            counters: VideoCounters {
+                frames_received: 996,
+                frames_aborted: 4,
+                ..VideoCounters::default()
+            },
+            ..VideoDiagnostics::default()
+        });
+        party.video.recent_freezes = [(5, 2)].into_iter().collect();
+
+        let mut view = on_party();
+        view.stream = Some(StreamOnShow {
+            diagnostics: true,
+            ..StreamOnShow::new(JONAS)
+        });
+        let shown = project(&sources, &view, NOW)
+            .stream_view
+            .expect("the stream is on show");
+        assert_eq!((shown.volume, shown.quality.as_str()), (100, "Source"));
+        assert!(shown.diagnostics_open);
+        assert_eq!(
+            shown.stats,
+            StreamStats {
+                fps: 60,
+                bitrate: "8.2 Mbps".to_owned(),
+                jitter: "3 ms".to_owned(),
+                loss: "0.4 %".to_owned(),
+                decode: "2.1 ms".to_owned(),
+                rtt: "24 ms".to_owned(),
+                // Lately, not since the stream began.
+                freezes: "2 freezes in the last 5 min".to_owned(),
+            }
+        );
+
+        // Before the first sample there is nothing to show, and nothing
+        // made up.
+        let party = data(&mut sources);
+        party.rtt = None;
+        party.video = VideoData::default();
+        let empty = project(&sources, &view, NOW).stream_view.unwrap().stats;
+        assert_eq!(
+            (
+                empty.fps,
+                empty.bitrate.as_str(),
+                empty.loss.as_str(),
+                empty.rtt.as_str(),
+                empty.freezes.as_str()
+            ),
+            (0, "0 kbps", "0.0 %", "\u{2014}", "")
+        );
+        // A freeze that has not ended is one, and a number that is none
+        // reads as nothing.
+        data(&mut sources).video.diagnostics = Arc::new(VideoDiagnostics {
+            watched: vec![WatchedStream {
+                track_id: 5,
+                kind: VideoKind::Screen,
+                user_id: JONAS,
+                stats: ReceiveStats {
+                    frozen: true,
+                    fps_decoded: f64::NAN,
+                    ..ReceiveStats::default()
+                },
+            }],
+            ..VideoDiagnostics::default()
+        });
+        let frozen = project(&sources, &view, NOW).stream_view.unwrap().stats;
+        assert_eq!(
+            (frozen.fps, frozen.freezes.as_str()),
+            (0, "1 freeze in the last 5 min")
+        );
+    }
+
+    #[test]
+    fn the_users_own_stream_shows_what_is_sent() {
+        let mut sources = one_party();
+        in_lobby(data(&mut sources), vec![(VideoKind::Screen, 7)], Vec::new());
+        let mut stats = SendStats {
+            fps_sent: 30.2,
+            bitrate_sent_bps: 640_400.0,
+            ..SendStats::default()
+        };
+        stats.controller.loss_ratio = 0.015;
+        stats.controller.rtt_us = 31_600;
+        data(&mut sources).video.diagnostics = Arc::new(VideoDiagnostics {
+            sent: vec![SentStream {
+                track_id: 7,
+                kind: VideoKind::Screen,
+                stats,
+            }],
+            ..VideoDiagnostics::default()
+        });
+        let mut view = on_party();
+        view.stream = Some(StreamOnShow::new(ME));
+        let state = project(&sources, &view, NOW);
+        let shown = state.stream_view.expect("the user's own stream");
+        assert_eq!(shown.owner.0, ME);
+        assert_eq!(
+            shown.stats,
+            StreamStats {
+                fps: 30,
+                bitrate: "640 kbps".to_owned(),
+                // Nothing decodes it, and nothing delays it.
+                jitter: "\u{2014}".to_owned(),
+                loss: "1.5 %".to_owned(),
+                decode: "\u{2014}".to_owned(),
+                rtt: "32 ms".to_owned(),
+                freezes: String::new(),
+            }
+        );
+        // Statistics without an encoder name none.
+        assert_eq!(state.video.encoder, "");
+    }
+}

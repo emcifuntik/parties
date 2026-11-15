@@ -485,7 +485,7 @@ most of them in lurq itself:
 
 | Gap | Why it matters | Work |
 |---|---|---|
-| Showing a GPU texture the app already owns | The documented video path (`StreamingImage`) uploads an RGBA buffer on every change: a conversion, a copy and an upload per frame, against the rules in [02](02-target-architecture.md) section 10 | An image source backed by an external texture (D3D12 resource, Metal texture) in both renderers, sampling NV12 directly so colour conversion happens in the shader |
+| Showing a GPU texture the app already owns | The documented video path (`StreamingImage`) takes pixels in memory and uploads them on every change. Since 0.61 it takes NV12 and converts the colours in its shader, which the window uses for the pictures that are in memory (section 6.4): one copy into a reused buffer and one upload per picture. A picture that is already a texture can only go that way by being read back, against the rules in [02](02-target-architecture.md) section 10, so the window does not show such pictures yet | An image source backed by an external texture (D3D12 resource, Metal texture) in both renderers, sampling NV12 directly so colour conversion happens in the shader |
 | One GPU device for UI and video | A decoder's texture can only be sampled without a copy on the device that owns it | Let the application supply the device and queue, or hand out the renderer's |
 | iOS | Only desktop shells are documented; nothing on touch, safe areas or the software keyboard | lurq allows custom shells that drive the tree themselves: a UIKit and Metal shell with touch input, safe-area insets and keyboard handling |
 | Accessibility | A public product needs screen-reader support; lurq has a semantic tree (used by its MCP server) but no platform accessibility | Map that tree to UI Automation on Windows and to the Apple accessibility interfaces |
@@ -545,7 +545,8 @@ room and for every stream, in lurq's grid; from two streams on, a grid of
 two columns of stream tiles in the shape of a picture, in the middle of the
 panel, where a click watches a stream and the header says what is live), with the view of a watched stream
 (the stream over the panel, its diagnostics card and bar of controls, the
-people in a strip under it; the picture is a still until video exists).
+people in a strip under it; on fixture data the picture is a still, and fed
+by the engine it is the live picture of the stream, section 6.4).
 Home's two buttons open the "Join a party" dialog over a scrim (address, the
 ten boxes of the join code filled through one invisible text input, the name
 in the party, the refusal of a code), and Continue leads to the check of the
@@ -696,8 +697,9 @@ frame of copying each text into the draw list (a public type owns a `String`);
 shaping of newly visible text on the UI thread; and the native DX12 renderer
 uploading the whole glyph atlas on every change.
 
-Until texture import exists, video can run through `StreamingImage` for
-development only; it is not a shipping path.
+Until texture import exists, video runs through `StreamingImage`, which
+the window does for pictures in memory (section 6.4). For pictures on the
+GPU it is not a shipping path: they would have to be read back.
 
 Readiness checklist, to pass before the video phase ends:
 
@@ -835,12 +837,59 @@ has four parts, three of them pure:
 - **The ownership claim** of a new server is typed into the field of the
   join code: 64 hexadecimal digits are a claim token. It goes with one
   connect, leaves the field with that attempt, and is kept in no state.
+- **Streams are state, frames are not.** The room the user is in lists
+  the streams the session mirrors (who shares what, what was announced,
+  and for the user's own how many watch); every other room lists who
+  shares what from the tracks of the party. The window watches one
+  stream, the one the user opened, which fills the room in place of its
+  tiles; like the chat that is open it is a wish a task of the driver
+  follows, and the stream that left the show is given back. The engine
+  would watch sixteen. The window's commands name a member, not a stream:
+  of a member who shares a screen and a camera it opens the screen.
+- **Pictures.** A task of the driver copies the pictures of the streams
+  on show (the watched one, or else the user's own shares on their tiles,
+  which are what was captured) from the picture slots of the engine into
+  pictures of the toolkit: lurq's `StreamingImage` in NV12, drawn by its
+  `Video` node, with the colours converted in the shader. It is one copy
+  a picture, from the I420 planes into a buffer the toolkit hands back,
+  on a thread of the runtime, and it is counted. The view model hears of
+  a surface when a stream comes on show, leaves or changes its size, and
+  never of a frame: no turn runs for one and nothing is projected.
+  Nothing is copied while the room is not in view. The slots of the
+  engine do not say when a picture arrives, so the task looks at them
+  every 4 ms while a stream is on show and not at all otherwise.
+  **Open:** a picture that lives on the graphics card is not drawn: lurq
+  cannot take a texture of another device (section 6.1). Such a stream
+  is shown without a picture, and the window says so once. Today that is
+  the user's own preview of a captured screen or window, which is a
+  Direct3D 11 texture. Every decoder hands out pictures in memory as long
+  as the engine gives it no render device, and so do the cameras; once
+  decoders output textures, watched streams are in the same place. And a
+  picture slot that could be waited on would remove the looking.
+- **Sharing.** A row of the Stream menu stops a share that runs, and
+  otherwise opens the share dialog, for which the engine lists what there
+  is: screens, windows, cameras, or the test patterns of a client without
+  capture devices. What it listed is kept in the view state, bounded; a
+  window's title is text of another program, cut and shown. The dialog
+  starts from the formats of the Video and sharing page, and what is
+  chosen in it is this share's own. While a share runs, a change of the
+  page (frame rate, size, bitrate, the preferred codec) changes the
+  share: only what was changed, so that what the dialog chose stays. A
+  share that ended without the user is said once, with its reason, from
+  the session's changes; a refusal of the party or of a role limit is one
+  notice in the window's words.
+- **The statistics of the video** take a turn only while they are on
+  show: the diagnostics card of the stream, and the encoder the Video and
+  sharing page names while a share runs. The freezes "of the last five
+  minutes" are counted by the driver from every sample; the engine counts
+  them from the start of a stream.
 - **No source yet.** What the window shows that nothing can give yet
-  (streams, the server query, cameras, the microphone and output tests,
-  passkeys and hardware keys, reactions beyond the two the model draws,
-  previews of images, mentions) is listed in one table in the
-  documentation of the module, with the neutral value it shows. A list
-  with no source does not open.
+  (pictures on the graphics card, the sound of a stream, a second window
+  for one, the server query, a camera chosen ahead of a share, the
+  microphone and output tests, passkeys and hardware keys, reactions
+  beyond the two the model draws, previews of images, mentions) is listed
+  in one table in the documentation of the module, with the neutral value
+  it shows. A list with no source does not open.
 - **The shell's part.** What is the platform shell's to do reaches it
   through the hooks of the module: an observer that sees every command
   before it is routed (the key file and the recovery phrase, the logs
@@ -905,6 +954,14 @@ implementations. What the table leaves open and the shell settles:
   front; a mention waits for the chat in the engine.
 - **A key file** is, for now, the text file the backup step saves: the
   recovery phrase. Choosing it puts the words into the boxes of the phrase.
+- **Video.** The shell gives the engine the video of the machine (Windows
+  Graphics Capture, the cameras of Media Foundation, the built-in codecs,
+  hardware first), which is written and has never run. `--video none`
+  gives it test patterns and the software codecs instead, as `--audio
+  none` gives it silent devices: a trial and the tests capture no screen,
+  no window and no camera and do not ask the graphics card to encode or
+  decode. Like `--audio none` it needs neither a data directory of its own
+  nor a debug build: it opens less of the machine, not more.
 
 ## 8. Closing the Apple gaps
 

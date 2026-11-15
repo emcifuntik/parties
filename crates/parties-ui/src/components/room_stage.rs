@@ -12,8 +12,7 @@
 
 use lurq::{
     app::{component::Component, ctx::Ctx},
-    components::{Column, Grid, Image, Rect, Row, Spacer, Stack, TextOverflow},
-    images::{ImageKey, ImageSource},
+    components::{Column, Grid, Rect, Row, Spacer, Stack, TextOverflow},
     layout::{Alignment, grid::GridTrack, layout_kind::Justify},
     node::{CursorIcon, Element, border::Border, padding::Padding},
 };
@@ -22,7 +21,7 @@ use super::{
     avatar::{AvatarLook, avatar},
     icon::{Icon, icon},
     icon_button,
-    stream_view::stream_view,
+    stream_view::{stream_picture, stream_view},
     surface::{FILL, surfaced},
     tokens,
 };
@@ -356,16 +355,8 @@ fn stream_tile(
         .width(FILL)
         .flex(1.0)
         .background(tokens.well.fill);
-    if let Some(preview) = &stream.preview {
-        picture = picture.child(
-            Image::from_source(
-                ImageSource::Bytes(preview.bytes.clone()),
-                ImageKey::new(preview.key),
-            )
-            .cover()
-            .width(FILL)
-            .height(FILL),
-        );
+    if let Some(shown) = stream_picture(model, stream, false) {
+        picture = picture.child(shown);
     }
     let live = Surface {
         fill: tokens.accent,
@@ -530,16 +521,8 @@ fn grid_tile(
         .width(FILL)
         .flex(1.0)
         .background(tokens.well.fill);
-    if let Some(preview) = &stream.preview {
-        picture = picture.child(
-            Image::from_source(
-                ImageSource::Bytes(preview.bytes.clone()),
-                ImageKey::new(preview.key),
-            )
-            .cover()
-            .width(FILL)
-            .height(FILL),
-        );
+    if let Some(shown) = stream_picture(model, stream, false) {
+        picture = picture.child(shown);
     }
     // What the stream is, at the top left of its picture.
     let kind = if stream.source == StreamSource::Camera {

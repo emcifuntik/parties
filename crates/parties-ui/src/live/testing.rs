@@ -3,9 +3,11 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use parties_core::video::Codec;
 use parties_core::{
-    ChatMessage, ConnectionState, Delivery, MessageKey, Table, TransferKind, TransferStatus,
-    VoiceIntent,
+    AppliedSettings, ChatMessage, ConnectionState, Delivery, MessageKey, Share,
+    ShareKind as VideoKind, SharePhase, ShareSettings, ShareSource, SyntheticPattern, Table,
+    TransferKind, TransferStatus, VideoStream, VoiceIntent, WatchState,
 };
 use parties_identity::{Host, PublicKey, SigningKey};
 use parties_perm::Permissions;
@@ -14,7 +16,7 @@ use parties_store::{PartyAddress, Settings};
 
 use super::source::{
     ChatData, ClientData, IdentityData, PartyData, PartyRecord, SessionKey, SessionSource, Sources,
-    TransferData,
+    TransferData, VideoData,
 };
 use crate::model::{KeyStorage, PartyIcon};
 
@@ -115,6 +117,91 @@ pub fn transfer(id: u64, kind: TransferKind, status: TransferStatus) -> Transfer
     }
 }
 
+/// A stream of the user's room that somebody else shares: live, 720 pixels
+/// high, H.264, not watched.
+pub fn stream(track_id: u32, user_id: u64, kind: VideoKind) -> VideoStream {
+    VideoStream {
+        track_id,
+        kind,
+        user_id,
+        session_id: 80 + u64::from(track_id),
+        own: false,
+        codec: Some(Codec::H264),
+        width: 1280,
+        height: 720,
+        live: true,
+        audio_track: None,
+        viewers: None,
+        watch: WatchState::NotWatching,
+    }
+}
+
+/// The streams of the user's room.
+pub fn streams(rows: Vec<VideoStream>) -> Table<u32, VideoStream> {
+    rows.into_iter().map(|row| (row.track_id, row)).collect()
+}
+
+/// A share of the user that is live on `track`, with the settings a share
+/// of its kind starts with, and its row among the streams of the room.
+pub fn share(kind: VideoKind, track: u32) -> (Share, VideoStream) {
+    let settings = ShareSettings::of(kind);
+    (
+        Share {
+            kind,
+            source: ShareSource::Synthetic(SyntheticPattern {
+                kind,
+                width: 1280,
+                height: 720,
+                fps: 30,
+                detail: 0,
+            }),
+            settings,
+            applied: AppliedSettings {
+                fps: settings.fps,
+                bitrate_bps: settings.bitrate_bps,
+                max_height: 1080,
+            },
+            phase: SharePhase::Live,
+            track_id: Some(track),
+            audio: false,
+        },
+        VideoStream {
+            own: true,
+            session_id: MY_SESSION,
+            viewers: Some(0),
+            ..stream(track, ME, kind)
+        },
+    )
+}
+
+/// Puts the user into the Lobby with these shares of their own and these
+/// streams of others.
+pub fn in_lobby(data: &mut PartyData, shares: Vec<(VideoKind, u32)>, others: Vec<VideoStream>) {
+    let mut states: Vec<v2::VoiceState> = data
+        .voice_states
+        .values()
+        .map(|state| v2::VoiceState::clone(state))
+        .filter(|state| state.session_id != MY_SESSION)
+        .collect();
+    states.push(voice_state(MY_SESSION, ME, LOBBY));
+    let mut rows = others;
+    let mut own = Vec::new();
+    for (kind, track) in shares {
+        let (share, row) = share(kind, track);
+        own.push((kind, share));
+        rows.push(row);
+    }
+    // A member who shares is in the room.
+    for row in &rows {
+        if !states.iter().any(|state| state.user_id == row.user_id) {
+            states.push(voice_state(row.session_id, row.user_id, LOBBY));
+        }
+    }
+    data.voice_states = table(states, |state| state.session_id);
+    data.shares = own.into_iter().collect();
+    data.streams = streams(rows);
+}
+
 /// A table of `rows`, whatever order they come in.
 pub fn table<V>(rows: Vec<V>, id: impl Fn(&V) -> u64) -> Table<u64, V> {
     rows.into_iter().map(|row| (id(&row), row)).collect()
@@ -163,6 +250,9 @@ pub fn party_data(name: &str) -> PartyData {
         member_count: 2,
         voice_states: Table::default(),
         tracks: Table::default(),
+        streams: Table::default(),
+        shares: Table::default(),
+        video: VideoData::default(),
         read_states: Table::default(),
         server_permissions: Permissions::VIEW_CHANNEL
             | Permissions::CONNECT

@@ -8,21 +8,24 @@
 //! requests of the party settings brought. They are a server's rows, kept
 //! here because nothing but the window's own requests produces them and the
 //! engine keeps no copy. The same holds for what the lists of a chat's
-//! header show: the pinned messages and what a search found.
+//! header show (the pinned messages and what a search found) and for what
+//! the share dialog lists ([`SharePick::targets`]): the engine lists what
+//! can be shared when it is asked, and keeps no list.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use parties_core::ChatMessage;
+use parties_core::{ChatMessage, ShareSource};
 use parties_identity::PublicKey;
 use parties_proto::v2;
+use parties_store::settings as stored;
 
 use super::effect::ChatKey;
 use super::limits::{MAX_PAGE_ROWS, TOAST_LIFETIME};
 use crate::model::{
     AdminChannel, AuditFilter, CenterView, ChatDrawer, CodeFilter, Hotkeys, JoinDialog, KeyDialog,
     ListField, MAX_TOASTS, MemberFilter, NewJoinCode, Onboarding, PartySettingsPage, PictureCrop,
-    Prompt, ReplyDraft, Role, RoleId, SettingsPage, ShellState, Toast, ToastKind, TrustDialog,
-    View, VoiceBlockMenu,
+    Prompt, ReplyDraft, Role, RoleId, SettingsPage, ShareKind, ShellState, Toast, ToastKind,
+    TrustDialog, View, VoiceBlockMenu,
 };
 
 /// The lists that hang from the header of a chat.
@@ -50,6 +53,128 @@ pub struct ChatSeen {
     pub read_line: Option<u64>,
     /// The newest message the engine was told the user read.
     pub marked: u64,
+}
+
+/// The stream the window shows full size, in place of the tiles of the
+/// room.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StreamOnShow {
+    /// Who shares it. The window's commands name a member, not a stream:
+    /// which of their streams it is follows from the room
+    /// ([`PartyData::stream_of`](super::source::PartyData::stream_of)).
+    pub owner: u64,
+    /// The diagnostics card is open.
+    pub diagnostics: bool,
+    /// How loud its sound plays, in percent, as the slider of the stream
+    /// holds it. Nothing plays the sound of a stream yet: the number is
+    /// the window's own.
+    pub volume: i32,
+}
+
+impl StreamOnShow {
+    /// The stream of `owner` as it comes on show: at full volume, with
+    /// its diagnostics card closed.
+    pub const fn new(owner: u64) -> Self {
+        Self {
+            owner,
+            diagnostics: false,
+            volume: 100,
+        }
+    }
+}
+
+/// One thing the share dialog lists: a screen, a window, a camera, or a
+/// test pattern of a client without capture devices. Its texts are what
+/// the system calls the thing, or the title another program gave its
+/// window: shown, never interpreted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShareTarget {
+    /// The number the window knows it by. A source that is listed again
+    /// while the dialog is open keeps its number, so that the choice
+    /// stays on it.
+    pub id: u32,
+    /// The tab it is listed under.
+    pub kind: ShareKind,
+    /// The application or the display.
+    pub title: String,
+    /// What it shows, or its size.
+    pub detail: String,
+    /// What the engine is asked to share.
+    pub source: ShareSource,
+}
+
+/// The share dialog while it is open: what the engine listed, what is
+/// chosen, and how the share goes out. The formats start from the Video
+/// and sharing page and are this share's own from then on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SharePick {
+    /// The kind of source the grid lists.
+    pub tab: ShareKind,
+    /// The user chose the tab. Until then it follows what there is to
+    /// share: a client without windows opens on its screens.
+    pub tab_chosen: bool,
+    /// What can be shared, as the engine last listed it: at most
+    /// [`MAX_SHARE_TARGETS`](super::limits::MAX_SHARE_TARGETS).
+    pub targets: Vec<ShareTarget>,
+    /// The number of the last target that was given one.
+    pub last_id: u32,
+    /// The source that will be shared.
+    pub selected: Option<u32>,
+    /// The size of a shared screen or window, next to what is shared.
+    pub scale: stored::ShareScale,
+    /// The frame rate of a shared screen or window.
+    pub share_rate: stored::FrameRate,
+    /// The picture size of the camera.
+    pub camera_resolution: stored::CameraResolution,
+    /// The frame rate of the camera.
+    pub camera_rate: stored::FrameRate,
+    /// The codec to try first.
+    pub codec: stored::CodecChoice,
+    /// The sound of what is shared goes with it.
+    pub audio: bool,
+}
+
+impl SharePick {
+    /// The dialog as it opens on `tab`, with the formats of the Video and
+    /// sharing page and nothing listed yet.
+    pub fn new(tab: ShareKind, video: &stored::VideoSettings) -> Self {
+        Self {
+            tab,
+            tab_chosen: false,
+            targets: Vec::new(),
+            last_id: 0,
+            selected: None,
+            scale: video.share_scale,
+            share_rate: video.share_frame_rate,
+            camera_resolution: video.camera_resolution,
+            camera_rate: video.camera_frame_rate,
+            codec: video.codec,
+            audio: video.share_audio,
+        }
+    }
+
+    /// The targets the grid lists: those of the tab.
+    pub fn listed(&self) -> impl Iterator<Item = &ShareTarget> {
+        self.targets.iter().filter(|target| target.kind == self.tab)
+    }
+
+    /// The source that will be shared, when it is one the grid lists.
+    pub fn chosen(&self) -> Option<&ShareTarget> {
+        let id = self.selected?;
+        self.listed().find(|target| target.id == id)
+    }
+
+    /// The first source the grid lists.
+    pub fn first_listed(&self) -> Option<u32> {
+        self.listed().next().map(|target| target.id)
+    }
+
+    /// Shows the sources of `tab`. The choice follows the tab: the first of
+    /// its kind.
+    pub fn show(&mut self, tab: ShareKind) {
+        self.tab = tab;
+        self.selected = self.first_listed();
+    }
 }
 
 /// What only the window knows.
@@ -141,6 +266,11 @@ pub struct ViewState {
     /// The join dialog presented an ownership claim token with the connect
     /// that is under way: a refusal is then about the token.
     pub claiming: bool,
+    /// The stream of the room that is on show full size: the one stream
+    /// the window watches.
+    pub stream: Option<StreamOnShow>,
+    /// The share dialog, while it is open.
+    pub share: Option<SharePick>,
     pub admin: AdminView,
 }
 
@@ -343,6 +473,8 @@ impl ViewState {
             chat_seen: None,
             attended: true,
             claiming: false,
+            stream: None,
+            share: None,
             admin: AdminView::default(),
         }
     }
@@ -425,6 +557,10 @@ impl ViewState {
         self.center = CenterView::Chat;
         self.renaming = None;
         self.prompt = None;
+        // A stream belongs to the room of the party it was watched in, and
+        // a share goes into that room.
+        self.stream = None;
+        self.share = None;
         self.leave_chat();
         self.member_search.clear();
         let pages = core::mem::take(&mut self.admin.pages);
@@ -511,6 +647,12 @@ impl ViewState {
         {
             self.crop = Some(crop.at(zoom, center));
         }
+        // The slider of the stream on show.
+        if now.stream_volume != seen.stream_volume
+            && let (Some(shown), Some(volume)) = (&mut self.stream, now.stream_volume)
+        {
+            shown.volume = volume;
+        }
         if now.renaming != seen.renaming
             && let (Some(text), Some(shown)) = (&mut self.renaming, &now.renaming)
         {
@@ -586,6 +728,8 @@ pub struct Owned {
     pub prompt_name: Option<String>,
     pub key_dialog_text: Option<String>,
     pub card_volume: Option<i32>,
+    /// The volume of the stream on show.
+    pub stream_volume: Option<i32>,
     pub sensitivity_db: i32,
     pub output_volume: i32,
     pub share_bitrate_mbps: i32,
@@ -638,6 +782,7 @@ impl Owned {
                 .and_then(KeyDialog::text)
                 .map(str::to_owned),
             card_volume: state.profile_card.as_ref().map(|card| card.volume),
+            stream_volume: state.stream_view.as_ref().map(|view| view.volume),
             sensitivity_db: state.voice.sensitivity_db,
             output_volume: state.voice.output_volume,
             share_bitrate_mbps: state.video.share_bitrate_mbps,

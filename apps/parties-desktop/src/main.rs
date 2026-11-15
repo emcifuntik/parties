@@ -13,11 +13,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use parties_core::EngineConfig;
-use parties_desktop::cli::{self, AudioArg, Invocation, KeystoreArg, Options};
+use parties_desktop::cli::{self, AudioArg, Invocation, KeystoreArg, Options, VideoArg};
 use parties_desktop::instance::{self, Claim, Handover};
 use parties_desktop::os::{self, SystemOptions};
 use parties_desktop::paths::{self, DataDir};
-use parties_desktop::platform::{AudioChoice, KeystoreChoice};
+use parties_desktop::platform::{AudioChoice, KeystoreChoice, VideoChoice};
 use parties_desktop::policy::{self, Start};
 use parties_desktop::shell::{Setup, Shell};
 use parties_desktop::{logging, services::TrayEvent};
@@ -152,6 +152,10 @@ fn run(options: Options) -> Result<(), String> {
         audio: match options.audio {
             AudioArg::System => AudioChoice::System,
             AudioArg::None => AudioChoice::Silent,
+        },
+        video: match options.video {
+            VideoArg::System => VideoChoice::System,
+            VideoArg::None => VideoChoice::Synthetic,
         },
         start: Start {
             by_system: options.autostart,

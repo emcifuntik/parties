@@ -12,9 +12,10 @@
 use core::time::Duration;
 use std::sync::{Arc, PoisonError, RwLock};
 
+use parties_core::video::{LimitKind, SourceError};
 use parties_core::{
-    ChatError, ConnectError, DisconnectReason, PictureError, RemovalKind, RequestError,
-    TransferError,
+    ChatError, ConnectError, DisconnectReason, PictureError, RemovalKind, RequestError, ShareEnd,
+    ShareKind as VideoKind, TransferError, VideoError,
 };
 use parties_identity::{Fingerprint, PhraseError};
 use parties_proto::codes::CloseCode;
@@ -296,6 +297,116 @@ pub fn picture_error_text(error: &PictureError) -> String {
         PictureError::Request(error) => request_error_text(error),
         PictureError::Upload(error) => transfer_error_text(error),
     }
+}
+
+/// What a limit of the member's roles means for a share.
+fn limit_text(limit: LimitKind) -> &'static str {
+    match limit {
+        LimitKind::MaxVideoHeight => "Your roles allow no picture large enough to share.",
+        LimitKind::MaxVideoBitrate => "Your roles allow too low a bitrate to share anything.",
+        LimitKind::MaxVideoFps => "Your roles allow no frame rate to share with.",
+        LimitKind::MaxPublishedVideoTracks => "Your roles do not allow another stream.",
+        _ => "A limit of your roles leaves nothing to share.",
+    }
+}
+
+/// Why something could not be captured. What the system said about it (a
+/// status code, the name of a call) is for a log, not for the user.
+fn source_error_text(error: &SourceError) -> &'static str {
+    match error {
+        SourceError::Closed(_) => "What was shared is not there any more.",
+        SourceError::DeviceLost => "The capture device was lost.",
+        SourceError::Unavailable(_) => "It cannot be captured on this device.",
+        SourceError::Platform { .. } => "The system did not start the capture.",
+        // A reason a later version of the capture names.
+        _ => "It could not be captured.",
+    }
+}
+
+/// The sentence for something about video that was not done: a share that
+/// did not start, a stream that could not be watched.
+pub fn video_error_text(error: &VideoError) -> String {
+    match error {
+        VideoError::NoSuchSession | VideoError::NotConnected => {
+            "You are not connected to the party.".to_owned()
+        }
+        VideoError::NotInRoom => "Join a voice room first.".to_owned(),
+        VideoError::Busy => "It is still starting or stopping. Try again in a moment.".to_owned(),
+        VideoError::NotSharing => "It is not shared any more.".to_owned(),
+        VideoError::Limit(limit) => limit_text(*limit).to_owned(),
+        // The party counts the streams of a member; this is the one limit
+        // it refuses a share or a subscription with.
+        VideoError::Request(RequestError::LimitExceeded { .. }) => {
+            "Your roles in this party do not allow one more.".to_owned()
+        }
+        VideoError::Request(error) => request_error_text(error),
+        VideoError::Source(error) => source_error_text(error).to_owned(),
+        VideoError::Pipeline(_) => "The video could not be started on this device.".to_owned(),
+        VideoError::Stopped => "It ended before it had started.".to_owned(),
+        VideoError::NoSuchStream => "The stream has ended.".to_owned(),
+        VideoError::OwnStream => "That is your own stream.".to_owned(),
+        VideoError::TooManyWatched => {
+            "You watch as many streams as this client shows at once.".to_owned()
+        }
+    }
+}
+
+/// "Could not share your screen. Join a voice room first."
+pub fn video_refused(doing: &str, error: &VideoError) -> String {
+    format!("Could not {doing}. {}", video_error_text(error))
+}
+
+/// The sentences for a share that ended without the user stopping it:
+/// what ended, and why.
+pub fn share_ended_text(kind: VideoKind, reason: &ShareEnd) -> String {
+    let what = match kind {
+        VideoKind::Screen => "Your screen share ended.",
+        VideoKind::Camera => "Your camera was turned off.",
+    };
+    let why = match reason {
+        ShareEnd::LeftRoom => "You left the room.",
+        ShareEnd::Disconnected => "The connection to the party was lost.",
+        ShareEnd::Unpublished => "The party ended it.",
+        ShareEnd::Source(error) => source_error_text(error),
+        ShareEnd::Limit(limit) => limit_text(*limit),
+    };
+    format!("{what} {why}")
+}
+
+/// A bitrate: "8.2 Mbps", "640 kbps".
+pub fn bitrate(bits_per_second: f64) -> String {
+    let bits = if bits_per_second.is_finite() {
+        bits_per_second.max(0.0)
+    } else {
+        0.0
+    };
+    if bits >= 1_000_000.0 {
+        format!("{:.1} Mbps", bits / 1_000_000.0)
+    } else {
+        format!("{:.0} kbps", bits / 1000.0)
+    }
+}
+
+/// A short time from microseconds, in milliseconds with one digit behind
+/// the point: "2.1 ms".
+pub fn fine_millis(micros: i64) -> String {
+    format!("{:.1} ms", micros.max(0) as f64 / 1000.0)
+}
+
+/// A time from microseconds, in whole milliseconds: "24 ms".
+pub fn whole_millis(micros: i64) -> String {
+    format!("{} ms", (micros.max(0) + 500) / 1000)
+}
+
+/// A share of a whole, between 0 and 1, in percent with one digit behind
+/// the point: "0.4 %".
+pub fn percent(share: f64) -> String {
+    let share = if share.is_finite() {
+        share.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    format!("{:.1} %", share * 100.0)
 }
 
 /// The size of a file: "812 B", "4.2 KB", "1.4 MB", "2.0 GB". A thousand
@@ -663,6 +774,47 @@ mod tests {
             request_error_text(&error),
             "Too many requests. Try again in 2 s."
         );
+    }
+
+    #[test]
+    fn numbers_of_a_stream_are_short() {
+        assert_eq!(bitrate(8_240_000.0), "8.2 Mbps");
+        assert_eq!(bitrate(1_000_000.0), "1.0 Mbps");
+        assert_eq!(bitrate(999_400.0), "999 kbps");
+        assert_eq!(bitrate(0.0), "0 kbps");
+        assert_eq!(bitrate(-5.0), "0 kbps");
+        assert_eq!(bitrate(f64::NAN), "0 kbps");
+        assert_eq!(bitrate(f64::INFINITY), "0 kbps");
+        assert_eq!(fine_millis(2_140), "2.1 ms");
+        assert_eq!(fine_millis(-7), "0.0 ms");
+        assert_eq!(whole_millis(3_400), "3 ms");
+        assert_eq!(whole_millis(3_500), "4 ms");
+        assert_eq!(whole_millis(-1), "0 ms");
+        assert_eq!(percent(0.004), "0.4 %");
+        assert_eq!(percent(7.0), "100.0 %");
+        assert_eq!(percent(f64::NAN), "0.0 %");
+    }
+
+    #[test]
+    fn what_a_developer_wrote_about_video_is_not_shown() {
+        use parties_core::video::SourceError;
+
+        let pipeline = VideoError::Pipeline("thread 'encode' could not be spawned".to_owned());
+        assert!(!video_error_text(&pipeline).contains("thread"));
+        let source = VideoError::Source(SourceError::Platform {
+            operation: "CreateForMonitor",
+            code: 0x8007_0005,
+        });
+        let text = video_refused("share your screen", &source);
+        assert_eq!(
+            text,
+            "Could not share your screen. The system did not start the capture."
+        );
+        assert!(!text.contains("CreateForMonitor"));
+        let refused = VideoError::Request(RequestError::Invalid {
+            message: "TEXT OF A SERVER".to_owned(),
+        });
+        assert!(!video_error_text(&refused).contains("SERVER"));
     }
 
     #[test]

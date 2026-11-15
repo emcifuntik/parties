@@ -13,7 +13,7 @@
 //! | [`cli`] | The command line, as a pure function of its arguments |
 //! | [`paths`] | The data directory and what is in it |
 //! | [`logging`] | The log: a file in the data directory that rotates by size |
-//! | [`platform`] | The engine's platform services: keystore, client information, audio devices |
+//! | [`platform`] | The engine's platform services: keystore, client information, audio devices, and the video host (what can be captured, and the codecs) |
 //! | [`keystore_file`] | A keystore in a folder, for a trial run only |
 //! | [`services`] | What the shell asks of the system, each behind a small trait; the fakes of the tests |
 //! | [`os`] | Those traits on a real system: Windows today |
@@ -40,11 +40,13 @@
 //! # What never runs in a test
 //!
 //! The tests of this crate run headless: on [`services::fake`], on a
-//! temporary data directory, on synthetic audio devices, against a real
-//! server in the same process. They never open a window, never show a
-//! tray icon or a notification, never read the keyboard, never write the
-//! clipboard or the registry, never open a sound device and never touch
-//! the credential store of the system. So the implementations in [`os`]
+//! temporary data directory, on synthetic audio devices, on test patterns
+//! in place of the screen and the camera, against a real server in the
+//! same process. They never open a window, never show a tray icon or a
+//! notification, never read the keyboard, never write the clipboard or
+//! the registry, never open a sound device, never capture a screen, a
+//! window or a camera, never ask the graphics card to encode or decode,
+//! and never touch the credential store of the system. So the implementations in [`os`]
 //! and the window itself are compiled and not run; the report of this
 //! crate lists them one by one.
 //!

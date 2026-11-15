@@ -82,6 +82,12 @@ parties-server = { path = "../parties-server" }
 # Makes the picture file a test hands to the "choose a picture" hook. The
 # crate is in the build already.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# The video the tests of `live` run on: small test patterns that carry
+# their number in every picture, and the software codecs. No screen, no
+# camera and no graphics card is opened. Both crates are in the build
+# already, behind `parties-core`.
+parties-video = { path = "../parties-video" }
+parties-encdec = { path = "../parties-encdec" }
 
 [[example]]
 name = "glass_shell"

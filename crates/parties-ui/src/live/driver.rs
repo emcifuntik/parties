@@ -30,6 +30,21 @@
 //! | Commands sent from inside a turn | [`MAX_DEFERRED_COMMANDS`] |
 //! | The chat that is open | One: the newest wish wins, an older one is never queued |
 //! | Pictures held for the window | [`MAX_SHOWN_PICTURES`] |
+//! | The stream that is watched | One: the newest wish wins, an older one is never queued |
+//! | Surfaces of the streams on show | `MAX_SHOWN_STREAMS` (in `limits`): one per stream of the list a turn gives, which is that long at most. Each holds one picture of the toolkit and the buffers it recycles |
+//! | Freezes of the watched streams | A window per stream the statistics of a session list, each of `MAX_FREEZE_MARKS` marks at most |
+//!
+//! # The stream on show
+//!
+//! Which stream is watched is a wish too ([`keep_stream`]), for the reason
+//! the chat is one: asking and giving back are two calls that must not
+//! overtake each other. The pictures of the streams on show have a task of
+//! their own ([`keep_pictures`]): it copies each new picture of the
+//! engine's slots into the picture the window draws, and no turn runs for
+//! a frame. The slots do not say when a picture arrives, so while a stream
+//! is on show the task looks at them every [`PICTURE_POLL`]; while none
+//! is, it sleeps until one comes. A copy runs on the thread of the runtime
+//! the task is on, never on the window's, and holds no lock of the core.
 //!
 //! # The chat on show
 //!
@@ -54,7 +69,8 @@ use std::time::{Duration, Instant};
 use parties_core::{
     Change, ChatError, Connect, ConnectError, DeviceChoice, DeviceId, Engine, MessageKey,
     NewMessage, NewUpload, PictureHash, PictureLookup, PlatformServices, RequestError, SearchQuery,
-    SessionHandle, SessionId, SessionState, TransferId, TrustPrompt, Update,
+    SessionHandle, SessionId, SessionState, ShareKind as VideoKind, TransferId, TrustPrompt,
+    Update, VideoDiagnostics, VideoError, VideoFrames,
 };
 use parties_identity::{PhraseV2, PublicKey, import_phrase};
 use parties_proto::bytes::Bytes;
@@ -66,29 +82,32 @@ use tokio::task::JoinHandle;
 
 use super::effect::{
     Answer, Ask, ChatAsk, ChatCall, ChatDone, ChatKey, Connected, Effect, Outcome, Page, PageKind,
-    PartyRequest, Rows,
+    PartyRequest, Rows, ShownStream, StreamKey,
 };
 use super::limits::{
     AUDIT_PAGE, BAN_PAGE, CODE_PAGE, EFFECT_QUEUE_CAPACITY, MAX_DEFERRED_COMMANDS,
-    MAX_EFFECTS_IN_FLIGHT, MAX_SHOWN_PICTURES, MEMBER_PAGE, PICTURE_ASK_INTERVAL,
-    TYPING_NOTICE_INTERVAL,
+    MAX_EFFECTS_IN_FLIGHT, MAX_SHOWN_PICTURES, MAX_UNDRAWN_REMEMBERED, MEMBER_PAGE,
+    PICTURE_ASK_INTERVAL, PICTURE_POLL, QUIET_LOOKS, SLOT_POLL, TYPING_NOTICE_INTERVAL,
 };
 use super::picture;
-use super::project::project;
+use super::project::{project, stream_source};
 use super::route::{
-    audio_changed, chat_changed, chat_upkeep, meter_effect, route, sessions_changed, settle,
-    slider_settings, wanted_chat, write_through,
+    audio_changed, chat_changed, chat_upkeep, meter_effect, route, sessions_changed,
+    settings_changed, settle, shown_streams, slider_settings, stats_in_view, stream_upkeep,
+    wanted_chat, wanted_stream, write_through,
 };
 use super::source::{
-    AudioData, ClientData, Pictures, SessionKey, SessionSource, Sources, party_id, sessions_of,
+    AudioData, ClientData, Pictures, SessionKey, SessionRead, SessionSource, Sources, VideoData,
+    party_id, sessions_of,
 };
 use super::target::server_ref;
 use super::text;
+use super::video::{FreezeBook, Look, PictureCounters, Surface};
 use super::view::{Owned, ViewState};
 use super::{ApplyOn, FileRequest, LiveOptions};
 use crate::commands::Command;
-use crate::model::Picture;
-use crate::view_model::ShellModel;
+use crate::model::{Picture, UserId};
+use crate::view_model::{ShellModel, StreamSurface};
 
 /// Takes a lock that guards plain data. A panic while it was held left that
 /// data whole, so the lock is taken regardless.
@@ -215,6 +234,23 @@ pub(super) struct Shared {
     typed_at: AtomicU64,
     started: Instant,
     pictures: Mutex<PictureBook>,
+    /// The stream the window shows full size: the one that is to be
+    /// watched in the engine. The latest wish wins.
+    stream_wanted: watch::Sender<Option<StreamKey>>,
+    /// The streams the window draws pictures of right now.
+    streams_shown: watch::Sender<Vec<ShownStream>>,
+    /// Whether the statistics of the video are on show: a new sample of
+    /// them starts a turn only then.
+    stats_shown: AtomicBool,
+    /// When the freezes of the watched streams were counted.
+    freezes: Mutex<FreezeBook>,
+    /// The live pictures a host that applies on its own thread has not
+    /// been given yet.
+    surfaces: Mutex<Option<Vec<StreamSurface>>>,
+    /// Pictures copied into a surface, and pictures that could not be
+    /// drawn.
+    pictures_copied: AtomicU64,
+    pictures_undrawable: AtomicU64,
     stop: watch::Sender<bool>,
 }
 
@@ -253,6 +289,13 @@ impl Shared {
             typed_at: AtomicU64::new(0),
             started: Instant::now(),
             pictures: Mutex::default(),
+            stream_wanted: watch::Sender::new(None),
+            streams_shown: watch::Sender::new(Vec::new()),
+            stats_shown: AtomicBool::new(false),
+            freezes: Mutex::default(),
+            surfaces: Mutex::new(None),
+            pictures_copied: AtomicU64::new(0),
+            pictures_undrawable: AtomicU64::new(0),
             stop: watch::Sender::new(false),
         }
     }
@@ -334,6 +377,9 @@ impl Shared {
     /// [`ApplyOn::Pump`] and has woken it: applies what the turns since
     /// changed.
     pub(super) fn pump(self: &Arc<Self>, model: &ShellModel) {
+        if let Some(surfaces) = lock(&self.surfaces).take() {
+            model.set_stream_surfaces(surfaces);
+        }
         if self.unapplied.swap(false, Ordering::AcqRel) {
             self.turn(model, Input::Refresh, Apply::OnWindowThread);
         }
@@ -351,6 +397,9 @@ impl Shared {
 
         let base = model.snapshot();
         let now = Owned::of(&base);
+        // The Video and sharing page as it was: what the turn changes of it
+        // changes the shares that run.
+        let video_before = core.sources.client.settings.video.clone();
         // What a slider holds is a setting before the input is looked at:
         // a command that changes another setting writes both.
         let mut effects = slider_settings(&core.sources, &core.view, &now);
@@ -418,6 +467,8 @@ impl Shared {
         };
         write_through(&mut core.sources, &asked);
         effects.extend(asked);
+        // A share that runs follows the page it was started from.
+        effects.extend(settings_changed(&video_before, &core.sources));
         // The chat on show: what the window remembers of it, how far the
         // user has read, and which chat the engine is to have open.
         effects.extend(chat_upkeep(&mut core.view, &core.sources));
@@ -427,6 +478,32 @@ impl Shared {
             *open = wanted;
             changed
         });
+        // The stream on show: it leaves with its room, it is the one
+        // stream the engine watches for the window, and its pictures are
+        // copied while the room is in view.
+        stream_upkeep(&mut core.view, &core.sources);
+        let wanted = wanted_stream(&core.view, &core.sources);
+        self.stream_wanted.send_if_modified(|watched| {
+            let changed = *watched != wanted;
+            *watched = wanted;
+            changed
+        });
+        let shown = shown_streams(&core.view, &core.sources);
+        self.streams_shown.send_if_modified(|drawn| {
+            let changed = *drawn != shown;
+            if changed {
+                *drawn = shown;
+            }
+            changed
+        });
+        // The statistics of the video start a turn only while they are on
+        // show. When they come on show, what the engine has is read now.
+        let stats = stats_in_view(&core.view, &core.sources);
+        if stats && !self.stats_shown.swap(stats, Ordering::AcqRel) {
+            self.changed.notify_one();
+        } else if !stats {
+            self.stats_shown.store(false, Ordering::Release);
+        }
         // The input meter follows its page: on while the page is in view,
         // off when it is left.
         if let Some(effect) = meter_effect(core.meter, &core.view) {
@@ -497,20 +574,91 @@ impl Shared {
     fn read_sessions(&self) -> Option<Vec<SessionSource>> {
         let engine = self.engine()?;
         let state = engine.state().engine();
-        let read: BTreeMap<u32, (SessionHandle, Arc<SessionState>, Option<Duration>)> = state
-            .sessions
-            .iter()
-            .filter_map(|summary| {
-                let session = engine.session(summary.id)?;
-                let (state, rtt) = (session.state(), session.voice_diagnostics().rtt);
-                Some((summary.id.get(), (session, state, rtt)))
-            })
-            .collect();
-        let pictures = self.pictures(read.values().map(|(session, state, _)| (session, &**state)));
+        let now = self.started.elapsed();
+        let read: BTreeMap<u32, (SessionHandle, SessionRead)> = {
+            let mut freezes = lock(&self.freezes);
+            // A session that is gone has no stream whose freezes count.
+            freezes.keep_sessions(|key| state.sessions.iter().any(|kept| kept.id.get() == key));
+            state
+                .sessions
+                .iter()
+                .filter_map(|summary| {
+                    let session = engine.session(summary.id)?;
+                    let read = SessionRead {
+                        state: session.state(),
+                        rtt: session.voice_diagnostics().rtt,
+                        video: VideoData {
+                            diagnostics: session.video_diagnostics(),
+                            recent_freezes: freezes.recent(summary.id.get(), now),
+                        },
+                    };
+                    Some((summary.id.get(), (session, read)))
+                })
+                .collect()
+        };
+        let pictures = self.pictures(read.values().map(|(session, read)| (session, &*read.state)));
         Some(sessions_of(&state, &pictures, |summary| {
-            read.get(&summary.id.get())
-                .map(|(_, state, rtt)| (Arc::clone(state), *rtt))
+            read.get(&summary.id.get()).map(|(_, read)| read.clone())
         }))
+    }
+
+    /// A session published new statistics of its video: the freezes of the
+    /// streams it watches are counted from every sample, whether or not
+    /// the statistics are on show. Returns whether they are: a turn is
+    /// worth it then.
+    fn video_sampled(&self, session: u32, sample: &VideoDiagnostics) -> bool {
+        lock(&self.freezes).sample(session, sample, self.started.elapsed());
+        self.stats_shown.load(Ordering::Acquire)
+    }
+
+    /// Where the pictures of a stream are read, once the engine has them:
+    /// of a stream that is watched, or of a share of the user that is
+    /// live. Never waits.
+    fn frames_of(&self, stream: StreamKey) -> Option<VideoFrames> {
+        let engine = self.engine()?;
+        let session = Self::session_id(&engine, stream.session)?;
+        engine.video().frames(session, stream.track)
+    }
+
+    /// Gives the window the live pictures there are now. Like the level of
+    /// the microphone it takes no turn; a host that applies on its own
+    /// thread is given them there.
+    fn show_surfaces(&self, model: &ShellModel, surfaces: Vec<StreamSurface>) {
+        if self.options.apply == ApplyOn::Driver {
+            model.set_stream_surfaces(surfaces);
+        } else {
+            *lock(&self.surfaces) = Some(surfaces);
+            self.unapplied.store(true, Ordering::Release);
+            if let Some(wake) = &self.options.wake {
+                wake();
+            }
+        }
+    }
+
+    /// What became of the pictures of the streams on show so far.
+    pub(super) fn picture_counters(&self) -> PictureCounters {
+        PictureCounters {
+            copied: self.pictures_copied.load(Ordering::Relaxed),
+            undrawable: self.pictures_undrawable.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Starts to watch a stream.
+    async fn watch(&self, stream: StreamKey) -> Result<(), VideoError> {
+        let engine = self.engine().ok_or(VideoError::NoSuchSession)?;
+        let session = Self::session_id(&engine, stream.session).ok_or(VideoError::NoSuchSession)?;
+        engine.video().watch(session, stream.track).await
+    }
+
+    /// Gives a stream back. One that ended, or whose room or session did,
+    /// is given back already: that is no news.
+    async fn unwatch(&self, stream: StreamKey) {
+        let Some(engine) = self.engine() else {
+            return;
+        };
+        if let Some(session) = Self::session_id(&engine, stream.session) {
+            let _ = engine.video().unwatch(session, stream.track).await;
+        }
     }
 
     /// The profile pictures of the members the sessions mirror, as far as
@@ -1296,10 +1444,12 @@ impl Shared {
                 session, channel, ..
             } => {
                 let id = Self::session_id(&engine, session)?;
-                // No decoder exists yet, so none is announced.
+                // The room is told what this client can decode, so that
+                // those who share there pick a codec it can show.
                 // The session takes the microphone by itself once the server
                 // has confirmed the join.
-                match engine.session(id)?.join_voice(channel, &[]).await {
+                let codecs = engine.video().decode_codecs();
+                match engine.session(id)?.join_voice(channel, &codecs).await {
                     Ok(()) => None,
                     Err(error) => Some(Outcome::VoiceRefused {
                         doing: "join the room".to_owned(),
@@ -1536,6 +1686,64 @@ impl Shared {
                     .await?;
                 Some(Outcome::RecoveryPhrase(read))
             }
+            // The engine lists them on its blocking pool: the system may
+            // take its time over its windows and cameras.
+            Effect::ListShareTargets => Some(Outcome::ShareTargets(engine.video().targets().await)),
+            Effect::Share {
+                session,
+                source,
+                settings,
+            } => {
+                let doing = match source.kind() {
+                    VideoKind::Screen => "share your screen",
+                    VideoKind::Camera => "turn on your camera",
+                };
+                let id = Self::session_id(&engine, session)?;
+                // Returns once the source is open, which may take seconds,
+                // or with the reason nothing is shared.
+                let shared = engine.video().share(id, source, settings).await;
+                shared.err().map(|error| Outcome::VideoRefused {
+                    doing: doing.to_owned(),
+                    error,
+                })
+            }
+            Effect::UpdateShare {
+                session,
+                kind,
+                change,
+            } => {
+                let id = Self::session_id(&engine, session)?;
+                // The change is made on what the share has now: the
+                // changes before this one have been taken by then, since
+                // they run one after the other and the engine answers once
+                // its state has them.
+                let current = engine.session(id)?.state().shares.get(kind)?.settings;
+                let settings = change.applied_to(current);
+                if settings == current {
+                    return None;
+                }
+                let updated = engine.video().update_share(id, kind, settings).await;
+                updated.err().map(|error| Outcome::VideoRefused {
+                    doing: match kind {
+                        VideoKind::Screen => "change your screen share",
+                        VideoKind::Camera => "change your camera",
+                    }
+                    .to_owned(),
+                    error,
+                })
+            }
+            Effect::StopShare { session, kind } => {
+                let id = Self::session_id(&engine, session)?;
+                let stopped = engine.video().stop_share(id, kind).await;
+                stopped.err().map(|error| Outcome::VideoRefused {
+                    doing: match kind {
+                        VideoKind::Screen => "stop sharing your screen",
+                        VideoKind::Camera => "turn off your camera",
+                    }
+                    .to_owned(),
+                    error,
+                })
+            }
         }
     }
 
@@ -1688,6 +1896,188 @@ pub(super) async fn keep_chat(shared: Arc<Shared>, model: ShellModel) {
     }
 }
 
+/// Keeps the stream the window shows full size watched in the engine, and
+/// no other: it gives back the stream that was watched and asks for the one
+/// that is wanted, always the latest wish.
+pub(super) async fn keep_stream(shared: Arc<Shared>, model: ShellModel) {
+    let mut wanted = shared.stream_wanted.subscribe();
+    let mut stopped = shared.stopped();
+    // The stream that was last asked for, watched or not.
+    let mut asked: Option<StreamKey> = None;
+    loop {
+        if *stopped.borrow() {
+            break;
+        }
+        let wish = *wanted.borrow_and_update();
+        if wish != asked {
+            if let Some(old) = asked.take() {
+                shared.unwatch(old).await;
+            }
+            if let Some(stream) = wish {
+                asked = Some(stream);
+                // The party confirms a subscription. A wish that changes
+                // meanwhile is not kept waiting: the engine goes on
+                // asking, and the next round gives the stream back.
+                let watched = tokio::select! {
+                    _ = stopped.changed() => break,
+                    _ = wanted.changed() => continue,
+                    watched = shared.watch(stream) => watched,
+                };
+                if let Err(error) = watched {
+                    shared.background(
+                        &model,
+                        Input::Outcome(Outcome::WatchRefused { stream, error }),
+                    );
+                }
+            }
+            // A stream that was refused stays asked for until the wish
+            // changes: nothing is tried again in a loop.
+        }
+        tokio::select! {
+            _ = stopped.changed() => break,
+            changed = wanted.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// One stream on show: where its pictures are drawn, and how long it has
+/// had none.
+struct Drawn {
+    stream: ShownStream,
+    surface: Surface,
+    /// Looks in a row that found no new picture.
+    quiet: u32,
+}
+
+/// Copies the pictures of the streams on show from the picture slots of the
+/// engine to the pictures the window draws. No turn, no projection: a frame
+/// is not state.
+///
+/// While a stream is on show its slot is looked at every [`PICTURE_POLL`];
+/// while none is, nothing runs. A slot says nothing when it gets a picture,
+/// so it is looked at; a look that finds nothing costs one comparison.
+pub(super) async fn keep_pictures(shared: Arc<Shared>, model: ShellModel) {
+    let mut shown = shared.streams_shown.subscribe();
+    let mut stopped = shared.stopped();
+    // At most `MAX_SHOWN_STREAMS`: the list of the streams on show is.
+    let mut drawn: Vec<Drawn> = Vec::new();
+    // The streams it was said of that their pictures cannot be drawn.
+    let mut undrawn: VecDeque<StreamKey> = VecDeque::new();
+    loop {
+        if *stopped.borrow() {
+            break;
+        }
+        let wanted: Vec<ShownStream> = shown.borrow_and_update().clone();
+        // A stream that left the show gives its surface up: the last
+        // picture of a stream does not outlive its place in the window.
+        let before = drawn.len();
+        drawn.retain(|entry| wanted.contains(&entry.stream));
+        let mut changed = drawn.len() != before;
+        // A stream that came gets one once the engine has its pictures.
+        for stream in &wanted {
+            if drawn.iter().any(|entry| entry.stream == *stream) {
+                continue;
+            }
+            if let Some(frames) = shared.frames_of(stream.stream) {
+                drawn.push(Drawn {
+                    stream: *stream,
+                    surface: Surface::new(frames),
+                    quiet: 0,
+                });
+            }
+        }
+        let mut gone = Vec::new();
+        for (index, entry) in drawn.iter_mut().enumerate() {
+            match entry.surface.look() {
+                Look::Nothing => entry.quiet += 1,
+                Look::Drawn => {
+                    entry.quiet = 0;
+                    shared.pictures_copied.fetch_add(1, Ordering::Relaxed);
+                }
+                Look::Remade => {
+                    entry.quiet = 0;
+                    changed = true;
+                    shared.pictures_copied.fetch_add(1, Ordering::Relaxed);
+                }
+                Look::Undrawable { first } => {
+                    entry.quiet = 0;
+                    shared.pictures_undrawable.fetch_add(1, Ordering::Relaxed);
+                    // Said once for a stream, however often it comes on
+                    // show.
+                    if first && !undrawn.contains(&entry.stream.stream) {
+                        undrawn.push_back(entry.stream.stream);
+                        if undrawn.len() > MAX_UNDRAWN_REMEMBERED {
+                            undrawn.pop_front();
+                        }
+                        shared.background(
+                            &model,
+                            Input::Outcome(Outcome::Undrawable {
+                                own: entry.stream.own,
+                            }),
+                        );
+                    }
+                }
+            }
+            // A stream that has been quiet for a while may have another
+            // slot by now (it was given back and asked for again), or
+            // none: the engine is asked.
+            if entry.quiet >= QUIET_LOOKS {
+                entry.quiet = 0;
+                match shared.frames_of(entry.stream.stream) {
+                    Some(frames) if entry.surface.reads(&frames) => {}
+                    Some(frames) => {
+                        entry.surface = Surface::new(frames);
+                        changed = true;
+                    }
+                    None => gone.push(index),
+                }
+            }
+        }
+        for index in gone.into_iter().rev() {
+            drawn.remove(index);
+            changed = true;
+        }
+        if changed {
+            shared.show_surfaces(
+                &model,
+                drawn
+                    .iter()
+                    .filter_map(|entry| {
+                        Some(StreamSurface {
+                            owner: UserId(entry.stream.owner),
+                            source: stream_source(entry.stream.kind),
+                            image: entry.surface.image()?,
+                        })
+                    })
+                    .collect(),
+            );
+        }
+        // Nothing on show: nothing looks until something comes on show.
+        // Something on show whose pictures the engine does not have yet:
+        // it is asked again, less often.
+        let wait = match (wanted.is_empty(), drawn.is_empty()) {
+            (true, _) => None,
+            (false, true) => Some(SLOT_POLL),
+            (false, false) => Some(PICTURE_POLL),
+        };
+        tokio::select! {
+            _ = stopped.changed() => break,
+            changed = shown.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+            }
+            () = tokio::time::sleep(wait.unwrap_or(Duration::MAX)), if wait.is_some() => {}
+        }
+    }
+    // The pictures leave the window with the core.
+    shared.show_surfaces(&model, Vec::new());
+}
+
 /// Follows the audio of the engine: its state through a turn, its level
 /// on the level's own path.
 pub(super) async fn follow_audio(shared: Arc<Shared>, model: ShellModel) {
@@ -1744,14 +2134,19 @@ pub(super) async fn follow(shared: Arc<Shared>, model: ShellModel) {
                 continue;
             };
             let shared = Arc::clone(&shared);
+            let model = model.clone();
+            let key = id.get();
             watchers.insert(
-                id.get(),
+                key,
                 tokio::spawn(async move {
                     // The round-trip time is not part of the state: it
                     // has its own, slower, news.
                     let mut diagnostics = session.clone();
+                    // So have the statistics of the video.
+                    let mut video = session.clone();
                     // A picture that arrived is not part of the state
-                    // either: the changes name it.
+                    // either, and neither is why a share ended: the
+                    // changes name both.
                     let mut changes = session.changes();
                     loop {
                         tokio::select! {
@@ -1765,13 +2160,36 @@ pub(super) async fn follow(shared: Arc<Shared>, model: ShellModel) {
                                     break;
                                 }
                             }
+                            sample = video.video_diagnostics_changed() => match sample {
+                                // A turn only while somebody reads them.
+                                Some(sample) => {
+                                    if !shared.video_sampled(key, &sample) {
+                                        continue;
+                                    }
+                                }
+                                None => break,
+                            },
                             update = changes.next() => match update {
                                 Some(Update::Batch(batch)) => {
                                     let mut arrived = false;
                                     for change in batch.changes.iter() {
-                                        if let Change::Picture(hash) = change {
-                                            shared.picture_arrived(hash);
-                                            arrived = true;
+                                        match change {
+                                            Change::Picture(hash) => {
+                                                shared.picture_arrived(hash);
+                                                arrived = true;
+                                            }
+                                            // Said once, here: the state
+                                            // only says that it is gone.
+                                            Change::ShareEnded { kind, reason } => {
+                                                shared.background(
+                                                    &model,
+                                                    Input::Outcome(Outcome::ShareEnded {
+                                                        kind: *kind,
+                                                        reason: reason.clone(),
+                                                    }),
+                                                );
+                                            }
+                                            _ => {}
                                         }
                                     }
                                     // Everything else of a batch is in the

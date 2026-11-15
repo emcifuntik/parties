@@ -18,6 +18,7 @@
 //! | [`target`] | From the join dialog's text to a server to connect to |
 //! | [`lists`] | The lists behind the fields: what each offers, and where a choice goes. Pure |
 //! | [`picture`] | From the picture file the user chose to the 256 by 256 picture that is kept: the arithmetic of the square, and the pixels |
+//! | [`video`] | The pictures of a stream on their way to the screen ([`video::Surface`]), and how often a stream froze lately. Nothing in it waits |
 //! | `driver` | [`LiveCore`]: the part that waits. It runs effects and follows the engine |
 //! | [`limits`] | Every bound |
 //!
@@ -69,7 +70,8 @@
 //! A slider has no command: what it holds is kept by the next turn,
 //! whatever starts it, and by [`LiveCore::stop`]. The sensitivity, the
 //! output volume and the volume of a member go to the engine; the bitrate
-//! of a share goes to the client database.
+//! of a share goes to the client database, and to the share that runs. The
+//! volume of the stream on show stays in the view state.
 //!
 //! A host that wants every write of a signal on the window's thread starts
 //! the core with [`ApplyOn::Pump`] and calls [`LiveCore::pump`] there
@@ -147,6 +149,63 @@
 //!   is. It goes with one connect ([`effect::ClaimSecret`]), leaves the
 //!   field with that attempt, and is in no state and no `Debug` output.
 //!
+//! # Video
+//!
+//! - **The streams of a room** come from the session's mirror. The room
+//!   the user is in lists the streams the session mirrors: who shares what,
+//!   what its publisher announced ("720p, H.264", or "Starting" until it
+//!   has), and for the user's own streams how many watch. Every other room
+//!   lists who shares what, from the tracks of the party.
+//! - **One stream is watched**: the one the user opened, which fills the
+//!   room in place of its tiles ([`route::wanted_stream`]). Like the chat
+//!   that is open it is a wish the driver follows, not an effect in the
+//!   queue: the latest wish wins, and a stream that left the show is given
+//!   back. The engine would watch sixteen; the window shows one, and a
+//!   stream nobody looks at costs the party and the decoder nothing. The
+//!   user's own stream is never watched: its pictures are what was
+//!   captured.
+//! - **A frame is not state.** A task of the driver copies the pictures of
+//!   the streams on show (the stream that is watched, or else the user's
+//!   own shares on their tiles) from the picture slots of the engine into
+//!   pictures of the toolkit, one copy a picture ([`video`]). The view
+//!   model hears of a surface when a stream comes on show, leaves, or
+//!   changes its size ([`ShellModel::set_stream_surfaces`]), and never of
+//!   a frame: no turn runs for one, nothing is projected, nothing is
+//!   compared. Nothing is copied while the room is not in view
+//!   ([`route::shown_streams`]). The slots say nothing when a picture
+//!   arrives, so the task looks at them every [`limits::PICTURE_POLL`]
+//!   while a stream is on show, and not at all otherwise. With
+//!   [`ApplyOn::Pump`] the surfaces are given to the view model in
+//!   [`LiveCore::pump`]; the pixels of a surface the window has are still
+//!   replaced from the driver's thread, which writes no signal.
+//! - **Sharing** asks first: a row of the Stream menu opens the share
+//!   dialog, and the engine lists what there is
+//!   ([`Effect::ListShareTargets`]). What it listed is kept in the view
+//!   state, as the pages of the party settings are, bounded
+//!   ([`limits::MAX_SHARE_TARGETS`]); a title is the text of another
+//!   program, cut and shown and nothing else. The dialog starts from the
+//!   formats of the Video and sharing page; what is chosen in it is this
+//!   share's own. A second press of the row stops the share.
+//! - **The Video and sharing page changes a share that runs**: its frame
+//!   rate, its size, its bitrate and the codec it prefers. Only what was
+//!   changed goes to the share ([`route::settings_changed`],
+//!   [`effect::ShareChange`]), so what the dialog chose otherwise stays.
+//! - **A share that ended without the user** (the room was left, the
+//!   connection lost, the window that was shared closed, a role changed)
+//!   is said once, with its reason. The state only says that the share is
+//!   gone; the reason is in the session's changes, which the driver reads.
+//!   Stopping one's own share says nothing.
+//! - **The statistics** of a session's video take a turn only while they
+//!   are on show ([`route::stats_in_view`]): the engine publishes them
+//!   twice a second. The freezes "of the last 5 min" are counted by the
+//!   driver from every sample, shown or not ([`video::FreezeWindow`]): the
+//!   engine counts them from the start of a stream.
+//! - **Nothing outlives its room.** The stream on show, the share dialog,
+//!   the surfaces and the last picture in them leave with the room, the
+//!   connection, the party in front and the core
+//!   ([`route::stream_upkeep`]). After a reconnect nothing is watched
+//!   until the user opens a stream again, as the engine has it.
+//!
 //! # No source yet
 //!
 //! What the window shows or asks for that nothing can give or do yet. The
@@ -156,8 +215,16 @@
 //! | Field of [`ShellState`], or command | Shown, or done | Waits for |
 //! |---|---|---|
 //! | `PartyLink::Reachable`, `JoinServer::Found::online`, `PartyCard::locked` of a party that is not connected | Never; 0; `false` | The server query |
-//! | `stream_view`, `share`, `RoomStream::watching`, `RoomStream::preview`, `SelfState::streams` beyond the session's own tracks | `None`, 0, `None` | The video pipeline, capture sources |
-//! | `WatchStream`, `SetStreamDiagnostics`, `PopOutStream`, `FullscreenStream`, `ToggleStream`, `ChooseShare` (closes the menu), `SetShareKind`, `SelectShareSource`, `SetShareWithAudio`, `RefreshShareSources`, `StartSharing`, `CancelShare`; the lists `PickerResolution`, `PickerFrameRate`, `PickerCodec`, `PickerAudioScope` | Nothing; the lists do not open | The same |
+//! | Pictures that live on the graphics card. Today: the user's own preview of a captured screen or window, a Direct3D 11 texture | Not drawn: the stream is shown without a picture, and a notice says so once for the stream. Pictures in memory are drawn: a test pattern, a camera, and what every decoder hands out as long as the engine gives it no render device | lurq taking a texture of another device (`08-client-design.md` section 6.1), or the codec library reading a picture back |
+//! | `RoomStream::preview`; `ShareSource::preview` | `None`. The picture of a stream on show is not in the state: it is a surface of the view model. A stream that is not on show has no picture, and neither has what could be shared | A picture of a stream the engine has without subscribing; thumbnails for the picker |
+//! | The pictures of several streams of others at once | One: the stream that was opened. The tiles of the others have none | A stage that asks for the streams it shows (the engine watches up to sixteen) |
+//! | `RoomStream::watching` of somebody else's stream | 0 | Nothing in the window: the party tells only the one who shares how many watch |
+//! | `WatchStream` for a member who shares a screen and a camera | Opens the screen. The camera has its tile and cannot be opened | A command that names the stream: the window's names a member |
+//! | `StreamView::volume`; `SharePicker::share_audio`, `SetShareWithAudio`, `VideoSettings::share_audio`; `SharePicker::audio_scope`; the list `PickerAudioScope` | The slider is kept in the view state and changes nothing that is heard. The switch is passed to the engine, which starts the capture of the sound with the share and sends nothing of it. Empty; does not open | The screen-audio track in the engine |
+//! | `StreamView::quality` | "Source" | A choice of quality in the protocol: a stream is watched as it is sent |
+//! | `StreamStats::loss` | The session's, not the stream's: of the frames the party began to send since the session connected, the share that did not arrive whole | A count per stream in the engine's statistics |
+//! | `PopOutStream`, `FullscreenStream` | Nothing | A second window, and the whole screen, in the shell |
+//! | `ToggleStream` and `ChooseShare` of `Music`; `Streams::music` beyond the session's own tracks | Nothing | Sending auxiliary audio in the engine |
 //! | Reactions with another emoji than the thumb (U+1F44D) and the fire (U+1F525) | Left out: the model has a symbol for these two and no way to draw a third. Counted by the party all the same | A reaction of the model that carries its emoji |
 //! | `Attachment::Image`, the picture of an image in a message | Every file of a message is a file card (`Attachment::File`), an image too | A preview the engine has without downloading the file |
 //! | Mentions: writing one, and the number of unread mentions of a channel | A mention in a message reads `@name`. The composer cannot make one, so a message of the window notifies nobody by name; `TextChannel` has no place for a count, so the channel list shows the unread dot only | A picker of members in the composer; a count in the model |
@@ -177,7 +244,8 @@
 //! | `ProfileCard::volume`, `ProfileCard::muted_for_me` in the next run | Set of the engine and heard at once; a new session starts from the default | A row in the client database |
 //! | `TestMicrophone`, `TestOutput` | Nothing | A loopback of the microphone and a test sound in the engine |
 //! | The list `NotificationSound` | Does not open | Sounds the engine knows by name |
-//! | `VideoSettings::camera`, `encoder`, `camera_preview`; `SetCameraPreview`; the list `Camera` | The stored name or "System default", empty, kept in the view state only; does not open | The video pipeline, cameras in the engine |
+//! | `VideoSettings::camera`, `camera_preview`; `SetCameraPreview`; the list `Camera` | The stored name or "System default", kept in the view state only; does not open. The camera of a share is chosen in the share dialog | A camera chosen ahead of a share, and its preview outside a room, in the engine |
+//! | `VideoSettings::encoder` while nothing is shared | Empty. While a share runs it names its encoder: "OpenH264, software" | An encoder the engine looks for before one is needed |
 //! | `hotkeys`; `CaptureHotkey`, `CancelHotkeyCapture`, `SetHotkey`, `ResetHotkeys` | Kept in the view state only: not read from or written to the client database. A shell that keeps chords sees these commands ([`LiveOptions::observe`]) and sends `SetHotkey` with the text of a chord it captured or read | Nothing in the window: the database keeps chords, the window shows text, and the shell stands between them |
 //! | Push to talk: the key itself | No command of the window carries a key going down or up. The input mode is the engine's; the shell calls [`LiveCore::set_talking`] for the key | Nothing: the key is the shell's |
 //! | `Keys::keys` beyond what the database lists; `AddPasskey`, `AddHardwareKey`, `KeyDialogAccept`, `RemoveKey`, `CreateIdentity` with a passkey or a hardware key, `RestoreIdentity` by anything but the phrase | The dialog that says it cannot be done | Passkeys and hardware keys in the shell |
@@ -202,6 +270,7 @@ pub mod target;
 #[cfg(test)]
 mod testing;
 pub mod text;
+pub mod video;
 pub mod view;
 
 use std::path::PathBuf;
@@ -219,7 +288,9 @@ pub use self::effect::{Effect, Outcome};
 use self::limits::{EFFECT_QUEUE_CAPACITY, MAX_EFFECTS_IN_FLIGHT, STOP_POLL};
 pub use self::project::project;
 pub use self::route::{route, settle};
-pub use self::source::{AudioData, ClientData, PartyData, SessionKey, SessionSource, Sources};
+pub use self::source::{
+    AudioData, ClientData, PartyData, SessionKey, SessionSource, Sources, VideoData,
+};
 use self::view::Owned;
 pub use self::view::ViewState;
 use crate::Command;
@@ -423,6 +494,8 @@ impl LiveCore {
             tokio::spawn(driver::follow(Arc::clone(&shared), model.clone())),
             tokio::spawn(driver::follow_audio(Arc::clone(&shared), model.clone())),
             tokio::spawn(driver::keep_chat(Arc::clone(&shared), model.clone())),
+            tokio::spawn(driver::keep_stream(Arc::clone(&shared), model.clone())),
+            tokio::spawn(driver::keep_pictures(Arc::clone(&shared), model.clone())),
         ];
         // The composer's text is the toolkit's: it changes without a
         // command. lurq runs this whenever it was written, on the thread
@@ -502,6 +575,16 @@ impl LiveCore {
         self.shared.engine()?.with_store(work).await
     }
 
+    /// What became of the pictures of the streams on show, counted from
+    /// the start of the core: how many were copied into a surface of the
+    /// window, which is one copy each, and how many could not be drawn.
+    /// For a test and for a diagnostics view: a picture that is not on
+    /// show is neither.
+    #[must_use]
+    pub fn picture_counters(&self) -> video::PictureCounters {
+        self.shared.picture_counters()
+    }
+
     /// Whether every effect a command asked for has been run to its end.
     #[must_use]
     pub fn is_idle(&self) -> bool {
@@ -541,12 +624,14 @@ impl LiveCore {
 }
 
 /// A core that is dropped without [`LiveCore::stop`] stops at once: what is
-/// under way is given up, and the engine with it.
+/// under way is given up, and the engine with it. The last picture of a
+/// stream leaves the window with it.
 impl Drop for LiveCore {
     fn drop(&mut self) {
         drop(self.shared.stop());
         for task in &self.tasks {
             task.abort();
         }
+        self.model.set_stream_surfaces(Vec::new());
     }
 }

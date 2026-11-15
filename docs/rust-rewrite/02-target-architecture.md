@@ -147,7 +147,7 @@ policy (see [11](11-quality-and-release.md)).
 | Screen capture | WGC / ScreenCaptureKit | `windows` crate / `objc2-screen-capture-kit` | |
 | Camera | Media Foundation | `windows` crate / `objc2-av-foundation` | |
 | Video encode/decode | The C++ `encdec` library: NVENC, NVDEC, AMF, MFT, VideoToolbox, dav1d, libhevc, OpenH264 | `parties-encdec` on top of two new wrappers, `parties-amf` and `parties-nvcodec`, plus MFT, VideoToolbox and a software AV1 decoder | D-12: a full port, no C++ bridge |
-| GPU and video display | DX12, Metal, custom converters | lurq's renderer (`wgpu`, or DX12 on Windows) showing textures the decoders produced | Needs texture import in lurq; see [08](08-client-design.md) section 6.1 |
+| GPU and video display | DX12, Metal, custom converters | lurq's renderer (`wgpu`, or DX12 on Windows) showing textures the decoders produced | Needs texture import in lurq; see [08](08-client-design.md) section 6.1. Until then the window shows the pictures that are in memory through lurq's NV12 streaming image, and none that are on the GPU |
 | UI | RmlUi (RML/RCSS) | lurq | D-04 |
 | Tray, menus, hotkeys | Win32, AppKit | `tray-icon` with `muda`; shortcuts by polling the state of the keys | A registered hotkey (`global-hotkey`) gives neither a bare key nor its release; see [08](08-client-design.md) section 7 |
 | File dialogs | `GetOpenFileNameA` | `rfd` | Fixes the Apple attachment gap |
@@ -286,6 +286,13 @@ decodes into surfaces whose layout is private to the driver, so
 `parties-nvcodec` copies each decoded frame once, on the GPU, into textures
 Direct3D 12 can sample (`DecodeStats::gpu_copies`). It never copies to host
 memory on that path (`DecodeStats::host_copies` stays zero).
+
+A second one is the window's, until lurq takes textures
+([08](08-client-design.md) sections 6.1 and 6.4). A picture in memory is
+copied once on its way to the upload, from I420 planes into the NV12 buffer
+the toolkit takes (`parties_ui::live::video`; the copies are counted in
+`LiveCore::picture_counters`). A picture on the GPU is not shown at all
+rather than read back.
 
 ### Memory
 

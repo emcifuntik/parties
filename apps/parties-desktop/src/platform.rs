@@ -1,5 +1,6 @@
 //! The platform services of the engine (`parties_core::PlatformServices`):
-//! the keystore, what the client says about itself, and the audio devices.
+//! the keystore, what the client says about itself, the audio devices, and
+//! what can be captured and encoded as video.
 //!
 //! This is the engine's side of the shell. What the *window* asks of the
 //! system is in [`crate::services`].
@@ -9,8 +10,8 @@ use std::sync::Arc;
 
 use parties_audio::device::cpal_backend::CpalBackend;
 use parties_audio::device::virtual_device::VirtualBackend;
-use parties_core::PlatformServices;
 use parties_core::audio::{AudioHost, AudioHostFactory};
+use parties_core::{PlatformServices, VideoHost};
 use parties_store::{KEYSTORE_SERVICE, Keystore, KeystoreError, OsKeystore};
 use parties_transport::handshake::client::ClientInfo;
 
@@ -78,6 +79,58 @@ impl core::fmt::Debug for AudioChoice {
     }
 }
 
+/// Which video the engine runs on: what can be shared, and the codecs.
+#[derive(Clone)]
+pub enum VideoChoice {
+    /// The screens, windows and cameras of the machine, and its codecs,
+    /// hardware first. On a system this shell has no capture for yet, the
+    /// same as [`VideoChoice::Synthetic`].
+    System,
+    /// Test patterns and the software codecs (`--video none`): no screen,
+    /// no window and no camera is captured, and no graphics card is
+    /// opened.
+    Synthetic,
+    /// A host the caller brings: the tests' own patterns.
+    Custom(VideoHost),
+}
+
+impl core::fmt::Debug for VideoChoice {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::System => "System",
+            Self::Synthetic => "Synthetic",
+            Self::Custom(_) => "Custom",
+        })
+    }
+}
+
+impl VideoChoice {
+    /// The video host of the choice. Making it touches nothing: no device
+    /// is listed, opened or asked for before something is shared.
+    #[must_use]
+    pub fn host(&self) -> VideoHost {
+        match self {
+            Self::System => system_video(),
+            Self::Synthetic => VideoHost::synthetic(),
+            Self::Custom(host) => host.clone(),
+        }
+    }
+}
+
+/// The video of the machine: Windows Graphics Capture, the cameras of
+/// Media Foundation and the built-in codecs, hardware first.
+#[cfg(windows)]
+fn system_video() -> VideoHost {
+    VideoHost::system()
+}
+
+/// The video of the machine, where this shell has no capture yet: test
+/// patterns and the software codecs.
+#[cfg(not(windows))]
+fn system_video() -> VideoHost {
+    VideoHost::synthetic()
+}
+
 /// What the client says about itself in `Hello`: its name, its version and
 /// the operating system it runs on, as Rust names it ("windows", "macos").
 /// A server logs it and never trusts it.
@@ -94,13 +147,19 @@ pub fn client_info() -> ClientInfo {
 pub struct DesktopPlatform {
     keystore: Arc<dyn Keystore>,
     audio: AudioChoice,
+    video: VideoChoice,
 }
 
 impl DesktopPlatform {
-    /// A platform around an open keystore and a choice of audio devices.
+    /// A platform around an open keystore, a choice of audio devices and a
+    /// choice of video.
     #[must_use]
-    pub fn new(keystore: Arc<dyn Keystore>, audio: AudioChoice) -> Self {
-        Self { keystore, audio }
+    pub fn new(keystore: Arc<dyn Keystore>, audio: AudioChoice, video: VideoChoice) -> Self {
+        Self {
+            keystore,
+            audio,
+            video,
+        }
     }
 }
 
@@ -108,6 +167,7 @@ impl core::fmt::Debug for DesktopPlatform {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("DesktopPlatform")
             .field("audio", &self.audio)
+            .field("video", &self.video)
             .finish_non_exhaustive()
     }
 }
@@ -132,6 +192,10 @@ impl PlatformServices for DesktopPlatform {
                 Box::new(move || AudioHost::synthetic(backend))
             }
         }
+    }
+
+    fn video_host(&self) -> VideoHost {
+        self.video.host()
     }
 }
 
@@ -179,7 +243,7 @@ mod tests {
     fn the_platform_hands_the_engine_its_keystore() {
         let keystore: Arc<dyn Keystore> = Arc::new(MemoryKeystore::new());
         keystore.put("entry", b"x").expect("stored");
-        let platform = DesktopPlatform::new(keystore, AudioChoice::Silent);
+        let platform = DesktopPlatform::new(keystore, AudioChoice::Silent, VideoChoice::Synthetic);
         assert!(
             platform
                 .keystore()
@@ -190,5 +254,33 @@ mod tests {
         assert_eq!(platform.client_info(), client_info());
         // The factory of silent devices can be made without a sound card.
         let _host = platform.audio_host()();
+    }
+
+    #[test]
+    fn a_trial_shares_test_patterns_and_the_machine_is_the_normal_run() {
+        use parties_core::video::Codec;
+
+        // What `--video none` and the tests run on: test patterns and the
+        // software codecs. The host says so before anything is opened:
+        // only the software decoders are announced, and H.265 has none.
+        let trial = VideoChoice::Synthetic.host();
+        let shown = format!("{trial:?}");
+        assert!(shown.contains("H264") && shown.contains("Av1"), "{shown}");
+        assert!(!shown.contains(&format!("{:?}", Codec::H265)), "{shown}");
+
+        // A host of the caller's is passed on as it is.
+        let keystore: Arc<dyn Keystore> = Arc::new(MemoryKeystore::new());
+        let platform = DesktopPlatform::new(
+            keystore,
+            AudioChoice::Silent,
+            VideoChoice::Custom(VideoHost::synthetic()),
+        );
+        assert_eq!(format!("{:?}", platform.video_host()), shown);
+
+        // The machine's host is made without touching the machine: no
+        // device is listed or opened before something is shared. It is
+        // only made here, never used.
+        let _machine = VideoChoice::System.host();
+        assert_eq!(format!("{:?}", VideoChoice::System), "System");
     }
 }

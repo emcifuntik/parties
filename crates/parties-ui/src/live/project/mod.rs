@@ -9,6 +9,7 @@
 mod admin;
 mod chat;
 mod party;
+mod video;
 
 use parties_core::ConnectionState;
 use parties_proto::v2::ChannelKind;
@@ -22,17 +23,20 @@ pub(in crate::live) use self::chat::{
     shown_text,
 };
 use self::party::PartyView;
+pub(in crate::live) use self::video::{
+    codec_choice, picker_frame_rate, picker_resolution, stream_source,
+};
 use super::limits::ROOM_PREVIEW_AVATARS;
 use super::lists;
 use super::source::{PartyData, SessionSource, Sources};
 use super::text;
 use super::view::ViewState;
 use crate::model::{
-    AppSettings, AppSwitch, Avatar, CenterView, ChannelId, Chat, CodecChoice, Home, IdentityCard,
-    InputMode, KeyStorage, Keys, MemberList, Onboarding, PartyCard, PartyHeader, PartyIcon,
-    PartyId, PartyLink, PartyName, PartyTab, PictureCrop, Presence, Profile, Reconnecting,
-    RoomPreview, SelfState, ShellState, Streams, Switcher, UpdateChannel, UserId, VideoSettings,
-    View, VoiceSettings,
+    AppSettings, AppSwitch, Avatar, CenterView, ChannelId, Chat, Home, IdentityCard, InputMode,
+    KeyStorage, Keys, MemberList, Onboarding, PartyCard, PartyHeader, PartyIcon, PartyId,
+    PartyLink, PartyName, PartyTab, PictureCrop, Presence, Profile, Reconnecting, RoomPreview,
+    SelfState, ShellState, Streams, Switcher, UpdateChannel, UserId, VideoSettings, View,
+    VoiceSettings,
 };
 use crate::theme::LightId;
 
@@ -81,7 +85,11 @@ pub fn project(sources: &Sources, view: &ViewState, now_ms: i64) -> ShellState {
             always_ask_hardware_key: settings.account.hardware_key_only,
         },
         voice: voice_settings(sources, view),
-        video: video_settings(&settings.video, view.camera_preview),
+        video: video_settings(
+            &settings.video,
+            view.camera_preview,
+            video::encoder(sources),
+        ),
         hotkeys: view.hotkeys.clone(),
         app: app_settings(&settings.app, &view.update),
         party: party.as_ref().map_or_else(no_party, PartyView::header),
@@ -101,8 +109,7 @@ pub fn project(sources: &Sources, view: &ViewState, now_ms: i64) -> ShellState {
             (Some(party), CenterView::Room) if party.own_room().is_some() => CenterView::Room,
             _ => CenterView::Chat,
         },
-        // No media plane yet: nothing can be watched.
-        stream_view: None,
+        stream_view: party.as_ref().and_then(PartyView::stream_view),
         chat: party.as_ref().map_or_else(no_chat, PartyView::chat),
         draft: view.draft.clone(),
         members: party.as_ref().map_or_else(
@@ -121,8 +128,7 @@ pub fn project(sources: &Sources, view: &ViewState, now_ms: i64) -> ShellState {
         party_menu_open: view.party_menu_open && party.is_some(),
         prompt: view.prompt.clone(),
         key_dialog: view.key_dialog.clone(),
-        // No capture sources yet: the share dialog never opens.
-        share: None,
+        share: party.as_ref().and_then(PartyView::share_picker),
         channel_menu: view
             .channel_menu
             .filter(|channel| party.as_ref().is_some_and(|party| party.has(*channel))),
@@ -467,20 +473,19 @@ fn voice_settings(sources: &Sources, view: &ViewState) -> VoiceSettings {
     }
 }
 
-fn video_settings(video: &stored::VideoSettings, camera_preview: bool) -> VideoSettings {
+fn video_settings(
+    video: &stored::VideoSettings,
+    camera_preview: bool,
+    encoder: String,
+) -> VideoSettings {
     VideoSettings {
         camera: device(video.camera_device.as_ref()),
         camera_resolution: lists::camera_resolution_label(video.camera_resolution),
         camera_frame_rate: lists::frame_rate_label(video.camera_frame_rate),
         camera_preview,
-        codec: match video.codec {
-            stored::CodecChoice::Automatic => CodecChoice::Automatic,
-            stored::CodecChoice::Av1 => CodecChoice::Av1,
-            stored::CodecChoice::H265 => CodecChoice::H265,
-            stored::CodecChoice::H264 => CodecChoice::H264,
-        },
-        // No encoder is looked for yet.
-        encoder: String::new(),
+        codec: video::codec_choice(video.codec),
+        // The encoder of a share that runs; none is looked for before.
+        encoder,
         share_resolution: lists::share_scale_label(video.share_scale).to_owned(),
         share_frame_rate: lists::frame_rate_label(video.share_frame_rate),
         share_bitrate_mbps: mbps(video.share_bitrate_kbps),

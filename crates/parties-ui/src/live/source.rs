@@ -15,6 +15,12 @@
 //! them out by hash, at once or later. The driver asks, and what it has is
 //! [`Pictures`]: every session's data carries the same map, so that the
 //! projection finds a picture without asking anybody.
+//!
+//! The statistics of a session's video are not part of its state either
+//! ([`VideoData`]): the engine publishes them beside it, and the driver
+//! reads them with the state. The pictures of a stream are no source at
+//! all: a frame is not state, and has its own way to the screen
+//! ([`super::video`]).
 
 use core::time::Duration;
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,8 +28,8 @@ use std::sync::Arc;
 
 use parties_core::{
     AudioSettings, AudioState, Chat, ChatMessage, ConnectionState, DeviceState, EngineState,
-    MessageKey, PictureHash, SessionState, SessionSummary, Table, Transfer, TransferKind,
-    TransferStatus, UserAudio, VoiceIntent,
+    MessageKey, PictureHash, SessionState, SessionSummary, Share, ShareKind as VideoKind, Table,
+    Transfer, TransferKind, TransferStatus, UserAudio, VideoDiagnostics, VideoStream, VoiceIntent,
 };
 use parties_identity::{Fingerprint, PublicKey};
 use parties_perm::Permissions;
@@ -155,6 +161,20 @@ impl TransferData {
         let done = u128::from(self.transferred.min(self.size)) * 100 / u128::from(self.size);
         u8::try_from(done).unwrap_or(100)
     }
+}
+
+/// The statistics of a session's video, as the engine last published them,
+/// with what the driver remembers of them between two samples.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VideoData {
+    /// Per share and per watched stream what its pipeline measured, and
+    /// the counters of the session.
+    pub diagnostics: Arc<VideoDiagnostics>,
+    /// How often each watched stream froze in the last five minutes, by
+    /// track id. The engine counts freezes from the start of a stream; the
+    /// driver keeps when the count moved
+    /// ([`FreezeWindow`](super::video::FreezeWindow)).
+    pub recent_freezes: BTreeMap<u32, u32>,
 }
 
 /// The id of a session in its engine, as a number: what
@@ -295,17 +315,12 @@ pub struct SessionSource {
 }
 
 impl SessionSource {
-    /// The session `summary` names, with its state.
-    pub fn of(
-        summary: &SessionSummary,
-        state: &SessionState,
-        rtt: Option<Duration>,
-        pictures: &Pictures,
-    ) -> Self {
+    /// The session `summary` names, as it was read.
+    pub fn of(summary: &SessionSummary, read: SessionRead, pictures: &Pictures) -> Self {
         Self {
             key: SessionKey(summary.id.get()),
-            party: state.party.or(summary.party).and_then(party_id),
-            data: PartyData::of(state, rtt, pictures),
+            party: read.state.party.or(summary.party).and_then(party_id),
+            data: PartyData::of(&read.state, read.rtt, read.video, pictures),
         }
     }
 }
@@ -316,20 +331,27 @@ pub fn party_id(id: parties_store::PartyId) -> Option<u64> {
     u64::try_from(id.get()).ok().filter(|id| *id != 0)
 }
 
-/// The sessions of `engine` whose state `state_of` can give, each with the
-/// round-trip time of its connection.
+/// What the driver reads of one session in one go: its state, and what the
+/// engine publishes beside it.
+#[derive(Clone, Debug)]
+pub struct SessionRead {
+    pub state: Arc<SessionState>,
+    /// The round-trip time of the connection.
+    pub rtt: Option<Duration>,
+    /// The statistics of its video.
+    pub video: VideoData,
+}
+
+/// The sessions of `engine` that `read` can give.
 pub fn sessions_of(
     engine: &EngineState,
     pictures: &Pictures,
-    mut state_of: impl FnMut(&SessionSummary) -> Option<(Arc<SessionState>, Option<Duration>)>,
+    mut read: impl FnMut(&SessionSummary) -> Option<SessionRead>,
 ) -> Vec<SessionSource> {
     engine
         .sessions
         .iter()
-        .filter_map(|summary| {
-            let (state, rtt) = state_of(summary)?;
-            Some(SessionSource::of(summary, &state, rtt, pictures))
-        })
+        .filter_map(|summary| Some(SessionSource::of(summary, read(summary)?, pictures)))
         .collect()
 }
 
@@ -354,6 +376,14 @@ pub struct PartyData {
     pub member_count: u32,
     pub voice_states: Table<u64, v2::VoiceState>,
     pub tracks: Table<u32, v2::Track>,
+    /// The video streams of the voice room the user is in, by track id:
+    /// who shares what, what its publisher announced, whether the user
+    /// watches it. The user's own shares are among them.
+    pub streams: Table<u32, VideoStream>,
+    /// What the user shares, by kind: at most a screen and a camera.
+    pub shares: Table<VideoKind, Share>,
+    /// The statistics of the session's video.
+    pub video: VideoData,
     pub read_states: Table<u64, v2::ReadState>,
     pub server_permissions: Permissions,
     pub channel_permissions: Arc<BTreeMap<u64, Permissions>>,
@@ -375,9 +405,14 @@ pub struct PartyData {
 
 impl PartyData {
     /// The parts of a session's state the window shows, with the
-    /// round-trip time of its voice diagnostics and the pictures the
-    /// engine has handed out.
-    pub fn of(state: &SessionState, rtt: Option<Duration>, pictures: &Pictures) -> Self {
+    /// round-trip time of its voice diagnostics, the statistics of its
+    /// video and the pictures the engine has handed out.
+    pub fn of(
+        state: &SessionState,
+        rtt: Option<Duration>,
+        video: VideoData,
+        pictures: &Pictures,
+    ) -> Self {
         Self {
             connection: state.connection.clone(),
             server_key: state.server_key,
@@ -395,6 +430,9 @@ impl PartyData {
             member_count: state.member_count,
             voice_states: state.voice_states.clone(),
             tracks: state.tracks.clone(),
+            streams: state.streams.clone(),
+            shares: state.shares.clone(),
+            video,
             read_states: state.read_states.clone(),
             server_permissions: state.server_permissions,
             channel_permissions: Arc::clone(&state.channel_permissions),
@@ -510,6 +548,30 @@ impl PartyData {
             .get(self.server_session_id)
             .map(|state| state.channel_id)
             .filter(|channel| *channel != 0)
+    }
+
+    /// The video streams of the user's room in the order the window lists
+    /// them: by who shares, a screen before a camera, then by track. The
+    /// order depends on the rows and not on when they arrived.
+    pub fn room_streams(&self) -> Vec<&VideoStream> {
+        let mut streams: Vec<&VideoStream> = self.streams.values().map(|row| &**row).collect();
+        streams.sort_by_key(|stream| (stream.user_id, stream.kind, stream.track_id));
+        streams
+    }
+
+    /// The stream of a member that the window opens. Its commands name a
+    /// member, not a stream, so it is the first one they share: the
+    /// screen, when they share a screen and a camera.
+    pub fn stream_of(&self, user_id: u64) -> Option<&VideoStream> {
+        self.room_streams()
+            .into_iter()
+            .find(|stream| stream.user_id == user_id)
+    }
+
+    /// Whether the session is connected and in a voice room: the only
+    /// place where something is shared or watched.
+    pub fn in_room(&self) -> bool {
+        self.connection.is_connected() && self.own_room().is_some()
     }
 
     /// Whether the user has a permission server-wide, as the server

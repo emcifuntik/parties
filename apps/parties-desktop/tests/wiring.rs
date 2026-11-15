@@ -1,6 +1,7 @@
 //! The composition end to end, without a window: what `main` wires, on the
-//! fake services, with keys in a file, silent audio and a temporary data
-//! directory, against a real server in this process.
+//! fake services, with keys in a file, silent audio, test patterns in place
+//! of the screen and the camera, and a temporary data directory, against a
+//! real server in this process.
 //!
 //! One user goes through a first run and comes back for a second:
 //!
@@ -13,7 +14,9 @@
 //!    the owner's claim token itself.
 //! 3. The user sits in a voice room. A chord of the fake keyboard opens
 //!    and closes push to talk, another mutes; a third is captured for the
-//!    Hotkeys page and kept.
+//!    Hotkeys page and kept. The share dialog lists the test patterns of
+//!    the trial's video and nothing of this machine; one of them goes into
+//!    the room as the user's camera and comes out again.
 //! 4. Someone else comes into the room: a cue, and a notification because
 //!    the window is not in front.
 //! 5. The tray, the close button, the logs folder, the autostart switch.
@@ -470,6 +473,51 @@ async fn a_first_run_a_voice_room_and_a_second_run() {
         tokio::time::sleep(support::POLL).await;
     }
     drop(core);
+
+    // The video of the composition reached the engine: the share dialog
+    // lists the test patterns of a trial, and nothing of this machine.
+    model.dispatch(Command::ChooseShare(model::StreamSource::Camera));
+    let state = shows(&model, "what can be shared", |state| {
+        state
+            .share
+            .as_ref()
+            .is_some_and(|share| !share.sources.is_empty())
+    })
+    .await;
+    let share = state.share.expect("the share dialog");
+    assert_eq!(share.room, "General");
+    assert_eq!(
+        share
+            .sources
+            .iter()
+            .map(|source| source.title.as_str())
+            .collect::<Vec<_>>(),
+        ["Test pattern", "Test pattern (camera)"],
+        "no screen, no window and no camera of the machine"
+    );
+    assert_eq!(
+        share.chosen().map(|source| source.title.as_str()),
+        Some("Test pattern (camera)")
+    );
+    // The pattern goes into the room as the user's camera, and comes out
+    // of it again.
+    model.dispatch(Command::StartSharing);
+    let camera_of = |state: &model::ShellState| {
+        state.voice_rooms.iter().any(|room| {
+            room.streams.iter().any(|stream| {
+                stream.owner == state.me.user && stream.source == model::StreamSource::Camera
+            })
+        })
+    };
+    shows(&model, "the camera in the room", |state| {
+        state.share.is_none() && state.me.streams.camera && camera_of(state)
+    })
+    .await;
+    model.dispatch(Command::ChooseShare(model::StreamSource::Camera));
+    shows(&model, "the camera out of the room", |state| {
+        !state.me.streams.camera && !camera_of(state)
+    })
+    .await;
 
     // ----- 4. Someone else comes into the room -----
     model.dispatch(Command::SetAppSwitch(AppSwitch::NotifyRoomJoins, true));

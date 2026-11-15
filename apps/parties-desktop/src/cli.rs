@@ -37,6 +37,10 @@ Options:
   --audio <system|none>   `none` runs on a silent microphone and speakers
                           nobody hears: no device of the machine is opened
                           and no sound is played.
+  --video <system|none>   `none` shares test patterns and runs on the
+                          software codecs: no screen, no window and no
+                          camera is captured, and the graphics card is not
+                          asked to encode or decode.
   --no-tray               No tray icon: closing the window quits.
   --no-hotkeys            No global shortcuts: the keyboard and the mouse
                           are not watched.
@@ -76,6 +80,16 @@ pub enum AudioArg {
     None,
 }
 
+/// What the client shares and which codecs it runs on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VideoArg {
+    /// The screens, windows and cameras of the machine, and its codecs.
+    #[default]
+    System,
+    /// Test patterns and the software codecs.
+    None,
+}
+
 /// A start of the client, as its arguments describe it.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Options {
@@ -89,6 +103,8 @@ pub struct Options {
     pub keystore: KeystoreArg,
     /// `--audio`.
     pub audio: AudioArg,
+    /// `--video`.
+    pub video: VideoArg,
     /// `--no-tray`.
     pub no_tray: bool,
     /// `--no-hotkeys`.
@@ -114,6 +130,7 @@ impl core::fmt::Debug for Options {
             .field("no_activate", &self.no_activate)
             .field("keystore", &self.keystore)
             .field("audio", &self.audio)
+            .field("video", &self.video)
             .field("no_tray", &self.no_tray)
             .field("no_hotkeys", &self.no_hotkeys)
             .field("no_notifications", &self.no_notifications)
@@ -241,6 +258,18 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Invocation, CliEr
                     }
                 };
             }
+            "--video" => {
+                options.video = match value("--video")?.as_str() {
+                    "system" => VideoArg::System,
+                    "none" => VideoArg::None,
+                    _ => {
+                        return Err(CliError::BadValue {
+                            option: "--video",
+                            expected: "system or none",
+                        });
+                    }
+                };
+            }
             "--no-activate" => options.no_activate = true,
             "--no-tray" => options.no_tray = true,
             "--no-hotkeys" => options.no_hotkeys = true,
@@ -325,6 +354,8 @@ mod tests {
             "file",
             "--audio",
             "none",
+            "--video",
+            "none",
             "--no-tray",
             "--no-hotkeys",
             "--no-notifications",
@@ -339,6 +370,30 @@ mod tests {
         assert!(!options.autostart);
         assert_eq!(options.keystore, KeystoreArg::File);
         assert_eq!(options.audio, AudioArg::None);
+        assert_eq!(options.video, VideoArg::None);
+    }
+
+    #[test]
+    fn the_video_of_a_trial_is_asked_for_like_its_audio() {
+        // The machine is the normal run.
+        assert_eq!(options(&[]).video, VideoArg::System);
+        assert_eq!(options(&["--video", "system"]).video, VideoArg::System);
+        // Like `--audio none`, it needs neither a data directory nor a
+        // debug build: it opens less of the machine, not more.
+        assert_eq!(options(&["--video", "none"]).video, VideoArg::None);
+        assert_eq!(run(&["--video"]), Err(CliError::MissingValue("--video")));
+        assert_eq!(
+            run(&["--video", "screen"]),
+            Err(CliError::BadValue {
+                option: "--video",
+                expected: "system or none",
+            })
+        );
+        // A link of a web page cannot ask for it.
+        assert_eq!(
+            run(&["--open-link", &link(), "--video", "none"]),
+            Err(CliError::OpenLinkAlone)
+        );
     }
 
     #[test]
@@ -357,6 +412,7 @@ mod tests {
             "--no-activate",
             "--keystore",
             "--audio",
+            "--video",
             "--no-tray",
             "--no-hotkeys",
             "--no-notifications",

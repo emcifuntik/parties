@@ -14,6 +14,13 @@
 //! | [`PICTURE_ASK_INTERVAL`] | A picture the engine does not have yet is not asked for again sooner |
 //! | [`TYPING_NOTICE_INTERVAL`] | The engine is told that the user types at most this often |
 //! | [`MAX_PICTURE_FILE_BYTES`], [`MAX_PICTURE_FILE_SIDE`], [`MAX_DECODE_BYTES`] | A file beyond these is refused as the user's picture before it is read or decoded |
+//! | [`MAX_SHARE_TARGETS`] | The share dialog lists no more screens, windows and cameras than this; the rest are left out |
+//! | [`MAX_TARGET_TEXT_CHARS`] | A title or a detail of the share dialog is cut there |
+//! | [`MAX_SHOWN_STREAMS`] | The window draws the pictures of no more streams than this at once: the stream it watches, or the user's own shares |
+//! | [`PICTURE_POLL`], [`SLOT_POLL`], [`QUIET_LOOKS`] | How often the pictures of the streams on show are looked for, and how often the engine is asked where they are; not bounds of anything that grows |
+//! | [`MAX_SURFACE_SIDE`] | A picture with a longer side is not drawn |
+//! | [`MAX_UNDRAWN_REMEMBERED`] | The streams the window has said it cannot draw are remembered up to this many; beyond it the oldest is forgotten, and would be said again |
+//! | [`FREEZE_WINDOW`], [`MAX_FREEZE_MARKS`] | The freezes of a watched stream are counted over this long; a stream that freezes more often than the marks hold is shown with fewer freezes than it had |
 
 use core::time::Duration;
 
@@ -79,3 +86,48 @@ pub const MAX_PICTURE_FILE_SIDE: u32 = 8192;
 /// The most memory decoding that picture may take: one picture of the
 /// largest size, with room for the decoder's own buffers.
 pub const MAX_DECODE_BYTES: u64 = 384 * 1024 * 1024;
+
+/// How many screens, windows and cameras the share dialog lists. A desktop
+/// has a few dozen windows; what is beyond this is left out.
+pub const MAX_SHARE_TARGETS: usize = 256;
+
+/// How many characters of a title or a detail the share dialog keeps. A
+/// window's title is text of another program, and as long as that program
+/// made it.
+pub const MAX_TARGET_TEXT_CHARS: usize = 120;
+
+/// How many streams the window draws pictures of at once: the one stream
+/// it watches, or else the user's own screen and camera.
+pub const MAX_SHOWN_STREAMS: usize = 2;
+
+/// How often the driver looks for a new picture of the streams on show.
+/// The picture slots of the engine say nothing when a picture arrives, so
+/// they are looked at; a look is one comparison of two numbers per stream,
+/// and nothing looks while no stream is on show.
+pub const PICTURE_POLL: Duration = Duration::from_millis(4);
+
+/// How often the driver asks the engine again for the pictures of a stream
+/// that is on show and has none yet: a share that is starting, a stream the
+/// party has not confirmed.
+pub const SLOT_POLL: Duration = Duration::from_millis(50);
+
+/// After this many looks in a row that found no picture, the driver asks
+/// the engine whether the stream still has the slot it reads: about a
+/// quarter of a second of [`PICTURE_POLL`]s.
+pub const QUIET_LOOKS: u32 = 64;
+
+/// The longest side of a picture the window draws, in pixels: what the
+/// codecs of the engine take at most.
+pub const MAX_SURFACE_SIDE: u32 = 8192;
+
+/// How many streams whose pictures cannot be drawn the driver remembers
+/// having said so for: a stream is said once, however often it comes on
+/// show.
+pub const MAX_UNDRAWN_REMEMBERED: usize = 64;
+
+/// How far back the freezes of a watched stream are counted.
+pub const FREEZE_WINDOW: Duration = Duration::from_secs(5 * 60);
+
+/// How many moments at which the count of freezes of one stream moved are
+/// remembered. The engine publishes the count at most twice a second.
+pub const MAX_FREEZE_MARKS: usize = 128;

@@ -15,6 +15,7 @@ mod admin;
 mod chat;
 mod picks;
 mod settle;
+mod video;
 
 use parties_core::{AudioSettings, DeviceChoice, DeviceId, DeviceProblem};
 use parties_proto::v2::{self, ChannelKind};
@@ -23,6 +24,9 @@ use parties_store::settings as stored;
 
 pub use self::chat::{chat_changed, chat_upkeep, in_view, wanted_chat};
 pub use self::settle::{sessions_changed, settle};
+pub use self::video::{
+    settings_changed, shown_streams, stats_in_view, stream_upkeep, wanted_stream,
+};
 use super::effect::{Ask, ClaimSecret, Effect, JoinTarget, Page, PartyRequest, Then};
 use super::lists;
 use super::project::{
@@ -950,6 +954,9 @@ pub fn route(
             if session.data.own_room() == Some(room) {
                 return Vec::new();
             }
+            // A stream stays in the room it was shared into.
+            view.stream = None;
+            view.share = None;
             vec![Effect::JoinVoice {
                 session: session.key,
                 party,
@@ -958,6 +965,8 @@ pub fn route(
         }
         Command::LeaveRoom => {
             view.center = CenterView::Chat;
+            view.stream = None;
+            view.share = None;
             if view.open_menu == Some(VoiceBlockMenu::Stream) {
                 view.open_menu = None;
             }
@@ -973,7 +982,13 @@ pub fn route(
         }
         Command::ShowRoom => {
             if front(view, sources).is_some_and(|(_, session)| session.data.own_room().is_some()) {
-                view.center = CenterView::Room;
+                if view.center == CenterView::Room {
+                    // Already on the room: back from the stream to its
+                    // tiles. The stream is not watched any more.
+                    view.stream = None;
+                } else {
+                    view.center = CenterView::Room;
+                }
             }
             Vec::new()
         }
@@ -1514,20 +1529,8 @@ pub fn route(
         }
         Command::Admin(command) => admin::route(view, sources, command, now_ms),
 
-        // No source yet: see the table in the documentation of `live`.
-        //
-        // Streams, the share dialog and the watched stream need the video
-        // pipeline.
-        Command::ChooseShare(_) => {
-            if front(view, sources).is_some_and(|(_, session)| session.data.own_room().is_some()) {
-                view.close_menus();
-            }
-            Vec::new()
-        }
-        Command::WatchStream(_)
-        | Command::SetStreamDiagnostics(_)
-        | Command::PopOutStream
-        | Command::FullscreenStream
+        // Sharing, the share dialog and the stream on show.
+        Command::ChooseShare(_)
         | Command::ToggleStream(_)
         | Command::SetShareKind(_)
         | Command::SelectShareSource(_)
@@ -1535,6 +1538,14 @@ pub fn route(
         | Command::RefreshShareSources
         | Command::StartSharing
         | Command::CancelShare
+        | Command::WatchStream(_)
+        | Command::SetStreamDiagnostics(_) => video::route(view, sources, command, now_ms),
+
+        // No source yet: see the table in the documentation of `live`.
+        //
+        // A second window and the whole screen belong to the shell.
+        Command::PopOutStream
+        | Command::FullscreenStream
         // A member's record does not carry their key.
         | Command::CopyMemberFingerprint
         // Passkeys and hardware keys cannot be added, so there is none to
@@ -1558,3 +1569,5 @@ pub fn route(
 mod chat_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod video_tests;

@@ -1,0 +1,774 @@
+//! Video: what its commands ask of the engine, what the window does about
+//! the answers, and what follows the room without a command.
+//!
+//! # Sharing
+//!
+//! A row of the Stream menu stops a share that runs, and asks what to share
+//! otherwise: the share dialog opens and the engine is asked what there is
+//! ([`Effect::ListShareTargets`]). The dialog starts from the formats of the
+//! Video and sharing page; what is chosen in it is this share's own. "Share"
+//! hands the chosen source and those settings to the engine
+//! ([`Effect::Share`]). While a share runs, a change of the page changes
+//! the share ([`settings_changed`]): only what was changed, so that what the
+//! dialog chose otherwise stays.
+//!
+//! # Watching
+//!
+//! The window watches one stream: the one that is on show full size
+//! ([`wanted_stream`]). Like the chat that is open, it is a wish the driver
+//! follows, not an effect in the queue: the latest wish wins, and a stream
+//! that is no longer on show is given back. The user's own stream is never
+//! watched: its pictures are what was captured.
+//!
+//! # Pictures
+//!
+//! Which streams the window draws pictures of right now is said here too
+//! ([`shown_streams`]): the stream on show, or the user's own shares on
+//! their tiles, and only while the room is in view. The driver copies
+//! pictures for those and for no other.
+//!
+//! # What ends by itself
+//!
+//! A stream belongs to the room it was watched in, and a share goes into
+//! the room the user is in: when the room, the connection or the stream is
+//! gone, the stream on show and the share dialog close ([`stream_upkeep`]).
+
+use parties_core::video::{Codec, MAX_SHARE_BITRATE, Scale};
+use parties_core::{
+    ShareKind as VideoKind, SharePhase, ShareSettings, ShareSource, ShareTargets, WatchState,
+};
+use parties_store::settings as stored;
+
+use super::super::effect::{Effect, ShareChange, ShownStream, StreamKey};
+use super::super::limits::{MAX_SHARE_TARGETS, MAX_SHOWN_STREAMS, MAX_TARGET_TEXT_CHARS};
+use super::super::source::{PartyData, Sources};
+use super::super::view::{SharePick, ShareTarget, StreamOnShow, ViewState};
+use super::front;
+use crate::commands::Command;
+use crate::model::{CenterView, PartyId, SettingsPage, ShareKind, StreamSource, UserId, View};
+
+/// The scale of a share as the engine names it.
+const fn scale(scale: stored::ShareScale) -> Scale {
+    match scale {
+        stored::ShareScale::Source => Scale::Full,
+        stored::ShareScale::ThreeQuarters => Scale::ThreeQuarters,
+        stored::ShareScale::Half => Scale::Half,
+        stored::ShareScale::Quarter => Scale::Quarter,
+    }
+}
+
+/// The codec a share tries first. "Automatic" starts from the best one:
+/// the engine goes down from it to what the encoders of this machine have
+/// and every member of the room can decode.
+const fn codec(choice: stored::CodecChoice) -> Codec {
+    match choice {
+        stored::CodecChoice::Automatic | stored::CodecChoice::Av1 => Codec::Av1,
+        stored::CodecChoice::H265 => Codec::H265,
+        stored::CodecChoice::H264 => Codec::H264,
+    }
+}
+
+/// The bitrate of a screen share in bits a second, from the kbit/s the
+/// Video and sharing page keeps.
+fn share_bitrate(video: &stored::VideoSettings) -> u32 {
+    video
+        .share_bitrate_kbps
+        .clamp(
+            *stored::SHARE_BITRATE_RANGE.start(),
+            *stored::SHARE_BITRATE_RANGE.end(),
+        )
+        .saturating_mul(1000)
+        .min(MAX_SHARE_BITRATE)
+}
+
+/// The settings a share starts with: the formats of the dialog, and the
+/// bitrate of the Video and sharing page. A camera has the engine's own
+/// bitrate and no sound.
+pub(super) fn share_settings(
+    pick: &SharePick,
+    video: &stored::VideoSettings,
+    kind: VideoKind,
+) -> ShareSettings {
+    match kind {
+        VideoKind::Screen => ShareSettings {
+            scale: scale(pick.scale),
+            max_height: None,
+            fps: pick.share_rate.fps(),
+            bitrate_bps: share_bitrate(video),
+            codec: codec(pick.codec),
+            audio: pick.audio,
+        },
+        VideoKind::Camera => ShareSettings {
+            max_height: Some(pick.camera_resolution.height()),
+            fps: pick.camera_rate.fps(),
+            codec: codec(pick.codec),
+            ..ShareSettings::camera()
+        },
+    }
+}
+
+/// What the Video and sharing page changed, as changes of the shares that
+/// run. `before` is the page before the turn; the sources hold it as it is
+/// now.
+pub fn settings_changed(before: &stored::VideoSettings, sources: &Sources) -> Vec<Effect> {
+    let after = &sources.client.settings.video;
+    if before == after {
+        return Vec::new();
+    }
+    let mut effects = Vec::new();
+    for session in &sources.sessions {
+        for share in session.data.shares.values() {
+            let mut change = ShareChange::default();
+            match share.kind {
+                VideoKind::Screen => {
+                    if before.share_scale != after.share_scale {
+                        change.scale = Some(scale(after.share_scale));
+                    }
+                    if before.share_frame_rate != after.share_frame_rate {
+                        change.fps = Some(after.share_frame_rate.fps());
+                    }
+                    if before.share_bitrate_kbps != after.share_bitrate_kbps {
+                        change.bitrate_bps = Some(share_bitrate(after));
+                    }
+                }
+                VideoKind::Camera => {
+                    if before.camera_resolution != after.camera_resolution {
+                        change.max_height = Some(after.camera_resolution.height());
+                    }
+                    if before.camera_frame_rate != after.camera_frame_rate {
+                        change.fps = Some(after.camera_frame_rate.fps());
+                    }
+                }
+            }
+            if before.codec != after.codec {
+                change.codec = Some(codec(after.codec));
+            }
+            if !change.is_empty() {
+                effects.push(Effect::UpdateShare {
+                    session: session.key,
+                    kind: share.kind,
+                    change,
+                });
+            }
+        }
+    }
+    effects
+}
+
+/// A text of the system, or of another program, as the share dialog keeps
+/// it: without control characters, and no longer than a line of the
+/// dialog shows.
+fn shown(text: &str) -> String {
+    text.chars()
+        .filter(|character| !character.is_control())
+        .take(MAX_TARGET_TEXT_CHARS)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+/// The name of a program without the ending of its file.
+fn program(name: &str) -> &str {
+    let stem = name.len().saturating_sub(4);
+    match name.get(stem..) {
+        Some(ending) if stem > 0 && ending.eq_ignore_ascii_case(".exe") => &name[..stem],
+        _ => name,
+    }
+}
+
+/// Puts what the engine listed into the share dialog. A source that was
+/// listed before keeps its number, and the choice stays on it while it is
+/// still there.
+fn list_targets(pick: &mut SharePick, targets: ShareTargets) {
+    let before = core::mem::take(&mut pick.targets);
+    let mut last_id = pick.last_id;
+    let mut listed: Vec<ShareTarget> = Vec::new();
+    let mut add = |kind: ShareKind, title: &str, detail: String, source: ShareSource| {
+        if listed.len() >= MAX_SHARE_TARGETS {
+            return;
+        }
+        let id = before
+            .iter()
+            .find(|target| target.source == source)
+            .map_or_else(
+                || {
+                    last_id = last_id.wrapping_add(1);
+                    last_id
+                },
+                |target| target.id,
+            );
+        listed.push(ShareTarget {
+            id,
+            kind,
+            title: shown(title),
+            detail: shown(&detail),
+            source,
+        });
+    };
+    for screen in targets.screens {
+        let main = if screen.primary { ", main" } else { "" };
+        add(
+            ShareKind::Screen,
+            &screen.name,
+            format!("{} x {}{main}", screen.width, screen.height),
+            ShareSource::Screen { id: screen.id },
+        );
+    }
+    for window in targets.windows {
+        let source = ShareSource::Window {
+            id: window.id,
+            process_id: window.process_id,
+        };
+        // The application, and what its window shows.
+        match window.process_name.as_deref().map(program) {
+            Some(name) if !name.is_empty() => {
+                add(ShareKind::Window, name, window.title.clone(), source);
+            }
+            _ => add(ShareKind::Window, &window.title, String::new(), source),
+        }
+    }
+    for camera in targets.cameras {
+        add(
+            ShareKind::Camera,
+            &camera.name,
+            String::new(),
+            ShareSource::Camera { id: camera.id },
+        );
+    }
+    // A client without capture devices lists test patterns: one to share
+    // as a screen, one as a camera.
+    for target in targets.synthetic {
+        let pattern = target.pattern;
+        add(
+            match pattern.kind {
+                VideoKind::Screen => ShareKind::Screen,
+                VideoKind::Camera => ShareKind::Camera,
+            },
+            &target.name,
+            format!(
+                "{} x {}, {} fps",
+                pattern.width, pattern.height, pattern.fps
+            ),
+            ShareSource::Synthetic(pattern),
+        );
+    }
+    pick.targets = listed;
+    pick.last_id = last_id;
+    // Until the user chose a tab, a screen share opens on what there is:
+    // the windows, or the screens of a client that lists no window.
+    if !pick.tab_chosen && pick.listed().next().is_none() {
+        let other = match pick.tab {
+            ShareKind::Window => Some(ShareKind::Screen),
+            ShareKind::Screen => Some(ShareKind::Window),
+            ShareKind::Camera => None,
+        };
+        if let Some(other) = other
+            && pick.targets.iter().any(|target| target.kind == other)
+        {
+            pick.tab = other;
+        }
+    }
+    if pick.chosen().is_none() {
+        pick.selected = pick.first_listed();
+    }
+}
+
+/// The engine listed what can be shared.
+pub(super) fn listed(view: &mut ViewState, targets: ShareTargets) {
+    if let Some(pick) = &mut view.share {
+        list_targets(pick, targets);
+    }
+}
+
+/// The row of the Stream menu for `source`: stop it when it is shared,
+/// else ask what to share.
+fn choose_share(view: &mut ViewState, sources: &Sources, source: StreamSource) -> Vec<Effect> {
+    let Some((_, session)) = front(view, sources) else {
+        return Vec::new();
+    };
+    // Streams go to a voice room; outside one there is nothing to start.
+    if !session.data.in_room() {
+        return Vec::new();
+    }
+    let (kind, tab) = match source {
+        StreamSource::Screen => (VideoKind::Screen, ShareKind::Window),
+        StreamSource::Camera => (VideoKind::Camera, ShareKind::Camera),
+        // Nothing sends music yet.
+        StreamSource::Music => return Vec::new(),
+    };
+    // A share counts from the moment it was asked for: a second press
+    // stops one that is still starting.
+    if session.data.shares.contains(kind) {
+        return vec![Effect::StopShare {
+            session: session.key,
+            kind,
+        }];
+    }
+    view.close_menus();
+    view.share = Some(SharePick::new(tab, &sources.client.settings.video));
+    vec![Effect::ListShareTargets]
+}
+
+/// "Share": the chosen source goes into the room, as the dialog says.
+fn start_sharing(view: &mut ViewState, sources: &Sources, now_ms: i64) -> Vec<Effect> {
+    let Some(pick) = &view.share else {
+        return Vec::new();
+    };
+    let Some((_, session)) = front(view, sources) else {
+        return Vec::new();
+    };
+    // Nothing is chosen: the dialog stays.
+    let Some(target) = pick.chosen() else {
+        return Vec::new();
+    };
+    let source = target.source.clone();
+    let kind = source.kind();
+    // The dialog of a screen also lists the cameras, and the other way
+    // around: what is shared already is not started a second time.
+    if session.data.shares.contains(kind) {
+        view.failed(
+            match kind {
+                VideoKind::Screen => "You are sharing your screen already.",
+                VideoKind::Camera => "Your camera is on already.",
+            },
+            now_ms,
+        );
+        return Vec::new();
+    }
+    let settings = share_settings(pick, &sources.client.settings.video, kind);
+    view.share = None;
+    vec![Effect::Share {
+        session: session.key,
+        source,
+        settings,
+    }]
+}
+
+/// Applies a command about video.
+pub(super) fn route(
+    view: &mut ViewState,
+    sources: &Sources,
+    command: Command,
+    now_ms: i64,
+) -> Vec<Effect> {
+    match command {
+        Command::ChooseShare(source) | Command::ToggleStream(source) => {
+            choose_share(view, sources, source)
+        }
+        Command::SetShareKind(kind) => {
+            if let Some(pick) = &mut view.share {
+                pick.tab_chosen = true;
+                pick.show(kind);
+            }
+            Vec::new()
+        }
+        Command::SelectShareSource(id) => {
+            if let Some(pick) = &mut view.share
+                && pick.listed().any(|target| target.id == id)
+            {
+                pick.selected = Some(id);
+            }
+            Vec::new()
+        }
+        Command::SetShareWithAudio(on) => {
+            if let Some(pick) = &mut view.share {
+                pick.audio = on;
+            }
+            Vec::new()
+        }
+        Command::RefreshShareSources => {
+            if view.share.is_some() {
+                vec![Effect::ListShareTargets]
+            } else {
+                Vec::new()
+            }
+        }
+        Command::StartSharing => start_sharing(view, sources, now_ms),
+        Command::CancelShare => {
+            view.share = None;
+            Vec::new()
+        }
+        Command::WatchStream(UserId(owner)) => {
+            let Some((_, session)) = front(view, sources) else {
+                return Vec::new();
+            };
+            // A stream stays in the room it was shared into.
+            if !session.data.in_room() || session.data.stream_of(owner).is_none() {
+                return Vec::new();
+            }
+            view.center = CenterView::Room;
+            if view.stream.map(|shown| shown.owner) != Some(owner) {
+                view.stream = Some(StreamOnShow::new(owner));
+            }
+            Vec::new()
+        }
+        Command::SetStreamDiagnostics(open) => {
+            if let Some(shown) = &mut view.stream {
+                shown.diagnostics = open;
+            }
+            Vec::new()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// What ends by itself: the stream on show when its owner no longer shares
+/// into the room the user is in, and the share dialog when there is no
+/// room to share into. A session that lost its connection is in no room:
+/// after a reconnect it watches nothing until asked again.
+pub fn stream_upkeep(view: &mut ViewState, sources: &Sources) {
+    let room = front(view, sources)
+        .map(|(_, session)| &session.data)
+        .filter(|data| data.in_room());
+    if let Some(shown) = view.stream
+        && room.is_none_or(|data| data.stream_of(shown.owner).is_none())
+    {
+        view.stream = None;
+    }
+    if room.is_none() {
+        view.share = None;
+    }
+}
+
+/// The stream the window watches: the one on show, unless it is the user's
+/// own. It is the one stream the engine is subscribed to for the window.
+pub fn wanted_stream(view: &ViewState, sources: &Sources) -> Option<StreamKey> {
+    let shown = view.stream?;
+    let (_, session) = front(view, sources)?;
+    if !session.data.in_room() {
+        return None;
+    }
+    let stream = session.data.stream_of(shown.owner)?;
+    (!stream.own).then_some(StreamKey {
+        session: session.key,
+        track: stream.track_id,
+    })
+}
+
+/// Whether the room is what the middle of the window draws.
+fn room_in_view(view: &ViewState, party: u64, data: &PartyData) -> bool {
+    view.onboarding.is_none()
+        && view.view == View::Party(PartyId(party))
+        && view.party_settings.is_none()
+        && view.center == CenterView::Room
+        && data.in_room()
+}
+
+/// The streams the window draws pictures of right now, at most
+/// [`MAX_SHOWN_STREAMS`]: the stream on show, or without one the user's
+/// own shares on their tiles. None while the room is not in view: a
+/// picture nobody sees is not copied.
+pub fn shown_streams(view: &ViewState, sources: &Sources) -> Vec<ShownStream> {
+    let Some((party, session)) = front(view, sources) else {
+        return Vec::new();
+    };
+    let data = &session.data;
+    if !room_in_view(view, party, data) {
+        return Vec::new();
+    }
+    let shown = |track: u32, owner: u64, kind: VideoKind, own: bool| ShownStream {
+        stream: StreamKey {
+            session: session.key,
+            track,
+        },
+        owner,
+        kind,
+        own,
+    };
+    if let Some(on_show) = view.stream {
+        return data
+            .stream_of(on_show.owner)
+            // A stream of another member has pictures once it is asked
+            // for; the user's own once it is live.
+            .filter(|stream| stream.own || stream.watch != WatchState::NotWatching)
+            .map(|stream| shown(stream.track_id, stream.user_id, stream.kind, stream.own))
+            .into_iter()
+            .collect();
+    }
+    data.shares
+        .values()
+        .filter(|share| share.phase == SharePhase::Live)
+        .filter_map(|share| Some(shown(share.track_id?, data.user_id, share.kind, true)))
+        .take(MAX_SHOWN_STREAMS)
+        .collect()
+}
+
+/// Whether the statistics of the video are on show: the diagnostics card
+/// of the stream is open, or the Video and sharing page names the encoder
+/// of a share that runs. The engine publishes them twice a second; the
+/// window takes a turn for them only then.
+pub fn stats_in_view(view: &ViewState, sources: &Sources) -> bool {
+    if view.onboarding.is_some() {
+        return false;
+    }
+    let card = view.stream.is_some_and(|shown| shown.diagnostics)
+        && front(view, sources)
+            .is_some_and(|(party, session)| room_in_view(view, party, &session.data));
+    let page = view.view == View::Settings
+        && view.settings_page == SettingsPage::VideoAndSharing
+        && sources
+            .sessions
+            .iter()
+            .any(|session| !session.data.shares.is_empty());
+    card || page
+}
+
+#[cfg(test)]
+mod tests {
+    use parties_core::video::{CameraTarget, ScreenTarget, WindowTarget};
+    use parties_core::{SyntheticPattern, SyntheticTarget};
+
+    use super::*;
+
+    fn pick(tab: ShareKind) -> SharePick {
+        SharePick::new(tab, &stored::VideoSettings::default())
+    }
+
+    fn desktop() -> ShareTargets {
+        ShareTargets {
+            screens: vec![
+                ScreenTarget {
+                    id: 11,
+                    name: "Display 1".to_owned(),
+                    width: 2560,
+                    height: 1440,
+                    primary: true,
+                },
+                ScreenTarget {
+                    id: 12,
+                    name: "Display 2".to_owned(),
+                    width: 1920,
+                    height: 1080,
+                    primary: false,
+                },
+            ],
+            windows: vec![
+                WindowTarget {
+                    id: 21,
+                    title: "parties, main.rs".to_owned(),
+                    process_name: Some("Tern.EXE".to_owned()),
+                    process_id: 400,
+                },
+                WindowTarget {
+                    id: 22,
+                    title: "Untitled".to_owned(),
+                    process_name: None,
+                    process_id: 401,
+                },
+            ],
+            cameras: vec![CameraTarget {
+                id: "usb#cam".to_owned(),
+                name: "Integrated camera".to_owned(),
+            }],
+            synthetic: Vec::new(),
+        }
+    }
+
+    fn titles(pick: &SharePick) -> Vec<(ShareKind, &str, &str)> {
+        pick.targets
+            .iter()
+            .map(|target| (target.kind, target.title.as_str(), target.detail.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn what_the_engine_lists_is_what_the_dialog_lists() {
+        let mut pick = pick(ShareKind::Window);
+        list_targets(&mut pick, desktop());
+        assert_eq!(
+            titles(&pick),
+            [
+                (ShareKind::Screen, "Display 1", "2560 x 1440, main"),
+                (ShareKind::Screen, "Display 2", "1920 x 1080"),
+                (ShareKind::Window, "Tern", "parties, main.rs"),
+                (ShareKind::Window, "Untitled", ""),
+                (ShareKind::Camera, "Integrated camera", ""),
+            ]
+        );
+        // The dialog opened on its windows, and chose the first.
+        assert_eq!(pick.tab, ShareKind::Window);
+        assert_eq!(
+            pick.chosen().map(|target| &target.source),
+            Some(&ShareSource::Window {
+                id: 21,
+                process_id: 400
+            })
+        );
+    }
+
+    #[test]
+    fn a_source_keeps_its_number_and_the_choice_when_it_is_listed_again() {
+        let mut pick = pick(ShareKind::Window);
+        list_targets(&mut pick, desktop());
+        let untitled = pick.targets[3].id;
+        pick.selected = Some(untitled);
+
+        // The first window closed, and a new one opened in front.
+        let mut again = desktop();
+        again.windows.remove(0);
+        again.windows.insert(
+            0,
+            WindowTarget {
+                id: 30,
+                title: "New".to_owned(),
+                process_name: Some("new".to_owned()),
+                process_id: 9,
+            },
+        );
+        list_targets(&mut pick, again);
+        assert_eq!(pick.selected, Some(untitled));
+        assert_eq!(
+            pick.chosen().map(|target| target.title.as_str()),
+            Some("Untitled")
+        );
+        let ids: Vec<u32> = pick.targets.iter().map(|target| target.id).collect();
+        let mut unique = ids.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), ids.len(), "{ids:?}");
+
+        // The chosen window closed: the choice goes to the first one left.
+        let mut gone = desktop();
+        gone.windows.truncate(1);
+        list_targets(&mut pick, gone);
+        assert_eq!(
+            pick.chosen().map(|target| target.title.as_str()),
+            Some("Tern")
+        );
+    }
+
+    #[test]
+    fn a_client_without_windows_opens_on_its_screens_until_the_user_chooses() {
+        let patterns = || ShareTargets {
+            synthetic: vec![
+                SyntheticTarget {
+                    name: "Test pattern".to_owned(),
+                    pattern: SyntheticPattern {
+                        kind: VideoKind::Screen,
+                        width: 1280,
+                        height: 720,
+                        fps: 30,
+                        detail: 0,
+                    },
+                },
+                SyntheticTarget {
+                    name: "Test pattern (camera)".to_owned(),
+                    pattern: SyntheticPattern {
+                        kind: VideoKind::Camera,
+                        width: 640,
+                        height: 360,
+                        fps: 30,
+                        detail: 0,
+                    },
+                },
+            ],
+            ..ShareTargets::default()
+        };
+        let mut shared = pick(ShareKind::Window);
+        list_targets(&mut shared, patterns());
+        assert_eq!(shared.tab, ShareKind::Screen);
+        assert_eq!(
+            titles(&shared),
+            [
+                (ShareKind::Screen, "Test pattern", "1280 x 720, 30 fps"),
+                (
+                    ShareKind::Camera,
+                    "Test pattern (camera)",
+                    "640 x 360, 30 fps"
+                ),
+            ]
+        );
+        assert!(shared.chosen().is_some());
+
+        // A tab the user chose stays, empty or not.
+        let mut chosen = pick(ShareKind::Window);
+        chosen.tab_chosen = true;
+        list_targets(&mut chosen, patterns());
+        assert_eq!(chosen.tab, ShareKind::Window);
+        assert_eq!(chosen.chosen(), None);
+        // A camera has no other tab to go to.
+        let mut camera = pick(ShareKind::Camera);
+        list_targets(&mut camera, desktop());
+        assert_eq!(camera.tab, ShareKind::Camera);
+    }
+
+    #[test]
+    fn the_list_and_its_texts_are_bounded() {
+        let mut many = ShareTargets::default();
+        for id in 0..1000_u64 {
+            many.windows.push(WindowTarget {
+                id,
+                title: format!("{}\u{7}\n{}", "t".repeat(500), id),
+                process_name: Some(format!("{}.exe", "p".repeat(500))),
+                process_id: 1,
+            });
+        }
+        let mut pick = pick(ShareKind::Window);
+        list_targets(&mut pick, many);
+        assert_eq!(pick.targets.len(), MAX_SHARE_TARGETS);
+        for target in &pick.targets {
+            assert_eq!(target.title.chars().count(), MAX_TARGET_TEXT_CHARS);
+            assert_eq!(target.detail.chars().count(), MAX_TARGET_TEXT_CHARS);
+            assert!(!target.detail.contains(char::is_control));
+        }
+    }
+
+    #[test]
+    fn the_name_of_a_program_loses_the_ending_of_its_file() {
+        assert_eq!(program("Tern.exe"), "Tern");
+        assert_eq!(program("TERN.EXE"), "TERN");
+        assert_eq!(program("tern"), "tern");
+        assert_eq!(program(".exe"), ".exe");
+        assert_eq!(program(""), "");
+        // A name that is not ASCII is not cut in the middle of a letter.
+        assert_eq!(program("\u{44f}\u{44f}\u{44f}"), "\u{44f}\u{44f}\u{44f}");
+        assert_eq!(program("\u{44f}.exe"), "\u{44f}");
+    }
+
+    #[test]
+    fn a_share_starts_with_the_formats_of_the_dialog() {
+        let mut video = stored::VideoSettings {
+            share_bitrate_kbps: 6000,
+            ..stored::VideoSettings::default()
+        };
+        let mut pick = pick(ShareKind::Window);
+        pick.scale = stored::ShareScale::Half;
+        pick.share_rate = stored::FrameRate::Fps30;
+        pick.codec = stored::CodecChoice::H264;
+        pick.audio = false;
+        assert_eq!(
+            share_settings(&pick, &video, VideoKind::Screen),
+            ShareSettings {
+                scale: Scale::Half,
+                max_height: None,
+                fps: 30,
+                bitrate_bps: 6_000_000,
+                codec: Codec::H264,
+                audio: false,
+            }
+        );
+        pick.camera_resolution = stored::CameraResolution::P1080;
+        pick.camera_rate = stored::FrameRate::Fps15;
+        pick.codec = stored::CodecChoice::Automatic;
+        pick.audio = true;
+        assert_eq!(
+            share_settings(&pick, &video, VideoKind::Camera),
+            ShareSettings {
+                scale: Scale::Full,
+                max_height: Some(1080),
+                fps: 15,
+                bitrate_bps: ShareSettings::camera().bitrate_bps,
+                codec: Codec::Av1,
+                // A camera is shared without sound, whatever the switch
+                // of the dialog says.
+                audio: false,
+            }
+        );
+        // A bitrate on record that is out of range is brought into it.
+        video.share_bitrate_kbps = u32::MAX;
+        assert_eq!(
+            share_settings(&pick, &video, VideoKind::Screen).bitrate_bps,
+            MAX_SHARE_BITRATE
+        );
+    }
+}

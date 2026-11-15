@@ -3,7 +3,7 @@
 
 use core::time::Duration;
 
-use parties_core::{ConnectionState, DisconnectReason, KeyChange, RequestError};
+use parties_core::{ConnectionState, DisconnectReason, KeyChange, RequestError, VideoError};
 use parties_identity::{JoinCode, JoinLink};
 use parties_perm::Permissions;
 use parties_proto::v2::{self, ChannelKind, overwrite::Target};
@@ -16,7 +16,7 @@ use super::super::project::role_color;
 use super::super::source::{PartyData, SessionSource, Sources};
 use super::super::text;
 use super::super::view::{PartyPages, ViewState};
-use super::{ask, chat, show_party};
+use super::{ask, chat, show_party, video, wanted_stream};
 use crate::model::{
     AdminChannel, ChannelId, JoinDialog, JoinServer, NewJoinCode, Onboarding, PartyId, Prompt,
     Role, RoleId, RoleKind, RoomId, TrustDialog, TrustKind, View,
@@ -610,6 +610,51 @@ pub fn settle(
                 Ok(()) => view.done("Picture removed", now_ms),
                 Err(text) => view.failed(format!("The picture was not removed. {text}"), now_ms),
             }
+            Vec::new()
+        }
+        Outcome::ShareTargets(targets) => {
+            video::listed(view, targets);
+            Vec::new()
+        }
+        Outcome::VideoRefused { doing, error } => {
+            match error {
+                // The user took it back, or it had ended already: there is
+                // nothing to tell them.
+                VideoError::Stopped | VideoError::NotSharing => {}
+                error => view.failed(text::video_refused(&doing, &error), now_ms),
+            }
+            Vec::new()
+        }
+        Outcome::WatchRefused { stream, error } => {
+            // The stream that was asked for is the one on show: it leaves,
+            // and the tiles of the room come back.
+            if wanted_stream(view, sources) == Some(stream) {
+                view.stream = None;
+                match error {
+                    // The stream ended, or the room did: its tile is gone.
+                    VideoError::Stopped | VideoError::NoSuchStream => {}
+                    error => {
+                        view.failed(text::video_refused("watch the stream", &error), now_ms);
+                    }
+                }
+            }
+            Vec::new()
+        }
+        Outcome::ShareEnded { kind, reason } => {
+            view.failed(text::share_ended_text(kind, &reason), now_ms);
+            Vec::new()
+        }
+        Outcome::Undrawable { own } => {
+            view.failed(
+                if own {
+                    "Your share runs, but its picture is on the graphics card, which this \
+                     version cannot show yet."
+                } else {
+                    "This stream arrives as pictures on the graphics card, which this version \
+                     cannot show yet."
+                },
+                now_ms,
+            );
             Vec::new()
         }
         Outcome::Busy => {
