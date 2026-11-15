@@ -17,12 +17,22 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use tracing::{Level, Subscriber};
+use tracing_subscriber::Layer as _;
+use tracing_subscriber::filter::Targets;
+use tracing_subscriber::layer::SubscriberExt as _;
 
 /// The size a log file may reach before it is set aside.
 pub const LOG_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
 /// How many files that were set aside are kept.
 pub const LOG_FILES_KEPT: u32 = 4;
+
+/// Crates that are logged at [`Level::INFO`] at most, whatever the level
+/// of the client's own events. The window toolkit writes a line for every
+/// pass of its reactivity at debug level, several a second while
+/// something moves: a log asked for with `--verbose` would hold little
+/// else.
+pub const QUIET_TARGETS: [&str; 1] = ["lurq"];
 
 /// The name of the current log file.
 pub const LOG_FILE_NAME: &str = "parties.log";
@@ -116,20 +126,26 @@ impl Write for RotatingFile {
 }
 
 /// A subscriber that writes every event at `level` or above to the log
-/// file of `dir`, one line each, without colour codes.
+/// file of `dir`, one line each, without colour codes. The crates of
+/// [`QUIET_TARGETS`] are held to [`Level::INFO`].
 ///
 /// # Errors
 ///
 /// What the file system reports when the file cannot be opened.
 pub fn subscriber(dir: &Path, level: Level) -> io::Result<Box<dyn Subscriber + Send + Sync>> {
     let file = RotatingFile::open(dir, LOG_FILE_BYTES, LOG_FILES_KEPT)?;
-    Ok(Box::new(
-        tracing_subscriber::fmt()
-            .with_ansi(false)
-            .with_max_level(level)
-            .with_writer(Mutex::new(file))
-            .finish(),
-    ))
+    // A level is greater the more it lets through.
+    let quiet = level.min(Level::INFO);
+    let filter = QUIET_TARGETS
+        .iter()
+        .fold(Targets::new().with_default(level), |filter, target| {
+            filter.with_target(*target, quiet)
+        });
+    let lines = tracing_subscriber::fmt::layer()
+        .with_ansi(false)
+        .with_writer(Mutex::new(file))
+        .with_filter(filter);
+    Ok(Box::new(tracing_subscriber::registry().with(lines)))
 }
 
 /// Why logging could not be set up.
@@ -263,5 +279,20 @@ mod tests {
         assert!(text.contains("parties=3"), "{text}");
         assert!(!text.contains("not at this level"), "{text}");
         assert!(!text.contains('\u{1b}'), "no colour codes: {text}");
+    }
+
+    #[test]
+    fn the_toolkit_stays_quiet_in_a_verbose_log() {
+        let temp = tempfile::tempdir().expect("a directory");
+        let subscriber = subscriber(temp.path(), Level::DEBUG).expect("a subscriber");
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::debug!("the client's own detail");
+            tracing::debug!(target: "lurq::reactivity", "a pass settled");
+            tracing::warn!(target: "lurq::app", "the toolkit's warning");
+        });
+        let text = std::fs::read_to_string(temp.path().join(LOG_FILE_NAME)).expect("readable");
+        assert!(text.contains("the client's own detail"), "{text}");
+        assert!(text.contains("the toolkit's warning"), "{text}");
+        assert!(!text.contains("a pass settled"), "{text}");
     }
 }
