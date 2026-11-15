@@ -48,6 +48,11 @@ pub enum PartyLink {
     },
     /// It does not answer. `last_seen` is ready to show: "3 days ago".
     Offline { last_seen: String },
+    /// Something answers the server query at its address, with another
+    /// key than the one the client has pinned for the party: whoever is
+    /// there is not the party the user saved. Nothing of what it said is
+    /// shown, and the party is not online.
+    OtherServer,
     /// The connection dropped and the client is trying again.
     Reconnecting { attempt: u32 },
 }
@@ -180,9 +185,29 @@ pub enum JoinServer {
         online: Option<u32>,
         /// It only admits new members with a join code.
         needs_code: bool,
+        /// Whether the answer was checked against a key the client has
+        /// for the party: the key of a join link, the pin of a saved
+        /// party, or a key the user accepted on the way. Without one
+        /// (a typed address) anyone who can answer from that address
+        /// could have said it, and the dialog says so.
+        verified: bool,
     },
     /// Nothing answers there.
     Unreachable,
+}
+
+impl JoinServer {
+    /// Whether the dialog says that nobody vouches for what was found:
+    /// a party answered, and the client had no key to check it against.
+    pub const fn is_unverified(&self) -> bool {
+        matches!(
+            self,
+            Self::Found {
+                verified: false,
+                ..
+            }
+        )
+    }
 }
 
 /// A downloaded update that a restart installs. The title bar shows it.
@@ -220,6 +245,9 @@ mod tests {
         assert!(online.is_online());
         assert!(!online.is_connected());
         assert!(!PartyLink::Reconnecting { attempt: 3 }.is_online());
+        // Somebody else at the party's address is not the party.
+        assert!(!PartyLink::OtherServer.is_online());
+        assert!(!PartyLink::OtherServer.is_connected());
         assert!(
             !PartyLink::Offline {
                 last_seen: "3 days ago".to_owned()

@@ -27,7 +27,7 @@ use crate::{
     theme::{
         Surface, TextRole, Tokens,
         tokens::{RADIUS_BLOCK, RADIUS_CHIP, RADIUS_CONTROL, RADIUS_MENU},
-        typography::text,
+        typography::{paragraph, text},
     },
     view_model::ShellModel,
 };
@@ -156,7 +156,7 @@ fn picture(
         .child(owner_chip(tokens, stream, owner))
         .child(Spacer::new().flex(1.0));
     if view.diagnostics_open {
-        top = top.child(diagnostics(tokens, model, &view.stats));
+        top = top.child(diagnostics(tokens, model, &view.stats, &stream.note));
     }
     stack.child(
         Column::new()
@@ -206,8 +206,11 @@ fn owner_chip(tokens: &Tokens, stream: &RoomStream, owner: Option<&RoomMember>) 
     .child(text(TextRole::Code, tokens.text_secondary, &stream.quality))
 }
 
-/// The diagnostics card: the numbers of the stream as it arrives.
-fn diagnostics(tokens: &Tokens, model: &ShellModel, stats: &StreamStats) -> Column {
+/// The diagnostics card: the numbers of the stream as it arrives. Under
+/// them, for a share of the user that goes out lower than it was set,
+/// `note` says what holds it ([`RoomStream::note`]), on as many lines as
+/// it takes.
+fn diagnostics(tokens: &Tokens, model: &ShellModel, stats: &StreamStats, note: &str) -> Column {
     let row = |label: &str, value: &str| {
         Row::new()
             .width(FILL)
@@ -222,7 +225,7 @@ fn diagnostics(tokens: &Tokens, model: &ShellModel, stats: &StreamStats) -> Colu
     } else {
         (tokens.idle, stats.freezes.clone())
     };
-    surfaced!(
+    let card = surfaced!(
         Column::new()
             .id("stream-diagnostics")
             .width(DIAGNOSTICS_WIDTH)
@@ -271,6 +274,14 @@ fn diagnostics(tokens: &Tokens, model: &ShellModel, stats: &StreamStats) -> Colu
             .align_items(Alignment::Center)
             .child(Rect::new(6.0, 6.0).rounded(3.0).background(dot))
             .child(text(TextRole::Caption, tokens.text_secondary, &health)),
+    );
+    if note.is_empty() {
+        return card;
+    }
+    card.child(Spacer::new().height(6.0)).child(
+        paragraph(TextRole::Caption, tokens.text_secondary, note)
+            .id("stream-diagnostics-note")
+            .width(FILL),
     )
 }
 

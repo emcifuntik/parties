@@ -292,6 +292,10 @@ pub struct RoomStream {
     pub quality: String,
     /// How many people watch it.
     pub watching: u32,
+    /// What holds the stream below what its owner set, ready to show:
+    /// "Sent at 1080p: the limit of your roles". Empty when nothing does,
+    /// and for a stream of somebody else: only the one who shares is told.
+    pub note: String,
     /// A recent frame, for the tile of the stream.
     pub preview: Option<Picture>,
 }

@@ -377,6 +377,10 @@ fn joined(
                 // The party did not say how many are there.
                 online: None,
                 needs_code: true,
+                // A connect gets this far only with a party whose key was
+                // checked: the one of the link, the pin, or the one the
+                // user accepted.
+                verified: true,
             };
             // The party said so itself, signed in the handshake: it is not
             // asked about again while the address stays.

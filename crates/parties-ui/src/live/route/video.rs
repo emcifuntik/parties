@@ -176,6 +176,13 @@ fn program(name: &str) -> &str {
     }
 }
 
+/// What the share dialog says under the name of a screen: its size, and
+/// that it is the main one: "3840 \u{d7} 2160, main".
+fn screen_detail(width: u32, height: u32, main: bool) -> String {
+    let main = if main { ", main" } else { "" };
+    format!("{width} \u{d7} {height}{main}")
+}
+
 /// Puts what the engine listed into the share dialog. A source that was
 /// listed before keeps its number, and the choice stays on it while it is
 /// still there.
@@ -205,12 +212,14 @@ fn list_targets(pick: &mut SharePick, targets: ShareTargets) {
             source,
         });
     };
+    // The engine names and orders the screens: "Screen 1" is the main one,
+    // the others follow from left to right. The line under the name says
+    // how large the screen is, and which one is the main one.
     for screen in targets.screens {
-        let main = if screen.primary { ", main" } else { "" };
         add(
             ShareKind::Screen,
             &screen.name,
-            format!("{} x {}{main}", screen.width, screen.height),
+            screen_detail(screen.width, screen.height, screen.primary),
             ShareSource::Screen { id: screen.id },
         );
     }
@@ -246,7 +255,7 @@ fn list_targets(pick: &mut SharePick, targets: ShareTargets) {
             },
             &target.name,
             format!(
-                "{} x {}, {} fps",
+                "{} \u{d7} {}, {} fps",
                 pattern.width, pattern.height, pattern.fps
             ),
             ShareSource::Synthetic(pattern),
@@ -254,8 +263,10 @@ fn list_targets(pick: &mut SharePick, targets: ShareTargets) {
     }
     pick.targets = listed;
     pick.last_id = last_id;
-    // Until the user chose a tab, a screen share opens on what there is:
-    // the windows, or the screens of a client that lists no window.
+    // Until the user chose a tab, a screen share that has no screen to
+    // list shows the windows instead of an empty grid (and the other way
+    // around): never while its own tab has something, so a list that
+    // arrives after the dialog opened does not take the tab away.
     if !pick.tab_chosen && pick.listed().next().is_none() {
         let other = match pick.tab {
             ShareKind::Window => Some(ShareKind::Screen),
@@ -290,8 +301,11 @@ fn choose_share(view: &mut ViewState, sources: &Sources, source: StreamSource) -
     if !session.data.in_room() {
         return Vec::new();
     }
+    // The dialog opens on what the row names: "Screen" on the screens,
+    // with the main one chosen once they are listed, "Camera" on the
+    // cameras. The windows are one tab away.
     let (kind, tab) = match source {
-        StreamSource::Screen => (VideoKind::Screen, ShareKind::Window),
+        StreamSource::Screen => (VideoKind::Screen, ShareKind::Screen),
         StreamSource::Camera => (VideoKind::Camera, ShareKind::Camera),
         // Nothing sends music yet.
         StreamSource::Music => return Vec::new(),
@@ -526,17 +540,18 @@ mod tests {
 
     fn desktop() -> ShareTargets {
         ShareTargets {
+            // As the engine lists them: named, the main one first.
             screens: vec![
                 ScreenTarget {
                     id: 11,
-                    name: "Display 1".to_owned(),
-                    width: 2560,
-                    height: 1440,
+                    name: "Screen 1".to_owned(),
+                    width: 3840,
+                    height: 2160,
                     primary: true,
                 },
                 ScreenTarget {
                     id: 12,
-                    name: "Display 2".to_owned(),
+                    name: "Screen 2".to_owned(),
                     width: 1920,
                     height: 1080,
                     primary: false,
@@ -578,8 +593,10 @@ mod tests {
         assert_eq!(
             titles(&pick),
             [
-                (ShareKind::Screen, "Display 1", "2560 x 1440, main"),
-                (ShareKind::Screen, "Display 2", "1920 x 1080"),
+                // By name, with the size, and the main one marked: never
+                // the name of a device.
+                (ShareKind::Screen, "Screen 1", "3840 \u{d7} 2160, main"),
+                (ShareKind::Screen, "Screen 2", "1920 \u{d7} 1080"),
                 (ShareKind::Window, "Tern", "parties, main.rs"),
                 (ShareKind::Window, "Untitled", ""),
                 (ShareKind::Camera, "Integrated camera", ""),
@@ -670,11 +687,11 @@ mod tests {
         assert_eq!(
             titles(&shared),
             [
-                (ShareKind::Screen, "Test pattern", "1280 x 720, 30 fps"),
+                (ShareKind::Screen, "Test pattern", "1280 \u{d7} 720, 30 fps"),
                 (
                     ShareKind::Camera,
                     "Test pattern (camera)",
-                    "640 x 360, 30 fps"
+                    "640 \u{d7} 360, 30 fps"
                 ),
             ]
         );

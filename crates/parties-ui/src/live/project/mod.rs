@@ -24,7 +24,7 @@ pub(in crate::live) use self::chat::{
 };
 use self::party::PartyView;
 pub(in crate::live) use self::video::{
-    codec_choice, picker_frame_rate, picker_resolution, stream_source,
+    NoteBasis, codec_choice, note_basis, picker_frame_rate, picker_resolution, stream_source,
 };
 use super::limits::ROOM_PREVIEW_AVATARS;
 use super::lists;
@@ -197,9 +197,11 @@ fn locked(data: &PartyData) -> bool {
 /// How the client stands with a party. A session says so itself; of a
 /// party without one, what it answered to the server query (`reach`) says
 /// whether it is there. Only an answer the party's pinned key signed is
-/// kept as an answer: a party that is silent, one that was not asked, and
-/// one at whose address somebody else answers are all shown as a party
-/// that does not answer.
+/// kept as an answer: a party that is silent and one that was not asked
+/// are shown as a party that does not answer. One at whose address
+/// somebody answers with another key has a state of its own
+/// ([`PartyLink::OtherServer`]): it is not online, and nothing of what
+/// was answered there is shown.
 fn link(
     session: Option<&SessionSource>,
     view: &ViewState,
@@ -221,13 +223,17 @@ fn link(
             ConnectionState::Disconnected(_) => PartyLink::Offline { last_seen: last },
         },
         None if view.connecting.contains(&party) => PartyLink::Reconnecting { attempt: 1 },
-        None => match reach.and_then(Reach::answer) {
-            Some(answer) => PartyLink::Reachable {
+        None => match reach {
+            Some(Reach::Online(answer)) => PartyLink::Reachable {
                 online: answer.details.map(|told| told.users),
                 capacity: answer.details.map_or(0, |told| told.capacity),
                 latency_ms: u32::try_from(answer.round_trip.as_millis()).unwrap_or(u32::MAX),
             },
-            None => PartyLink::Offline { last_seen: last },
+            // The engine keeps nothing of an answer another key signed:
+            // there is no count and no name to show, only that somebody
+            // else is there.
+            Some(Reach::WrongKey) => PartyLink::OtherServer,
+            Some(Reach::Silent) | None => PartyLink::Offline { last_seen: last },
         },
     }
 }

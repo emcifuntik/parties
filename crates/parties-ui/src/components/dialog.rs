@@ -49,7 +49,7 @@ impl Component for DialogLayer {
                 &tokens,
                 &model,
                 window,
-                ("join-dialog", join_dialog::SIZE),
+                ("join-dialog", join_dialog::size(&dialog)),
                 join_dialog::content(&tokens, &model, &dialog),
                 Command::CancelJoin,
             )

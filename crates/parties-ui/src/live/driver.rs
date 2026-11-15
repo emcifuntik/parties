@@ -109,7 +109,7 @@ use super::limits::{
     SLOT_POLL, TYPING_NOTICE_INTERVAL,
 };
 use super::picture;
-use super::project::{project, stream_source};
+use super::project::{NoteBasis, note_basis, project, stream_source};
 use super::route::{
     audio_changed, chat_changed, chat_upkeep, join_upkeep, meter_effect, route, sessions_changed,
     settings_changed, settle, shown_streams, slider_settings, stats_in_view, stream_upkeep,
@@ -280,6 +280,13 @@ pub(super) struct Shared {
     stats_shown: AtomicBool,
     /// When the freezes of the watched streams were counted.
     freezes: Mutex<FreezeBook>,
+    /// What the notes of each session's shares were last made from (a
+    /// share that goes out lower than it was set says so on its tile): a
+    /// sample that changes it starts a turn, on show or not. A session
+    /// without a share has no row, and a session that is gone loses its
+    /// row: no more rows than the engine has sessions, of at most two
+    /// shares each.
+    held: Mutex<BTreeMap<u32, NoteBasis>>,
     /// The live pictures a host that applies on its own thread has not
     /// been given yet.
     surfaces: Mutex<Option<Vec<StreamSurface>>>,
@@ -347,6 +354,7 @@ impl Shared {
             streams_shown: watch::Sender::new(Vec::new()),
             stats_shown: AtomicBool::new(false),
             freezes: Mutex::default(),
+            held: Mutex::default(),
             surfaces: Mutex::new(None),
             pictures_copied: AtomicU64::new(0),
             pictures_undrawable: AtomicU64::new(0),
@@ -689,6 +697,9 @@ impl Shared {
             let mut freezes = lock(&self.freezes);
             // A session that is gone has no stream whose freezes count.
             freezes.keep_sessions(|key| state.sessions.iter().any(|kept| kept.id.get() == key));
+            // Nor a share whose note could change.
+            lock(&self.held)
+                .retain(|key, _| state.sessions.iter().any(|kept| kept.id.get() == *key));
             state
                 .sessions
                 .iter()
@@ -714,11 +725,25 @@ impl Shared {
 
     /// A session published new statistics of its video: the freezes of the
     /// streams it watches are counted from every sample, whether or not
-    /// the statistics are on show. Returns whether they are: a turn is
-    /// worth it then.
+    /// the statistics are on show. Returns whether a turn is worth it:
+    /// they are on show, or what a share of the user says about going out
+    /// lower than it was set has changed, which stands on the tile of the
+    /// share whether or not anybody reads the numbers.
     fn video_sampled(&self, session: u32, sample: &VideoDiagnostics) -> bool {
         lock(&self.freezes).sample(session, sample, self.started.elapsed());
-        self.stats_shown.load(Ordering::Acquire)
+        let basis = note_basis(sample);
+        let noted = {
+            let mut held = lock(&self.held);
+            if basis.is_empty() {
+                held.remove(&session).is_some()
+            } else if held.get(&session) == Some(&basis) {
+                false
+            } else {
+                held.insert(session, basis);
+                true
+            }
+        };
+        noted || self.stats_shown.load(Ordering::Acquire)
     }
 
     /// Where the pictures of a stream are read, once the engine has them:

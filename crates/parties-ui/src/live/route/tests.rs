@@ -421,7 +421,9 @@ fn a_party_that_wants_a_code_gets_the_join_dialog_back() {
         JoinServer::Found {
             name: "Night Shift".to_owned(),
             online: None,
-            needs_code: true
+            needs_code: true,
+            // The user accepted the party's key on the way here.
+            verified: true,
         }
     );
     assert_eq!(

@@ -360,22 +360,41 @@ async fn an_answer_signed_by_another_key_is_not_shown_as_the_partys() {
     .await;
     lines.follow(&live);
 
-    // The server answers, and the card never goes online for it.
+    // The server answers, and the card never goes online for it: until the
+    // answer it is a party that was not heard of, and from then on one at
+    // whose address another server answers. Nothing the server said (it
+    // would tell its name) is on the card.
     let until = Instant::now() + 3 * PERIOD + TIMEOUT;
     while Instant::now() < until {
         let state = live.state();
         assert!(
-            matches!(link_of(&state), PartyLink::Offline { .. }),
+            matches!(
+                link_of(&state),
+                PartyLink::Offline { .. } | PartyLink::OtherServer
+            ),
             "an answer of another key was shown as the party's: {:?}",
             link_of(&state)
         );
+        assert!(!link_of(&state).is_online());
         assert!(!state.home.parties[0].locked);
+        assert_eq!(state.home.parties[0].name, "Night Shift");
         tokio::time::sleep(POLL).await;
     }
     assert!(
         server.server.probe().queries_answered >= 1,
         "the server was asked and did answer"
     );
+    // The card says that somebody else is there, and it stays that way
+    // while the party is asked.
+    let state = live
+        .until("that another server answers there", |state| {
+            link_of(state) == &PartyLink::OtherServer
+        })
+        .await;
+    assert!(state.toasts.is_empty(), "a card, not a notice");
+    assert_eq!(state.trust, None, "and no dialog until the user asks");
+    tokio::time::sleep(2 * PERIOD).await;
+    assert_eq!(link_of(&live.state()), &PartyLink::OtherServer);
 
     // The same address typed into the join dialog is the saved party's:
     // the answer of another key is not shown there either.
@@ -442,6 +461,9 @@ async fn the_join_dialog_goes_from_looking_to_found_for_a_typed_address() {
             name: "Parties".to_owned(),
             online: None,
             needs_code: false,
+            // A typed address: the client has no key to check the answer
+            // against, and the dialog says that it is not verified.
+            verified: false,
         })
     );
     assert_eq!(
@@ -453,6 +475,7 @@ async fn the_join_dialog_goes_from_looking_to_found_for_a_typed_address() {
                 name: "Parties".to_owned(),
                 online: None,
                 needs_code: false,
+                verified: false,
             }
         ]
     );
@@ -602,10 +625,10 @@ async fn a_link_with_a_code_fills_the_code_boxes_as_soon_as_it_is_there() {
     assert_eq!(dialog.error, None);
 
     // The link brings the party's key: its answer is verified with it, and
-    // the party is found.
+    // the party is found, without the note of an unverified answer.
     live.until(
         "the party of the link",
-        |state| matches!(line(state), Some(JoinServer::Found { name, .. }) if name == "Parties"),
+        |state| matches!(line(state), Some(JoinServer::Found { name, verified: true, .. }) if name == "Parties"),
     )
     .await;
 
@@ -694,6 +717,7 @@ async fn nothing_of_a_dialog_outlives_it() {
                 name: "Friday Night".to_owned(),
                 online: Some(3),
                 needs_code: false,
+                verified: false,
             })
     })
     .await;

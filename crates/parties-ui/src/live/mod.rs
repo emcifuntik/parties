@@ -180,12 +180,31 @@
 //!   replaced from the driver's thread, which writes no signal.
 //! - **Sharing** asks first: a row of the Stream menu opens the share
 //!   dialog, and the engine lists what there is
-//!   ([`Effect::ListShareTargets`]). What it listed is kept in the view
+//!   ([`Effect::ListShareTargets`]). The dialog opens on what the row
+//!   names: "Screen" on the screens, "Camera" on the cameras; the lists
+//!   arrive after it has opened and do not move the tab while the tab has
+//!   something to show. What the engine listed is kept in the view
 //!   state, as the pages of the party settings are, bounded
 //!   ([`limits::MAX_SHARE_TARGETS`]); a title is the text of another
-//!   program, cut and shown and nothing else. The dialog starts from the
-//!   formats of the Video and sharing page; what is chosen in it is this
-//!   share's own. A second press of the row stops the share.
+//!   program, cut and shown and nothing else. A screen is listed by its
+//!   number, as the engine names and orders them ("Screen 1" is the main
+//!   one, the others follow from left to right), with its size under it:
+//!   "3840 × 2160, main". The dialog starts from the formats of the Video
+//!   and sharing page; what is chosen in it is this share's own. A second
+//!   press of the row stops the share.
+//! - **A share that goes out lower than it was set says so**, to the one
+//!   who shares, in one line ([`RoomStream::note`](crate::model::RoomStream::note)):
+//!   on the tile of the share in place of "Sharing a screen", and whole
+//!   in its diagnostics card. Two things can hold a share. The server
+//!   refused its frames for a limit of the member's roles, and the share
+//!   lowered the ceiling of its bitrate or of its frame rate
+//!   (`ShareCeiling`): "Sent at up to 1.4 Mbps: the server refused a
+//!   higher bitrate", gone when the ceiling is back where it was set. Or
+//!   the picture is higher than the roles allow and is scaled down before
+//!   it is sent (`Share::height_held_by_roles`): "Sent at 1080p: the limit
+//!   of your roles". The numbers come with the statistics; a sample that
+//!   changes what the note is made from starts a turn whether or not the
+//!   statistics are on show.
 //! - **The Video and sharing page changes a share that runs**: its frame
 //!   rate, its size, its bitrate and the codec it prefers. Only what was
 //!   changed goes to the share ([`route::settings_changed`],
@@ -220,14 +239,16 @@
 //!   the key pinned for the party signed: then with the count the party
 //!   tells, or without one when it keeps its numbers to its members, and
 //!   with "Private" when it says that it needs a join code. A party that
-//!   does not answer, one that was not asked (it has no pin, or the list
-//!   is longer than the engine asks) and one at whose address somebody
-//!   answers with another key are the same card: offline, with when the
-//!   client was last connected. Nothing of an answer another key signed is
-//!   shown as the party's; pressing "Retry" on such a card connects, and
-//!   the connect shows the changed key. On any other view, and in a window
-//!   in the tray or minimised, nothing is asked, and what was known runs
-//!   out.
+//!   does not answer and one that was not asked (it has no pin, or the
+//!   list is longer than the engine asks) are the same card: offline, with
+//!   when the client was last connected. A party at whose address somebody
+//!   answers with another key than the pinned one has a card of its own
+//!   (`Reach::WrongKey`, [`PartyLink::OtherServer`](crate::model::PartyLink::OtherServer)):
+//!   "Different server", not online, without a count, and nothing of what
+//!   was answered there is shown as the party's. Its button, "Check",
+//!   connects, and the connect shows the two keys and refuses. On any
+//!   other view, and in a window in the tray or minimised, nothing is
+//!   asked, and what was known runs out.
 //! - **The join dialog.** The line under the address field says what the
 //!   address answered: looking, found with its name (and its count and
 //!   "needs a join code" when it tells), or that no party answers there.
@@ -242,15 +263,19 @@
 //!   nobody vouches for the answer: its name (only what is a server's name
 //!   by the rules of the protocol; anything else is "A party"), its count
 //!   and its join requirement are what whoever answers at that address
-//!   says about itself. They are one line of text. Nothing is stored or
+//!   says about itself. They are one line of text, with an amber dot in
+//!   place of the green one and a note under it: "Not verified yet: you
+//!   check the party's key before you join" (`ServerAnswer::verified`,
+//!   carried as `verified` of `JoinServer::Found`). Nothing is stored or
 //!   pinned for them, no command is refused or allowed because of them,
 //!   and "Continue" leads to the check of the party's key as if no answer
 //!   had come: the answer stays unverified until the user has decided
 //!   about the key there. A join link brings the party's key, and the
 //!   address of a saved party has its pin: then only an answer that key
-//!   signed is shown, and anything else is "No party answers at this
-//!   address". What a connect found out (the party asked for a join code,
-//!   said in the handshake) is not asked about again.
+//!   signed is shown, without the note, and anything else is "No party
+//!   answers at this address". What a connect found out (the party asked
+//!   for a join code, said in the handshake) is not asked about again; it
+//!   was said by a party whose key was checked, and has no note either.
 //! - **A join link with a code** fills the boxes of the code as soon as
 //!   the address field holds the whole link, without waiting for the field
 //!   to be still and without "Continue": the link the user pasted, and the
@@ -269,8 +294,6 @@
 //!
 //! | Field of [`ShellState`], or command | Shown, or done | Waits for |
 //! |---|---|---|
-//! | That nobody vouches for what `JoinServer::Found` says about a typed address | Not said in the line: the model has one kind of "found" | A mark in the model, and a word for it in the dialog |
-//! | `PartyCard::link` of a saved party at whose address somebody answers with another key than the pinned one | `Offline`, as a party that does not answer. A connect ("Retry") shows the changed key | A state of the model that says so on the card |
 //! | `PartyCard::link` of a saved party without a pin (its key was accepted for one session only), and of a party beyond the 64 the engine asks | `Offline`: it is not asked, since nothing it answered could be verified | Nothing, for the first; a list that asks what is scrolled into view, for the second |
 //! | `PartyCard::name` of a party that is not connected, when it answered with another name | The name on record: a connect brings the new one | The engine writing the name of a verified answer to the record |
 //! | Pictures that live on the graphics card. Today: the user's own preview of a captured screen or window, a Direct3D 11 texture | Not drawn: the stream is shown without a picture, and a notice says so once for the stream. Pictures in memory are drawn: a test pattern, a camera, and what every decoder hands out as long as the engine gives it no render device | lurq taking a texture of another device (`08-client-design.md` section 6.1), or the codec library reading a picture back |

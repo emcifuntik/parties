@@ -78,7 +78,185 @@ fn open_dialog(view: &mut ViewState, sources: &Sources, source: StreamSource) {
     assert!(more.is_empty());
 }
 
+/// What a desk lists: two screens, the main one first as the engine
+/// orders them, two windows and a camera.
+fn desk() -> ShareTargets {
+    use parties_core::video::{CameraTarget, ScreenTarget, WindowTarget};
+    let window = |id, title: &str, name: &str| WindowTarget {
+        id,
+        title: title.to_owned(),
+        process_name: Some(name.to_owned()),
+        process_id: 400,
+    };
+    ShareTargets {
+        screens: vec![
+            ScreenTarget {
+                id: 11,
+                name: "Screen 1".to_owned(),
+                width: 3840,
+                height: 2160,
+                primary: true,
+            },
+            ScreenTarget {
+                id: 12,
+                name: "Screen 2".to_owned(),
+                width: 1920,
+                height: 1080,
+                primary: false,
+            },
+        ],
+        windows: vec![
+            window(21, "parties, main.rs", "Tern.exe"),
+            window(22, "Photo board", "Orbit.exe"),
+        ],
+        cameras: vec![CameraTarget {
+            id: "usb#cam".to_owned(),
+            name: "Integrated camera".to_owned(),
+        }],
+        synthetic: Vec::new(),
+    }
+}
+
+/// The tab of the share dialog, and the source it has chosen.
+fn tab_and_choice(view: &ViewState, sources: &Sources) -> (ShareKind, Option<String>) {
+    let dialog = project(sources, view, NOW).share.expect("the share dialog");
+    (
+        dialog.tab,
+        dialog.chosen().map(|source| source.title.clone()),
+    )
+}
+
 // --- Sharing ---
+
+#[test]
+fn the_dialog_opens_on_the_tab_of_the_row_that_was_chosen() {
+    let sources = room(Vec::new(), Vec::new());
+
+    // "Screen": the screens, from the moment the dialog opens, before the
+    // engine has listed anything.
+    let mut view = on_party();
+    assert_eq!(
+        go(
+            &mut view,
+            &sources,
+            Command::ChooseShare(StreamSource::Screen)
+        ),
+        [Effect::ListShareTargets]
+    );
+    assert_eq!(tab_and_choice(&view, &sources), (ShareKind::Screen, None));
+    // The lists arrive: windows are among them, and in front of nothing.
+    // The tab stays, and the main screen is chosen.
+    settle(&mut view, &sources, Outcome::ShareTargets(desk()), NOW);
+    assert_eq!(
+        tab_and_choice(&view, &sources),
+        (ShareKind::Screen, Some("Screen 1".to_owned()))
+    );
+    let dialog = project(&sources, &view, NOW).share.expect("the dialog");
+    assert_eq!(dialog.count_line(), "2 screens");
+    assert_eq!(
+        dialog
+            .listed()
+            .iter()
+            .map(|source| (source.title.as_str(), source.detail.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("Screen 1", "3840 \u{d7} 2160, main"),
+            ("Screen 2", "1920 \u{d7} 1080")
+        ]
+    );
+    // Listed again, the tab and the choice stay.
+    assert_eq!(
+        go(&mut view, &sources, Command::RefreshShareSources),
+        [Effect::ListShareTargets]
+    );
+    settle(&mut view, &sources, Outcome::ShareTargets(desk()), NOW);
+    assert_eq!(
+        tab_and_choice(&view, &sources),
+        (ShareKind::Screen, Some("Screen 1".to_owned()))
+    );
+    // What is shared from here is the screen.
+    assert!(matches!(
+        go(&mut view, &sources, Command::StartSharing).as_slice(),
+        [Effect::Share {
+            source: ShareSource::Screen { id: 11 },
+            ..
+        }]
+    ));
+
+    // "Camera": the cameras.
+    let mut view = on_party();
+    go(
+        &mut view,
+        &sources,
+        Command::ChooseShare(StreamSource::Camera),
+    );
+    assert_eq!(tab_and_choice(&view, &sources), (ShareKind::Camera, None));
+    settle(&mut view, &sources, Outcome::ShareTargets(desk()), NOW);
+    assert_eq!(
+        tab_and_choice(&view, &sources),
+        (ShareKind::Camera, Some("Integrated camera".to_owned()))
+    );
+
+    // The windows are one tab away, and a tab the user chose stays when
+    // the lists come again.
+    let mut view = on_party();
+    go(
+        &mut view,
+        &sources,
+        Command::ChooseShare(StreamSource::Screen),
+    );
+    settle(&mut view, &sources, Outcome::ShareTargets(desk()), NOW);
+    go(
+        &mut view,
+        &sources,
+        Command::SetShareKind(ShareKind::Window),
+    );
+    settle(&mut view, &sources, Outcome::ShareTargets(desk()), NOW);
+    assert_eq!(
+        tab_and_choice(&view, &sources),
+        (ShareKind::Window, Some("Tern".to_owned()))
+    );
+}
+
+#[test]
+fn a_screen_share_without_a_screen_to_list_shows_the_windows() {
+    let sources = room(Vec::new(), Vec::new());
+    let mut view = on_party();
+    go(
+        &mut view,
+        &sources,
+        Command::ChooseShare(StreamSource::Screen),
+    );
+    // Nothing lists a screen: the grid is not left empty while there are
+    // windows to share.
+    let windows_only = ShareTargets {
+        screens: Vec::new(),
+        ..desk()
+    };
+    settle(
+        &mut view,
+        &sources,
+        Outcome::ShareTargets(windows_only),
+        NOW,
+    );
+    assert_eq!(
+        tab_and_choice(&view, &sources),
+        (ShareKind::Window, Some("Tern".to_owned()))
+    );
+    // A camera has no other tab to fall to.
+    let mut view = on_party();
+    go(
+        &mut view,
+        &sources,
+        Command::ChooseShare(StreamSource::Camera),
+    );
+    let no_camera = ShareTargets {
+        cameras: Vec::new(),
+        ..desk()
+    };
+    settle(&mut view, &sources, Outcome::ShareTargets(no_camera), NOW);
+    assert_eq!(tab_and_choice(&view, &sources), (ShareKind::Camera, None));
+}
 
 #[test]
 fn a_row_of_the_stream_menu_asks_what_to_share() {
@@ -91,7 +269,7 @@ fn a_row_of_the_stream_menu_asks_what_to_share() {
     let state = project(&sources, &view, NOW);
     let dialog = state.share.expect("the share dialog");
     assert_eq!(dialog.room, "Lobby");
-    // A client without windows opens on its screens.
+    // "Screen" opens on the screens.
     assert_eq!(dialog.tab, ShareKind::Screen);
     assert_eq!(dialog.count_line(), "1 screen");
     assert_eq!(

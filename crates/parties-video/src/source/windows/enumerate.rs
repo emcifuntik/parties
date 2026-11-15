@@ -36,21 +36,24 @@ use super::platform_error;
 use crate::limits::MAX_SHARE_TARGETS;
 use crate::source::SourceError;
 use crate::source::targets::{
-    CameraTarget, ScreenTarget, WindowInfo, WindowTarget, filter_windows,
+    CameraTarget, ScreenInfo, ScreenTarget, WindowInfo, WindowTarget, arrange_screens,
+    filter_windows,
 };
 
 /// `MONITORINFOF_PRIMARY`.
 const MONITOR_PRIMARY: u32 = 1;
 
-/// The displays, in the system's order.
+/// The displays the picker offers, named and ordered
+/// ([`arrange_screens`]): the main one first, then from left to right.
 #[must_use]
 pub fn screens() -> Vec<ScreenTarget> {
     extern "system" fn each(monitor: HMONITOR, _dc: HDC, _rect: *mut RECT, data: LPARAM) -> BOOL {
         // SAFETY: `data` is the address of the vector `screens` passes,
         // alive and not otherwise borrowed during the enumeration.
         #[allow(unsafe_code)]
-        let list = unsafe { &mut *(data.0 as *mut Vec<ScreenTarget>) };
-        if list.len() >= MAX_SHARE_TARGETS {
+        let list = unsafe { &mut *(data.0 as *mut Vec<ScreenInfo>) };
+        // A bound on what is read; the list that is offered is shorter.
+        if list.len() >= 8 * MAX_SHARE_TARGETS {
             return BOOL::from(false);
         }
         let mut info = MONITORINFOEXW::default();
@@ -66,9 +69,13 @@ pub fn screens() -> Vec<ScreenTarget> {
                 .iter()
                 .position(|&c| c == 0)
                 .unwrap_or(info.szDevice.len());
-            list.push(ScreenTarget {
+            list.push(ScreenInfo {
                 id: monitor.0 as usize as u64,
-                name: String::from_utf16_lossy(&info.szDevice[..name_len]),
+                device: String::from_utf16_lossy(&info.szDevice[..name_len]),
+                // The display's rectangle on the virtual desktop: the
+                // primary display has its corner at 0, 0.
+                x: rect.left,
+                y: rect.top,
                 width: (rect.right - rect.left).unsigned_abs(),
                 height: (rect.bottom - rect.top).unsigned_abs(),
                 primary: info.monitorInfo.dwFlags & MONITOR_PRIMARY != 0,
@@ -77,12 +84,12 @@ pub fn screens() -> Vec<ScreenTarget> {
         BOOL::from(true)
     }
 
-    let mut list: Vec<ScreenTarget> = Vec::new();
+    let mut list: Vec<ScreenInfo> = Vec::new();
     // SAFETY: the callback matches `MONITORENUMPROC` and uses `data` only
     // as the vector passed here, which outlives the synchronous call.
     #[allow(unsafe_code)]
     let _ = unsafe { EnumDisplayMonitors(None, None, Some(each), LPARAM(&raw mut list as isize)) };
-    list
+    arrange_screens(list)
 }
 
 /// What the system reports of one window.

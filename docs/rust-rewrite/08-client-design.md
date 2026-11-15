@@ -1043,8 +1043,16 @@ has four parts, three of them pure:
 - **Sharing.** A row of the Stream menu stops a share that runs, and
   otherwise opens the share dialog, for which the engine lists what there
   is: screens, windows, cameras, or the test patterns of a client without
-  capture devices. What it listed is kept in the view state, bounded; a
-  window's title is text of another program, cut and shown. The dialog
+  capture devices. The dialog opens on what the row names, "Screen" on
+  the screens and "Camera" on the cameras; the lists arrive after it has
+  opened and do not move the tab while the tab has something to show.
+  What the engine listed is kept in the view state, bounded; a window's
+  title is text of another program, cut and shown. A screen is listed by
+  its number and not by the name of its device: the engine names and
+  orders them (`parties_video::source::targets::arrange_screens`: the
+  main one is "Screen 1", the others follow from left to right), and the
+  line under the name says its size and which is the main one
+  ("3840 × 2160, main"). The dialog
   starts from the formats of the Video and sharing page, and what is
   chosen in it is this share's own. While a share runs, a change of the
   page (frame rate, size, bitrate, the preferred codec) changes the
@@ -1052,6 +1060,20 @@ has four parts, three of them pure:
   share that ended without the user is said once, with its reason, from
   the session's changes; a refusal of the party or of a role limit is one
   notice in the window's words.
+- **A share that goes out lower than it was set says so** to the one who
+  shares, in one line on the tile of the share and, whole, in its
+  diagnostics card. The server refused frames of the share for a limit
+  of the member's roles and the share lowered the ceiling of its bitrate
+  or of its frame rate (section 2): "Sent at up to 1.4 Mbps: the server
+  refused a higher bitrate", until the ceiling is back where it was set.
+  Or the picture is higher than the roles allow and is scaled down
+  before it is sent (section 5.2.1): "Sent at 1080p: the limit of your
+  roles"; the engine says so from the size that was captured and the
+  size that is encoded (`Share::height_held_by_roles`). A camera is
+  asked for a format under the roles' height in the first place, so
+  nothing is scaled and nothing is said for it. A sample of the
+  statistics that changes what the line is made from starts a turn
+  whether or not the statistics are on show.
 - **The statistics of the video** take a turn only while they are on
   show: the diagnostics card of the stream, and the encoder the Video and
   sharing page names while a share runs. The freezes "of the last five
@@ -1063,11 +1085,15 @@ has four parts, three of them pure:
   only for an answer the party's pinned key signed, with the count when
   the party tells one ("7 of 32 online", "7 online" without a limit,
   "Online" when it keeps its numbers to its members) and with "Private"
-  when it says that it needs a join code. A party that does not answer,
-  one that was not asked and one at whose address another key answers are
-  the same card: offline. On any other view, or in a window in the tray
-  or minimised, nothing is asked and what was known runs out; a window
-  without the focus on a second monitor still asks.
+  when it says that it needs a join code. A party that does not answer
+  and one that was not asked are the same card: offline. One at whose
+  address another key than the pinned one answers has a card of its own:
+  "Different server", "Answers with another key", not online and without
+  a count, and nothing of what was answered there is shown; its button,
+  "Check", connects, and the connect shows the two keys and refuses
+  ([04](04-connection-security.md) section 4). On any other view, or in a
+  window in the tray or minimised, nothing is asked and what was known
+  runs out; a window without the focus on a second monitor still asks.
 - **The server query: the join dialog.** The line under the address field
   says what the address answered: looking, found, or that no party answers
   there. Like the chat on show it is a wish a task of the driver follows.
@@ -1080,9 +1106,13 @@ has four parts, three of them pure:
   requirement are one line of text and nothing else. Nothing is stored or
   pinned for them, and "Continue" leads to the check of the party's key as
   if no answer had come; the answer is unverified until the user decided
-  there. A join link brings the party's key, and then only an answer that
-  key signed is shown. The model has one kind of "found", so the line does
-  not say which of the two it is: **open**.
+  there. The dialog says so: the dot of the line is amber instead of
+  green, and a note stands under it ("Not verified yet: you check the
+  party's key before you join"), for which the dialog is one line
+  taller. A join link brings the party's key, and the address of a saved
+  party has its pin: then only an answer that key signed is shown, and
+  it has no note. The engine tells the two apart
+  (`ServerAnswer::verified`).
 - **A join link with a code fills the boxes of the code** as soon as the
   address field holds the whole link, pasted by the user or put there by
   the shell for a link from outside, without "Continue" and without
@@ -1092,8 +1122,8 @@ has four parts, three of them pure:
   (pictures on the graphics card, the sound of a stream, a second window
   for one, a camera chosen ahead of a share, the microphone and output
   tests, passkeys and hardware keys, reactions beyond the two the model
-  draws, previews of images, mentions, that an answer in the join dialog
-  is unverified) is listed in one table in the documentation of the
+  draws, previews of images, mentions) is listed in one table in the
+  documentation of the
   module, with the neutral value it shows. A list with no source does not
   open.
 - **The shell's part.** What is the platform shell's to do reaches it

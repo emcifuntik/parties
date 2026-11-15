@@ -332,11 +332,11 @@ async fn one_window_shares_and_the_other_watches() {
             .map(|source| (source.kind, source.title.as_str(), source.detail.as_str()))
             .collect::<Vec<_>>(),
         [
-            (ShareKind::Screen, "Small pattern", "320 x 180, 30 fps"),
+            (ShareKind::Screen, "Small pattern", "320 \u{d7} 180, 30 fps"),
             (
                 ShareKind::Camera,
                 "Small pattern (camera)",
-                "192 x 144, 30 fps"
+                "192 \u{d7} 144, 30 fps"
             ),
         ]
     );
@@ -790,5 +790,114 @@ async fn with_a_pump_the_pictures_are_given_on_the_callers_thread() {
     })
     .await;
     live.core.stop().await;
+    server.shutdown().await;
+}
+
+/// A screen higher than the roles of a new server allow (1080 pixels),
+/// and narrow, so that the software encoder of a debug build keeps up.
+const TALL: (u32, u32) = (128, 1200);
+
+/// One test pattern in place of the screens of a machine: a tall one.
+struct TallPattern;
+
+impl VideoSources for TallPattern {
+    fn targets(&self) -> ShareTargets {
+        ShareTargets {
+            synthetic: vec![SyntheticTarget {
+                name: "Tall pattern".to_owned(),
+                pattern: SmallPatterns::pattern(VideoKind::Screen, TALL),
+            }],
+            ..ShareTargets::default()
+        }
+    }
+
+    fn open(&self, source: &EngineSource) -> Result<OpenedSource, SourceError> {
+        SyntheticSources::open_pattern(source)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_share_higher_than_the_roles_allow_says_so_on_its_tile() {
+    // The owner of a party has no limits; a member has those of the role
+    // everyone has. Jonas is a member, and his screen is the tall one.
+    let server = RealServer::start(236);
+    let mila = client(237, "Mila").await;
+    claim(&mila, &server).await;
+    let link = invite(&mila).await;
+    let jonas = Live::with(Setup {
+        identity: Some(238),
+        name: "Jonas",
+        video: Some(VideoHost::new(
+            Codecs::software(),
+            CodecSet::of(Codec::Av1).with(Codec::H264),
+            TallPattern,
+        )),
+        ..Setup::default()
+    })
+    .await;
+    join(&jonas, &link).await;
+    let room = jonas
+        .until("a voice room", |state| !state.voice_rooms.is_empty())
+        .await
+        .voice_rooms[0]
+        .id;
+    for live in [&mila, &jonas] {
+        live.dispatch(Command::JoinRoom(room));
+        live.until("the room", |state| {
+            state.me.room.as_ref().is_some_and(|own| own.id == room) && own_room(state).is_some()
+        })
+        .await;
+    }
+    let me = jonas.state().me.user;
+
+    // "Screen" opens the dialog on the screens, and the pattern is the one
+    // there is.
+    let dialog = share(&jonas, StreamSource::Screen)
+        .await
+        .share
+        .expect("the share dialog");
+    assert_eq!(dialog.tab, ShareKind::Screen);
+    assert_eq!(
+        dialog.chosen().map(|source| source.detail.as_str()),
+        Some("128 \u{d7} 1200, 30 fps")
+    );
+
+    // The pattern is 1200 pixels high and the roles of a new server allow
+    // 1080: the share goes out scaled, and its tile says so. Nobody opened
+    // the diagnostics: the note comes without them.
+    let state = jonas
+        .until("what holds the share, on its tile", |state| {
+            stream_of(state, me, StreamSource::Screen).is_some_and(|stream| !stream.note.is_empty())
+        })
+        .await;
+    assert_eq!(state.stream_view, None);
+    let stream = stream_of(&state, me, StreamSource::Screen).expect("the share");
+    assert_eq!(stream.note, "Sent at 1080p: the limit of your roles");
+    assert!(
+        stream.quality.starts_with("1080p"),
+        "announced as {}",
+        stream.quality
+    );
+    // Only who shares is told: the tile Mila sees says what the stream is.
+    let seen = mila
+        .until("the stream of Jonas", |state| {
+            stream_of(state, me, StreamSource::Screen)
+                .is_some_and(|stream| stream.quality.starts_with("1080p"))
+        })
+        .await;
+    assert_eq!(
+        stream_of(&seen, me, StreamSource::Screen).map(|stream| stream.note.as_str()),
+        Some("")
+    );
+
+    // The share stops, and the note leaves with its tile.
+    jonas.dispatch(Command::ChooseShare(StreamSource::Screen));
+    jonas
+        .until("no stream any more", |state| {
+            own_room(state).is_some_and(|room| room.streams.is_empty())
+        })
+        .await;
+    mila.core.stop().await;
+    jonas.core.stop().await;
     server.shutdown().await;
 }

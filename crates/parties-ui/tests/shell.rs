@@ -415,6 +415,50 @@ fn retrying_an_offline_party_shows_it_reconnecting() {
 }
 
 #[test]
+fn a_party_at_whose_address_another_server_answers_has_its_own_row() {
+    // "Cinema Sunday" answered a moment ago; now somebody answers at its
+    // address with another key than the pinned one.
+    let mut state = fixtures::glass_home(&Pictures::none());
+    state.home.parties[1].link = PartyLink::OtherServer;
+    let before = Harness::home().bounds("party-2");
+    let mut shell = Harness::with(state);
+
+    // Its own state, in two short lines, and no member count.
+    assert_eq!(shell.text("party-state-2"), "Different server");
+    assert_eq!(shell.text("party-detail-2"), "Answers with another key");
+    // It is not online: the count under the title has one less.
+    assert_eq!(shell.text("home-online"), "1 of 4 online");
+    // The row is as large as any other, and both lines fit the state
+    // column, which ends 12 px before the button.
+    assert_eq!(shell.bounds("party-2"), before);
+    let (button_x, _, button_width, _) = shell.bounds("party-check-2");
+    assert_eq!(button_width, 70.0);
+    for line in ["party-state-2", "party-detail-2"] {
+        let (x, _, width, _) = shell.bounds(line);
+        assert!(
+            x + width <= button_x - 12.0,
+            "{line} ends at {}, the button starts at {button_x}",
+            x + width
+        );
+    }
+    // It cannot be retried like a party that is silent, and its row does
+    // not open it like a party that answers.
+    assert!(!shell.exists("party-retry-2"));
+    shell.click("party-state-2");
+    assert_eq!(shell.model.snapshot().switcher.view, View::Home);
+
+    // "Check" connects: the connect is what shows the two keys. The
+    // fixture has no key to show and only says that it tries.
+    shell.click("party-check-2");
+    let state = shell.model.snapshot();
+    assert_eq!(
+        state.home.parties[1].link,
+        PartyLink::Reconnecting { attempt: 1 }
+    );
+    assert!(!shell.exists("party-check-2"));
+}
+
+#[test]
 fn the_update_notice_leaves_with_the_restart() {
     let mut shell = Harness::home();
     // The chip ends 7 px before the window buttons.
@@ -1253,6 +1297,77 @@ fn the_join_dialog_sits_in_the_middle_over_a_scrim() {
     // All ten are typed: the last box is the active one.
     assert_eq!(shell.tree.get_elements_by_class_name("active").len(), 1);
     assert!(!shell.exists("join-error"));
+    // The address is that of a saved party: its pin signed the answer, and
+    // nothing says otherwise.
+    assert!(!shell.exists("join-unverified"));
+}
+
+#[test]
+fn an_answer_nobody_vouches_for_says_so_under_its_line() {
+    let with = |verified: bool| {
+        let mut state = fixtures::glass_join(&Pictures::none());
+        state.join.as_mut().expect("the dialog").server = JoinServer::Found {
+            name: "Night Shift".to_owned(),
+            online: Some(12),
+            needs_code: true,
+            verified,
+        };
+        Harness::with(state)
+    };
+
+    // A typed address: the line says what was answered, and a note under
+    // it that the party's identity is not verified yet.
+    let mut shell = with(false);
+    assert_eq!(
+        shell.text("join-server"),
+        "Night Shift \u{b7} 12 online, needs a join code"
+    );
+    assert_eq!(
+        shell.text("join-unverified"),
+        "Not verified yet: you check the party's key before you join."
+    );
+    // The dialog is a gap and a line taller, and still centred 20 px above
+    // the middle of the window.
+    let (x, y, width, height) = shell.bounds("join-dialog");
+    assert_eq!((x, y, width, height), (470.0, 170.0, 500.0, 520.0));
+    // The note stands right under the line, inside the dialog's padding,
+    // and everything below it moved down with it.
+    let (line_x, line_y, _, line_height) = shell.bounds("join-server");
+    let (note_x, note_y, note_width, note_height) = shell.bounds("join-unverified");
+    assert_eq!(note_height, line_height);
+    assert_eq!(note_y - line_y, 22.0);
+    assert_eq!(note_x, line_x);
+    assert!(
+        note_x + note_width <= x + width - 24.0,
+        "the note ends at {}",
+        note_x + note_width
+    );
+    let (_, code_y, _, _) = shell.bounds("join-code");
+    assert_eq!(code_y - y, 397.0 - 181.0 + 22.0);
+    let (_, continue_y, _, continue_height) = shell.bounds("join-continue");
+    assert_eq!(continue_y + continue_height, y + height - 24.0);
+
+    // An answer the key of a link or a pin signed has no note, and the
+    // dialog its usual size.
+    let mut shell = with(true);
+    assert!(!shell.exists("join-unverified"));
+    assert_eq!(shell.bounds("join-dialog"), (470.0, 181.0, 500.0, 498.0));
+    assert_eq!(
+        shell.text("join-server"),
+        "Night Shift \u{b7} 12 online, needs a join code"
+    );
+    // Neither has a line that found nothing.
+    for server in [
+        JoinServer::Unknown,
+        JoinServer::Looking,
+        JoinServer::Unreachable,
+    ] {
+        let mut state = fixtures::glass_join(&Pictures::none());
+        state.join.as_mut().expect("the dialog").server = server;
+        let mut shell = Harness::with(state);
+        assert!(!shell.exists("join-unverified"));
+        assert_eq!(shell.bounds("join-dialog"), (470.0, 181.0, 500.0, 498.0));
+    }
 }
 
 #[test]
@@ -1266,6 +1381,7 @@ fn the_line_of_the_join_dialog_says_what_the_party_told_and_no_more() {
         name: "Night Shift".to_owned(),
         online,
         needs_code,
+        verified: true,
     };
     // A party may keep how many are there to its members.
     assert_eq!(line(found(None, false)), "Night Shift");
@@ -1281,6 +1397,7 @@ fn the_line_of_the_join_dialog_says_what_the_party_told_and_no_more() {
             name: "<b>{name}</b> %s".to_owned(),
             online: None,
             needs_code: false,
+            verified: false,
         }),
         "<b>{name}</b> %s"
     );

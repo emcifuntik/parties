@@ -14,7 +14,7 @@ use lurq::{
     app::{component::Component, ctx::Ctx},
     components::{Column, Grid, Rect, Row, Spacer, Stack, TextOverflow},
     layout::{Alignment, grid::GridTrack, layout_kind::Justify},
-    node::{CursorIcon, Element, border::Border, padding::Padding},
+    node::{CursorIcon, Element, border::Border, color::Color, padding::Padding},
 };
 
 use super::{
@@ -327,6 +327,21 @@ const fn sharing(source: StreamSource) -> &'static str {
     }
 }
 
+/// The line under the owner's name on the tile of a stream: what the
+/// stream is, in `color`. A share of the user that goes out lower than it
+/// was set says what holds it there instead ([`RoomStream::note`]), cut
+/// where the tile ends; the diagnostics card of the stream has it whole.
+fn stream_caption(tokens: &Tokens, stream: &RoomStream, state: &str, color: Color) -> Element {
+    if stream.note.is_empty() {
+        return text(TextRole::Caption, color, state).into();
+    }
+    text(TextRole::Caption, tokens.text_secondary, &stream.note)
+        .id(format!("stage-stream-{}-note", stream.owner.0))
+        .text_overflow(TextOverflow::Elipsis)
+        .width(FILL)
+        .into()
+}
+
 /// A chip over the picture of a stream.
 fn badge(surface: Surface, content: impl Into<Element>) -> Row {
     surfaced!(
@@ -427,10 +442,11 @@ fn stream_tile(
                 .flex(1.0)
                 .spacing(1.0)
                 .child(text(TextRole::Label, tokens.text, &owner.name))
-                .child(text(
-                    TextRole::Caption,
-                    tokens.text_muted,
+                .child(stream_caption(
+                    tokens,
+                    stream,
                     sharing(stream.source),
+                    tokens.text_muted,
                 )),
         )
         .child(icon(Icon::Watching, 14.0, tokens.text_muted))
@@ -611,11 +627,13 @@ fn grid_tile(
             &owner.avatar,
             AvatarLook::plain(28.0).speaking(speaking),
         ))
-        .child(Column::new().flex(1.0).spacing(1.0).child(name).child(text(
-            TextRole::Caption,
-            state_color,
-            state,
-        )))
+        .child(
+            Column::new()
+                .flex(1.0)
+                .spacing(1.0)
+                .child(name)
+                .child(stream_caption(tokens, stream, state, state_color)),
+        )
         .child(icon(
             mark,
             16.0,

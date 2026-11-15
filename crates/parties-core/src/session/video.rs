@@ -2085,10 +2085,14 @@ impl SessionTask {
             .into_iter()
             .filter_map(|kind| {
                 let slot = &self.video.slots[kind.index()];
+                let running = slot.running.as_ref()?;
                 Some(SentStream {
                     track_id: slot.machine.track()?,
                     kind,
-                    stats: slot.running.as_ref()?.pipeline.stats(),
+                    stats: running.pipeline.stats(),
+                    // Two numbers the tee keeps of every picture: asking
+                    // for them does not turn the preview on.
+                    captured: running.preview.captured_size(),
                 })
             })
             .collect();

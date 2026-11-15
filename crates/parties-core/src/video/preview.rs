@@ -8,9 +8,10 @@
 //! [`PreviewTee`] sits between the source and the send pipeline and hands
 //! every captured picture to a [`PreviewSlot`] on its way through. The
 //! slot keeps a picture only once somebody has read it: a share nobody
-//! previews pays nothing. A picture in system memory is copied for the
-//! slot (the pipeline takes ownership of the one it is given); a picture
-//! on the GPU is a reference to its texture.
+//! previews pays nothing but the size of each picture, two numbers the
+//! diagnostics read ([`PreviewSlot::captured_size`]). A picture in system
+//! memory is copied for the slot (the pipeline takes ownership of the one
+//! it is given); a picture on the GPU is a reference to its texture.
 
 use core::time::Duration;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -30,6 +31,10 @@ pub struct PreviewSlot {
     generation: AtomicU64,
     /// Whether anyone has read the slot.
     wanted: AtomicBool,
+    /// The size of the picture that was captured last, the width in the
+    /// upper half and the height in the lower; 0 before the first. Kept
+    /// whether or not anyone reads the slot: it is two numbers.
+    size: AtomicU64,
 }
 
 impl PreviewSlot {
@@ -66,8 +71,23 @@ impl PreviewSlot {
         self.generation.load(Ordering::Acquire)
     }
 
+    /// The size of the picture the source delivered last, in pixels:
+    /// what was captured, before the share's scale and before the height
+    /// the member's roles allow. `None` before the first picture and
+    /// after the share ended. Reading it does not turn the slot on.
+    #[must_use]
+    pub fn captured_size(&self) -> Option<(u32, u32)> {
+        let size = self.size.load(Ordering::Acquire);
+        let (width, height) = ((size >> 32) as u32, size as u32);
+        (width > 0 && height > 0).then_some((width, height))
+    }
+
     /// A picture was captured.
     fn publish(&self, frame: &CapturedFrame) {
+        self.size.store(
+            (u64::from(frame.frame.width) << 32) | u64::from(frame.frame.height),
+            Ordering::Release,
+        );
         if !self.wanted.load(Ordering::Acquire) {
             return;
         }
@@ -80,6 +100,7 @@ impl PreviewSlot {
     /// Empties the slot: the share ended.
     pub(crate) fn clear(&self) {
         *self.lock() = None;
+        self.size.store(0, Ordering::Release);
     }
 }
 
@@ -157,7 +178,12 @@ mod tests {
         })
         .expect("the pattern starts");
 
-        // Nobody looks: nothing is kept.
+        // Nothing was captured yet: no size.
+        assert_eq!(slot.captured_size(), None);
+        // Nobody looks: nothing is kept but the size of what passed, and
+        // asking for it turns nothing on.
+        next(&mut tee);
+        assert_eq!(slot.captured_size(), Some((160, 96)));
         next(&mut tee);
         assert_eq!(slot.generation(), 0);
         // The first look turns the slot on and finds nothing yet.
@@ -181,5 +207,6 @@ mod tests {
         // The share ends: the slot is empty.
         tee.stop();
         assert!(slot.latest().is_none());
+        assert_eq!(slot.captured_size(), None);
     }
 }

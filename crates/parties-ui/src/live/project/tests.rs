@@ -167,9 +167,11 @@ fn a_saved_party_that_answers_is_online_on_home_with_what_it_tells() {
 fn a_party_that_is_silent_or_answers_with_another_key_is_not_online() {
     let mut sources = sources(vec![(1, "Night Shift", None), (2, "Old Guild", None)]);
     sources.client.parties[0].last_connected_ms = Some(NOW - 3 * 86_400_000);
+    sources.client.parties[1].last_connected_ms = Some(NOW - 86_400_000);
     sources.reach.insert(1, Reach::Silent);
     // Somebody answers at the address of the second party, and not with
-    // its key: nothing of that is the party's state.
+    // its key: nothing of that is the party's state, and the card says
+    // that somebody else is there.
     sources.reach.insert(2, Reach::WrongKey);
 
     let state = project(&sources, &ViewState::new(true, "Mila"), NOW);
@@ -181,17 +183,28 @@ fn a_party_that_is_silent_or_answers_with_another_key_is_not_online() {
             last_seen: "3 days ago".to_owned()
         }
     );
-    assert_eq!(
-        cards[1].link,
-        PartyLink::Offline {
-            last_seen: "never".to_owned()
-        }
-    );
+    assert_eq!(cards[1].link, PartyLink::OtherServer);
     assert!(
         cards
             .iter()
-            .all(|card| !card.locked && !card.link.is_online())
+            .all(|card| !card.locked && !card.link.is_online() && card.rooms.is_empty())
     );
+    // The name and the address are those on record.
+    assert_eq!(cards[1].name, "Old Guild");
+
+    // What the client does itself says more than a query: a connect that
+    // is under way, and a session.
+    let mut view = ViewState::new(true, "Mila");
+    view.connecting.insert(2);
+    let state = project(&sources, &view, NOW);
+    assert_eq!(
+        state.home.parties[1].link,
+        PartyLink::Reconnecting { attempt: 1 }
+    );
+    let mut sources = one_party();
+    sources.reach.insert(1, Reach::WrongKey);
+    let state = project(&sources, &ViewState::new(true, "Mila"), NOW);
+    assert!(state.home.parties[0].link.is_connected());
 }
 
 #[test]

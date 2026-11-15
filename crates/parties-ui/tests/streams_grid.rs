@@ -5,7 +5,7 @@ mod common;
 use common::{Harness, close};
 use parties_ui::{
     fixtures::{self, Pictures},
-    model::UserId,
+    model::{ShellState, UserId},
 };
 
 fn streams() -> Harness {
@@ -76,6 +76,103 @@ fn the_rows_shrink_in_a_low_window() {
     );
     let tile = shell.bounds("stage-stream-4");
     assert!(tile.3 < 285.0);
+}
+
+/// The longest thing a share says about going out lower than it was set.
+const NOTE: &str = "Sent at up to 640 kbps and 21 fps: the server refused more";
+
+/// `state` with `note` on the stream `owner` shares into the room.
+fn noted(mut state: ShellState, owner: u64, note: &str) -> ShellState {
+    for room in &mut state.voice_rooms {
+        for stream in &mut room.streams {
+            if stream.owner == UserId(owner) {
+                note.clone_into(&mut stream.note);
+            }
+        }
+    }
+    state
+}
+
+/// Whether the box `inner` lies inside the box `outer`.
+fn inside(inner: (f32, f32, f32, f32), outer: (f32, f32, f32, f32)) -> bool {
+    inner.0 >= outer.0
+        && inner.1 >= outer.1
+        && inner.0 + inner.2 <= outer.0 + outer.2 + 0.01
+        && inner.1 + inner.3 <= outer.1 + outer.3 + 0.01
+}
+
+#[test]
+fn a_share_that_goes_out_lower_than_it_was_set_says_so_on_its_tile() {
+    // One stream: the tile on the stage of people. Without a note the
+    // line under the name says what the stream is.
+    let mut plain = Harness::room();
+    assert!(!plain.exists("stage-stream-4-note"));
+    let tile = plain.bounds("stage-stream-4");
+    let watch = plain.bounds("stage-stream-4-watch");
+
+    let room = fixtures::glass_room(&Pictures::none());
+    let mut shell = Harness::with(noted(room, 4, NOTE));
+    assert_eq!(shell.text("stage-stream-4-note"), NOTE);
+    // The tile and its button stand where they stood: the note takes the
+    // place of the line under the name, inside the tile, and ends before
+    // what stands to its right.
+    assert_eq!(shell.bounds("stage-stream-4"), tile);
+    assert_eq!(shell.bounds("stage-stream-4-watch"), watch);
+    let note = shell.bounds("stage-stream-4-note");
+    assert!(inside(note, tile), "{note:?} in {tile:?}");
+    assert!(
+        note.0 + note.2 < watch.0,
+        "the note ends at {}, the button starts at {}",
+        note.0 + note.2,
+        watch.0
+    );
+
+    // Several streams: the grid. The user's own camera says it in the
+    // same place, and the tiles of the others say what they are.
+    let mut plain = streams();
+    let tile = plain.bounds("stage-stream-1");
+    let mut shell = Harness::with(noted(
+        fixtures::glass_streams(&Pictures::none()),
+        1,
+        "Sent at 720p: the limit of your roles",
+    ));
+    assert_eq!(
+        shell.text("stage-stream-1-note"),
+        "Sent at 720p: the limit of your roles"
+    );
+    assert_eq!(shell.bounds("stage-stream-1"), tile);
+    assert!(inside(shell.bounds("stage-stream-1-note"), tile));
+    assert!(!shell.exists("stage-stream-4-note"));
+}
+
+#[test]
+fn the_diagnostics_card_has_the_note_whole() {
+    // The stream on show with its diagnostics open, as the frame draws it.
+    let mut plain = Harness::stream();
+    assert!(!plain.exists("stream-diagnostics-note"));
+    let card = plain.bounds("stream-diagnostics");
+
+    let stream = fixtures::glass_stream(&Pictures::none());
+    let mut shell = Harness::with(noted(stream, 4, NOTE));
+    assert_eq!(shell.text("stream-diagnostics-note"), NOTE);
+    // The card is as wide as it was and taller by the note, which is
+    // wrapped inside its padding: under the numbers, on more than one
+    // line.
+    let noted = shell.bounds("stream-diagnostics");
+    assert_eq!((noted.0, noted.1, noted.2), (card.0, card.1, card.2));
+    assert!(noted.3 > card.3);
+    let note = shell.bounds("stream-diagnostics-note");
+    assert!(close(note.0, noted.0 + 12.0));
+    assert!(close(note.2, noted.2 - 24.0));
+    assert!(note.3 > 16.0, "the note wraps: {} px high", note.3);
+    assert!(close(note.1 + note.3, noted.1 + noted.3 - 12.0));
+    // The card still ends above the bar of controls.
+    let bar = shell.bounds("stream-bar");
+    assert!(noted.1 + noted.3 < bar.1);
+
+    // Closed, the card takes the note with it.
+    shell.click("stream-diagnostics-close");
+    assert!(!shell.exists("stream-diagnostics-note"));
 }
 
 #[test]

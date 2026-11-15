@@ -309,6 +309,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
                     source: StreamSource::Screen,
                     quality: "1440p, 60 fps, AV1".to_owned(),
                     watching: 3,
+                    note: String::new(),
                     preview: pictures.load("graphite-scoreboard.png"),
                 }],
                 members: vec![
@@ -472,6 +473,7 @@ pub fn glass_streams(pictures: &Pictures) -> ShellState {
         source,
         quality: quality.to_owned(),
         watching,
+        note: String::new(),
         preview: None,
     };
     if let Some(room) = state
@@ -730,20 +732,27 @@ pub(crate) fn share_picker(pictures: &Pictures, room: &str, tab: ShareKind) -> S
             2,
             window,
             "Skyline Arena",
-            "Full-screen game, 2560 x 1440",
+            "Full-screen game, 2560 \u{d7} 1440",
             pictures.load("graphite-scoreboard.png"),
         ),
         source(3, window, "Tern Editor", "parties, main.rs", None),
         source(4, window, "Relay Studio", "Preview", None),
         source(5, window, "Files", "Downloads", None),
         source(6, window, "Lumen Player", "Karaoke mix", None),
-        source(7, ShareKind::Screen, "Display 1", "2560 x 1440, main", None),
-        source(8, ShareKind::Screen, "Display 2", "1920 x 1080", None),
+        // Screens by number, the main one first, as the engine lists them.
+        source(
+            7,
+            ShareKind::Screen,
+            "Screen 1",
+            "2560 \u{d7} 1440, main",
+            None,
+        ),
+        source(8, ShareKind::Screen, "Screen 2", "1920 \u{d7} 1080", None),
         source(
             9,
             ShareKind::Camera,
             "Integrated camera",
-            "1280 x 720",
+            "1280 \u{d7} 720",
             None,
         ),
     ];
@@ -853,6 +862,9 @@ pub fn glass_join(pictures: &Pictures) -> ShellState {
             name: "Night Shift".to_owned(),
             online: Some(12),
             needs_code: true,
+            // The address is that of a saved party of the fixture: its
+            // pin signed the answer.
+            verified: true,
         },
         code: "K7QMD4XR2P".to_owned(),
         name: "tuxick".to_owned(),

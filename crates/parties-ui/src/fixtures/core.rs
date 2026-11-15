@@ -584,8 +584,9 @@ fn choose_share(state: &mut ShellState, source: StreamSource) {
         state.me.streams.set(source, false);
         return;
     }
+    // The dialog opens on what the row names: the screens, or the cameras.
     let tab = match source {
-        StreamSource::Screen => ShareKind::Window,
+        StreamSource::Screen => ShareKind::Screen,
         StreamSource::Camera => ShareKind::Camera,
         StreamSource::Music => {
             state.me.streams.set(source, true);
@@ -1011,10 +1012,14 @@ fn continue_join(state: &mut ShellState) {
     }
 }
 
-/// An offline party is tried again: its row says so.
+/// An offline party is tried again: its row says so. So is one at whose
+/// address somebody else answers; the fixture has no key to show for it.
 fn retry_party(state: &mut ShellState, party: PartyId) {
     if let Some(card) = state.home.parties.iter_mut().find(|card| card.id == party)
-        && matches!(card.link, PartyLink::Offline { .. })
+        && matches!(
+            card.link,
+            PartyLink::Offline { .. } | PartyLink::OtherServer
+        )
     {
         card.link = PartyLink::Reconnecting { attempt: 1 };
     }

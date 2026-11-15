@@ -167,6 +167,8 @@ fn the_line_goes_from_looking_to_found_and_says_what_the_party_told() {
             name: "Night Shift".to_owned(),
             online: Some(12),
             needs_code: true,
+            // A typed address: no key to check the answer against.
+            verified: false,
         }
     );
     assert_eq!(turn(&mut view), Some(wish));
@@ -178,8 +180,64 @@ fn the_line_goes_from_looking_to_found_and_says_what_the_party_told() {
             name: "Night Shift".to_owned(),
             online: Some(12),
             needs_code: true,
+            verified: false,
         }
     );
+}
+
+#[test]
+fn only_an_answer_that_was_checked_against_a_key_is_shown_as_verified() {
+    // A typed address: the engine had no key for the answer, and the line
+    // says that nobody vouches for it.
+    let (mut view, sources) = dialog_with("night.example.org");
+    let wish = turn(&mut view).expect("a party is named");
+    assert_eq!(wish.key, None);
+    looked(
+        &mut view,
+        &sources,
+        &wish.text,
+        Looked::Found(answer("Night Shift", 12, false, false)),
+    );
+    assert!(server(&view).is_unverified());
+    assert!(
+        project(&sources, &view, NOW)
+            .join
+            .expect("the dialog")
+            .server
+            .is_unverified()
+    );
+
+    // A join link brings the key: the engine counts only an answer that
+    // key signed, and says so. No note.
+    let text = link(None);
+    let (mut view, sources) = dialog_with(&text);
+    let wish = turn(&mut view).expect("the link names a party");
+    assert_eq!(wish.key, Some(key(1)));
+    looked(
+        &mut view,
+        &sources,
+        &wish.text,
+        Looked::Found(answer("Night Shift", 12, false, true)),
+    );
+    assert_eq!(
+        server(&view),
+        &JoinServer::Found {
+            name: "Night Shift".to_owned(),
+            online: Some(12),
+            needs_code: false,
+            verified: true,
+        }
+    );
+    assert!(!server(&view).is_unverified());
+
+    // The lines that found nothing have nothing to vouch for.
+    for line in [
+        JoinServer::Unknown,
+        JoinServer::Looking,
+        JoinServer::Unreachable,
+    ] {
+        assert!(!line.is_unverified(), "{line:?}");
+    }
 }
 
 #[test]
@@ -202,6 +260,7 @@ fn a_party_that_keeps_its_numbers_or_has_no_name_to_show_is_still_found() {
             name: "Night Shift".to_owned(),
             online: None,
             needs_code: false,
+            verified: false,
         }
     );
     // The engine handed out no name: what the party sent was not one. The
@@ -218,6 +277,7 @@ fn a_party_that_keeps_its_numbers_or_has_no_name_to_show_is_still_found() {
             name: "A party".to_owned(),
             online: Some(3),
             needs_code: false,
+            verified: false,
         }
     );
 }
@@ -371,6 +431,8 @@ fn a_lookup_does_not_hold_a_connect_up_and_a_connect_owns_the_line() {
         name: "Night Shift".to_owned(),
         online: None,
         needs_code: true,
+        // Said in a handshake with a party whose key was checked.
+        verified: true,
     };
     assert_eq!(server(&view), &found);
     assert_eq!(

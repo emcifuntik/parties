@@ -153,8 +153,14 @@ fn tile(tokens: &Tokens, model: &ShellModel, source: &ShareSource, chosen: bool)
             .width(FILL)
             .padding_horizontal(6.0)
             .spacing(2.0)
-            .child(text(TextRole::Label, tokens.text, &source.title))
-            .child(text(TextRole::Caption, tokens.text_muted, &source.detail)),
+            .child(
+                text(TextRole::Label, tokens.text, &source.title)
+                    .id(format!("share-source-{}-title", source.id)),
+            )
+            .child(
+                text(TextRole::Caption, tokens.text_muted, &source.detail)
+                    .id(format!("share-source-{}-detail", source.id)),
+            ),
     );
     let card = if chosen {
         card

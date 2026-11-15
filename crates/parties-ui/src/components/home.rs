@@ -183,7 +183,12 @@ fn row_button(surface: Surface, label: &str, glyph: Icon, color: Color, label_co
 /// voice rooms.
 fn party_row(tokens: &Tokens, model: &ShellModel, party: &PartyCard) -> Column {
     let connected = party.link.is_connected();
-    let offline = matches!(party.link, PartyLink::Offline { .. });
+    // A party that does not answer, and one at whose address somebody else
+    // does: neither is there.
+    let offline = matches!(
+        party.link,
+        PartyLink::Offline { .. } | PartyLink::OtherServer
+    );
     let open = Command::ShowView(View::Party(party.id));
 
     let tile_surface = if connected {
@@ -245,6 +250,23 @@ fn party_row(tokens: &Tokens, model: &ShellModel, party: &PartyCard) -> Column {
                 tokens.text,
             )
             .id(format!("party-retry-{}", party.id.0))
+            .hovered(move |style| style.background(hover))
+            .on_click(model.command(Command::RetryParty(party.id)))
+            .into()
+        }
+        // A connect shows both keys, the pinned one and the one presented
+        // now, and refuses the connection: the way to look at what is
+        // there.
+        PartyLink::OtherServer => {
+            let hover = tokens.control_hover.fill;
+            row_button(
+                tokens.control,
+                "Check",
+                Icon::ShieldWarning,
+                tokens.danger_icon,
+                tokens.text,
+            )
+            .id(format!("party-check-{}", party.id.0))
             .hovered(move |style| style.background(hover))
             .on_click(model.command(Command::RetryParty(party.id)))
             .into()
@@ -337,6 +359,14 @@ fn link_state(tokens: &Tokens, party: &PartyCard) -> Row {
             tokens.text_secondary,
             format!("Last seen {last_seen}"),
         ),
+        // Somebody answers there, and not the party: no count, no time,
+        // nothing of what was answered.
+        PartyLink::OtherServer => (
+            tokens.do_not_disturb,
+            "Different server".to_owned(),
+            tokens.danger_label,
+            "Answers with another key".to_owned(),
+        ),
         PartyLink::Reconnecting { attempt } => (
             tokens.idle,
             "Reconnecting".to_owned(),
@@ -361,7 +391,10 @@ fn link_state(tokens: &Tokens, party: &PartyCard) -> Row {
                     text(TextRole::Label, state_color, &state)
                         .id(format!("party-state-{}", party.id.0)),
                 )
-                .child(text(TextRole::Caption, tokens.text_muted, &detail)),
+                .child(
+                    text(TextRole::Caption, tokens.text_muted, &detail)
+                        .id(format!("party-detail-{}", party.id.0)),
+                ),
         )
 }
 

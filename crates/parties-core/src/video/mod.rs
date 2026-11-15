@@ -299,6 +299,34 @@ pub struct Share {
     pub audio: bool,
 }
 
+impl Share {
+    /// The height the share goes out at, in pixels, when the height the
+    /// member's roles allow is why that is less than its settings ask
+    /// for; `None` when nothing of the kind holds it.
+    ///
+    /// `sent` is the share's row of the diagnostics
+    /// ([`VideoDiagnostics::sent`]): the size that was captured
+    /// ([`SentStream::captured`]) and the height that is encoded. A
+    /// picture higher than the roles allow is scaled down to their
+    /// height before it is encoded, on the graphics card where it lives
+    /// there. Nothing is said for a source that was asked for pictures
+    /// under that height in the first place (a camera chooses such a
+    /// format): what it would have delivered otherwise is not known.
+    ///
+    /// The bitrate and the frame rate the roles leave are
+    /// [`Share::applied`]; how far refusals of the server hold the share
+    /// below those is [`ShareCeiling`].
+    #[must_use]
+    pub fn height_held_by_roles(&self, sent: &SentStream) -> Option<u32> {
+        share::height_held_by_roles(
+            &self.settings,
+            &self.applied,
+            sent.captured?,
+            sent.stats.height,
+        )
+    }
+}
+
 /// Why a share of the user ended without the user stopping it
 /// ([`Change::ShareEnded`](crate::Change::ShareEnded)).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -534,6 +562,12 @@ pub struct SentStream {
     /// back to software, keyframes and the requests for them, drops by
     /// reason, and the send controller's view of the connection.
     pub stats: SendStats,
+    /// The size of the picture the source delivered last, in pixels:
+    /// what was captured, before the share's scale and before the height
+    /// the member's roles allow. `None` before the first picture. With
+    /// the encoded size of [`Self::stats`] it says whether the share goes
+    /// out smaller than it was captured ([`Share::height_held_by_roles`]).
+    pub captured: Option<(u32, u32)>,
 }
 
 impl SentStream {

@@ -90,9 +90,11 @@ impl ShareKind {
 pub struct ShareSource {
     pub id: u32,
     pub kind: ShareKind,
-    /// The application or the display: "Skyline Arena".
+    /// The application or the display: "Skyline Arena", "Screen 1". A
+    /// display is named by its number, never by the name of its device.
     pub title: String,
-    /// What it shows: "Full-screen game, 2560 x 1440".
+    /// What it shows: "Full-screen game, 2560 \u{d7} 1440". For a display
+    /// its size, and that it is the main one: "3840 \u{d7} 2160, main".
     pub detail: String,
     /// A recent picture of it.
     pub preview: Option<Picture>,

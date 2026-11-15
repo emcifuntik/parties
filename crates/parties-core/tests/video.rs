@@ -621,6 +621,16 @@ async fn the_roles_decide_who_shares_and_how_much() {
     );
     mila.wait(|state| state.streams.get(camera).is_some_and(|stream| stream.live))
         .await;
+    // Within the limits nothing holds the picture: it goes out as it was
+    // captured.
+    let sample = jonas.handle.video_diagnostics();
+    assert_eq!(
+        sample.sent(ShareKind::Camera).and_then(|sent| state
+            .shares
+            .get(ShareKind::Camera)?
+            .height_held_by_roles(sent)),
+        None
+    );
 
     // The limits change while the camera runs: the share follows. The
     // frame rate and the bitrate are clamped, and the picture is scaled
@@ -672,6 +682,24 @@ async fn the_roles_decide_who_shares_and_how_much() {
         })
         .await;
     assert_eq!(stream(&state, camera).width, 160);
+    // The sharer is told what holds the picture: it is captured at 180
+    // lines and goes out at 90, because the roles allow no more.
+    let held = soon(async {
+        loop {
+            let state = jonas.handle.state();
+            let sample = jonas.handle.video_diagnostics();
+            if let (Some(share), Some(sent)) = (
+                state.shares.get(ShareKind::Camera),
+                sample.sent(ShareKind::Camera),
+            ) && let Some(height) = share.height_held_by_roles(sent)
+            {
+                return (sent.captured, height);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    assert_eq!(held, (Some(SIZE), 90));
 
     // One video track a member now: the server refuses a second share.
     jonas

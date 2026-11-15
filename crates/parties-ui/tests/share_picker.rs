@@ -53,8 +53,15 @@ fn the_stream_menu_asks_what_to_share_before_a_screen_goes_out() {
     assert!(!state.me.streams.is_live(StreamSource::Screen));
     let picker = state.share.expect("the dialog is open");
     assert_eq!(picker.room, "General");
-    assert_eq!(picker.tab, ShareKind::Window);
+    // "Screen" opens on the screens, with the main one chosen; the windows
+    // are one tab away.
+    assert_eq!(picker.tab, ShareKind::Screen);
+    assert!(shell.has_class("share-tab-screens", "current"));
+    assert_eq!(picker.selected, Some(7));
+    assert!(shell.has_class("share-source-7", "current"));
+    assert!(!shell.exists("share-source-5"));
 
+    shell.click("share-tab-windows");
     shell.click("share-source-5");
     assert!(shell.has_class("share-source-5", "current"));
     shell.click("share-start");
@@ -85,6 +92,25 @@ fn the_tabs_list_one_kind_and_the_choice_follows_them() {
     assert!(shell.exists("share-source-7") && shell.exists("share-source-8"));
     assert!(!shell.exists("share-source-2"));
     assert_eq!(share(&shell).unwrap().selected, Some(7));
+
+    // A screen is listed by its number, with its size, and the main one is
+    // marked: no name of a device. Both lines stand inside the tile.
+    assert_eq!(shell.text("share-source-7-title"), "Screen 1");
+    assert_eq!(
+        shell.text("share-source-7-detail"),
+        "2560 \u{d7} 1440, main"
+    );
+    assert_eq!(shell.text("share-source-8-title"), "Screen 2");
+    assert_eq!(shell.text("share-source-8-detail"), "1920 \u{d7} 1080");
+    // The main one comes first.
+    let first = shell.bounds("share-source-7");
+    let second = shell.bounds("share-source-8");
+    assert!(first.0 < second.0 && close(first.1, second.1));
+    for line in ["share-source-7-title", "share-source-7-detail"] {
+        let (x, y, width, height) = shell.bounds(line);
+        assert!(x >= first.0 + 12.0 && x + width <= first.0 + first.2 - 12.0);
+        assert!(y >= first.1 && y + height <= first.1 + first.3);
+    }
 
     // A source of another kind cannot be chosen from here.
     shell.model.dispatch(Command::SelectShareSource(2));

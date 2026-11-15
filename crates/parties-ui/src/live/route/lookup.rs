@@ -28,11 +28,14 @@
 //! What an answer is worth is the engine's to say (`parties_core::query`).
 //! For a typed address nobody vouches for the answer: its name, its count
 //! and whether it needs a join code are one line of text in the dialog and
-//! nothing else. They are not stored, they pin nothing, and "Continue"
-//! does the same whatever the line says: the check of the party's key
-//! follows as if no answer had come. A join link brings the party's key,
-//! and then only an answer that key signed is shown; anything else is "No
-//! party answers at this address".
+//! nothing else, and the dialog says under it that the party's identity
+//! is not verified yet (`ServerAnswer::verified`, carried as `verified`
+//! of [`JoinServer::Found`]). They are not stored, they pin nothing, and
+//! "Continue" does the same whatever the line says: the check of the
+//! party's key follows as if no answer had come. A join link brings the
+//! party's key, and the address of a saved party has its pin: then only
+//! an answer that key signed is shown, without that note; anything else
+//! is "No party answers at this address".
 
 use super::super::effect::{Effect, Looked, Lookup};
 use super::super::target;
@@ -170,6 +173,9 @@ pub(super) fn looked(view: &mut ViewState, address: String, found: Looked) {
                 },
                 online: told.map(|told| told.users),
                 needs_code: told.is_some_and(|told| told.needs_join_credential),
+                // The engine says whether a key signed the answer that
+                // the client had for the party before it asked.
+                verified: answer.verified,
             }
         }
         Looked::Nobody => JoinServer::Unreachable,

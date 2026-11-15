@@ -157,7 +157,9 @@
 //!   they change ([`Share::applied`]): the frame rate and the bitrate are
 //!   clamped, the picture is scaled under the height; the server refuses
 //!   a member without the permission, and one that shares as many streams
-//!   as its roles allow.
+//!   as its roles allow. Whether the roles' height is why a share goes
+//!   out smaller than it was captured is said from the diagnostics
+//!   ([`Share::height_held_by_roles`], [`SentStream::captured`]).
 //! - **A share whose frames the server refuses backs off.** The server
 //!   holds the frames themselves to the limits, and tells the publisher
 //!   of what it refused (`FramesRefused`, and the stop of the frame's

@@ -30,8 +30,14 @@ use crate::{
     view_model::ShellModel,
 };
 
-/// Size of the dialog.
-pub(crate) const SIZE: (f32, f32) = (500.0, 498.0);
+/// Size of the dialog, and how much taller it is while it says that
+/// nobody vouches for what the address answered: a gap and one line.
+const SIZE: (f32, f32) = (500.0, 498.0);
+const UNVERIFIED_GAP: f32 = 6.0;
+const UNVERIFIED_LINE: f32 = 16.0;
+/// The dot in front of the line about the address, and the gap after it.
+const SERVER_DOT: f32 = 8.0;
+const SERVER_DOT_GAP: f32 = 8.0;
 /// Padding inside the dialog.
 const PADDING: f32 = 24.0;
 /// Height of a field and of a button.
@@ -47,6 +53,15 @@ const CODE_LEN: usize = JoinDialog::CODE_LEN;
 const CODE_HALF: usize = CODE_LEN / 2;
 
 const TRANSPARENT: Color = Color::new(0, 0, 0, 0);
+
+/// The size of the dialog for `dialog`.
+pub(crate) const fn size(dialog: &JoinDialog) -> (f32, f32) {
+    if dialog.server.is_unverified() {
+        (SIZE.0, SIZE.1 + UNVERIFIED_GAP + UNVERIFIED_LINE)
+    } else {
+        SIZE
+    }
+}
 
 fn label(tokens: &Tokens, content: &str) -> Row {
     Row::new()
@@ -106,8 +121,15 @@ fn server_line(tokens: &Tokens, server: &JoinServer) -> Row {
             name,
             online,
             needs_code,
+            verified,
         } => (
-            tokens.online,
+            // Green is for an answer a key of the party signed. What
+            // anyone at that address could have said is not settled yet.
+            if *verified {
+                tokens.online
+            } else {
+                tokens.idle
+            },
             format!(
                 "{name}{}{}",
                 // A party may keep how many are there to its members.
@@ -126,10 +148,33 @@ fn server_line(tokens: &Tokens, server: &JoinServer) -> Row {
     };
     Row::new()
         .height(16.0)
-        .spacing(8.0)
+        .spacing(SERVER_DOT_GAP)
         .align_items(Alignment::Center)
-        .child(Rect::new(8.0, 8.0).rounded(4.0).background(dot))
+        .child(
+            Rect::new(SERVER_DOT, SERVER_DOT)
+                .rounded(SERVER_DOT / 2.0)
+                .background(dot),
+        )
         .child(text(TextRole::Caption, tokens.text_secondary, &line).id("join-server"))
+}
+
+/// What stands under the line of an address that answered without a key
+/// to check the answer against: nobody vouches for it yet. The check of
+/// the party's key follows "Continue".
+fn unverified_note(tokens: &Tokens) -> Row {
+    Row::new()
+        .height(UNVERIFIED_LINE)
+        // Under the text of the line: past its dot and the gap.
+        .padding_left(SERVER_DOT + SERVER_DOT_GAP)
+        .align_items(Alignment::Center)
+        .child(
+            text(
+                TextRole::Caption,
+                tokens.text_muted,
+                "Not verified yet: you check the party's key before you join.",
+            )
+            .id("join-unverified"),
+        )
 }
 
 /// The ten boxes of the join code with the input that fills them.
@@ -252,6 +297,14 @@ fn code_note(tokens: &Tokens, error: Option<&str>) -> Element {
 /// What the dialog holds.
 pub(crate) fn content(tokens: &Tokens, model: &ShellModel, dialog: &JoinDialog) -> Column {
     let hover = tokens.control_hover.fill;
+    let mut server = Column::new()
+        .width(FILL)
+        .child(server_line(tokens, &dialog.server));
+    if dialog.server.is_unverified() {
+        server = server
+            .child(Spacer::new().height(UNVERIFIED_GAP))
+            .child(unverified_note(tokens));
+    }
     Column::new()
         .width(FILL)
         .height(FILL)
@@ -281,7 +334,7 @@ pub(crate) fn content(tokens: &Tokens, model: &ShellModel, dialog: &JoinDialog) 
             model,
         ))
         .child(Spacer::new().height(8.0))
-        .child(server_line(tokens, &dialog.server))
+        .child(server)
         .child(Spacer::new().height(18.0))
         .child(label(tokens, "Join code"))
         .child(Spacer::new().height(6.0))

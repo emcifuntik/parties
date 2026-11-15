@@ -213,7 +213,8 @@ async fn a_party_that_needs_a_code_asks_for_it_in_the_dialog() {
         JoinServer::Found {
             name: "Night Shift".to_owned(),
             online: None,
-            needs_code: true
+            needs_code: true,
+            verified: true,
         }
     );
 

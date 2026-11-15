@@ -30,6 +30,7 @@ use parties_media::{VIDEO_MAX_BITRATE, VIDEO_MIN_BITRATE};
 use parties_perm::{LimitKind, RoleLimits};
 use parties_proto::v2::{VideoCodec, VoiceState};
 use parties_video::limits::{MAX_FPS, MIN_ENCODE_DIMENSION, MIN_FPS};
+use parties_video::sizing::encode_size;
 
 use super::{AppliedSettings, ShareSettings};
 
@@ -307,6 +308,38 @@ pub(crate) const fn encode_box(applied: &AppliedSettings) -> (u32, u32) {
     (MAX_ANNOUNCED_SIDE, applied.max_height)
 }
 
+/// The height a share goes out at, when the height of the member's roles
+/// is why that is less than its settings ask for; `None` when it is not.
+///
+/// `captured` is the size of the pictures the source delivers, and
+/// `sent_height` the height they are encoded at (0 before the encoder
+/// exists). The settings alone would send the capture at its scale, under
+/// the height the user chose if they chose one ([`encode_size`]); the
+/// roles hold it when the height they leave ([`AppliedSettings`]) is
+/// below that, and the share is scaled down to it.
+///
+/// A source that is asked for pictures within the roles' height in the
+/// first place (a camera picks such a format) delivers nothing larger,
+/// so nothing is scaled and nothing is said for it: what it would have
+/// delivered without the limit is not known here.
+pub(crate) fn height_held_by_roles(
+    settings: &ShareSettings,
+    applied: &AppliedSettings,
+    captured: (u32, u32),
+    sent_height: u32,
+) -> Option<u32> {
+    // Nothing is sent yet, or what is sent is not under the roles' height
+    // (a picture on the GPU without a scaler: the server refuses it).
+    if sent_height == 0 || sent_height > applied.max_height {
+        return None;
+    }
+    let own_box = settings
+        .max_height
+        .map(|height| (MAX_ANNOUNCED_SIDE, height.max(MIN_ENCODE_DIMENSION)));
+    let (_, wanted) = encode_size(captured.0, captured.1, settings.scale, own_box);
+    (applied.max_height < wanted && sent_height < wanted).then_some(sent_height)
+}
+
 /// The codec of the wire's number, if it names one.
 pub(crate) fn codec_of_wire(codec: i32) -> Option<Codec> {
     u8::try_from(codec).ok().and_then(Codec::from_wire)
@@ -502,6 +535,79 @@ mod tests {
             share.published(third, Some(13)),
             Published::Withdrawn(Some(13))
         );
+    }
+
+    #[test]
+    fn a_share_scaled_under_the_height_of_the_roles_says_so() {
+        // The defaults of the roles: 1080 pixels.
+        let limits = RoleLimits::EVERYONE_DEFAULT;
+        let applied = apply_limits(&settings(), &limits).expect("something is left");
+        assert_eq!(applied.max_height, 1080);
+        let held = height_held_by_roles;
+
+        // A screen of 2160 lines goes out at 1080: the roles.
+        assert_eq!(held(&settings(), &applied, (3840, 2160), 1080), Some(1080));
+        // A screen of 1080 lines goes out as it is: nothing holds it.
+        assert_eq!(held(&settings(), &applied, (1920, 1080), 1080), None);
+        // Before the encoder exists there is nothing to say.
+        assert_eq!(held(&settings(), &applied, (3840, 2160), 0), None);
+
+        // The user's own scale brings it under the limit: half of 2160.
+        let half = ShareSettings {
+            scale: Scale::Half,
+            ..settings()
+        };
+        assert_eq!(held(&half, &applied, (3840, 2160), 1080), None);
+        // Three quarters of it are 1620 lines, and the roles allow 1080.
+        let three_quarters = ShareSettings {
+            scale: Scale::ThreeQuarters,
+            ..settings()
+        };
+        assert_eq!(
+            held(&three_quarters, &applied, (3840, 2160), 1080),
+            Some(1080)
+        );
+
+        // The user chose a height themselves, and it is the lower one: it
+        // is theirs, not the roles'.
+        let own = ShareSettings {
+            max_height: Some(720),
+            ..settings()
+        };
+        let own_applied = apply_limits(&own, &limits).expect("something is left");
+        assert_eq!(own_applied.max_height, 720);
+        assert_eq!(held(&own, &own_applied, (3840, 2160), 720), None);
+        // They chose more than the roles allow: the roles hold it.
+        let more = ShareSettings {
+            max_height: Some(1440),
+            ..settings()
+        };
+        let more_applied = apply_limits(&more, &limits).expect("something is left");
+        assert_eq!(more_applied.max_height, 1080);
+        assert_eq!(held(&more, &more_applied, (3840, 2160), 1080), Some(1080));
+        // A source that delivers within the roles' height already (a
+        // camera asked for such a format) is not scaled: nothing is said.
+        assert_eq!(held(&more, &more_applied, (1920, 1080), 1080), None);
+
+        // An odd capture is rounded up to even before it is compared, and
+        // a limit that is odd sends the even height below it.
+        let odd = RoleLimits {
+            max_video_height: 1081,
+            ..limits
+        };
+        let odd_applied = apply_limits(&settings(), &odd).expect("something is left");
+        assert_eq!(
+            held(&settings(), &odd_applied, (1920, 1081), 1080),
+            Some(1080)
+        );
+        assert_eq!(held(&settings(), &odd_applied, (1920, 1080), 1080), None);
+
+        // A picture that left larger than the roles allow (no scaler for a
+        // picture on the GPU) was not held by them: the server refuses it.
+        assert_eq!(held(&settings(), &applied, (3840, 2160), 2160), None);
+        // Without a limit nothing is held.
+        let free = apply_limits(&settings(), &RoleLimits::UNLIMITED).expect("everything is left");
+        assert_eq!(held(&settings(), &free, (3840, 2160), 2160), None);
     }
 
     #[test]
