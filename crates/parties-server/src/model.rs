@@ -108,6 +108,16 @@ impl ChannelKind {
         }
     }
 
+    /// The kind in a word, as the audit log says it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Category => "category",
+            Self::Voice => "voice",
+            Self::Text => "text",
+        }
+    }
+
     /// Reads a stored or transmitted number. `None` for a kind this version
     /// does not know.
     #[must_use]

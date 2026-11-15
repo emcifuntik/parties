@@ -164,7 +164,8 @@ impl World {
         let id = channel.id;
         let mut changes = AuditChanges::new();
         changes.set("name", &channel.name);
-        changes.set("kind", kind.code());
+        // In a word: an entry is read by people.
+        changes.set("kind", kind.name());
         if let Some(parent) = parent {
             changes.set("parent", parent.0);
         }

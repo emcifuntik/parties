@@ -61,6 +61,9 @@ pub fn init_logging(config: &Config) {
     };
     let builder = tracing_subscriber::fmt()
         .with_max_level(level)
+        // Colours for a person at a terminal; a file or a service
+        // manager that keeps the output gets plain text.
+        .with_ansi(std::io::stderr().is_terminal())
         .with_writer(std::io::stderr);
     // A second subscriber (in tests) is not an error worth stopping for.
     let _ = match config.log_format {
