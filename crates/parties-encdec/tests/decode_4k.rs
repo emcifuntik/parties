@@ -30,9 +30,15 @@ mod gpu {
     const WIDTH: u32 = 3840;
     const HEIGHT: u32 = 2160;
     const FRAMES: u32 = 30;
-    /// At least this many pictures must be compared: a decoder may hold a
-    /// few back at the end of a stream that is not flushed.
-    const MIN_COMPARED: usize = 20;
+    /// How many pictures must be compared, of a stream of `units` access
+    /// units: two thirds. A decoder may hold a few back at the end of a
+    /// stream that is not flushed; and the stream may be shorter than
+    /// [`FRAMES`], because the software H.264 encoder skips frames to hold
+    /// its bitrate at this size (16 units of 30 frames on the first run).
+    const fn enough(units: usize) -> usize {
+        let two_thirds = units * 2 / 3;
+        if two_thirds == 0 { 1 } else { two_thirds }
+    }
     const BITRATE: u32 = 20_000_000;
     /// Both decoders decode the same bitstream, which both codecs define
     /// exactly: the pictures should be equal. The tolerance allows for a
@@ -53,7 +59,7 @@ mod gpu {
             }
         }
         assert!(
-            pictures.len() >= MIN_COMPARED,
+            pictures.len() >= enough(units.len()),
             "software reference: {} pictures of {} units",
             pictures.len(),
             units.len()
@@ -120,7 +126,7 @@ mod gpu {
             units.len()
         );
         assert!(
-            compared >= MIN_COMPARED,
+            compared >= enough(units.len()),
             "{name}: decode: only {compared} pictures out of {} access units",
             units.len()
         );

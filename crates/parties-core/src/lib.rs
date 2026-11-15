@@ -311,8 +311,8 @@
 //!   one of a source without a scaler goes at its captured size, and a
 //!   capture higher than the roles allow then ends when the server
 //!   refuses its size ([`ShareEnd::Limit`]). The system's video host
-//!   ([`VideoHost::system`]) shared a real screen once; its cameras and
-//!   its hardware decoders have not run. A bound on
+//!   ([`VideoHost::system`]) shared a real screen and decoded it for a
+//!   viewer with NVDEC; its cameras have not run. A bound on
 //!   hardware decoders per device class. Thumbnails for the picker.
 //!   Keeping the share settings between runs. Classifying freezes by
 //!   cause: the statistics say that a stream froze, not why.

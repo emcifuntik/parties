@@ -6,8 +6,9 @@
 //! software H.264 (OpenH264), and Media Foundation encoding and decoding on
 //! Windows. The third pass brought the vendor backends on Windows: NVENC
 //! and NVDEC (on `parties-nvcodec`) and AMF encoding and decoding (on
-//! `parties-amf`). They are written and compiled but have not run on a GPU
-//! yet. VideoToolbox is still to come; [`backends`] says what goes where.
+//! `parties-amf`). NVENC and NVDEC have run on a GPU, in the client and
+//! in the ignored tests; of AMF only the H.264 decoder has. VideoToolbox
+//! is still to come; [`backends`] says what goes where and what ran.
 //!
 //! | Module | C++ unit | What it holds |
 //! |---|---|---|

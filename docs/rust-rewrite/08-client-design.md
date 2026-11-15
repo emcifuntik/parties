@@ -509,7 +509,10 @@ Three things did not, and they decide what comes next for video:
   same device, so the scale setting and the size ceiling apply to screens
   as to cameras, and such a share goes out at the height the role allows.
   It ends for the size only when the scaler cannot be made or keeps
-  failing. The scaler's test has run on WARP, not yet on a GPU.
+  failing. Verified the same day on the RTX 5090: the scaler's test
+  passes on the card, and the 2160-line monitor went out at 1080 lines
+  under the default limit, at 2160 lines when the limit was raised and
+  at 720 lines when it was lowered, each change while the share ran.
 - **Software AV1 decoding is far too slow for that picture.** Without
   the decoder's assembly routines one frame took six seconds and kept
   six processor cores busy; nothing turned the routines on, although
@@ -529,8 +532,16 @@ Three things did not, and they decide what comes next for video:
   times without a picture between, is left out for that stream and the
   next one takes over at a keyframe. The log names the decoder each
   stream got, and the stream's diagnostics card shows it next to the
-  decode time. Still open: the hardware path has not run on a graphics
-  card in this form; `VideoHost::system()` does not announce H.265
+  decode time. Verified the same day: the viewer got NVDEC and showed
+  48 frames a second, decoding in 1.2 ms a frame at 1080 lines and
+  3.4 ms at 2160 lines (a debug build); the ignored tests of
+  `parties-encdec` (`tests/decode_4k.rs`) decode 2160 lines in about
+  6 ms a frame with NVDEC (AV1 and H.264), 12 ms with Media
+  Foundation (H.264) and 13 ms with AMF on the machine's integrated
+  Radeon (H.264), each picture equal to the software decoder's. AMF
+  AV1 did not run: its test makes the stream with the AMF encoder on
+  the first adapter, which is the NVIDIA card here. Still open:
+  `VideoHost::system()` does not announce H.265
   (there is no software H.265 decoder to fall back to); and the copies
   go away only once the window can draw the decoder's textures
   (section 6.4).
@@ -1153,7 +1164,7 @@ implementations. What the table leaves open and the shell settles:
 - **Video.** The shell gives the engine the video of the machine (Windows
   Graphics Capture, the cameras of Media Foundation, the built-in codecs,
   hardware first), which first ran for a sharer on 2026-11-15 (section
-  5.2.1); its decoders have not run in the client yet. `--video none`
+  5.2.1) and for a viewer, with NVDEC, the same day. `--video none`
   gives it test patterns and the software codecs instead, as `--audio
   none` gives it silent devices: a trial and the tests capture no screen,
   no window and no camera and do not ask the graphics card to encode or

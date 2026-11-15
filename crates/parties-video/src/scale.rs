@@ -13,7 +13,7 @@
 //!
 //! | Scaler | Module | Platform | State |
 //! |---|---|---|---|
-//! | Direct3D 11 pixel shader, box filter | `source::windows::scaler` | Windows | Written and compiled; its test has run on WARP, never on a GPU here |
+//! | Direct3D 11 pixel shader, box filter | `source::windows::scaler` | Windows | Its test passes on WARP and on a GPU (an RTX 5090); it scaled a real share to 1080 and to 720 lines |
 //!
 //! # The pool and the encoders
 //!

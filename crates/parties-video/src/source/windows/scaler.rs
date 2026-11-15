@@ -2,8 +2,9 @@
 //! BGRA texture into a BGRA texture of the encode size, with a box filter,
 //! on the capture's own device.
 //!
-//! **Written and compiled; its test (`tests/gpu_scale.rs`) has run on WARP,
-//! Windows' software rasteriser, and never on a GPU here.**
+//! Its test (`tests/gpu_scale.rs`) passes on WARP, Windows' software
+//! rasteriser, and on a GPU (an NVIDIA RTX 5090, 2026-11-15), where it
+//! also scaled a real share in front of NVENC.
 //!
 //! # The filter
 //!

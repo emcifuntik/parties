@@ -9,7 +9,7 @@
 //! | Host | Sources | Codecs | State |
 //! |---|---|---|---|
 //! | [`VideoHost::synthetic`] | Test patterns | Software | The default: what a headless client and every test run on. It opens no device and no GPU |
-//! | [`VideoHost::system`] (Windows) | Windows Graphics Capture, Media Foundation cameras, test patterns | Hardware first | Shared a real monitor once (2026-11-15); windows, cameras and the hardware decoders have not run. Its tests need the screen, a camera and the GPU |
+//! | [`VideoHost::system`] (Windows) | Windows Graphics Capture, Media Foundation cameras, test patterns | Hardware first | Shared a real monitor and decoded it with NVDEC (2026-11-15); windows and cameras have not run. Its tests need the screen, a camera and the GPU |
 //!
 //! Making a host touches nothing: no device is listed, opened or asked for
 //! before a caller lists the targets or starts a share.
