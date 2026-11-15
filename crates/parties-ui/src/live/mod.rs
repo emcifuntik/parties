@@ -135,15 +135,17 @@
 //! | `TestMicrophone`, `TestOutput` | Nothing | A loopback of the microphone and a test sound in the engine |
 //! | The list `NotificationSound` | Does not open | Sounds the engine knows by name |
 //! | `VideoSettings::camera`, `encoder`, `camera_preview`; `SetCameraPreview`; the list `Camera` | The stored name or "System default", empty, kept in the view state only; does not open | The video pipeline, cameras in the engine |
-//! | `hotkeys`; `CaptureHotkey`, `CancelHotkeyCapture`, `SetHotkey`, `ResetHotkeys` | Kept in the view state only: not read from or written to the client database | Chords from the shell (the database keeps chords, the window shows text) |
-//! | Push to talk: the key itself | No command of the window carries a key going down or up. The input mode is the engine's; the shell calls [`LiveCore::set_talking`] for the key | Global keys in the shell |
+//! | `hotkeys`; `CaptureHotkey`, `CancelHotkeyCapture`, `SetHotkey`, `ResetHotkeys` | Kept in the view state only: not read from or written to the client database. A shell that keeps chords sees these commands ([`LiveOptions::observe`]) and sends `SetHotkey` with the text of a chord it captured or read | Nothing in the window: the database keeps chords, the window shows text, and the shell stands between them |
+//! | Push to talk: the key itself | No command of the window carries a key going down or up. The input mode is the engine's; the shell calls [`LiveCore::set_talking`] for the key | Nothing: the key is the shell's |
 //! | `Keys::keys` beyond what the database lists; `AddPasskey`, `AddHardwareKey`, `KeyDialogAccept`, `RemoveKey`, `CreateIdentity` with a passkey or a hardware key, `RestoreIdentity` by anything but the phrase | The dialog that says it cannot be done | Passkeys and hardware keys in the shell |
 //! | `ShowRecoveryPhrase` with an identity behind a passkey or a hardware key | A notice that the phrase cannot be shown | The same |
-//! | `update`, `AppSettings::update_state`, `AppSettings::last_checked`; `CheckForUpdates`, `RestartToUpdate`, `ShowWhatsNew`, `OpenLogsFolder`, `ChooseKeyFile`, `SaveRecoveryPhrase` | `None`, empty; nothing | The updater, file dialogs and the file manager of the shell |
+//! | `update`; `RestartToUpdate`, `ShowWhatsNew` | `None`; nothing | An updater |
+//! | `AppSettings::update_state`, `AppSettings::last_checked` | Empty, unless the host gave [`LiveOptions::update`]: then its words | An updater that tells the window while it runs |
+//! | `CheckForUpdates`, `OpenLogsFolder`, `ChooseKeyFile`, `SaveRecoveryPhrase` | Nothing in the window. A shell sees them ([`LiveOptions::observe`]), carries them out and says what came of it ([`LiveCore::notice`]) | Nothing: they are the shell's |
 //! | `AppSettings::language`; the list `Language` | "English"; the list has that one choice | Translations |
 //! | `CopyFingerprint`, `CopyPartyKey`, `CopyRecoveryPhrase`, `AdminCommand::CopyPartyAddress`, `CopyNewJoinCode`, `CopyJoinLink` | Nothing, unless the host gave [`LiveOptions::clipboard`]: then the text is copied and the notice says so | A clipboard in `PlatformServices` |
 //! | `PartyStats::storage_*` without `ManageServer` | Empty | Nothing: only who may ask sees them |
-//! | Dates and times | UTC | The user's time zone |
+//! | Dates and times | UTC, unless the shell gave the time zone ([`text::set_local_offset`]) | Nothing |
 
 mod driver;
 pub mod effect;
@@ -174,9 +176,10 @@ pub use self::route::{route, settle};
 pub use self::source::{AudioData, ClientData, PartyData, SessionKey, SessionSource, Sources};
 use self::view::Owned;
 pub use self::view::ViewState;
-use crate::view_model::ShellModel;
+use crate::Command;
 #[cfg(doc)]
-use crate::{Command, ShellState};
+use crate::ShellState;
+use crate::view_model::ShellModel;
 
 /// Which thread gives the view model its state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -196,6 +199,20 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 /// Puts a text on the clipboard.
 pub type Clipboard = Arc<dyn Fn(&str) + Send + Sync>;
 
+/// Is shown every command of the user before it is routed, on the thread
+/// it was sent from (the window's). It changes nothing of the command.
+pub type Observer = Arc<dyn Fn(&Command) + Send + Sync>;
+
+/// What the App and notifications page says about updates, ready to show.
+/// The updater is the shell's; the window only shows its words.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UpdateStatus {
+    /// What is known about a newer version: "up to date".
+    pub state: String,
+    /// When updates were last looked for: "today at 14:02", "never".
+    pub last_checked: String,
+}
+
 /// How a live core is set up.
 #[derive(Clone, Default)]
 pub struct LiveOptions {
@@ -208,6 +225,15 @@ pub struct LiveOptions {
     /// Puts a text on the clipboard. The engine's platform has no clipboard
     /// yet; without this the "copy" commands do nothing.
     pub clipboard: Option<Clipboard>,
+    /// Sees every command of the user before it is routed. It is how the
+    /// shell answers the commands that are its own to carry out: the file
+    /// dialogs, the logs folder, the capture of a shortcut, the switch
+    /// that starts the client with the system. What it has to say
+    /// afterwards it says with [`LiveCore::notice`].
+    pub observe: Option<Observer>,
+    /// What the App and notifications page says about updates. Without it
+    /// the two lines are empty.
+    pub update: Option<UpdateStatus>,
 }
 
 impl core::fmt::Debug for LiveOptions {
@@ -216,6 +242,8 @@ impl core::fmt::Debug for LiveOptions {
             .field("apply", &self.apply)
             .field("wake", &self.wake.is_some())
             .field("clipboard", &self.clipboard.is_some())
+            .field("observe", &self.observe.is_some())
+            .field("update", &self.update)
             .finish()
     }
 }
@@ -285,10 +313,11 @@ impl LiveCore {
             .await
             .ok_or(LiveError::ShuttingDown)?
             .map_err(LiveError::Store)?;
-        let view = ViewState::new(
+        let mut view = ViewState::new(
             client.identity.is_some(),
             &client.settings.account.display_name,
         );
+        view.update = options.update.clone().unwrap_or_default();
         // The first use of the engine's audio lists the devices; none is
         // opened for it.
         let audio = AudioData::of(&engine.audio().state(), 0.0);
@@ -364,6 +393,13 @@ impl LiveCore {
     /// nothing.
     pub fn set_talking(&self, talking: bool) {
         self.shared.set_talking(talking);
+    }
+
+    /// Shows a short notice: what the shell did outside the window (a file
+    /// it saved), or with `failed` what it could not do (a folder it could
+    /// not open). From any thread.
+    pub fn notice(&self, failed: bool, text: &str) {
+        self.shared.notice(&self.model, failed, text);
     }
 
     /// Runs `work` on the client database the engine owns, as

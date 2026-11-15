@@ -149,7 +149,7 @@ policy (see [11](11-quality-and-release.md)).
 | Video encode/decode | The C++ `encdec` library: NVENC, NVDEC, AMF, MFT, VideoToolbox, dav1d, libhevc, OpenH264 | `parties-encdec` on top of two new wrappers, `parties-amf` and `parties-nvcodec`, plus MFT, VideoToolbox and a software AV1 decoder | D-12: a full port, no C++ bridge |
 | GPU and video display | DX12, Metal, custom converters | lurq's renderer (`wgpu`, or DX12 on Windows) showing textures the decoders produced | Needs texture import in lurq; see [08](08-client-design.md) section 6.1 |
 | UI | RmlUi (RML/RCSS) | lurq | D-04 |
-| Tray, menus, hotkeys | Win32, AppKit | `tray-icon`, `muda`, `global-hotkey`, plus a low-level key hook for push-to-talk | |
+| Tray, menus, hotkeys | Win32, AppKit | `tray-icon` with `muda`; shortcuts by polling the state of the keys | A registered hotkey (`global-hotkey`) gives neither a bare key nor its release; see [08](08-client-design.md) section 7 |
 | File dialogs | `GetOpenFileNameA` | `rfd` | Fixes the Apple attachment gap |
 | Secret storage | Plain SQLite | `keyring` (DPAPI / Keychain) | |
 | Updates | Custom WinHTTP, Sparkle | See [11](11-quality-and-release.md) | D-17 |

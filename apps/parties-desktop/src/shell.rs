@@ -1,0 +1,1193 @@
+//! The composition: the engine, the client database, the audio devices and
+//! the window's feed put together, with the services of the system.
+//!
+//! [`Shell::start`] is what `main` runs and what the wiring test runs: the
+//! same code with other [`Services`]. Nothing here opens a window; the
+//! window is `main`'s, and it reaches the shell through a handful of
+//! methods ([`Shell::close_requested`], [`Shell::tray_event`],
+//! [`Shell::run_ui`]).
+//!
+//! # Start
+//!
+//! 1. The data directory is made; the keystore and the client database are
+//!    opened (a new database is created, with its migrations).
+//! 2. On a first run, a database of the 1.x client is imported if one is
+//!    found ([`first_run_import`]).
+//! 3. The engine is made on the platform services
+//!    ([`crate::platform::DesktopPlatform`]), and `parties_ui::live` is
+//!    started on it. The shell gives it the clipboard, the time zone, the
+//!    words of the updater, and an observer of the user's commands.
+//! 4. The shortcuts stored in the database are shown on the Hotkeys page
+//!    and registered; the autostart entry and the link handler are brought
+//!    in line, where this client may touch them.
+//! 5. A task follows the engine for cues and notifications.
+//!
+//! # Threads
+//!
+//! | Thread | What runs on it |
+//! |---|---|
+//! | The window's | The commands of the user, and with them the observer; what the tray reports; every job of the [`UiQueue`] |
+//! | Runtime workers | The engine, the driver of `live`, the follower, the listener of the second instance |
+//! | The blocking pool | File dialogs, the file manager, the registry, the database |
+//! | `parties-hotkeys` | Reading the keys |
+//! | `parties-cues` | The output of the interface sounds |
+//!
+//! A command for the window that does not come from the window's thread (a
+//! shortcut, a link from a second instance) is a job of the [`UiQueue`]:
+//! the window's thread runs it. Push to talk does not take that way: the
+//! key sets the engine's audio directly, from the thread that read it.
+//!
+//! # Stop
+//!
+//! [`Shell::stop`]: the shortcuts are released and their thread ends, the
+//! follower ends, the place of the window is written, `live` is stopped
+//! (it saves what the sliders hold, waits for what is under way and gives
+//! the engine up, which closes the sessions and with them the database),
+//! and the output of the cues is closed.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, Weak};
+use std::time::Duration;
+
+use parties_core::{
+    AudioControl, Engine, EngineConfig, EngineError, PlatformServices, StateReader,
+};
+use parties_store::settings::{HotkeyAction, HotkeyBinding, HotkeySettings, InputMode};
+use parties_store::v1::{self, ImportError, ImportReport, Outcome};
+use parties_store::{Keystore, KeystoreError, Store, StoreError, Timestamp, Window, WindowState};
+use parties_ui::live::{LiveCore, LiveError, LiveOptions};
+use parties_ui::model::{self, AppSwitch, KeyDialog, Onboarding, RestoreMethod, StreamSource};
+use parties_ui::{Command, ShellModel};
+use tokio::runtime::Handle;
+use tokio::sync::Notify;
+use tokio::task::JoinHandle;
+use zeroize::Zeroizing;
+
+use crate::facts::{self, Facts, NotifyFor};
+use crate::hotkeys::{self, HotkeyEvent, HotkeyService, HotkeySignal};
+use crate::instance::Handover;
+use crate::paths::DataDir;
+use crate::platform::{AudioChoice, DesktopPlatform, KeystoreChoice};
+use crate::policy::{self, AutostartStep, Close, Start};
+use crate::services::{
+    Autostart, Clipboard, CueSink, FileDialogs, FileManager, LinkHandler, Notifier, Services,
+    TrayEvent, Updater, WindowControl,
+};
+
+/// The most jobs that may wait for the window's thread. One more is
+/// dropped and logged: the window's thread is not running.
+pub const MAX_UI_JOBS: usize = 256;
+
+/// The longest file that is read as a key file. A recovery phrase is a
+/// few dozen bytes.
+pub const MAX_KEY_FILE_BYTES: usize = 4096;
+
+/// The name the dialog suggests for the file of a recovery phrase.
+pub const PHRASE_FILE_NAME: &str = "parties-recovery-phrase.txt";
+
+/// How long [`Shell::stop`] waits for work of the shell that still holds
+/// the live core (a write of the database) before it stops without it.
+const STOP_WAIT: Duration = Duration::from_secs(5);
+
+/// How often it looks.
+const STOP_POLL: Duration = Duration::from_millis(5);
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What a client is started with.
+#[derive(Clone, Debug)]
+pub struct Setup {
+    /// The data directory.
+    pub data: DataDir,
+    /// Where identity keys are kept.
+    pub keystore: KeystoreChoice,
+    /// Which audio devices the engine runs on.
+    pub audio: AudioChoice,
+    /// How the client was started.
+    pub start: Start,
+    /// Whether this client may write the autostart entry and the link
+    /// handler ([`policy::may_register`]).
+    pub may_register: bool,
+    /// The configuration of the engine.
+    pub engine: EngineConfig,
+    /// Where a database of the 1.x client is looked for on a first run.
+    pub v1_candidates: Vec<PathBuf>,
+}
+
+/// Why the client could not start.
+#[derive(Debug, thiserror::Error)]
+pub enum StartError {
+    /// The data directory could not be made.
+    #[error("the data directory could not be made: {0}")]
+    DataDir(#[source] std::io::Error),
+    /// The keystore could not be opened.
+    #[error("the keystore could not be opened: {0}")]
+    Keystore(#[from] KeystoreError),
+    /// The client database could not be opened or read.
+    #[error("the client database could not be opened: {0}")]
+    Store(#[from] StoreError),
+    /// The engine could not be made.
+    #[error("the engine could not be started: {0}")]
+    Engine(#[from] EngineError),
+    /// The window's feed could not be started.
+    #[error("the window could not be fed: {0}")]
+    Live(#[source] LiveError),
+    /// The runtime is shutting down.
+    #[error("the runtime is shutting down")]
+    ShuttingDown,
+    /// The thread that reads the keys could not be started.
+    #[error("the shortcuts could not be started: {0}")]
+    Hotkeys(#[source] std::io::Error),
+}
+
+/// Imports the database of a 1.x client on a first run: when this
+/// database never saw an import, has no identity and no party, and one of
+/// `candidates` is a 1.x database. The first one that is, is imported;
+/// the report says what was and was not carried over.
+///
+/// The 1.x file is left as it is (`parties_store::v1`).
+///
+/// # Errors
+///
+/// [`StoreError`] when this database cannot be read or written, or the
+/// keystore refuses the key; nothing is imported then.
+pub fn first_run_import(
+    store: &mut Store,
+    keystore: &dyn Keystore,
+    candidates: &[PathBuf],
+    now: Timestamp,
+) -> Result<Option<ImportReport>, StoreError> {
+    let first_run = store.v1_import_time()?.is_none()
+        && store.identity()?.is_none()
+        && store.parties()?.is_empty();
+    if !first_run {
+        return Ok(None);
+    }
+    for path in candidates.iter().filter(|path| path.is_file()) {
+        match v1::read(path) {
+            Ok(import) => {
+                let report = import.apply(store, keystore, now)?;
+                let count = |outcome| report.with_outcome(outcome).count();
+                // Counts only: the lines of the report name servers.
+                tracing::info!(
+                    carried = count(Outcome::Carried),
+                    changed = count(Outcome::Changed),
+                    dropped = count(Outcome::Dropped),
+                    remains = count(Outcome::Remains),
+                    "the database of a 1.x client was imported"
+                );
+                return Ok(Some(report));
+            }
+            Err(ImportError::NotV1) => {}
+            Err(ImportError::Database(error)) => {
+                tracing::warn!(%error, "a 1.x database could not be read");
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// A job for the window's thread.
+type Job = Box<dyn FnOnce() + Send>;
+
+/// What wakes the window's thread.
+type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// Work that must run on the window's thread, from whichever thread it is
+/// asked for.
+///
+/// While a window is attached ([`UiQueue::attach`]) a job waits until the
+/// window's thread runs the queue ([`UiQueue::run`]). Without a window
+/// (before it opens, after it closed, in a test) the thread that posts is
+/// the window's thread for that job: it runs at once.
+#[derive(Default)]
+pub struct UiQueue {
+    jobs: Mutex<VecDeque<Job>>,
+    wake: RwLock<Option<Wake>>,
+}
+
+impl core::fmt::Debug for UiQueue {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("UiQueue")
+            .field("waiting", &lock(&self.jobs).len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl UiQueue {
+    /// Queues a job. At most [`MAX_UI_JOBS`] wait; one more is dropped.
+    pub fn post(&self, job: impl FnOnce() + Send + 'static) {
+        {
+            let mut jobs = lock(&self.jobs);
+            if jobs.len() >= MAX_UI_JOBS {
+                tracing::warn!("the window's thread is not taking jobs: one was dropped");
+                return;
+            }
+            jobs.push_back(Box::new(job));
+        }
+        let wake = self
+            .wake
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        match wake {
+            Some(wake) => wake(),
+            None => self.run(),
+        }
+    }
+
+    /// Runs every job that waits. The window's thread calls it when it was
+    /// woken.
+    pub fn run(&self) {
+        loop {
+            // The lock is not held while a job runs: a job may post.
+            let Some(job) = lock(&self.jobs).pop_front() else {
+                return;
+            };
+            job();
+        }
+    }
+
+    /// A window is open: `wake` makes its thread call [`UiQueue::run`].
+    pub fn attach(&self, wake: Wake) {
+        *self.wake.write().unwrap_or_else(PoisonError::into_inner) = Some(wake);
+    }
+
+    /// The window is gone: jobs run where they are posted again.
+    pub fn detach(&self) {
+        *self.wake.write().unwrap_or_else(PoisonError::into_inner) = None;
+        self.run();
+    }
+}
+
+/// The shortcuts as the shell holds them.
+struct Shortcuts {
+    settings: HotkeySettings,
+    input_mode: InputMode,
+    release_delay: Duration,
+}
+
+/// The place of the window, as the window last reported it.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Place {
+    position: Option<(i32, i32)>,
+    size: Option<(u32, u32)>,
+}
+
+struct Inner {
+    runtime: Handle,
+    data: DataDir,
+    may_register: bool,
+    start: Start,
+    clipboard: Arc<dyn Clipboard>,
+    dialogs: Arc<dyn FileDialogs>,
+    autostart: Arc<dyn Autostart>,
+    links: Arc<dyn LinkHandler>,
+    notifier: Arc<dyn Notifier>,
+    cues: Arc<dyn CueSink>,
+    files: Arc<dyn FileManager>,
+    window: Arc<dyn WindowControl>,
+    updater: Arc<dyn Updater>,
+    /// The engine's audio: push to talk sets it.
+    audio: AudioControl,
+    /// The live core, until the shell stops.
+    core: Mutex<Option<Arc<LiveCore>>>,
+    model: OnceLock<ShellModel>,
+    ui: UiQueue,
+    shortcuts: Mutex<Shortcuts>,
+    /// The thread that reads the keys; `None` without shortcuts.
+    hotkeys: Mutex<Option<HotkeyService>>,
+    /// Whether there is a tray icon.
+    tray: AtomicBool,
+    /// A link that waits for an identity: the join dialog cannot open
+    /// before the user has one.
+    pending_link: Mutex<Option<String>>,
+    /// Whether one waits: what every turn of the window's core looks at.
+    link_waits: AtomicBool,
+    /// A `SetHotkey` the shell itself is sending: it is not the user
+    /// taking a shortcut away.
+    showing_hotkeys: AtomicBool,
+    /// Push to mute muted the user, and lifts it when the key goes up.
+    push_muted: AtomicBool,
+    /// The volume of the cues, in percent.
+    notification_volume: u16,
+    /// Where the window was when the client last ran.
+    stored_place: Option<WindowState>,
+    place: Mutex<Place>,
+    stopping: AtomicBool,
+    follower: Mutex<Option<JoinHandle<()>>>,
+}
+
+/// The action of the Hotkeys page as the database names it.
+const fn stored(action: model::HotkeyAction) -> HotkeyAction {
+    match action {
+        model::HotkeyAction::PushToTalk => HotkeyAction::PushToTalk,
+        model::HotkeyAction::ToggleMute => HotkeyAction::ToggleMute,
+        model::HotkeyAction::ToggleDeafen => HotkeyAction::ToggleDeafen,
+        model::HotkeyAction::ToggleScreenShare => HotkeyAction::ToggleScreenShare,
+        model::HotkeyAction::ToggleCamera => HotkeyAction::ToggleCamera,
+        model::HotkeyAction::DiagnosticsOverlay => HotkeyAction::DiagnosticsOverlay,
+        model::HotkeyAction::PushToMute => HotkeyAction::PushToMute,
+    }
+}
+
+/// The action of the database as the Hotkeys page names it.
+const fn shown(action: HotkeyAction) -> model::HotkeyAction {
+    match action {
+        HotkeyAction::PushToTalk => model::HotkeyAction::PushToTalk,
+        HotkeyAction::ToggleMute => model::HotkeyAction::ToggleMute,
+        HotkeyAction::ToggleDeafen => model::HotkeyAction::ToggleDeafen,
+        HotkeyAction::ToggleScreenShare => model::HotkeyAction::ToggleScreenShare,
+        HotkeyAction::ToggleCamera => model::HotkeyAction::ToggleCamera,
+        HotkeyAction::DiagnosticsOverlay => model::HotkeyAction::DiagnosticsOverlay,
+        HotkeyAction::PushToMute => model::HotkeyAction::PushToMute,
+    }
+}
+
+impl Inner {
+    fn core(&self) -> Option<Arc<LiveCore>> {
+        if self.stopping.load(Ordering::Acquire) {
+            return None;
+        }
+        lock(&self.core).clone()
+    }
+
+    fn model(&self) -> Option<&ShellModel> {
+        self.model.get()
+    }
+
+    /// A notice in the window.
+    fn notice(&self, failed: bool, text: &str) {
+        if let Some(core) = self.core() {
+            core.notice(failed, text);
+        }
+    }
+
+    /// Sends a command as the user would, on the window's thread.
+    fn send(self: &Arc<Self>, command: Command) {
+        let inner = Arc::clone(self);
+        self.ui.post(move || {
+            if let Some(model) = inner.model() {
+                model.dispatch(command);
+            }
+        });
+    }
+
+    // ----- The commands that are the shell's to carry out -----
+
+    /// Every command of the user, before the window's core routes it. On
+    /// the window's thread: nothing here waits.
+    fn observe(self: &Arc<Self>, command: &Command) {
+        match command {
+            Command::OpenLogsFolder => self.open_logs(),
+            Command::SaveRecoveryPhrase => self.save_phrase(),
+            Command::ChooseKeyFile => self.choose_key_file(),
+            Command::CaptureHotkey(action) => self.capture(Some(stored(*action))),
+            Command::CancelHotkeyCapture => self.capture(None),
+            Command::SetHotkey(action, None) if !self.showing_hotkeys.load(Ordering::Acquire) => {
+                self.bind(stored(*action), HotkeyBinding::Unset);
+            }
+            Command::ResetHotkeys => {
+                lock(&self.shortcuts).settings.reset();
+                self.shortcuts_changed();
+            }
+            Command::SetInputMode(mode) => {
+                lock(&self.shortcuts).input_mode = match mode {
+                    model::InputMode::VoiceActivity => InputMode::VoiceActivity,
+                    model::InputMode::PushToTalk => InputMode::PushToTalk,
+                };
+                self.register();
+            }
+            Command::SetAppSwitch(AppSwitch::StartWithSystem, on) => self.set_autostart(*on),
+            Command::CheckForUpdates => self.updater.check(),
+            _ => {}
+        }
+    }
+
+    fn open_logs(self: &Arc<Self>) {
+        let inner = Arc::clone(self);
+        self.runtime.spawn_blocking(move || {
+            if let Err(error) = inner.files.open_folder(&inner.data.logs()) {
+                tracing::warn!(%error, "the logs folder could not be opened");
+                inner.notice(true, "The logs folder could not be opened.");
+            }
+        });
+    }
+
+    /// The words of the recovery phrase the window shows right now.
+    fn phrase_in_view(&self) -> Option<Zeroizing<String>> {
+        let state = self.model()?.snapshot();
+        let words = match (&state.onboarding, &state.key_dialog) {
+            (Some(Onboarding::Backup(backup)), _) => &backup.words,
+            (_, Some(KeyDialog::RecoveryPhrase(words))) => words,
+            _ => return None,
+        };
+        Some(Zeroizing::new(words.join(" ")))
+    }
+
+    fn save_phrase(self: &Arc<Self>) {
+        let Some(phrase) = self.phrase_in_view() else {
+            return;
+        };
+        let inner = Arc::clone(self);
+        self.runtime.spawn_blocking(move || {
+            let Some(path) = inner.dialogs.save_recovery_phrase(PHRASE_FILE_NAME) else {
+                return;
+            };
+            let mut text = Zeroizing::new(String::with_capacity(phrase.len() + 1));
+            text.push_str(&phrase);
+            text.push('\n');
+            match std::fs::write(&path, text.as_bytes()) {
+                Ok(()) => inner.notice(
+                    false,
+                    "Recovery phrase saved. Keep the file somewhere safe.",
+                ),
+                Err(error) => {
+                    tracing::warn!(%error, "the recovery phrase could not be saved");
+                    inner.notice(true, "The recovery phrase could not be saved there.");
+                }
+            }
+        });
+    }
+
+    /// A key file is, for now, the file [`Inner::save_phrase`] writes: the
+    /// recovery phrase as text. It goes into the boxes of the phrase, and
+    /// the user restores from there.
+    fn choose_key_file(self: &Arc<Self>) {
+        let inner = Arc::clone(self);
+        self.runtime.spawn_blocking(move || {
+            let Some(path) = inner.dialogs.open_key_file() else {
+                return;
+            };
+            match read_phrase_file(&path) {
+                Some(phrase) => {
+                    let ui = Arc::clone(&inner);
+                    inner.ui.post(move || {
+                        if let Some(model) = ui.model() {
+                            model.dispatch(Command::SetRestoreMethod(RestoreMethod::Phrase));
+                            model.onboarding_phrase_signal().set(phrase.to_string());
+                        }
+                    });
+                }
+                None => inner.notice(
+                    true,
+                    "That file does not hold a recovery phrase. Other key files cannot be read yet.",
+                ),
+            }
+        });
+    }
+
+    fn set_autostart(self: &Arc<Self>, on: bool) {
+        if !self.may_register {
+            if on {
+                self.notice(
+                    true,
+                    "This client has its own data directory, so it does not start with the system.",
+                );
+            }
+            return;
+        }
+        let inner = Arc::clone(self);
+        self.runtime.spawn_blocking(move || {
+            if let Err(error) = inner.autostart.set_enabled(on) {
+                tracing::warn!(%error, "the autostart entry could not be changed");
+                inner.notice(
+                    true,
+                    "The system did not let Parties change whether it starts at sign-in.",
+                );
+            }
+        });
+    }
+
+    // ----- Shortcuts -----
+
+    /// Tells the thread that reads the keys what to watch for.
+    fn register(&self) {
+        let (bindings, release_delay) = {
+            let shortcuts = lock(&self.shortcuts);
+            (
+                hotkeys::registered(&shortcuts.settings, shortcuts.input_mode),
+                shortcuts.release_delay,
+            )
+        };
+        if let Some(service) = &*lock(&self.hotkeys) {
+            service.set_bindings(bindings, release_delay);
+        }
+    }
+
+    /// The shortcuts changed: they are watched for and written.
+    fn shortcuts_changed(self: &Arc<Self>) {
+        self.register();
+        let settings = lock(&self.shortcuts).settings.clone();
+        let Some(core) = self.core() else { return };
+        let inner = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let saved = core
+                .with_store(move |store| store.set_hotkey_settings(&settings))
+                .await;
+            if let Some(Err(error)) = saved {
+                tracing::warn!(%error, "the shortcuts could not be saved");
+                inner.notice(true, "The shortcuts could not be saved.");
+            }
+        });
+    }
+
+    fn bind(self: &Arc<Self>, action: HotkeyAction, binding: HotkeyBinding) {
+        lock(&self.shortcuts).settings.set(action, binding);
+        self.shortcuts_changed();
+    }
+
+    fn capture(self: &Arc<Self>, action: Option<HotkeyAction>) {
+        let reading = match &*lock(&self.hotkeys) {
+            Some(service) => {
+                service.capture(action);
+                true
+            }
+            None => false,
+        };
+        if !reading && action.is_some() {
+            // Nothing reads the keys in this run: the page must not wait
+            // for them.
+            self.send(Command::CancelHotkeyCapture);
+            self.notice(true, "Shortcuts are turned off for this run.");
+        }
+    }
+
+    /// Shows on the Hotkeys page what the database holds for one action.
+    /// On the window's thread.
+    fn show_hotkey(&self, action: HotkeyAction) {
+        let Some(model) = self.model() else { return };
+        let keys = hotkeys::chord_of(&lock(&self.shortcuts).settings, action)
+            .as_ref()
+            .map(hotkeys::label);
+        let on_page = model
+            .hotkeys()
+            .shortcut(shown(action))
+            .and_then(|shortcut| shortcut.keys.clone());
+        let capturing = model.hotkeys().capturing == Some(shown(action));
+        if keys != on_page || capturing {
+            self.showing_hotkeys.store(true, Ordering::Release);
+            model.dispatch(Command::SetHotkey(shown(action), keys));
+            self.showing_hotkeys.store(false, Ordering::Release);
+        }
+    }
+
+    /// What the thread that reads the keys says. On that thread.
+    fn hotkey_signal(self: &Arc<Self>, signal: HotkeySignal) {
+        match signal {
+            HotkeySignal::Event(HotkeyEvent::Talking(talking)) => self.audio.set_talking(talking),
+            HotkeySignal::Event(HotkeyEvent::PushToMute(down)) => {
+                let inner = Arc::clone(self);
+                self.ui.post(move || inner.push_to_mute(down));
+            }
+            HotkeySignal::Event(HotkeyEvent::Toggle(action)) => {
+                let inner = Arc::clone(self);
+                self.ui.post(move || inner.toggle(action));
+            }
+            HotkeySignal::Captured(action, chord) => {
+                self.bind(action, HotkeyBinding::Chord(chord));
+                let inner = Arc::clone(self);
+                self.ui.post(move || inner.show_hotkey(action));
+            }
+            HotkeySignal::CaptureCancelled(_) => self.send(Command::CancelHotkeyCapture),
+        }
+    }
+
+    /// A toggle was pressed. On the window's thread.
+    fn toggle(&self, action: HotkeyAction) {
+        let Some(model) = self.model() else { return };
+        let command = match action {
+            HotkeyAction::ToggleMute => Command::ToggleMute,
+            HotkeyAction::ToggleDeafen => Command::ToggleDeafen,
+            HotkeyAction::ToggleScreenShare => Command::ChooseShare(StreamSource::Screen),
+            HotkeyAction::ToggleCamera => Command::ChooseShare(StreamSource::Camera),
+            HotkeyAction::DiagnosticsOverlay => {
+                let on = model.app().is_on(AppSwitch::DiagnosticsOverlay);
+                Command::SetAppSwitch(AppSwitch::DiagnosticsOverlay, !on)
+            }
+            HotkeyAction::PushToTalk | HotkeyAction::PushToMute => return,
+        };
+        model.dispatch(command);
+    }
+
+    /// The push-to-mute key went down or up. On the window's thread. It
+    /// mutes a user who is not muted, and lifts only what it muted.
+    fn push_to_mute(&self, down: bool) {
+        let Some(model) = self.model() else { return };
+        let muted = model.me().muted;
+        if down {
+            if !muted {
+                self.push_muted.store(true, Ordering::Release);
+                model.dispatch(Command::ToggleMute);
+            }
+        } else if self.push_muted.swap(false, Ordering::AcqRel) && muted {
+            model.dispatch(Command::ToggleMute);
+        }
+    }
+
+    // ----- Links -----
+
+    /// A join link from outside, already checked. From any thread.
+    fn open_link(self: &Arc<Self>, link: String) {
+        *lock(&self.pending_link) = Some(link);
+        self.link_waits.store(true, Ordering::Release);
+        let inner = Arc::clone(self);
+        self.ui.post(move || {
+            inner.window.show(true);
+            inner.open_pending_link();
+        });
+    }
+
+    /// Opens the join dialog with the link that waits, once the user has
+    /// an identity: the dialog cannot open during the first run. On the
+    /// window's thread, and never from inside a command: the dialog must
+    /// be open before the link is put into it.
+    fn open_pending_link(&self) {
+        let Some(model) = self.model() else { return };
+        if model.onboarding_shown() {
+            return;
+        }
+        let Some(link) = lock(&self.pending_link).take() else {
+            return;
+        };
+        self.link_waits.store(false, Ordering::Release);
+        model.dispatch(Command::AddPartyByAddress);
+        // The address field of the dialog is a text input over this
+        // signal: this is the link pasted into it.
+        model.join_address_signal().set(link);
+    }
+
+    /// The window's core finished a turn. Called inside the turn, from
+    /// whichever thread ran it, so nothing is done here: while a link
+    /// waits, a job for the window's thread looks whether the first run is
+    /// over, from a task of its own.
+    fn turn_ended(self: &Arc<Self>) {
+        if !self.link_waits.load(Ordering::Acquire) {
+            return;
+        }
+        let inner = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let ui = Arc::clone(&inner);
+            inner.ui.post(move || ui.open_pending_link());
+        });
+    }
+
+    // ----- The system -----
+
+    /// Brings the autostart entry and the link handler in line with the
+    /// settings. On the blocking pool.
+    fn register_with_system(&self, start_with_system: bool) {
+        if !self.may_register {
+            return;
+        }
+        match self.autostart.is_enabled() {
+            Ok(present) => {
+                let step = policy::autostart_step(true, start_with_system, present);
+                let changed = match step {
+                    AutostartStep::Keep => Ok(()),
+                    AutostartStep::Enable => self.autostart.set_enabled(true),
+                    AutostartStep::Disable => self.autostart.set_enabled(false),
+                };
+                if let Err(error) = changed {
+                    tracing::warn!(%error, "the autostart entry could not be changed");
+                }
+            }
+            Err(error) => tracing::warn!(%error, "the autostart entry could not be read"),
+        }
+        if let Err(error) = self.links.register() {
+            tracing::warn!(%error, "the handler of parties:// links could not be registered");
+        }
+    }
+
+    // ----- Cues and notifications -----
+
+    /// What happened in the engine: its sounds and its notifications.
+    fn happened(&self, happenings: &[facts::Happening]) {
+        if happenings.is_empty() {
+            return;
+        }
+        let volume = facts::cue_volume(self.notification_volume);
+        let wanted = self.model().map_or_else(NotifyFor::default, |model| {
+            let app = model.app();
+            NotifyFor {
+                mentions: app.is_on(AppSwitch::NotifyMentions),
+                room_joins: app.is_on(AppSwitch::NotifyRoomJoins),
+                streams: app.is_on(AppSwitch::NotifyStreams),
+            }
+        });
+        let in_front = self.window.is_in_front();
+        for happening in happenings {
+            if let Some(volume) = volume {
+                self.cues.play(facts::cue(happening), volume);
+            }
+            if let Some(notification) = facts::notification(happening, wanted, in_front)
+                && let Err(error) = self.notifier.notify(&notification)
+            {
+                tracing::warn!(%error, "a notification could not be shown");
+            }
+        }
+    }
+}
+
+/// Reads a file as a recovery phrase: text of at most
+/// [`MAX_KEY_FILE_BYTES`] that the identity crate takes as one.
+fn read_phrase_file(path: &Path) -> Option<Zeroizing<String>> {
+    let file = std::fs::File::open(path).ok()?;
+    let mut bytes = Zeroizing::new(Vec::with_capacity(MAX_KEY_FILE_BYTES + 1));
+    file.take(MAX_KEY_FILE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > MAX_KEY_FILE_BYTES {
+        return None;
+    }
+    let text = core::str::from_utf8(&bytes).ok()?;
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let phrase = Zeroizing::new(words.join(" "));
+    parties_identity::import_phrase(&phrase)
+        .is_ok_and(|candidates| !candidates.is_empty())
+        .then_some(phrase)
+}
+
+/// Follows the engine: the facts of every session, and what changed.
+async fn follow(inner: Weak<Inner>, mut state: StateReader) {
+    let changed = Arc::new(Notify::new());
+    // One small task per session wakes this one when the session's state
+    // changed. The engine holds at most `parties_core::limits::MAX_SESSIONS`.
+    let mut watchers: BTreeMap<u32, JoinHandle<()>> = BTreeMap::new();
+    let mut before = Facts::new();
+    loop {
+        let engine = state.engine();
+        watchers.retain(|id, watcher| {
+            let alive = engine
+                .sessions
+                .iter()
+                .any(|session| session.id.get() == *id);
+            if !alive {
+                watcher.abort();
+            }
+            alive
+        });
+        let mut facts = Facts::new();
+        for session in &engine.sessions {
+            let Some(mut reader) = state.session(session.id) else {
+                continue;
+            };
+            facts.insert(session.id.get(), facts::of_session(&reader.snapshot()));
+            watchers.entry(session.id.get()).or_insert_with(|| {
+                let changed = Arc::clone(&changed);
+                tokio::spawn(async move {
+                    while reader.changed().await.is_some() {
+                        changed.notify_one();
+                    }
+                    // The session ended: its last state is looked at once.
+                    changed.notify_one();
+                })
+            });
+        }
+        let happened = facts::changes(&before, &facts);
+        before = facts;
+        match inner.upgrade() {
+            Some(inner) => inner.happened(&happened),
+            None => break,
+        }
+        tokio::select! {
+            _ = state.engine_changed() => {}
+            () = changed.notified() => {}
+        }
+    }
+    for watcher in watchers.into_values() {
+        watcher.abort();
+    }
+}
+
+/// The running client, without its window.
+#[derive(Clone)]
+pub struct Shell {
+    inner: Arc<Inner>,
+}
+
+impl core::fmt::Debug for Shell {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Shell")
+            .field("data", &self.inner.data)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Shell {
+    /// Starts the client on the tokio runtime this is called in.
+    ///
+    /// # Errors
+    ///
+    /// A [`StartError`]; nothing is left running then.
+    pub async fn start(setup: Setup, services: Services) -> Result<Self, StartError> {
+        let runtime = Handle::current();
+        setup.data.create().map_err(StartError::DataDir)?;
+        let keystore = setup.keystore.open(&setup.data.keystore())?;
+
+        // The database: opened, a 1.x one imported on a first run, and
+        // what the shell needs of it read. On the blocking pool.
+        let opened = {
+            let path = setup.data.database();
+            let keystore = Arc::clone(&keystore);
+            let candidates = setup.v1_candidates.clone();
+            runtime
+                .spawn_blocking(move || -> Result<_, StoreError> {
+                    let mut store = Store::open(path)?;
+                    first_run_import(&mut store, &*keystore, &candidates, Timestamp::now())?;
+                    let settings = store.settings()?;
+                    let place = store.window_state(Window::Main)?;
+                    Ok((store, settings, place))
+                })
+                .await
+                .map_err(|_| StartError::ShuttingDown)?
+        };
+        let (store, settings, stored_place) = opened?;
+
+        let platform: Arc<dyn PlatformServices> =
+            Arc::new(DesktopPlatform::new(keystore, setup.audio.clone()));
+        let engine = Engine::with_config(Arc::clone(&platform), store, setup.engine.clone())?;
+        let audio = engine.audio();
+        let state = engine.state();
+
+        let Services {
+            clipboard,
+            dialogs,
+            keys,
+            autostart,
+            links,
+            notifier,
+            cues,
+            files,
+            time_zone,
+            window,
+            updater,
+        } = services;
+        let update = updater.status();
+        let inner = Arc::new(Inner {
+            runtime: runtime.clone(),
+            data: setup.data.clone(),
+            may_register: setup.may_register,
+            start: setup.start,
+            clipboard,
+            dialogs,
+            autostart,
+            links,
+            notifier,
+            cues,
+            files,
+            window,
+            updater,
+            audio,
+            core: Mutex::new(None),
+            model: OnceLock::new(),
+            ui: UiQueue::default(),
+            shortcuts: Mutex::new(Shortcuts {
+                settings: settings.hotkeys.clone(),
+                input_mode: settings.voice.input_mode,
+                release_delay: Duration::from_millis(u64::from(
+                    settings.voice.push_to_talk_release_ms,
+                )),
+            }),
+            hotkeys: Mutex::new(None),
+            tray: AtomicBool::new(false),
+            pending_link: Mutex::new(None),
+            link_waits: AtomicBool::new(false),
+            showing_hotkeys: AtomicBool::new(false),
+            push_muted: AtomicBool::new(false),
+            notification_volume: settings.app.notification_volume,
+            stored_place,
+            // What the window reports replaces this bit by bit: a window
+            // that only moved keeps the size it had.
+            place: Mutex::new(Place {
+                position: stored_place.and_then(|place| place.position),
+                size: stored_place.map(|place| (place.width, place.height)),
+            }),
+            stopping: AtomicBool::new(false),
+            follower: Mutex::new(None),
+        });
+
+        // Dates in the user's time.
+        parties_ui::live::text::set_local_offset(Some(Arc::new(move |unix_ms| {
+            time_zone.offset_seconds(unix_ms)
+        })));
+
+        let options = LiveOptions {
+            clipboard: Some({
+                let clipboard = Arc::clone(&inner.clipboard);
+                Arc::new(move |text: &str| {
+                    if let Err(error) = clipboard.set_text(text) {
+                        tracing::warn!(%error, "the clipboard did not take a text");
+                    }
+                })
+            }),
+            observe: Some({
+                // Weak: the live core holds this closure, and the shell
+                // holds the live core.
+                let inner = Arc::downgrade(&inner);
+                Arc::new(move |command: &Command| {
+                    if let Some(inner) = inner.upgrade() {
+                        inner.observe(command);
+                    }
+                })
+            }),
+            wake: Some({
+                let inner = Arc::downgrade(&inner);
+                Arc::new(move || {
+                    if let Some(inner) = inner.upgrade() {
+                        inner.turn_ended();
+                    }
+                })
+            }),
+            update: Some(update),
+            ..LiveOptions::default()
+        };
+        let core = LiveCore::start(engine, platform, options)
+            .await
+            .map_err(StartError::Live)?;
+        let _ = inner.model.set(core.model());
+        *lock(&inner.core) = Some(Arc::new(core));
+
+        // The shortcuts: what the database holds is shown and watched for.
+        if let Some(keys) = keys {
+            let sink: hotkeys::HotkeySink = {
+                let inner = Arc::downgrade(&inner);
+                Arc::new(move |signal| {
+                    if let Some(inner) = inner.upgrade() {
+                        inner.hotkey_signal(signal);
+                    }
+                })
+            };
+            let service = HotkeyService::start(keys, sink).map_err(StartError::Hotkeys)?;
+            *lock(&inner.hotkeys) = Some(service);
+            inner.register();
+        }
+        for action in HotkeyAction::ALL {
+            inner.show_hotkey(*action);
+        }
+
+        // The autostart entry and the link handler.
+        {
+            let inner = Arc::clone(&inner);
+            let start_with_system = settings.app.start_with_system;
+            let _ = runtime
+                .spawn_blocking(move || inner.register_with_system(start_with_system))
+                .await;
+        }
+
+        *lock(&inner.follower) = Some(tokio::spawn(follow(Arc::downgrade(&inner), state)));
+        tracing::info!(
+            version = env!("CARGO_PKG_VERSION"),
+            default_data_dir = setup.data.is_default(),
+            "the client started"
+        );
+        Ok(Self { inner })
+    }
+
+    /// The view model of the window.
+    ///
+    /// # Panics
+    ///
+    /// Never: a shell that started has a model.
+    #[must_use]
+    pub fn model(&self) -> ShellModel {
+        self.inner
+            .model()
+            .cloned()
+            .expect("a shell that started has a model")
+    }
+
+    /// The live core, until the shell stops: for a test that waits for the
+    /// effects of a command or reads the database.
+    #[must_use]
+    pub fn core(&self) -> Option<Arc<LiveCore>> {
+        self.inner.core()
+    }
+
+    /// Whether push to talk holds the microphone open right now.
+    #[must_use]
+    pub fn talking(&self) -> bool {
+        self.inner.audio.state().talking
+    }
+
+    /// Whether the thread that reads the keys is asleep: nothing is
+    /// watched for. `true` without shortcuts.
+    #[must_use]
+    pub fn hotkeys_idle(&self) -> bool {
+        lock(&self.inner.hotkeys)
+            .as_ref()
+            .is_none_or(HotkeyService::is_idle)
+    }
+
+    /// Says whether there is a tray icon. Without one a close quits.
+    pub fn set_tray_available(&self, available: bool) {
+        self.inner.tray.store(available, Ordering::Release);
+    }
+
+    /// Whether the window starts hidden in the tray
+    /// ([`policy::starts_hidden`]). Asked once the tray is known.
+    #[must_use]
+    pub fn starts_hidden(&self) -> bool {
+        policy::starts_hidden(
+            self.model().app().is_on(AppSwitch::StartMinimised),
+            self.inner.tray.load(Ordering::Acquire),
+            self.inner.start,
+        )
+    }
+
+    /// Where the window was when the client last ran, if that place is
+    /// still on a screen.
+    #[must_use]
+    pub fn window_place(&self) -> Option<(i32, i32)> {
+        self.inner
+            .stored_place
+            .filter(WindowState::is_valid)
+            .and_then(|place| place.position)
+            .filter(|(x, y)| self.inner.window.on_screen(*x, *y))
+    }
+
+    /// The window moved.
+    pub fn window_moved(&self, x: i32, y: i32) {
+        lock(&self.inner.place).position = Some((x, y));
+    }
+
+    /// The window changed its size.
+    pub fn window_resized(&self, width: u32, height: u32) {
+        lock(&self.inner.place).size = Some((width, height));
+    }
+
+    /// The window's event loop runs: `wake` makes its thread call
+    /// [`Shell::run_ui`].
+    pub fn window_started(&self, wake: Arc<dyn Fn() + Send + Sync>) {
+        self.inner.ui.attach(wake);
+    }
+
+    /// Hides the window in the tray as soon as its thread runs: a start
+    /// that goes straight to the tray.
+    pub fn hide_window(&self) {
+        let inner = Arc::clone(&self.inner);
+        self.inner.ui.post(move || inner.window.hide());
+    }
+
+    /// The window is gone.
+    pub fn window_closed(&self) {
+        self.inner.ui.detach();
+    }
+
+    /// Runs the jobs that wait for the window's thread. On that thread.
+    pub fn run_ui(&self) {
+        self.inner.ui.run();
+    }
+
+    /// The user closed the window. On the window's thread. `true` ends the
+    /// client; `false` keeps it: the window was hidden in the tray.
+    #[must_use]
+    pub fn close_requested(&self) -> bool {
+        let close_to_tray = self.model().app().is_on(AppSwitch::CloseToTray);
+        match policy::on_close(close_to_tray, self.inner.tray.load(Ordering::Acquire)) {
+            Close::ToTray => {
+                self.inner.window.hide();
+                false
+            }
+            Close::Quit => true,
+        }
+    }
+
+    /// What the tray reports. On the window's thread.
+    pub fn tray_event(&self, event: TrayEvent) {
+        match event {
+            TrayEvent::Open => self.inner.window.show(true),
+            TrayEvent::ToggleMute => self.model().dispatch(Command::ToggleMute),
+            TrayEvent::ToggleDeafen => self.model().dispatch(Command::ToggleDeafen),
+            TrayEvent::Quit => self.inner.window.quit(),
+        }
+    }
+
+    /// Opens the join dialog with a link. The link must have been checked
+    /// ([`crate::links::check`]). From any thread.
+    pub fn open_link(&self, link: String) {
+        self.inner.open_link(link);
+    }
+
+    /// What a second start handed over. From any thread.
+    pub fn handover(&self, handover: Handover) {
+        match handover {
+            Handover::Activate => {
+                let inner = Arc::clone(&self.inner);
+                self.inner.ui.post(move || inner.window.show(true));
+            }
+            Handover::Link(link) => self.open_link(link),
+        }
+    }
+
+    /// Stops the client: see the module documentation. A second call does
+    /// nothing.
+    pub async fn stop(&self) {
+        let inner = &self.inner;
+        // The place of the window, while the core still takes work.
+        let place = *lock(&inner.place);
+        let core = inner.core();
+        if inner.stopping.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        inner.ui.detach();
+        let hotkeys = lock(&inner.hotkeys).take();
+        if let Some(service) = hotkeys {
+            // Joins a thread that sleeps a few milliseconds at most.
+            service.stop();
+        }
+        let follower = lock(&inner.follower).take();
+        if let Some(follower) = follower {
+            follower.abort();
+            let _ = follower.await;
+        }
+        if let (Some(core), Some((x, y)), Some((width, height))) =
+            (&core, place.position, place.size)
+        {
+            let state = WindowState {
+                position: Some((x, y)),
+                width,
+                height,
+                maximised: false,
+            };
+            if state.is_valid() && inner.stored_place != Some(state) {
+                let saved = core
+                    .with_store(move |store| store.set_window_state(Window::Main, &state))
+                    .await;
+                if let Some(Err(error)) = saved {
+                    tracing::warn!(%error, "the place of the window could not be saved");
+                }
+            }
+        }
+        drop(core);
+
+        // The live core is stopped once nothing of the shell holds it any
+        // more: a write of the database that is under way finishes first.
+        let held = lock(&inner.core).take();
+        if let Some(mut shared) = held {
+            let deadline = tokio::time::Instant::now() + STOP_WAIT;
+            let core = loop {
+                match Arc::try_unwrap(shared) {
+                    Ok(core) => break Some(core),
+                    Err(still_shared) if tokio::time::Instant::now() < deadline => {
+                        shared = still_shared;
+                        tokio::time::sleep(STOP_POLL).await;
+                    }
+                    Err(_) => break None,
+                }
+            };
+            match core {
+                Some(core) => core.stop().await,
+                // Dropped by its last holder, which stops it at once.
+                None => tracing::warn!("the client stopped while work of the shell was under way"),
+            }
+        }
+        inner.cues.stop();
+        tracing::info!("the client stopped");
+    }
+}

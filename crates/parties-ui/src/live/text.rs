@@ -6,9 +6,11 @@
 //! developers, and what a server calls itself is shown as a name by the
 //! projection, never read.
 //!
-//! Dates are in UTC: nothing gives the window the time zone of the user yet.
+//! Dates are in the user's time zone once the shell has given it
+//! ([`set_local_offset`]), and in UTC until then.
 
 use core::time::Duration;
+use std::sync::{Arc, PoisonError, RwLock};
 
 use parties_core::{ConnectError, DisconnectReason, RemovalKind, RequestError};
 use parties_identity::{Fingerprint, PhraseError};
@@ -238,21 +240,55 @@ fn month_name(month: u32) -> &'static str {
         .unwrap_or("")
 }
 
+/// How far the user's clock is ahead of UTC at an instant: from
+/// milliseconds since the Unix epoch to seconds east of UTC. It is asked
+/// for the instant a date is made of, so that a date of last winter is
+/// shown in last winter's time.
+pub type LocalOffset = Arc<dyn Fn(i64) -> i32 + Send + Sync>;
+
+/// The time zone of the user, as the shell gave it. One for the process:
+/// it is a fact about the machine, not about a window.
+static LOCAL_OFFSET: RwLock<Option<LocalOffset>> = RwLock::new(None);
+
+/// The largest offset a time zone has, with room: fourteen hours and then
+/// some. An answer outside it is not an offset.
+const MAX_OFFSET_SECONDS: i32 = 18 * 60 * 60;
+
+/// Gives the dates of this module the user's time zone, or takes it away
+/// again (`None`: UTC). The platform shell calls it before the window
+/// opens; nothing else reads the system's time zone.
+pub fn set_local_offset(offset: Option<LocalOffset>) {
+    *LOCAL_OFFSET.write().unwrap_or_else(PoisonError::into_inner) = offset;
+}
+
+/// The instant moved by the user's offset: read as UTC, it is the user's
+/// wall clock.
+fn local(unix_ms: i64) -> i64 {
+    let offset = LOCAL_OFFSET
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    let seconds = offset.map_or(0, |offset| {
+        offset(unix_ms).clamp(-MAX_OFFSET_SECONDS, MAX_OFFSET_SECONDS)
+    });
+    unix_ms.saturating_add(i64::from(seconds) * SECOND)
+}
+
 /// The year and the month of an instant, to tell two months apart.
 pub fn year_month(unix_ms: i64) -> (i64, u32) {
-    let (year, month, _) = civil(unix_ms.div_euclid(DAY));
+    let (year, month, _) = civil(local(unix_ms).div_euclid(DAY));
     (year, month)
 }
 
 /// "14 Mar 2026".
 pub fn date(unix_ms: i64) -> String {
-    let (year, month, day) = civil(unix_ms.div_euclid(DAY));
+    let (year, month, day) = civil(local(unix_ms).div_euclid(DAY));
     format!("{day} {} {year}", month_name(month))
 }
 
 /// "11 Nov 2026 21:40".
 pub fn date_time(unix_ms: i64) -> String {
-    let in_day = unix_ms.rem_euclid(DAY);
+    let in_day = local(unix_ms).rem_euclid(DAY);
     format!(
         "{} {:02}:{:02}",
         date(unix_ms),

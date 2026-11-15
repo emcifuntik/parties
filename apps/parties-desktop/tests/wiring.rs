@@ -1,0 +1,640 @@
+//! The composition end to end, without a window: what `main` wires, on the
+//! fake services, with keys in a file, silent audio and a temporary data
+//! directory, against a real server in this process.
+//!
+//! One user goes through a first run and comes back for a second:
+//!
+//! 1. A first run makes an identity through the window's commands, saves
+//!    the recovery phrase through the (fake) file dialog and copies the
+//!    fingerprint to the (fake) clipboard.
+//! 2. A second "instance" hands over a join link through the real pipe;
+//!    the join dialog opens with it, and the user joins. The link carries
+//!    a join code the server's owner created: the engine cannot present
+//!    the owner's claim token itself.
+//! 3. The user sits in a voice room. A chord of the fake keyboard opens
+//!    and closes push to talk, another mutes; a third is captured for the
+//!    Hotkeys page and kept.
+//! 4. Someone else comes into the room: a cue, and a notification because
+//!    the window is not in front.
+//! 5. The tray, the close button, the logs folder, the autostart switch.
+//! 6. A clean stop, and a second start that finds the identity, the party
+//!    and the settings again.
+//! 7. The log of all of it holds no secret.
+
+mod support;
+
+use std::path::Path;
+
+use parties_audio::sounds::Cue;
+use parties_desktop::instance::{self, Handover};
+use parties_desktop::services::fake::Fakes;
+use parties_desktop::services::{Notification, TrayEvent};
+use parties_desktop::shell::{PHRASE_FILE_NAME, Shell};
+use parties_proto::v2::{self, client_frame::Body};
+use parties_store::settings::{Chord, HotkeyAction, HotkeyBinding, InputMode, Key, Modifiers};
+use parties_ui::Command;
+use parties_ui::model::{self, AppSwitch, Onboarding, View};
+use support::{TestServer, Wire, settled, setup, shows, soon, start, until};
+
+/// What must never be in a log.
+struct Secrets {
+    /// The words of the recovery phrase.
+    words: Vec<String>,
+    /// The seed of the identity key.
+    seed: Vec<u8>,
+    /// The entropy of the recovery phrase.
+    entropy: Vec<u8>,
+    /// The join code, as text.
+    code: String,
+    /// The join link.
+    link: String,
+}
+
+fn hex(bytes: &[u8], upper: bool) -> String {
+    bytes
+        .iter()
+        .map(|byte| {
+            if upper {
+                format!("{byte:02X}")
+            } else {
+                format!("{byte:02x}")
+            }
+        })
+        .collect()
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    !needle.is_empty()
+        && haystack
+            .windows(needle.len())
+            .any(|window| window == needle)
+}
+
+/// The secrets of the identity, read from the file keystore of the data
+/// directory: `parties_store::secret` documents the entry.
+fn keystore_secrets(data: &Path) -> (Vec<u8>, Vec<u8>) {
+    let entry = std::fs::read_dir(data.join("keystore"))
+        .expect("the file keystore")
+        .map(|entry| entry.expect("an entry").path())
+        .find(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "secret")
+        })
+        .expect("the identity has a keystore entry");
+    let bytes = std::fs::read(entry).expect("readable");
+    assert!(bytes.len() >= 34 + 16, "format, recovery, seed, entropy");
+    (bytes[2..34].to_vec(), bytes[34..].to_vec())
+}
+
+/// Fails when the log holds a secret in any form a logger would give it.
+fn assert_log_holds_no_secret(secrets: &Secrets) {
+    let log = support::log_text();
+    assert!(
+        contains(&log, b"the client started"),
+        "the log of this run is the one that is searched"
+    );
+
+    // The phrase: any three words of it in a row, whatever stands between
+    // them (spaces, quotes and commas of a debug print, line breaks).
+    let letters: String = log
+        .iter()
+        .map(|byte| {
+            let character = char::from(*byte).to_ascii_lowercase();
+            if character.is_ascii_lowercase() {
+                character
+            } else {
+                ' '
+            }
+        })
+        .collect();
+    let spaced: Vec<&str> = letters.split_whitespace().collect();
+    let spaced = format!(" {} ", spaced.join(" "));
+    for three in secrets.words.windows(3) {
+        let needle = format!(" {} ", three.join(" "));
+        assert!(
+            !spaced.contains(&needle),
+            "three words of the recovery phrase are in the log"
+        );
+    }
+
+    // The key and the entropy: as bytes, and as hexadecimal either way.
+    for (what, secret) in [("seed", &secrets.seed), ("entropy", &secrets.entropy)] {
+        assert!(!contains(&log, secret), "the {what} is in the log as bytes");
+        for upper in [false, true] {
+            assert!(
+                !contains(&log, hex(secret, upper).as_bytes()),
+                "the {what} is in the log as hexadecimal"
+            );
+        }
+    }
+
+    // The join code, with and without its dash, in either case; the link.
+    let compact = secrets.code.replace('-', "");
+    for needle in [
+        secrets.code.clone(),
+        secrets.code.to_lowercase(),
+        compact.clone(),
+        compact.to_lowercase(),
+        secrets.link.clone(),
+    ] {
+        assert!(
+            !contains(&log, needle.as_bytes()),
+            "the join code or the link is in the log"
+        );
+    }
+}
+
+/// Lets go of every key, and gives the thread that reads the keys the
+/// time to see them up: it looks every eight milliseconds, and a key that
+/// goes up and down again between two looks never went up for it.
+async fn let_go(fakes: &Fakes) {
+    fakes.keys.release();
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+}
+
+fn chord(modifiers: Modifiers, keys: &[Key]) -> Chord {
+    Chord::new(modifiers, keys).expect("a chord")
+}
+
+/// The keys the Hotkeys page shows for an action.
+fn shown_keys(shell: &Shell, action: model::HotkeyAction) -> Option<String> {
+    shell
+        .model()
+        .hotkeys()
+        .shortcut(action)
+        .and_then(|shortcut| shortcut.keys.clone())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_first_run_a_voice_room_and_a_second_run() {
+    support::log_dir();
+    let server_dir = tempfile::tempdir().expect("a directory");
+    let server = TestServer::start(server_dir.path());
+    let mut owner = Wire::claim(&server, 1).await;
+    let code = owner.create_code().await;
+    let link = server.link(&code);
+
+    let data = tempfile::tempdir().expect("a directory");
+    let fakes = Fakes::new();
+    // As the installed client: it may write the (fake) autostart entry.
+    let shell = start(setup(data.path(), true), &fakes).await;
+    let model = shell.model();
+
+    // ----- 1. The first run -----
+    assert!(matches!(
+        model.snapshot().onboarding,
+        Some(Onboarding::Create(_))
+    ));
+    assert_eq!(
+        fakes.links.registered(),
+        1,
+        "the link handler is registered"
+    );
+    assert_eq!(fakes.autostart.writes(), 0, "the setting is off: no entry");
+    // The time zone of the (fake) system reaches the dates of the window:
+    // one hour behind UTC, the first instant of 1970 is still 1969.
+    assert_eq!(parties_ui::live::text::date(0), "31 Dec 1969");
+    // The updater's words are on the App page.
+    let app = model.app();
+    assert_eq!(app.update_state, "up to date");
+    assert_eq!(app.last_checked, "never");
+
+    model.onboarding_name_signal().set("Mila".to_owned());
+    model.dispatch(Command::CreateIdentity);
+    let state = shows(&model, "the recovery phrase", |state| {
+        matches!(state.onboarding, Some(Onboarding::Backup(_)))
+    })
+    .await;
+    let Some(Onboarding::Backup(backup)) = state.onboarding else {
+        unreachable!();
+    };
+    let words = backup.words;
+    assert_eq!(words.len(), 12);
+
+    // "Save as a file" asks the dialog where, and writes the words there.
+    let phrase_file = data.path().join("saved-phrase.txt");
+    *fakes.dialogs.phrase_file.lock().expect("the answer") = Some(phrase_file.clone());
+    model.dispatch(Command::SaveRecoveryPhrase);
+    until("the phrase file", || phrase_file.is_file()).await;
+    until("the file is written", || {
+        std::fs::read_to_string(&phrase_file).is_ok_and(|text| text.ends_with('\n'))
+    })
+    .await;
+    assert_eq!(
+        std::fs::read_to_string(&phrase_file).expect("readable"),
+        format!("{}\n", words.join(" "))
+    );
+    assert_eq!(fakes.dialogs.asked(), ["recovery phrase"]);
+    shows(&model, "the notice that it was saved", |state| {
+        state
+            .toasts
+            .iter()
+            .any(|toast| toast.text.starts_with("Recovery phrase saved"))
+    })
+    .await;
+    assert_eq!(PHRASE_FILE_NAME, "parties-recovery-phrase.txt");
+    // A dialog the user closes changes nothing.
+    model.dispatch(Command::SaveRecoveryPhrase);
+    until("the second dialog", || fakes.dialogs.asked().len() == 2).await;
+
+    // A link that arrives before the user has an identity waits.
+    shell.open_link(link.clone());
+    assert!(model.snapshot().join.is_none(), "no join dialog yet");
+    assert_eq!(fakes.window.shown(), 1, "the window came to the front");
+
+    model.dispatch(Command::SetPhraseWritten(true));
+    model.dispatch(Command::FinishBackup);
+    let state = shows(&model, "the link that waited", |state| {
+        state.onboarding.is_none() && state.join.is_some()
+    })
+    .await;
+    assert_eq!(state.switcher.view, View::Home);
+    until("the link in the dialog that waited", || {
+        model.join_address_signal().get_untracked() == link
+    })
+    .await;
+    model.dispatch(Command::CancelJoin);
+    assert!(model.snapshot().join.is_none());
+
+    // The fingerprint goes to the clipboard on its command.
+    model.dispatch(Command::CopyFingerprint);
+    until("the clipboard", || fakes.clipboard.texts().len() == 1).await;
+    let core = shell.core().expect("running");
+    let fingerprint = soon(core.with_store(|store| {
+        store
+            .identity()
+            .expect("readable")
+            .expect("an identity")
+            .primary
+            .fingerprint()
+            .expect("a fingerprint")
+            .to_string()
+    }))
+    .await
+    .expect("the core is running");
+    drop(core);
+    assert_eq!(fakes.clipboard.texts(), [fingerprint]);
+
+    // ----- 2. A second instance hands over a link -----
+    #[cfg(windows)]
+    {
+        use parties_desktop::instance::Claim;
+
+        let pipe = instance::pipe_name(data.path());
+        let Claim::Primary(listener) = instance::claim(&pipe).expect("claimed") else {
+            panic!("this data directory has one client");
+        };
+        tokio::spawn(listener.serve({
+            let shell = shell.clone();
+            move |handover| shell.handover(handover)
+        }));
+        // The second start: it finds the pipe taken and hands over.
+        assert!(matches!(
+            instance::claim(&pipe).expect("answered"),
+            Claim::Running
+        ));
+        soon(instance::hand_over(&pipe, &Handover::Link(link.clone())))
+            .await
+            .expect("handed over");
+    }
+    #[cfg(not(windows))]
+    shell.handover(Handover::Link(link.clone()));
+    shows(&model, "the join dialog of the handover", |state| {
+        state.join.is_some()
+    })
+    .await;
+    until("the link in the dialog", || {
+        model.join_address_signal().get_untracked() == link
+    })
+    .await;
+    assert_eq!(fakes.window.shown(), 2);
+
+    model.dispatch(Command::ContinueJoin);
+    let state = shows(&model, "the party", |state| {
+        matches!(state.switcher.view, View::Party(_)) && !state.party.name.is_empty()
+    })
+    .await;
+    assert_eq!(state.me.name, "Mila");
+    assert_eq!(state.home.parties.len(), 1);
+    until("the sound of the connection", || {
+        fakes.cues.cues() == [Cue::ServerConnected]
+    })
+    .await;
+    assert_eq!(fakes.cues.played()[0].1, 1.0, "at the default volume");
+
+    // ----- 3. A voice room and the shortcuts -----
+    let room = state.voice_rooms.first().expect("a voice room").id;
+    model.dispatch(Command::JoinRoom(room));
+    shows(&model, "the user in the room", |state| {
+        state.me.room.is_some()
+    })
+    .await;
+    until("the sound of the room", || {
+        fakes.cues.cues().contains(&Cue::JoinChannel)
+    })
+    .await;
+
+    // Push to mute: the Hotkeys page captures a key for it, and with
+    // voice activity as the input mode the key mutes while it is down.
+    let pause = std::time::Duration::from_millis(50);
+    model.dispatch(Command::CaptureHotkey(model::HotkeyAction::PushToMute));
+    tokio::time::sleep(pause).await;
+    fakes.keys.hold(Modifiers::NONE, &[Key::Code(0x56)]);
+    tokio::time::sleep(pause).await;
+    let_go(&fakes).await;
+    until("push to mute has its key", || {
+        shown_keys(&shell, model::HotkeyAction::PushToMute).as_deref() == Some("V")
+    })
+    .await;
+    fakes.keys.hold(Modifiers::NONE, &[Key::Code(0x56)]);
+    shows(&model, "muted while the key is down", |state| {
+        state.me.muted
+    })
+    .await;
+    let_go(&fakes).await;
+    shows(&model, "unmuted when the key goes up", |state| {
+        !state.me.muted
+    })
+    .await;
+
+    // Push to talk is watched for once it is the input mode.
+    assert!(!shell.talking());
+    fakes.keys.hold(Modifiers::NONE, &[Key::Mouse(4)]);
+    tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+    assert!(!shell.talking(), "voice activity: the key means nothing");
+    let_go(&fakes).await;
+    model.dispatch(Command::SetInputMode(model::InputMode::PushToTalk));
+    settled(&shell).await;
+    fakes.keys.hold(Modifiers::NONE, &[Key::Mouse(4)]);
+    until("talking", || shell.talking()).await;
+    // A modifier in mid-sentence does not cut it.
+    fakes.keys.hold(Modifiers::SHIFT, &[Key::Mouse(4)]);
+    tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+    assert!(shell.talking());
+    let_go(&fakes).await;
+    until("not talking any more", || !shell.talking()).await;
+
+    // A toggle: Ctrl + Shift + M mutes, once.
+    fakes
+        .keys
+        .hold(Modifiers::CTRL.with(Modifiers::SHIFT), &[Key::Code(0x4D)]);
+    shows(&model, "muted", |state| state.me.muted).await;
+    tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+    assert!(model.snapshot().me.muted, "held: it toggles once");
+    let_go(&fakes).await;
+    until("the sound of muting", || {
+        fakes.cues.cues().contains(&Cue::Mute)
+    })
+    .await;
+    fakes
+        .keys
+        .hold(Modifiers::CTRL.with(Modifiers::SHIFT), &[Key::Code(0x4D)]);
+    shows(&model, "unmuted", |state| !state.me.muted).await;
+    let_go(&fakes).await;
+    until("the sound of unmuting", || {
+        fakes.cues.cues().contains(&Cue::Unmute)
+    })
+    .await;
+
+    // The Hotkeys page captures a new chord for "Toggle deafen": Alt + G.
+    assert_eq!(
+        shown_keys(&shell, model::HotkeyAction::ToggleDeafen).as_deref(),
+        Some("Ctrl + Shift + D")
+    );
+    model.dispatch(Command::CaptureHotkey(model::HotkeyAction::ToggleDeafen));
+    assert_eq!(
+        model.hotkeys().capturing,
+        Some(model::HotkeyAction::ToggleDeafen)
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+    fakes.keys.hold(Modifiers::ALT, &[Key::Code(0x47)]);
+    tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+    assert!(!model.snapshot().me.deafened, "a capture fires nothing");
+    let_go(&fakes).await;
+    until("the captured chord on the page", || {
+        shown_keys(&shell, model::HotkeyAction::ToggleDeafen).as_deref() == Some("Alt + G")
+    })
+    .await;
+    assert_eq!(model.hotkeys().capturing, None);
+    // The new chord works, and the old one no longer does.
+    fakes
+        .keys
+        .hold(Modifiers::CTRL.with(Modifiers::SHIFT), &[Key::Code(0x44)]);
+    tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+    assert!(!model.snapshot().me.deafened);
+    fakes.keys.hold(Modifiers::ALT, &[Key::Code(0x47)]);
+    shows(&model, "deafened", |state| state.me.deafened).await;
+    let_go(&fakes).await;
+    fakes.keys.hold(Modifiers::ALT, &[Key::Code(0x47)]);
+    shows(&model, "undeafened", |state| !state.me.deafened).await;
+    let_go(&fakes).await;
+    until("the sounds of deafening", || {
+        let cues = fakes.cues.cues();
+        cues.contains(&Cue::Deafen) && cues.contains(&Cue::Undeafen)
+    })
+    .await;
+    // The user takes the shortcut of the screen share away.
+    model.dispatch(Command::SetHotkey(
+        model::HotkeyAction::ToggleScreenShare,
+        None,
+    ));
+    // Both are in the database, in its own form.
+    let core = shell.core().expect("running");
+    let stored = |core: std::sync::Arc<parties_ui::live::LiveCore>| async move {
+        soon(core.with_store(|store| store.hotkey_settings().expect("readable")))
+            .await
+            .expect("the core is running")
+    };
+    let wanted = HotkeyBinding::Chord(chord(Modifiers::ALT, &[Key::Code(0x47)]));
+    let deadline = tokio::time::Instant::now() + support::STEP;
+    loop {
+        let hotkeys = stored(core.clone()).await;
+        if *hotkeys.binding(HotkeyAction::ToggleDeafen) == wanted
+            && *hotkeys.binding(HotkeyAction::ToggleScreenShare) == HotkeyBinding::Unset
+        {
+            assert_eq!(
+                *hotkeys.binding(HotkeyAction::PushToMute),
+                HotkeyBinding::Chord(chord(Modifiers::NONE, &[Key::Code(0x56)]))
+            );
+            assert_eq!(
+                *hotkeys.binding(HotkeyAction::ToggleMute),
+                HotkeyBinding::Default,
+                "what nobody touched stays the default"
+            );
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the shortcuts never reached the database"
+        );
+        tokio::time::sleep(support::POLL).await;
+    }
+    drop(core);
+
+    // ----- 4. Someone else comes into the room -----
+    model.dispatch(Command::SetAppSwitch(AppSwitch::NotifyRoomJoins, true));
+    settled(&shell).await;
+    assert!(
+        fakes.notifier.shown().is_empty(),
+        "nothing so far was worth a notification"
+    );
+    fakes.window.set_in_front(false);
+    owner
+        .ok(Body::JoinVoice(v2::JoinVoice {
+            channel_id: owner.voice_room(),
+            ..v2::JoinVoice::default()
+        }))
+        .await;
+    until("the sound of someone joining", || {
+        fakes.cues.cues().contains(&Cue::UserJoined)
+    })
+    .await;
+    until("the notification", || !fakes.notifier.shown().is_empty()).await;
+    let party = model.snapshot().party.name;
+    assert_eq!(
+        fakes.notifier.shown(),
+        [Notification {
+            title: party,
+            body: "Owner joined General".to_owned(),
+        }]
+    );
+    // With the window in front the same thing is only a sound.
+    fakes.window.set_in_front(true);
+    owner.ok(Body::LeaveVoice(v2::LeaveVoice {})).await;
+    until("the sound of someone leaving", || {
+        fakes.cues.cues().contains(&Cue::UserLeft)
+    })
+    .await;
+    owner
+        .ok(Body::JoinVoice(v2::JoinVoice {
+            channel_id: owner.voice_room(),
+            ..v2::JoinVoice::default()
+        }))
+        .await;
+    until("the second sound of someone joining", || {
+        fakes
+            .cues
+            .cues()
+            .iter()
+            .filter(|cue| **cue == Cue::UserJoined)
+            .count()
+            == 2
+    })
+    .await;
+    assert_eq!(fakes.notifier.shown().len(), 1);
+
+    // ----- 5. The tray, the close button, the logs, the autostart -----
+    // Without a tray icon a close quits, whatever the setting says.
+    model.dispatch(Command::SetAppSwitch(AppSwitch::CloseToTray, true));
+    assert!(shell.close_requested(), "no tray icon: the client ends");
+    assert!(fakes.window.visible());
+    shell.set_tray_available(true);
+    assert!(!shell.close_requested(), "the window goes to the tray");
+    assert!(!fakes.window.visible());
+    shell.tray_event(TrayEvent::Open);
+    assert!(fakes.window.visible());
+    model.dispatch(Command::SetAppSwitch(AppSwitch::CloseToTray, false));
+    assert!(
+        shell.close_requested(),
+        "the setting is off: the client ends"
+    );
+    // The menu of the tray.
+    shell.tray_event(TrayEvent::ToggleMute);
+    shows(&model, "muted from the tray", |state| state.me.muted).await;
+    shell.tray_event(TrayEvent::ToggleMute);
+    shows(&model, "unmuted from the tray", |state| !state.me.muted).await;
+    assert!(!fakes.window.has_quit());
+    shell.tray_event(TrayEvent::Quit);
+    assert!(fakes.window.has_quit());
+
+    model.dispatch(Command::OpenLogsFolder);
+    until("the logs folder", || !fakes.files.opened().is_empty()).await;
+    assert_eq!(fakes.files.opened(), [data.path().join("logs")]);
+
+    assert!(!fakes.autostart.enabled());
+    model.dispatch(Command::SetAppSwitch(AppSwitch::StartWithSystem, true));
+    until("the autostart entry", || fakes.autostart.enabled()).await;
+
+    // ----- 6. A clean stop and a second start -----
+    settled(&shell).await;
+    assert!(!fakes.cues.cues().contains(&Cue::ServerDisconnected));
+    soon(shell.stop()).await;
+    soon(shell.stop()).await;
+    assert!(shell.core().is_none(), "stopped");
+    assert!(shell.hotkeys_idle(), "nothing reads the keys any more");
+    // Commands after the stop do nothing and do not panic.
+    model.dispatch(Command::ToggleMute);
+    drop(shell);
+
+    let (seed, entropy) = keystore_secrets(data.path());
+    let secrets = Secrets {
+        words,
+        seed,
+        entropy,
+        code,
+        link,
+    };
+
+    let again = Fakes::new();
+    let shell = start(setup(data.path(), true), &again).await;
+    let model = shell.model();
+    let state = model.snapshot();
+    assert!(state.onboarding.is_none(), "the identity is there");
+    assert_eq!(state.me.name, "Mila");
+    assert_eq!(state.home.parties.len(), 1, "the party is there");
+    assert!(!state.home.identity.fingerprint.is_empty());
+    // The settings: the switches, the input mode, the shortcuts.
+    assert!(model.app().is_on(AppSwitch::StartWithSystem));
+    assert!(model.app().is_on(AppSwitch::NotifyRoomJoins));
+    assert!(!model.app().is_on(AppSwitch::CloseToTray));
+    assert_eq!(model.voice().input_mode, model::InputMode::PushToTalk);
+    assert_eq!(
+        shown_keys(&shell, model::HotkeyAction::ToggleDeafen).as_deref(),
+        Some("Alt + G")
+    );
+    assert_eq!(
+        shown_keys(&shell, model::HotkeyAction::ToggleScreenShare),
+        None
+    );
+    assert_eq!(
+        shown_keys(&shell, model::HotkeyAction::ToggleMute).as_deref(),
+        Some("Ctrl + Shift + M")
+    );
+    // The system is as the settings say: one write brings the new (fake)
+    // registry in line, and the link handler is registered again.
+    assert!(again.autostart.enabled());
+    assert_eq!(again.autostart.writes(), 1);
+    assert_eq!(again.links.registered(), 1);
+    // Push to talk is the input mode of the last run: its key works at
+    // once, without the page being touched.
+    let core = shell.core().expect("running");
+    let mode = soon(core.with_store(|store| store.voice_settings().expect("readable").input_mode))
+        .await
+        .expect("the core is running");
+    drop(core);
+    assert_eq!(mode, InputMode::PushToTalk);
+    again.keys.hold(Modifiers::NONE, &[Key::Mouse(4)]);
+    until("talking in the second run", || shell.talking()).await;
+    let_go(&again).await;
+    until("not talking in the second run", || !shell.talking()).await;
+
+    // The party connects again from its record: the key is pinned, and
+    // the member needs no code any more.
+    let party = state.home.parties[0].id;
+    model.dispatch(Command::ShowView(View::Party(party)));
+    shows(&model, "the party again", |state| {
+        matches!(state.switcher.view, View::Party(_)) && !state.voice_rooms.is_empty()
+    })
+    .await;
+    until("the sound of the connection in the second run", || {
+        again.cues.cues().contains(&Cue::ServerConnected)
+    })
+    .await;
+    soon(shell.stop()).await;
+
+    drop(owner);
+    server.shutdown().await;
+
+    // ----- 7. The log -----
+    assert_log_holds_no_secret(&secrets);
+}

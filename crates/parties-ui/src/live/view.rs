@@ -87,6 +87,8 @@ pub struct ViewState {
     pub hotkeys: Hotkeys,
     /// The camera preview of the Video and sharing page is asked for.
     pub camera_preview: bool,
+    /// What the shell says about updates; empty when it says nothing.
+    pub update: super::UpdateStatus,
     /// The picture being adjusted, while its dialog is open.
     pub crop: Option<PictureCrop>,
     /// The field whose list is open. What the list offers is the
@@ -284,6 +286,7 @@ impl ViewState {
             last_toast: 0,
             hotkeys: Hotkeys::defaults(),
             camera_preview: false,
+            update: super::UpdateStatus::default(),
             crop: None,
             open_list: None,
             chat_drawer: None,

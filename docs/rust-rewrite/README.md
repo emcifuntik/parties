@@ -51,9 +51,15 @@
 > module `live`: Home, the join and trust flow, a party with its rooms and
 > members, who is speaking, devices and levels, the party's settings; the
 > chat, pictures and video have no source in the engine yet). A client
-> engine joins a real server process in the server's tests. No executable
-> puts the window and the engine together yet. Measured with the test
-> kit, no
+> engine joins a real server process in the server's tests.
+> `apps/parties-desktop` is the client executable for Windows (`parties`):
+> it puts the engine, the client database, the audio devices and the
+> window together and adds the system's part (one client per data
+> directory, `parties://` links, autostart, the tray, notifications,
+> global shortcuts, file dialogs, the log). Its tests run it without a
+> screen against a server in the same process; the window, the tray and
+> the registry entries have not been tried by hand yet. Measured with the
+> test kit, no
 > stock congestion controller of the QUIC library passes all ten video
 > scenarios. A controller of our own for media is in `parties-transport`
 > as an opt-in profile: it passes nine of the ten in every run and the

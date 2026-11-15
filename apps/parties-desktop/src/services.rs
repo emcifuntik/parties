@@ -1,0 +1,653 @@
+//! What the shell asks of the operating system, each behind a small trait.
+//!
+//! "The shell knows the operating system"
+//! (`docs/rust-rewrite/08-client-design.md` section 1), and this module is
+//! where that knowledge is fenced in. Everything above it is written
+//! against these traits; [`crate::os`] implements them for Windows, and
+//! [`fake`] for tests. A shell for macOS is another set of implementations
+//! and nothing else: the composition ([`crate::shell`]) does not change.
+//!
+//! | Trait | What | Windows |
+//! |---|---|---|
+//! | [`Clipboard`] | Put a text on the clipboard | `arboard` |
+//! | [`FileDialogs`] | The system's open and save dialogs | `rfd` |
+//! | [`crate::hotkeys::KeySource`] | The keys that are down right now | `GetAsyncKeyState` |
+//! | [`Autostart`] | Start the client when the user signs in | The per-user `Run` key |
+//! | [`LinkHandler`] | Be the program that opens `parties://` links | `HKCU\Software\Classes\parties` |
+//! | [`Notifier`] | A notification of the system | A toast |
+//! | [`CueSink`] | Play an interface sound | An output stream of `parties-audio` |
+//! | [`FileManager`] | Show a folder | Explorer |
+//! | [`TimeZone`] | The user's offset from UTC at an instant | The `time` crate |
+//! | [`WindowControl`] | Show, hide and end the main window | lurq and three Win32 calls |
+//! | [`Updater`] | Look for a newer version | Nothing yet: [`NoUpdater`] |
+//!
+//! The tray is not here: its icon lives on the window's thread and is made
+//! by `main` ([`crate::os::tray`]); what it reports is a [`TrayEvent`] for
+//! [`crate::shell::Shell::tray_event`].
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use parties_audio::sounds::Cue;
+use parties_ui::live::UpdateStatus;
+
+use crate::hotkeys::KeySource;
+
+/// Why the system did not do what was asked. The text is the system's own
+/// description, for the log; it holds nothing of the user.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ServiceError {
+    /// There is no implementation for this system yet.
+    #[error("not available on this system")]
+    Unsupported,
+    /// The system reported a failure.
+    #[error("{0}")]
+    Failed(String),
+}
+
+impl ServiceError {
+    /// A failure with the system's description of it.
+    pub fn failed(error: impl core::fmt::Display) -> Self {
+        Self::Failed(error.to_string())
+    }
+}
+
+/// The clipboard.
+pub trait Clipboard: Send + Sync {
+    /// Replaces what the clipboard holds with `text`.
+    ///
+    /// # Errors
+    ///
+    /// What the system reports.
+    fn set_text(&self, text: &str) -> Result<(), ServiceError>;
+}
+
+/// The file dialogs of the system. Every method blocks until the user has
+/// answered, so the shell never calls one on the window's thread; `None`
+/// (or nothing) is the user closing the dialog.
+pub trait FileDialogs: Send + Sync {
+    /// A file to restore an identity from.
+    fn open_key_file(&self) -> Option<PathBuf>;
+
+    /// Where the recovery phrase is saved; `suggested` is the file name
+    /// the dialog starts with.
+    fn save_recovery_phrase(&self, suggested: &str) -> Option<PathBuf>;
+
+    /// A picture for a profile or a party. Nothing calls it yet: pictures
+    /// are not in the engine.
+    fn open_picture(&self) -> Option<PathBuf>;
+
+    /// Files to attach to a message. Nothing calls it yet: the chat is not
+    /// in the engine.
+    fn open_attachments(&self) -> Vec<PathBuf>;
+
+    /// Where a file of a message is saved. Nothing calls it yet.
+    fn save_download(&self, suggested: &str) -> Option<PathBuf>;
+}
+
+/// Starting the client when the user signs in to the system. Per user,
+/// without elevation.
+pub trait Autostart: Send + Sync {
+    /// Whether the system starts the client at sign-in.
+    ///
+    /// # Errors
+    ///
+    /// What the system reports.
+    fn is_enabled(&self) -> Result<bool, ServiceError>;
+
+    /// Makes the system start the client at sign-in, or not.
+    ///
+    /// # Errors
+    ///
+    /// What the system reports.
+    fn set_enabled(&self, enabled: bool) -> Result<(), ServiceError>;
+}
+
+/// Being the program the system opens `parties://` links with. Per user.
+pub trait LinkHandler: Send + Sync {
+    /// Registers this executable as the handler.
+    ///
+    /// # Errors
+    ///
+    /// What the system reports.
+    fn register(&self) -> Result<(), ServiceError>;
+}
+
+/// A notification of the system.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notification {
+    /// The headline: the party.
+    pub title: String,
+    /// What happened: "Mila joined Lobby".
+    pub body: String,
+}
+
+/// The notifications of the system.
+pub trait Notifier: Send + Sync {
+    /// Shows a notification.
+    ///
+    /// # Errors
+    ///
+    /// What the system reports.
+    fn notify(&self, notification: &Notification) -> Result<(), ServiceError>;
+}
+
+/// Where interface sounds are played.
+pub trait CueSink: Send + Sync {
+    /// Plays a cue at a volume given as a slider position, 0 to 2.
+    fn play(&self, cue: Cue, volume: f32);
+
+    /// The client ends: whatever plays is cut off and the device closed.
+    fn stop(&self) {}
+}
+
+/// The file manager of the system.
+pub trait FileManager: Send + Sync {
+    /// Opens a folder in the file manager.
+    ///
+    /// # Errors
+    ///
+    /// What the system reports.
+    fn open_folder(&self, path: &Path) -> Result<(), ServiceError>;
+}
+
+/// The time zone of the user.
+pub trait TimeZone: Send + Sync {
+    /// How far the user's clock is ahead of UTC at an instant, in seconds;
+    /// 0 when the system does not say.
+    fn offset_seconds(&self, unix_ms: i64) -> i32;
+}
+
+/// The main window, as far as the shell moves it.
+pub trait WindowControl: Send + Sync {
+    /// Shows the window; with `activate`, in front and with the focus.
+    fn show(&self, activate: bool);
+
+    /// Hides the window: it is in the tray only.
+    fn hide(&self);
+
+    /// Whether the window is the one the user is looking at.
+    fn is_in_front(&self) -> bool;
+
+    /// Whether a point of the screen is on a monitor that is plugged in.
+    fn on_screen(&self, x: i32, y: i32) -> bool;
+
+    /// Closes the window for good, which ends the client.
+    fn quit(&self);
+}
+
+/// Something that looks for newer versions. No updater exists yet
+/// (decision D-17); this is where one goes.
+pub trait Updater: Send + Sync {
+    /// What the App and notifications page says about updates.
+    fn status(&self) -> UpdateStatus;
+
+    /// Looks for a newer version now.
+    fn check(&self);
+}
+
+/// The updater of a client without one: it never looked, and it says so.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoUpdater;
+
+impl Updater for NoUpdater {
+    fn status(&self) -> UpdateStatus {
+        UpdateStatus {
+            state: "up to date".to_owned(),
+            last_checked: "never".to_owned(),
+        }
+    }
+
+    fn check(&self) {}
+}
+
+/// What the tray reports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrayEvent {
+    /// A click on the icon, or "Open Parties".
+    Open,
+    /// "Mute or unmute".
+    ToggleMute,
+    /// "Deafen or undeafen".
+    ToggleDeafen,
+    /// "Quit".
+    Quit,
+}
+
+/// Everything the shell asks of the system.
+pub struct Services {
+    /// The clipboard.
+    pub clipboard: Arc<dyn Clipboard>,
+    /// The file dialogs.
+    pub dialogs: Arc<dyn FileDialogs>,
+    /// The keys, for the global shortcuts; `None` runs without them.
+    pub keys: Option<Box<dyn KeySource>>,
+    /// The autostart entry.
+    pub autostart: Arc<dyn Autostart>,
+    /// The handler of `parties://` links.
+    pub links: Arc<dyn LinkHandler>,
+    /// The notifications.
+    pub notifier: Arc<dyn Notifier>,
+    /// The interface sounds.
+    pub cues: Arc<dyn CueSink>,
+    /// The file manager.
+    pub files: Arc<dyn FileManager>,
+    /// The time zone.
+    pub time_zone: Arc<dyn TimeZone>,
+    /// The main window.
+    pub window: Arc<dyn WindowControl>,
+    /// The updater.
+    pub updater: Arc<dyn Updater>,
+}
+
+impl core::fmt::Debug for Services {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Services")
+            .field("keys", &self.keys.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+pub mod fake {
+    //! The services as tests see them: they do nothing to the machine and
+    //! remember what they were asked.
+    //!
+    //! [`Fakes::new`] gives a [`Services`] made of them and keeps a handle
+    //! on each, so that a test reads what the shell did and plays the
+    //! system's part: holds keys down, answers a dialog, puts the window
+    //! in front.
+
+    use std::collections::BTreeSet;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
+    use parties_store::settings::{Key, Modifiers};
+
+    use super::*;
+
+    fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+        mutex.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A clipboard that keeps every text it was given.
+    #[derive(Debug, Default)]
+    pub struct FakeClipboard {
+        texts: Mutex<Vec<String>>,
+    }
+
+    impl FakeClipboard {
+        /// Every text that was copied, oldest first.
+        pub fn texts(&self) -> Vec<String> {
+            lock(&self.texts).clone()
+        }
+    }
+
+    impl Clipboard for FakeClipboard {
+        fn set_text(&self, text: &str) -> Result<(), ServiceError> {
+            lock(&self.texts).push(text.to_owned());
+            Ok(())
+        }
+    }
+
+    /// Dialogs a test answers ahead of time.
+    #[derive(Debug, Default)]
+    pub struct FakeDialogs {
+        /// What the next "open a key file" answers.
+        pub key_file: Mutex<Option<PathBuf>>,
+        /// What the next "save the recovery phrase" answers.
+        pub phrase_file: Mutex<Option<PathBuf>>,
+        asked: Mutex<Vec<&'static str>>,
+    }
+
+    impl FakeDialogs {
+        /// The dialogs that were opened, by name, oldest first.
+        pub fn asked(&self) -> Vec<&'static str> {
+            lock(&self.asked).clone()
+        }
+
+        fn ask(&self, dialog: &'static str) {
+            lock(&self.asked).push(dialog);
+        }
+    }
+
+    impl FileDialogs for FakeDialogs {
+        fn open_key_file(&self) -> Option<PathBuf> {
+            self.ask("key file");
+            lock(&self.key_file).take()
+        }
+
+        fn save_recovery_phrase(&self, _suggested: &str) -> Option<PathBuf> {
+            self.ask("recovery phrase");
+            lock(&self.phrase_file).take()
+        }
+
+        fn open_picture(&self) -> Option<PathBuf> {
+            self.ask("picture");
+            None
+        }
+
+        fn open_attachments(&self) -> Vec<PathBuf> {
+            self.ask("attachments");
+            Vec::new()
+        }
+
+        fn save_download(&self, _suggested: &str) -> Option<PathBuf> {
+            self.ask("download");
+            None
+        }
+    }
+
+    #[derive(Default)]
+    struct Held {
+        modifiers: Modifiers,
+        keys: BTreeSet<(bool, u32)>,
+    }
+
+    const fn id(key: Key) -> (bool, u32) {
+        match key {
+            Key::Code(code) => (false, code),
+            Key::Mouse(button) => (true, button as u32),
+        }
+    }
+
+    const fn key_of((mouse, code): (bool, u32)) -> Key {
+        if mouse {
+            // Made from a `u8` by `id`.
+            Key::Mouse(code as u8)
+        } else {
+            Key::Code(code)
+        }
+    }
+
+    /// A keyboard and a mouse a test presses. Clones share the keys: one
+    /// goes to the shell as its [`KeySource`], the test keeps the other.
+    #[derive(Clone, Default)]
+    pub struct FakeKeys {
+        held: Arc<Mutex<Held>>,
+    }
+
+    impl FakeKeys {
+        /// Holds exactly these keys and modifiers down.
+        pub fn hold(&self, modifiers: Modifiers, keys: &[Key]) {
+            let mut held = lock(&self.held);
+            held.modifiers = modifiers;
+            held.keys = keys.iter().copied().map(id).collect();
+        }
+
+        /// Lets go of everything.
+        pub fn release(&self) {
+            self.hold(Modifiers::NONE, &[]);
+        }
+    }
+
+    impl KeySource for FakeKeys {
+        fn modifiers(&mut self) -> Modifiers {
+            lock(&self.held).modifiers
+        }
+
+        fn is_down(&mut self, key: Key) -> bool {
+            lock(&self.held).keys.contains(&id(key))
+        }
+
+        fn all_down(&mut self, limit: usize) -> Vec<Key> {
+            lock(&self.held)
+                .keys
+                .iter()
+                .copied()
+                .map(key_of)
+                .take(limit)
+                .collect()
+        }
+    }
+
+    /// An autostart entry that is a flag.
+    #[derive(Debug, Default)]
+    pub struct FakeAutostart {
+        enabled: AtomicBool,
+        writes: AtomicU32,
+    }
+
+    impl FakeAutostart {
+        /// Whether the entry is there.
+        pub fn enabled(&self) -> bool {
+            self.enabled.load(Ordering::Acquire)
+        }
+
+        /// How often the entry was written or removed.
+        pub fn writes(&self) -> u32 {
+            self.writes.load(Ordering::Acquire)
+        }
+    }
+
+    impl Autostart for FakeAutostart {
+        fn is_enabled(&self) -> Result<bool, ServiceError> {
+            Ok(self.enabled())
+        }
+
+        fn set_enabled(&self, enabled: bool) -> Result<(), ServiceError> {
+            self.enabled.store(enabled, Ordering::Release);
+            self.writes.fetch_add(1, Ordering::AcqRel);
+            Ok(())
+        }
+    }
+
+    /// A link handler that counts its registrations.
+    #[derive(Debug, Default)]
+    pub struct FakeLinks {
+        registered: AtomicU32,
+    }
+
+    impl FakeLinks {
+        /// How often the handler was registered.
+        pub fn registered(&self) -> u32 {
+            self.registered.load(Ordering::Acquire)
+        }
+    }
+
+    impl LinkHandler for FakeLinks {
+        fn register(&self) -> Result<(), ServiceError> {
+            self.registered.fetch_add(1, Ordering::AcqRel);
+            Ok(())
+        }
+    }
+
+    /// Notifications that are kept, not shown.
+    #[derive(Debug, Default)]
+    pub struct FakeNotifier {
+        shown: Mutex<Vec<Notification>>,
+    }
+
+    impl FakeNotifier {
+        /// Every notification, oldest first.
+        pub fn shown(&self) -> Vec<Notification> {
+            lock(&self.shown).clone()
+        }
+    }
+
+    impl Notifier for FakeNotifier {
+        fn notify(&self, notification: &Notification) -> Result<(), ServiceError> {
+            lock(&self.shown).push(notification.clone());
+            Ok(())
+        }
+    }
+
+    /// Cues that are kept, not played.
+    #[derive(Debug, Default)]
+    pub struct FakeCues {
+        played: Mutex<Vec<(Cue, f32)>>,
+    }
+
+    impl FakeCues {
+        /// Every cue with its volume, oldest first.
+        pub fn played(&self) -> Vec<(Cue, f32)> {
+            lock(&self.played).clone()
+        }
+
+        /// The cues alone.
+        pub fn cues(&self) -> Vec<Cue> {
+            lock(&self.played).iter().map(|(cue, _)| *cue).collect()
+        }
+    }
+
+    impl CueSink for FakeCues {
+        fn play(&self, cue: Cue, volume: f32) {
+            lock(&self.played).push((cue, volume));
+        }
+    }
+
+    /// A file manager that keeps the folders it was asked to open.
+    #[derive(Debug, Default)]
+    pub struct FakeFiles {
+        opened: Mutex<Vec<PathBuf>>,
+    }
+
+    impl FakeFiles {
+        /// Every folder, oldest first.
+        pub fn opened(&self) -> Vec<PathBuf> {
+            lock(&self.opened).clone()
+        }
+    }
+
+    impl FileManager for FakeFiles {
+        fn open_folder(&self, path: &Path) -> Result<(), ServiceError> {
+            lock(&self.opened).push(path.to_owned());
+            Ok(())
+        }
+    }
+
+    /// A time zone with one offset all year.
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct FixedZone(pub i32);
+
+    impl TimeZone for FixedZone {
+        fn offset_seconds(&self, _unix_ms: i64) -> i32 {
+            self.0
+        }
+    }
+
+    /// A window that is three flags.
+    #[derive(Debug)]
+    pub struct FakeWindow {
+        visible: AtomicBool,
+        in_front: AtomicBool,
+        quit: AtomicBool,
+        shown: AtomicU32,
+    }
+
+    impl Default for FakeWindow {
+        fn default() -> Self {
+            Self {
+                visible: AtomicBool::new(true),
+                in_front: AtomicBool::new(true),
+                quit: AtomicBool::new(false),
+                shown: AtomicU32::new(0),
+            }
+        }
+    }
+
+    impl FakeWindow {
+        /// Whether the window is shown.
+        pub fn visible(&self) -> bool {
+            self.visible.load(Ordering::Acquire)
+        }
+
+        /// Whether the client was asked to end.
+        pub fn has_quit(&self) -> bool {
+            self.quit.load(Ordering::Acquire)
+        }
+
+        /// How often the window was brought to the front.
+        pub fn shown(&self) -> u32 {
+            self.shown.load(Ordering::Acquire)
+        }
+
+        /// Plays the user: another program is in front, or this one.
+        pub fn set_in_front(&self, in_front: bool) {
+            self.in_front.store(in_front, Ordering::Release);
+        }
+    }
+
+    impl WindowControl for FakeWindow {
+        fn show(&self, activate: bool) {
+            self.visible.store(true, Ordering::Release);
+            if activate {
+                self.in_front.store(true, Ordering::Release);
+                self.shown.fetch_add(1, Ordering::AcqRel);
+            }
+        }
+
+        fn hide(&self) {
+            self.visible.store(false, Ordering::Release);
+            self.in_front.store(false, Ordering::Release);
+        }
+
+        fn is_in_front(&self) -> bool {
+            self.in_front.load(Ordering::Acquire)
+        }
+
+        fn on_screen(&self, x: i32, y: i32) -> bool {
+            // One monitor of 1920 by 1080 at the origin.
+            (0..1920).contains(&x) && (0..1080).contains(&y)
+        }
+
+        fn quit(&self) {
+            self.quit.store(true, Ordering::Release);
+        }
+    }
+
+    /// The fake services, each with a handle for the test.
+    #[derive(Clone, Default)]
+    pub struct Fakes {
+        /// The clipboard.
+        pub clipboard: Arc<FakeClipboard>,
+        /// The file dialogs.
+        pub dialogs: Arc<FakeDialogs>,
+        /// The keyboard and the mouse.
+        pub keys: FakeKeys,
+        /// The autostart entry.
+        pub autostart: Arc<FakeAutostart>,
+        /// The link handler.
+        pub links: Arc<FakeLinks>,
+        /// The notifications.
+        pub notifier: Arc<FakeNotifier>,
+        /// The interface sounds.
+        pub cues: Arc<FakeCues>,
+        /// The file manager.
+        pub files: Arc<FakeFiles>,
+        /// The main window.
+        pub window: Arc<FakeWindow>,
+    }
+
+    impl Fakes {
+        /// A new set of fakes.
+        #[must_use]
+        pub fn new() -> Self {
+            Self::default()
+        }
+
+        /// The services a shell is started with: these fakes, a time zone
+        /// of `offset_seconds`, and no updater.
+        #[must_use]
+        pub fn services(&self, offset_seconds: i32) -> Services {
+            Services {
+                clipboard: self.clipboard.clone(),
+                dialogs: self.dialogs.clone(),
+                keys: Some(Box::new(self.keys.clone())),
+                autostart: self.autostart.clone(),
+                links: self.links.clone(),
+                notifier: self.notifier.clone(),
+                cues: self.cues.clone(),
+                files: self.files.clone(),
+                time_zone: Arc::new(FixedZone(offset_seconds)),
+                window: self.window.clone(),
+                updater: Arc::new(NoUpdater),
+            }
+        }
+    }
+
+    impl core::fmt::Debug for Fakes {
+        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+            f.debug_struct("Fakes").finish_non_exhaustive()
+        }
+    }
+}

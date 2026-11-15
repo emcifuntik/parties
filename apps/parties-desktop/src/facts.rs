@@ -1,0 +1,566 @@
+//! What the shell follows of the engine, and what it makes of a change: a
+//! cue, a notification.
+//!
+//! The engine publishes state, not events. The shell keeps the few facts
+//! of each session it cares about ([`SessionFacts`]) and compares them
+//! with the facts before ([`changes`]): what differs is a [`Happening`].
+//! All of it is plain data and pure functions; the task that reads the
+//! engine is in [`crate::shell`].
+//!
+//! # When a cue plays
+//!
+//! As the C++ client plays them (`AppCore`, `bridge_.play_sound`):
+//!
+//! | Happening | Cue |
+//! |---|---|
+//! | A session is signed in (the first time, or again after a loss) | `ServerConnected` |
+//! | A session lost its connection, or was disconnected | `ServerDisconnected` |
+//! | The user is in a voice room, or in another one | `JoinChannel` |
+//! | The user left their voice room and the session is still connected | `LeaveChannel` |
+//! | Someone came into the user's room | `UserJoined` |
+//! | Someone left it | `UserLeft` |
+//! | The user muted or unmuted | `Mute`, `Unmute` |
+//! | The user deafened or undeafened (it says nothing about mute then) | `Deafen`, `Undeafen` |
+//! | Someone in the user's room started a screen share or a camera | `StreamStarted` |
+//!
+//! `ViewerJoined` is never played: the engine has no video yet, so nobody
+//! can watch the user. Cues play at the notification volume of the
+//! settings; at volume 0 none plays ([`cue_volume`]).
+//!
+//! # When a notification is shown
+//!
+//! Only while the window is not the one in front, and only for what the
+//! App settings ask for ([`notification`]): someone joined the user's room
+//! ("Notify when someone joins my room"), a stream started ("Notify when a
+//! stream goes live"). A mention has no event in the engine yet (the chat
+//! is not in it): the switch is read and nothing ever asks.
+//!
+//! Names in a notification are text of a server: they are shown as names,
+//! shortened to [`MAX_NAME_CHARS`], and never logged.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use parties_audio::sounds::Cue;
+use parties_core::SessionState;
+use parties_proto::v2::TrackKind;
+
+use crate::services::Notification;
+
+/// The most characters of a name a notification shows.
+pub const MAX_NAME_CHARS: usize = 48;
+
+/// The voice room the user is in.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Room {
+    /// The id of the channel.
+    pub id: u64,
+    /// Its name. Text of the server.
+    pub name: String,
+    /// The others in the room: the session id of each voice state, and the
+    /// name of its member.
+    pub others: BTreeMap<u64, String>,
+    /// The screens and cameras the others share: the id of each track, and
+    /// the name of who shares it.
+    pub streams: BTreeMap<u32, String>,
+}
+
+/// What the shell follows of one session.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SessionFacts {
+    /// Signed in right now.
+    pub connected: bool,
+    /// The name of the party. Text of the server.
+    pub party: String,
+    /// The voice room the user is in, while connected.
+    pub room: Option<Room>,
+    /// The user muted themselves.
+    pub muted: bool,
+    /// The user deafened themselves.
+    pub deafened: bool,
+}
+
+/// The facts of every session, by the engine's id of the session.
+pub type Facts = BTreeMap<u32, SessionFacts>;
+
+/// A name of a server, shortened for a notification.
+fn shown(name: &str) -> String {
+    name.chars().take(MAX_NAME_CHARS).collect()
+}
+
+/// The facts of a session's state.
+#[must_use]
+pub fn of_session(state: &SessionState) -> SessionFacts {
+    let connected = state.connection.is_connected();
+    let name_of = |user_id: u64| {
+        state
+            .members
+            .get(user_id)
+            .map_or_else(String::new, |member| {
+                if member.nickname.is_empty() {
+                    shown(&member.display_name)
+                } else {
+                    shown(&member.nickname)
+                }
+            })
+    };
+    // While the connection is down the mirror holds the room as it was:
+    // the user is in none until the session is back.
+    let own = connected
+        .then(|| state.voice_states.get(state.server_session_id))
+        .flatten();
+    let room = own.map(|own| {
+        let id = own.channel_id;
+        Room {
+            id,
+            name: state
+                .channels
+                .get(id)
+                .map_or_else(String::new, |channel| shown(&channel.name)),
+            others: state
+                .voice_states
+                .values()
+                .filter(|voice| voice.channel_id == id && voice.session_id != own.session_id)
+                .map(|voice| (voice.session_id, name_of(voice.user_id)))
+                .collect(),
+            streams: state
+                .tracks
+                .values()
+                .filter(|track| {
+                    track.channel_id == id
+                        && track.session_id != own.session_id
+                        && matches!(
+                            TrackKind::try_from(track.kind),
+                            Ok(TrackKind::Screen | TrackKind::Camera)
+                        )
+                })
+                .map(|track| (track.id, name_of(track.user_id)))
+                .collect(),
+        }
+    });
+    SessionFacts {
+        connected,
+        party: shown(&state.settings.name),
+        room,
+        muted: state.voice.muted,
+        deafened: state.voice.deafened,
+    }
+}
+
+/// Something that happened, as the difference of two sets of facts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Happening {
+    /// A session is signed in.
+    Connected,
+    /// A session is no longer connected.
+    Disconnected,
+    /// The user is in a voice room now.
+    JoinedRoom,
+    /// The user left their voice room.
+    LeftRoom,
+    /// Others came into the user's room.
+    OthersJoined {
+        /// The party.
+        party: String,
+        /// The room.
+        room: String,
+        /// Who came, by name.
+        names: Vec<String>,
+    },
+    /// Others left the user's room.
+    OthersLeft,
+    /// The user muted (`true`) or unmuted.
+    Muted(bool),
+    /// The user deafened (`true`) or undeafened.
+    Deafened(bool),
+    /// Others in the user's room started to share a screen or a camera.
+    StreamsStarted {
+        /// The party.
+        party: String,
+        /// The room.
+        room: String,
+        /// Who shares, by name.
+        names: Vec<String>,
+    },
+}
+
+/// What happened between two sets of facts, session by session.
+#[must_use]
+pub fn changes(before: &Facts, after: &Facts) -> Vec<Happening> {
+    let mut happened = Vec::new();
+    let ids: BTreeSet<u32> = before.keys().chain(after.keys()).copied().collect();
+    let gone = SessionFacts::default();
+    for id in ids {
+        let old = before.get(&id).unwrap_or(&gone);
+        let new = after.get(&id).unwrap_or(&gone);
+        match (old.connected, new.connected) {
+            (false, true) => happened.push(Happening::Connected),
+            (true, false) => {
+                // The room went with the connection: one sound, not two.
+                happened.push(Happening::Disconnected);
+                continue;
+            }
+            _ => {}
+        }
+        match (&old.room, &new.room) {
+            (None, Some(_)) => happened.push(Happening::JoinedRoom),
+            (Some(_), None) => happened.push(Happening::LeftRoom),
+            (Some(was), Some(now)) if was.id != now.id => happened.push(Happening::JoinedRoom),
+            (Some(was), Some(now)) => {
+                let came: Vec<String> = now
+                    .others
+                    .iter()
+                    .filter(|(session, _)| !was.others.contains_key(session))
+                    .map(|(_, name)| name.clone())
+                    .collect();
+                if !came.is_empty() {
+                    happened.push(Happening::OthersJoined {
+                        party: new.party.clone(),
+                        room: now.name.clone(),
+                        names: came,
+                    });
+                }
+                if was
+                    .others
+                    .keys()
+                    .any(|session| !now.others.contains_key(session))
+                {
+                    happened.push(Happening::OthersLeft);
+                }
+                let live: Vec<String> = now
+                    .streams
+                    .iter()
+                    .filter(|(track, _)| !was.streams.contains_key(track))
+                    .map(|(_, name)| name.clone())
+                    .collect();
+                if !live.is_empty() {
+                    happened.push(Happening::StreamsStarted {
+                        party: new.party.clone(),
+                        room: now.name.clone(),
+                        names: live,
+                    });
+                }
+            }
+            (None, None) => {}
+        }
+        if old.connected && new.connected {
+            // Deafening mutes as well: one sound says it.
+            if old.deafened != new.deafened {
+                happened.push(Happening::Deafened(new.deafened));
+            } else if old.muted != new.muted {
+                happened.push(Happening::Muted(new.muted));
+            }
+        }
+    }
+    happened
+}
+
+/// The cue of a happening.
+#[must_use]
+pub const fn cue(happening: &Happening) -> Cue {
+    match happening {
+        Happening::Connected => Cue::ServerConnected,
+        Happening::Disconnected => Cue::ServerDisconnected,
+        Happening::JoinedRoom => Cue::JoinChannel,
+        Happening::LeftRoom => Cue::LeaveChannel,
+        Happening::OthersJoined { .. } => Cue::UserJoined,
+        Happening::OthersLeft => Cue::UserLeft,
+        Happening::Muted(true) => Cue::Mute,
+        Happening::Muted(false) => Cue::Unmute,
+        Happening::Deafened(true) => Cue::Deafen,
+        Happening::Deafened(false) => Cue::Undeafen,
+        Happening::StreamsStarted { .. } => Cue::StreamStarted,
+    }
+}
+
+/// The volume cues play at, as a slider position from 0 to 2, from the
+/// notification volume of the settings in percent; `None` when the volume
+/// is 0, which plays nothing.
+#[must_use]
+pub fn cue_volume(notification_volume: u16) -> Option<f32> {
+    let percent = notification_volume.min(*parties_store::settings::VOLUME_RANGE.end());
+    (percent > 0).then(|| f32::from(percent) / 100.0)
+}
+
+/// Which notifications the App settings ask for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NotifyFor {
+    /// "Notify when someone mentions me". Nothing can ask yet.
+    pub mentions: bool,
+    /// "Notify when someone joins my room".
+    pub room_joins: bool,
+    /// "Notify when a stream goes live".
+    pub streams: bool,
+}
+
+/// "Mila", "Mila and Juno", "Mila and 2 others".
+fn people(names: &[String]) -> String {
+    let name = |index: usize| match names.get(index) {
+        Some(name) if !name.is_empty() => name.clone(),
+        _ => "Someone".to_owned(),
+    };
+    match names.len() {
+        0 | 1 => name(0),
+        2 => format!("{} and {}", name(0), name(1)),
+        more => format!("{} and {} others", name(0), more - 1),
+    }
+}
+
+/// The notification of a happening, if the settings ask for one and the
+/// window is not the one the user is looking at.
+#[must_use]
+pub fn notification(
+    happening: &Happening,
+    wanted: NotifyFor,
+    window_in_front: bool,
+) -> Option<Notification> {
+    if window_in_front {
+        return None;
+    }
+    let (party, body) = match happening {
+        Happening::OthersJoined { party, room, names } if wanted.room_joins => {
+            (party, format!("{} joined {room}", people(names)))
+        }
+        Happening::StreamsStarted { party, room, names } if wanted.streams => {
+            (party, format!("{} went live in {room}", people(names)))
+        }
+        _ => return None,
+    };
+    Some(Notification {
+        title: if party.is_empty() {
+            "Parties".to_owned()
+        } else {
+            party.clone()
+        },
+        body,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn room(id: u64, others: &[(u64, &str)], streams: &[(u32, &str)]) -> Room {
+        Room {
+            id,
+            name: format!("Room {id}"),
+            others: others
+                .iter()
+                .map(|(session, name)| (*session, (*name).to_owned()))
+                .collect(),
+            streams: streams
+                .iter()
+                .map(|(track, name)| (*track, (*name).to_owned()))
+                .collect(),
+        }
+    }
+
+    fn session(room: Option<Room>) -> SessionFacts {
+        SessionFacts {
+            connected: true,
+            party: "Night Shift".to_owned(),
+            room,
+            muted: false,
+            deafened: false,
+        }
+    }
+
+    fn one(facts: SessionFacts) -> Facts {
+        Facts::from([(1, facts)])
+    }
+
+    fn cues(before: &Facts, after: &Facts) -> Vec<Cue> {
+        changes(before, after).iter().map(cue).collect()
+    }
+
+    #[test]
+    fn nothing_changed_is_nothing() {
+        let facts = one(session(Some(room(5, &[(2, "Juno")], &[]))));
+        assert_eq!(changes(&facts, &facts), []);
+        assert_eq!(changes(&Facts::new(), &Facts::new()), []);
+    }
+
+    #[test]
+    fn connecting_and_losing_the_connection_each_have_their_sound() {
+        let connected = one(session(None));
+        assert_eq!(cues(&Facts::new(), &connected), [Cue::ServerConnected]);
+        // Lost while in a room: the disconnect says it all.
+        let in_room = one(session(Some(room(5, &[], &[]))));
+        let lost = one(SessionFacts {
+            connected: false,
+            room: None,
+            ..session(None)
+        });
+        assert_eq!(cues(&in_room, &lost), [Cue::ServerDisconnected]);
+        // Back again, and back in the room.
+        assert_eq!(
+            cues(&lost, &in_room),
+            [Cue::ServerConnected, Cue::JoinChannel]
+        );
+        // The session was removed altogether.
+        assert_eq!(cues(&in_room, &Facts::new()), [Cue::ServerDisconnected]);
+        // A session that never signed in makes no sound when it goes.
+        assert_eq!(cues(&lost, &Facts::new()), []);
+    }
+
+    #[test]
+    fn rooms_have_a_sound_for_coming_going_and_moving() {
+        let none = one(session(None));
+        let five = one(session(Some(room(5, &[(2, "Juno")], &[]))));
+        let six = one(session(Some(room(6, &[], &[]))));
+        assert_eq!(cues(&none, &five), [Cue::JoinChannel]);
+        assert_eq!(cues(&five, &none), [Cue::LeaveChannel]);
+        // Moving: who was in the old room is not "left".
+        assert_eq!(cues(&five, &six), [Cue::JoinChannel]);
+    }
+
+    #[test]
+    fn others_coming_and_going_are_one_sound_each_however_many() {
+        let alone = one(session(Some(room(5, &[], &[]))));
+        let two = one(session(Some(room(5, &[(2, "Juno"), (3, "Ravi")], &[]))));
+        let other_two = one(session(Some(room(5, &[(3, "Ravi"), (4, "Sol")], &[]))));
+        assert_eq!(
+            changes(&alone, &two),
+            [Happening::OthersJoined {
+                party: "Night Shift".to_owned(),
+                room: "Room 5".to_owned(),
+                names: vec!["Juno".to_owned(), "Ravi".to_owned()],
+            }]
+        );
+        assert_eq!(cues(&two, &alone), [Cue::UserLeft]);
+        assert_eq!(cues(&two, &other_two), [Cue::UserJoined, Cue::UserLeft]);
+    }
+
+    #[test]
+    fn mute_and_deafen_say_one_thing_at_a_time() {
+        let plain = one(session(None));
+        let muted = one(SessionFacts {
+            muted: true,
+            ..session(None)
+        });
+        let deafened = one(SessionFacts {
+            muted: true,
+            deafened: true,
+            ..session(None)
+        });
+        assert_eq!(cues(&plain, &muted), [Cue::Mute]);
+        assert_eq!(cues(&muted, &plain), [Cue::Unmute]);
+        assert_eq!(cues(&plain, &deafened), [Cue::Deafen]);
+        assert_eq!(cues(&deafened, &plain), [Cue::Undeafen]);
+        assert_eq!(cues(&muted, &deafened), [Cue::Deafen]);
+        // Signing in muted is not muting.
+        assert_eq!(cues(&Facts::new(), &muted), [Cue::ServerConnected]);
+    }
+
+    #[test]
+    fn a_stream_that_starts_in_the_room_has_its_sound() {
+        let quiet = one(session(Some(room(5, &[(2, "Juno")], &[]))));
+        let live = one(session(Some(room(5, &[(2, "Juno")], &[(9, "Juno")]))));
+        assert_eq!(cues(&quiet, &live), [Cue::StreamStarted]);
+        assert_eq!(cues(&live, &quiet), [], "a stream that ends is silent");
+    }
+
+    #[test]
+    fn sessions_are_compared_one_by_one() {
+        let before = Facts::from([(1, session(None)), (2, session(None))]);
+        let after = Facts::from([
+            (1, session(Some(room(5, &[], &[])))),
+            (
+                2,
+                SessionFacts {
+                    connected: false,
+                    ..session(None)
+                },
+            ),
+        ]);
+        assert_eq!(
+            cues(&before, &after),
+            [Cue::JoinChannel, Cue::ServerDisconnected]
+        );
+    }
+
+    #[test]
+    fn the_volume_of_the_settings_is_the_volume_of_the_cues() {
+        assert_eq!(cue_volume(0), None);
+        assert_eq!(cue_volume(100), Some(1.0));
+        assert_eq!(cue_volume(50), Some(0.5));
+        assert_eq!(cue_volume(200), Some(2.0));
+        assert_eq!(cue_volume(9000), Some(2.0), "never above the range");
+    }
+
+    #[test]
+    fn a_notification_needs_its_switch_and_a_window_that_is_not_in_front() {
+        let joined = Happening::OthersJoined {
+            party: "Night Shift".to_owned(),
+            room: "Lobby".to_owned(),
+            names: vec!["Mila".to_owned()],
+        };
+        let live = Happening::StreamsStarted {
+            party: String::new(),
+            room: "Lobby".to_owned(),
+            names: vec!["Mila".to_owned(), "Juno".to_owned(), String::new()],
+        };
+        let all = NotifyFor {
+            mentions: true,
+            room_joins: true,
+            streams: true,
+        };
+        assert_eq!(
+            notification(&joined, all, false),
+            Some(Notification {
+                title: "Night Shift".to_owned(),
+                body: "Mila joined Lobby".to_owned(),
+            })
+        );
+        assert_eq!(
+            notification(&live, all, false),
+            Some(Notification {
+                title: "Parties".to_owned(),
+                body: "Mila and 2 others went live in Lobby".to_owned(),
+            })
+        );
+        // The window is in front: the user sees it happen.
+        assert_eq!(notification(&joined, all, true), None);
+        // Each has its own switch.
+        let only_streams = NotifyFor {
+            streams: true,
+            ..NotifyFor::default()
+        };
+        assert_eq!(notification(&joined, only_streams, false), None);
+        assert!(notification(&live, only_streams, false).is_some());
+        assert_eq!(notification(&live, NotifyFor::default(), false), None);
+        // What has no notification never gets one.
+        for quiet in [
+            Happening::Connected,
+            Happening::Disconnected,
+            Happening::JoinedRoom,
+            Happening::LeftRoom,
+            Happening::OthersLeft,
+            Happening::Muted(true),
+            Happening::Deafened(false),
+        ] {
+            assert_eq!(notification(&quiet, all, false), None, "{quiet:?}");
+        }
+    }
+
+    #[test]
+    fn people_are_named_or_counted() {
+        let names = |names: &[&str]| -> Vec<String> {
+            names.iter().map(|name| (*name).to_owned()).collect()
+        };
+        assert_eq!(people(&names(&["Mila"])), "Mila");
+        assert_eq!(people(&names(&["Mila", "Juno"])), "Mila and Juno");
+        assert_eq!(
+            people(&names(&["Mila", "Juno", "Sol"])),
+            "Mila and 2 others"
+        );
+        assert_eq!(people(&names(&[""])), "Someone");
+        assert_eq!(people(&[]), "Someone");
+    }
+
+    #[test]
+    fn a_name_is_shortened() {
+        let long = "x".repeat(500);
+        assert_eq!(shown(&long).chars().count(), MAX_NAME_CHARS);
+        assert_eq!(shown("Mila"), "Mila");
+    }
+}

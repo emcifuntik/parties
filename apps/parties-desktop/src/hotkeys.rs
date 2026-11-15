@@ -1,0 +1,1173 @@
+//! Global shortcuts: push to talk and the others, while any program has
+//! the focus.
+//!
+//! # How keys are read
+//!
+//! The state of the keys is *polled*, every [`POLL_INTERVAL`], as the C++
+//! client does (`App::poll_hotkeys`, `GetAsyncKeyState`). Polling is what
+//! works while a full-screen game has the focus and what gives a key going
+//! up as well as down, which push to talk needs; a registered system
+//! hotkey gives neither a bare key nor its release. The operating system
+//! is behind [`KeySource`]; everything else here is plain logic that takes
+//! the keys and the time as arguments.
+//!
+//! # The rules, from `client/include/client/hotkey_combo.h`
+//!
+//! - **Held actions** (push to talk, push to mute): the chord engages when
+//!   its keys are down together with at least its modifiers, and once
+//!   engaged it stays engaged until one of its keys is released. Games
+//!   bind Shift, Ctrl and Alt to sprint, crouch and walk: pressing or
+//!   releasing a modifier in mid-sentence never cuts the transmission.
+//! - **Toggles** fire on the press of the exact chord: `M` does not toggle
+//!   while a capital `M` is typed, and Ctrl+M does not fire a plain `M`.
+//! - **Push to talk** stays open for the release delay of the settings
+//!   after the key went up.
+//!
+//! # Capturing a chord
+//!
+//! The Hotkeys page asks for the next keys the user presses. As in the
+//! C++: the largest set of keys held at once is the chord, with the
+//! modifiers held at that moment, and it is taken when every key is up
+//! again. Escape cancels. The left and right mouse buttons are not taken:
+//! they are what the user clicks the page with.
+//!
+//! # Key codes
+//!
+//! A [`Key::Code`] is the code of the system that captured it
+//! (`parties_store::settings`): a virtual-key code on Windows. The names
+//! in [`key_label`] and the chords of a new installation
+//! ([`default_chord`]) are for those codes; a shell for another system
+//! brings its own table.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use parties_store::limits::MAX_CHORD_KEYS;
+use parties_store::settings::{
+    Chord, HotkeyAction, HotkeyBinding, HotkeySettings, InputMode, Key, Modifiers,
+};
+
+/// How often the keys are read while a shortcut is registered or a chord
+/// is being captured: the cadence of the C++ client's message loop.
+pub const POLL_INTERVAL: Duration = Duration::from_millis(8);
+
+/// The most keys a capture looks at in one reading. More than a chord
+/// holds, so that a hand on the keyboard does not hide the keys that
+/// matter.
+pub const MAX_KEYS_READ: usize = 8;
+
+/// Virtual-key codes this module names.
+pub mod vk {
+    /// Escape: cancels a capture.
+    pub const ESCAPE: u32 = 0x1B;
+    /// `D`.
+    pub const D: u32 = 0x44;
+    /// `M`.
+    pub const M: u32 = 0x4D;
+    /// `S`.
+    pub const S: u32 = 0x53;
+    /// F1; the function keys follow it.
+    pub const F1: u32 = 0x70;
+    /// F3.
+    pub const F3: u32 = 0x72;
+}
+
+/// The keys of the machine, as they are right now.
+///
+/// An implementation reads the system; the fake of the tests is a set the
+/// test writes.
+pub trait KeySource: Send {
+    /// The modifier keys that are down.
+    fn modifiers(&mut self) -> Modifiers;
+
+    /// Whether a key or a mouse button is down.
+    fn is_down(&mut self, key: Key) -> bool;
+
+    /// Every key and mouse button that is down, modifiers left out, at
+    /// most `limit` of them. Only a capture asks for it.
+    fn all_down(&mut self, limit: usize) -> Vec<Key>;
+}
+
+/// The chord an action has in a new installation: the keys the Hotkeys
+/// page of the window shows as its defaults
+/// (`parties_ui::model::HotkeyAction::default_keys`).
+#[must_use]
+pub fn default_chord(action: HotkeyAction) -> Option<Chord> {
+    let ctrl_shift = Modifiers::CTRL.with(Modifiers::SHIFT);
+    match action {
+        HotkeyAction::PushToTalk => Chord::new(Modifiers::NONE, &[Key::Mouse(4)]),
+        HotkeyAction::ToggleMute => Chord::new(ctrl_shift, &[Key::Code(vk::M)]),
+        HotkeyAction::ToggleDeafen => Chord::new(ctrl_shift, &[Key::Code(vk::D)]),
+        HotkeyAction::ToggleScreenShare => Chord::new(ctrl_shift, &[Key::Code(vk::S)]),
+        HotkeyAction::DiagnosticsOverlay => Chord::new(ctrl_shift, &[Key::Code(vk::F3)]),
+        HotkeyAction::ToggleCamera | HotkeyAction::PushToMute => None,
+    }
+}
+
+/// The chord an action is bound to: the user's, the default one, or none.
+#[must_use]
+pub fn chord_of(settings: &HotkeySettings, action: HotkeyAction) -> Option<Chord> {
+    match settings.binding(action) {
+        HotkeyBinding::Default => default_chord(action),
+        HotkeyBinding::Unset => None,
+        HotkeyBinding::Chord(chord) => Some(chord.clone()),
+    }
+}
+
+/// A shortcut that is watched for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Binding {
+    /// What it does.
+    pub action: HotkeyAction,
+    /// The keys.
+    pub chord: Chord,
+}
+
+/// The shortcuts to watch for, given the settings and the input mode.
+///
+/// Push to talk is watched only while the input mode is push to talk, and
+/// push to mute only while it is voice activity: the Hotkeys page says so
+/// under each. Every other action that has a chord is watched.
+#[must_use]
+pub fn registered(settings: &HotkeySettings, input_mode: InputMode) -> Vec<Binding> {
+    HotkeyAction::ALL
+        .iter()
+        .copied()
+        .filter(|action| match action {
+            HotkeyAction::PushToTalk => input_mode == InputMode::PushToTalk,
+            HotkeyAction::PushToMute => input_mode == InputMode::VoiceActivity,
+            _ => true,
+        })
+        .filter_map(|action| chord_of(settings, action).map(|chord| Binding { action, chord }))
+        .collect()
+}
+
+/// Whether an action is held (push to talk, push to mute) and not a
+/// toggle.
+#[must_use]
+pub const fn is_held(action: HotkeyAction) -> bool {
+    matches!(action, HotkeyAction::PushToTalk | HotkeyAction::PushToMute)
+}
+
+/// `hold_combo_active` of the C++: whether a held chord is engaged.
+#[must_use]
+pub fn hold_active(was_active: bool, keys_down: bool, modifiers: Modifiers, chord: &Chord) -> bool {
+    keys_down && (was_active || modifiers.contains(chord.modifiers()))
+}
+
+/// `toggle_combo_down` of the C++: whether the exact chord is down.
+#[must_use]
+pub fn toggle_down(keys_down: bool, modifiers: Modifiers, chord: &Chord) -> bool {
+    keys_down && modifiers == chord.modifiers()
+}
+
+/// The name of a key, as the Hotkeys page shows it.
+#[must_use]
+pub fn key_label(key: Key) -> String {
+    let code = match key {
+        Key::Mouse(1) => return "Left click".to_owned(),
+        Key::Mouse(2) => return "Right click".to_owned(),
+        Key::Mouse(3) => return "Middle click".to_owned(),
+        Key::Mouse(button) => return format!("Mouse {button}"),
+        Key::Code(code) => code,
+    };
+    let named = match code {
+        0x08 => "Backspace",
+        0x09 => "Tab",
+        0x0D => "Enter",
+        0x13 => "Pause",
+        0x14 => "Caps Lock",
+        0x1B => "Esc",
+        0x20 => "Space",
+        0x21 => "Page Up",
+        0x22 => "Page Down",
+        0x23 => "End",
+        0x24 => "Home",
+        0x25 => "Left",
+        0x26 => "Up",
+        0x27 => "Right",
+        0x28 => "Down",
+        0x2C => "Print Screen",
+        0x2D => "Insert",
+        0x2E => "Delete",
+        0x6A => "Num *",
+        0x6B => "Num +",
+        0x6D => "Num -",
+        0x6E => "Num .",
+        0x6F => "Num /",
+        0x90 => "Num Lock",
+        0x91 => "Scroll Lock",
+        0xBA => ";",
+        0xBB => "=",
+        0xBC => ",",
+        0xBD => "-",
+        0xBE => ".",
+        0xBF => "/",
+        0xC0 => "`",
+        0xDB => "[",
+        0xDC => "\\",
+        0xDD => "]",
+        0xDE => "'",
+        _ => "",
+    };
+    if !named.is_empty() {
+        return named.to_owned();
+    }
+    match code {
+        // Digits and letters have the code of their character.
+        0x30..=0x39 | 0x41..=0x5A => char::from_u32(code).map_or_else(String::new, String::from),
+        0x60..=0x69 => format!("Num {}", code - 0x60),
+        0x70..=0x87 => format!("F{}", code - vk::F1 + 1),
+        _ => format!("Key {code}"),
+    }
+}
+
+/// A chord as the Hotkeys page shows it: "Ctrl + Shift + M", "Mouse 4".
+#[must_use]
+pub fn label(chord: &Chord) -> String {
+    let modifiers = chord.modifiers();
+    let names = [
+        (Modifiers::CTRL, "Ctrl"),
+        (Modifiers::SHIFT, "Shift"),
+        (Modifiers::ALT, "Alt"),
+        (Modifiers::META, "Win"),
+    ];
+    let mut parts: Vec<String> = names
+        .into_iter()
+        .filter(|(modifier, _)| modifiers.contains(*modifier))
+        .map(|(_, name)| name.to_owned())
+        .collect();
+    parts.extend(chord.keys().iter().copied().map(key_label));
+    parts.join(" + ")
+}
+
+/// What the shortcuts say happened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HotkeyEvent {
+    /// Push to talk: the microphone opens (`true`) or closes.
+    Talking(bool),
+    /// Push to mute: its key went down (`true`) or up.
+    PushToMute(bool),
+    /// A toggle was pressed.
+    Toggle(HotkeyAction),
+}
+
+/// Follows the keys and says what the shortcuts mean. Pure: the keys and
+/// the time are arguments.
+#[derive(Debug)]
+pub struct Matcher {
+    bindings: Vec<Binding>,
+    /// Whether each binding's chord was down at the last reading.
+    down: Vec<bool>,
+    release_delay: Duration,
+    /// Push to talk is open.
+    talking: bool,
+    /// When the push-to-talk chord went up while still talking.
+    released_at: Option<Instant>,
+}
+
+impl Matcher {
+    /// A matcher of `bindings`. Push to talk stays open for
+    /// `release_delay` after its chord went up.
+    #[must_use]
+    pub fn new(bindings: Vec<Binding>, release_delay: Duration) -> Self {
+        Self {
+            down: vec![false; bindings.len()],
+            bindings,
+            release_delay,
+            talking: false,
+            released_at: None,
+        }
+    }
+
+    /// The shortcuts that are watched for.
+    #[must_use]
+    pub fn bindings(&self) -> &[Binding] {
+        &self.bindings
+    }
+
+    /// One reading of the keys at `now`: what happened since the last one
+    /// is added to `events`.
+    pub fn step(&mut self, keys: &mut dyn KeySource, now: Instant, events: &mut Vec<HotkeyEvent>) {
+        let modifiers = keys.modifiers();
+        for (binding, was_down) in self.bindings.iter().zip(&mut self.down) {
+            let keys_down = binding.chord.keys().iter().all(|key| keys.is_down(*key));
+            if is_held(binding.action) {
+                let is_down = hold_active(*was_down, keys_down, modifiers, &binding.chord);
+                if is_down != *was_down {
+                    *was_down = is_down;
+                    match binding.action {
+                        HotkeyAction::PushToTalk if is_down => {
+                            self.released_at = None;
+                            if !self.talking {
+                                self.talking = true;
+                                events.push(HotkeyEvent::Talking(true));
+                            }
+                        }
+                        HotkeyAction::PushToTalk => self.released_at = Some(now),
+                        _ => events.push(HotkeyEvent::PushToMute(is_down)),
+                    }
+                }
+            } else {
+                let is_down = toggle_down(keys_down, modifiers, &binding.chord);
+                if is_down && !*was_down {
+                    events.push(HotkeyEvent::Toggle(binding.action));
+                }
+                *was_down = is_down;
+            }
+        }
+        if let Some(released) = self.released_at
+            && now.saturating_duration_since(released) >= self.release_delay
+        {
+            self.released_at = None;
+            self.talking = false;
+            events.push(HotkeyEvent::Talking(false));
+        }
+    }
+
+    /// Ends what is held: the bindings are about to change, or the keys
+    /// are no longer watched. A microphone that push to talk holds open is
+    /// closed, a push to mute is lifted.
+    pub fn release(&mut self, events: &mut Vec<HotkeyEvent>) {
+        for (binding, was_down) in self.bindings.iter().zip(&mut self.down) {
+            if *was_down && binding.action == HotkeyAction::PushToMute {
+                events.push(HotkeyEvent::PushToMute(false));
+            }
+            *was_down = false;
+        }
+        if self.talking {
+            events.push(HotkeyEvent::Talking(false));
+        }
+        self.talking = false;
+        self.released_at = None;
+    }
+}
+
+/// Where a capture stands after a reading of the keys.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CaptureStep {
+    /// The user has not finished: keys are still down, or none was
+    /// pressed yet.
+    Waiting,
+    /// Escape was pressed.
+    Cancelled,
+    /// Every key is up again: this is the chord.
+    Done(Chord),
+}
+
+/// Takes the next chord the user presses.
+#[derive(Clone, Debug, Default)]
+pub struct Capture {
+    /// The largest set of keys seen down at once.
+    peak: Vec<Key>,
+    /// The modifiers that were down with it.
+    modifiers: Modifiers,
+}
+
+impl Capture {
+    /// A capture that has seen nothing yet.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// One reading: the modifiers that are down, and every other key and
+    /// button that is.
+    pub fn step(&mut self, modifiers: Modifiers, down: &[Key]) -> CaptureStep {
+        if down.contains(&Key::Code(vk::ESCAPE)) {
+            return CaptureStep::Cancelled;
+        }
+        // The buttons the page is clicked with are not part of a chord.
+        let mut keys: Vec<Key> = down
+            .iter()
+            .copied()
+            .filter(|key| !matches!(key, Key::Mouse(1 | 2)))
+            .collect();
+        keys.dedup();
+        keys.truncate(MAX_CHORD_KEYS);
+        if keys.is_empty() {
+            if self.peak.is_empty() {
+                return CaptureStep::Waiting;
+            }
+            return match Chord::new(self.modifiers, &self.peak) {
+                Some(chord) => CaptureStep::Done(chord),
+                // Unreachable with what `keys` can hold; a chord that the
+                // store would not take is not one.
+                None => CaptureStep::Cancelled,
+            };
+        }
+        if keys.len() > self.peak.len() {
+            self.peak = keys;
+            self.modifiers = modifiers;
+        }
+        CaptureStep::Waiting
+    }
+}
+
+/// What the service tells whoever listens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HotkeySignal {
+    /// A shortcut did something.
+    Event(HotkeyEvent),
+    /// The chord for an action was captured.
+    Captured(HotkeyAction, Chord),
+    /// The capture for an action was cancelled with Escape.
+    CaptureCancelled(HotkeyAction),
+}
+
+/// Where the signals of the service go. Called on the service's thread.
+pub type HotkeySink = Arc<dyn Fn(HotkeySignal) + Send + Sync>;
+
+/// What the service is asked to do; changed from outside, read by its
+/// thread.
+#[derive(Default)]
+struct Wanted {
+    bindings: Vec<Binding>,
+    release_delay: Duration,
+    /// Incremented when the bindings change: the thread makes a new
+    /// matcher.
+    generation: u64,
+    capture: Option<HotkeyAction>,
+    stop: bool,
+}
+
+struct Shared {
+    wanted: Mutex<Wanted>,
+    changed: Condvar,
+    /// Whether the thread has anything to read keys for.
+    idle: AtomicBool,
+}
+
+impl Shared {
+    fn wanted(&self) -> MutexGuard<'_, Wanted> {
+        self.wanted.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The thread that reads the keys.
+///
+/// It sleeps while there is nothing to watch for: no shortcut registered
+/// and no capture under way. Otherwise it reads the keys every
+/// [`POLL_INTERVAL`].
+pub struct HotkeyService {
+    shared: Arc<Shared>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl core::fmt::Debug for HotkeyService {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("HotkeyService").finish_non_exhaustive()
+    }
+}
+
+impl HotkeyService {
+    /// Starts the thread on `keys`. Nothing is watched for until
+    /// [`HotkeyService::set_bindings`] says what.
+    ///
+    /// # Errors
+    ///
+    /// What the system reports when the thread cannot be started.
+    pub fn start(keys: Box<dyn KeySource>, sink: HotkeySink) -> std::io::Result<Self> {
+        let shared = Arc::new(Shared {
+            wanted: Mutex::new(Wanted::default()),
+            changed: Condvar::new(),
+            idle: AtomicBool::new(true),
+        });
+        let thread = std::thread::Builder::new()
+            .name("parties-hotkeys".to_owned())
+            .spawn({
+                let shared = Arc::clone(&shared);
+                move || run(&shared, keys, &sink)
+            })?;
+        Ok(Self {
+            shared,
+            thread: Some(thread),
+        })
+    }
+
+    /// Replaces the shortcuts that are watched for. What was held is
+    /// released first.
+    pub fn set_bindings(&self, bindings: Vec<Binding>, release_delay: Duration) {
+        let mut wanted = self.shared.wanted();
+        if wanted.bindings != bindings || wanted.release_delay != release_delay {
+            wanted.bindings = bindings;
+            wanted.release_delay = release_delay;
+            wanted.generation += 1;
+            self.shared.changed.notify_all();
+        }
+    }
+
+    /// Starts capturing the chord for an action, or stops (`None`). While
+    /// a capture runs no shortcut fires: the keys are the user's answer.
+    pub fn capture(&self, action: Option<HotkeyAction>) {
+        let mut wanted = self.shared.wanted();
+        if wanted.capture != action {
+            wanted.capture = action;
+            self.shared.changed.notify_all();
+        }
+    }
+
+    /// Whether the thread is asleep: nothing registered, nothing captured.
+    #[must_use]
+    pub fn is_idle(&self) -> bool {
+        self.shared.idle.load(Ordering::Acquire)
+    }
+
+    /// Stops the thread and waits for it. What was held is released.
+    pub fn stop(mut self) {
+        self.end();
+    }
+
+    fn end(&mut self) {
+        self.shared.wanted().stop = true;
+        self.shared.changed.notify_all();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for HotkeyService {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+/// The thread of the service.
+fn run(shared: &Shared, mut keys: Box<dyn KeySource>, sink: &HotkeySink) {
+    let mut matcher = Matcher::new(Vec::new(), Duration::ZERO);
+    let mut generation = 0;
+    let mut capturing: Option<(HotkeyAction, Capture)> = None;
+    let mut events = Vec::new();
+    loop {
+        // What is wanted now. The lock is not held while keys are read or
+        // the sink is called.
+        let (wanted_capture, new_bindings) = {
+            let mut wanted = shared.wanted();
+            loop {
+                if wanted.stop {
+                    drop(wanted);
+                    matcher.release(&mut events);
+                    for event in events.drain(..) {
+                        sink(HotkeySignal::Event(event));
+                    }
+                    return;
+                }
+                let nothing_to_do = wanted.bindings.is_empty()
+                    && wanted.capture.is_none()
+                    && wanted.generation == generation
+                    && capturing.is_none();
+                if !nothing_to_do {
+                    break;
+                }
+                shared.idle.store(true, Ordering::Release);
+                wanted = shared
+                    .changed
+                    .wait(wanted)
+                    .unwrap_or_else(PoisonError::into_inner);
+            }
+            shared.idle.store(false, Ordering::Release);
+            let new_bindings = (wanted.generation != generation).then(|| {
+                generation = wanted.generation;
+                (wanted.bindings.clone(), wanted.release_delay)
+            });
+            (wanted.capture, new_bindings)
+        };
+
+        if let Some((bindings, release_delay)) = new_bindings {
+            matcher.release(&mut events);
+            matcher = Matcher::new(bindings, release_delay);
+        }
+        match (wanted_capture, &capturing) {
+            (Some(action), None) => {
+                // The keys now belong to the capture.
+                matcher.release(&mut events);
+                capturing = Some((action, Capture::new()));
+            }
+            (Some(action), Some((current, _))) if action != *current => {
+                capturing = Some((action, Capture::new()));
+            }
+            (None, Some(_)) => capturing = None,
+            _ => {}
+        }
+
+        if let Some((action, capture)) = &mut capturing {
+            let modifiers = keys.modifiers();
+            let down = keys.all_down(MAX_KEYS_READ);
+            let signal = match capture.step(modifiers, &down) {
+                CaptureStep::Waiting => None,
+                CaptureStep::Cancelled => Some(HotkeySignal::CaptureCancelled(*action)),
+                CaptureStep::Done(chord) => Some(HotkeySignal::Captured(*action, chord)),
+            };
+            if let Some(signal) = signal {
+                capturing = None;
+                // Only if it is still the capture that was asked for: one
+                // that was replaced meanwhile starts over at the next turn.
+                let mut wanted = shared.wanted();
+                if wanted.capture == wanted_capture {
+                    wanted.capture = None;
+                }
+                drop(wanted);
+                sink(signal);
+            }
+        } else {
+            matcher.step(&mut *keys, Instant::now(), &mut events);
+        }
+        for event in events.drain(..) {
+            sink(HotkeySignal::Event(event));
+        }
+
+        // Sleeps one interval, or less when something changes.
+        let wanted = shared.wanted();
+        let _ = shared
+            .changed
+            .wait_timeout(wanted, POLL_INTERVAL)
+            .unwrap_or_else(PoisonError::into_inner);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    /// Keys a test holds down.
+    #[derive(Default)]
+    struct Held {
+        modifiers: Modifiers,
+        keys: BTreeSet<u64>,
+    }
+
+    fn id(key: Key) -> u64 {
+        match key {
+            Key::Code(code) => u64::from(code),
+            Key::Mouse(button) => (1 << 40) | u64::from(button),
+        }
+    }
+
+    impl Held {
+        fn of(modifiers: Modifiers, keys: &[Key]) -> Self {
+            Self {
+                modifiers,
+                keys: keys.iter().copied().map(id).collect(),
+            }
+        }
+    }
+
+    impl KeySource for Held {
+        fn modifiers(&mut self) -> Modifiers {
+            self.modifiers
+        }
+
+        fn is_down(&mut self, key: Key) -> bool {
+            self.keys.contains(&id(key))
+        }
+
+        fn all_down(&mut self, _limit: usize) -> Vec<Key> {
+            Vec::new()
+        }
+    }
+
+    const V: Key = Key::Code(0x56);
+    const G: Key = Key::Code(0x47);
+    const M: Key = Key::Code(vk::M);
+
+    fn chord(modifiers: Modifiers, keys: &[Key]) -> Chord {
+        Chord::new(modifiers, keys).expect("a chord")
+    }
+
+    fn step(matcher: &mut Matcher, held: &mut Held, now: Instant) -> Vec<HotkeyEvent> {
+        let mut events = Vec::new();
+        matcher.step(held, now, &mut events);
+        events
+    }
+
+    #[test]
+    fn the_defaults_are_the_ones_the_page_shows() {
+        use parties_ui::model::HotkeyAction as Shown;
+        let pairs = [
+            (HotkeyAction::PushToTalk, Shown::PushToTalk),
+            (HotkeyAction::ToggleMute, Shown::ToggleMute),
+            (HotkeyAction::ToggleDeafen, Shown::ToggleDeafen),
+            (HotkeyAction::ToggleScreenShare, Shown::ToggleScreenShare),
+            (HotkeyAction::ToggleCamera, Shown::ToggleCamera),
+            (HotkeyAction::DiagnosticsOverlay, Shown::DiagnosticsOverlay),
+            (HotkeyAction::PushToMute, Shown::PushToMute),
+        ];
+        assert_eq!(pairs.len(), HotkeyAction::ALL.len());
+        for (stored, shown) in pairs {
+            assert_eq!(
+                default_chord(stored).as_ref().map(label).as_deref(),
+                shown.default_keys(),
+                "{stored:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn keys_have_names() {
+        assert_eq!(key_label(Key::Code(0x41)), "A");
+        assert_eq!(key_label(Key::Code(0x39)), "9");
+        assert_eq!(key_label(Key::Code(0x70)), "F1");
+        assert_eq!(key_label(Key::Code(0x87)), "F24");
+        assert_eq!(key_label(Key::Code(0x20)), "Space");
+        assert_eq!(key_label(Key::Code(0x65)), "Num 5");
+        assert_eq!(key_label(Key::Code(0xE7)), "Key 231");
+        assert_eq!(key_label(Key::Mouse(3)), "Middle click");
+        assert_eq!(key_label(Key::Mouse(5)), "Mouse 5");
+        assert_eq!(
+            label(&chord(
+                Modifiers::ALT.with(Modifiers::META),
+                &[G, Key::Mouse(4)]
+            )),
+            "Alt + Win + G + Mouse 4"
+        );
+    }
+
+    #[test]
+    fn which_chords_are_watched_follows_the_settings_and_the_input_mode() {
+        let mut settings = HotkeySettings::default();
+        let actions = |settings: &HotkeySettings, mode| -> Vec<HotkeyAction> {
+            registered(settings, mode)
+                .into_iter()
+                .map(|binding| binding.action)
+                .collect()
+        };
+        // A new installation: the defaults, push to talk only in its mode.
+        assert_eq!(
+            actions(&settings, InputMode::VoiceActivity),
+            [
+                HotkeyAction::ToggleMute,
+                HotkeyAction::ToggleDeafen,
+                HotkeyAction::ToggleScreenShare,
+                HotkeyAction::DiagnosticsOverlay,
+            ]
+        );
+        assert_eq!(
+            actions(&settings, InputMode::PushToTalk)[0],
+            HotkeyAction::PushToTalk
+        );
+        // The user removes one, binds one that has no default, and binds
+        // push to mute, which counts only with voice activity.
+        settings.set(HotkeyAction::ToggleMute, HotkeyBinding::Unset);
+        settings.set(
+            HotkeyAction::ToggleCamera,
+            HotkeyBinding::Chord(chord(Modifiers::ALT, &[G])),
+        );
+        settings.set(
+            HotkeyAction::PushToMute,
+            HotkeyBinding::Chord(chord(Modifiers::NONE, &[V])),
+        );
+        assert_eq!(
+            actions(&settings, InputMode::VoiceActivity),
+            [
+                HotkeyAction::ToggleDeafen,
+                HotkeyAction::ToggleScreenShare,
+                HotkeyAction::ToggleCamera,
+                HotkeyAction::DiagnosticsOverlay,
+                HotkeyAction::PushToMute,
+            ]
+        );
+        assert!(!actions(&settings, InputMode::PushToTalk).contains(&HotkeyAction::PushToMute));
+        assert_eq!(
+            chord_of(&settings, HotkeyAction::ToggleCamera),
+            Some(chord(Modifiers::ALT, &[G]))
+        );
+        assert_eq!(chord_of(&settings, HotkeyAction::ToggleMute), None);
+    }
+
+    #[test]
+    fn push_to_talk_survives_modifiers_and_closes_after_the_delay() {
+        let binding = Binding {
+            action: HotkeyAction::PushToTalk,
+            chord: chord(Modifiers::NONE, &[V]),
+        };
+        let mut matcher = Matcher::new(vec![binding], Duration::from_millis(200));
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+
+        assert_eq!(step(&mut matcher, &mut Held::default(), at(0)), []);
+        let mut talking = Held::of(Modifiers::NONE, &[V]);
+        assert_eq!(
+            step(&mut matcher, &mut talking, at(10)),
+            [HotkeyEvent::Talking(true)]
+        );
+        // Sprinting: Shift goes down and up while talking.
+        let mut sprinting = Held::of(Modifiers::SHIFT, &[V]);
+        assert_eq!(step(&mut matcher, &mut sprinting, at(20)), []);
+        assert_eq!(step(&mut matcher, &mut talking, at(30)), []);
+        // The key goes up: the microphone stays open for the delay.
+        assert_eq!(step(&mut matcher, &mut Held::default(), at(40)), []);
+        assert_eq!(step(&mut matcher, &mut Held::default(), at(239)), []);
+        assert_eq!(
+            step(&mut matcher, &mut Held::default(), at(240)),
+            [HotkeyEvent::Talking(false)]
+        );
+        assert_eq!(step(&mut matcher, &mut Held::default(), at(500)), []);
+    }
+
+    #[test]
+    fn pressing_again_within_the_delay_keeps_the_microphone_open() {
+        let binding = Binding {
+            action: HotkeyAction::PushToTalk,
+            chord: chord(Modifiers::NONE, &[V]),
+        };
+        let mut matcher = Matcher::new(vec![binding], Duration::from_millis(200));
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut down = Held::of(Modifiers::NONE, &[V]);
+        assert_eq!(
+            step(&mut matcher, &mut down, at(0)),
+            [HotkeyEvent::Talking(true)]
+        );
+        assert_eq!(step(&mut matcher, &mut Held::default(), at(10)), []);
+        assert_eq!(step(&mut matcher, &mut down, at(100)), []);
+        // Long after the first release: still open, the key is down.
+        assert_eq!(step(&mut matcher, &mut down, at(900)), []);
+        assert_eq!(step(&mut matcher, &mut Held::default(), at(910)), []);
+        assert_eq!(
+            step(&mut matcher, &mut Held::default(), at(1110)),
+            [HotkeyEvent::Talking(false)]
+        );
+    }
+
+    #[test]
+    fn a_held_chord_needs_its_modifiers_to_engage_but_not_to_stay() {
+        let binding = Binding {
+            action: HotkeyAction::PushToTalk,
+            chord: chord(Modifiers::CTRL, &[V]),
+        };
+        let mut matcher = Matcher::new(vec![binding], Duration::ZERO);
+        let now = Instant::now();
+        assert_eq!(
+            step(&mut matcher, &mut Held::of(Modifiers::NONE, &[V]), now),
+            []
+        );
+        assert_eq!(
+            step(
+                &mut matcher,
+                &mut Held::of(Modifiers::CTRL.with(Modifiers::SHIFT), &[V]),
+                now
+            ),
+            [HotkeyEvent::Talking(true)],
+            "more modifiers than asked for are fine"
+        );
+        assert_eq!(
+            step(&mut matcher, &mut Held::of(Modifiers::NONE, &[V]), now),
+            [],
+            "Ctrl went up: still talking"
+        );
+        assert_eq!(
+            step(&mut matcher, &mut Held::default(), now),
+            [HotkeyEvent::Talking(false)]
+        );
+    }
+
+    #[test]
+    fn a_toggle_fires_once_on_the_exact_chord() {
+        let bindings = vec![
+            Binding {
+                action: HotkeyAction::ToggleMute,
+                chord: chord(Modifiers::NONE, &[M]),
+            },
+            Binding {
+                action: HotkeyAction::ToggleDeafen,
+                chord: chord(Modifiers::CTRL, &[M]),
+            },
+        ];
+        let mut matcher = Matcher::new(bindings, Duration::ZERO);
+        let now = Instant::now();
+        // A capital M is not the plain M.
+        assert_eq!(
+            step(&mut matcher, &mut Held::of(Modifiers::SHIFT, &[M]), now),
+            []
+        );
+        assert_eq!(step(&mut matcher, &mut Held::default(), now), []);
+        let mut plain = Held::of(Modifiers::NONE, &[M]);
+        assert_eq!(
+            step(&mut matcher, &mut plain, now),
+            [HotkeyEvent::Toggle(HotkeyAction::ToggleMute)]
+        );
+        assert_eq!(step(&mut matcher, &mut plain, now), [], "held: once");
+        assert_eq!(step(&mut matcher, &mut Held::default(), now), []);
+        assert_eq!(
+            step(&mut matcher, &mut Held::of(Modifiers::CTRL, &[M]), now),
+            [HotkeyEvent::Toggle(HotkeyAction::ToggleDeafen)]
+        );
+    }
+
+    #[test]
+    fn push_to_mute_says_down_and_up() {
+        let binding = Binding {
+            action: HotkeyAction::PushToMute,
+            chord: chord(Modifiers::NONE, &[G, V]),
+        };
+        let mut matcher = Matcher::new(vec![binding], Duration::ZERO);
+        let now = Instant::now();
+        assert_eq!(
+            step(&mut matcher, &mut Held::of(Modifiers::NONE, &[G]), now),
+            [],
+            "half a chord is none"
+        );
+        assert_eq!(
+            step(&mut matcher, &mut Held::of(Modifiers::NONE, &[G, V]), now),
+            [HotkeyEvent::PushToMute(true)]
+        );
+        assert_eq!(
+            step(&mut matcher, &mut Held::of(Modifiers::NONE, &[V]), now),
+            [HotkeyEvent::PushToMute(false)]
+        );
+    }
+
+    #[test]
+    fn releasing_closes_what_is_held() {
+        let bindings = vec![
+            Binding {
+                action: HotkeyAction::PushToTalk,
+                chord: chord(Modifiers::NONE, &[V]),
+            },
+            Binding {
+                action: HotkeyAction::PushToMute,
+                chord: chord(Modifiers::NONE, &[G]),
+            },
+        ];
+        let mut matcher = Matcher::new(bindings, Duration::from_secs(1));
+        let mut events = Vec::new();
+        matcher.step(
+            &mut Held::of(Modifiers::NONE, &[V, G]),
+            Instant::now(),
+            &mut events,
+        );
+        events.clear();
+        matcher.release(&mut events);
+        assert_eq!(
+            events,
+            [HotkeyEvent::PushToMute(false), HotkeyEvent::Talking(false)]
+        );
+        events.clear();
+        matcher.release(&mut events);
+        assert!(events.is_empty(), "nothing is held any more");
+    }
+
+    #[test]
+    fn a_capture_takes_the_largest_set_held_at_once() {
+        let mut capture = Capture::new();
+        assert_eq!(
+            capture.step(Modifiers::NONE, &[]),
+            CaptureStep::Waiting,
+            "nothing pressed yet"
+        );
+        // The click on the page is not a key.
+        assert_eq!(
+            capture.step(Modifiers::NONE, &[Key::Mouse(1)]),
+            CaptureStep::Waiting
+        );
+        assert_eq!(capture.step(Modifiers::NONE, &[]), CaptureStep::Waiting);
+        // Ctrl, then G, then M with it, then G alone again, then nothing.
+        assert_eq!(capture.step(Modifiers::CTRL, &[]), CaptureStep::Waiting);
+        assert_eq!(capture.step(Modifiers::CTRL, &[G]), CaptureStep::Waiting);
+        assert_eq!(capture.step(Modifiers::CTRL, &[G, M]), CaptureStep::Waiting);
+        assert_eq!(capture.step(Modifiers::NONE, &[G]), CaptureStep::Waiting);
+        assert_eq!(
+            capture.step(Modifiers::NONE, &[]),
+            CaptureStep::Done(chord(Modifiers::CTRL, &[G, M]))
+        );
+    }
+
+    #[test]
+    fn escape_cancels_a_capture_and_a_chord_holds_at_most_four_keys() {
+        let mut capture = Capture::new();
+        capture.step(Modifiers::NONE, &[G]);
+        assert_eq!(
+            capture.step(Modifiers::NONE, &[G, Key::Code(vk::ESCAPE)]),
+            CaptureStep::Cancelled
+        );
+
+        let mut capture = Capture::new();
+        let many: Vec<Key> = (0x41..0x47).map(Key::Code).collect();
+        capture.step(Modifiers::SHIFT, &many);
+        let CaptureStep::Done(taken) = capture.step(Modifiers::NONE, &[]) else {
+            panic!("a chord");
+        };
+        assert_eq!(taken.keys(), &many[..MAX_CHORD_KEYS]);
+        assert_eq!(taken.modifiers(), Modifiers::SHIFT);
+    }
+
+    #[test]
+    fn a_side_button_alone_is_a_chord() {
+        let mut capture = Capture::new();
+        capture.step(Modifiers::NONE, &[Key::Mouse(4)]);
+        assert_eq!(
+            capture.step(Modifiers::NONE, &[]),
+            CaptureStep::Done(chord(Modifiers::NONE, &[Key::Mouse(4)]))
+        );
+    }
+
+    /// A service on keys the test presses; its signals come out of the
+    /// receiver.
+    fn service() -> (
+        HotkeyService,
+        crate::services::fake::FakeKeys,
+        std::sync::mpsc::Receiver<HotkeySignal>,
+    ) {
+        let keys = crate::services::fake::FakeKeys::default();
+        let (signals, received) = std::sync::mpsc::channel();
+        let signals = Mutex::new(signals);
+        let service = HotkeyService::start(
+            Box::new(keys.clone()),
+            Arc::new(move |signal| {
+                let _ = signals
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .send(signal);
+            }),
+        )
+        .expect("a thread");
+        (service, keys, received)
+    }
+
+    const STEP: Duration = Duration::from_secs(10);
+
+    fn wait_until(what: &str, wanted: impl Fn() -> bool) {
+        let deadline = Instant::now() + STEP;
+        while !wanted() {
+            assert!(Instant::now() < deadline, "it never happened: {what}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn the_thread_sleeps_until_there_is_something_to_watch_for() {
+        let (service, keys, received) = service();
+        assert!(service.is_idle(), "nothing registered: asleep");
+        // Keys that nobody watches for are not even read.
+        keys.hold(Modifiers::NONE, &[M]);
+        std::thread::sleep(POLL_INTERVAL * 4);
+        assert!(service.is_idle());
+        assert!(received.try_recv().is_err());
+        keys.release();
+
+        service.set_bindings(
+            vec![Binding {
+                action: HotkeyAction::ToggleMute,
+                chord: chord(Modifiers::NONE, &[M]),
+            }],
+            Duration::ZERO,
+        );
+        wait_until("awake", || !service.is_idle());
+        keys.hold(Modifiers::NONE, &[M]);
+        assert_eq!(
+            received.recv_timeout(STEP),
+            Ok(HotkeySignal::Event(HotkeyEvent::Toggle(
+                HotkeyAction::ToggleMute
+            )))
+        );
+        keys.release();
+
+        // Nothing to watch for again: back to sleep.
+        service.set_bindings(Vec::new(), Duration::ZERO);
+        wait_until("asleep again", || service.is_idle());
+        service.stop();
+    }
+
+    #[test]
+    fn changing_the_shortcuts_or_stopping_releases_what_is_held() {
+        let (service, keys, received) = service();
+        let talk = Binding {
+            action: HotkeyAction::PushToTalk,
+            chord: chord(Modifiers::NONE, &[V]),
+        };
+        // A release delay far longer than the test: only a release on
+        // purpose closes the microphone in time.
+        service.set_bindings(vec![talk.clone()], Duration::from_secs(600));
+        keys.hold(Modifiers::NONE, &[V]);
+        assert_eq!(
+            received.recv_timeout(STEP),
+            Ok(HotkeySignal::Event(HotkeyEvent::Talking(true)))
+        );
+        // The same bindings again change nothing.
+        service.set_bindings(vec![talk.clone()], Duration::from_secs(600));
+        std::thread::sleep(POLL_INTERVAL * 4);
+        assert!(received.try_recv().is_err());
+        // Other bindings: the microphone closes, and opens again under
+        // the new ones because the key is still down.
+        service.set_bindings(vec![talk], Duration::from_secs(500));
+        assert_eq!(
+            received.recv_timeout(STEP),
+            Ok(HotkeySignal::Event(HotkeyEvent::Talking(false)))
+        );
+        assert_eq!(
+            received.recv_timeout(STEP),
+            Ok(HotkeySignal::Event(HotkeyEvent::Talking(true)))
+        );
+        service.stop();
+        assert_eq!(
+            received.recv_timeout(STEP),
+            Ok(HotkeySignal::Event(HotkeyEvent::Talking(false)))
+        );
+    }
+
+    #[test]
+    fn a_capture_holds_the_shortcuts_back_and_reports_the_chord_or_the_escape() {
+        let (service, keys, received) = service();
+        service.set_bindings(
+            vec![Binding {
+                action: HotkeyAction::ToggleMute,
+                chord: chord(Modifiers::NONE, &[M]),
+            }],
+            Duration::ZERO,
+        );
+        service.capture(Some(HotkeyAction::ToggleDeafen));
+        // The capture is under way once a reading has seen no key.
+        std::thread::sleep(POLL_INTERVAL * 4);
+        // M is a shortcut, but now it is the user's answer.
+        keys.hold(Modifiers::SHIFT, &[M]);
+        std::thread::sleep(POLL_INTERVAL * 4);
+        assert!(received.try_recv().is_err(), "nothing fires, nothing yet");
+        keys.release();
+        assert_eq!(
+            received.recv_timeout(STEP),
+            Ok(HotkeySignal::Captured(
+                HotkeyAction::ToggleDeafen,
+                chord(Modifiers::SHIFT, &[M])
+            ))
+        );
+        // The capture is over: the shortcut is one again.
+        std::thread::sleep(POLL_INTERVAL * 4);
+        keys.hold(Modifiers::NONE, &[M]);
+        assert_eq!(
+            received.recv_timeout(STEP),
+            Ok(HotkeySignal::Event(HotkeyEvent::Toggle(
+                HotkeyAction::ToggleMute
+            )))
+        );
+        keys.release();
+        std::thread::sleep(POLL_INTERVAL * 4);
+
+        // Escape ends a capture without a chord.
+        service.capture(Some(HotkeyAction::PushToTalk));
+        std::thread::sleep(POLL_INTERVAL * 4);
+        keys.hold(Modifiers::NONE, &[Key::Code(vk::ESCAPE)]);
+        assert_eq!(
+            received.recv_timeout(STEP),
+            Ok(HotkeySignal::CaptureCancelled(HotkeyAction::PushToTalk))
+        );
+        keys.release();
+        std::thread::sleep(POLL_INTERVAL * 4);
+
+        // A capture that is called off reports nothing.
+        service.capture(Some(HotkeyAction::PushToTalk));
+        std::thread::sleep(POLL_INTERVAL * 4);
+        service.capture(None);
+        std::thread::sleep(POLL_INTERVAL * 4);
+        keys.hold(Modifiers::NONE, &[G]);
+        std::thread::sleep(POLL_INTERVAL * 4);
+        keys.release();
+        std::thread::sleep(POLL_INTERVAL * 4);
+        assert!(received.try_recv().is_err());
+        service.stop();
+    }
+}

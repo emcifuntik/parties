@@ -77,7 +77,7 @@ pub fn project(sources: &Sources, view: &ViewState, now_ms: i64) -> ShellState {
         voice: voice_settings(sources, view),
         video: video_settings(&settings.video, view.camera_preview),
         hotkeys: view.hotkeys.clone(),
-        app: app_settings(&settings.app),
+        app: app_settings(&settings.app, &view.update),
         party: party.as_ref().map_or_else(no_party, PartyView::header),
         party_settings: view.party_settings.filter(|_| party.is_some()),
         party_admin: admin::party_admin(party.as_ref(), view, now_ms),
@@ -462,7 +462,7 @@ pub fn mbps(kbps: u32) -> i32 {
     i32::try_from((kbps.saturating_add(500) / 1000).max(1)).unwrap_or(i32::MAX)
 }
 
-fn app_settings(app: &stored::AppSettings) -> AppSettings {
+fn app_settings(app: &stored::AppSettings, update: &super::UpdateStatus) -> AppSettings {
     let switches = [
         (AppSwitch::NotifyMentions, app.notify_mentions),
         (AppSwitch::NotifyRoomJoins, app.notify_room_joins),
@@ -486,9 +486,9 @@ fn app_settings(app: &stored::AppSettings) -> AppSettings {
             stored::UpdateChannel::Beta => UpdateChannel::Beta,
         },
         version: version.to_owned(),
-        // Nothing looks for updates yet.
-        update_state: String::new(),
-        last_checked: String::new(),
+        // The updater is the shell's: these are its words, or nothing.
+        update_state: update.state.clone(),
+        last_checked: update.last_checked.clone(),
         // The one language there is until the interface is translated.
         language: lists::LANGUAGE.to_owned(),
         build: format!("Parties {version}"),

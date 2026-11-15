@@ -23,7 +23,7 @@ use parties_store::settings::Light;
 use parties_store::{NewParty, Timestamp};
 use parties_ui::Command;
 use parties_ui::commands::AdminCommand;
-use parties_ui::live::{ApplyOn, LiveOptions};
+use parties_ui::live::{ApplyOn, LiveOptions, UpdateStatus};
 use parties_ui::model::{
     AdminChannel, CodeStatus, JoinServer, Onboarding, PartyId, PartyLink, PartySettingsPage,
     Presence, Prompt, RoleId, RoomId, ToastKind, TrustKind, View,
@@ -1207,7 +1207,7 @@ async fn with_a_pump_the_state_is_applied_on_the_callers_thread() {
                     wakes.fetch_add(1, Ordering::Relaxed);
                 })
             }),
-            clipboard: None,
+            ..LiveOptions::default()
         },
         ..Setup::default()
     })
@@ -1275,6 +1275,63 @@ async fn a_copy_goes_to_the_clipboard_the_host_gave() {
     plain.dispatch(Command::CopyFingerprint);
     plain.settled().await;
     assert!(plain.state().toasts.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_shell_sees_every_command_and_says_what_came_of_its_part() {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<Command>::new()));
+    let live = Live::with(Setup {
+        options: LiveOptions {
+            observe: Some({
+                let seen = Arc::clone(&seen);
+                Arc::new(move |command: &Command| seen.lock().unwrap().push(command.clone()))
+            }),
+            update: Some(UpdateStatus {
+                state: "Up to date".to_owned(),
+                last_checked: "never".to_owned(),
+            }),
+            ..LiveOptions::default()
+        },
+        ..Setup::default()
+    })
+    .await;
+
+    // The words of the updater are on the App page from the start.
+    let state = live.state();
+    assert_eq!(state.app.update_state, "Up to date");
+    assert_eq!(state.app.last_checked, "never");
+
+    // A command that is the shell's alone and one the window carries out
+    // itself: the shell is shown both, in the order they were sent.
+    live.dispatch(Command::OpenLogsFolder);
+    live.dispatch(Command::ShowView(View::Home));
+    live.settled().await;
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [Command::OpenLogsFolder, Command::ShowView(View::Home)]
+    );
+    // The window has nothing to say about the shell's command.
+    assert!(live.state().toasts.is_empty());
+
+    // The shell says what it did, and what it could not do.
+    live.core.notice(false, "Recovery phrase saved");
+    let state = live
+        .until("the notice of the shell", |state| !state.toasts.is_empty())
+        .await;
+    assert_eq!(state.toasts[0].text, "Recovery phrase saved");
+    assert_eq!(state.toasts[0].kind, ToastKind::Done);
+    live.core.notice(true, "Could not open the logs folder");
+    let state = live
+        .until("the failure of the shell", |state| state.toasts.len() == 2)
+        .await;
+    assert!(state.toasts.iter().any(|toast| {
+        toast.text == "Could not open the logs folder" && toast.kind == ToastKind::Failed
+    }));
+
+    // Without the words of an updater the two lines are empty.
+    let plain = Live::start().await;
+    let state = plain.state();
+    assert!(state.app.update_state.is_empty() && state.app.last_checked.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

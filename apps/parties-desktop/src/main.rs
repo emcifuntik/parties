@@ -1,0 +1,224 @@
+//! `parties`: the Parties client for the desktop.
+//!
+//! `main` is the one place that opens a window. Everything it wires is in
+//! the library (`parties_desktop`), where the tests run it without one.
+
+// A release build is a program of the desktop: no console window comes up
+// with it. A debug build keeps the console, for `--help` and for panics.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::Duration;
+
+use parties_core::EngineConfig;
+use parties_desktop::cli::{self, AudioArg, Invocation, KeystoreArg, Options};
+use parties_desktop::instance::{self, Claim, Handover};
+use parties_desktop::os::{self, SystemOptions};
+use parties_desktop::paths::{self, DataDir};
+use parties_desktop::platform::{AudioChoice, KeystoreChoice};
+use parties_desktop::policy::{self, Start};
+use parties_desktop::shell::{Setup, Shell};
+use parties_desktop::{logging, services::TrayEvent};
+use parties_ui::window::{Host, StartOptions};
+
+/// How long the runtime gets to end its tasks after the client stopped.
+const RUNTIME_SHUTDOWN: Duration = Duration::from_secs(5);
+
+fn main() -> ExitCode {
+    match cli::parse(std::env::args().skip(1)) {
+        Ok(Invocation::Help) => {
+            print!("{}", cli::HELP);
+            ExitCode::SUCCESS
+        }
+        Ok(Invocation::Version) => {
+            println!("Parties {}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
+        Ok(Invocation::Run(options)) => match run(*options) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                tracing::error!(%error, "the client could not start");
+                eprintln!("parties: {error}");
+                ExitCode::FAILURE
+            }
+        },
+        Err(error) => {
+            eprintln!("parties: {error}\n\n{}", cli::HELP);
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// The data directory of this start: the one the command line names, made
+/// absolute so that it means the same to a second start from another
+/// folder, or the per-user default.
+fn data_dir(options: &Options) -> Result<DataDir, String> {
+    match &options.data_dir {
+        Some(dir) => std::path::absolute(dir)
+            .map(DataDir::custom)
+            .map_err(|error| format!("--data-dir is not a usable path: {error}")),
+        None => paths::default_root(|name| std::env::var_os(name))
+            .map(DataDir::default_at)
+            .ok_or_else(|| {
+                "the system names no application data folder: start with --data-dir <DIR>"
+                    .to_owned()
+            }),
+    }
+}
+
+fn run(options: Options) -> Result<(), String> {
+    cli::allow_keystore(options.keystore, cfg!(debug_assertions))
+        .map_err(|error| error.to_string())?;
+    let data = data_dir(&options)?;
+    data.create()
+        .map_err(|error| format!("the data directory could not be made: {error}"))?;
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_name("parties-runtime")
+        .build()
+        .map_err(|error| format!("the runtime could not be started: {error}"))?;
+
+    // One client per data directory: a second start hands over what it
+    // was started with, and ends.
+    let pipe = instance::pipe_name(data.root());
+    let claimed = {
+        let _in_runtime = runtime.enter();
+        instance::claim(&pipe)
+    };
+    let (listener, claim_error) = match claimed {
+        Ok(Claim::Primary(listener)) => (Some(listener), None),
+        Ok(Claim::Running) => {
+            let handover = options.link.map_or(Handover::Activate, Handover::Link);
+            return runtime
+                .block_on(instance::hand_over(&pipe, &handover))
+                .map_err(|error| format!("the running client could not be reached: {error}"));
+        }
+        // Without the check the client still runs; the log says why.
+        Err(error) => (None, Some(error)),
+    };
+
+    let level = if options.verbose {
+        tracing::Level::DEBUG
+    } else {
+        tracing::Level::INFO
+    };
+    if let Err(error) = logging::init(&data.logs(), level) {
+        // A client without a log is better than no client.
+        eprintln!("parties: {error}");
+    }
+    if let Some(error) = claim_error {
+        tracing::warn!(%error, "running without the single-instance check");
+    }
+
+    let executable = std::env::current_exe().ok();
+    let may_register = policy::may_register(data.is_default(), options.no_autostart_change);
+    let (services, window) = os::system(&SystemOptions {
+        hotkeys: !options.no_hotkeys,
+        sounds: options.audio == AudioArg::System,
+        notifications: !options.no_notifications,
+        may_register,
+        executable: executable.clone(),
+    });
+    let default_root = paths::default_root(|name| std::env::var_os(name));
+    let setup = Setup {
+        // A 1.x database is looked for only by the installed client: a
+        // trial with its own data directory does not copy the user's
+        // identity into it.
+        v1_candidates: match (&default_root, data.is_default()) {
+            (Some(root), true) => paths::v1_candidates(
+                executable.as_deref().and_then(std::path::Path::parent),
+                std::env::current_dir().ok().as_deref(),
+                root,
+            ),
+            _ => Vec::<PathBuf>::new(),
+        },
+        data,
+        keystore: match options.keystore {
+            KeystoreArg::Os => KeystoreChoice::Os,
+            KeystoreArg::File => KeystoreChoice::File,
+        },
+        audio: match options.audio {
+            AudioArg::System => AudioChoice::System,
+            AudioArg::None => AudioChoice::Silent,
+        },
+        start: Start {
+            by_system: options.autostart,
+            with_link: options.link.is_some(),
+        },
+        may_register,
+        engine: EngineConfig::default(),
+    };
+    let shell = runtime
+        .block_on(Shell::start(setup, services))
+        .map_err(|error| error.to_string())?;
+
+    if let Some(listener) = listener {
+        let shell = shell.clone();
+        runtime.spawn(listener.serve(move |handover| shell.handover(handover)));
+    }
+
+    // The tray icon belongs to this thread, which runs the window.
+    let tray = if options.no_tray {
+        None
+    } else {
+        let shell = shell.clone();
+        match os::tray::create(Arc::new(move |event: TrayEvent| shell.tray_event(event))) {
+            Ok(tray) => Some(tray),
+            Err(error) => {
+                tracing::warn!(%error, "no tray icon: closing the window quits");
+                None
+            }
+        }
+    };
+    shell.set_tray_available(tray.is_some());
+    if let Some(link) = options.link {
+        shell.open_link(link);
+    }
+
+    let hidden = shell.starts_hidden();
+    let start = StartOptions {
+        position: options.position.or_else(|| shell.window_place()),
+        size: None,
+        without_focus: options.no_activate || hidden,
+        minimized: false,
+        on_close: Some(Arc::new({
+            let shell = shell.clone();
+            move || shell.close_requested()
+        })),
+        on_start: Some(Box::new({
+            let shell = shell.clone();
+            move |host: Host| {
+                window.attach(host.clone());
+                shell.window_started(Arc::new(move || host.wake()));
+                if hidden {
+                    // Hidden once it exists: the first job of the window's
+                    // thread. lurq cannot open a window hidden.
+                    shell.hide_window();
+                }
+            }
+        })),
+        on_wake: Some(Arc::new({
+            let shell = shell.clone();
+            move || shell.run_ui()
+        })),
+        on_moved: Some(Box::new({
+            let shell = shell.clone();
+            move |x, y| shell.window_moved(x, y)
+        })),
+        on_resized: Some(Box::new({
+            let shell = shell.clone();
+            move |width, height| shell.window_resized(width, height)
+        })),
+    };
+    parties_ui::window::run_with(shell.model(), start);
+
+    // The window is closed: everything else follows.
+    shell.window_closed();
+    drop(tray);
+    runtime.block_on(shell.stop());
+    runtime.shutdown_timeout(RUNTIME_SHUTDOWN);
+    Ok(())
+}

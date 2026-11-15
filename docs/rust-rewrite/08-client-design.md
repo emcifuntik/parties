@@ -206,7 +206,10 @@ the documents left open and the crate settles:
 | Preferences, the profile picture, per-user volumes and local mutes, window state, drafts | Client database |
 
 The database moves to the platform's application-data directory on Windows
-(today it is relative to the working directory). On first run the client
+(today it is relative to the working directory): `%LOCALAPPDATA%\Parties`,
+the local folder and not the roaming one, because the database is per device
+and its keystore entry does not roam either. The logs are in the same
+directory. On first run the client
 imports the 1.x database if it finds one: the identity goes to the keystore
 (marked as derivation v1, so the public key is unchanged), saved servers and
 preferences are copied, stored passwords and resumption tickets are dropped.
@@ -707,9 +710,15 @@ has four parts, three of them pure:
   shown as a name where it is one and is never part of such a sentence.
 - **No source yet.** What the window shows that nothing can give yet
   (streams, the chat, pictures, the server query, cameras, the microphone
-  and output tests, hotkeys, passkeys and hardware keys) is listed in one
+  and output tests, passkeys and hardware keys) is listed in one
   table in the documentation of the module, with the neutral value it
   shows. A list with no source does not open.
+- **The shell's part.** What is the platform shell's to do reaches it
+  through four hooks of the module: an observer that sees every command
+  before it is routed (the file dialogs, the logs folder, the capture of a
+  shortcut, the autostart switch), a notice the shell shows when it has
+  done its part, the words of the updater for the App page, and the user's
+  time zone for dates. The clipboard was the first such hook.
 
 ## 7. Platform shells
 
@@ -717,7 +726,7 @@ has four parts, three of them pure:
 |---|---|---|---|
 | Host | Rust executable on lurq's desktop shell | Rust executable in an app bundle, same shell | Xcode project with a small Swift host linking the Rust static library, on the custom lurq shell |
 | Tray / status item, menus | Yes | Yes | — |
-| Global hotkeys and push-to-talk | Low-level keyboard and mouse hook (needs key-up and bare keys) | Event tap; the client guides the user through the Input Monitoring permission | — |
+| Global hotkeys and push-to-talk | The state of the keys, polled every 8 ms as the C++ client does (`GetAsyncKeyState`): it gives key-up and bare keys, and works while a full-screen game has the focus | Event tap; the client guides the user through the Input Monitoring permission | — |
 | Deep links (`parties://`) | Registry registration | Bundle URL scheme | URL scheme and universal links |
 | Single instance | Yes; second launch forwards its link | Yes | — |
 | Sleep inhibit during voice | Yes | Yes | Idle timer disabled |
@@ -725,6 +734,45 @@ has four parts, three of them pure:
 | Updates | See [11](11-quality-and-release.md) | Sparkle or equivalent | App Store / TestFlight |
 | Secrets | DPAPI-backed credential | Keychain | Keychain |
 | Passkeys and hardware keys | System WebAuthn interface (`webauthn.dll`) | AuthenticationServices; the bundle is associated with the product's domain | AuthenticationServices; associated domain |
+
+`apps/parties-desktop` is the Windows column, without passkeys, hardware
+keys, sleep inhibit and updates. Everything of the operating system is
+behind small traits in it, so the macOS column is a second set of
+implementations. What the table leaves open and the shell settles:
+
+- **One client per data directory.** The first client owns a named pipe
+  whose name is made from its data directory; a second start writes one
+  bounded message into it ("come to the front", or a join link, which is
+  checked as one) and ends. A client started with another data directory is
+  another client. **Open:** a second start does not check who owns the
+  pipe. The name can be worked out from the path of the data directory,
+  so another account on the same machine that makes the pipe first keeps
+  the client from starting and is handed the join links meant for it.
+  The fix is to compare the user of the pipe's server process with the
+  current one (`GetNamedPipeServerProcessId`) before anything is
+  written, and to start as the first client when they differ.
+- **Only the installed client registers with the system.** The autostart
+  entry (the per-user `Run` key), the `parties://` handler and the name of
+  the notifications are written by a client on the default data directory
+  and by no other. The handler passes the link as the only argument of
+  `--open-link`, and a command line with that option and anything else is
+  refused: a link is text of a web page.
+- **"Start minimised" is for a start by the system.** The autostart entry
+  passes `--autostart`; only such a start goes straight to the tray, and
+  only when there is a tray icon. A close goes to the tray under the same
+  condition; without an icon it quits, as the C++ client does.
+- **Shortcuts.** Held actions and toggles follow the rules of the C++
+  client (`hotkey_combo.h`), with up to four keys. The chords of a new
+  installation are the ones the Hotkeys page shows. Push to talk and push
+  to mute are watched only in their input mode.
+- **Cues and notifications.** The shell follows the engine's state and
+  plays the cues where the C++ client plays them, on an output of its own
+  that is open only while a cue sounds, until the engine's audio plays
+  them. A notification is shown for someone joining the user's room and for
+  a stream going live, when its switch is on and the window is not in
+  front; a mention waits for the chat in the engine.
+- **A key file** is, for now, the text file the backup step saves: the
+  recovery phrase. Choosing it puts the words into the boxes of the phrase.
 
 ## 8. Closing the Apple gaps
 

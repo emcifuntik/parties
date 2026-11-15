@@ -245,6 +245,11 @@ impl Shared {
         }
         let mut next = Some(command);
         while let Some(command) = next {
+            // The shell sees the command first: what it sends from here
+            // waits its turn like any other command sent inside one.
+            if let Some(observe) = &self.options.observe {
+                observe(&command);
+            }
             self.turn(model, Input::Command(command), Apply::OnWindowThread);
             next = DEFERRED
                 .with(|deferred| deferred.borrow_mut().as_mut().and_then(VecDeque::pop_front));
@@ -259,6 +264,18 @@ impl Shared {
             ApplyOn::Pump => Apply::Later,
         };
         self.turn(model, input, apply);
+    }
+
+    /// A notice of the shell: what it did, or what it could not do.
+    pub(super) fn notice(self: &Arc<Self>, model: &ShellModel, failed: bool, text: &str) {
+        let outcome = if failed {
+            Outcome::NotSaved(text.to_owned())
+        } else {
+            Outcome::Copied {
+                said: text.to_owned(),
+            }
+        };
+        self.background(model, Input::Outcome(outcome));
     }
 
     /// What the window's thread calls when the core was started with
