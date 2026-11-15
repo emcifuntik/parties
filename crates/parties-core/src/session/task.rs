@@ -67,8 +67,9 @@ use crate::chat::{ChatDiagnostics, MessageKey};
 use crate::engine::{EngineState, SessionId, Shared};
 use crate::error::RequestError;
 use crate::limits::{
-    DATAGRAM_READ_BATCH, MAX_BULK_STREAMS, MAX_IN_FLIGHT_REQUESTS, MAX_QUEUED_BULK_REQUESTS,
-    MAX_REQUEST_OUTBOX_BYTES, SPEAKING_TICK, TRANSFER_PROGRESS_INTERVAL, VIDEO_TICK,
+    CONTROL_END_GRACE, DATAGRAM_READ_BATCH, MAX_BULK_STREAMS, MAX_IN_FLIGHT_REQUESTS,
+    MAX_QUEUED_BULK_REQUESTS, MAX_REQUEST_OUTBOX_BYTES, SPEAKING_TICK, TRANSFER_PROGRESS_INTERVAL,
+    VIDEO_TICK,
 };
 use crate::reconnect::{Reconnect, Step, Verdict, verdict_of_loss};
 use crate::state::{
@@ -796,10 +797,23 @@ impl SessionTask {
                             break Ended::Lost(Verdict::Stop(DisconnectReason::ServerFault));
                         }
                     }
-                    // The control stream lives as long as the connection.
+                    // The server ended the control stream: it has said its
+                    // last and is closing the connection, and the code it
+                    // closes with says what this is (a stop of the server,
+                    // which the session comes back from, or a removal,
+                    // which it does not). The end of the stream alone says
+                    // nothing, so the close is waited for. A server that
+                    // ends the stream and keeps the connection is at fault.
                     Ok(None) => {
-                        live.connection.close(CloseCode::ProtocolViolation);
-                        break Ended::Lost(Verdict::Stop(DisconnectReason::ServerFault));
+                        let closed =
+                            tokio::time::timeout(CONTROL_END_GRACE, live.connection.closed());
+                        break match closed.await {
+                            Ok(lost) => Ended::Lost(verdict_of_loss(&lost)),
+                            Err(_) => {
+                                live.connection.close(CloseCode::ProtocolViolation);
+                                Ended::Lost(Verdict::Stop(DisconnectReason::ServerFault))
+                            }
+                        };
                     }
                     Err(error) => break Ended::Lost(read_failed(&live.connection, &error)),
                 },

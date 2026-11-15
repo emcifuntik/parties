@@ -10,6 +10,7 @@
 //! | [`CHANGE_STREAM_CAPACITY`] | The oldest batches are dropped for the subscriber that fell behind, which is told to read the snapshot again ([`Update::Resync`](crate::Update::Resync)). The session task never waits for a subscriber |
 //! | [`MAX_TABLE_ROWS`] | The server is at fault: the connection is closed with `PROTOCOL_VIOLATION` |
 //! | [`REQUEST_TIMEOUT`], [`BULK_TIMEOUT`] | The request fails with [`RequestError::TimedOut`](crate::RequestError::TimedOut); a late answer is ignored |
+//! | [`CONTROL_END_GRACE`] | A server that ended the control stream and did not close the connection in this time is at fault: the connection is closed with `PROTOCOL_VIOLATION` |
 //!
 //! # Voice
 //!
@@ -354,6 +355,16 @@ pub const VIDEO_EGRESS_QUEUE: usize = 8;
 /// (`docs/rust-rewrite/03-protocol-v2.md` section 9), so that a screen and
 /// a camera together stay within them.
 pub const MAX_FRAMES_IN_FLIGHT: usize = 32;
+
+/// How long the session waits for the server to close the connection
+/// after the server ended the control stream.
+///
+/// A server that ends a session (it stops, or it removes the member) ends
+/// the control stream first, so that its last events arrive, and then
+/// closes the connection with the code that says why
+/// (`docs/rust-rewrite/03-protocol-v2.md` section 10). The close follows the
+/// end of the stream by a round trip; this is that, with room.
+pub const CONTROL_END_GRACE: Duration = Duration::from_secs(2);
 
 /// How long a frame may take from the opening of its stream to the peer's
 /// acknowledgement of all of it.

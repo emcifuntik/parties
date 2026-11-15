@@ -110,30 +110,18 @@ async fn a_local_token_signs_in_a_local_session_that_never_reconnects() {
     assert!(!printed.to_lowercase().contains("abab"));
     assert!(!printed.contains("171, 171"));
 
-    // The server stops. The local session is over, and says why.
-    //
-    // Which of two reasons it says depends on what the engine reads first
-    // of the real server's clean stop, for every session and not for this
-    // kind alone: the server ends the control stream and then closes with
-    // `SERVER_SHUTDOWN`, and the engine takes the end of the stream for a
-    // fault when it sees it before the close. The reasons a session with a
-    // local token ends with are pinned code by code against the scripted
-    // server below.
+    // The server stops. The local session is over, and says why: the code
+    // the server closed with, which it reads after the end of the control
+    // stream.
     let mut reader = operator.reader(session);
     server.shutdown().await;
     let ended = wait_for(&mut reader, |state| {
         matches!(state.connection, ConnectionState::Disconnected(_))
     })
     .await;
-    assert!(
-        matches!(
-            ended.connection,
-            ConnectionState::Disconnected(
-                DisconnectReason::Closed(CloseCode::ServerShutdown) | DisconnectReason::ServerFault
-            )
-        ),
-        "{:?}",
-        ended.connection
+    assert_eq!(
+        ended.connection,
+        ConnectionState::Disconnected(DisconnectReason::Closed(CloseCode::ServerShutdown))
     );
     // For good: the readers learn that the session has ended, the engine
     // has forgotten it, and there is nothing to ask to reconnect.
@@ -274,4 +262,32 @@ async fn every_way_a_connection_ends_is_the_end_of_a_session_with_a_local_token(
     );
     soon(async { while reader.changed().await.is_some() {} }).await;
     assert!(client.engine.sessions().is_empty());
+}
+
+/// The other side of the rule above, against the real server: an ordinary
+/// session comes back after the server's clean stop. The server ends the
+/// control stream so that its last events arrive, and then closes with
+/// `SERVER_SHUTDOWN`; the session reads that code and retries. Taking the
+/// end of the stream for the server's fault, which is what the session
+/// sees first, would leave it disconnected for good.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_ordinary_session_retries_after_the_servers_clean_stop() {
+    let server = RealServer::start(201);
+    let owner = Client::new(11);
+    let reference = ServerRef::link(&server.link(None))
+        .expect("a link")
+        .with_display_name("Owner")
+        .with_owner_claim(server.claim_token());
+    let session = connect(&owner, reference).await.expect("the claim admits");
+
+    let mut reader = owner.reader(session);
+    server.shutdown().await;
+    let after = wait_for(&mut reader, |state| !state.connection.is_connected()).await;
+    assert!(
+        matches!(after.connection, ConnectionState::Reconnecting { .. }),
+        "{:?}",
+        after.connection
+    );
+    // Nobody answers any more: it keeps trying, and stays one session.
+    assert_eq!(owner.engine.sessions(), vec![session]);
 }
