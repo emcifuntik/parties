@@ -50,7 +50,12 @@
 //! answer that comes late, or a second time, reaches nobody. A name is
 //! resolved on the blocking pool, in bounded time, and an address that
 //! does not name one host (the unspecified address, a multicast or
-//! broadcast address) is never asked.
+//! broadcast address) is never asked. The addresses of a name are asked
+//! in turn within the one deadline of the query, a datagram each,
+//! staggered as a connect tries them
+//! ([`Resolver`](crate::Resolver)); with a key, an answer it signed
+//! counts from whichever of them it comes, and without one the first
+//! answer with its token does.
 //!
 //! Everything is bounded and paced ([`limits`](crate::limits), "Server
 //! query"); the times are a [`QueryPolicy`].
@@ -231,7 +236,10 @@ pub struct QueryState {
 /// started. For a diagnostics view and for tests.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct QueryCounters {
-    /// Queries sent: one datagram each.
+    /// Datagrams sent: one for each address a query asked. A query of an
+    /// address sends one; one of a name sends one to each of its addresses
+    /// whose turn came before the deadline, at most
+    /// [`MAX_ADDRESSES_PER_NAME`](crate::limits::MAX_ADDRESSES_PER_NAME).
     pub sent: u64,
     /// Queries that were answered, with a verified answer where a key was
     /// known.

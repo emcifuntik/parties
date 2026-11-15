@@ -1,37 +1,29 @@
-//! One query: the name resolved, the datagram sent, the answer taken as
-//! far as it can be trusted.
+//! One query: the name resolved, a datagram sent to each of its addresses
+//! in turn, the answer taken as far as it can be trusted.
 
 use core::net::SocketAddr;
 use std::borrow::Cow;
-use std::net::ToSocketAddrs;
 use std::sync::Arc;
 
-use parties_identity::{Host, PublicKey};
+use parties_identity::PublicKey;
 use parties_proto::query::{QueryFlags, TOKEN_LEN};
 use parties_proto::version::PROTOCOL_MAJOR;
 use parties_store::PartyAddress;
 use parties_transport::{QueryAnswer, ServerQueryError, query_server};
 use tokio::runtime::Handle;
 use tokio::sync::OwnedSemaphorePermit;
+use tokio::time::Instant;
 
 use super::service::QueryService;
 use super::{QueryFailure, QueryPolicy, ServerAnswer, ServerDetails};
-use crate::limits::QUERY_NAME_CHARS;
+use crate::limits::{ADDRESS_STAGGER, QUERY_NAME_CHARS};
+use crate::resolve::{self, Resolver};
 
-/// Asks the system for the address of a name: of several the first, as a
-/// connect takes it. It blocks for as long as the system takes.
-fn system_lookup(name: &str, port: u16) -> Option<SocketAddr> {
-    (name, port)
-        .to_socket_addrs()
-        .ok()
-        .and_then(|mut found| found.next())
-}
-
-/// Resolves the address of a server to the one address a query goes to.
-/// A name is looked up with `lookup` on the blocking pool, never on the
-/// thread that asks. `None` for a name that does not resolve within
-/// `policy.resolve_timeout`, and for an address that does not name one
-/// host.
+/// Resolves the address of a server to the addresses a query goes to, in
+/// order ([`resolve::addresses`]). A name is looked up with `resolver` on
+/// the blocking pool, never on the thread that asks. Empty for a name that
+/// does not resolve within `policy.resolve_timeout`, and for an address
+/// that names no single host.
 ///
 /// `place` is the query's place among those under way. The system cannot
 /// be told to stop resolving a name, so the lookup keeps the place until
@@ -42,29 +34,16 @@ async fn resolve(
     address: &PartyAddress,
     policy: &QueryPolicy,
     place: &Arc<OwnedSemaphorePermit>,
-    lookup: impl FnOnce(&str, u16) -> Option<SocketAddr> + Send + 'static,
-) -> Option<SocketAddr> {
-    let port = address.port();
-    let found = match address.host().ip() {
-        Some(ip) => SocketAddr::new(ip, port),
-        None => {
-            let name = address.host().name()?.to_owned();
-            let place = Arc::clone(place);
-            let looking = runtime.spawn_blocking(move || {
-                let _place = place;
-                lookup(&name, port)
-            });
-            tokio::time::timeout(policy.resolve_timeout, looking)
-                .await
-                .ok()?
-                .ok()??
-        }
-    };
-    // A name may resolve to anything. A query goes to one host: never to
-    // the unspecified address, a multicast or a broadcast address, where
-    // one datagram could make many machines answer.
-    Host::from_ip(found.ip()).ok()?;
-    Some(found)
+    resolver: &Resolver,
+) -> Vec<SocketAddr> {
+    resolve::addresses(
+        runtime,
+        resolver,
+        address,
+        policy.resolve_timeout,
+        Arc::clone(place),
+    )
+    .await
 }
 
 /// The name of an answer, when it is a server name by the rules of the
@@ -103,39 +82,81 @@ pub(crate) fn answer_of(answer: QueryAnswer) -> ServerAnswer {
     }
 }
 
+/// Why one address of a query gave no answer that counts.
+#[derive(Debug)]
+enum Unanswered {
+    /// It was not asked: its turn came after the deadline, or there was
+    /// no randomness for a token.
+    NotAsked,
+    /// The transport's reason.
+    Query(ServerQueryError),
+}
+
 /// Asks the server at `address` once. With `key`, only an answer that key
 /// signed counts.
 ///
-/// `place` is the query's place among the queries under way; it is given
-/// back when the query has ended and the system resolves nothing for it
-/// any more. Must run on the engine's runtime: the query opens a socket.
+/// The addresses of a name are asked in turn with a stagger, as a connect
+/// tries them ([`resolve::staggered`]): the first at once, each next one
+/// when the one before had no answer that counts or [`ADDRESS_STAGGER`]
+/// after it was asked, all within the one deadline of the query
+/// ([`QueryPolicy::timeout`]). Each address gets one datagram with a token
+/// of its own, so a query sends at most
+/// [`MAX_ADDRESSES_PER_NAME`](crate::limits::MAX_ADDRESSES_PER_NAME)
+/// datagrams, and an address whose turn comes after the deadline is not
+/// asked. The first answer that counts wins: with `key`, one that key
+/// signed, from whichever address; without, the first with its token from
+/// the address it was asked at. The sockets of the others close then.
+///
+/// `place` is the query's place among the queries under way, one for all
+/// of its addresses; it is given back when the query has ended and the
+/// system resolves nothing for it any more. Must run on the engine's
+/// runtime: the query opens sockets.
 pub(crate) async fn ask(
     runtime: &Handle,
     policy: &QueryPolicy,
+    resolver: &Resolver,
     address: &PartyAddress,
     key: Option<&PublicKey>,
     place: OwnedSemaphorePermit,
     counters: &QueryService,
 ) -> Result<ServerAnswer, QueryFailure> {
     let place = Arc::new(place);
-    let server = resolve(runtime, address, policy, &place, system_lookup)
-        .await
-        .ok_or(QueryFailure::NoAnswer)?;
-    // The token ties the answer to this query: nobody who does not see the
-    // request can guess it. Without randomness nothing is asked.
-    let mut token = [0_u8; TOKEN_LEN];
-    getrandom::fill(&mut token).map_err(|_| QueryFailure::NoAnswer)?;
-    counters.count_sent();
-    // The transport pads the request to the protocol's 512 bytes, reads at
-    // most `QUERY_REPLY_BYTES` of a datagram, takes answers only from the
-    // address asked (the socket is connected to it) and only with the
-    // token, and closes the socket when it returns.
-    match query_server(server, token, key, policy.timeout).await {
+    let servers = resolve(runtime, address, policy, &place, resolver).await;
+    let deadline = Instant::now() + policy.timeout;
+    let asked = resolve::staggered(&servers, ADDRESS_STAGGER, |server| async move {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(Unanswered::NotAsked);
+        }
+        // The token ties the answer to this datagram: nobody who does not
+        // see the request can guess it. Without randomness nothing is
+        // asked.
+        let mut token = [0_u8; TOKEN_LEN];
+        getrandom::fill(&mut token).map_err(|_| Unanswered::NotAsked)?;
+        counters.count_sent();
+        // The transport pads the request to the protocol's 512 bytes,
+        // reads at most `QUERY_REPLY_BYTES` of a datagram, takes answers
+        // only from the address asked (the socket is connected to it) and
+        // only with the token, and closes the socket when it returns or is
+        // dropped.
+        query_server(server, token, key, left)
+            .await
+            .map_err(Unanswered::Query)
+    })
+    .await;
+    match asked {
         Ok(answer) => Ok(answer_of(answer)),
-        Err(ServerQueryError::BadSignature) => Err(QueryFailure::WrongKey),
-        Err(
-            ServerQueryError::Timeout | ServerQueryError::Unreachable | ServerQueryError::Io(_),
-        ) => Err(QueryFailure::NoAnswer),
+        // Answers came that the key did not sign, and none it did.
+        Err(failures)
+            if failures.iter().any(|failure| {
+                matches!(failure, Unanswered::Query(ServerQueryError::BadSignature))
+            }) =>
+        {
+            Err(QueryFailure::WrongKey)
+        }
+        // Nothing answered, the name did not resolve, or nothing that
+        // answered had the token.
+        Err(_) => Err(QueryFailure::NoAnswer),
     }
 }
 
@@ -145,6 +166,7 @@ mod tests {
     use core::time::Duration;
     use std::sync::atomic::{AtomicBool, Ordering};
 
+    use parties_identity::Host;
     use parties_proto::query::QueryInfo;
     use tokio::sync::Semaphore;
 
@@ -178,30 +200,45 @@ mod tests {
         let literal =
             PartyAddress::new(Host::parse("192.0.2.7").expect("a host"), 7801).expect("a port");
         let seen = Arc::clone(&asked);
-        let found = resolve(&runtime, &literal, &quick(), &place, move |_, _| {
-            seen.store(true, Ordering::Release);
-            None
-        })
+        let found = resolve(
+            &runtime,
+            &literal,
+            &quick(),
+            &place,
+            &Resolver::new(move |_, _| {
+                seen.store(true, Ordering::Release);
+                Vec::new()
+            }),
+        )
         .await;
-        assert_eq!(found, Some(SocketAddr::from(([192, 0, 2, 7], 7801))));
+        assert_eq!(found, [SocketAddr::from(([192, 0, 2, 7], 7801))]);
         assert!(!asked.load(Ordering::Acquire), "an address needs no lookup");
 
         // A name: the lookup gets the name and the port, on another thread
-        // than the one that asks.
+        // than the one that asks, and every address it gives is asked.
         let asking = std::thread::current().id();
         let found = resolve(
             &runtime,
             &named("party.example.org"),
             &quick(),
             &place,
-            move |name, port| {
+            &Resolver::new(move |name, port| {
                 assert_ne!(std::thread::current().id(), asking);
                 assert_eq!((name, port), ("party.example.org", 7800));
-                Some(SocketAddr::from(([192, 0, 2, 9], port)))
-            },
+                vec![
+                    SocketAddr::from(([0x2001, 0xdb8, 0, 0, 0, 0, 0, 9], port)),
+                    SocketAddr::from(([192, 0, 2, 9], port)),
+                ]
+            }),
         )
         .await;
-        assert_eq!(found, Some(SocketAddr::from(([192, 0, 2, 9], 7800))));
+        assert_eq!(
+            found,
+            [
+                SocketAddr::from(([0x2001, 0xdb8, 0, 0, 0, 0, 0, 9], 7800)),
+                SocketAddr::from(([192, 0, 2, 9], 7800))
+            ]
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -213,10 +250,10 @@ mod tests {
             &named("nobody.example.org"),
             &quick(),
             &place,
-            |_, _| None,
+            &Resolver::new(|_, _| Vec::new()),
         )
         .await;
-        assert_eq!(found, None);
+        assert!(found.is_empty());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -229,13 +266,13 @@ mod tests {
             &named("slow.example.org"),
             &quick(),
             &place,
-            |_, port| {
+            &Resolver::new(|_, port| {
                 std::thread::sleep(Duration::from_millis(600));
-                Some(SocketAddr::from(([192, 0, 2, 9], port)))
-            },
+                vec![SocketAddr::from(([192, 0, 2, 9], port))]
+            }),
         )
         .await;
-        assert_eq!(found, None, "the answer came after the query gave up");
+        assert!(found.is_empty(), "the answer came after the query gave up");
         let waited = started.elapsed();
         assert!(
             waited >= Duration::from_millis(100) && waited < Duration::from_millis(500),
@@ -268,10 +305,10 @@ mod tests {
                 &named("many.example.org"),
                 &quick(),
                 &place,
-                move |_, port| Some(SocketAddr::new(many, port)),
+                &Resolver::new(move |_, port| vec![SocketAddr::new(many, port)]),
             )
             .await;
-            assert_eq!(found, None, "{many}");
+            assert!(found.is_empty(), "{many}");
         }
     }
 

@@ -138,6 +138,17 @@ How a pin is obtained, in order of preference:
    authenticate keeps running meanwhile; a client whose user took longer
    connects again, with the accepted key as its pin.
 
+A name may resolve to several addresses, and the client tries them in turn
+([03](03-protocol-v2.md) section 4), each against the same pin or
+first-contact rule. With a known key the first address that presents it
+wins; an address that presents another key fails in the TLS handshake and
+is passed over, so it can neither be trusted nor keep the server's address
+from being reached. That is a key change only when no address presented the
+right key; when another address was not reached at all, a reconnect keeps
+trying instead of stopping, since the server may be behind it. Without a
+known key nothing tells the addresses apart: the first that completes a
+handshake is the one whose words the user is shown.
+
 A pinned server that presents a different key is a hard failure. The connect
 path offers no "accept anyway" button. Re-pinning is a deliberate action in
 the server's entry in the client, or happens automatically when the server

@@ -11,6 +11,9 @@
 //! | [`MAX_TABLE_ROWS`] | The server is at fault: the connection is closed with `PROTOCOL_VIOLATION` |
 //! | [`REQUEST_TIMEOUT`], [`BULK_TIMEOUT`] | The request fails with [`RequestError::TimedOut`](crate::RequestError::TimedOut); a late answer is ignored |
 //! | [`CONTROL_END_GRACE`] | A server that ended the control stream and did not close the connection in this time is at fault: the connection is closed with `PROTOCOL_VIOLATION` |
+//! | [`MAX_ADDRESSES_PER_NAME`] | Further addresses of a name are neither connected to nor asked |
+//! | [`ADDRESS_STAGGER`] | The next address of a name is tried as well when the attempt before it has neither failed nor succeeded by then |
+//! | [`CONNECT_RESOLVE_TIMEOUT`] | The connect fails with [`ConnectError::Address`](crate::ConnectError::Address); a reconnect tries again later |
 //!
 //! # Voice
 //!
@@ -122,7 +125,7 @@
 //! | [`MAX_QUERIES_IN_FLIGHT`] | A query that is due, of a saved party or of a lookup, waits until one that is under way has ended. A name the system is still resolving after its query gave up keeps its place until the system answers, so no more than this many names are ever being resolved |
 //! | [`QUERY_PERIOD`] | A saved party is asked at most this often, whatever the host does: one that answered is asked again this long after it was asked |
 //! | [`QUERY_BACKOFF_MAX`] | A party that does not answer is asked again after [`QUERY_PERIOD`], then after twice as long each time, and never later than this |
-//! | [`QUERY_TIMEOUT`] | The query ends without an answer ([`QueryFailure::NoAnswer`](crate::QueryFailure::NoAnswer)) and its socket is closed: an answer that comes later reaches nobody |
+//! | [`QUERY_TIMEOUT`] | The query ends without an answer ([`QueryFailure::NoAnswer`](crate::QueryFailure::NoAnswer)) and its sockets are closed: an answer that comes later reaches nobody. The addresses of a name are asked within it, [`ADDRESS_STAGGER`] apart, one datagram each: at most [`MAX_ADDRESSES_PER_NAME`] datagrams a query, and an address whose turn comes after the deadline is not asked |
 //! | [`QUERY_RESOLVE_TIMEOUT`] | A name that has not resolved by then counts as a party that does not answer |
 //! | [`QUERY_ANSWER_LIFETIME`] | An answer is not held longer. While the party is still asked and stays silent it turns into [`Reach::Silent`](crate::Reach::Silent); otherwise the row is removed and nothing is known |
 //! | [`QUERY_SILENCE_LIFETIME`] | What is known of a party that did not answer, or answered with another key, is forgotten after this long without news: the row is removed |
@@ -172,6 +175,20 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a bulk request may take from opening its stream to the end of
 /// the result.
 pub const BULK_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How many addresses of one name a connect tries and a server query asks:
+/// two of each family when the name has both. The rest of what the system
+/// returns is not used.
+pub const MAX_ADDRESSES_PER_NAME: usize = 4;
+
+/// How long the attempt at one address of a name runs alone before the
+/// next address is tried as well: the "connection attempt delay" of
+/// RFC 8305, whose recommended value this is. An attempt that fails
+/// earlier starts the next one at once.
+pub const ADDRESS_STAGGER: Duration = Duration::from_millis(250);
+
+/// How long the name of a host may take to resolve before a connect.
+pub const CONNECT_RESOLVE_TIMEOUT: Duration = Duration::from_secs(10);
 
 // ---------------------------------------------------------------------
 // Voice

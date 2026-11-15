@@ -73,6 +73,11 @@ impl RealServer {
     /// Starts a new server with the identity key of `seed`: an empty
     /// world, no owner, and an open ownership claim.
     pub fn start(seed: u8) -> Self {
+        Self::start_at(seed, "127.0.0.1:0".parse().expect("an address"))
+    }
+
+    /// The same, listening on `listen` only.
+    pub fn start_at(seed: u8, listen: SocketAddr) -> Self {
         let dir = TempDir::new("server");
         let key = Arc::new(key(seed));
         let mut storage =
@@ -92,7 +97,7 @@ impl RealServer {
             world,
             Arc::clone(&key),
             NetConfig {
-                listen: vec!["127.0.0.1:0".parse().expect("an address")],
+                listen: vec![listen],
                 transport: server_transport(CongestionControl::default()),
                 limits: NetLimits::default(),
                 files_dir: dir.path().join("files"),

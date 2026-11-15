@@ -84,7 +84,7 @@ impl QueryService {
         }
     }
 
-    /// A datagram is about to be sent.
+    /// A datagram is about to be sent: one per address a query asks.
     pub(super) fn count_sent(&self) {
         self.sent.fetch_add(1, Ordering::Relaxed);
     }
@@ -163,6 +163,7 @@ impl QueryService {
             let outcome = ask(
                 &engine.runtime,
                 &engine.config.queries,
+                &engine.config.resolver,
                 &address,
                 key.as_ref(),
                 place,
@@ -298,6 +299,7 @@ async fn poll(shared: Arc<Shared>) {
                     let outcome = ask(
                         &engine.runtime,
                         &policy,
+                        &engine.config.resolver,
                         &due.target.address,
                         Some(&due.target.key),
                         place,

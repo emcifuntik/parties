@@ -58,8 +58,9 @@ tracing = { version = "0.1", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 # The tests run a scripted server and the engine in one process, on several
-# worker threads so that the two ends really run concurrently.
-tokio = { version = "1.44", default-features = false, features = ["fs", "io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
+# worker threads so that the two ends really run concurrently. The paused
+# clock (`test-util`) times the stagger of a name's addresses exactly.
+tokio = { version = "1.44", default-features = false, features = ["fs", "io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "test-util", "time"] }
 # SHA-512 (MIT OR Apache-2.0): the scripted chat server checks what it is
 # sent against the hash it was announced with, as a real server does.
 sha2 = { version = "0.11", default-features = false }

@@ -14,6 +14,14 @@
 //! A pin is only ever written for a key the caller vouched for or the user
 //! accepted, and only after the server proved that it holds the key and
 //! admitted the session. The connect path never replaces a pin.
+//!
+//! A name may resolve to several addresses. They are tried in order with a
+//! stagger ([`Resolver`](crate::Resolver), [`limits`](crate::limits)), each
+//! against the same key, and the table above is about the address that
+//! wins: with a key, the first that presents it; without one, the first
+//! whose handshake completes. An address that presents another key than a
+//! known one is passed over, and is a key change only when no address
+//! presents the right key. Nothing is sent before the winner is chosen.
 
 use std::sync::Arc;
 
@@ -336,16 +344,23 @@ pub(crate) async fn connect(
 }
 
 /// Names a pin mismatch for what it is: the changed key, with the pin it
-/// was checked against.
+/// was checked against. Of a name whose addresses all failed, an address
+/// that presented another key is reported so even when another address
+/// was not reached: the user is told about the key, and nothing is
+/// trusted either way.
 fn key_changed(error: LinkError, plan: &Plan) -> ConnectError {
     match (error, plan.pin) {
-        (LinkError::Connect(TransportConnectError::PinMismatch { presented }), Some(pinned)) => {
-            ConnectError::KeyChanged(KeyChange {
-                pinned_key: pinned,
-                presented_key: presented,
-                pinned_at: plan.pinned_at,
-            })
-        }
+        (
+            LinkError::Connect(TransportConnectError::PinMismatch { presented })
+            | LinkError::Inconclusive {
+                reached: TransportConnectError::PinMismatch { presented },
+            },
+            Some(pinned),
+        ) => ConnectError::KeyChanged(KeyChange {
+            pinned_key: pinned,
+            presented_key: presented,
+            pinned_at: plan.pinned_at,
+        }),
         (error, _) => error.into(),
     }
 }

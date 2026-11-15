@@ -393,7 +393,12 @@ not in it yet. What the documents left open and the crate settles:
   answer to its query, and the socket closes with the query, so a late or
   a second answer reaches nobody. At most 688 bytes of a datagram are read
   as an answer. An address that names no single host (unspecified,
-  multicast, broadcast), typed or resolved, is never asked.
+  multicast, broadcast), typed or resolved, is never asked. The addresses
+  of a name (at most 4) are asked in turn, 250 ms apart or at once when
+  the one before failed, all within the query's 2 s and its one place:
+  at most 4 datagrams, one each, with a token each. With a key, an answer
+  it signed counts from whichever address; without one, the first answer
+  with its token does.
 
 ## 3. Persistence and secrets
 
@@ -563,6 +568,21 @@ Three things did not, and they decide what comes next for video:
   2026-11-16 the preview was seen in the window for a shared screen and
   for a shared window, in the tile and in the large view; still open:
   the copy goes away only once the window draws textures (section 6.1).
+- **A name was tried at its first address only** (seen 2026-11-16): a
+  server on `127.0.0.1` alone did not answer `localhost`, which is `::1`
+  first on Windows; an AAAA record in front of an A record for a server
+  reachable over IPv4 only fails the same way. Since then the connect,
+  every reconnect (which resolves the name again) and the server query
+  try every address of the name (`parties_core::Resolver`): at most 4,
+  duplicates and addresses of no single host dropped, the families
+  interleaved from the system's first address on (RFC 8305 section 4).
+  The connect starts the next address when the one before failed or
+  250 ms after it started; the first whose TLS handshake passes the key
+  check wins, the others are dropped, and nothing of the user's is sent
+  before that ([04](04-connection-security.md) section 4). Verified with
+  a resolver of the tests that puts an address with nothing behind it in
+  front of the server's, both ways round; not yet on a machine with a
+  real name.
 
 A second run on 2026-11-16 (one monitor of 3840 by 2160, two clients)
 showed in the window what had only been tested: the share dialog opens
@@ -574,11 +594,9 @@ answer to an address without a key as not verified; a saved party whose
 address another server answers gets the key-changed dialog on reconnect
 and the "Different server" card on Home. It also showed:
 
-- **A name is tried at its first address only**, by the query and by
-  the connect. `localhost` resolves to `::1` first on Windows, so a
-  server that listens on `127.0.0.1` alone "does not answer"; the same
-  holds for any name with an address of a family the server or the
-  route does not serve. Open: try the addresses of a name in turn.
+- **A name was tried at its first address only**, by the query and by
+  the connect: the finding and what was done about it are the last
+  point of the list above.
 - **The key-changed dialog after a reconnect** said "Trusted since"
   without a day. Fixed: the day the saved party's key was pinned.
 - **"0 watching"** stood on a stream for everyone but the one who

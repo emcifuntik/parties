@@ -232,7 +232,8 @@
 //!   lookups a minute for one dialog. The request is the protocol's 512
 //!   bytes, an answer is taken only from the address asked and only with
 //!   the token of its query, and a name is resolved on the blocking pool
-//!   in bounded time.
+//!   in bounded time. Its addresses are asked a few at most, staggered,
+//!   within the query's time, as a connect tries them ([`Resolver`]).
 //!
 //! # Example
 //!
@@ -377,6 +378,7 @@ pub mod platform;
 pub mod query;
 pub mod reconnect;
 pub mod request;
+mod resolve;
 pub mod session;
 pub mod state;
 pub mod transfer;
@@ -418,6 +420,7 @@ pub use query::{
 };
 pub use reconnect::{Reconnect, ReconnectPolicy};
 pub use request::{BulkRequest, Request};
+pub use resolve::Resolver;
 pub use session::{ChangeStream, SessionHandle, SessionReader, Update};
 pub use state::{
     Change, ChangeBatch, ConnectionState, DisconnectReason, Removal, RemovalKind, Row,

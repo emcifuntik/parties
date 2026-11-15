@@ -24,6 +24,7 @@ use crate::platform::PlatformServices;
 use crate::query::{QueryControl, QueryPolicy, QueryService};
 use crate::reconnect::ReconnectPolicy;
 use crate::request::{BulkRequest, Request};
+use crate::resolve::Resolver;
 use crate::session::pictures::OwnPicture;
 use crate::session::{SessionHandle, SessionReader};
 use crate::state::ConnectionState;
@@ -60,6 +61,9 @@ pub struct EngineConfig {
     /// The times of the server query: how often the saved parties are
     /// asked, how long a query waits, how long an answer is held.
     pub queries: QueryPolicy,
+    /// How the name of a host becomes addresses, for a connect, a
+    /// reconnect and a server query: the system's resolver by default.
+    pub resolver: Resolver,
     /// The runtime the sessions run on. `None` takes the runtime
     /// [`Engine::with_config`] is called in.
     pub runtime: Option<Handle>,
@@ -73,6 +77,7 @@ impl Default for EngineConfig {
             request_timeout: REQUEST_TIMEOUT,
             bulk_timeout: BULK_TIMEOUT,
             queries: QueryPolicy::DEFAULT,
+            resolver: Resolver::system(),
             runtime: None,
         }
     }

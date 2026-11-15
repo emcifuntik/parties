@@ -1,8 +1,6 @@
 //! Reaching a server and signing in: the steps a first connect and every
 //! reconnect share (`docs/rust-rewrite/03-protocol-v2.md` section 4).
 
-use core::net::SocketAddr;
-
 use parties_identity::handshake::{KdfError, KdfParamsError, PasswordKey};
 use parties_identity::{JoinCode, PublicKey, Zeroizing};
 use parties_proto::bytes::Bytes;
@@ -18,10 +16,12 @@ use parties_transport::{
 
 use crate::engine::Shared;
 use crate::error::ConnectError;
+use crate::limits::{ADDRESS_STAGGER, CONNECT_RESOLVE_TIMEOUT};
 use crate::platform::PlatformServices;
 use crate::reconnect::{
     Verdict, verdict_of_connect_error, verdict_of_handshake_error, verdict_of_refusal,
 };
+use crate::resolve;
 use crate::state::DisconnectReason;
 
 /// What a new identity presents to become a member
@@ -74,8 +74,22 @@ pub(crate) enum LinkError {
     /// The socket to connect from could not be opened.
     Endpoint(EndpointError),
     /// The server was not reached, or presented a key that is not the
-    /// pin.
+    /// pin. Of several addresses, the failure that says most
+    /// ([`failure_of`]). A final failure (another key, an unusable
+    /// certificate, another major version) is this only when every
+    /// address was reached and none was the server.
     Connect(TransportConnectError),
+    /// Of the addresses of a name, one was reached and is not the server
+    /// (`reached`: another key, an unusable certificate, another major
+    /// version), and another was not reached at all: the server may be
+    /// behind that one. A first connect reports what was reached, a key
+    /// change above all; a reconnect tries again, so that an address that
+    /// is not the server cannot end a session while the server's own
+    /// address is briefly down.
+    Inconclusive {
+        /// The final failure of an address that was reached.
+        reached: TransportConnectError,
+    },
     /// There is no identity key.
     NoIdentity,
     /// The identity key could not be read.
@@ -100,7 +114,7 @@ impl LinkError {
     pub(crate) fn verdict(&self) -> Verdict {
         match self {
             // A name that does not resolve is a network that is down.
-            Self::Address | Self::Endpoint(_) => Verdict::Retry,
+            Self::Address | Self::Endpoint(_) | Self::Inconclusive { .. } => Verdict::Retry,
             Self::Connect(error) => verdict_of_connect_error(error),
             Self::NoIdentity | Self::Identity(_) => Verdict::Stop(DisconnectReason::Identity),
             // A member presents no password; these cannot happen here.
@@ -120,6 +134,7 @@ impl From<LinkError> for ConnectError {
             LinkError::Address => Self::Address,
             LinkError::Endpoint(error) => Self::Endpoint(error),
             LinkError::Connect(error) => Self::Unreachable(error),
+            LinkError::Inconclusive { reached } => Self::Unreachable(reached),
             LinkError::NoIdentity => Self::NoIdentity,
             LinkError::Identity(error) => Self::Identity(error),
             LinkError::PasswordParameters(error) => Self::PasswordParameters(error),
@@ -139,34 +154,110 @@ pub(crate) struct SignedIn {
     pub key: KeyId,
 }
 
-/// Resolves the address of a party. A name is looked up; of several
-/// addresses the first is taken.
-async fn resolve(address: &PartyAddress) -> Result<SocketAddr, LinkError> {
-    if let Some(ip) = address.host().ip() {
-        return Ok(SocketAddr::new(ip, address.port()));
+/// How much a failure to reach one address says, for [`failure_of`]: a
+/// final failure (an address that was reached and is not the server)
+/// above one of the network, and within each the more telling first.
+fn weight(error: &LinkError) -> (bool, u8) {
+    match error {
+        LinkError::Connect(error) => weight_of(error),
+        // The socket of a family could not be opened.
+        _ => (false, 0),
     }
-    let name = address.host().name().ok_or(LinkError::Address)?;
-    tokio::net::lookup_host((name, address.port()))
-        .await
-        .ok()
-        .and_then(|mut addresses| addresses.next())
-        .ok_or(LinkError::Address)
+}
+
+/// [`weight`] of a failure of the transport: whether the address was
+/// reached and is not the server, and how telling the failure is.
+const fn weight_of(error: &TransportConnectError) -> (bool, u8) {
+    match error {
+        TransportConnectError::PinMismatch { .. } => (true, 3),
+        TransportConnectError::Certificate(_) => (true, 2),
+        TransportConnectError::ProtocolMismatch => (true, 1),
+        TransportConnectError::Refused => (false, 4),
+        TransportConnectError::Connection(_) => (false, 3),
+        TransportConnectError::Timeout => (false, 2),
+        TransportConnectError::Invalid(_) => (false, 1),
+    }
+}
+
+/// The one failure of a connect whose addresses all failed, given their
+/// failures in the order of the list.
+///
+/// The failure that says most is reported, the earliest address first
+/// among equals. A final failure (another key above all) is reported as
+/// final only when every address was reached: when another address was
+/// not, the server may be behind it, and the failure is
+/// [`LinkError::Inconclusive`], which a reconnect tries again after.
+fn failure_of(failures: Vec<LinkError>) -> LinkError {
+    let reached_everywhere = failures.iter().all(|failure| weight(failure).0);
+    let mut best: Option<LinkError> = None;
+    for failure in failures {
+        if best
+            .as_ref()
+            .is_none_or(|best| weight(&failure) > weight(best))
+        {
+            best = Some(failure);
+        }
+    }
+    match best {
+        None => LinkError::Address,
+        Some(LinkError::Connect(reached)) if weight_of(&reached).0 && !reached_everywhere => {
+            LinkError::Inconclusive { reached }
+        }
+        Some(best) => best,
+    }
 }
 
 /// Connects to a server and checks the key it presents against `trust`,
 /// inside the TLS handshake. Nothing has been sent to the server when this
 /// returns.
+///
+/// A name is resolved again on every call ([`EngineConfig::resolver`]),
+/// and its addresses are tried in order with a stagger
+/// ([`crate::resolve`]). Every attempt checks the key against the same
+/// `trust`; the first whose TLS handshake completes with a key `trust`
+/// accepts wins, and the others are dropped, which closes their
+/// connections. Nothing of the user's goes out before that: the TLS
+/// handshake carries no client certificate, no server name, no session
+/// ticket and no early data, and `Hello` and the sign-in are sent only on
+/// the winner, by the caller. An address whose key is not the pin fails
+/// its attempt inside the TLS handshake, before the client has sent its
+/// own `Finished`, and the next address is tried at once: an address that
+/// is not the server can neither be trusted nor keep the server's own
+/// address from being reached.
+///
+/// Without a pin (`ServerTrust::unknown`), whatever key completes a
+/// handshake first comes back as [`ServerCheck::Unknown`], to be shown to
+/// the user: with nothing to tell the addresses apart, that is the first
+/// address that answers, the first of the list unless it fails or is slow.
+///
+/// [`EngineConfig::resolver`]: crate::EngineConfig::resolver
 pub(crate) async fn open(
     shared: &Shared,
     address: &PartyAddress,
     trust: &ServerTrust,
 ) -> Result<ServerCheck, LinkError> {
-    let server = resolve(address).await?;
-    let endpoint = shared.endpoint(server).map_err(LinkError::Endpoint)?;
-    endpoint
-        .connect(server, trust)
-        .await
-        .map_err(LinkError::Connect)
+    let servers = resolve::addresses(
+        &shared.runtime,
+        &shared.config.resolver,
+        address,
+        CONNECT_RESOLVE_TIMEOUT,
+        (),
+    )
+    .await;
+    if servers.is_empty() {
+        return Err(LinkError::Address);
+    }
+    resolve::staggered(&servers, ADDRESS_STAGGER, |server| async move {
+        // A family this machine has no socket for fails this address
+        // alone.
+        let endpoint = shared.endpoint(server).map_err(LinkError::Endpoint)?;
+        endpoint
+            .connect(server, trust)
+            .await
+            .map_err(LinkError::Connect)
+    })
+    .await
+    .map_err(failure_of)
 }
 
 /// Connects to a server whose key is pinned: the reconnect path.
@@ -298,5 +389,100 @@ pub(crate) async fn sign_in(
             refusal: refused.refusal,
             server: Box::new(server_greeting),
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use parties_identity::SigningKey;
+
+    use super::*;
+
+    fn other_key() -> PublicKey {
+        SigningKey::from_seed(&[7; 32]).public_key()
+    }
+
+    fn mismatch() -> LinkError {
+        LinkError::Connect(TransportConnectError::PinMismatch {
+            presented: other_key(),
+        })
+    }
+
+    fn connect(error: TransportConnectError) -> LinkError {
+        LinkError::Connect(error)
+    }
+
+    #[test]
+    fn another_key_everywhere_is_a_key_change_and_ends_a_reconnect() {
+        let failure = failure_of(vec![
+            mismatch(),
+            connect(TransportConnectError::ProtocolMismatch),
+        ]);
+        assert!(
+            matches!(
+                &failure,
+                LinkError::Connect(TransportConnectError::PinMismatch { presented })
+                    if *presented == other_key()
+            ),
+            "{failure:?}"
+        );
+        assert!(matches!(
+            failure.verdict(),
+            Verdict::Stop(DisconnectReason::KeyChanged { .. })
+        ));
+    }
+
+    #[test]
+    fn another_key_at_one_address_and_silence_at_another_is_not_final() {
+        // The first address is somebody else; the second, where the
+        // server may be, did not answer: a reconnect tries again.
+        for silent in [
+            connect(TransportConnectError::Timeout),
+            connect(TransportConnectError::Refused),
+            LinkError::Endpoint(EndpointError::Io(std::io::Error::other("no IPv6"))),
+        ] {
+            let failure = failure_of(vec![mismatch(), silent]);
+            assert!(
+                matches!(
+                    &failure,
+                    LinkError::Inconclusive {
+                        reached: TransportConnectError::PinMismatch { .. }
+                    }
+                ),
+                "{failure:?}"
+            );
+            assert_eq!(failure.verdict(), Verdict::Retry);
+            // A first connect is told what was reached.
+            assert!(matches!(
+                ConnectError::from(failure),
+                ConnectError::Unreachable(TransportConnectError::PinMismatch { .. })
+            ));
+        }
+        // The same for another major version at one address.
+        let failure = failure_of(vec![
+            connect(TransportConnectError::Timeout),
+            connect(TransportConnectError::ProtocolMismatch),
+        ]);
+        assert_eq!(failure.verdict(), Verdict::Retry);
+    }
+
+    #[test]
+    fn without_a_final_failure_the_most_telling_one_is_reported() {
+        let failure = failure_of(vec![
+            connect(TransportConnectError::Timeout),
+            connect(TransportConnectError::Refused),
+            connect(TransportConnectError::Timeout),
+        ]);
+        assert!(matches!(
+            failure,
+            LinkError::Connect(TransportConnectError::Refused)
+        ));
+        let failure = failure_of(vec![connect(TransportConnectError::Timeout)]);
+        assert!(matches!(
+            failure,
+            LinkError::Connect(TransportConnectError::Timeout)
+        ));
+        assert_eq!(failure.verdict(), Verdict::Retry);
+        assert!(matches!(failure_of(Vec::new()), LinkError::Address));
     }
 }

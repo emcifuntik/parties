@@ -83,6 +83,12 @@ sequenceDiagram
     end
 ```
 
+A client that reaches a server by name tries the name's addresses (at most
+4, the families interleaved as RFC 8305 section 4 does), the next one when
+the one before failed or 250 ms after it started. The first whose TLS
+handshake passes the key check of [04](04-connection-security.md) section 4
+gets `Hello`; the others are closed without anything else sent.
+
 The server enforces a deadline of 10 seconds from accepting the connection to
 a successful `AuthResult`. Until then the connection may open exactly one
 bidirectional stream, no unidirectional streams, and its datagrams are
@@ -578,7 +584,10 @@ by patching the QUIC library.
 | Privacy | Operator setting: `off`, `basic` (name and versions) or `full` (adds counts and the "requires join credential" flag) |
 
 A client that has pinned the server's key verifies the signature, so a third
-party cannot spoof lobby information for a known server.
+party cannot spoof lobby information for a known server. A client asks the
+addresses of a name as it connects to them, one request each with a token
+each, within the one timeout of its query; with a pinned key only a reply
+that key signed counts, from whichever address.
 
 The reply, integers little-endian:
 
