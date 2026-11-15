@@ -24,8 +24,8 @@
 //!
 //! | What | Bound |
 //! |---|---|
-//! | Effects from a turn to the driver | [`EFFECT_QUEUE_CAPACITY`]; a turn that cannot queue says "Too much is going on" |
-//! | Effects running at once | [`MAX_EFFECTS_IN_FLIGHT`]; the next waits in the queue |
+//! | Effects from a turn to the driver | [`EFFECT_QUEUE_CAPACITY`](super::limits::EFFECT_QUEUE_CAPACITY); a turn that cannot queue says "Too much is going on" |
+//! | Effects running at once | [`MAX_EFFECTS_IN_FLIGHT`](super::limits::MAX_EFFECTS_IN_FLIGHT); the next waits in the queue |
 //! | Watchers of sessions | One per session of the engine, which holds at most `parties_core::limits::MAX_SESSIONS` |
 //! | Commands sent from inside a turn | [`MAX_DEFERRED_COMMANDS`] |
 //! | The chat that is open | One: the newest wish wins, an older one is never queued |
@@ -81,7 +81,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -104,9 +104,9 @@ use super::effect::{
     Page, PageKind, PartyRequest, Rows, ShownStream, StreamKey,
 };
 use super::limits::{
-    AUDIT_PAGE, BAN_PAGE, CODE_PAGE, EFFECT_QUEUE_CAPACITY, LOOKUP_STILL, MAX_DEFERRED_COMMANDS,
-    MAX_EFFECTS_IN_FLIGHT, MAX_SHOWN_PICTURES, MAX_UNDRAWN_REMEMBERED, MEMBER_PAGE,
-    PICTURE_ASK_INTERVAL, PICTURE_POLL, QUIET_LOOKS, SLOT_POLL, TYPING_NOTICE_INTERVAL,
+    AUDIT_PAGE, BAN_PAGE, CODE_PAGE, LOOKUP_STILL, MAX_DEFERRED_COMMANDS, MAX_SHOWN_PICTURES,
+    MAX_UNDRAWN_REMEMBERED, MEMBER_PAGE, PICTURE_ASK_INTERVAL, PICTURE_POLL, QUIET_LOOKS,
+    SLOT_POLL, TYPING_NOTICE_INTERVAL,
 };
 use super::picture;
 use super::project::{project, stream_source};
@@ -255,6 +255,11 @@ pub(super) struct Shared {
     /// queued and have not run: while there is one, the engine has not
     /// been told everything the window shows as set.
     audio_asked: AtomicU32,
+    /// How many effects were queued and have not run to their end: the
+    /// ones in the queue, the one the runner holds while it waits for a
+    /// place, and the ones that run. Counted here because neither the
+    /// queue nor the places know of an effect in the runner's hand.
+    effects_owed: AtomicUsize,
     /// The chat the window shows: the one that is to be open in the
     /// engine. The latest wish wins.
     chat_wanted: watch::Sender<Option<ChatKey>>,
@@ -332,6 +337,7 @@ impl Shared {
             meter_shown: AtomicBool::new(false),
             level: AtomicU32::new(0.0_f32.to_bits()),
             audio_asked: AtomicU32::new(0),
+            effects_owed: AtomicUsize::new(0),
             chat_wanted: watch::Sender::new(None),
             typing: Notify::new(),
             typed_at: AtomicU64::new(0),
@@ -617,7 +623,11 @@ impl Shared {
                 // Counted before it is queued: the effect may run at once.
                 self.audio_asked.fetch_add(1, Ordering::AcqRel);
             }
+            // Owed from before it is queued: the runner may take it at
+            // once.
+            self.effects_owed.fetch_add(1, Ordering::AcqRel);
             if let Err(refused) = self.effects.try_send(effect) {
+                self.effects_owed.fetch_sub(1, Ordering::AcqRel);
                 if sets_audio {
                     self.audio_asked.fetch_sub(1, Ordering::AcqRel);
                 }
@@ -1917,14 +1927,15 @@ impl Shared {
         self.stop.subscribe()
     }
 
-    /// Whether no effect waits to be started.
-    pub(super) fn queue_is_empty(&self) -> bool {
-        self.effects.capacity() == EFFECT_QUEUE_CAPACITY
-    }
-
-    /// Whether every effect that was queued has been run.
-    pub(super) fn idle(&self, permits: &Semaphore) -> bool {
-        self.queue_is_empty() && permits.available_permits() == MAX_EFFECTS_IN_FLIGHT
+    /// Whether every effect that was queued has been run to its end.
+    ///
+    /// Neither an empty queue nor free places say so: the runner takes an
+    /// effect out of the queue and only then waits for a place, and an
+    /// effect in its hand is in neither. A stop that went by those two
+    /// could take every place first and drop that effect, which at a stop
+    /// is the one that saves what a slider held.
+    pub(super) fn nothing_owed(&self) -> bool {
+        self.effects_owed.load(Ordering::Acquire) == 0
     }
 
     /// A turn on the calling thread that only takes what the toolkit holds
@@ -1934,7 +1945,18 @@ impl Shared {
     }
 }
 
-/// Runs the effects, at most [`MAX_EFFECTS_IN_FLIGHT`] at once.
+/// One effect that is owed: it stops being owed when this is dropped,
+/// which is when the effect has run to its end or was given up.
+struct Owed(Arc<Shared>);
+
+impl Drop for Owed {
+    fn drop(&mut self) {
+        self.0.effects_owed.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Runs the effects, at most
+/// [`MAX_EFFECTS_IN_FLIGHT`](super::limits::MAX_EFFECTS_IN_FLIGHT) at once.
 pub(super) async fn run_effects(
     shared: Arc<Shared>,
     model: ShellModel,
@@ -1953,6 +1975,9 @@ pub(super) async fn run_effects(
                 None => return,
             },
         };
+        // Owed until it has run to its end, or is given up with the
+        // driver.
+        let owed = Owed(Arc::clone(&shared));
         let permit = tokio::select! {
             _ = stopped.changed() => return,
             permit = Arc::clone(&permits).acquire_owned() => match permit {
@@ -1975,6 +2000,7 @@ pub(super) async fn run_effects(
                 shared.background(&model, Input::Audio);
             }
             drop(permit);
+            drop(owed);
             continue;
         }
         let shared = Arc::clone(&shared);
@@ -1984,6 +2010,7 @@ pub(super) async fn run_effects(
                 shared.background(&model, Input::Outcome(outcome));
             }
             drop(permit);
+            drop(owed);
         });
     }
 }

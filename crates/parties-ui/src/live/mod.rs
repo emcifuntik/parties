@@ -690,7 +690,7 @@ impl LiveCore {
     /// Whether every effect a command asked for has been run to its end.
     #[must_use]
     pub fn is_idle(&self) -> bool {
-        self.shared.idle(&self.permits)
+        self.shared.nothing_owed()
     }
 
     /// Stops the core: what the sliders hold is saved, the effects that
@@ -706,7 +706,7 @@ impl LiveCore {
             // Nothing new starts while all permits are held; the queue is
             // empty when nothing waits to start either.
             let held = self.permits.acquire_many(all).await;
-            if self.shared.queue_is_empty() {
+            if self.shared.nothing_owed() {
                 let engine = self.shared.stop();
                 drop(held);
                 // The sessions end and the database is whole in its file
