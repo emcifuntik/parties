@@ -42,7 +42,11 @@
 > hold, file transfers, the signed server query, the limits a hostile
 > client meets), and the importer of 1.x data; `apps/parties-serverd` is
 > its executable with configuration, the data directory, the first run,
-> backups, metrics and the ownership commands),
+> backups, metrics and the ownership commands; `apps/partiesctl` manages
+> a server from a terminal over the same connection a client uses, with
+> an identity from a key file: settings, channels, roles, members, bans,
+> join codes and the audit log, as tables or JSON, with exit codes a
+> script can tell apart; its `--local` is not built),
 > `parties-store` (what the client keeps
 > between runs: the client database, the keystore for identity keys, the
 > import from 1.x) and `parties-ui` (the Glass window: a party with its

@@ -133,23 +133,46 @@ Retention is a server setting with a floor of 30 days.
 partiesctl --server parties://host:7800#k=<key> --identity admin.key <command>
 
   status                              server and connection summary
-  settings get | set <key> <value>
-  channel list | create | update | delete
-  role list | create | update | delete | assign | revoke
-  member list | kick | ban | unban | timeout
+  settings get | set <key> <value> | password | new-members | caps
+  owner claim                         with the one-time token of section 2
+  channel list | show | create | update | rename | move | order | delete | sync
+  channel overwrite list | set | delete
+  role list | show | create | update | order | delete | assign | revoke
+  member list | show | nickname | kick | ban | unban | timeout
+         | mute | deafen | move | disconnect | remove-picture
+  ban list | add | remove
   joincode create | list | revoke
   audit tail [--follow]
+  message delete | pin | unpin
   stats
+  permissions                         the names the options take for permissions
+  identity new | show                 make a key file; show its public key
 ```
 
 - It authenticates with an identity like any client, so its power is exactly
   that identity's roles. A dedicated low-privilege identity can be used for
-  automation.
-- `--json` output for scripts.
+  automation. `--identity` names a key file (the 32-byte key, 64 hex digits,
+  or a 2.0 recovery phrase) that only its owner may read; `--client-data
+  <dir>` signs in as the desktop client of that data directory.
+- The key in the link is the trust anchor. Without it the server must be on
+  record from an earlier run with `--trust-on-first-use` (a file of known
+  servers, as SSH keeps one); otherwise the six words of the key are printed
+  and nothing is sent.
+- A join code, the join password and the claim token are read from standard
+  input or from the environment (`--join-code-stdin`, `PARTIESCTL_JOIN_CODE`,
+  `owner claim --token-file`), so they need not appear in the process list.
+  Every administrative command takes `--reason`.
+- `--json` output for scripts: one object per line, identifiers as strings.
+  The exit code tells the failures apart: 2 bad arguments, 3 could not
+  connect or not admitted, 4 server key not trusted, 5 refused by the server
+  (the status and the missing permissions are printed), 6 no answer.
 - On the server host, `partiesctl --local` connects over the loopback address
   using a short-lived token read from the data directory, for operators who
   have shell access but no identity yet. It gets owner rights; the bar is,
-  again, file access to the server.
+  again, file access to the server. Not built yet: the server writes no such
+  token, and `--local` says so. Until it does, such an operator makes an
+  identity (`identity new`) and claims a server that has no owner with
+  `owner claim --token-file <data_dir>/owner-claim.txt`.
 
 ## 8. What stays local, and why
 
