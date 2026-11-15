@@ -1541,11 +1541,12 @@ impl Shared {
 
     /// Stops the driver: no turn runs after this, and the engine is given
     /// up, which ends its sessions once the effects that still run are
-    /// done.
-    pub(super) fn stop(&self) {
+    /// done. The engine is returned for a caller that waits for that
+    /// ([`Engine::close`]).
+    pub(super) fn stop(&self) -> Option<Arc<Engine>> {
         self.stop.send_replace(true);
         lock(&self.trust).take();
-        lock(&self.engine).take();
+        lock(&self.engine).take()
     }
 
     pub(super) fn stopped(&self) -> watch::Receiver<bool> {

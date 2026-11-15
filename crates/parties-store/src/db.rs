@@ -114,6 +114,26 @@ impl Store {
     }
 }
 
+impl Store {
+    /// Merges the write-ahead log into the database file and empties it,
+    /// so that the file alone holds everything written so far.
+    ///
+    /// SQLite does this by itself when the last connection closes. A
+    /// client that ends while something still holds its connection
+    /// never gets there, so the owner of the store calls this when it
+    /// stops. A database in memory has no log; the call does nothing
+    /// then.
+    ///
+    /// # Errors
+    ///
+    /// What SQLite reports.
+    pub fn checkpoint(&mut self) -> Result<(), StoreError> {
+        self.conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+        Ok(())
+    }
+}
+
 impl fmt::Debug for Store {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Store")

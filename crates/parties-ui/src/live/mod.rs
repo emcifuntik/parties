@@ -522,8 +522,13 @@ impl LiveCore {
             // empty when nothing waits to start either.
             let held = self.permits.acquire_many(all).await;
             if self.shared.queue_is_empty() {
-                self.shared.stop();
+                let engine = self.shared.stop();
                 drop(held);
+                // The sessions end and the database is whole in its file
+                // before the host goes on, which may be to end.
+                if let Some(engine) = engine {
+                    engine.close().await;
+                }
                 break;
             }
             drop(held);
@@ -539,7 +544,7 @@ impl LiveCore {
 /// under way is given up, and the engine with it.
 impl Drop for LiveCore {
     fn drop(&mut self) {
-        self.shared.stop();
+        drop(self.shared.stop());
         for task in &self.tasks {
             task.abort();
         }

@@ -565,6 +565,14 @@ async fn a_first_run_a_voice_room_and_a_second_run() {
     // Commands after the stop do nothing and do not panic.
     model.dispatch(Command::ToggleMute);
     drop(shell);
+    // The database is whole in its file: nothing waits in the write-ahead
+    // log beside it, whoever still holds something of the engine.
+    let log = data.path().join("client.sqlite-wal");
+    assert_eq!(
+        std::fs::metadata(&log).map_or(0, |log| log.len()),
+        0,
+        "the stop merged the log into the database"
+    );
 
     let (seed, entropy) = keystore_secrets(data.path());
     let secrets = Secrets {
