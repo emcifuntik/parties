@@ -706,6 +706,7 @@ impl ClientData {
                         StoredIcon::Shield => PartyIcon::Shield,
                     },
                     last_connected_ms: party.last_connected_at.map(Timestamp::unix_millis),
+                    pinned_ms: party.pin.as_ref().map(|pin| pin.pinned_at.unix_millis()),
                     last_channel: party.last_channel,
                     nickname: party.nickname,
                 })
@@ -786,6 +787,9 @@ pub struct PartyRecord {
     pub address: String,
     pub icon: PartyIcon,
     pub last_connected_ms: Option<i64>,
+    /// When the key the client trusts for the party was pinned, if one
+    /// is.
+    pub pinned_ms: Option<i64>,
     /// The text channel that was open there last.
     pub last_channel: Option<u64>,
     /// The name the user goes by there, when they set one.

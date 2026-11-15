@@ -738,7 +738,14 @@ pub fn sessions_changed(
                     address: session.data.address.to_string(),
                     kind: TrustKind::KeyChanged {
                         known: session.data.server_key.fingerprint().words().to_string(),
-                        trusted_since: String::new(),
+                        // The day the key on record was pinned, when the
+                        // session is of a saved party.
+                        trusted_since: session
+                            .party
+                            .and_then(|party| after.party(party))
+                            .and_then(|record| record.pinned_ms)
+                            .map(text::date)
+                            .unwrap_or_default(),
                         presented: presented.words().to_string(),
                     },
                 });

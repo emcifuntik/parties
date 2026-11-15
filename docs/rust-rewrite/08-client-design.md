@@ -559,9 +559,30 @@ Three things did not, and they decide what comes next for video:
   the third exception recorded in [02](02-target-architecture.md) section
   10. A reader that cannot be made or fails gives the preview up for the
   share, which goes on; the tile is then empty with its notice, as
-  before. The reader's test passes on WARP and on the RTX 5090; still
-  open: the preview of a real capture has not been seen on screen, and
+  before. The reader's test passes on WARP and on the RTX 5090, and on
+  2026-11-16 the preview was seen in the window for a shared screen and
+  for a shared window, in the tile and in the large view; still open:
   the copy goes away only once the window draws textures (section 6.1).
+
+A second run on 2026-11-16 (one monitor of 3840 by 2160, two clients)
+showed in the window what had only been tested: the share dialog opens
+on the tab that was asked for and names the screen "Screen 1"; the
+sharer's tile and diagnostics say "Sent at 1080p: the limit of your
+roles"; a shared window (Windows Graphics Capture of a window) is
+encoded, forwarded and decoded like a screen; the join dialog marks an
+answer to an address without a key as not verified; a saved party whose
+address another server answers gets the key-changed dialog on reconnect
+and the "Different server" card on Home. It also showed:
+
+- **A name is tried at its first address only**, by the query and by
+  the connect. `localhost` resolves to `::1` first on Windows, so a
+  server that listens on `127.0.0.1` alone "does not answer"; the same
+  holds for any name with an address of a family the server or the
+  route does not serve. Open: try the addresses of a name in turn.
+- **The key-changed dialog after a reconnect** said "Trusted since"
+  without a day. Fixed: the day the saved party's key was pinned.
+- **"0 watching"** stayed while a second session of the same member
+  watched. Not checked with a second member yet.
 
 ### 5.3 Codec choice
 

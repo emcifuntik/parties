@@ -275,6 +275,7 @@ pub fn record(id: u64, name: &str) -> PartyRecord {
         address: format!("{}.example.org:7800", name.to_lowercase().replace(' ', "-")),
         icon: PartyIcon::Server,
         last_connected_ms: None,
+        pinned_ms: None,
         last_channel: None,
         nickname: None,
     }

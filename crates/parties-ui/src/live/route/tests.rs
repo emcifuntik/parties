@@ -2251,15 +2251,20 @@ fn a_key_that_changed_while_reconnecting_opens_its_dialog() {
     data(&mut after).connection = ConnectionState::Disconnected(DisconnectReason::KeyChanged {
         presented: key(2).fingerprint(),
     });
+    // The party is a saved one: its key was pinned on a day.
+    after.client.parties[0].pinned_ms = Some(1_773_446_400_000);
     let mut view = on_party();
     sessions_changed(&mut view, &before.sessions, &after, NOW);
     assert!(view.toasts.is_empty());
     match &view.trust.as_ref().expect("the dialog is open").kind {
         TrustKind::KeyChanged {
-            known, presented, ..
+            known,
+            trusted_since,
+            presented,
         } => {
             assert_eq!(known, &key(1).fingerprint().words().to_string());
             assert_eq!(presented, &key(2).fingerprint().words().to_string());
+            assert_eq!(trusted_since, "14 Mar 2026");
         }
         other => panic!("a changed key was expected, not {other:?}"),
     }

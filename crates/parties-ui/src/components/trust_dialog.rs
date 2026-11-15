@@ -322,7 +322,13 @@ fn key_changed(
             text(
                 TextRole::Caption,
                 tokens.text_muted,
-                &format!("Trusted since {trusted_since}"),
+                // No day on record (a key that was never pinned here):
+                // say nothing rather than half a sentence.
+                &if trusted_since.is_empty() {
+                    String::new()
+                } else {
+                    format!("Trusted since {trusted_since}")
+                },
             ),
         ))
         .child(Spacer::new().height(7.0))
