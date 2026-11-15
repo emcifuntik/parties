@@ -264,8 +264,10 @@ pub enum LoadError {
     },
 }
 
-/// The data directory when nothing names one.
-fn default_data_dir() -> Option<PathBuf> {
+/// The data directory when nothing names one. `partiesctl --local` looks
+/// for the server in the same place.
+#[must_use]
+pub fn default_data_dir() -> Option<PathBuf> {
     if cfg!(windows) {
         std::env::var_os("ProgramData").map(|base| PathBuf::from(base).join("Parties"))
     } else {

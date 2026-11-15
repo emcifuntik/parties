@@ -53,7 +53,7 @@
 //! | member | `user_id`, `display_name`, `nickname`, `role_ids`, `presence` (`offline`, `online`, `idle`, `do_not_disturb`), `joined_at_ms`, `timeout_until_ms`, `server_muted`, `server_deafened`, `last_seen_at_ms`, `has_picture` |
 //! | ban | `id`, `created_at_ms`, `user_id`, `display_name`, `address_range` (`"203.0.113.0/24"` or `null`), `with_address`, `actor_id`, `reason`, `expires_at_ms` |
 //! | join code | `id`, `created_at_ms`, `label`, `creator_id`, `max_uses`, `uses`, `expires_at_ms`, `role_ids`, `state` (`active`, `spent`, `expired`, `revoked`), `redeemed_by` |
-//! | entry | `id`, `at_ms`, `actor_id` (`null` for the server itself), `action`, `target` (`{"kind", "id", "name"}`), `changes` (`[{"field", "before", "after", "secret"}]`), `reason` |
+//! | entry | `id`, `at_ms`, `actor_id` (`null` for the server itself), `local` (whether it was done by a local session, `--local`, under that member), `action`, `target` (`{"kind", "id", "name"}`), `changes` (`[{"field", "before", "after", "secret"}]`), `reason` |
 //!
 //! An error is written to standard error as
 //! `{"error": {"kind", "exit_code", "message", ...}}`
@@ -289,6 +289,9 @@ fn audit_entry(entry: &v2::AuditEntry) -> Value {
         "id": id(entry.id),
         "at_ms": created_at_ms(entry.id),
         "actor_id": id(entry.actor_id),
+        // An action of a local session (`--local`), done under the member
+        // of `actor_id`. The server's mark stays in `changes` as it came.
+        "local": super::is_local_action(entry),
         "action": action_name(entry.action),
         "target": {
             "kind": target_kind_name(target.kind),
@@ -889,6 +892,7 @@ mod tests {
                         "id": made.to_string(),
                         "at_ms": 1_794_652_205_000_u64,
                         "actor_id": "1",
+                        "local": false,
                         "action": "member_kicked",
                         "target": {"kind": "member", "id": "7", "name": "Jonas"},
                         "changes": [{"field": "join_password", "before": "", "after": "", "secret": true}],
@@ -898,6 +902,7 @@ mod tests {
                         "id": (made + 1).to_string(),
                         "at_ms": 1_794_652_205_000_u64,
                         "actor_id": null,
+                        "local": false,
                         "action": "unknown_999",
                         "target": {"kind": "unspecified", "id": null, "name": ""},
                         "changes": [],

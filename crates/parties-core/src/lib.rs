@@ -342,6 +342,10 @@ pub use chat::{
 pub use connect::{Connect, ServerRef, TrustPrompt};
 pub use engine::{Engine, EngineConfig, EngineState, SessionId, SessionSummary, StateReader};
 pub use error::{ConnectError, EngineError, KeyChange, RequestError};
+/// The local token of a running server, for
+/// [`ServerRef::with_local_token`]: 32 bytes that wipe themselves when
+/// dropped and stay out of `Debug`.
+pub use parties_transport::handshake::client::LocalToken;
 /// The ownership claim token of a new server, for
 /// [`ServerRef::with_owner_claim`]: 32 bytes that wipe themselves when
 /// dropped and stay out of `Debug`.

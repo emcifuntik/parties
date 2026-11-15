@@ -317,6 +317,7 @@ task and removes rows and files together.
 <data_dir>/
   identity.key          server identity key, owner-only
   owner-claim.txt       present only until ownership is claimed
+  local-token.txt       present only while the server runs: the local token, owner-only
   parties.db            plus -wal and -shm
   files/                attachments
   tmp/                  uploads in progress
@@ -328,8 +329,19 @@ task and removes rows and files together.
 On Windows, a directory the server makes, `identity.key` and
 `owner-claim.txt` get an access list of their own (the server's account,
 `SYSTEM`, `Administrators`), set with `icacls`; on Unix they are `0700` and
-`0600`. Backups are copies made with SQLite's online backup; see
-[07](07-server-management.md) section 11.
+`0600`. When the access list cannot be set, the server logs a warning and
+goes on: it cannot run without its key. Backups are copies made with SQLite's
+online backup; see [07](07-server-management.md) section 11.
+
+`local-token.txt` holds the local token of `partiesctl --local`
+([07](07-server-management.md) section 7) with the loopback address and the
+key of the server. It is made at every start, after the server listens, and
+removed at a clean stop; a file a run left behind that did not stop cleanly
+is removed at the next start, before anything else. It gets the same
+restriction as `identity.key`, before the token is written into it, and is
+held to more: when the restriction cannot be applied, the file is not
+written, the server accepts no local token, and its log says that there is
+no local access. The server keeps the token in memory only.
 
 ## 8. Configuration
 

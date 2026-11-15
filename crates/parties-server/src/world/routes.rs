@@ -30,7 +30,8 @@ impl World {
             let (Some(owner), Some(member), Some(channel)) = (owner, member, channel) else {
                 continue;
             };
-            let held = Perm::new(&self.d, self.everyone, member).in_channel(channel, now);
+            let held =
+                Perm::new(&self.d, self.everyone, &self.local, member).in_channel(channel, now);
             let self_muted = owner.seat.as_ref().is_none_or(|seat| seat.self_muted);
             let may_send = match track.kind {
                 TrackKind::Voice => {

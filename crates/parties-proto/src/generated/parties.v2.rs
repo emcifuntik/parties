@@ -3128,7 +3128,7 @@ pub struct Authenticate {
     #[prost(bytes = "bytes", tag = "9")]
     pub picture_sha512: ::prost::bytes::Bytes,
     /// At most one join credential. A member needs none.
-    #[prost(oneof = "authenticate::JoinCredential", tags = "6, 7, 10")]
+    #[prost(oneof = "authenticate::JoinCredential", tags = "6, 7, 10, 11")]
     pub join_credential: ::core::option::Option<authenticate::JoinCredential>,
 }
 /// Nested message and enum types in `Authenticate`.
@@ -3147,6 +3147,15 @@ pub mod authenticate {
         /// server that has none (docs/rust-rewrite/12-decisions.md, Q22).
         #[prost(bytes, tag = "10")]
         OwnerClaimToken(::prost::bytes::Bytes),
+        /// The 32 bytes of the local token of the running server: what
+        /// `partiesctl --local` reads from the server's data directory
+        /// (docs/rust-rewrite/07-server-management.md section 7.1). A server
+        /// accepts it only on a connection from a loopback address, and answers
+        /// a login that presents it with a local session or with a refusal,
+        /// never with the ordinary session of the key. A server that does not
+        /// know the field treats the login as one without a credential.
+        #[prost(bytes, tag = "11")]
+        LocalToken(::prost::bytes::Bytes),
     }
 }
 /// The server's answer to `Authenticate`, or its refusal of a `Hello`.

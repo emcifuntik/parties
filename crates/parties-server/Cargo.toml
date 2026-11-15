@@ -34,9 +34,12 @@ sha2 = { version = "0.11", default-features = false }
 # JSON (MIT OR Apache-2.0): the limits column of a role, the caps of a
 # channel, the `changes` of an audit entry, the mentions of a message.
 serde_json = { version = "1", default-features = false, features = ["std"] }
-# Random bytes from the operating system (MIT OR Apache-2.0): upload tokens
-# and the token of an ownership claim.
+# Random bytes from the operating system (MIT OR Apache-2.0): upload tokens,
+# the token of an ownership claim and the local token.
 getrandom = { version = "0.4", default-features = false }
+# Comparison in constant time (BSD-3-Clause): the local token against what
+# a login presents. The version `parties-identity` compares join codes with.
+subtle = { version = "2.6", default-features = false }
 # Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
 thiserror = { version = "2", default-features = false, features = ["std"] }
 # The network part (`net`): the backlog gates of datagrams and video, the

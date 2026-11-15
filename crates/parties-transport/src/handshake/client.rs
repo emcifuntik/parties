@@ -22,7 +22,7 @@ use parties_identity::{JoinCode, PinCheck, PublicKey, Signature, SigningKey};
 use parties_proto::bytes::{Bytes, BytesMut};
 use parties_proto::codes::CloseCode;
 use parties_proto::frame::{FrameCodec, FrameError};
-use parties_proto::limits::{MAX_AUTH_ATTEMPTS, OWNER_CLAIM_TOKEN_LEN};
+use parties_proto::limits::{LOCAL_TOKEN_LEN, MAX_AUTH_ATTEMPTS, OWNER_CLAIM_TOKEN_LEN};
 use parties_proto::snapshot::ReadyAssembler;
 use parties_proto::stream::StreamType;
 use parties_proto::v2::{
@@ -335,6 +335,35 @@ pub enum JoinCredential {
     /// The ownership claim token a new server prints at its first start
     /// (`docs/rust-rewrite/12-decisions.md`, Q22).
     OwnerClaim(OwnerClaimToken),
+    /// The local token of the running server, read from its data directory
+    /// (`docs/rust-rewrite/07-server-management.md` section 7.1). A server
+    /// accepts it only on a connection from a loopback address.
+    Local(LocalToken),
+}
+
+/// The 32 bytes of the local token of a running server. A credential:
+/// wiped when dropped, and left out of `Debug`.
+#[derive(Clone)]
+pub struct LocalToken(parties_identity::Zeroizing<[u8; LOCAL_TOKEN_LEN]>);
+
+impl LocalToken {
+    /// The token of these bytes.
+    #[must_use]
+    pub fn new(bytes: [u8; LOCAL_TOKEN_LEN]) -> Self {
+        Self(parties_identity::Zeroizing::new(bytes))
+    }
+
+    /// The bytes of the token, to send them.
+    #[must_use]
+    pub fn expose(&self) -> &[u8; LOCAL_TOKEN_LEN] {
+        &self.0
+    }
+}
+
+impl core::fmt::Debug for LocalToken {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("LocalToken(..)")
+    }
 }
 
 /// The 32 bytes of an ownership claim token. A credential: wiped when
@@ -492,6 +521,9 @@ impl Greeted {
                 JoinCredential::OwnerClaim(token) => authenticate::JoinCredential::OwnerClaimToken(
                     Bytes::copy_from_slice(token.expose()),
                 ),
+                JoinCredential::Local(token) => {
+                    authenticate::JoinCredential::LocalToken(Bytes::copy_from_slice(token.expose()))
+                }
             }),
             display_name: login.display_name.clone(),
             picture_sha512: login.picture_sha512.clone(),

@@ -11,15 +11,19 @@
 //!
 //! The file is a secret. On Unix it must not be readable or writable by
 //! anyone but its owner, as SSH demands of a private key; a file that is,
-//! is refused. On Windows the access-control list is not inspected: keep
-//! the file inside the user's profile. Nothing of the file is ever printed,
-//! and an error names the file and what is wrong, never its content.
+//! is refused. On Windows the access-control list of a file that is read
+//! is not inspected: keep it inside the user's profile. A file that
+//! `identity new` writes is restricted on both: see [`write_new_key`].
+//! Nothing of the file is ever printed, and an error names the file and
+//! what is wrong, never its content.
 
 use std::fs;
 use std::io::{Read as _, Write as _};
 use std::path::Path;
 
 use parties_identity::{PhraseV2, PublicKey, SigningKey, Zeroizing};
+
+use crate::private_file;
 
 /// The longest key file that is read: a phrase of twenty-four words is far
 /// shorter.
@@ -103,8 +107,12 @@ pub fn read_key_file(path: &Path) -> Result<SigningKey, String> {
 }
 
 /// Makes a new identity key and writes it to a new file, as 64 hex digits
-/// and a line end, readable by its owner only. An existing file is not
-/// replaced.
+/// and a line end, readable by its owner only: mode `0600` on Unix, and on
+/// Windows the access list the server gives its own key file (this
+/// account, `SYSTEM` and `Administrators`, nothing inherited), from the
+/// same code ([`crate::private_file`]). An existing file is not replaced.
+/// When the file cannot be restricted, no key is written and no file is
+/// left.
 ///
 /// # Errors
 ///
@@ -116,14 +124,14 @@ pub fn write_new_key(path: &Path) -> Result<PublicKey, String> {
     text.push_str(&key.to_seed_hex());
     text.push('\n');
 
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
-    }
-    let mut file = options.open(path).map_err(failed)?;
+    // Private before a byte of the key is written, and not written at all
+    // when it cannot be made private.
+    let mut file = private_file::create(path).map_err(|error| match error {
+        private_file::CreateError::Io(error) => failed(error),
+        restrict @ private_file::CreateError::Restrict(_) => {
+            format!("{}: {restrict}", path.display())
+        }
+    })?;
     let written = file
         .write_all(text.as_bytes())
         .and_then(|()| file.sync_all());
@@ -226,6 +234,31 @@ mod tests {
         // Two keys are two keys.
         let other = write_new_key(&dir.0.join("other.key")).expect("written");
         assert_ne!(other, public);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_new_key_file_has_the_access_list_of_the_servers_key_file() {
+        let dir = TempDir::new("acl");
+        let path = dir.0.join("admin.key");
+        write_new_key(&path).expect("written");
+        let list = private_file::windows_acl::show(&path).expect("icacls runs");
+        // "(I)" marks an inherited entry; none is left.
+        assert!(!list.contains("(I)"), "{list}");
+        for broad in ["Everyone", "BUILTIN\\Users", "Authenticated Users"] {
+            assert!(!list.contains(broad), "{broad} in {list}");
+        }
+        // The account that made the file still reads it.
+        assert!(read_key_file(&path).is_ok());
+    }
+
+    #[test]
+    fn a_key_that_cannot_be_written_leaves_no_file() {
+        let dir = TempDir::new("nowhere");
+        let path = dir.0.join("missing").join("admin.key");
+        let error = write_new_key(&path).expect_err("refused");
+        assert!(error.contains("admin.key"), "{error}");
+        assert!(!path.exists());
     }
 
     #[test]

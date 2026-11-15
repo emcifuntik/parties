@@ -64,6 +64,17 @@ pub enum TrustFailure {
         /// The fingerprint of the key the link names.
         link: Fingerprint,
     },
+    /// `--local`: the server that answers on loopback presented another
+    /// key than the one the data directory records. The local token was
+    /// not sent.
+    LocalMismatch {
+        /// Where the server was reached.
+        address: String,
+        /// The fingerprint of the key the data directory records.
+        recorded: Fingerprint,
+        /// The fingerprint of the key the server presented.
+        presented: Fingerprint,
+    },
 }
 
 /// Why a command did not succeed.
@@ -80,7 +91,8 @@ pub enum CtlError {
     #[error("{message}")]
     Connect {
         /// What kind of failure: `unreachable`, `sign_in_refused`,
-        /// `timeout`, `local_unavailable`.
+        /// `timeout`; for `--local`, `local_unavailable` (no server offers
+        /// local access in the data directory).
         kind: &'static str,
         /// A sentence for the user.
         message: String,
@@ -276,6 +288,16 @@ fn trust_text(failure: &TrustFailure) -> String {
              \x20 The link:  {link}\n\
              One of the two is wrong. Ask the server's operator which."
         ),
+        TrustFailure::LocalMismatch {
+            address,
+            recorded,
+            presented,
+        } => format!(
+            "error: the server at {address} presented another key than the one its data directory records, and nothing was sent to it: the local token stays where it is.\n\
+             \x20 On record: {recorded}\n\
+             \x20 Presented: {presented}\n\
+             Another program answers on that address, or this is the data directory of another server."
+        ),
     }
 }
 
@@ -307,6 +329,19 @@ fn trust_json(failure: &TrustFailure, error: &mut Map<String, Value>) {
             error.insert("reason".to_owned(), json!("link_contradicts_record"));
             error.insert("trusted_fingerprint".to_owned(), json!(trusted.to_string()));
             error.insert("fingerprint".to_owned(), json!(link.to_string()));
+        }
+        TrustFailure::LocalMismatch {
+            address,
+            recorded,
+            presented,
+        } => {
+            error.insert("reason".to_owned(), json!("local_key_mismatch"));
+            error.insert("address".to_owned(), json!(address));
+            error.insert(
+                "trusted_fingerprint".to_owned(),
+                json!(recorded.to_string()),
+            );
+            error.insert("fingerprint".to_owned(), json!(presented.to_string()));
         }
     }
 }

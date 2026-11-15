@@ -598,6 +598,7 @@ fn bulk_and_transfer_limits_are_pinned() {
 fn moderation_and_server_limits_are_pinned() {
     assert_eq!(limits::MAX_TIMEOUT, Duration::from_secs(28 * 86_400));
     assert_eq!(limits::OWNER_CLAIM_TOKEN_LEN, 32);
+    assert_eq!(limits::LOCAL_TOKEN_LEN, 32);
     assert_eq!(
         limits::OWNER_CLAIM_TOKEN_LIFETIME,
         Duration::from_secs(86_400)

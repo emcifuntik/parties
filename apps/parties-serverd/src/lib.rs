@@ -6,7 +6,8 @@
 //! | [`cli`] | The command line |
 //! | [`backup`] | Online backups of the database: on a schedule, on demand, pruning; how to restore |
 //! | [`config`] | `server.toml` and its environment overrides, checked key by key |
-//! | [`data_dir`] | The data directory: identity key, database with backups, claim file, the lock, access lists |
+//! | [`data_dir`] | The data directory: identity key, database with backups, claim file, the file of the local token, the lock |
+//! | [`private_file`] | Files only the server's account may read: modes on Unix, access lists on Windows. The same source is compiled into `partiesctl` |
 //! | [`http`] | The metrics listener: `/metrics`, `/health`, and the client of `healthcheck` |
 //! | [`owner`] | `owner show` and `owner reset`, against a data directory no server uses |
 //! | [`serve`] | Running the server and stopping it gracefully |
@@ -19,4 +20,5 @@ pub mod data_dir;
 pub mod http;
 pub mod import;
 pub mod owner;
+pub mod private_file;
 pub mod serve;

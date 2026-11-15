@@ -21,6 +21,7 @@
 //! | [`model`] | 06, 5.1 and 7.1 | [`model::Durable`]: what is in the database and in memory, as one value |
 //! | [`settings`] | 06, 8 | [`settings::Settings`] (runtime, in the database) and [`settings::WorldConfig`] (fixed by the host) |
 //! | [`audit`] | 07, 6 | The audit log: one entry for every administrative request that is carried out |
+//! | [`local`] | 07, 7 | The local token of `partiesctl --local`: made at every start, recognised from a loopback address only, a wrong one counted like a wrong join credential |
 //! | [`ids`] | 03, 5.2 | Time-sortable identifiers and track ids |
 //! | [`bounds`] | 02, 2 | The bounds of the world that are not part of the protocol, by name |
 //! | [`net`] | 06, 2 to 4 and 6; 04, 6 and 8 | [`net::Server`]: the world's own task, connections and their outboxes, rate limits, admission by address and join lockout, voice and video forwarding, the file store and the transfer streams |
@@ -75,6 +76,7 @@
 //! | A download stream opened | [`World::download_ticket`] | [`world::DownloadTicket`]: which file, how long, which hash; or the status to refuse with |
 //! | The host moderates | [`World::kick`], [`World::ban`], [`World::unban`], [`World::set_timeout`], [`World::set_server_mute`], [`World::set_server_deafen`] | A result and an [`outcome::Outcome`] |
 //! | The host starts a server without an owner | [`World::issue_owner_claim`] | The token of the claim link |
+//! | A login presented the local token of this run from a loopback address ([`local::local_login`]) | [`World::admit_local`] | As [`World::admit`]; the session stands where the owner stands while it lasts |
 //!
 //! An [`outcome::Outcome`] is what the network part acts on:
 //!
@@ -230,6 +232,7 @@ pub mod bounds;
 pub mod gate;
 pub mod ids;
 pub mod import_v1;
+pub mod local;
 pub mod model;
 pub mod net;
 pub mod outcome;

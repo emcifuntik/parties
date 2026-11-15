@@ -253,6 +253,22 @@ pub(crate) fn render(shared: &Shared, gauges: &Gauges, queries: &QueryStats) -> 
     }
 
     text.header(
+        "parties_local_logins_total",
+        "counter",
+        "Logins that presented a local token, by how they were answered.",
+    );
+    for (result, counter) in [
+        ("admitted", &counters.local_admitted),
+        ("refused", &counters.local_refused),
+    ] {
+        text.value(
+            "parties_local_logins_total",
+            &[("result", result)],
+            load(counter),
+        );
+    }
+
+    text.header(
         "parties_requests_total",
         "counter",
         "Requests answered by the world, by kind and status class.",

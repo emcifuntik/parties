@@ -251,6 +251,7 @@ Join codes are single-use by default and are specified in
 | Budget | One stream, 4 KiB frames, no datagrams, no file or media streams |
 | Failed authentication | The connection is closed; the address gets an exponential delay before its next attempt |
 | Join credential failures | Counted per address and globally; lockout and an audit entry on a burst. The global lockout applies to the join password only: a join code (50 bits) and the claim token (256 bits) cannot be guessed, so their failures lock out the address that made them and nobody else, and a flood from many addresses cannot lock members out of joining |
+| Local token ([07](07-server-management.md) section 7) | Accepted from a loopback address only and compared in constant time. A wrong one, or the right one from another address, counts as a wrong join credential of that address (256 bits: the lockout of the address, never of everyone), is answered like a wrong join code whatever was wrong with it, and a connection that uses up its three attempts that way is a failed authentication, with the delay of a failed authentication. A login that presents one is a local session or is refused: it is never admitted as the member its key belongs to |
 
 ### 6.2 After authentication
 
@@ -337,6 +338,7 @@ Named bounds for every buffer and queue are listed in
 | Server identity key, TLS key | Data directory, owner-only permissions, refused if group- or world-readable on Unix |
 | Join password | Argon2id hash in the server database |
 | Join codes, ownership claim token | Stored hashed; shown once |
+| Local token | A file in the data directory with the permissions of the server identity key, new at every start and removed at a clean stop; not written when those permissions cannot be set. The server itself keeps a hash of it in memory and nothing in its database, so a token of an earlier run matches nothing. Never printed, never logged, never an argument |
 
 Secret types are zeroed on drop and cannot be formatted for logs. Copying the
 recovery phrase marks the clipboard entry as sensitive where the OS supports

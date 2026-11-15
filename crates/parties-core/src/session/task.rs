@@ -49,8 +49,8 @@ use parties_proto::v2::{
 };
 use parties_store::{Store, StoreError, Timestamp};
 use parties_transport::{
-    ClientSession, Connection, FrameReadError, FrameReader, FrameWriteError, FrameWriter,
-    OpenStreamError, ReceivedDatagram, StreamError,
+    ClientSession, Connection, ConnectionLost, FrameReadError, FrameReader, FrameWriteError,
+    FrameWriter, OpenStreamError, ReceivedDatagram, StreamError,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinSet;
@@ -355,6 +355,11 @@ pub(crate) struct SessionTask {
     /// What changed since the last snapshot was published.
     pub(super) batch: Vec<Change>,
     reconnect: Reconnect,
+    /// The session signed in with a credential that is good for one
+    /// sign-in to one run of the server (a local token,
+    /// [`ServerRef::with_local_token`](crate::ServerRef::with_local_token)):
+    /// when its connection ends it is over, and never reconnects.
+    signed_in_once: bool,
     /// The origin of the clock the reconnect machine is given.
     origin: Instant,
     /// The video codecs of the last `JoinVoice`, for the rejoin.
@@ -430,6 +435,7 @@ impl SessionTask {
             changes,
             batch: Vec::new(),
             reconnect,
+            signed_in_once: false,
             origin: Instant::now(),
             decode_codecs: Vec::new(),
             media,
@@ -445,6 +451,15 @@ impl SessionTask {
             video: SessionVideo::new(),
             video_diagnostics,
         }
+    }
+
+    /// Says that the session signed in with a credential that is good for
+    /// one sign-in: it never reconnects. When its connection ends the
+    /// session is over, disconnected with the reason another session would
+    /// have retried on.
+    pub(crate) const fn signed_in_once(mut self) -> Self {
+        self.signed_in_once = true;
+        self
     }
 
     /// Runs the session until the user disconnects it or the engine is
@@ -482,6 +497,20 @@ impl SessionTask {
                 Ended::Shutdown(done) => return done,
                 Ended::Lost(verdict) => verdict,
             };
+            if self.signed_in_once {
+                // The credential of this session was good for one sign-in
+                // and is gone: there is nothing to come back with, by
+                // itself or when asked. The session is over, and says why.
+                let reason = match verdict {
+                    Verdict::Stop(reason) => reason,
+                    // `ended` has named the reason already.
+                    Verdict::Retry | Verdict::RetryAfterDelay => DisconnectReason::Internal,
+                };
+                let reason = self.with_removal(reason);
+                self.set_connection(ConnectionState::Disconnected(reason));
+                self.publish();
+                return None;
+            }
             let mut step = self.reconnect.lost(self.now(), verdict);
             link = loop {
                 match step {
@@ -925,6 +954,16 @@ impl SessionTask {
 
     /// The connection is over: what belonged to it goes.
     fn ended(&mut self, ended: Ended, live: Live) -> Ended {
+        // A session that signed in with a local token does not come back:
+        // what another session would retry on is where this one stops.
+        let ended = match ended {
+            Ended::Lost(Verdict::Retry | Verdict::RetryAfterDelay) if self.signed_in_once => {
+                Ended::Lost(Verdict::Stop(reason_of_loss(
+                    live.connection.close_reason().as_ref(),
+                )))
+            }
+            ended => ended,
+        };
         // Dropping the wire drops every reply: the callers that wait get
         // `Disconnected`, and the bulk streams are abandoned. A rejoin
         // that was under way is tried again on the next connection.
@@ -1448,6 +1487,27 @@ impl SessionTask {
     }
 }
 
+/// Why a session that does not come back is disconnected, when its
+/// connection ended in a way another session would retry on: the close
+/// code of the server (`SERVER_SHUTDOWN`, `RATE_LIMITED`, ...) where it
+/// sent one. A connection that ended without a word (it timed out, the
+/// server lost its state) has no reason of its own among
+/// [`DisconnectReason`], because every other session comes back from it;
+/// it is reported as [`DisconnectReason::Internal`], "the connection
+/// failed".
+fn reason_of_loss(lost: Option<&ConnectionLost>) -> DisconnectReason {
+    match lost {
+        Some(ConnectionLost::ClosedByPeer(code)) => DisconnectReason::Closed(*code),
+        Some(ConnectionLost::ClosedByPeerUnknown(code)) => DisconnectReason::UnknownClose(*code),
+        Some(ConnectionLost::ClosedLocally) => DisconnectReason::Local,
+        Some(ConnectionLost::VersionMismatch) => DisconnectReason::Incompatible,
+        Some(
+            ConnectionLost::TimedOut | ConnectionLost::Reset | ConnectionLost::Transport { .. },
+        )
+        | None => DisconnectReason::Internal,
+    }
+}
+
 /// What a failed read of the control stream means.
 fn read_failed(connection: &Connection, error: &FrameReadError) -> Verdict {
     match error {
@@ -1552,5 +1612,43 @@ fn stream_failed(error: &StreamError) -> RequestError {
         }
         StreamError::TooLarge { .. } => RequestError::MalformedResponse,
         StreamError::Closed | StreamError::Connection(_) => RequestError::Disconnected,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_session_that_does_not_come_back_says_what_ended_its_connection() {
+        // A close code of the server, whatever a client does after it.
+        for code in [
+            CloseCode::ServerShutdown,
+            CloseCode::RateLimited,
+            CloseCode::SlowConsumer,
+            CloseCode::AuthTimeout,
+        ] {
+            assert_eq!(
+                reason_of_loss(Some(&ConnectionLost::ClosedByPeer(code))),
+                DisconnectReason::Closed(code)
+            );
+        }
+        assert_eq!(
+            reason_of_loss(Some(&ConnectionLost::ClosedByPeerUnknown(99))),
+            DisconnectReason::UnknownClose(99)
+        );
+        // A connection that ended without a word has no reason of its own.
+        for silent in [
+            Some(ConnectionLost::TimedOut),
+            Some(ConnectionLost::Reset),
+            Some(ConnectionLost::Transport {
+                code: 1,
+                reason: String::new(),
+                by_peer: true,
+            }),
+            None,
+        ] {
+            assert_eq!(reason_of_loss(silent.as_ref()), DisconnectReason::Internal);
+        }
     }
 }

@@ -49,7 +49,9 @@
 > a server from a terminal over the same connection a client uses, with
 > an identity from a key file: settings, channels, roles, members, bans,
 > join codes and the audit log, as tables or JSON, with exit codes a
-> script can tell apart; its `--local` is not built),
+> script can tell apart; with `--local`, on the server's own host, for an
+> identity without rights, through the local token the server keeps in its
+> data directory while it runs),
 > `parties-store` (what the client keeps
 > between runs: the client database, the keystore for identity keys, the
 > import from 1.x) and `parties-ui` (the Glass window: a party with its

@@ -150,6 +150,29 @@ impl TestServer {
         self.address.to_string()
     }
 
+    /// Offers local access with the code of the `parties-server`
+    /// executable: a new local token in `local-token.txt` of the server's
+    /// directory, which the server accepts from then on. Returns that
+    /// directory, the "data directory" of this server, as text.
+    pub fn offer_local_access(&self) -> String {
+        let server = self.server.as_ref().expect("the server runs");
+        let dir = parties_serverd::data_dir::DataDir::new(self.dir.path().to_path_buf());
+        parties_serverd::serve::offer_local_access(server, &dir).expect("local access");
+        self.dir
+            .path()
+            .to_str()
+            .expect("a path that is text")
+            .to_owned()
+    }
+
+    /// The metrics of the server, as its `/metrics` would give them.
+    pub fn metrics(&self) -> String {
+        self.server
+            .as_ref()
+            .expect("the server runs")
+            .metrics_text()
+    }
+
     /// The text of `owner-claim.txt`, as `parties-server` writes it.
     pub fn claim_file_text(&self) -> String {
         format!(

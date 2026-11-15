@@ -570,11 +570,15 @@ fn audit_row(names: &Names, entry: &v2::AuditEntry) -> Vec<String> {
             text
         },
     );
-    let changes = if entry.changes.is_empty() {
+    // An action of a local session (`--local`) has a column of its own:
+    // the server's mark is its first change, and is not listed again among
+    // what changed.
+    let local = super::is_local_action(entry);
+    let listed = entry.changes.get(usize::from(local)..).unwrap_or_default();
+    let changes = if listed.is_empty() {
         NONE.to_owned()
     } else {
-        entry
-            .changes
+        listed
             .iter()
             .map(|change| {
                 if change.secret {
@@ -595,6 +599,7 @@ fn audit_row(names: &Names, entry: &v2::AuditEntry) -> Vec<String> {
         entry.id.to_string(),
         time(created_at_ms(entry.id)),
         actor,
+        (if local { "local" } else { NONE }).to_owned(),
         action_name(entry.action),
         target,
         text_or_none(&entry.reason),
@@ -602,9 +607,11 @@ fn audit_row(names: &Names, entry: &v2::AuditEntry) -> Vec<String> {
     ]
 }
 
-/// The headers of the audit log's table.
-pub const AUDIT_HEADERS: [&str; 7] = [
-    "ID", "TIME", "ACTOR", "ACTION", "TARGET", "REASON", "CHANGES",
+/// The headers of the audit log's table. `LOCAL` says `local` for an action
+/// of a local session (`--local`): done at the server's host, under the
+/// member in `ACTOR`.
+pub const AUDIT_HEADERS: [&str; 8] = [
+    "ID", "TIME", "ACTOR", "LOCAL", "ACTION", "TARGET", "REASON", "CHANGES",
 ];
 
 /// The rows of audit entries without the header line: what `audit tail

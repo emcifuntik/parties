@@ -42,6 +42,12 @@ zeroize = { version = "1", default-features = false }
 thiserror = { version = "2", default-features = false, features = ["std"] }
 
 [dev-dependencies]
+# The tests of local access stop a server that runs in process: a one-shot
+# channel is what they stop it with.
+tokio = { version = "1.44", default-features = false, features = ["sync"] }
+# The test of `partiesctl --local` against this executable reads what
+# `partiesctl --json` prints (MIT OR Apache-2.0).
+serde_json = { version = "1", default-features = false, features = ["std"] }
 # The import test builds a 1.x database the way the C++ server does.
 rusqlite = { version = "0.42", default-features = false, features = ["bundled"] }
 # The hash of a downloaded file.

@@ -231,6 +231,7 @@ message parties.v2.Authenticate
   8 display_name: string
   9 picture_sha512: bytes
   10 owner_claim_token: bytes (oneof join_credential)
+  11 local_token: bytes (oneof join_credential)
 
 message parties.v2.Ban
   1 id: uint64

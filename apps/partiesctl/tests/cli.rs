@@ -271,13 +271,94 @@ fn the_identity_and_the_server_have_two_forms_each_and_one_at_a_time() {
     else {
         panic!("not a command");
     };
-    assert_eq!(invocation.options.server, Some(Target::Local));
+    assert_eq!(
+        invocation.options.server,
+        Some(Target::Local { data_dir: None })
+    );
     assert_eq!(
         invocation.options.identity,
         Some(IdentitySource::ClientData(PathBuf::from("data")))
     );
     assert!(refused(&["--local", "status"]).contains("--server and --local"));
     assert!(refused(&["--client-data", "data", "status"]).contains("--identity and --client-data"));
+}
+
+#[test]
+fn the_local_server_is_found_by_its_data_directory_and_takes_no_other_credential() {
+    // The data directory: before or after the command, as every option.
+    for args in [
+        [
+            "--local",
+            "--server-data",
+            "srv",
+            "--identity",
+            "k",
+            "status",
+        ],
+        [
+            "status",
+            "--identity",
+            "k",
+            "--server-data",
+            "srv",
+            "--local",
+        ],
+    ] {
+        let Ok(Parsed::Run(invocation)) = parse_with(&args, NO_ENV) else {
+            panic!("{args:?} is not a command");
+        };
+        assert_eq!(
+            invocation.options.server,
+            Some(Target::Local {
+                data_dir: Some(PathBuf::from("srv"))
+            })
+        );
+    }
+    let refuse = |args: &[&str]| match parse_with(args, NO_ENV) {
+        Err(UsageError(text)) => text,
+        other => panic!("{args:?} was not refused: {other:?}"),
+    };
+    // The directory of --local without --local means nothing.
+    let text = refuse(&[
+        "--server",
+        "h",
+        "--identity",
+        "k",
+        "--server-data",
+        "srv",
+        "status",
+    ]);
+    assert!(text.contains("--server-data"), "{text}");
+    // An identity is needed, as for every command that talks to a server.
+    assert!(refuse(&["--local", "status"]).contains("no identity"));
+    // The local token is the join credential: no second one, and none is
+    // repeated in the refusal.
+    for extra in [
+        vec!["--join-code", "7KQ2M-9X01T"],
+        vec!["--join-code-stdin"],
+        vec!["--password-stdin"],
+    ] {
+        let mut args = vec!["--local", "--identity", "k"];
+        args.extend(extra);
+        args.push("status");
+        let text = refuse(&args);
+        assert!(text.contains("--local takes no join code"), "{text}");
+        assert!(!text.contains("7KQ2M"), "{text}");
+    }
+    // One from the environment is for the other servers: it is not used,
+    // and it is no contradiction.
+    let env = |name: &str| (name == cli::ENV_JOIN_CODE).then(|| "7KQ2M-9X01T".to_owned());
+    let Ok(Parsed::Run(invocation)) = parse_with(&["--local", "--identity", "k", "status"], &env)
+    else {
+        panic!("not a command");
+    };
+    assert_eq!(invocation.options.join, None);
+    // There is no option and no variable that carries the local token: it
+    // comes from the data directory and from nowhere else.
+    for attempt in ["--local-token", "--token"] {
+        let text = refuse(&["--local", "--identity", "k", attempt, "aa", "status"]);
+        assert!(text.contains("unexpected argument"), "{text}");
+    }
 }
 
 #[test]

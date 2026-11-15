@@ -20,7 +20,7 @@ use std::sync::Arc;
 use parties_identity::{Fingerprint, JoinCode, JoinLink, PublicKey, SixWords, Zeroizing};
 use parties_store::{KeyId, NewParty, Party, PartyAddress, PartyId, Store, StoreError, Timestamp};
 use parties_transport::handshake::client::{
-    OwnerClaimToken, ServerCheck, TrustedServer, UnknownServer,
+    LocalToken, OwnerClaimToken, ServerCheck, TrustedServer, UnknownServer,
 };
 use parties_transport::{
     ClientHandshakeError, ClientSession, ConnectError as TransportConnectError, ConnectionLost,
@@ -141,6 +141,47 @@ impl ServerRef {
     #[must_use]
     pub fn with_owner_claim(mut self, token: OwnerClaimToken) -> Self {
         self.credentials.join = Some(JoinSecret::OwnerClaim(token));
+        self
+    }
+
+    /// Presents the local token of a running server when signing in
+    /// (`docs/rust-rewrite/07-server-management.md` section 7.1): what
+    /// `partiesctl --local` read from the server's data directory. The
+    /// server admits its bearer from a loopback address as a local
+    /// session, or refuses the sign-in; it never answers with the ordinary
+    /// session of the key. A token that is wrong, of an earlier run, or
+    /// presented from elsewhere is refused as a wrong join code is:
+    /// [`ConnectError::Refused`] with
+    /// [`Refusal::JoinRequired`](parties_transport::Refusal::JoinRequired).
+    ///
+    /// Name the key the server must present with
+    /// [`ServerRef::with_server_key`], from the same data directory: the
+    /// token is sent only after the server presented that key and proved
+    /// that it holds it. A server that presents another key is
+    /// [`ConnectError::KeyChanged`], and nothing was sent.
+    ///
+    /// **A session signed in with a local token never reconnects.** The
+    /// token dies with the server's run and is not kept, so there is
+    /// nothing to come back with, and coming back without it would be
+    /// another kind of session. When the connection of such a session
+    /// ends, the session is over: its last state is
+    /// [`ConnectionState::Disconnected`](crate::ConnectionState::Disconnected)
+    /// with the reason another session would have retried on (the server's
+    /// close code, such as `SERVER_SHUTDOWN`, as
+    /// [`DisconnectReason::Closed`](crate::DisconnectReason::Closed); a
+    /// connection that ended without one as
+    /// [`DisconnectReason::Internal`](crate::DisconnectReason::Internal)),
+    /// the engine forgets it, and
+    /// [`Engine::reconnect`](crate::Engine::reconnect) has nothing to
+    /// reconnect.
+    ///
+    /// The token is a secret. It is used for this one sign-in and wiped
+    /// when the sign-in is over; it is never written to the client
+    /// database or to a log, and it is in no `Debug` output and in no
+    /// state.
+    #[must_use]
+    pub fn with_local_token(mut self, token: LocalToken) -> Self {
+        self.credentials.join = Some(JoinSecret::Local(token));
         self
     }
 
@@ -325,11 +366,16 @@ async fn finish(
 /// learns, and starts the session.
 async fn admitted(
     shared: &Arc<Shared>,
-    plan: Plan,
+    mut plan: Plan,
     server_key: PublicKey,
     signed_in: SignedIn,
 ) -> Result<SessionId, ConnectError> {
     let SignedIn { session, key } = signed_in;
+    // The credentials were for this one sign-in, which is over: they go
+    // now, and a secret among them is wiped. What stays of a local token
+    // is that the session does not come back.
+    let once = plan.credentials.signs_in_once();
+    plan.credentials = Credentials::default();
     // The name the list shows: what the server calls itself; `record`
     // falls back to the address while it says nothing.
     let name = session
@@ -353,7 +399,7 @@ async fn admitted(
         Some(Err(error)) => return Err(ConnectError::Store(error)),
         None => return Err(ConnectError::ShuttingDown),
     };
-    start(shared, session, server_key, address, party)
+    start(shared, session, server_key, address, party, once)
 }
 
 /// Writes a successful sign-in to the client database: the party's record
@@ -410,13 +456,16 @@ fn record(
     Ok(party)
 }
 
-/// Starts the task of an admitted session and adds it to the engine.
+/// Starts the task of an admitted session and adds it to the engine. With
+/// `once`, the session signed in with a credential that is good for one
+/// sign-in, and never reconnects.
 fn start(
     shared: &Arc<Shared>,
     mut session: ClientSession,
     server_key: PublicKey,
     address: PartyAddress,
     party: PartyId,
+    once: bool,
 ) -> Result<SessionId, ConnectError> {
     // The state a caller reads the moment `connect` returns is the
     // server's snapshot, not an empty one.
@@ -449,6 +498,7 @@ fn start(
             video_diagnostics,
         };
         let task = SessionTask::new(id, Arc::clone(shared), queue, state, outputs);
+        let task = if once { task.signed_in_once() } else { task };
         (handle, summary, task)
     })?;
     shared.runtime.spawn(task.run(session));

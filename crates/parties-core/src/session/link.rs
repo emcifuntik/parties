@@ -8,8 +8,8 @@ use parties_identity::{JoinCode, PublicKey, Zeroizing};
 use parties_proto::bytes::Bytes;
 use parties_store::{KeyId, PartyAddress, Store, StoreError};
 use parties_transport::handshake::client::{
-    Authentication, JoinCredential, Login, OwnerClaimToken, ServerCheck, ServerGreeting,
-    TrustedServer,
+    Authentication, JoinCredential, LocalToken, Login, OwnerClaimToken, ServerCheck,
+    ServerGreeting, TrustedServer,
 };
 use parties_transport::{
     ClientHandshakeError, ClientSession, ConnectError as TransportConnectError, EndpointError,
@@ -38,6 +38,13 @@ pub(crate) enum JoinSecret {
     /// (`docs/rust-rewrite/12-decisions.md`, Q22 and D-27): its bearer is
     /// admitted once, as the owner. The token wipes itself when dropped.
     OwnerClaim(OwnerClaimToken),
+    /// The local token of the server's current run, read from its data
+    /// directory (`docs/rust-rewrite/07-server-management.md` section 7.1).
+    /// It is good for this sign-in and dies with the server's run: a
+    /// session that signed in with it never reconnects
+    /// ([`Credentials::signs_in_once`]). The token wipes itself when
+    /// dropped.
+    Local(LocalToken),
 }
 
 /// What a sign-in carries besides the identity key.
@@ -48,6 +55,15 @@ pub(crate) struct Credentials {
     /// The display name to sign in with instead of the one in the client
     /// database.
     pub display_name: Option<String>,
+}
+
+impl Credentials {
+    /// Whether the session these credentials sign in is over when its
+    /// connection ends: a local token is what makes the session what it
+    /// is, and it cannot be presented a second time.
+    pub(crate) const fn signs_in_once(&self) -> bool {
+        matches!(self.join, Some(JoinSecret::Local(_)))
+    }
 }
 
 /// Why a server was not reached or did not admit the session.
@@ -231,6 +247,7 @@ pub(crate) async fn sign_in(
         None => None,
         Some(JoinSecret::Code(code)) => Some(JoinCredential::Code(code.clone())),
         Some(JoinSecret::OwnerClaim(token)) => Some(JoinCredential::OwnerClaim(token.clone())),
+        Some(JoinSecret::Local(token)) => Some(JoinCredential::Local(token.clone())),
         Some(JoinSecret::Password(password)) => {
             match greeted
                 .server()

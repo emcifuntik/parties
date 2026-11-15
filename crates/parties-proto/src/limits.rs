@@ -501,6 +501,11 @@ pub const MAX_TIMEOUT: Duration = Duration::from_secs(28 * 24 * 60 * 60);
 /// 07 section 2).
 pub const OWNER_CLAIM_TOKEN_LEN: usize = 32;
 
+/// The length of the local token of a running server, in bytes (03 section
+/// 4; 07 section 7.1): `local_token` of `Authenticate` holds exactly this
+/// many, and a server refuses any other length like a wrong token.
+pub const LOCAL_TOKEN_LEN: usize = 32;
+
 /// How long an ownership claim token is good while unused (07 section 2).
 pub const OWNER_CLAIM_TOKEN_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
 

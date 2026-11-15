@@ -121,7 +121,7 @@ overwrite editing are included; nothing is desktop-only by design.
 | `actor` | User id, or `system` for automatic actions such as timeout expiry |
 | `action` | Enumerated: role created, overwrite changed, member banned, setting changed, and so on |
 | `target` | Kind and id |
-| `changes` | List of `{field, before, after}`; secrets are recorded as "changed", never by value |
+| `changes` | List of `{field, before, after}`; secrets are recorded as "changed", never by value. An action of a local session (section 7.1) has `{origin, "", local}` as its first change: the entry names the member the session signed in as, and this tells it apart from what that member does otherwise. It is a change and not a field of its own because the wire entry has none for it |
 | `reason` | Optional |
 
 The log is append-only through the API: no request edits or deletes entries.
@@ -131,6 +131,7 @@ Retention is a server setting with a floor of 30 days.
 
 ```
 partiesctl --server parties://host:7800#k=<key> --identity admin.key <command>
+partiesctl --local [--server-data <data_dir>] --identity admin.key <command>
 
   status                              server and connection summary
   settings get | set <key> <value> | password | new-members | caps
@@ -168,11 +169,101 @@ partiesctl --server parties://host:7800#k=<key> --identity admin.key <command>
   (the status and the missing permissions are printed), 6 no answer.
 - On the server host, `partiesctl --local` connects over the loopback address
   using a short-lived token read from the data directory, for operators who
-  have shell access but no identity yet. It gets owner rights; the bar is,
-  again, file access to the server. Not built yet: the server writes no such
-  token, and `--local` says so. Until it does, such an operator makes an
-  identity (`identity new`) and claims a server that has no owner with
-  `owner claim --token-file <data_dir>/owner-claim.txt`.
+  have shell access but no identity that is a member with rights. It gets
+  owner rights; the bar is, again, file access to the server. Section 7.1
+  says how, and what the token grants.
+
+### 7.1 `--local` and the local token
+
+**State (2026-11-15).** Built end to end. The token travels as the join
+credential `local_token` of `Authenticate` ([03](03-protocol-v2.md) section
+4); `partiesctl --local` reads it from the data directory and signs in with
+it, and every command works from there as with `--server`.
+
+```
+partiesctl identity new admin.key
+partiesctl --local --identity admin.key status
+partiesctl --local --identity admin.key role create Admin --permissions Administrator
+partiesctl --local --identity admin.key role assign <role id> <own member id>
+```
+
+The last line is the usual use: the local session gives the operator's own
+identity a role, and from then on the identity manages the server from
+anywhere, with `--server`. On a server without an owner,
+`partiesctl --local --identity admin.key owner claim --token-file
+<data_dir>/owner-claim.txt` makes it the owner.
+
+**The token and its file.**
+
+| | |
+|---|---|
+| What | 32 bytes from the operating system's generator, made at every start of the server once it listens. The server keeps a hash of it in memory and stores nothing: after a restart the token of the run before matches nothing |
+| Where | `<data_dir>/local-token.txt`, text: `address = <loopback address and port>`, `server_key = <the server's identity key>`, `token = <64 hex digits>`. It is written whole under another name and moved into place |
+| Who may read it | The account the server runs as, as `identity.key`: mode `0600` on Unix; on Windows an access list of its own for that account, `SYSTEM` and `Administrators`, nothing inherited. Restricted before the token is written. **If the restriction cannot be applied, the file is not written**, the server accepts no local token, and its log says "local access is off" and why |
+| When it goes | At a clean stop, first of all. After a stop that was not clean, at the next start, before anything else |
+| When there is none | The server listens on no address a client on the host reaches over loopback (a loopback address, or `0.0.0.0` or `::`), or the file could not be written. The server runs without local access and says so |
+| Never | Printed, logged, in the metrics, in an argument or in an environment variable. The log names the file, not its content |
+
+**What the server does with it.** A login that presents a local token is a
+local session or is refused; it is never admitted as the ordinary member its
+key belongs to.
+
+| Rule | |
+|---|---|
+| From loopback only | `127.0.0.0/8`, `::1`, or the first as an IPv4-mapped address. The token from any other address is refused like a wrong one |
+| Compared in constant time | Two hashes; how long the answer takes says nothing about what was presented |
+| A wrong one is counted | As a wrong join credential of the address it came from: the same window, limit, lockout and audit entry as a wrong join code or claim token ([04](04-connection-security.md) section 6.1), and per address only, never for everyone. A connection that uses up its three attempts on wrong tokens is a failed authentication: closed with `AUTH_FAILED`, and the address is delayed before its next attempt. A locked-out address is refused without the token being looked at. Consequence: a local user who floods wrong tokens locks `--local` out for the lockout's time; they get nothing else |
+| One answer | `JOIN_REQUIRED`, whatever was wrong: the token, its length (it is exactly 32 bytes), the address, a lockout, a server without local access |
+
+**What the token grants, exactly.**
+
+1. The login is admitted, whatever the join policy, the minimum identity
+   level, the member limit or a ban say: its key becomes a member if it is
+   none, as the key of `[owner] key` does. Whoever can read the token could
+   change all of those on the host. The cap on sessions still holds.
+2. While that session lasts, its member stands where the owner stands: every
+   permission, role limit and hierarchy rule is answered for it as for the
+   owner, and its state snapshot shows every channel.
+
+And no more:
+
+- It makes nobody the owner. The owner the server records stays, the
+  snapshot names that owner, and `ClaimOwnership` still needs the claim
+  token (D-27).
+- Rule H1 holds: no kick, ban, timeout, mute, deafen, move or rename of the
+  recorded owner, from a local session either. (The owner's roles and
+  overwrites can be changed, as the owner can change them.)
+- Nothing lasts. No role is given; when the session ends, the member is what
+  its roles make it, and a restart knows no local session.
+- Nothing for another connection. While a member has a local session it has
+  no other: its sessions that did not present the token are closed with
+  `SESSION_REPLACED` when the local one begins, and a login of its key
+  without the token is refused with `SESSION_LIMIT` until the local session
+  has ended. A stolen identity key gains nothing from its owner's local
+  session. Use a key of its own for `--local` if that is a nuisance.
+- A local session is a member like any other to everyone else: the owner or
+  a moderator can remove it.
+
+Every administrative request of a local session is in the audit log under
+the member it signed in as, marked as a local action (section 6). The local
+login itself writes no entry: the schema has no action for it.
+
+**What `partiesctl` does.**
+
+| Step | |
+|---|---|
+| The data directory | `--server-data DIR`; otherwise `PARTIES_DATA_DIR`, the variable the server reads; otherwise the server's default (`%ProgramData%\Parties`, `/var/lib/parties`). It does not read `server.toml`: a server whose configuration file names another directory is found with `--server-data` |
+| The identity | `--identity` or `--client-data`, as for every command. The identity needs no membership and no rights: it becomes a member with the local login. There is no identity made on the fly: the audit log should name a key someone keeps |
+| The file | Read from the data directory and nowhere else. On Unix a file that others can read or write is not used. An address in it that is not a loopback address is refused: the token is for a connection that never leaves the host |
+| The key | The key the file names is the trust anchor of the connection, as the key of a link is: the server on that address must present it, inside the TLS handshake, before anything is sent. Another key is the trust refusal, exit code 4, and the token is not sent. The file of known servers is neither read nor written |
+| No other credential | `--local` takes no join code and no password; one in the environment is not used. `owner claim` works over `--local`: the local token admits, and the claim token is sent as the command's request |
+| The session | Does not reconnect. The token dies with the server's run and is not kept after the sign-in, so when the connection ends the session is over, with the reason another session would have retried on (`audit tail --follow` ends then). With `--client-data`, the desktop client's database gets the server as a party at its loopback address, as it does for `--server` |
+| The audit log | `audit tail` tells local actions apart: a `LOCAL` column in the table, `"local": true` in JSON. The mark stays in `changes` in JSON, as the server sent it |
+| Exit codes | 0 when the command was carried out; 3 when no server offers local access in the directory, when nothing answers, and when the server refused the token (`JOIN_REQUIRED`: a token of an earlier run, a server without local access, a lockout; the server does not say which); 4 for another key; 5 when the server refused the request; 1 for a file that cannot be used |
+
+`identity new` restricts the key file it writes as the server restricts its
+own (the same code): mode `0600`, or the access list above. A file that
+cannot be restricted is not written.
 
 ## 8. What stays local, and why
 

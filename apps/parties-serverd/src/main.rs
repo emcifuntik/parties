@@ -23,6 +23,14 @@
 //! service's log) it prints where the file is. The claim never goes to the
 //! logs.
 //!
+//! While it runs, `local-token.txt` in the data directory holds the local
+//! token of this run, with the loopback address and the key of the server:
+//! what `partiesctl --local` reads (`docs/rust-rewrite/07-server-management.md`
+//! section 7). The file is made at every start, readable by the server's
+//! account only, and removed at a clean stop; when it cannot be restricted
+//! it is not written, and the log says that there is no local access. The
+//! token is never printed and never logged.
+//!
 //! Exit codes: 0 done, 1 failed, 2 a command line that cannot be followed.
 
 use std::io::IsTerminal as _;

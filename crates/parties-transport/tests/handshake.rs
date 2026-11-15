@@ -22,7 +22,9 @@ use parties_proto::v2::{
     JoinRequirements, KdfAlgorithm, KeyAlgorithm, LeaveVoice, PasswordKdf, Response, ServerFrame,
     authenticate, client_frame,
 };
-use parties_transport::handshake::client::{Authentication, ClientInfo, JoinCredential, Login};
+use parties_transport::handshake::client::{
+    Authentication, ClientInfo, JoinCredential, LocalToken, Login,
+};
 use parties_transport::handshake::server::{
     Admission, AdmissionRequest, LoginError, ServerInfo, ServerInfoTooLong,
 };
@@ -278,6 +280,66 @@ async fn a_password_proof_made_for_this_connection_reaches_the_policy() {
         .accepted()
         .expect("the proof verifies");
     served(task).await.expect("the handshake succeeds");
+}
+
+#[tokio::test]
+async fn a_local_token_reaches_the_policy_as_a_credential_of_its_own_and_is_never_printed() {
+    let server = TestServer::start();
+    let (seen_tx, seen_rx) = tokio::sync::oneshot::channel();
+    let mut seen_tx = Some(seen_tx);
+    let task = server.serve(move |request: AdmissionRequest| {
+        if let Some(seen) = seen_tx.take() {
+            let _ = seen.send(request);
+        }
+        async { admit(snapshot()) }
+    });
+    let endpoint = client();
+    let connection = connect(&endpoint, &server).await;
+    let greeted = soon(connection.hello(&client_info()))
+        .await
+        .expect("HelloAck");
+
+    // Bytes that would show in any print of them.
+    let token = LocalToken::new([0xAB; 32]);
+    let credential = JoinCredential::Local(token.clone());
+    let login = Login {
+        join: Some(credential.clone()),
+        ..Login::default()
+    };
+    for printed in [
+        format!("{token:?}"),
+        format!("{credential:?}"),
+        format!("{login:?}"),
+    ] {
+        assert!(printed.contains("LocalToken(..)"), "{printed}");
+        assert!(!printed.to_lowercase().contains("ab"), "{printed}");
+        assert!(!printed.contains("171"), "{printed}");
+    }
+    assert_eq!(token.expose(), &[0xAB; 32]);
+
+    soon(greeted.authenticate(&key(USER), &login))
+        .await
+        .expect("an answer")
+        .accepted()
+        .expect("admitted");
+    served(task).await.expect("the handshake succeeds");
+
+    // The server's policy gets the 32 bytes in the field of the local
+    // token, and the address they came from: what it decides on.
+    let request = soon(seen_rx).await.expect("the policy was asked");
+    assert_eq!(
+        request.authenticate.join_credential,
+        Some(authenticate::JoinCredential::LocalToken(Bytes::from(vec![
+            0xAB;
+            32
+        ])))
+    );
+    assert!(request.remote_address.ip().is_loopback());
+    // And it stays out of a debug print of the request, as hex and as a
+    // list of bytes.
+    let printed = format!("{request:?}");
+    assert!(!printed.to_lowercase().contains("abab"), "{printed}");
+    assert!(!printed.contains("171, 171"), "{printed}");
 }
 
 // ---------------------------------------------------------------------------

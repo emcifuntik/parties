@@ -701,7 +701,7 @@ impl World {
                 continue;
             };
             let held = *by_user.entry(session.user).or_insert_with(|| {
-                Perm::new(&self.d, self.everyone, member).in_channel(state, now)
+                Perm::new(&self.d, self.everyone, &self.local, member).in_channel(state, now)
             });
             if !held.contains(Permissions::VIEW_CHANNEL) {
                 continue;
@@ -1006,7 +1006,7 @@ impl World {
         presence: v2::Presence,
     ) -> Result<(v2::Ready, SessionView), StorageError> {
         let now = self.now;
-        let perm = Perm::new(&self.d, self.everyone, me);
+        let perm = Perm::new(&self.d, self.everyone, &self.local, me);
         let mut view = SessionView {
             channels: BTreeMap::new(),
             server: perm.server_wide(now),
@@ -1142,7 +1142,7 @@ impl World {
             let Some(member) = self.d.members.get(&session.user) else {
                 continue;
             };
-            let perm = Perm::new(&self.d, self.everyone, member);
+            let perm = Perm::new(&self.d, self.everyone, &self.local, member);
             let mut difference = Difference {
                 session: *id,
                 server: perm.server_wide(now),
@@ -1357,7 +1357,7 @@ impl World {
             self.d.members.get(&session.user),
         ) {
             (Some(channel), Some(member)) => {
-                Perm::new(&self.d, self.everyone, member).in_channel(channel, now)
+                Perm::new(&self.d, self.everyone, &self.local, member).in_channel(channel, now)
             }
             _ => Permissions::EMPTY,
         };

@@ -16,6 +16,8 @@ use parties_perm::{
     RoleId, RoleLimits, ServerView, Timestamp, UserId, check_hierarchy, effective,
     effective_limits, require,
 };
+use std::collections::BTreeSet;
+
 use parties_proto::ids::SessionId;
 use parties_proto::text::TextError;
 use parties_proto::v2::{self, Status, StatusCode, response::Payload};
@@ -35,12 +37,37 @@ static NOBODY: Role = Role {
     limits: RoleLimits::NONE,
 };
 
-/// The server as the permission engine sees it.
-pub(super) fn server_view(d: &Durable, everyone: RoleId) -> ServerView<'_> {
+/// The members whose sessions are local sessions right now
+/// ([`crate::local`]). While a member is in it, every session they have is
+/// a local one: the admission keeps it so.
+pub(super) type LocalUsers = BTreeSet<UserId>;
+
+/// The server as the permission engine sees it when it answers about
+/// `user`.
+///
+/// This is the one place where what a local session grants is carried out
+/// (`docs/rust-rewrite/07-server-management.md` section 7): a member with a
+/// local session stands where the owner stands, for as long as that session
+/// lasts. Every permission, every limit and every hierarchy rule is then
+/// answered for them as it is for the owner, by the permission engine's own
+/// rule for the owner and by nothing written here. It grants nothing else:
+/// the owner the server records does not change, no role is given, and the
+/// rules the handlers keep about the recorded owner (H1: nobody acts on the
+/// owner) hold against a local session as they hold against everyone.
+pub(super) fn server_view<'a>(
+    d: &'a Durable,
+    everyone: RoleId,
+    local: &LocalUsers,
+    user: UserId,
+) -> ServerView<'a> {
     ServerView {
-        // An identifier no member has: without an owner, nobody passes as
-        // one.
-        owner_id: d.owner.unwrap_or(NO_OWNER),
+        owner_id: if local.contains(&user) {
+            user
+        } else {
+            // An identifier no member has: without an owner, nobody passes
+            // as one.
+            d.owner.unwrap_or(NO_OWNER)
+        },
         everyone: d.roles.get(&everyone).map_or(&NOBODY, |role| &role.role),
         limit_caps: d.settings.limit_caps,
         new_members: d.settings.new_members,
@@ -69,9 +96,14 @@ impl<'a> Perm<'a> {
     /// The standing of `member`. The member does not have to be in `d`: a
     /// login that is being decided asks about a member who is not stored
     /// yet.
-    pub(super) fn new(d: &'a Durable, everyone: RoleId, member: &MemberState) -> Self {
+    pub(super) fn new(
+        d: &'a Durable,
+        everyone: RoleId,
+        local: &LocalUsers,
+        member: &MemberState,
+    ) -> Self {
         Self {
-            server: server_view(d, everyone),
+            server: server_view(d, everyone, local, member.id),
             roles: member
                 .roles
                 .iter()
@@ -89,7 +121,8 @@ impl<'a> Perm<'a> {
     /// grants.
     pub(super) fn stranger(d: &'a Durable, everyone: RoleId) -> Self {
         Self {
-            server: server_view(d, everyone),
+            // Nobody has the identifier 0, and so no local session either.
+            server: server_view(d, everyone, &LocalUsers::new(), UserId(0)),
             roles: Vec::new(),
             user: UserId(0),
             joined_at: Timestamp(0),
@@ -320,7 +353,7 @@ impl World {
         self.d
             .members
             .get(&user)
-            .map(|member| Perm::new(&self.d, self.everyone, member))
+            .map(|member| Perm::new(&self.d, self.everyone, &self.local, member))
     }
 
     /// Reads from the database. On failure the error is kept for the

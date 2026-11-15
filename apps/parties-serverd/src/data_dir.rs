@@ -5,6 +5,8 @@
 //! <data_dir>/
 //!   identity.key          server identity key, owner-only
 //!   owner-claim.txt       present only until ownership is claimed
+//!   local-token.txt       present only while the server runs: the local
+//!                         token of `partiesctl --local`, owner-only
 //!   server.lock           held by the process that uses the directory
 //!   parties.db            plus -wal and -shm
 //!   files/                attachments
@@ -25,7 +27,12 @@
 //! the directory by hand (`icacls <dir> /inheritance:r /grant:r` for the
 //! same three accounts, `(OI)(CI)F`). A
 //! directory that existed already keeps its access list: whoever made it
-//! chose it.
+//! chose it. The code is in [`crate::private_file`].
+//!
+//! The local token is held to more: its file is new at every start, it is
+//! restricted before the token is written into it, and when it cannot be
+//! restricted (on Unix or on Windows) it is not written at all and the
+//! server runs without local access ([`DataDir::write_local_token`]).
 //!
 //! `server.lock` is locked by the operating system for as long as a server
 //! or an offline command (`owner reset`) uses the directory, so the two
@@ -64,6 +71,17 @@ pub enum DataError {
     /// The key file does not hold a key.
     #[error("{0}: not an identity key file (it must hold exactly 32 bytes)")]
     KeyFile(PathBuf),
+    /// A file that must be readable by the server's account only could not
+    /// be restricted to it, and was not written.
+    #[error(
+        "{path}: cannot be restricted to the account the server runs as ({problem}); it was not written"
+    )]
+    NotPrivate {
+        /// Which.
+        path: PathBuf,
+        /// What the system said.
+        problem: String,
+    },
     /// The operating system gave no random bytes.
     #[error("the operating system gave no random bytes for a new identity key")]
     NoRandomness,
@@ -120,6 +138,13 @@ impl DataDir {
     #[must_use]
     pub fn claim_file(&self) -> PathBuf {
         self.root.join("owner-claim.txt")
+    }
+
+    /// `local-token.txt`: the local token of the running server
+    /// ([`parties_server::local`]).
+    #[must_use]
+    pub fn local_token_file(&self) -> PathBuf {
+        self.root.join(parties_server::local::LOCAL_TOKEN_FILE)
     }
 
     /// `parties.db`.
@@ -289,12 +314,82 @@ impl DataDir {
     ///
     /// [`DataError::Io`].
     pub fn remove_claim(&self) -> Result<(), DataError> {
-        let path = self.claim_file();
-        match fs::remove_file(&path) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(source) => Err(DataError::Io { path, source }),
+        remove_if_there(&self.claim_file())
+    }
+
+    /// Writes the file of the local token (`local-token.txt`): a new file
+    /// that only the account of the server can read, made so before a byte
+    /// of the token is written. A file an earlier run left behind is
+    /// removed first: its token is of no use to anyone.
+    ///
+    /// Unlike the key and the claim, this file is not written when it
+    /// cannot be restricted: the key file must exist for the server to
+    /// run, the local token need not.
+    ///
+    /// # Errors
+    ///
+    /// [`DataError::NotPrivate`] when the file cannot be restricted to the
+    /// server's account: no file is left then. [`DataError::Io`] when it
+    /// cannot be written.
+    pub fn write_local_token(&self, text: &str) -> Result<(), DataError> {
+        let path = self.local_token_file();
+        // Written under another name and moved into place whole, so that
+        // whoever finds the file finds all of it. The restriction is the
+        // file's own and moves with it.
+        let unfinished = self.unfinished_local_token_file();
+        remove_if_there(&path)?;
+        remove_if_there(&unfinished)?;
+        let mut file = match crate::private_file::create(&unfinished) {
+            Ok(file) => file,
+            Err(crate::private_file::CreateError::Io(source)) => {
+                return Err(DataError::Io { path, source });
+            }
+            Err(crate::private_file::CreateError::Restrict(problem)) => {
+                return Err(DataError::NotPrivate { path, problem });
+            }
+        };
+        let written = file
+            .write_all(text.as_bytes())
+            .and_then(|()| file.sync_all());
+        drop(file);
+        let placed = written.and_then(|()| fs::rename(&unfinished, &path));
+        if let Err(source) = placed {
+            // Half a token is of no use to anyone.
+            let _ = fs::remove_file(&unfinished);
+            return Err(DataError::Io { path, source });
         }
+        Ok(())
+    }
+
+    /// Where the file of the local token is written before it is moved
+    /// into place.
+    fn unfinished_local_token_file(&self) -> PathBuf {
+        self.root
+            .join(format!("{}.new", parties_server::local::LOCAL_TOKEN_FILE))
+    }
+
+    /// Removes the file of the local token if it is there: at a clean
+    /// stop, and at a start, for what a run that did not stop cleanly
+    /// left.
+    ///
+    /// # Errors
+    ///
+    /// [`DataError::Io`].
+    pub fn remove_local_token(&self) -> Result<(), DataError> {
+        remove_if_there(&self.unfinished_local_token_file())?;
+        remove_if_there(&self.local_token_file())
+    }
+}
+
+/// Removes a file; one that is not there is no error.
+fn remove_if_there(path: &Path) -> Result<(), DataError> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(DataError::Io {
+            path: path.to_path_buf(),
+            source,
+        }),
     }
 }
 
@@ -322,12 +417,14 @@ fn make_private_dir(path: &Path) -> Result<(), DataError> {
 }
 
 /// Gives `path` an access list of its own: full control for the account
-/// this process runs as, `SYSTEM` and `Administrators`; nothing inherited.
-/// A failure is logged, not returned: the server works either way, and the
-/// operator is told to restrict the directory.
+/// this process runs as, `SYSTEM` and `Administrators`; nothing inherited
+/// ([`crate::private_file`]). A failure is logged, not returned: the server
+/// works either way, and the operator is told to restrict the directory.
+/// The local token is the one file that is not written at all then
+/// ([`DataDir::write_local_token`]).
 #[cfg(windows)]
 fn restrict(path: &Path, directory: bool) {
-    if let Err(problem) = windows_acl::restrict(path, directory) {
+    if let Err(problem) = crate::private_file::restrict(path, directory) {
         tracing::warn!(
             path = %path.display(),
             %problem,
@@ -341,108 +438,7 @@ const fn restrict(_: &Path, _: bool) {}
 
 /// The access lists of Windows, through the system's own tools.
 #[cfg(windows)]
-pub mod windows_acl {
-    use std::os::windows::process::CommandExt as _;
-    use std::path::{Path, PathBuf};
-    use std::process::{Command, Stdio};
-
-    /// `CREATE_NO_WINDOW`: the tools run without a console window.
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-    /// The well-known identifiers of `SYSTEM` and `Administrators`.
-    const SYSTEM: &str = "S-1-5-18";
-    const ADMINISTRATORS: &str = "S-1-5-32-544";
-
-    /// The longest output of a tool read.
-    const MAX_OUTPUT: usize = 64 * 1024;
-
-    fn tool(name: &str) -> PathBuf {
-        // The system directory by its absolute path, never a search of
-        // PATH or of the current directory.
-        let root = std::env::var_os("SystemRoot")
-            .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
-        root.join("System32").join(name)
-    }
-
-    fn run(name: &str, args: &[&std::ffi::OsStr]) -> Result<String, String> {
-        let output = Command::new(tool(name))
-            .args(args)
-            .stdin(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .map_err(|error| format!("{name}: {error}"))?;
-        if !output.status.success() {
-            return Err(format!("{name} failed: {}", output.status));
-        }
-        let mut text = output.stdout;
-        text.truncate(MAX_OUTPUT);
-        Ok(String::from_utf8_lossy(&text).into_owned())
-    }
-
-    /// The security identifier of the account this process runs as, from
-    /// `whoami /user /fo csv /nh` (`"DOMAIN\name","S-1-5-..."`).
-    ///
-    /// # Errors
-    ///
-    /// What went wrong, as text.
-    pub fn current_sid() -> Result<String, String> {
-        let text = run(
-            "whoami.exe",
-            &[
-                "/user".as_ref(),
-                "/fo".as_ref(),
-                "csv".as_ref(),
-                "/nh".as_ref(),
-            ],
-        )?;
-        let sid = text
-            .trim()
-            .rsplit(',')
-            .next()
-            .map(|field| field.trim().trim_matches('"'))
-            .filter(|sid| {
-                sid.starts_with("S-1-")
-                    && sid.len() <= 184
-                    && sid
-                        .chars()
-                        .all(|c| c.is_ascii_digit() || c == '-' || c == 'S')
-            })
-            .ok_or_else(|| "whoami gave no security identifier".to_owned())?;
-        Ok(sid.to_owned())
-    }
-
-    /// Replaces the access list of `path`, as the module says.
-    ///
-    /// # Errors
-    ///
-    /// What went wrong, as text.
-    pub fn restrict(path: &Path, directory: bool) -> Result<(), String> {
-        let sid = current_sid()?;
-        let inherit = if directory { "(OI)(CI)F" } else { "F" };
-        let grants: Vec<String> = [sid.as_str(), SYSTEM, ADMINISTRATORS]
-            .iter()
-            .map(|sid| format!("*{sid}:{inherit}"))
-            .collect();
-        let mut args: Vec<&std::ffi::OsStr> = vec![
-            path.as_os_str(),
-            "/inheritance:r".as_ref(),
-            "/grant:r".as_ref(),
-        ];
-        args.extend(grants.iter().map(std::ffi::OsStr::new));
-        args.push("/q".as_ref());
-        run("icacls.exe", &args).map(drop)
-    }
-
-    /// The access list of `path` as `icacls` prints it, for tests and
-    /// diagnostics.
-    ///
-    /// # Errors
-    ///
-    /// What went wrong, as text.
-    pub fn show(path: &Path) -> Result<String, String> {
-        run("icacls.exe", &[path.as_os_str()])
-    }
-}
+pub use crate::private_file::windows_acl;
 
 /// Writes `bytes` to `path`, owner-only on Unix. With `new`, an existing
 /// file is an error rather than overwritten.
@@ -557,6 +553,70 @@ mod tests {
                 assert!(!list.contains(broad), "{broad} in {list}");
             }
         }
+    }
+
+    #[test]
+    fn the_local_token_file_is_new_private_and_goes_away() {
+        let temp = Temp::new("local-token");
+        let dir = DataDir::new(temp.0.clone());
+        dir.prepare().expect("made");
+        let path = dir.local_token_file();
+        assert_eq!(path, temp.0.join("local-token.txt"));
+        dir.remove_local_token().expect("nothing to remove");
+
+        // What a run that did not stop cleanly left behind, open to all.
+        fs::write(&path, "stale").expect("written");
+        dir.write_local_token("token = first\n").expect("written");
+        assert_eq!(
+            fs::read_to_string(&path).expect("readable"),
+            "token = first\n"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = fs::metadata(&path).expect("there").permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        #[cfg(windows)]
+        {
+            let list = windows_acl::show(&path).expect("icacls runs");
+            assert!(!list.contains("(I)"), "{list}");
+            for broad in ["Everyone", "BUILTIN\\Users", "Authenticated Users"] {
+                assert!(!list.contains(broad), "{broad} in {list}");
+            }
+        }
+
+        // The next start: a new file, not the old one written over.
+        dir.write_local_token("token = second\n").expect("written");
+        assert_eq!(
+            fs::read_to_string(&path).expect("readable"),
+            "token = second\n"
+        );
+        dir.remove_local_token().expect("removed");
+        assert!(!path.exists());
+        dir.remove_local_token().expect("nothing to remove");
+    }
+
+    #[test]
+    fn a_local_token_that_cannot_be_written_leaves_no_file() {
+        let temp = Temp::new("local-token-nowhere");
+        // The directory does not exist: nothing can be created in it.
+        let dir = DataDir::new(temp.0.join("missing"));
+        let error = dir
+            .write_local_token("token = never\n")
+            .expect_err("refused");
+        assert!(matches!(error, DataError::Io { .. }), "{error}");
+        assert!(!error.to_string().contains("never"), "{error}");
+        assert!(!dir.local_token_file().exists());
+        // What is said when the restriction fails: the file, the reason,
+        // and that nothing was written; never the token.
+        let said = DataError::NotPrivate {
+            path: dir.local_token_file(),
+            problem: "icacls.exe failed: exit code: 5".to_owned(),
+        }
+        .to_string();
+        assert!(said.contains("local-token.txt"), "{said}");
+        assert!(said.contains("was not written"), "{said}");
     }
 
     #[test]

@@ -6,6 +6,14 @@
 //! Automatic actions, such as the end of a timeout, and actions of the host
 //! have no actor.
 //!
+//! An action of a local session (`partiesctl --local`, [`crate::local`])
+//! names the member the session signed in as, like any other, and is told
+//! apart from that member's own actions by its first change: the field
+//! [`LOCAL_ORIGIN_FIELD`] with the value [`LOCAL_ORIGIN`]
+//! ([`AuditEntry::mark_local`], [`AuditEntry::is_local`]). The wire schema
+//! has no field of its own for where an action came from, and the list of
+//! changes is what every reader of the log is shown.
+//!
 //! What an entry records is the wire schema's: the action is a
 //! `parties_proto::v2::AuditAction` and the target one of its
 //! `AuditTargetKind`s, so that `FetchAuditLog` sends entries as they are
@@ -156,6 +164,12 @@ impl AuditChanges {
     }
 }
 
+/// The field of the change that marks an action of a local session.
+pub const LOCAL_ORIGIN_FIELD: &str = "origin";
+
+/// The value of that change.
+pub const LOCAL_ORIGIN: &str = "local";
+
 /// One entry of the audit log.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AuditEntry {
@@ -179,6 +193,35 @@ pub struct AuditEntry {
 }
 
 impl AuditEntry {
+    /// Marks the entry as an action of a local session: the mark becomes
+    /// its first change, so that the bound on the number of changes never
+    /// cuts it off.
+    pub fn mark_local(&mut self) {
+        if self.is_local() {
+            return;
+        }
+        self.changes.insert(
+            0,
+            AuditChange {
+                field: LOCAL_ORIGIN_FIELD.to_owned(),
+                before: String::new(),
+                after: LOCAL_ORIGIN.to_owned(),
+                secret: false,
+            },
+        );
+        self.changes.truncate(MAX_AUDIT_CHANGES);
+    }
+
+    /// Whether the entry records an action of a local session.
+    #[must_use]
+    pub fn is_local(&self) -> bool {
+        self.changes.first().is_some_and(|change| {
+            change.field == LOCAL_ORIGIN_FIELD
+                && change.after == LOCAL_ORIGIN
+                && change.before.is_empty()
+        })
+    }
+
     /// The entry as `FetchAuditLog` sends it.
     #[must_use]
     pub fn to_wire(&self) -> v2::AuditEntry {
@@ -287,6 +330,38 @@ mod tests {
         assert_eq!(changes_from_json(&text), Some(changes));
         assert_eq!(changes_from_json("{}"), None);
         assert_eq!(changes_from_json(r#"[{"field":1}]"#), None);
+    }
+
+    #[test]
+    fn the_mark_of_a_local_action_comes_first_and_survives_the_bound() {
+        let mut changes = AuditChanges::new();
+        for index in 0..40 {
+            changes.set(&format!("field{index}"), index);
+        }
+        let mut entry = AuditEntry {
+            id: AuditEntryId(1),
+            actor: Some(UserId(5)),
+            action: AuditAction::ServerUpdated,
+            target: AuditTarget::Server,
+            target_name: String::new(),
+            changes: changes.into_vec(),
+            reason: String::new(),
+        };
+        assert!(!entry.is_local());
+        entry.mark_local();
+        entry.mark_local();
+        assert!(entry.is_local());
+        assert_eq!(entry.changes.len(), MAX_AUDIT_CHANGES);
+        assert_eq!(entry.changes[0].field, LOCAL_ORIGIN_FIELD);
+        assert_eq!(entry.changes[0].after, LOCAL_ORIGIN);
+        assert_eq!(entry.changes[1].field, "field0");
+        // It is in what a client is sent, and it comes back from the form
+        // the database keeps.
+        let wire = entry.to_wire();
+        assert_eq!(wire.changes[0].field, "origin");
+        assert_eq!(wire.changes[0].after, "local");
+        let stored = changes_from_json(&changes_to_json(&entry.changes)).expect("readable");
+        assert_eq!(stored, entry.changes);
     }
 
     #[test]

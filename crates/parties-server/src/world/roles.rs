@@ -119,7 +119,7 @@ impl World {
         };
         check_create_role(
             &actor,
-            &server_view(&self.d, self.everyone),
+            &server_view(&self.d, self.everyone, &self.local, actor.user_id),
             self.now,
             1,
             permissions,

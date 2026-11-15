@@ -77,6 +77,9 @@ Environment:
   PARTIESCTL_JOIN_CODE       the join code of a first contact
   PARTIESCTL_JOIN_PASSWORD   the join password of a first contact
   PARTIESCTL_CLAIM_TOKEN     the token of `owner claim`
+  PARTIES_DATA_DIR           the server's data directory for --local, when
+                             --server-data is not given (the server reads
+                             the same variable)
 
 Exit codes:
   0  done
@@ -190,8 +193,16 @@ fn global_options(grammar: Grammar) -> Grammar {
         )))
         .arg(global(switch(
             "local",
-            "The server on this host, with the local token of its data directory (not available yet: the server writes no such token)",
+            "The server on this host, with the local token of its data directory: for an identity that is no member or has no rights. The session has the rights of the owner while it lasts, and what it does is in the audit log as local actions",
         )))
+        .arg(global(
+            option(
+                "server-data",
+                "DIR",
+                "With --local: the data directory of the server [env: PARTIES_DATA_DIR] [default: the server's own default]",
+            )
+            .value_parser(clap::value_parser!(PathBuf)),
+        ))
         .arg(global(
             option(
                 "identity",
@@ -1563,6 +1574,12 @@ fn invocation(
 
     // Where to connect.
     let local = is_set(leaf, "local");
+    let server_data = one::<PathBuf>(leaf, "server-data");
+    if server_data.is_some() && !local {
+        return Err(
+            "--server-data names the data directory of --local: give --local too".to_owned(),
+        );
+    }
     // The link is read here and not by the grammar, whose errors repeat
     // the value: a link may carry a join code.
     let server = match one::<String>(leaf, "server") {
@@ -1570,7 +1587,9 @@ fn invocation(
         Some(text) => Some(Target::Server(
             values::server(&text).map_err(|error| format!("--server: {error}"))?,
         )),
-        None if local => Some(Target::Local),
+        None if local => Some(Target::Local {
+            data_dir: server_data,
+        }),
         None => match env(ENV_SERVER) {
             Some(text) => Some(Target::Server(
                 values::server(&text).map_err(|error| format!("{ENV_SERVER}: {error}"))?,
@@ -1659,6 +1678,19 @@ fn invocation(
         if code_stdin || password_stdin || one::<String>(leaf, "join-code").is_some() {
             return Err(
                 "owner claim takes no join code and no password: the token admits its bearer"
+                    .to_owned(),
+            );
+        }
+        join = None;
+    }
+
+    // The local token is the join credential of `--local`, and a login
+    // presents one. A join credential from the environment is for the
+    // other servers; one on this command line is a contradiction.
+    if local {
+        if code_stdin || password_stdin || one::<String>(leaf, "join-code").is_some() {
+            return Err(
+                "--local takes no join code and no password: the local token admits its bearer"
                     .to_owned(),
             );
         }

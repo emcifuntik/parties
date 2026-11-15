@@ -1474,9 +1474,20 @@ fn what_cannot_be_reached_or_is_not_there_yet_has_the_connect_exit_code() {
     .failed(3);
     assert!(unresolved.stderr.contains("could not connect"));
 
-    // --local: the seam is there, the server's side is not.
+    // --local on a data directory no server runs on: nothing to connect
+    // to. (What --local does with a running server is in `tests/local.rs`.)
+    let empty = dir.file("no-server-here");
+    std::fs::create_dir_all(&empty).expect("a directory");
     let local = run_with(
-        &["--local", "--identity", &actor.key_file, "status", "--json"],
+        &[
+            "--local",
+            "--server-data",
+            &empty,
+            "--identity",
+            &actor.key_file,
+            "status",
+            "--json",
+        ],
         "",
         &BTreeMap::new(),
         None,

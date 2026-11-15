@@ -8,6 +8,7 @@
 //!
 //! | Check | Refusal |
 //! |---|---|
+//! | The member has a local session, and this login is not one | `SESSION_LIMIT` |
 //! | The key or the address is banned | `BANNED`, with the end of the ban |
 //! | Every session the server allows is taken | `SERVER_FULL` |
 //! | A new identity, and the server takes no more members | `SERVER_FULL` |
@@ -31,6 +32,12 @@
 //! login. A ban still refuses a claimant. A token that is wrong, spent or
 //! expired is no credential, and a new identity that presents one is told
 //! `JOIN_REQUIRED`, as for a wrong join code.
+//!
+//! A login that presented the local token of this run from a loopback
+//! address is a local session ([`World::admit_local`], which states what
+//! that grants and what it does not): admitted like the key the host
+//! configured, and while it lasts its member stands where the owner stands
+//! and has no other session.
 //!
 //! Redeeming a join code and creating the member are one transaction, and
 //! the world is one writer: two logins with the same single-use code cannot
@@ -110,8 +117,75 @@ impl World {
         request: &AdmissionRequest,
         now: Timestamp,
     ) -> Result<Admitted, Refused> {
+        self.admit_as(request, false, now)
+    }
+
+    /// Admits a login that presented the local token of this run from a
+    /// loopback address, as a local session
+    /// (`docs/rust-rewrite/07-server-management.md` section 7). The caller
+    /// has checked both ([`crate::local::local_login`]); the world cannot,
+    /// and takes its word.
+    ///
+    /// What the token grants, exactly:
+    ///
+    /// 1. **The login is admitted**, whatever the join policy, the minimum
+    ///    identity level, the member limit or a ban say: the key of the
+    ///    login becomes a member if it is none, as the key the host
+    ///    configured as the owner's does. The bar is file access to the
+    ///    server, and whoever has it could change all of those. The cap on
+    ///    sessions still holds.
+    /// 2. **While the session lasts, its member stands where the owner
+    ///    stands**: every permission, limit and hierarchy rule is answered
+    ///    for them as for the owner (`access::server_view`), and the state
+    ///    snapshot shows them every channel.
+    ///
+    /// And what it does not grant:
+    ///
+    /// - It does not make anyone the owner: the owner the server records
+    ///   stays, and `ClaimOwnership` still needs the claim token (D-27).
+    /// - Nobody acts on the recorded owner (rule H1), a local session
+    ///   included: no kick, ban, timeout, mute, deafen, move or rename.
+    /// - Nothing lasts: no role is given, and when the session ends the
+    ///   member is what their roles make them.
+    /// - Nothing for another connection: while a member has a local
+    ///   session they have no other. Their sessions that are not local are
+    ///   closed with `SESSION_REPLACED` when the local one begins, and a
+    ///   login of theirs without the token is refused with `SESSION_LIMIT`
+    ///   until it has ended. A stolen identity key therefore gains nothing
+    ///   from its owner's local session.
+    ///
+    /// Every administrative request of the session is in the audit log
+    /// under the member it signed in as, marked as a local action
+    /// ([`crate::audit::AuditEntry::is_local`]).
+    ///
+    /// # Errors
+    ///
+    /// [`Refused`]: every session the server allows is taken, the snapshot
+    /// is larger than a client accepts, or the database failed.
+    #[expect(
+        clippy::result_large_err,
+        reason = "both outcomes carry what the call caused, and neither is rare"
+    )]
+    pub fn admit_local(
+        &mut self,
+        request: &AdmissionRequest,
+        now: Timestamp,
+    ) -> Result<Admitted, Refused> {
+        self.admit_as(request, true, now)
+    }
+
+    #[expect(
+        clippy::result_large_err,
+        reason = "both outcomes carry what the call caused, and neither is rare"
+    )]
+    fn admit_as(
+        &mut self,
+        request: &AdmissionRequest,
+        local: bool,
+        now: Timestamp,
+    ) -> Result<Admitted, Refused> {
         self.begin(now);
-        match self.decide(request) {
+        match self.decide(request, local) {
             Ok((ok, ready, session)) => Ok(Admitted {
                 user: parties_perm::UserId(ok.user_id),
                 ok,
@@ -137,17 +211,31 @@ impl World {
     fn decide(
         &mut self,
         request: &AdmissionRequest,
+        local: bool,
     ) -> Result<(v2::AuthOk, ReadyFrames, SessionId), Refusal> {
         let now = self.now;
         let key = request.user_key;
         let address = canonical_ip(request.remote_address.ip());
         let login = &request.authenticate;
         let existing = self.keys.get(&key).copied();
+        // While a member has a local session they have no other: what the
+        // local token grants is granted to that connection and to no
+        // other one of the same key.
+        if !local && existing.is_some_and(|user| self.local.contains(&user)) {
+            return Err(Refusal::SessionLimit);
+        }
+        // A local login presented the local token, which is its join
+        // credential: there is no other one to look at.
+        let credential = if local {
+            None
+        } else {
+            login.join_credential.as_ref()
+        };
         // The claim token of a server without an owner admits its bearer
         // once and makes them the owner (Q22). A token that is wrong, spent
         // or expired is no credential at all: it costs what a wrong join
         // code costs.
-        let claimed = match &login.join_credential {
+        let claimed = match credential {
             Some(JoinCredential::OwnerClaimToken(token)) => self.claim_is_open(token),
             _ => false,
         };
@@ -157,8 +245,15 @@ impl World {
         // only the host's configuration outranks one.
         let becomes_owner = configured_owner || claimed;
         let is_owner = configured_owner || existing.is_some_and(|user| self.d.owner == Some(user));
+        // The host vouches for the key: by its configuration, by the claim
+        // it issued, or by the local token, which only someone with file
+        // access to the server holds.
+        let vouched = becomes_owner || local;
 
-        if !is_owner && let Some(until) = self.ban_on(&key, address) {
+        if !is_owner
+            && !local
+            && let Some(until) = self.ban_on(&key, address)
+        {
             return Err(Refusal::Banned {
                 expires_at_ms: until.map_or(0, |until| until.0),
             });
@@ -189,7 +284,7 @@ impl World {
                 };
                 let room = match max_members {
                     0 => MAX_MEMBERS,
-                    _ if becomes_owner => MAX_MEMBERS,
+                    _ if vouched => MAX_MEMBERS,
                     limit => usize::try_from(limit)
                         .unwrap_or(MAX_MEMBERS)
                         .min(MAX_MEMBERS),
@@ -198,21 +293,21 @@ impl World {
                     return Err(Refusal::ServerFull);
                 }
                 let level = identity_level(&key, login.identity_level_counter);
-                if !becomes_owner && level < min_level {
+                if !vouched && level < min_level {
                     return Err(Refusal::IdentityLevelTooLow);
                 }
 
-                let code = match &login.join_credential {
+                let code = match credential {
                     Some(JoinCredential::JoinCode(text)) => self.redeemable_code(text),
                     _ => None,
                 };
-                let proven = match (&login.join_credential, &self.d.settings.join_password) {
+                let proven = match (credential, &self.d.settings.join_password) {
                     (Some(JoinCredential::PasswordProof(proof)), Some(password)) => {
                         password.verifier().verify(&request.exporter, proof).is_ok()
                     }
                     _ => false,
                 };
-                let admitted = becomes_owner
+                let admitted = vouched
                     || code.is_some()
                     || match policy {
                         JoinPolicy::Open => true,
@@ -220,13 +315,11 @@ impl World {
                         JoinPolicy::JoinCode | JoinPolicy::Approval => false,
                     };
                 if !admitted {
-                    return Err(
-                        if policy == JoinPolicy::Approval && login.join_credential.is_none() {
-                            Refusal::PendingApproval
-                        } else {
-                            Refusal::JoinRequired
-                        },
-                    );
+                    return Err(if policy == JoinPolicy::Approval && credential.is_none() {
+                        Refusal::PendingApproval
+                    } else {
+                        Refusal::JoinRequired
+                    });
                 }
 
                 let (roles, invited_by) = match code.and_then(|code| self.d.join_codes.get(&code)) {
@@ -299,17 +392,27 @@ impl World {
         if becomes_owner {
             self.d.owner = Some(user);
         }
+        // So does the standing of a local session: the snapshot shows what
+        // the session may see and do, and that is what the owner may. It
+        // is taken back like the owner if the login fails.
+        let newly_local = local && self.local.insert(user);
         // The new session is online, so the member is.
         let (ready, view) = match self.build_ready(&member, v2::Presence::Online) {
             Ok(built) => built,
             Err(error) => {
                 self.d.owner = old_owner;
+                if newly_local {
+                    self.local.remove(&user);
+                }
                 self.storage_error.get_or_insert(error);
                 return Err(Refusal::ServerFull);
             }
         };
         let Ok(ready) = ReadyFrames::split(ready) else {
             self.d.owner = old_owner;
+            if newly_local {
+                self.local.remove(&user);
+            }
             return Err(Refusal::ServerFull);
         };
 
@@ -371,6 +474,9 @@ impl World {
         });
         if written.is_err() {
             self.d.owner = old_owner;
+            if newly_local {
+                self.local.remove(&user);
+            }
             // The client can try again; nothing was changed.
             return Err(Refusal::ServerFull);
         }
@@ -420,6 +526,7 @@ impl World {
                 tracks: Default::default(),
                 subscriptions: Default::default(),
                 wanted_picture: wanted,
+                local,
                 view,
             },
         );
@@ -452,6 +559,17 @@ impl World {
                 .get(&user)
                 .and_then(|member| member.invited_by);
             self.post_notice(channel, SystemNotice::MemberJoined { user, code_creator });
+        }
+
+        // A member with a local session has no other: the sessions of this
+        // key that did not present the token end here, so that what the
+        // token grants stays with the connection that presented it.
+        if local {
+            for other in self.sessions_of(user) {
+                if other != session && self.sessions.get(&other).is_some_and(|other| !other.local) {
+                    self.close_session(other, CloseCode::SessionReplaced);
+                }
+            }
         }
 
         // The session limit of the member: the oldest sessions make room.

@@ -107,7 +107,7 @@ it, so nothing signed for one connection is valid on another.
 |---|---|---|
 | `Hello` | C → S | `protocol_minor`, `features[]`, client name, version, platform |
 | `HelloAck` | S → C | negotiated `protocol_minor`, `features[]`, `server_identity` (Ed25519 public key), `server_proof`, `join` (policy, password KDF parameters, minimum identity level), display name of the server unless hidden |
-| `Authenticate` | C → S | `user_key`, `signature`, `identity_chain[]` (reserved for device keys), `identity_level_counter`, one optional join credential (`join_code` or `password_proof`), initial display name |
+| `Authenticate` | C → S | `user_key`, `signature`, `identity_chain[]` (reserved for device keys), `identity_level_counter`, one optional join credential (`join_code`, `password_proof`, `owner_claim_token` or `local_token`), initial display name |
 | `AuthResult` | S → C | `ok` with `user_id`, `session_id`; or a typed refusal: `BAD_SIGNATURE`, `JOIN_REQUIRED`, `PENDING_APPROVAL`, `BANNED` (with expiry), `SERVER_FULL`, `SESSION_LIMIT`, `IDENTITY_LEVEL_TOO_LOW`, `UNSUPPORTED_VERSION` |
 | `Ready` | S → C | Full state snapshot, see section 5.3 |
 
@@ -131,6 +131,21 @@ signature    = Sign(user_key,
 password_proof = HMAC-SHA256(K, "parties-join-pw-v2" || 0x00 || exporter)
         where K = Argon2id(password, salt, parameters from HelloAck)
 ```
+
+Two join credentials are tokens the host hands out, of 32 bytes each, sent
+as they are (the connection is encrypted, and the server's key was checked
+before anything was sent):
+
+| Field | What it is | What the server does with it |
+|---|---|---|
+| `owner_claim_token` (10) | The one-time ownership claim token a server without an owner prints at its start ([07](07-server-management.md) section 2) | Admits its bearer once, whatever the join policy, and makes them the owner. A token that is wrong, spent or expired is no credential: the login is decided as one without |
+| `local_token` (11) | The local token of the running server, which `partiesctl --local` reads from the server's data directory ([07](07-server-management.md) section 7.1). Exactly 32 bytes | Accepted only on a connection from a loopback address, and only the token of the server's current run. The login then gets a local session; otherwise it is refused with `JOIN_REQUIRED`, whatever was wrong (the token, its length, the address, a lockout). A login that presents this field never gets the ordinary session of its key. A wrong one counts as a wrong join credential of its address ([04](04-connection-security.md) section 6.1) |
+
+A server that does not know `local_token` (one older than this field) skips
+it as an unknown field, so the login is one without a credential: a member is
+admitted as the member it is, a stranger is told `JOIN_REQUIRED`. What a
+client gets from such a server is the ordinary session of its key or a
+refusal, never more.
 
 `server_identity` and `user_key` are the 32-byte public keys, the labels are
 ASCII without a terminator, and `K` is 32 bytes. The exporter label, the
@@ -156,8 +171,10 @@ points go beyond the table above. A join code that can still be redeemed
 admits a new identity under every join policy: it is what vouches for a
 person, and the only credential that grants roles. And a member who is at
 their session limit is admitted while their oldest session is closed with
-`SESSION_REPLACED`, as in 1.x; the refusal `SESSION_LIMIT` stays in the schema
-and the 2.0 server does not send it.
+`SESSION_REPLACED`, as in 1.x. The 2.0 server sends the refusal
+`SESSION_LIMIT` in one case only: to a login without the local token whose
+key has a local session at that moment ([07](07-server-management.md) section
+7.1).
 
 A client that already trusts the server key from the TLS handshake (pinned
 self-signed key, or WebPKI with no pin on record) may send `Authenticate`
@@ -581,6 +598,7 @@ the long-header form, and the four bytes after it are not a QUIC version.
 | Timeout of a member | At most 28 days |
 | Uses of one join code | At most 1000 |
 | Ownership claim token | 32 bytes |
+| Local token | 32 bytes |
 
 ### Rate classes
 

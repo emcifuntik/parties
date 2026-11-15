@@ -95,6 +95,14 @@ message Authenticate {
     // first start: it admits its bearer once and makes them the owner of a
     // server that has none (docs/rust-rewrite/12-decisions.md, Q22).
     bytes owner_claim_token = 10;
+    // The 32 bytes of the local token of the running server: what
+    // `partiesctl --local` reads from the server's data directory
+    // (docs/rust-rewrite/07-server-management.md section 7.1). A server
+    // accepts it only on a connection from a loopback address, and answers
+    // a login that presents it with a local session or with a refusal,
+    // never with the ordinary session of the key. A server that does not
+    // know the field treats the login as one without a credential.
+    bytes local_token = 11;
   }
   // The display name of a new member, or a new default display name.
   string display_name = 8;

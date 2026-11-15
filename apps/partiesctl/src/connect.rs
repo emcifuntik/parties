@@ -12,6 +12,17 @@
 //! | No key, nothing on record | Any key | Refused, exit code 4: the six words are printed. Nothing was sent |
 //! | The same, with `--trust-on-first-use` | Any key | Signed in; the key goes on record, and that is said |
 //!
+//! With `--local` the key on record is the one the server's data directory
+//! names, next to the local token ([`crate::local`]):
+//!
+//! | The data directory names | The server on loopback presents | Outcome |
+//! |---|---|---|
+//! | A key | That key | Signed in with the local token, as a local session |
+//! | A key | Another key | Refused, exit code 4. Nothing was sent, the token least of all |
+//!
+//! The file of known servers plays no part then: the data directory is the
+//! record, and whoever can read it is who `--local` is for.
+//!
 //! "On record" is the file of known servers ([`crate::known`]) for an
 //! identity from a key file, and the client database for `--client-data`.
 //! The decisions themselves are the engine's ([`parties_core::connect`]):
@@ -22,10 +33,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use parties_core::{
-    Connect, ConnectError, Engine, EngineConfig, HeadlessPlatform, OwnerClaimToken, ServerRef,
-    SessionHandle,
+    Connect, ConnectError, Engine, EngineConfig, HeadlessPlatform, LocalToken, OwnerClaimToken,
+    ServerRef, SessionHandle,
 };
-use parties_identity::{JoinCode, PublicKey, Zeroizing};
+use parties_identity::{Host, JoinCode, PublicKey, Zeroizing};
 use parties_store::{
     DATABASE_FILE_NAME, IdentitySecret, Keystore, MemoryKeystore, NewKey, NewParty, PartyAddress,
     Store, Timestamp,
@@ -38,6 +49,7 @@ use crate::command::{IdentitySource, Options, ServerAddress, Target};
 use crate::error::{CtlError, TrustFailure};
 use crate::identity;
 use crate::known::{self, Known};
+use crate::local::LocalServer;
 use crate::text::visible;
 
 /// Makes the keystore of the operating system: what `--client-data` reads
@@ -53,7 +65,13 @@ pub enum Join {
     Password(Zeroizing<String>),
     /// The ownership claim token of a server without an owner.
     Claim(OwnerClaimToken),
+    /// The local token of the server on this host (`--local`), read from
+    /// its data directory.
+    Local(LocalToken),
 }
+
+/// What a message calls the local token.
+const THE_LOCAL_TOKEN: &str = "the local token";
 
 impl Join {
     /// The name of the credential, for messages.
@@ -62,6 +80,7 @@ impl Join {
             Self::Code(_) => "the join code",
             Self::Password(_) => "the join password",
             Self::Claim(_) => "the claim token",
+            Self::Local(_) => THE_LOCAL_TOKEN,
         }
     }
 }
@@ -91,12 +110,14 @@ fn local(error: impl core::fmt::Display) -> CtlError {
 }
 
 /// Opens the identity of a key file: a client database in memory with the
-/// key in a keystore in memory, and the known servers as its parties.
+/// key in a keystore in memory, and, with `use_known_servers`, the known
+/// servers as its parties.
 fn open_key_file(
     file: &Path,
     options: &Options,
     env: &dyn Fn(&str) -> Option<String>,
     notes: &mut Vec<String>,
+    use_known_servers: bool,
 ) -> Result<Opened, CtlError> {
     let key = identity::read_key_file(file).map_err(local)?;
     let now = Timestamp::now();
@@ -113,10 +134,14 @@ fn open_key_file(
         )
         .map_err(local)?;
 
-    let known_servers = options
-        .known_servers
-        .clone()
-        .or_else(|| known::default_path(env));
+    let known_servers = use_known_servers
+        .then(|| {
+            options
+                .known_servers
+                .clone()
+                .or_else(|| known::default_path(env))
+        })
+        .flatten();
     if let Some(path) = &known_servers {
         let (servers, bad) = known::load(path).map_err(local)?;
         if !bad.is_empty() {
@@ -147,7 +172,7 @@ fn open_key_file(
         store,
         keystore,
         known_servers,
-        uses_known_servers: true,
+        uses_known_servers: use_known_servers,
     })
 }
 
@@ -189,9 +214,12 @@ fn open_identity(
     env: &dyn Fn(&str) -> Option<String>,
     keystore: KeystoreFactory<'_>,
     notes: &mut Vec<String>,
+    known_servers: bool,
 ) -> Result<Opened, CtlError> {
     match &options.identity {
-        Some(IdentitySource::KeyFile(file)) => open_key_file(file, options, env, notes),
+        Some(IdentitySource::KeyFile(file)) => {
+            open_key_file(file, options, env, notes, known_servers)
+        }
         Some(IdentitySource::ClientData(directory)) => open_client_data(directory, keystore),
         None => Err(CtlError::Local("no identity was given".to_owned())),
     }
@@ -252,6 +280,9 @@ const fn refusal_name(refusal: Refusal) -> &'static str {
 fn refused(refusal: Refusal, join: Option<&'static str>) -> CtlError {
     let name = refusal_name(refusal);
     let advice = match (refusal, join) {
+        // The server says no more than "refused", whatever was wrong; what
+        // follows is what it can have been.
+        (Refusal::JoinRequired, Some(THE_LOCAL_TOKEN)) => "the server did not accept the local token: the server was restarted since the token was read, it runs without local access, or local sign-ins from this address are locked out for a while after wrong tokens".to_owned(),
         (Refusal::JoinRequired, Some(credential)) => {
             format!("{credential} was not accepted: it is wrong, spent or expired")
         }
@@ -323,18 +354,45 @@ fn timed_out() -> CtlError {
     }
 }
 
-/// The server on this host, reached with the local token of its data
-/// directory (`docs/rust-rewrite/07-server-management.md` section 7).
+/// The server on this host, as its data directory describes it
+/// (`docs/rust-rewrite/07-server-management.md` section 7.1): where it
+/// listens on loopback, with the key it must present as the trust anchor,
+/// and its local token as the join credential of the sign-in.
 ///
-/// This is the seam for it and nothing more: the server's executable
-/// writes no such token yet, so there is nothing to read and nothing to
-/// present.
-fn local_server() -> CtlError {
-    CtlError::Connect {
-        kind: "local_unavailable",
-        message: "--local is not available: the server does not write a local token yet. Connect with --server and an identity; a server without an owner is claimed with `owner claim`".to_owned(),
-        refusal: None,
-    }
+/// From here on `--local` is `--server` with that key and that credential:
+/// the engine connects, refuses a server that presents another key before
+/// anything is sent ([`ConnectError::KeyChanged`], exit code 4), and only
+/// then signs in with the token.
+///
+/// # Errors
+///
+/// A [`CtlError`] when no data directory is known or its file cannot be
+/// used ([`crate::local::read`]).
+fn local_server(
+    data_dir: Option<&Path>,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<(ServerAddress, Join), CtlError> {
+    let Some(directory) = crate::local::data_dir(data_dir, env) else {
+        return Err(CtlError::Local(format!(
+            "the data directory of the server is not known: give --server-data DIR, or set {}",
+            crate::local::ENV_DATA_DIR
+        )));
+    };
+    let LocalServer {
+        address,
+        key,
+        token,
+    } = crate::local::read(&directory)?;
+    let host = Host::from_ip(address.ip()).map_err(local)?;
+    Ok((
+        ServerAddress {
+            host,
+            port: address.port(),
+            key: Some(key),
+            join_code: None,
+        },
+        Join::Local(LocalToken::new(*token.expose())),
+    ))
 }
 
 /// Connects to the server of the command line and signs in.
@@ -354,12 +412,23 @@ pub async fn connect(
     keystore: KeystoreFactory<'_>,
     notes: &mut Vec<String>,
 ) -> Result<Session, CtlError> {
-    let server: &ServerAddress = match &options.server {
-        Some(Target::Server(server)) => server,
-        Some(Target::Local) => return Err(local_server()),
+    let found;
+    let (server, join, is_local): (&ServerAddress, Option<Join>, bool) = match &options.server {
+        Some(Target::Server(server)) => (server, join, false),
+        Some(Target::Local { data_dir }) => {
+            // The local token is the join credential of this sign-in. One
+            // the command brought along (the claim token of `owner claim`)
+            // is not presented in the handshake: the command sends it as
+            // its request.
+            let (address, token) = local_server(data_dir.as_deref(), env)?;
+            found = address;
+            (&found, Some(token), true)
+        }
         None => return Err(CtlError::Local("no server was given".to_owned())),
     };
-    let opened = open_identity(options, env, keystore, notes)?;
+    // With `--local` the data directory is the record of the server's key:
+    // the file of known servers is neither read nor written.
+    let opened = open_identity(options, env, keystore, notes, !is_local)?;
     let platform = Arc::new(HeadlessPlatform::new(opened.keystore, client_info()));
     let config = EngineConfig {
         request_timeout: options.timeout,
@@ -379,6 +448,10 @@ pub async fn connect(
         Some(Join::Code(code)) => reference.with_join_code(code),
         Some(Join::Password(password)) => reference.with_password(password),
         Some(Join::Claim(token)) => reference.with_owner_claim(token),
+        // Sent only after the server presented the key of the data
+        // directory, which is the pin of this reference. A session signed
+        // in with it never reconnects: when the server goes, it is over.
+        Some(Join::Local(token)) => reference.with_local_token(token),
         // The code of a join link, when the command line names no other.
         None => match &server.join_code {
             Some(code) => reference.with_join_code(code.clone()),
@@ -390,10 +463,23 @@ pub async fn connect(
         reference = reference.with_display_name(name.clone());
     }
 
+    let shown_address = address.to_string();
+    let to_error = |error: ConnectError, described: Option<&'static str>| match error {
+        // With `--local` the key on record is the one of the data
+        // directory, and what was not sent is the local token.
+        ConnectError::KeyChanged(change) if is_local => {
+            CtlError::Trust(TrustFailure::LocalMismatch {
+                address: shown_address.clone(),
+                recorded: change.pinned(),
+                presented: change.presented(),
+            })
+        }
+        error => connect_error(error, described),
+    };
     let connected = tokio::time::timeout(options.timeout, engine.connect(reference))
         .await
         .map_err(|_| timed_out())?
-        .map_err(|error| connect_error(error, described))?;
+        .map_err(|error| to_error(error, described))?;
     let id = match connected {
         Connect::Connected(id) => id,
         Connect::TrustNeeded(prompt) => {
@@ -411,7 +497,7 @@ pub async fn connect(
             let id = tokio::time::timeout(options.timeout, prompt.accept(true))
                 .await
                 .map_err(|_| timed_out())?
-                .map_err(|error| connect_error(error, described))?;
+                .map_err(|error| to_error(error, described))?;
             notes.push(format!(
                 "note: trusted the key of {address} on first use: {words}"
             ));

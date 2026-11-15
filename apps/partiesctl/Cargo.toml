@@ -43,4 +43,9 @@ thiserror = { version = "2", default-features = false, features = ["std"] }
 # The real server, in process: the end-to-end tests run against what a
 # server really answers.
 parties-server = { path = "../../crates/parties-server" }
+# The server's executable as a library, for the tests of `--local` only: the
+# default data directory this program must agree with, and a server that
+# keeps a data directory the way the executable does. Never a dependency of
+# the program itself, which is a client.
+parties-serverd = { path = "../parties-serverd" }
 tokio = { version = "1.44", default-features = false, features = ["macros", "rt", "rt-multi-thread", "time"] }

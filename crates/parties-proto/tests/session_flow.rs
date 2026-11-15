@@ -451,3 +451,69 @@ fn connect_authenticate_join_voice_and_exchange_media() {
         Err(FrameError::TooLong { max: 65_536, .. })
     ));
 }
+
+/// `Authenticate` as a server read it before the local token had a field:
+/// the join credentials 6, 7 and 10, and nothing at 11.
+mod before_the_local_token {
+    use parties_proto::prost;
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct Authenticate {
+        #[prost(string, tag = "8")]
+        pub display_name: String,
+        #[prost(oneof = "JoinCredential", tags = "6, 7, 10")]
+        pub join_credential: Option<JoinCredential>,
+    }
+
+    #[derive(Clone, PartialEq, prost::Oneof)]
+    pub enum JoinCredential {
+        #[prost(string, tag = "6")]
+        JoinCode(String),
+        #[prost(bytes, tag = "7")]
+        PasswordProof(Vec<u8>),
+        #[prost(bytes, tag = "10")]
+        OwnerClaimToken(Vec<u8>),
+    }
+}
+
+#[test]
+fn the_local_token_is_a_join_credential_of_its_own_and_unknown_to_an_older_server() {
+    use parties_proto::limits::{LOCAL_TOKEN_LEN, MAX_CONTROL_FRAME_LEN_PRE_AUTH};
+
+    let token = Bytes::from(vec![0xAB; LOCAL_TOKEN_LEN]);
+    let ClientHandshake {
+        kind: Some(client_handshake::Kind::Authenticate(mut login)),
+    } = authenticate(None)
+    else {
+        panic!("an Authenticate");
+    };
+    login.join_credential = Some(authenticate::JoinCredential::LocalToken(token.clone()));
+
+    // It travels in the handshake frame like every login, and comes back
+    // as what it was: the field 11 of the one join credential.
+    let mut pipe = Pipe::default();
+    pipe.send(
+        FrameCodec::CONTROL_PRE_AUTH,
+        &ClientHandshake::from(login.clone()),
+    );
+    assert!(pipe.bytes.len() <= MAX_CONTROL_FRAME_LEN_PRE_AUTH);
+    let received: ClientHandshake = pipe.receive(FrameCodec::CONTROL_PRE_AUTH);
+    let Some(client_handshake::Kind::Authenticate(received)) = received.kind else {
+        panic!("an Authenticate");
+    };
+    assert_eq!(received, login);
+    assert_eq!(
+        received.join_credential,
+        Some(authenticate::JoinCredential::LocalToken(token))
+    );
+
+    // A server that does not know the field skips it: for that server the
+    // login carries no join credential at all (a login has one, and the
+    // local token took its place), and everything else of it is as it was
+    // sent.
+    let bytes = login.encode_to_vec();
+    let older = before_the_local_token::Authenticate::decode(bytes.as_slice())
+        .expect("an older reader reads it");
+    assert_eq!(older.join_credential, None);
+    assert_eq!(older.display_name, "Mila");
+}

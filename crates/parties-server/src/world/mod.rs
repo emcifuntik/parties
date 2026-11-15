@@ -115,6 +115,10 @@ struct Session {
     subscriptions: BTreeSet<TrackId>,
     /// The picture the server asked this session to upload.
     wanted_picture: Option<PictureHash>,
+    /// The session signed in with the local token of this run
+    /// (`World::admit_local`): its member is in `World::local` while it
+    /// lasts.
+    local: bool,
     /// What the session has been told.
     view: SessionView,
 }
@@ -198,6 +202,11 @@ pub struct World {
 
     sessions: BTreeMap<SessionId, Session>,
     online: BTreeMap<UserId, Online>,
+    /// The members who have a local session right now. Such a member has
+    /// local sessions only, and stands where the owner stands while they
+    /// last (`access::server_view`). Not in the database: it ends with the
+    /// sessions, and a restart starts without any.
+    local: access::LocalUsers,
     /// The sessions in each voice channel.
     rooms: BTreeMap<ChannelId, BTreeSet<SessionId>>,
     tracks: BTreeMap<TrackId, Track>,
@@ -304,6 +313,7 @@ impl World {
             codes,
             sessions: BTreeMap::new(),
             online: BTreeMap::new(),
+            local: access::LocalUsers::new(),
             rooms: BTreeMap::new(),
             tracks: BTreeMap::new(),
             track_ids: TrackIds::new(),
@@ -497,6 +507,15 @@ impl World {
     #[must_use]
     pub fn session_user(&self, session: SessionId) -> Option<UserId> {
         self.sessions.get(&session).map(|session| session.user)
+    }
+
+    /// Whether a session is a local session: one that signed in with the
+    /// local token of this run ([`World::admit_local`]).
+    #[must_use]
+    pub fn session_is_local(&self, session: SessionId) -> bool {
+        self.sessions
+            .get(&session)
+            .is_some_and(|session| session.local)
     }
 
     /// The address a session is connected from.
@@ -937,6 +956,11 @@ impl World {
 
     /// A new audit entry, with its identifier and the name its target has
     /// now.
+    ///
+    /// Every entry of the world is made here, and so this is where an
+    /// action of a local session gets its mark: an actor who has a local
+    /// session has no other session (`World::admit_local`), so what they do
+    /// now, they do through it.
     fn audit_entry(
         &mut self,
         actor: Option<UserId>,
@@ -945,7 +969,7 @@ impl World {
         changes: AuditChanges,
         reason: &str,
     ) -> AuditEntry {
-        AuditEntry {
+        let mut entry = AuditEntry {
             id: AuditEntryId(self.next_id()),
             actor,
             action,
@@ -953,7 +977,11 @@ impl World {
             target_name: self.target_name(target),
             changes: changes.into_vec(),
             reason: reason.to_owned(),
+        };
+        if actor.is_some_and(|actor| self.local.contains(&actor)) {
+            entry.mark_local();
         }
+        entry
     }
 
     /// The audit entry of a request a member made.
@@ -1001,6 +1029,17 @@ impl World {
         };
         let user = session.user;
         let now = self.now;
+        // The last local session of a member ends what it granted. Nobody
+        // is left to tell: a member with a local session had no other.
+        if session.local
+            && !self
+                .sessions
+                .values()
+                .any(|other| other.local && other.user == user)
+            && self.local.remove(&user)
+        {
+            self.touch_perms(Scope::one(user), Scope::All);
+        }
         // The upload streams of the session ended with it.
         let carried: Vec<AttachmentId> = self
             .carried

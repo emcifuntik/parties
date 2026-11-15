@@ -5,10 +5,13 @@
 //!
 //! Every action exists once, as a function that takes who acts: a member,
 //! whose request has passed the gate (permission and rule H5), or nobody,
-//! which is the host (`partiesctl --local`, tests). The audit entry names
-//! the member, or nobody. Rule H1 holds for the host too: the owner is
-//! never kicked, banned, timed out, muted, deafened, moved or renamed by
-//! someone else.
+//! which is the host (the calls of [`World`] the executable makes, tests).
+//! The audit entry names the member, or nobody. A local session
+//! (`partiesctl --local`, [`World::admit_local`]) is a member's session
+//! that passes the gate as the owner does: its entries name the member and
+//! carry the mark of a local action. Rule H1 holds for the host and for a
+//! local session too: the owner is never kicked, banned, timed out, muted,
+//! deafened, moved or renamed by someone else.
 //!
 //! | Request | What it does |
 //! |---|---|

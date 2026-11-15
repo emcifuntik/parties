@@ -16,6 +16,8 @@
 //! | [`values`], [`settings`], [`text`] | The values with a form of their own: a server link, permissions by name, settings by key, durations and instants; and text of a server made safe to print |
 //! | [`identity`] | The key file of an identity |
 //! | [`known`] | The servers trusted on first use |
+//! | [`local`] | `--local`: the server's data directory and the local token in it |
+//! | [`private_file`] | Files only this account may read; the server's own code |
 //! | [`connect`] | Signing in, and whether the server's key is trusted |
 //! | [`exec`] | Carrying a command out against the engine: one async function |
 //! | [`output`] | The plain value a command produces |
@@ -46,7 +48,10 @@
 //! The identity key is read from a file and never printed. A join code, a
 //! join password and the ownership claim token can come from standard
 //! input or from the environment, so that they need not stand in the
-//! process list. No error repeats a secret, and none is written anywhere.
+//! process list. The local token of `--local` is read from the server's
+//! data directory and from nowhere else: no argument and no environment
+//! variable carries it. No error repeats a secret, and none is written
+//! anywhere.
 //!
 //! # Untrusted text
 //!
@@ -56,12 +61,22 @@
 //! ([`render::json::line`]). Nothing a server sends is interpreted, and
 //! nothing it sends makes this program panic.
 //!
+//! # `--local`
+//!
+//! On the server's own host, `--local` manages the server for an identity
+//! that is no member or has no rights
+//! (`docs/rust-rewrite/07-server-management.md` section 7.1). This program
+//! finds the server's data directory, reads the loopback address, the
+//! server's key and the local token from it ([`local`]), and signs in with
+//! the key as the trust anchor and the token as the join credential. A
+//! server that presents another key is the trust refusal (exit code 4) and
+//! the token is not sent. From there every command works as with
+//! `--server`; the session has the owner's rights while it lasts, never
+//! reconnects, and what it does is in the audit log as local actions
+//! (`audit tail` marks them).
+//!
 //! # Not here
 //!
-//! - `--local`: the document defines it as a connection with a short-lived
-//!   token read from the server's data directory. The server writes no
-//!   such token yet, so the option is accepted and answers that it is not
-//!   available ([`connect`] holds the seam).
 //! - The chat (sending, history, search) and files: the document lists no
 //!   command for them. Moderating a message (`message delete`, `pin`,
 //!   `unpin`) is here, because the management surface lists it.
@@ -79,7 +94,14 @@ pub mod error;
 pub mod exec;
 pub mod identity;
 pub mod known;
+pub mod local;
 pub mod output;
+/// Files only the account of this program may read: the source of the
+/// server's executable, compiled into this program too, so that a key file
+/// made here gets the restriction the server gives its own key file. See
+/// the documentation in the file for why it is shared this way.
+#[path = "../../parties-serverd/src/private_file.rs"]
+pub mod private_file;
 pub mod render;
 pub mod settings;
 pub mod text;

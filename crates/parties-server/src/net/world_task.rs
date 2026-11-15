@@ -29,11 +29,12 @@ use parties_transport::handshake::server::{AdmissionRequest, ServerInfo};
 use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot};
 
 use crate::World;
+use crate::local::{self, LocalLogin};
 use crate::model::{PictureHash, PictureType};
-use crate::outcome::Outcome;
+use crate::outcome::{Admitted, Outcome};
 use crate::world::{DownloadTicket, HostError, UploadTicket};
 
-use super::admission::CredentialKind;
+use super::admission::{CredentialKind, Lockout};
 use super::limits::{MAX_WORLD_SLEEP, OUTBOX_FRAME_OVERHEAD};
 use super::media::{MediaTable, Peer};
 use super::outbox::{Outbox, Push};
@@ -339,6 +340,41 @@ impl WorldTask {
     ) {
         let mono = self.shared.now_us();
         let address = request.remote_address.ip();
+        // A login that presents a local token asks for a local session: it
+        // gets one, or it is refused. It is never admitted as the member
+        // its key belongs to, without what it asked for.
+        if let Some(presented) = local::presented(&request.authenticate) {
+            let access = self.shared.local();
+            let decision = local::local_login(
+                access.as_deref(),
+                &mut self.shared.table(),
+                presented,
+                address,
+                mono,
+            );
+            match decision {
+                LocalLogin::Accepted => match self.world.admit_local(&request, now) {
+                    Ok(admitted) => {
+                        super::Counters::add(&self.shared.counters.local_admitted);
+                        self.admitted(admitted, true, reply);
+                    }
+                    Err(refused) => {
+                        self.apply(refused.outcome);
+                        let _ = reply.send(AdmitReply::Refused(refused.refusal));
+                    }
+                },
+                LocalLogin::Refused { lockouts } => {
+                    super::Counters::add(&self.shared.counters.local_refused);
+                    // The address and nothing else: not what was presented,
+                    // and not what was wrong with it.
+                    tracing::warn!(%address, "a login that presented a local token was refused");
+                    self.record_lockouts(lockouts, mono, now);
+                    // What a wrong join code is told, whatever was wrong.
+                    let _ = reply.send(AdmitReply::Refused(Refusal::JoinRequired));
+                }
+            }
+            return;
+        }
         let kind = match &request.authenticate.join_credential {
             Some(v2::authenticate::JoinCredential::PasswordProof(_)) => CredentialKind::Password,
             _ => CredentialKind::HighEntropy,
@@ -351,32 +387,7 @@ impl WorldTask {
             request.authenticate.join_credential = None;
         }
         match self.world.admit(&request, now) {
-            Ok(admitted) => {
-                let outbox = Arc::new(Outbox::new(
-                    self.shared.limits.outbox_bytes,
-                    OUTBOX_FRAME_OVERHEAD,
-                ));
-                self.outboxes.insert(admitted.session, Arc::clone(&outbox));
-                let guard = SessionGuard {
-                    session: admitted.session,
-                    ended: self.shared.ended.clone(),
-                };
-                tracing::info!(
-                    session = admitted.session.0,
-                    user = admitted.user.0,
-                    "session admitted"
-                );
-                self.apply(admitted.outcome);
-                // When the connection gave up waiting, the answer is
-                // dropped with its guard, which ends the session.
-                let _ = reply.send(AdmitReply::Admitted {
-                    ok: admitted.ok,
-                    ready: admitted.ready,
-                    outbox,
-                    guard,
-                });
-                self.remove_spent_claim();
-            }
+            Ok(admitted) => self.admitted(admitted, false, reply),
             Err(refused) => {
                 let new_identity = self.world.user_of_key(&request.user_key).is_none();
                 if refused.refusal == Refusal::JoinRequired
@@ -385,27 +396,59 @@ impl WorldTask {
                     && new_identity
                 {
                     let lockouts = self.shared.table().join_failed(address, kind, mono);
-                    for lockout in lockouts {
-                        let left_ms = lockout.until_us.saturating_sub(mono) / 1000;
-                        let until =
-                            Timestamp(now.0.saturating_add(u64::try_from(left_ms).unwrap_or(0)));
-                        tracing::warn!(
-                            source = %lockout.source,
-                            failures = lockout.failures,
-                            "join credentials locked out"
-                        );
-                        let outcome = self.world.record_join_lockout(
-                            &lockout.source,
-                            lockout.failures,
-                            until,
-                            now,
-                        );
-                        self.apply(outcome);
-                    }
+                    self.record_lockouts(lockouts, mono, now);
                 }
                 self.apply(refused.outcome);
                 let _ = reply.send(AdmitReply::Refused(refused.refusal));
             }
+        }
+    }
+
+    /// The world admitted a session: its outbox, its guard, and the answer
+    /// for the connection.
+    fn admitted(&mut self, admitted: Admitted, local: bool, reply: oneshot::Sender<AdmitReply>) {
+        let outbox = Arc::new(Outbox::new(
+            self.shared.limits.outbox_bytes,
+            OUTBOX_FRAME_OVERHEAD,
+        ));
+        self.outboxes.insert(admitted.session, Arc::clone(&outbox));
+        let guard = SessionGuard {
+            session: admitted.session,
+            ended: self.shared.ended.clone(),
+        };
+        tracing::info!(
+            session = admitted.session.0,
+            user = admitted.user.0,
+            local,
+            "session admitted"
+        );
+        self.apply(admitted.outcome);
+        // When the connection gave up waiting, the answer is dropped with
+        // its guard, which ends the session.
+        let _ = reply.send(AdmitReply::Admitted {
+            ok: admitted.ok,
+            ready: admitted.ready,
+            outbox,
+            guard,
+        });
+        self.remove_spent_claim();
+    }
+
+    /// Lockouts of join credentials that have just begun: a warning in the
+    /// log and an entry in the audit log for each.
+    fn record_lockouts(&mut self, lockouts: Vec<Lockout>, mono: i64, now: Timestamp) {
+        for lockout in lockouts {
+            let left_ms = lockout.until_us.saturating_sub(mono) / 1000;
+            let until = Timestamp(now.0.saturating_add(u64::try_from(left_ms).unwrap_or(0)));
+            tracing::warn!(
+                source = %lockout.source,
+                failures = lockout.failures,
+                "join credentials locked out"
+            );
+            let outcome =
+                self.world
+                    .record_join_lockout(&lockout.source, lockout.failures, until, now);
+            self.apply(outcome);
         }
     }
 

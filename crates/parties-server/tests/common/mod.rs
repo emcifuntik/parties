@@ -711,6 +711,17 @@ impl Harness {
     /// One login, as the transport hands it over after it has verified the
     /// signature.
     pub fn login(&mut self, seed: u8, login: &Login) -> Result<Client, Refusal> {
+        self.login_as(seed, login, false)
+    }
+
+    /// One login that presented the local token of this run from a
+    /// loopback address, as the network part hands it over after it has
+    /// checked both: a local session.
+    pub fn login_local(&mut self, seed: u8, login: &Login) -> Result<Client, Refusal> {
+        self.login_as(seed, login, true)
+    }
+
+    fn login_as(&mut self, seed: u8, login: &Login, local: bool) -> Result<Client, Refusal> {
         let credential = match (&login.join_code, &login.password_proof) {
             (Some(code), _) => Some(JoinCredential::JoinCode(code.clone())),
             (None, Some(proof)) => Some(JoinCredential::PasswordProof(Bytes::from(proof.clone()))),
@@ -730,7 +741,12 @@ impl Harness {
             },
             attempt: 1,
         };
-        match self.world.admit(&request, self.now) {
+        let decided = if local {
+            self.world.admit_local(&request, self.now)
+        } else {
+            self.world.admit(&request, self.now)
+        };
+        match decided {
             Ok(Admitted {
                 ok,
                 ready,

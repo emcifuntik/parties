@@ -65,6 +65,7 @@ use tokio::sync::{Notify, Semaphore, mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::World;
+use crate::local::LocalAccess;
 use crate::outcome::Outcome;
 use crate::routing::AddressBans;
 
@@ -201,6 +202,12 @@ pub(crate) struct Counters {
     pub auth_failed: AtomicU64,
     /// Handshakes that ended otherwise: a deadline, a client that left.
     pub handshakes_abandoned: AtomicU64,
+    /// Logins that presented the local token of this run from a loopback
+    /// address and got a local session.
+    pub local_admitted: AtomicU64,
+    /// Logins that presented a local token and were refused, whatever was
+    /// wrong.
+    pub local_refused: AtomicU64,
     pub query_answered: AtomicU64,
     pub query_malformed: AtomicU64,
     pub query_off: AtomicU64,
@@ -252,6 +259,10 @@ pub(crate) struct Shared {
     pub world_timing: metrics::WorldTiming,
     pub send_buffer: usize,
     pub claim_file: Option<PathBuf>,
+    /// What recognises the local token of this run; `None` until the host
+    /// has written the token's file ([`Server::set_local_access`]), and
+    /// for a server that offers no local access.
+    local: RwLock<Option<Arc<LocalAccess>>>,
     query_facts: RwLock<Arc<QueryFacts>>,
     query_responder: Mutex<QueryResponder>,
     /// Global transfer slots held per source address (per /64 for IPv6).
@@ -340,6 +351,10 @@ impl Shared {
 
     pub fn video(&self) -> std::sync::MutexGuard<'_, VideoHub> {
         lock(&self.video)
+    }
+
+    pub fn local(&self) -> Option<Arc<LocalAccess>> {
+        read(&self.local)
     }
 
     pub fn query_facts(&self) -> Arc<QueryFacts> {
@@ -552,6 +567,7 @@ impl Server {
             world_timing: metrics::WorldTiming::default(),
             send_buffer: config.transport.profile.datagram_send_buffer,
             claim_file: config.claim_file.clone(),
+            local: RwLock::new(None),
             query_facts: RwLock::new(Arc::new(world.query_facts())),
             query_responder: Mutex::new(QueryResponder::new()),
             transfer_holders: Mutex::new(HashMap::new()),
@@ -615,6 +631,24 @@ impl Server {
     #[must_use]
     pub const fn public_key(&self) -> &PublicKey {
         &self.public_key
+    }
+
+    /// Says which local token this run accepts
+    /// (`docs/rust-rewrite/07-server-management.md` section 7,
+    /// [`crate::local`]), or with `None` that it accepts none.
+    ///
+    /// A server starts without one. The host calls this once the token is
+    /// in a file only the server's account can read, and not before: a
+    /// token nobody was given need not be accepted. It is kept in memory
+    /// only, so every start begins without one again.
+    pub fn set_local_access(&self, access: Option<LocalAccess>) {
+        write(&self.shared.local, access.map(Arc::new));
+    }
+
+    /// Whether this run accepts a local token.
+    #[must_use]
+    pub fn has_local_access(&self) -> bool {
+        self.shared.local().is_some()
     }
 
     /// What the network part holds right now.

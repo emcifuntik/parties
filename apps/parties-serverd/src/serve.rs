@@ -5,9 +5,11 @@ use core::fmt::Write as _;
 use core::net::SocketAddr;
 use core::time::Duration;
 use std::io::IsTerminal as _;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use parties_identity::SigningKey;
+use parties_server::local::{self, LocalAccess, LocalToken};
 use parties_server::net::limits::NetLimits;
 use parties_server::net::{NetConfig, NetError, Server, server_transport, wall_clock};
 use parties_server::settings::WorldConfig;
@@ -127,6 +129,9 @@ pub fn open(config: &Config) -> Result<Opened, RunError> {
     let dir = DataDir::new(config.data_dir.clone());
     dir.prepare()?;
     let lock = dir.lock()?;
+    // The local token of a run that did not stop cleanly: no server
+    // accepts it any more, and its file goes before anything else.
+    dir.remove_local_token()?;
     let (key, first_start) = dir.identity()?;
     let now = wall_clock();
     let storage = dir.open_database(now.0)?;
@@ -226,12 +231,74 @@ pub fn show_claim(
     ))
 }
 
+/// Why a running server offers no local access.
+#[derive(Debug, Error)]
+pub enum LocalAccessError {
+    /// The server listens on no address a client on this host reaches over
+    /// loopback.
+    #[error("the server listens on no loopback address")]
+    NoLoopback,
+    /// There were no random bytes for a token.
+    #[error(transparent)]
+    Token(#[from] local::NoRandomness),
+    /// The file of the token could not be written, or could not be
+    /// restricted to the server's account.
+    #[error(transparent)]
+    File(#[from] DataError),
+}
+
+/// Makes the local token of this run, writes it to `local-token.txt` in
+/// the data directory, readable by the server's account only, and tells
+/// the server to accept it (`docs/rust-rewrite/07-server-management.md`
+/// section 7). Returns where the file is.
+///
+/// The order matters: the server accepts the token only once its file is
+/// written and restricted. When that fails there is no file and no token
+/// is accepted: the server runs without local access, and the caller says
+/// so.
+///
+/// The token is 32 random bytes, new at every call; the server keeps it
+/// in memory only. Nothing of it is logged or printed.
+///
+/// # Errors
+///
+/// A [`LocalAccessError`]; the server accepts no local token then.
+pub fn offer_local_access(server: &Server, dir: &DataDir) -> Result<PathBuf, LocalAccessError> {
+    server.set_local_access(None);
+    let address =
+        local::loopback_address(&server.local_addrs()).ok_or(LocalAccessError::NoLoopback)?;
+    let token = LocalToken::generate()?;
+    let text = local::file_text(address, server.public_key(), &token);
+    dir.write_local_token(&text)?;
+    server.set_local_access(Some(LocalAccess::new(&token)));
+    Ok(dir.local_token_file())
+}
+
+/// Ends local access: the server accepts no local token any more, and the
+/// file of the token is removed. Part of a clean stop.
+pub fn end_local_access(server: &Server, dir: &DataDir) {
+    server.set_local_access(None);
+    if let Err(error) = dir.remove_local_token() {
+        tracing::warn!(%error, "the file of the local token cannot be removed");
+    }
+}
+
 /// Serves until Ctrl-C or `SIGTERM`.
 ///
 /// # Errors
 ///
 /// A [`RunError`].
 pub fn run(config: &Config) -> Result<(), RunError> {
+    run_until(config, stopped())
+}
+
+/// Serves until `stop` completes, then stops cleanly: what [`run`] does
+/// when Ctrl-C or `SIGTERM` arrives.
+///
+/// # Errors
+///
+/// A [`RunError`].
+pub fn run_until(config: &Config, stop: impl Future<Output = ()>) -> Result<(), RunError> {
     let Opened {
         dir,
         lock,
@@ -290,6 +357,18 @@ pub fn run(config: &Config) -> Result<(), RunError> {
         for address in server.local_addrs() {
             tracing::info!(%address, "listening");
         }
+        // The path of the file and why there is none are logged; the token
+        // never is.
+        match offer_local_access(&server, &dir) {
+            Ok(file) => tracing::info!(
+                file = %file.display(),
+                "local access is on: `partiesctl --local` on this host manages the server"
+            ),
+            Err(error) => tracing::warn!(
+                %error,
+                "local access is off: no local token was written, and `partiesctl --local` cannot be used"
+            ),
+        }
         let mut tasks = Vec::new();
         if config.backup_interval_hours > 0 {
             let interval = Duration::from_secs(u64::from(config.backup_interval_hours) * 3600);
@@ -305,8 +384,11 @@ pub fn run(config: &Config) -> Result<(), RunError> {
                 Arc::clone(&server),
             )));
         }
-        stopped().await;
+        stop.await;
         tracing::info!("stopping: closing every session");
+        // First of all: from here on no local token is accepted, and its
+        // file is gone.
+        end_local_access(&server, &dir);
         for task in &tasks {
             task.abort();
         }
