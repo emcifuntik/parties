@@ -93,6 +93,41 @@ fn noted(mut state: ShellState, owner: u64, note: &str) -> ShellState {
     state
 }
 
+/// The streams of `state` as a party tells them to somebody who shares
+/// none of them: nobody's number of viewers is known.
+fn unknown_audience(mut state: ShellState) -> ShellState {
+    for room in &mut state.voice_rooms {
+        for stream in &mut room.streams {
+            stream.watching = None;
+        }
+    }
+    state
+}
+
+#[test]
+fn a_stream_whose_viewers_are_not_known_shows_no_number() {
+    // One stream on the stage of people: the fixture knows three.
+    let mut known = Harness::room();
+    assert_eq!(known.text("stage-stream-4-watching"), "3 watching");
+    let watch = known.bounds("stage-stream-4-watch");
+
+    // A party tells only the one who shares who watches. For everyone
+    // else there is no number, and no "0 watching" in its place; the
+    // button stands where it stood.
+    let room = fixtures::glass_room(&Pictures::none());
+    let mut shell = Harness::with(unknown_audience(room));
+    assert!(!shell.exists("stage-stream-4-watching"));
+    assert_eq!(shell.bounds("stage-stream-4-watch"), watch);
+
+    // The grid: the same for the badge at the top right of a tile.
+    let mut known = streams();
+    assert!(known.exists("stage-stream-4-audience"));
+    let grid = fixtures::glass_streams(&Pictures::none());
+    let mut shell = Harness::with(unknown_audience(grid));
+    assert!(!shell.exists("stage-stream-4-audience"));
+    assert!(!shell.exists("stage-stream-1-audience"));
+}
+
 /// Whether the box `inner` lies inside the box `outer`.
 fn inside(inner: (f32, f32, f32, f32), outer: (f32, f32, f32, f32)) -> bool {
     inner.0 >= outer.0

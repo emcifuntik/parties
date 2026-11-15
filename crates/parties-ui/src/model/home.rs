@@ -175,6 +175,10 @@ pub enum TrustKind {
 pub enum JoinServer {
     /// Nothing was typed yet.
     Unknown,
+    /// The field holds a link that came from outside the window (the
+    /// command line, the system's link handler): its author chose the
+    /// host, so nothing is sent there until the user acts.
+    NotAsked,
     /// The address is being asked.
     Looking,
     /// A party answers there.

@@ -355,7 +355,7 @@ async fn one_window_shares_and_the_other_watches() {
     assert!(!state.me.streams.camera);
     assert_eq!(
         stream_of(&state, mila_id, StreamSource::Screen).map(|stream| stream.watching),
-        Some(0),
+        Some(Some(0)),
         "nobody watches yet"
     );
 
@@ -428,7 +428,8 @@ async fn one_window_shares_and_the_other_watches() {
 
     // The one who shares is told that somebody watches.
     mila.until("one viewer", |state| {
-        stream_of(state, mila_id, StreamSource::Screen).is_some_and(|stream| stream.watching == 1)
+        stream_of(state, mila_id, StreamSource::Screen)
+            .is_some_and(|stream| stream.watching == Some(1))
     })
     .await;
 
@@ -642,7 +643,8 @@ async fn a_share_that_ends_with_its_room_says_nothing() {
     })
     .await;
     mila.until("nobody watches", |state| {
-        stream_of(state, mila_id, StreamSource::Screen).is_some_and(|stream| stream.watching == 0)
+        stream_of(state, mila_id, StreamSource::Screen)
+            .is_some_and(|stream| stream.watching == Some(0))
     })
     .await;
     jonas.dispatch(Command::WatchStream(mila_id));

@@ -174,7 +174,7 @@ pub(super) fn room_streams(data: &PartyData, room: u64) -> Vec<RoomStream> {
                 source,
                 quality: stream_quality(stream),
                 // The party tells only the publisher who watches.
-                watching: stream.viewers.unwrap_or(0),
+                watching: stream.viewers,
                 // And only the publisher knows what holds its stream.
                 note: if stream.own {
                     share_note(data, stream.kind)
@@ -202,7 +202,7 @@ pub(super) fn room_streams(data: &PartyData, room: u64) -> Vec<RoomStream> {
             owner: UserId(track.user_id),
             source,
             quality: track_quality(track),
-            watching: 0,
+            watching: None,
             note: String::new(),
             preview: None,
         });
@@ -501,10 +501,12 @@ mod tests {
             listed,
             [
                 // By who shares, a screen before a camera.
-                (ME, StreamSource::Screen, "720p, H.264", 3),
-                (JONAS, StreamSource::Screen, "720p, H.264", 0),
-                (JONAS, StreamSource::Camera, "720p, H.264", 0),
-                (11, StreamSource::Camera, "Starting", 0),
+                // The party tells only the one who shares who watches:
+                // the streams of the others have no number.
+                (ME, StreamSource::Screen, "720p, H.264", Some(3)),
+                (JONAS, StreamSource::Screen, "720p, H.264", None),
+                (JONAS, StreamSource::Camera, "720p, H.264", None),
+                (11, StreamSource::Camera, "Starting", None),
             ]
         );
         assert!(room.streams.iter().all(|stream| stream.preview.is_none()));

@@ -319,6 +319,17 @@ fn person_tile(tokens: &Tokens, member: &RoomMember, is_self: bool) -> Column {
     }
 }
 
+/// "3 watching", where the number is known ([`RoomStream::watching`]).
+pub(super) fn watching_label(stream: &RoomStream) -> Option<String> {
+    stream.watching.map(|count| {
+        if count == 1 {
+            "1 watching".to_owned()
+        } else {
+            format!("{count} watching")
+        }
+    })
+}
+
 const fn sharing(source: StreamSource) -> &'static str {
     match source {
         StreamSource::Screen => "Sharing a screen",
@@ -425,11 +436,7 @@ fn stream_tile(
                 )),
         );
 
-    let watching = if stream.watching == 1 {
-        "1 watching".to_owned()
-    } else {
-        format!("{} watching", stream.watching)
-    };
+    let watching = watching_label(stream);
     let footer = Row::new()
         .width(FILL)
         .height(STREAM_FOOTER)
@@ -448,23 +455,31 @@ fn stream_tile(
                     sharing(stream.source),
                     tokens.text_muted,
                 )),
-        )
-        .child(icon(Icon::Watching, 14.0, tokens.text_muted))
-        .child(text(TextRole::Caption, tokens.text_muted, &watching))
-        .child(
-            Row::new()
-                .id(format!("stage-stream-{}-watch", stream.owner.0))
-                .height(32.0)
-                .padding_horizontal(12.0)
-                .spacing(8.0)
-                .align_items(Alignment::Center)
-                .rounded(RADIUS_CONTROL)
-                .background(tokens.accent)
-                .cursor(CursorIcon::Pointer)
-                .on_click(model.command(Command::WatchStream(stream.owner)))
-                .child(icon(Icon::Screen, 14.0, tokens.on_accent))
-                .child(text(TextRole::LabelStrong, tokens.on_accent, "Watch")),
         );
+    // How many watch, where the party told: it tells the one who shares.
+    let footer = match &watching {
+        Some(watching) => footer
+            .child(icon(Icon::Watching, 14.0, tokens.text_muted))
+            .child(
+                text(TextRole::Caption, tokens.text_muted, watching)
+                    .id(format!("stage-stream-{}-watching", stream.owner.0)),
+            ),
+        None => footer,
+    };
+    let footer = footer.child(
+        Row::new()
+            .id(format!("stage-stream-{}-watch", stream.owner.0))
+            .height(32.0)
+            .padding_horizontal(12.0)
+            .spacing(8.0)
+            .align_items(Alignment::Center)
+            .rounded(RADIUS_CONTROL)
+            .background(tokens.accent)
+            .cursor(CursorIcon::Pointer)
+            .on_click(model.command(Command::WatchStream(stream.owner)))
+            .child(icon(Icon::Screen, 14.0, tokens.on_accent))
+            .child(text(TextRole::LabelStrong, tokens.on_accent, "Watch")),
+    );
 
     surfaced!(
         Column::new()
@@ -561,31 +576,35 @@ fn grid_tile(
         .child(text(TextRole::CaptionStrong, tokens.on_accent, "Live"))
     };
     // Who sees it, at the top right.
-    let (glyph, audience) = if is_self {
-        (
-            Icon::Members,
-            if stream.watching == 1 {
-                "Visible to 1 person".to_owned()
-            } else {
-                format!("Visible to {} people", stream.watching)
-            },
-        )
+    let audience = if is_self {
+        stream.watching.map(|count| {
+            (
+                Icon::Members,
+                if count == 1 {
+                    "Visible to 1 person".to_owned()
+                } else {
+                    format!("Visible to {count} people")
+                },
+            )
+        })
     } else {
-        (Icon::Watching, format!("{} watching", stream.watching))
+        // A party tells only the one who shares who watches: no number
+        // for a stream of somebody else.
+        watching_label(stream).map(|label| (Icon::Watching, label))
     };
-    let picture = picture
-        .child(
-            Row::new()
-                .absolute(12.0, 12.0, FILL, 22.0)
-                .spacing(8.0)
-                .pointer_events_none()
-                .child(kind)
-                .child(badge(
-                    tokens.overlay_chip,
-                    text(TextRole::Code, tokens.text, &stream.quality),
-                )),
-        )
-        .child(
+    let picture = picture.child(
+        Row::new()
+            .absolute(12.0, 12.0, FILL, 22.0)
+            .spacing(8.0)
+            .pointer_events_none()
+            .child(kind)
+            .child(badge(
+                tokens.overlay_chip,
+                text(TextRole::Code, tokens.text, &stream.quality),
+            )),
+    );
+    let picture = match audience {
+        Some((glyph, audience)) => picture.child(
             Row::new()
                 .absolute(0.0, 12.0, FILL, 22.0)
                 .padding_right(12.0)
@@ -596,9 +615,14 @@ fn grid_tile(
                         tokens.overlay_chip,
                         icon(glyph, 13.0, tokens.text_secondary),
                     )
-                    .child(text(TextRole::Caption, tokens.text, &audience)),
+                    .child(
+                        text(TextRole::Caption, tokens.text, &audience)
+                            .id(format!("stage-stream-{}-audience", stream.owner.0)),
+                    ),
                 ),
-        );
+        ),
+        None => picture,
+    };
 
     let (state, state_color, mark) = if speaking {
         ("Speaking", tokens.accent, Icon::Speaking)

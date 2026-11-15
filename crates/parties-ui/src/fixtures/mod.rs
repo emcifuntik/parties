@@ -308,7 +308,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
                     owner: UserId(4),
                     source: StreamSource::Screen,
                     quality: "1440p, 60 fps, AV1".to_owned(),
-                    watching: 3,
+                    watching: Some(3),
                     note: String::new(),
                     preview: pictures.load("graphite-scoreboard.png"),
                 }],
@@ -472,7 +472,7 @@ pub fn glass_streams(pictures: &Pictures) -> ShellState {
         owner: UserId(owner),
         source,
         quality: quality.to_owned(),
-        watching,
+        watching: Some(watching),
         note: String::new(),
         preview: None,
     };

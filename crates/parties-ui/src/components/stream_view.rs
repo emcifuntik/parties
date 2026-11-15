@@ -311,11 +311,7 @@ fn bar_button(tokens: &Tokens, glyph: Icon, lit: bool) -> Row {
 /// The bar along the bottom: volume, who watches, quality and the buttons.
 fn control_bar(tokens: &Tokens, model: &ShellModel, stream: &RoomStream, view: &StreamView) -> Row {
     let (track, fill, thumb) = (tokens.switch_track, tokens.accent, tokens.slider_thumb);
-    let watching = if stream.watching == 1 {
-        "1 watching".to_owned()
-    } else {
-        format!("{} watching", stream.watching)
-    };
+    let watching = super::room_stage::watching_label(stream);
     let quality: Element = surfaced!(
         Row::new()
             .id("stream-quality")
@@ -338,7 +334,7 @@ fn control_bar(tokens: &Tokens, model: &ShellModel, stream: &RoomStream, view: &
         diagnostics
     };
 
-    surfaced!(
+    let bar = surfaced!(
         Row::new()
             .id("stream-bar")
             .width(FILL)
@@ -377,21 +373,26 @@ fn control_bar(tokens: &Tokens, model: &ShellModel, stream: &RoomStream, view: &
         )
         .id("stream-volume-value"),
     )
-    .child(Spacer::new().flex(1.0))
-    .child(icon(Icon::Watching, 14.0, tokens.text_muted))
-    .child(text(TextRole::Caption, tokens.text_secondary, &watching))
-    .child(quality)
-    .child(diagnostics)
-    .child(
-        bar_button(tokens, Icon::PopOut, false)
-            .id("stream-pop-out")
-            .on_click(model.command(Command::PopOutStream)),
-    )
-    .child(
-        bar_button(tokens, Icon::Fullscreen, false)
-            .id("stream-fullscreen")
-            .on_click(model.command(Command::FullscreenStream)),
-    )
+    .child(Spacer::new().flex(1.0));
+    // How many watch, where the party told: it tells the one who shares.
+    let bar = match &watching {
+        Some(watching) => bar
+            .child(icon(Icon::Watching, 14.0, tokens.text_muted))
+            .child(text(TextRole::Caption, tokens.text_secondary, watching).id("stream-watching")),
+        None => bar,
+    };
+    bar.child(quality)
+        .child(diagnostics)
+        .child(
+            bar_button(tokens, Icon::PopOut, false)
+                .id("stream-pop-out")
+                .on_click(model.command(Command::PopOutStream)),
+        )
+        .child(
+            bar_button(tokens, Icon::Fullscreen, false)
+                .id("stream-fullscreen")
+                .on_click(model.command(Command::FullscreenStream)),
+        )
 }
 
 /// A person of the room in the strip under the stream.

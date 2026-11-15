@@ -116,6 +116,10 @@ fn server_line(tokens: &Tokens, server: &JoinServer) -> Row {
             tokens.text_faint,
             "Type the address of the party.".to_owned(),
         ),
+        JoinServer::NotAsked => (
+            tokens.text_faint,
+            "Nothing was sent to this address yet.".to_owned(),
+        ),
         JoinServer::Looking => (tokens.idle, "Looking for the party\u{2026}".to_owned()),
         JoinServer::Found {
             name,

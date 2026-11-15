@@ -581,8 +581,15 @@ and the "Different server" card on Home. It also showed:
   route does not serve. Open: try the addresses of a name in turn.
 - **The key-changed dialog after a reconnect** said "Trusted since"
   without a day. Fixed: the day the saved party's key was pinned.
-- **"0 watching"** stayed while a second session of the same member
-  watched. Not checked with a second member yet.
+- **"0 watching"** stood on a stream for everyone but the one who
+  shares it: a party tells only the publisher who watches, and the
+  window drew the missing number as a zero. With a second member the
+  publisher's window said "1 watching" and the viewer's said 0. Fixed:
+  a stream whose viewers are not known shows no number.
+- **A link from the command line** stood in the join dialog over "Type
+  the address of the party", because nothing is sent to a link from
+  outside before the user acts. Fixed: the line says "Nothing was sent
+  to this address yet."
 
 ### 5.3 Codec choice
 

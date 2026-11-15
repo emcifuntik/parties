@@ -578,6 +578,8 @@ fn a_link_from_outside_is_not_asked_about_until_the_field_changes() {
     view.join_unasked = Some(link.clone());
     assert_eq!(turn(&mut view), None);
     assert_eq!(turn(&mut view), None);
+    // And the line says that nothing was sent, not "type an address".
+    assert_eq!(server(&view), &JoinServer::NotAsked);
     let code: String =
         crate::model::JoinDialog::code_characters(&view.join.as_ref().expect("the dialog").code)
             .into_iter()
@@ -589,6 +591,7 @@ fn a_link_from_outside_is_not_asked_about_until_the_field_changes() {
     view.join.as_mut().expect("the dialog").address = "voice.example.org".to_owned();
     assert!(turn(&mut view).is_some());
     assert_eq!(view.join_unasked, None);
+    assert_ne!(server(&view), &JoinServer::NotAsked);
     view.join.as_mut().expect("the dialog").address = link;
     assert!(turn(&mut view).is_some());
 

@@ -1407,6 +1407,10 @@ fn the_line_of_the_join_dialog_says_what_the_party_told_and_no_more() {
         "No party answers at this address."
     );
     assert_eq!(line(JoinServer::Unknown), "Type the address of the party.");
+    assert_eq!(
+        line(JoinServer::NotAsked),
+        "Nothing was sent to this address yet."
+    );
 }
 
 #[test]

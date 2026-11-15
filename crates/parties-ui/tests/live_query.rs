@@ -762,10 +762,10 @@ async fn a_link_from_outside_contacts_nobody_until_the_user_acts() {
     .await;
 
     // Well past the moment a typed address would have been asked about:
-    // the server heard nothing, and the line says nothing.
+    // the server heard nothing, and the line says that nothing was sent.
     tokio::time::sleep(LOOKUP_STILL * 3).await;
     assert_eq!(asked(&server), 0, "a link from outside was asked about");
-    assert_eq!(line(&live.state()), Some(&JoinServer::Unknown));
+    assert_eq!(line(&live.state()), Some(&JoinServer::NotAsked));
 
     // The user changes the field: that address is theirs to ask about.
     let typed = format!("{}", server.address);

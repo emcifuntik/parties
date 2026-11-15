@@ -109,10 +109,18 @@ pub fn join_upkeep(view: &mut ViewState) {
     if !about_this {
         // A line that is taken away makes what the field holds something
         // new to ask about, also when it holds the same text again later.
-        if view.join_line.is_some() || dialog.server != JoinServer::Unknown {
+        if view.join_line.is_some()
+            || !matches!(dialog.server, JoinServer::Unknown | JoinServer::NotAsked)
+        {
             view.join_asks = view.join_asks.wrapping_add(1);
         }
-        dialog.server = JoinServer::Unknown;
+        // A link from outside that nobody was asked about says so,
+        // instead of asking for an address the field already holds.
+        dialog.server = if view.join_unasked.as_deref() == Some(address) {
+            JoinServer::NotAsked
+        } else {
+            JoinServer::Unknown
+        };
         view.join_line = None;
     }
 }

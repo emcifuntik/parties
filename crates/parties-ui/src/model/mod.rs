@@ -290,8 +290,10 @@ pub struct RoomStream {
     pub source: StreamSource,
     /// Its format, ready to show: "1440p, 60 fps, AV1".
     pub quality: String,
-    /// How many people watch it.
-    pub watching: u32,
+    /// How many people watch it, where that is known: a party tells
+    /// only the one who shares who watches. `None` for a stream of
+    /// somebody else, which then shows no number rather than a zero.
+    pub watching: Option<u32>,
     /// What holds the stream below what its owner set, ready to show:
     /// "Sent at 1080p: the limit of your roles". Empty when nothing does,
     /// and for a stream of somebody else: only the one who shares is told.
