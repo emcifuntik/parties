@@ -216,7 +216,16 @@ fn stream_stats(data: &PartyData, stream: &VideoStream) -> StreamStats {
         bitrate: text::bitrate(stats.bitrate_received_bps),
         jitter: text::whole_millis(stats.router.playout_delay_us),
         loss: text::percent(lost),
-        decode: text::fine_millis(stats.decode_mean_us),
+        // "8.4 ms · NVDEC": which decoder, so that a trial sees at a
+        // glance whether the graphics card decodes.
+        decode: match stats.decoder {
+            Some(decoder) => format!(
+                "{} \u{b7} {}",
+                text::fine_millis(stats.decode_mean_us),
+                decoder.backend.name()
+            ),
+            None => text::fine_millis(stats.decode_mean_us),
+        },
         rtt: round_trip(data),
         // A freeze that has not ended is not counted yet, and is one.
         freezes: freezes_text(recent.saturating_add(u32::from(stats.frozen))),
@@ -543,6 +552,18 @@ mod tests {
                 freezes: "2 freezes in the last 5 min".to_owned(),
             }
         );
+
+        // With a decoder, the cell names it.
+        let mut named = stats;
+        named.decoder = Some(parties_encdec::DecoderInfo {
+            backend: parties_encdec::Backend::Nvdec,
+            codec: parties_encdec::Codec::Av1,
+        });
+        Arc::make_mut(&mut data(&mut sources).video.diagnostics).watched[0].stats = named;
+        let shown = project(&sources, &view, NOW)
+            .stream_view
+            .expect("the stream is on show");
+        assert_eq!(shown.stats.decode, "2.1 ms \u{b7} NVDEC");
 
         // Before the first sample there is nothing to show, and nothing
         // made up.

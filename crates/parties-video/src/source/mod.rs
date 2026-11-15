@@ -10,9 +10,9 @@
 //! | Source | Module | Platform | State |
 //! |---|---|---|---|
 //! | Moving test pattern | [`synthetic`] | All | Complete, tested; for tests and a headless client |
-//! | Screen or window | `windows::screen` | Windows | Windows Graphics Capture; written and compiled, never run (it needs the screen) |
+//! | Screen or window | `windows::screen` | Windows | Windows Graphics Capture; ran once on a real machine (a monitor, 2026-11-15), its tests are ignored (they need the screen) |
 //! | Camera | `windows::camera` | Windows | Media Foundation; written and compiled, never run (it needs a camera) |
-//! | What can be shared | [`targets`], `windows::enumerate` | Windows | The picker's lists; the filters are pure and tested on scripted lists, the enumeration itself is never run |
+//! | What can be shared | [`targets`], `windows::enumerate` | Windows | The picker's lists; the filters are pure and tested on scripted lists, the enumeration itself ran once on a real machine and has no test that runs |
 //!
 //! The sound of a shared screen or window is not captured here: see
 //! [`crate::stream_audio`].

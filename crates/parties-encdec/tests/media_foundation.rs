@@ -625,9 +625,10 @@ mod gpu {
                 continue;
             };
             if let Some(picture) = decoder.decode(&unit).expect("decodes") {
-                let Surface::I420(picture) = picture.surface else {
+                let Surface::Nv12(picture) = picture.surface else {
                     panic!("system memory output");
                 };
+                let picture = picture.to_i420().expect("an NV12 picture converts");
                 assert_eq!((picture.width(), picture.height()), (640, 360));
                 let at = (unit.timestamp / 333_333) as u32;
                 let expected = i420_of(&bgra(640, 360, at), 640, 360);

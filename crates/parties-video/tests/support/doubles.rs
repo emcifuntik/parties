@@ -3,6 +3,9 @@
 //!
 //! - [`FailingEncoderFactory`] (as NVENC): OpenH264 that fails mid-stream;
 //! - [`FailingDecoderFactory`] (as NVDEC): OpenH264 that fails mid-stream;
+//! - [`ScriptedDecoderFactory`] (as any backend): a decoder that cannot be
+//!   made, one that fails on every frame, or one that hands out NV12 from a
+//!   pool as the hardware decoders' system-memory paths do;
 //! - [`Rav1eEncoderFactory`] (as AMF): a software AV1 encoder made of the
 //!   `rav1e` dev-dependency, since `parties-encdec` registers none.
 
@@ -11,10 +14,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use parties_encdec::backends::openh264::{OpenH264DecoderFactory, OpenH264EncoderFactory};
+use parties_encdec::limits::NV12_POOL_BUFFERS;
 use parties_encdec::{
     Backend, BackendFailure, Codec, CodecSet, CreateError, DecodeError, DecoderConfig,
     DecoderFactory, DecoderInfo, EncodeError, EncodedFrame, EncoderConfig, EncoderFactory,
-    EncoderInfo, GpuFrame, VideoDecoder, VideoEncoder,
+    EncoderInfo, FrameError, GpuFrame, Nv12Frame, Nv12Pool, VideoDecoder, VideoEncoder,
 };
 use rav1e::prelude::{
     ChromaSampling, Config, Context, EncoderStatus, FrameParameters, FrameType, FrameTypeOverride,
@@ -33,9 +37,13 @@ pub enum Failure {
 /// What a double did, shared with the test.
 #[derive(Debug, Default)]
 pub struct DoubleCounters {
+    /// Times the factory was asked, made or not.
+    pub attempts: AtomicU64,
     pub created: AtomicU64,
     pub calls: AtomicU64,
     pub failures: AtomicU64,
+    /// Pictures dropped because every buffer of the pool was out.
+    pub exhausted: AtomicU64,
 }
 
 impl DoubleCounters {
@@ -44,6 +52,9 @@ impl DoubleCounters {
     }
     pub fn failures(&self) -> u64 {
         self.failures.load(Ordering::Acquire)
+    }
+    pub fn attempts(&self) -> u64 {
+        self.attempts.load(Ordering::Acquire)
     }
 }
 
@@ -188,6 +199,120 @@ impl VideoDecoder for FailingDecoder {
     fn info(&self) -> DecoderInfo {
         DecoderInfo {
             backend: Backend::Nvdec,
+            ..self.inner.info()
+        }
+    }
+}
+
+// --- Scripted decoder --------------------------------------------------------
+
+/// How a [`ScriptedDecoderFactory`] behaves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Script {
+    /// Every creation fails, as a hardware decoder without its device.
+    CannotBeMade,
+    /// Made, and every decode fails with a corrupt-stream error.
+    FailsEveryFrame,
+    /// Works, and hands its pictures out as NV12 from a bounded pool, as
+    /// the system-memory paths of the hardware decoders do.
+    Nv12,
+}
+
+/// OpenH264 under the name of `backend`, behaving as [`Script`] says.
+pub struct ScriptedDecoderFactory {
+    pub backend: Backend,
+    pub script: Script,
+    pub counters: Arc<DoubleCounters>,
+}
+
+impl DecoderFactory for ScriptedDecoderFactory {
+    fn backend(&self) -> Backend {
+        self.backend
+    }
+
+    fn codecs(&self) -> Option<CodecSet> {
+        Some(CodecSet::of(Codec::H264))
+    }
+
+    fn create(&self, config: &DecoderConfig) -> Result<Box<dyn VideoDecoder>, CreateError> {
+        self.counters.attempts.fetch_add(1, Ordering::AcqRel);
+        if self.script == Script::CannotBeMade {
+            return Err(CreateError::Backend(BackendFailure {
+                backend: self.backend,
+                operation: "cuvidCreateDecoder",
+                code: 2,
+            }));
+        }
+        let inner = OpenH264DecoderFactory.create(config)?;
+        self.counters.created.fetch_add(1, Ordering::AcqRel);
+        Ok(Box::new(ScriptedDecoder {
+            inner,
+            backend: self.backend,
+            script: self.script,
+            pool: Nv12Pool::new(NV12_POOL_BUFFERS),
+            counters: Arc::clone(&self.counters),
+        }))
+    }
+}
+
+struct ScriptedDecoder {
+    inner: Box<dyn VideoDecoder>,
+    backend: Backend,
+    script: Script,
+    pool: Nv12Pool,
+    counters: Arc<DoubleCounters>,
+}
+
+impl VideoDecoder for ScriptedDecoder {
+    fn decode(&mut self, frame: &EncodedFrame) -> Result<Option<GpuFrame>, DecodeError> {
+        self.counters.calls.fetch_add(1, Ordering::AcqRel);
+        let corrupt = || {
+            DecodeError::Corrupt(BackendFailure {
+                backend: self.backend,
+                operation: "decode",
+                code: 1,
+            })
+        };
+        if self.script == Script::FailsEveryFrame {
+            self.counters.failures.fetch_add(1, Ordering::AcqRel);
+            return Err(corrupt());
+        }
+        let Some(picture) = self.inner.decode(frame)? else {
+            return Ok(None);
+        };
+        let Some(planes) = picture.as_i420() else {
+            return Ok(Some(picture));
+        };
+        // Interleaves the chroma as a hardware decoder's surface has it.
+        let chroma_width = planes.chroma_width() as usize;
+        let uv: Vec<u8> = planes
+            .u()
+            .iter()
+            .zip(planes.v())
+            .flat_map(|(u, v)| [*u, *v])
+            .collect();
+        let width = planes.width() as usize;
+        let nv12 = Nv12Frame::copy_rows(
+            &self.pool,
+            planes.width(),
+            planes.height(),
+            |row| planes.y().get(row as usize * width..),
+            |row| uv.get(row as usize * 2 * chroma_width..),
+        );
+        match nv12 {
+            Ok(nv12) => Ok(Some(GpuFrame::from_nv12(nv12, picture.timestamp))),
+            // As the vendor decoders do: the picture is dropped.
+            Err(FrameError::PoolExhausted) => {
+                self.counters.exhausted.fetch_add(1, Ordering::AcqRel);
+                Ok(None)
+            }
+            Err(_) => Err(corrupt()),
+        }
+    }
+
+    fn info(&self) -> DecoderInfo {
+        DecoderInfo {
+            backend: self.backend,
             ..self.inner.info()
         }
     }

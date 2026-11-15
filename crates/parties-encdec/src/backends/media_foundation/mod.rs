@@ -47,9 +47,12 @@
 //!
 //! A synchronous transform (`MFT_ENUM_FLAG_SYNCMFT`) for H.264 or H.265 in
 //! low-latency mode, without a Direct3D device: its NV12 output is in
-//! system memory and is copied out as [`Surface::I420`](crate::frame::Surface::I420)
-//! ([`crate::convert::nv12_to_i420`]), the layout read by
-//! [`nv12_output_layout`]. A refused access unit is
+//! system memory and is copied out as [`Surface::Nv12`](crate::frame::Surface::Nv12)
+//! into a buffer of the decoder's [`Nv12Pool`](crate::frame::Nv12Pool)
+//! ([`Nv12Frame::copy_surface`](crate::frame::Nv12Frame::copy_surface);
+//! the coded rows below the picture are left out), the layout read by
+//! [`nv12_output_layout`]. A picture is dropped when every buffer of the
+//! pool is out. A refused access unit is
 //! [`DecodeError::Corrupt`](crate::error::DecodeError::Corrupt).
 //!
 //! # What differs from the C++, on purpose

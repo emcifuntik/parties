@@ -517,8 +517,23 @@ Three things did not, and they decide what comes next for video:
   them on (`av1-asm`, a default feature): 171 ms a frame, about three
   frames a second shown, two cores busy. That was a build with debug
   checks on, so a release build is faster, but 2160 lines in real time
-  need a hardware decoder. The receive pipeline gives decoders no
-  device today, so none is used.
+  need a hardware decoder. None was used because the viewer ran with
+  `--video none`, which registers the software codecs only, by design;
+  a device was never the obstacle, since NVDEC, AMF and Media
+  Foundation all have a path to system memory that needs none. With the
+  default `--video system` a viewer now takes NVDEC, then AMF, then
+  Media Foundation, before the software decoders. Their pictures come
+  as NV12 from a bounded pool of the decoder, are copied once off the
+  graphics card (the exception recorded in section 6.4) and once more
+  into the window's image. A decoder that cannot be made, or fails three
+  times without a picture between, is left out for that stream and the
+  next one takes over at a keyframe. The log names the decoder each
+  stream got, and the stream's diagnostics card shows it next to the
+  decode time. Still open: the hardware path has not run on a graphics
+  card in this form; `VideoHost::system()` does not announce H.265
+  (there is no software H.265 decoder to fall back to); and the copies
+  go away only once the window can draw the decoder's textures
+  (section 6.4).
 - **The sharer sees no preview** of a real capture: its frames are
   textures of another device than the window draws with (section 6.1).
   The tile is empty and a notice says so.
@@ -626,7 +641,7 @@ most of them in lurq itself:
 
 | Gap | Why it matters | Work |
 |---|---|---|
-| Showing a GPU texture the app already owns | The documented video path (`StreamingImage`) takes pixels in memory and uploads them on every change. Since 0.61 it takes NV12 and converts the colours in its shader, which the window uses for the pictures that are in memory (section 6.4): one copy into a reused buffer and one upload per picture. A picture that is already a texture can only go that way by being read back, against the rules in [02](02-target-architecture.md) section 10, so the window does not show such pictures yet | An image source backed by an external texture (D3D12 resource, Metal texture) in both renderers, sampling NV12 directly so colour conversion happens in the shader |
+| Showing a GPU texture the app already owns | The documented video path (`StreamingImage`) takes pixels in memory and uploads them on every change. Since 0.61 it takes NV12 and converts the colours in its shader, which the window uses for the pictures that are in memory (section 6.4): one copy into a reused buffer and one upload per picture. A picture that is already a texture can only go that way by being read back, against the rules in [02](02-target-architecture.md) section 10, so the window does not show such pictures yet, and the hardware decoders hand out NV12 in memory instead (section 6.4) | 0.61 has two starts, not used yet: on the wgpu renderer (the one `parties-ui` uses) a `WgpuExternalImageSlot` samples a texture view made on lurq's own device, which a `WgpuFrameExtension` receives, but only RGBA; on the DX12 renderer a `Dx12VideoSurfaceAllocator` makes or opens shared NV12 textures (as one NV12 resource or as R8 and R8G8 planes) on the renderer's device and gives its adapter's LUID. Neither takes a fence: nothing says when the decoder has finished writing a texture or when the renderer has finished sampling it. Still needed: NV12 on the wgpu side, a producer fence with its value per picture and a release signal (section 6.4) |
 | One GPU device for UI and video | A decoder's texture can only be sampled without a copy on the device that owns it | Let the application supply the device and queue, or hand out the renderer's |
 | iOS | Only desktop shells are documented; nothing on touch, safe areas or the software keyboard | lurq allows custom shells that drive the tree themselves: a UIKit and Metal shell with touch input, safe-area insets and keyboard handling |
 | Accessibility | A public product needs screen-reader support; lurq has a semantic tree (used by its MCP server) but no platform accessibility | Map that tree to UI Automation on Windows and to the Apple accessibility interfaces |
@@ -992,8 +1007,15 @@ has four parts, three of them pure:
   which are what was captured) from the picture slots of the engine into
   pictures of the toolkit: lurq's `StreamingImage` in NV12, drawn by its
   `Video` node, with the colours converted in the shader. It is one copy
-  a picture, from the I420 planes into a buffer the toolkit hands back,
-  on a thread of the runtime, and it is counted. The view model hears of
+  a picture, from the I420 planes of a software decoder or the NV12
+  planes of a hardware decoder (whole planes when the strides match)
+  into a buffer the toolkit hands back, on a thread of the runtime, and
+  it is counted. A hardware decoder's NV12 picture was copied off the
+  graphics card once before that, into a buffer of a bounded pool of the
+  decoder that goes back when the picture is dropped (no allocation per
+  picture), and the receive statistics count it (`host_copies`). These
+  two copies are the recorded exception to [02](02-target-architecture.md)
+  section 10 until lurq can draw the decoder's texture (section 6.1). The view model hears of
   a surface when a stream comes on show, leaves or changes its size, and
   never of a frame: no turn runs for one and nothing is projected.
   Nothing is copied while the room is not in view. The slots of the
@@ -1130,7 +1152,8 @@ implementations. What the table leaves open and the shell settles:
   recovery phrase. Choosing it puts the words into the boxes of the phrase.
 - **Video.** The shell gives the engine the video of the machine (Windows
   Graphics Capture, the cameras of Media Foundation, the built-in codecs,
-  hardware first), which is written and has never run. `--video none`
+  hardware first), which first ran for a sharer on 2026-11-15 (section
+  5.2.1); its decoders have not run in the client yet. `--video none`
   gives it test patterns and the software codecs instead, as `--audio
   none` gives it silent devices: a trial and the tests capture no screen,
   no window and no camera and do not ask the graphics card to encode or

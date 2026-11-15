@@ -12,7 +12,20 @@
 //! | [`Surface::D3d11`] | An `ID3D11Texture2D` | Windows capture and scaling | NVENC, AMF and Media Foundation encoders |
 //! | [`Surface::D3d12`] | An `ID3D12Resource`, with the fence to wait for | NVDEC and AMF decoders | The renderer |
 //! | [`Surface::PixelBuffer`] | A `CVPixelBuffer` | Apple capture, VideoToolbox decoders | VideoToolbox encoders, the renderer |
-//! | [`Surface::I420`] | Three planes in system memory | Software decoders, Media Foundation decoders | The renderer (upload), software encoders |
+//! | [`Surface::I420`] | Three planes in system memory | Software decoders | The renderer (upload), software encoders |
+//! | [`Surface::Nv12`] | Two planes in system memory, in a buffer of a bounded pool | The system-memory paths of the hardware decoders (NVDEC, AMF, Media Foundation) | The renderer (upload) |
+//!
+//! ## Pictures of the hardware decoders in system memory
+//!
+//! A hardware decoder that is given no render device copies each picture
+//! from the graphics card into memory once (the copy is the driver's, into
+//! a buffer of the decoder) and then once more on the CPU into an
+//! [`Nv12Frame`]: the layout it decoded in, cropped to the visible size,
+//! so that a renderer that takes NV12 copies it without converting. The
+//! buffers come from an [`Nv12Pool`] of the decoder, which holds at most
+//! [`NV12_POOL_BUFFERS`](crate::limits::NV12_POOL_BUFFERS); a buffer goes
+//! back to the pool when the last clone of its frame is dropped, so a
+//! running stream allocates nothing per picture.
 //!
 //! It replaces two C++ shapes: the `ID3D11Texture2D*` argument of
 //! `Encoder::encode` and the `DecodedFrame` struct of `decoder.h`, whose
@@ -35,7 +48,7 @@
 
 use core::any::Any;
 use core::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use thiserror::Error;
 
@@ -200,9 +213,14 @@ pub enum FrameError {
     /// or a stride is shorter than a row.
     #[error("the {plane} plane is too short for the frame")]
     PlaneTooShort {
-        /// Which plane: `"Y"`, `"U"` or `"V"`.
+        /// Which plane: `"Y"`, `"U"`, `"V"`, or `"UV"` for the chroma
+        /// plane of NV12.
         plane: &'static str,
     },
+    /// Every buffer of an [`Nv12Pool`] is out: the picture is dropped
+    /// rather than a buffer allocated past the bound.
+    #[error("every buffer of the picture pool is in use")]
+    PoolExhausted,
 }
 
 /// A picture in system memory: 8-bit I420 (a full-size Y plane and
@@ -364,6 +382,320 @@ fn copy_plane(
     Some(())
 }
 
+/// The counters and the free buffers of an [`Nv12Pool`].
+#[derive(Debug, Default)]
+struct PoolState {
+    /// Buffers that are not out, at most the pool's capacity.
+    free: Vec<Vec<u8>>,
+    /// Buffers that are out: in frames that are alive.
+    outstanding: usize,
+    /// Buffers allocated, or grown for a larger picture.
+    allocations: u64,
+    /// Pictures refused because every buffer was out.
+    exhausted: u64,
+}
+
+#[derive(Debug)]
+struct PoolShared {
+    capacity: usize,
+    state: Mutex<PoolState>,
+}
+
+impl PoolShared {
+    fn state(&self) -> std::sync::MutexGuard<'_, PoolState> {
+        // The state is a list and three counters, consistent after every
+        // statement: a panic elsewhere leaves nothing half done.
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// A bounded pool of picture buffers: where a decoder's
+/// [`Nv12Frame`]s get their memory, and where it goes back when the last
+/// clone of a frame is dropped. Cloning the pool is cheap; the clones share
+/// the buffers.
+///
+/// At most `capacity` buffers are out at once. A buffer is allocated the
+/// first time it is needed and kept; it is grown when a larger picture
+/// needs it (a new stream size), so a stream of one size allocates nothing
+/// once every buffer it uses exists. [`allocations`](Self::allocations)
+/// counts both.
+#[derive(Clone, Debug)]
+pub struct Nv12Pool {
+    shared: Arc<PoolShared>,
+}
+
+impl Nv12Pool {
+    /// A pool of at most `capacity` buffers, at least one and at most
+    /// [`NV12_POOL_BUFFERS`](crate::limits::NV12_POOL_BUFFERS).
+    #[must_use]
+    pub fn new(capacity: usize) -> Self {
+        let capacity = capacity.clamp(1, crate::limits::NV12_POOL_BUFFERS);
+        Self {
+            shared: Arc::new(PoolShared {
+                capacity,
+                state: Mutex::new(PoolState {
+                    free: Vec::with_capacity(capacity),
+                    ..PoolState::default()
+                }),
+            }),
+        }
+    }
+
+    /// How many buffers may be out at once.
+    #[must_use]
+    pub fn capacity(&self) -> usize {
+        self.shared.capacity
+    }
+
+    /// How many buffers are out now: in frames that are alive.
+    #[must_use]
+    pub fn outstanding(&self) -> usize {
+        self.shared.state().outstanding
+    }
+
+    /// How many buffers were allocated or grown since the pool was made.
+    #[must_use]
+    pub fn allocations(&self) -> u64 {
+        self.shared.state().allocations
+    }
+
+    /// How many pictures were refused because every buffer was out.
+    #[must_use]
+    pub fn exhausted(&self) -> u64 {
+        self.shared.state().exhausted
+    }
+
+    /// A buffer of exactly `len` bytes whose content is whatever it held
+    /// before: the caller writes every byte. `None` when every buffer is
+    /// out.
+    fn take(&self, len: usize) -> Option<PooledBuffer> {
+        let mut state = self.shared.state();
+        if state.outstanding >= self.shared.capacity {
+            state.exhausted = state.exhausted.saturating_add(1);
+            return None;
+        }
+        // The free buffer that is already large enough, else any.
+        let index = state
+            .free
+            .iter()
+            .position(|buffer| buffer.capacity() >= len)
+            .or_else(|| state.free.len().checked_sub(1));
+        let mut data = index.map_or_else(Vec::new, |index| state.free.swap_remove(index));
+        if data.capacity() < len {
+            state.allocations = state.allocations.saturating_add(1);
+        }
+        state.outstanding += 1;
+        drop(state);
+        if data.len() != len {
+            // Only when the size changed: the bytes are overwritten anyway.
+            data.resize(len, 0);
+        }
+        Some(PooledBuffer {
+            data,
+            pool: Arc::clone(&self.shared),
+        })
+    }
+}
+
+/// A buffer of an [`Nv12Pool`] that goes back to it when dropped.
+struct PooledBuffer {
+    data: Vec<u8>,
+    pool: Arc<PoolShared>,
+}
+
+impl Drop for PooledBuffer {
+    fn drop(&mut self) {
+        let data = core::mem::take(&mut self.data);
+        let mut state = self.pool.state();
+        state.outstanding = state.outstanding.saturating_sub(1);
+        if state.free.len() < self.pool.capacity {
+            state.free.push(data);
+        }
+    }
+}
+
+/// A picture in system memory as NV12: a plane of luma samples, then one
+/// of interleaved U and V samples at half the resolution in both
+/// directions. Both planes have [`stride`](Self::stride) bytes per row: the
+/// width rounded up to even, so that a row of chroma pairs fits. The rows
+/// beyond the visible picture of a decoder's surface (1088 coded lines for
+/// 1080 visible ones) are not part of it.
+///
+/// The buffer belongs to an [`Nv12Pool`]; clones share it, and it goes
+/// back to the pool when the last clone is dropped.
+#[derive(Clone)]
+pub struct Nv12Frame {
+    width: u32,
+    height: u32,
+    buffer: Arc<PooledBuffer>,
+}
+
+impl Nv12Frame {
+    /// Copies a picture of `width` by `height` whose rows are reached
+    /// through two functions into a buffer of `pool`: `luma(row)` gives at
+    /// least `width` bytes of luma row `row`, `chroma(row)` at least
+    /// `2 * ceil(width / 2)` bytes of interleaved chroma row `row`. This is
+    /// how the system-memory paths of the hardware decoders read their
+    /// pictures (a CUDA pinned buffer, an AMF host surface, a locked Media
+    /// Foundation buffer): rows with a stride of their own, of a surface
+    /// that may be taller than the picture.
+    ///
+    /// An odd width leaves one byte at the end of each luma row; it repeats
+    /// the last sample of the row.
+    ///
+    /// # Errors
+    ///
+    /// [`FrameError::Size`] when the size is outside the bounds of the
+    /// crate; [`FrameError::PlaneTooShort`] when a row is missing or short;
+    /// [`FrameError::PoolExhausted`] when every buffer of the pool is out.
+    pub fn copy_rows<'a>(
+        pool: &Nv12Pool,
+        width: u32,
+        height: u32,
+        luma: impl Fn(u32) -> Option<&'a [u8]>,
+        chroma: impl Fn(u32) -> Option<&'a [u8]>,
+    ) -> Result<Self, FrameError> {
+        I420Frame::check_size(width, height)?;
+        let stride = Self::stride_of(width);
+        let rows = height as usize + height.div_ceil(2) as usize;
+        let mut buffer = pool.take(stride * rows).ok_or(FrameError::PoolExhausted)?;
+        let w = width as usize;
+        let (luma_out, chroma_out) = buffer.data.split_at_mut(stride * height as usize);
+        for (row, out) in (0..height).zip(luma_out.chunks_exact_mut(stride)) {
+            let source = luma(row)
+                .and_then(|source| source.get(..w))
+                .ok_or(FrameError::PlaneTooShort { plane: "Y" })?;
+            out[..w].copy_from_slice(source);
+            if stride > w {
+                out[w] = source[w - 1];
+            }
+        }
+        for (row, out) in (0..height.div_ceil(2)).zip(chroma_out.chunks_exact_mut(stride)) {
+            let source = chroma(row)
+                .and_then(|source| source.get(..stride))
+                .ok_or(FrameError::PlaneTooShort { plane: "UV" })?;
+            out.copy_from_slice(source);
+        }
+        Ok(Self {
+            width,
+            height,
+            buffer: Arc::new(buffer),
+        })
+    }
+
+    /// Copies the visible `width` by `height` of an NV12 surface in one
+    /// buffer (`stride` bytes per row of both planes, the chroma plane
+    /// starting at byte `uv_offset`, which is the stride times the coded
+    /// height: 1088 rows for 1080p) into a buffer of `pool`.
+    ///
+    /// # Errors
+    ///
+    /// As [`copy_rows`](Self::copy_rows); [`FrameError::PlaneTooShort`]
+    /// also when the stride is shorter than a row or the chroma plane
+    /// would start inside the visible luma rows.
+    pub fn copy_surface(
+        pool: &Nv12Pool,
+        surface: &[u8],
+        stride: usize,
+        uv_offset: usize,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, FrameError> {
+        let luma_rows = stride.checked_mul(height as usize);
+        if stride < Self::stride_of(width) || luma_rows.is_none_or(|rows| rows > uv_offset) {
+            return Err(FrameError::PlaneTooShort { plane: "Y" });
+        }
+        let row = |base: usize, row: u32| {
+            let start = base.checked_add((row as usize).checked_mul(stride)?)?;
+            surface.get(start..start.checked_add(stride)?)
+        };
+        Self::copy_rows(
+            pool,
+            width,
+            height,
+            |index| row(0, index),
+            |index| row(uv_offset, index),
+        )
+    }
+
+    /// The bytes per row of both planes for a picture `width` wide.
+    const fn stride_of(width: u32) -> usize {
+        (width as usize + 1) & !1
+    }
+
+    /// The width in pixels.
+    #[must_use]
+    pub const fn width(&self) -> u32 {
+        self.width
+    }
+
+    /// The height in pixels.
+    #[must_use]
+    pub const fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// The bytes from one row to the next, in both planes: the width
+    /// rounded up to even.
+    #[must_use]
+    pub const fn stride(&self) -> usize {
+        Self::stride_of(self.width)
+    }
+
+    /// The rows of the chroma plane: half the height, rounded up.
+    #[must_use]
+    pub const fn chroma_height(&self) -> u32 {
+        self.height.div_ceil(2)
+    }
+
+    /// The luma plane: [`height`](Self::height) rows of
+    /// [`stride`](Self::stride) bytes.
+    #[must_use]
+    pub fn y(&self) -> &[u8] {
+        &self.buffer.data[..self.stride() * self.height as usize]
+    }
+
+    /// The chroma plane: [`chroma_height`](Self::chroma_height) rows of
+    /// [`stride`](Self::stride) bytes, U and V interleaved.
+    #[must_use]
+    pub fn uv(&self) -> &[u8] {
+        &self.buffer.data[self.stride() * self.height as usize..]
+    }
+
+    /// The picture as I420, in a new allocation: for a consumer that only
+    /// takes I420 (an encoder, a test).
+    ///
+    /// # Errors
+    ///
+    /// None in practice: the size was checked when the frame was made and
+    /// its planes hold what the size needs. The error of
+    /// [`I420Frame::from_planes`] is passed on rather than assumed away.
+    pub fn to_i420(&self) -> Result<I420Frame, FrameError> {
+        let (cw, ch) = (
+            self.width.div_ceil(2) as usize,
+            self.chroma_height() as usize,
+        );
+        let mut u = Vec::with_capacity(cw * ch);
+        let mut v = Vec::with_capacity(cw * ch);
+        for row in self.uv().chunks_exact(self.stride()) {
+            for pair in row.chunks_exact(2).take(cw) {
+                u.push(pair[0]);
+                v.push(pair[1]);
+            }
+        }
+        I420Frame::from_planes(self.width, self.height, self.y(), self.stride(), &u, &v, cw)
+    }
+}
+
+impl fmt::Debug for Nv12Frame {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Nv12Frame")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Where the pixels of a [`GpuFrame`] live. See the
 /// [module documentation](self).
 #[derive(Clone, Debug)]
@@ -377,6 +709,9 @@ pub enum Surface {
     PixelBuffer(PixelBuffer),
     /// Three planes in system memory.
     I420(I420Frame),
+    /// Two planes in system memory, in a buffer of a pool: what the
+    /// hardware decoders hand out when they have no render device.
+    Nv12(Nv12Frame),
 }
 
 /// The kind of a [`Surface`], for errors and logs.
@@ -390,6 +725,17 @@ pub enum SurfaceKind {
     PixelBuffer,
     /// [`Surface::I420`].
     I420,
+    /// [`Surface::Nv12`].
+    Nv12,
+}
+
+impl SurfaceKind {
+    /// Whether the pixels are in system memory, where a renderer reads
+    /// them without a device.
+    #[must_use]
+    pub const fn in_memory(self) -> bool {
+        matches!(self, Self::I420 | Self::Nv12)
+    }
 }
 
 impl Surface {
@@ -401,6 +747,7 @@ impl Surface {
             Self::D3d12(_) => SurfaceKind::D3d12,
             Self::PixelBuffer(_) => SurfaceKind::PixelBuffer,
             Self::I420(_) => SurfaceKind::I420,
+            Self::Nv12(_) => SurfaceKind::Nv12,
         }
     }
 }
@@ -412,6 +759,7 @@ impl fmt::Display for SurfaceKind {
             Self::D3d12 => "Direct3D 12 resource",
             Self::PixelBuffer => "CoreVideo pixel buffer",
             Self::I420 => "I420 frame in memory",
+            Self::Nv12 => "NV12 frame in memory",
         })
     }
 }
@@ -448,6 +796,26 @@ impl GpuFrame {
     pub const fn as_i420(&self) -> Option<&I420Frame> {
         match &self.surface {
             Surface::I420(frame) => Some(frame),
+            _ => None,
+        }
+    }
+
+    /// A frame in system memory as NV12.
+    #[must_use]
+    pub const fn from_nv12(frame: Nv12Frame, timestamp: i64) -> Self {
+        Self {
+            timestamp,
+            width: frame.width(),
+            height: frame.height(),
+            surface: Surface::Nv12(frame),
+        }
+    }
+
+    /// The planes, when the frame is NV12 in system memory.
+    #[must_use]
+    pub const fn as_nv12(&self) -> Option<&Nv12Frame> {
+        match &self.surface {
+            Surface::Nv12(frame) => Some(frame),
             _ => None,
         }
     }

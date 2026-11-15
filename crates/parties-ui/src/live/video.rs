@@ -12,32 +12,37 @@
 //! engine: picture slot (latest picture wins)
 //!    │  Surface::look: is there a newer one? one comparison
 //!    ▼
-//! I420 planes of the decoder, or of the capture ── one copy ──▶ NV12 buffer, reused
+//! I420 planes of a software decoder, or of the capture ── one copy ──▶ NV12 buffer, reused
+//! NV12 of a hardware decoder, in memory ──────────────── one copy ──▶ (the same)
 //!                                                                  │ lurq uploads it; the shader converts
 //!                                                                  ▼
 //!                                                          the picture in the window
 //! ```
 //!
 //! - **One copy on this side**, counted ([`PictureCounters::copied`]).
-//!   The decoder's planes are I420; the toolkit takes NV12
-//!   (`lurq::images::StreamingImage`) and converts the colours in its
-//!   shader, with the BT.709 limited-range matrix the decoders of Parties
-//!   output. The copy interleaves the two chroma planes on its way, into
-//!   a buffer the toolkit hands back once it has uploaded it: no
-//!   picture-sized allocation per frame. The toolkit then uploads the
-//!   buffer, which a picture in memory cannot be spared.
+//!   The toolkit takes NV12 (`lurq::images::StreamingImage`) and converts
+//!   the colours in its shader, with the BT.709 limited-range matrix the
+//!   decoders of Parties output. The planes of a software decoder are
+//!   I420: the copy interleaves the two chroma planes on its way. A
+//!   hardware decoder without the renderer's device hands out NV12 in
+//!   memory (`parties_encdec::Surface::Nv12`): the copy is a plain one,
+//!   row by row only where its rows are padded. Either goes into a buffer
+//!   the toolkit hands back once it has uploaded it: no picture-sized
+//!   allocation per frame. The toolkit then uploads the buffer, which a
+//!   picture in memory cannot be spared.
 //! - **No turn per picture.** The picture of the toolkit is given new
 //!   pixels in place. The view model learns of a surface when it is made
 //!   and when the size of its stream changes; a frame changes nothing the
 //!   projection makes.
 //! - **Pictures on the graphics card are not drawn yet.** A capture of
 //!   the screen hands out a texture (`parties_encdec::Surface`), and so
-//!   would a hardware decoder that was given the renderer's device; the
-//!   toolkit cannot take a texture of another device. Such a picture is
+//!   would a hardware decoder that was given the renderer's device; this
+//!   window does not hand the toolkit a texture yet. Such a picture is
 //!   counted ([`Look::Undrawable`], [`PictureCounters::undrawable`]) and
 //!   the stream is shown without one. Reading it back would be a copy
 //!   from the graphics card for every frame, which the rules of
-//!   `02-target-architecture.md` section 10 rule out.
+//!   `02-target-architecture.md` section 10 rule out; the engine gives the
+//!   decoders no render device, so their pictures arrive in memory.
 //! - **An odd size loses a line.** The toolkit's NV12 has even sides; a
 //!   picture with an odd one is drawn without its last column or row.
 
@@ -105,6 +110,56 @@ pub fn nv12_from_i420(
         }
     }
     // Even sides of at most `MAX_SURFACE_SIDE`: both fit.
+    Some((
+        u32::try_from(even_width).ok()?,
+        u32::try_from(even_height).ok()?,
+    ))
+}
+
+/// Writes an NV12 picture whose two planes have `stride` bytes per row (a
+/// hardware decoder's picture in memory) into `out`, which keeps its
+/// allocation: a plain copy of both planes, row by row only when the rows
+/// are longer than the picture or a side is odd.
+///
+/// Returns the size written, as [`nv12_from_i420`] does: an odd side made
+/// even by leaving its last column or row out. `None` when nothing is left,
+/// a side is longer than [`MAX_SURFACE_SIDE`], the stride is shorter than
+/// the width rounded up to even, or a plane is shorter than its size says;
+/// `out` is empty then.
+pub fn nv12_from_nv12(
+    out: &mut Vec<u8>,
+    (y, uv): (&[u8], &[u8]),
+    stride: usize,
+    width: u32,
+    height: u32,
+) -> Option<(u32, u32)> {
+    out.clear();
+    if width > MAX_SURFACE_SIDE || height > MAX_SURFACE_SIDE {
+        return None;
+    }
+    let (source_width, source_height) = (width as usize, height as usize);
+    let (even_width, even_height) = (source_width & !1, source_height & !1);
+    if even_width == 0 || even_height == 0 || stride < (source_width + 1) & !1 {
+        return None;
+    }
+    let chroma_rows = source_height.div_ceil(2);
+    if y.len() < stride.checked_mul(source_height)? || uv.len() < stride.checked_mul(chroma_rows)? {
+        return None;
+    }
+    let luma = even_width * even_height;
+    out.reserve(luma + luma / 2);
+    if stride == even_width {
+        // Rows without padding: each plane is one copy.
+        out.extend_from_slice(&y[..luma]);
+        out.extend_from_slice(&uv[..luma / 2]);
+    } else {
+        for row in y.chunks(stride).take(even_height) {
+            out.extend_from_slice(&row[..even_width]);
+        }
+        for row in uv.chunks(stride).take(even_height / 2) {
+            out.extend_from_slice(&row[..even_width]);
+        }
+    }
     Some((
         u32::try_from(even_width).ok()?,
         u32::try_from(even_height).ok()?,
@@ -209,22 +264,34 @@ impl Surface {
         };
         self.seen = generation;
         let frame = picture.picture();
-        let size = frame.as_i420().and_then(|planes| {
+        let size = if frame.as_i420().is_some() || frame.as_nv12().is_some() {
             // The buffer the toolkit is done with, or the one kept here.
             let mut buffer = self
                 .image
                 .as_ref()
                 .and_then(|(image, _)| image.take_nv12_buffer())
                 .unwrap_or_else(|| core::mem::take(&mut self.spare));
-            let size = nv12_from_i420(
-                &mut buffer,
-                (planes.y(), planes.u(), planes.v()),
-                planes.width(),
-                planes.height(),
-            );
+            let size = match (frame.as_i420(), frame.as_nv12()) {
+                (Some(planes), _) => nv12_from_i420(
+                    &mut buffer,
+                    (planes.y(), planes.u(), planes.v()),
+                    planes.width(),
+                    planes.height(),
+                ),
+                (None, Some(planes)) => nv12_from_nv12(
+                    &mut buffer,
+                    (planes.y(), planes.uv()),
+                    planes.stride(),
+                    planes.width(),
+                    planes.height(),
+                ),
+                (None, None) => None,
+            };
             self.spare = buffer;
             size
-        });
+        } else {
+            None
+        };
         let Some(size) = size else {
             self.undrawable += 1;
             return Look::Undrawable {
@@ -407,6 +474,87 @@ mod tests {
         nv12_from_i420(&mut out, (&y, &u, &v), 64, 36).expect("a picture");
         let (pointer, capacity) = (out.as_ptr(), out.capacity());
         nv12_from_i420(&mut out, (&y, &u, &v), 64, 36).expect("a picture");
+        assert_eq!((out.as_ptr(), out.capacity()), (pointer, capacity));
+    }
+
+    /// An NV12 picture with `stride` bytes per row: luma samples that
+    /// count up, chroma pairs `(u, v)`, and 0xEE in the padding.
+    fn nv12(width: usize, height: usize, stride: usize, u: u8, v: u8) -> (Vec<u8>, Vec<u8>) {
+        let mut y = vec![0xEE; stride * height];
+        for row in 0..height {
+            for col in 0..width {
+                y[row * stride + col] = ((row * width + col) % 251) as u8;
+            }
+        }
+        let mut uv = vec![0xEE; stride * height.div_ceil(2)];
+        for row in 0..height.div_ceil(2) {
+            for pair in 0..width.div_ceil(2) {
+                uv[row * stride + 2 * pair] = u;
+                uv[row * stride + 2 * pair + 1] = v;
+            }
+        }
+        (y, uv)
+    }
+
+    #[test]
+    fn a_tight_nv12_picture_is_copied_as_it_is() {
+        let (y, uv) = nv12(6, 4, 6, 10, 20);
+        let mut out = Vec::new();
+        assert_eq!(nv12_from_nv12(&mut out, (&y, &uv), 6, 6, 4), Some((6, 4)));
+        assert_eq!(out[..24], y[..]);
+        assert_eq!(out[24..], uv[..]);
+    }
+
+    #[test]
+    fn a_padded_nv12_picture_loses_its_padding() {
+        // 1920 wide in rows of 2048, as a decoder's surface may have.
+        let (y, uv) = nv12(8, 4, 16, 3, 4);
+        let mut out = Vec::new();
+        assert_eq!(nv12_from_nv12(&mut out, (&y, &uv), 16, 8, 4), Some((8, 4)));
+        assert_eq!(out.len(), 8 * 4 * 3 / 2);
+        assert!(!out.contains(&0xEE), "no padding byte is copied");
+        assert_eq!(out[8..16], y[16..24]);
+        assert_eq!(out[32..], [3, 4, 3, 4, 3, 4, 3, 4, 3, 4, 3, 4, 3, 4, 3, 4]);
+    }
+
+    #[test]
+    fn an_odd_nv12_picture_loses_its_last_column_and_row() {
+        // 5 by 3: rows of 6 bytes, the sixth luma byte padding.
+        let (y, uv) = nv12(5, 3, 6, 7, 9);
+        let mut out = Vec::new();
+        assert_eq!(nv12_from_nv12(&mut out, (&y, &uv), 6, 5, 3), Some((4, 2)));
+        assert_eq!(out.len(), 4 * 2 + 4);
+        assert_eq!(out[..4], y[..4]);
+        assert_eq!(out[4..8], y[6..10]);
+        assert_eq!(out[8..], [7, 9, 7, 9]);
+    }
+
+    #[test]
+    fn an_nv12_picture_that_does_not_fit_its_size_is_refused() {
+        let (y, uv) = nv12(4, 4, 4, 1, 2);
+        let mut out = vec![1, 2, 3];
+        // A stride shorter than the even width.
+        assert_eq!(nv12_from_nv12(&mut out, (&y, &uv), 3, 4, 4), None);
+        assert!(out.is_empty());
+        // Planes shorter than the size says.
+        assert_eq!(nv12_from_nv12(&mut out, (&y[..15], &uv), 4, 4, 4), None);
+        assert_eq!(nv12_from_nv12(&mut out, (&y, &uv[..7]), 4, 4, 4), None);
+        // Nothing left of a side of one pixel; a side no codec makes.
+        assert_eq!(nv12_from_nv12(&mut out, (&y, &uv), 4, 1, 4), None);
+        assert_eq!(
+            nv12_from_nv12(&mut out, (&y, &uv), 4, MAX_SURFACE_SIDE + 2, 2),
+            None
+        );
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn the_nv12_buffer_is_reused() {
+        let (y, uv) = nv12(64, 36, 80, 3, 4);
+        let mut out = Vec::new();
+        nv12_from_nv12(&mut out, (&y, &uv), 80, 64, 36).expect("a picture");
+        let (pointer, capacity) = (out.as_ptr(), out.capacity());
+        nv12_from_nv12(&mut out, (&y, &uv), 80, 64, 36).expect("a picture");
         assert_eq!((out.as_ptr(), out.capacity()), (pointer, capacity));
     }
 

@@ -176,7 +176,7 @@ pub use error::{
 };
 pub use frame::{
     D3d11Texture, D3d12Texture, EncodedFrame, FrameError, GpuFrame, I420Frame, NativeHandle,
-    PixelBuffer, PixelFormat, Surface, SurfaceKind, SurfaceLayout,
+    Nv12Frame, Nv12Pool, PixelBuffer, PixelFormat, Surface, SurfaceKind, SurfaceLayout,
 };
 pub use rate_control::{StreamRateControl, make_stream_cbr_rate_control};
 pub use registry::{

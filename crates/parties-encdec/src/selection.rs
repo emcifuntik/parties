@@ -256,6 +256,9 @@ pub enum SkipReason {
     NotPresent,
     /// The backend is present but does not report this codec.
     CodecNotReported,
+    /// The caller left the backend out: it failed for this stream before
+    /// ([`Registry::create_decoder_excluding`](crate::registry::Registry::create_decoder_excluding)).
+    Excluded,
 }
 
 /// A backend of the platform's chain that is not tried with a codec.

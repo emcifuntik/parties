@@ -1,7 +1,9 @@
 //! A screen or a window through Windows Graphics Capture: the port of
 //! `client/src/windows/screen_capture.cpp`.
 //!
-//! **Written and compiled, never run** (see the [parent module](super)).
+//! **Ran on a real machine once** (2026-11-15: a monitor captured and
+//! shared, the picker's lists shown); its tests are `#[ignore]`d and were
+//! not run (see the [parent module](super)).
 //!
 //! # What is kept from the C++
 //!

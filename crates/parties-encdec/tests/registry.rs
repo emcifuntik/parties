@@ -470,6 +470,49 @@ fn create_decoder_without_hardware_does_not_ask_the_vendor_decoders() {
     assert_eq!(logged(&log), [(Backend::SoftwareAv1, Codec::Av1)]);
 }
 
+/// `create_decoder_excluding`: a backend the caller left out (it kept
+/// failing on this stream) is not asked, and is reported as skipped; the
+/// rest of the order stands.
+#[test]
+fn create_decoder_excluding_skips_the_left_out_backends() {
+    let log = Log::default();
+    let registry = windows_decoders(&log, true);
+
+    let created = registry
+        .create_decoder_excluding(&DecoderConfig::new(Codec::H264), &[Backend::Nvdec])
+        .expect("a decoder");
+    assert_eq!(created.candidate.backend, Backend::MediaFoundation);
+    assert!(created.failed.is_empty());
+    assert_eq!(logged(&log), [(Backend::MediaFoundation, Codec::H264)]);
+
+    // Nothing left out: the same as `create_decoder`.
+    let created = registry
+        .create_decoder_excluding(&DecoderConfig::new(Codec::Av1), &[])
+        .expect("a decoder");
+    assert_eq!(created.candidate.backend, Backend::Nvdec);
+
+    // Everything left out: the error says why each was skipped.
+    let error = registry
+        .create_decoder_excluding(
+            &DecoderConfig::new(Codec::Av1),
+            &[Backend::Nvdec, Backend::SoftwareAv1],
+        )
+        .expect_err("nothing left");
+    let SelectionError::NoBackend { failed, skipped } = &error else {
+        panic!("expected NoBackend, got {error:?}");
+    };
+    assert!(failed.is_empty());
+    for backend in [Backend::Nvdec, Backend::SoftwareAv1] {
+        assert!(
+            skipped
+                .iter()
+                .any(|skipped| skipped.backend == backend
+                    && skipped.reason == SkipReason::Excluded),
+            "{backend:?} is reported as excluded"
+        );
+    }
+}
+
 /// "No decoder available for H.264": Media Foundation is the only H.264
 /// decoder registered here, and it fails.
 #[test]

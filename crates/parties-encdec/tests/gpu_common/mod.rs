@@ -324,6 +324,16 @@ pub fn encode_from_pool(
     out
 }
 
+/// A picture in system memory as I420: the software decoders hand out I420,
+/// the hardware decoders' host paths NV12 from their pool.
+pub fn in_memory(surface: &Surface) -> I420Frame {
+    match surface {
+        Surface::I420(picture) => picture.clone(),
+        Surface::Nv12(picture) => picture.to_i420().expect("an NV12 picture converts"),
+        other => panic!("a picture in memory, not {}", other.kind()),
+    }
+}
+
 /// Decodes `units` and checks every picture against its source; returns
 /// how many were checked.
 pub fn check_round_trip(
@@ -335,9 +345,7 @@ pub fn check_round_trip(
     let mut checked = 0;
     for unit in units {
         if let Some(picture) = decoder.decode(unit).expect("decodes") {
-            let Surface::I420(picture) = picture.surface else {
-                panic!("a picture in memory");
-            };
+            let picture = in_memory(&picture.surface);
             let index = (unit.timestamp / STEP) as u32;
             let source = i420_of(&bgra(width, height, index), width, height);
             let db = psnr(&source, &picture);

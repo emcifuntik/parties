@@ -15,15 +15,16 @@ use super::{
     NVDEC_PRESENTATION_SURFACES, NvdecOutput, decoder_codecs, falls_back_to_host, nvdec_output,
 };
 use crate::backends::d3d12::{self, D3d12Payload, D3d12Resources};
-use crate::backends::vendor::{DecodeSession, Failure, nv12_rows_to_i420};
+use crate::backends::vendor::{DecodeSession, Failure};
 use crate::codec::{Backend, Codec, CodecSet};
 use crate::config::DecoderConfig;
 use crate::decoder::{DecoderInfo, StopToken, VideoDecoder};
 use crate::error::{CreateError, DecodeError};
 use crate::frame::{
-    D3d12Texture, EncodedFrame, GpuFrame, NativeHandle, PixelFormat, Surface, SurfaceLayout,
+    D3d12Texture, EncodedFrame, GpuFrame, NativeHandle, Nv12Frame, Nv12Pool, PixelFormat, Surface,
+    SurfaceLayout,
 };
-use crate::limits::MAX_ENCODED_FRAME_BYTES;
+use crate::limits::{MAX_ENCODED_FRAME_BYTES, NV12_POOL_BUFFERS};
 use crate::probe::Adapter;
 use crate::registry::DecoderFactory;
 
@@ -56,8 +57,11 @@ pub struct NvdecDecoder {
     stop: Option<StopToken>,
     flushed: bool,
     /// Pictures of the system-memory path that could not be copied into a
-    /// frame (a size outside the crate's bounds).
+    /// frame (a size outside the crate's bounds, or every buffer of the
+    /// pool out).
     unconvertible: u64,
+    /// The buffers of the system-memory path's pictures.
+    pool: Nv12Pool,
 }
 
 /// The renderer's LUID as `parties-nvcodec` takes it.
@@ -130,6 +134,7 @@ impl NvdecDecoder {
             stop: None,
             flushed: false,
             unconvertible: 0,
+            pool: Nv12Pool::new(NV12_POOL_BUFFERS),
         })
     }
 
@@ -188,6 +193,7 @@ impl NvdecDecoder {
         let stopped = move || stop.as_ref().is_some_and(StopToken::stop_requested);
         let session = &mut self.session;
         let unconvertible = &mut self.unconvertible;
+        let pool = &self.pool;
         let result = match &mut self.engine {
             Engine::D3d12(decoder) => {
                 let mut sink = |frame: D3d12Frame| {
@@ -205,7 +211,7 @@ impl NvdecDecoder {
                     if stopped() {
                         return;
                     }
-                    match host_frame(frame) {
+                    match host_frame(frame, pool) {
                         Some(frame) => session.picture(frame),
                         None => *unconvertible = unconvertible.saturating_add(1),
                     }
@@ -262,11 +268,15 @@ fn d3d12_frame(frame: D3d12Frame) -> GpuFrame {
 }
 
 /// A frame of the system-memory path: the NV12 picture of the pinned
-/// buffer, copied into an I420 frame (the CPU copy of this path).
-fn host_frame(frame: &HostFrame<'_>) -> Option<GpuFrame> {
+/// buffer, copied as it is into a buffer of the pool (the CPU copy of this
+/// path; the pinned buffer is the decoder's and is overwritten by the next
+/// picture). `None` when the size is outside the crate's bounds or every
+/// buffer of the pool is out.
+fn host_frame(frame: &HostFrame<'_>, pool: &Nv12Pool) -> Option<GpuFrame> {
     let width = frame.width as usize;
     let stride = frame.chroma_stride;
-    let picture = nv12_rows_to_i420(
+    let picture = Nv12Frame::copy_rows(
+        pool,
         frame.width,
         frame.height,
         |row| {
@@ -277,8 +287,9 @@ fn host_frame(frame: &HostFrame<'_>) -> Option<GpuFrame> {
             let start = (row as usize).checked_mul(stride)?;
             frame.chroma.get(start..start.checked_add(stride)?)
         },
-    )?;
-    Some(GpuFrame::from_i420(picture, frame.timestamp))
+    )
+    .ok()?;
+    Some(GpuFrame::from_nv12(picture, frame.timestamp))
 }
 
 impl VideoDecoder for NvdecDecoder {

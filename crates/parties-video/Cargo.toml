@@ -43,6 +43,10 @@ parties-proto = { path = "../parties-proto" }
 bytes = { version = "1", default-features = false, features = ["std"] }
 # Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
 thiserror = { version = "2", default-features = false, features = ["std"] }
+# Structured logging (MIT), as section 7 of the same document asks: which
+# video decoder a stream got, what could not be made before it, and a
+# decoder left out after failing.
+tracing = { version = "0.1", default-features = false, features = ["std"] }
 
 # Capture on Windows (MIT OR Apache-2.0): Windows Graphics Capture for screens
 # and windows, Media Foundation for cameras, the window list for the picker.

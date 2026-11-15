@@ -22,13 +22,13 @@ use super::encoder::{amf_codec, classify};
 use super::{decoder_adapter, decoder_codecs};
 use crate::backends::d3d11;
 use crate::backends::d3d12;
-use crate::backends::vendor::{DecodeSession, Failure, nv12_rows_to_i420};
+use crate::backends::vendor::{DecodeSession, Failure};
 use crate::codec::{Backend, Codec, CodecSet};
 use crate::config::DecoderConfig;
 use crate::decoder::{DecoderInfo, VideoDecoder};
 use crate::error::{CreateError, DecodeError};
-use crate::frame::{EncodedFrame, GpuFrame};
-use crate::limits::MAX_ENCODED_FRAME_BYTES;
+use crate::frame::{EncodedFrame, GpuFrame, Nv12Frame, Nv12Pool};
+use crate::limits::{MAX_ENCODED_FRAME_BYTES, NV12_POOL_BUFFERS};
 use crate::probe::{Adapter, MAX_ADAPTERS};
 use crate::registry::DecoderFactory;
 
@@ -130,6 +130,8 @@ pub struct AmfDecoder {
     size_hint: (u32, u32),
     host_copies: u64,
     unconvertible: u64,
+    /// The buffers of the pictures in system memory.
+    pool: Nv12Pool,
 }
 
 impl AmfDecoder {
@@ -172,6 +174,7 @@ impl AmfDecoder {
             size_hint,
             host_copies: 0,
             unconvertible: 0,
+            pool: Nv12Pool::new(NV12_POOL_BUFFERS),
         })
     }
 
@@ -219,10 +222,11 @@ impl AmfDecoder {
             let session = &mut self.session;
             let host_copies = &mut self.host_copies;
             let unconvertible = &mut self.unconvertible;
+            let pool = &self.pool;
             let outcome = self
                 .decoder
                 .decode(&frame.data, frame.timestamp, |surface| {
-                    match host_frame(surface) {
+                    match host_frame(surface, pool) {
                         Some(picture) => {
                             *host_copies = host_copies.saturating_add(1);
                             session.picture(picture);
@@ -286,20 +290,22 @@ fn open(
 }
 
 /// A decoded surface as a frame in system memory: converted to host memory
-/// (the GPU-to-memory copy of this path), then copied from NV12 into an
-/// I420 frame.
-fn host_frame(mut surface: parties_amf::Surface) -> Option<GpuFrame> {
+/// (the GPU-to-memory copy of this path), then copied as NV12 into a buffer
+/// of the pool. `None` when either fails, or every buffer is out.
+fn host_frame(mut surface: parties_amf::Surface, pool: &Nv12Pool) -> Option<GpuFrame> {
     let timestamp = surface.pts();
     surface.convert(MemoryType::Host).ok()?;
     let luma = surface.plane(PlaneType::Y)?;
     let chroma = surface.plane(PlaneType::Uv)?;
-    let picture = nv12_rows_to_i420(
+    let picture = Nv12Frame::copy_rows(
+        pool,
         luma.width(),
         luma.height(),
         |row| luma.row(row),
         |row| chroma.row(row),
-    )?;
-    Some(GpuFrame::from_i420(picture, timestamp))
+    )
+    .ok()?;
+    Some(GpuFrame::from_nv12(picture, timestamp))
 }
 
 impl VideoDecoder for AmfDecoder {
@@ -344,13 +350,16 @@ impl VideoDecoder for AmfDecoder {
         let session = &mut self.session;
         let host_copies = &mut self.host_copies;
         let unconvertible = &mut self.unconvertible;
-        let polled = self.decoder.poll(|surface| match host_frame(surface) {
-            Some(picture) => {
-                *host_copies = host_copies.saturating_add(1);
-                session.picture(picture);
-            }
-            None => *unconvertible = unconvertible.saturating_add(1),
-        });
+        let pool = &self.pool;
+        let polled = self
+            .decoder
+            .poll(|surface| match host_frame(surface, pool) {
+                Some(picture) => {
+                    *host_copies = host_copies.saturating_add(1);
+                    session.picture(picture);
+                }
+                None => *unconvertible = unconvertible.saturating_add(1),
+            });
         let result = match polled {
             Ok(_) => Ok(()),
             Err(_) if d3d11::is_removed(&self.device) => Err(Failure::DeviceLost),

@@ -36,13 +36,40 @@
 //!   the newest picture.
 //! - **A new decoder** for a new codec or a new size.
 //!
+//! # Which decoder, and falling back
+//!
+//! The decoder comes from [`Codecs`]: with the built-in registry the
+//! hardware decoders are tried first (NVDEC, AMF, Media Foundation), then
+//! the software ones. Without a render device in the configuration (the
+//! engine gives none today) a hardware decoder copies each picture into
+//! system memory once and hands it out as NV12
+//! ([`Surface::Nv12`](parties_encdec::Surface::Nv12)), the exception the
+//! window needs until it can draw a texture of the decoder
+//! (`docs/rust-rewrite/02-target-architecture.md` section 10).
+//!
+//! A backend that fails for a stream is not made again for it: one that
+//! could not be made while a later one could, and one whose decoders
+//! failed [`DECODE_FAILURES_BEFORE_FALLBACK`] times in a row before a
+//! picture came out, are left out of the next selection
+//! ([`Codecs::create_decoder_excluding`]), which then lands on the next
+//! hardware decoder or on software. A software decoder is never left out:
+//! it is the last resort. The stream goes on from the next keyframe, which
+//! is asked for as after any decode error. A lost device leaves out every
+//! vendor decoder ([`HardwareDecode::Disabled`]) as before.
+//!
+//! The statistics name the decoder ([`ReceiveStats::decoder`]) and count
+//! the pictures a hardware decoder copied into memory
+//! ([`ReceiveStats::host_copies`]), the decode failures and the backends
+//! left out; the log says which decoder was made and what failed before
+//! it.
+//!
 //! # Copies
 //!
 //! The payload of a frame stays in the transport's buffer ([`Bytes`]) until
 //! the decoder. `parties-encdec`'s [`EncodedFrame`] owns a `Vec`, so the
 //! payload is moved into one, which copies unless the buffer is the
 //! payload's own allocation; [`ReceiveStats::payload_copies`] counts the
-//! copies. Pictures are never copied: see [`crate::display`].
+//! copies. Pictures are not copied here: see [`crate::display`].
 
 pub mod decode_backlog;
 pub mod decode_gate;
@@ -54,8 +81,8 @@ use std::thread::JoinHandle;
 
 use bytes::Bytes;
 use parties_encdec::{
-    Codec, DecodeRecovery, DecoderConfig, DecoderInfo, EncodedFrame, HardwareDecode, NativeHandle,
-    VideoDecoder,
+    Backend, BackendKind, Codec, DecodeRecovery, DecoderConfig, DecoderInfo, EncodedFrame,
+    HardwareDecode, NativeHandle, SelectionError, VideoDecoder,
 };
 use parties_media::{VideoReceiveRouter, VideoReceiveRouterConfig, VideoReceiveSink};
 use parties_proto::ids::TrackId;
@@ -78,6 +105,13 @@ use decode_backlog::{
     trim_to_latest_keyframe,
 };
 use decode_gate::{VideoDecodeDecision, VideoDecodeGate};
+
+/// How many decode errors in a row, with no picture in between, make a
+/// pipeline leave a hardware backend out for the rest of its stream. Three:
+/// one error is a damaged frame and is followed by a keyframe; three in a
+/// row from keyframes is a decoder that cannot do the stream (no session
+/// left on the device, a format the driver refuses).
+pub const DECODE_FAILURES_BEFORE_FALLBACK: u32 = 3;
 
 /// How a receive pipeline starts.
 #[derive(Clone, Debug)]
@@ -163,6 +197,9 @@ struct DecodePart {
     decoders_created: u64,
     pictures_decoded: u64,
     payload_copies: u64,
+    host_copies: u64,
+    decode_failures: u64,
+    decoders_excluded: u64,
     decode_mean_us: i64,
     decode_max_us: i64,
     latency_mean_us: i64,
@@ -276,6 +313,9 @@ impl ReceiveInput {
             keyframes_received: router.keyframes_received,
             pictures_decoded: decode.pictures_decoded,
             payload_copies: decode.payload_copies,
+            host_copies: decode.host_copies,
+            decode_failures: decode.decode_failures,
+            decoders_excluded: decode.decoders_excluded,
             drops,
             router: router.router,
             decode_mean_us: decode.decode_mean_us,
@@ -632,9 +672,19 @@ struct DecodeCore {
     decoder: Option<ActiveDecoder>,
     /// The decoder produced a picture since it was made: it is warm.
     decoded_since_init: bool,
+    /// Backends that failed for this stream and are not made again for
+    /// it. At most one entry per backend.
+    excluded: Vec<Backend>,
+    /// Decode errors since the last picture, of decoders of
+    /// [`Self::failing`].
+    failures_in_a_row: u32,
+    /// The backend the errors of [`Self::failures_in_a_row`] are of.
+    failing: Option<Backend>,
     decoders_created: u64,
     pictures_decoded: u64,
     payload_copies: u64,
+    host_copies: u64,
+    decode_failures: u64,
     decoded: RateMeter,
     decode_time: DurationMeter,
     latency: DurationMeter,
@@ -652,9 +702,14 @@ impl DecodeCore {
             hardware: config.hardware,
             decoder: None,
             decoded_since_init: false,
+            excluded: Vec::with_capacity(Backend::COUNT),
+            failures_in_a_row: 0,
+            failing: None,
             decoders_created: 0,
             pictures_decoded: 0,
             payload_copies: 0,
+            host_copies: 0,
+            decode_failures: 0,
             decoded: RateMeter::new(),
             decode_time: DurationMeter::new(),
             latency: DurationMeter::new(),
@@ -746,9 +801,48 @@ impl DecodeCore {
             // Only the last frame of the batch can reach the screen.
             let show = batch.is_empty();
             if let Err(lost) = self.decode_one(shared, work, show) {
+                if !lost {
+                    self.note_failure();
+                }
                 self.recover_at_keyframe(shared, ReceiveDrop::DecodeFailed, lost);
                 return;
             }
+        }
+    }
+
+    /// Counts a decode error of the current decoder, and leaves its backend
+    /// out of the next selection once it failed
+    /// [`DECODE_FAILURES_BEFORE_FALLBACK`] times in a row. Software
+    /// backends stay: they are the last resort.
+    fn note_failure(&mut self) {
+        self.decode_failures = self.decode_failures.saturating_add(1);
+        let Some(backend) = self.decoder.as_ref().map(|active| active.info.backend) else {
+            return;
+        };
+        if self.failing != Some(backend) {
+            self.failing = Some(backend);
+            self.failures_in_a_row = 0;
+        }
+        self.failures_in_a_row = self.failures_in_a_row.saturating_add(1);
+        if self.failures_in_a_row >= DECODE_FAILURES_BEFORE_FALLBACK
+            && backend.kind() != BackendKind::Software
+        {
+            tracing::warn!(
+                track = self.track.0,
+                %backend,
+                failures = self.failures_in_a_row,
+                "the video decoder keeps failing: the next one is used for this stream"
+            );
+            self.exclude(backend);
+            self.failing = None;
+            self.failures_in_a_row = 0;
+        }
+    }
+
+    /// Leaves `backend` out of the next selections of this stream.
+    fn exclude(&mut self, backend: Backend) {
+        if !self.excluded.contains(&backend) && self.excluded.len() < Backend::COUNT {
+            self.excluded.push(backend);
         }
     }
 
@@ -774,9 +868,38 @@ impl DecodeCore {
         }
         config.hardware = self.hardware;
         config.device = self.device.clone();
-        match self.codecs.create_decoder(&config) {
+        match self
+            .codecs
+            .create_decoder_excluding(&config, &self.excluded)
+        {
             Ok(created) => {
                 let info = created.instance.info();
+                // What could not be made while a later candidate could is
+                // not tried again for this stream: a decoder that failed
+                // to be made costs time on the decode thread every time.
+                // A software backend that failed stays in, as the last
+                // resort.
+                for attempt in &created.failed {
+                    tracing::info!(
+                        track = self.track.0,
+                        backend = %attempt.candidate.backend,
+                        codec = %attempt.candidate.codec,
+                        error = %attempt.error,
+                        "a video decoder could not be made"
+                    );
+                    if attempt.candidate.backend.kind() != BackendKind::Software {
+                        self.exclude(attempt.candidate.backend);
+                    }
+                }
+                tracing::info!(
+                    track = self.track.0,
+                    backend = %info.backend,
+                    codec = %info.codec,
+                    width = header.width,
+                    height = header.height,
+                    hardware = info.backend.kind() != BackendKind::Software,
+                    "video decoder made"
+                );
                 self.decoder = Some(ActiveDecoder {
                     decoder: created.instance,
                     info,
@@ -787,7 +910,26 @@ impl DecodeCore {
                 self.decoders_created = self.decoders_created.saturating_add(1);
                 true
             }
-            Err(_) => false,
+            Err(error) => {
+                // Nothing is left out after a selection that made nothing:
+                // the next keyframe tries the same candidates again.
+                match &error {
+                    SelectionError::NoBackend { failed, .. } => {
+                        for attempt in failed {
+                            tracing::warn!(
+                                track = self.track.0,
+                                backend = %attempt.candidate.backend,
+                                codec = %attempt.candidate.codec,
+                                error = %attempt.error,
+                                "a video decoder could not be made"
+                            );
+                        }
+                    }
+                    SelectionError::Config(_) => {}
+                }
+                tracing::warn!(track = self.track.0, %error, "no video decoder");
+                false
+            }
         }
     }
 
@@ -822,7 +964,16 @@ impl DecodeCore {
             Ok(picture) => {
                 if let Some(picture) = picture {
                     self.decoded_since_init = true;
+                    self.failures_in_a_row = 0;
+                    self.failing = None;
                     self.pictures_decoded = self.pictures_decoded.saturating_add(1);
+                    // A hardware decoder's picture in memory was copied off
+                    // the graphics card: the recorded exception.
+                    if active.info.backend.kind() != BackendKind::Software
+                        && picture.surface.kind().in_memory()
+                    {
+                        self.host_copies = self.host_copies.saturating_add(1);
+                    }
                     self.decoded.add(finished, 0);
                     if show {
                         self.show(shared, &work.header, work.due_us, picture, finished);
@@ -899,6 +1050,9 @@ impl DecodeCore {
         part.decoders_created = self.decoders_created;
         part.pictures_decoded = self.pictures_decoded;
         part.payload_copies = self.payload_copies;
+        part.host_copies = self.host_copies;
+        part.decode_failures = self.decode_failures;
+        part.decoders_excluded = self.excluded.len() as u64;
         part.decode_mean_us = self.decode_time.mean_us();
         part.decode_max_us = self.decode_time.max_us();
         part.latency_mean_us = self.latency.mean_us();

@@ -18,11 +18,13 @@ use super::com::{self, MfRuntime, failure};
 use super::{aperture_from_blob, nv12_output_layout, unpack_pair, visible_size};
 use crate::codec::{Backend, Codec, CodecSet};
 use crate::config::DecoderConfig;
-use crate::convert::{nv12_len, nv12_to_i420};
+use crate::convert::nv12_len;
 use crate::decoder::{DecoderInfo, VideoDecoder};
 use crate::error::{BackendFailure, CreateError, DecodeError};
-use crate::frame::{EncodedFrame, GpuFrame};
-use crate::limits::{MAX_ENCODED_FRAME_BYTES, MAX_FRAME_DIMENSION, MAX_PENDING_FRAMES};
+use crate::frame::{EncodedFrame, FrameError, GpuFrame, Nv12Frame, Nv12Pool};
+use crate::limits::{
+    MAX_ENCODED_FRAME_BYTES, MAX_FRAME_DIMENSION, MAX_PENDING_FRAMES, NV12_POOL_BUFFERS,
+};
 use crate::registry::DecoderFactory;
 
 /// How many `ProcessOutput` calls one `decode` makes at most: every
@@ -47,6 +49,8 @@ pub struct MftDecoder {
     codec: Codec,
     format: OutputFormat,
     pictures: VecDeque<GpuFrame>,
+    /// The buffers of the pictures.
+    pool: Nv12Pool,
     /// Declared last: Media Foundation stops after the transform is
     /// released.
     _runtime: MfRuntime,
@@ -111,6 +115,7 @@ impl MftDecoder {
             codec: config.codec,
             format: OutputFormat::default(),
             pictures: VecDeque::with_capacity(MAX_PENDING_FRAMES),
+            pool: Nv12Pool::new(NV12_POOL_BUFFERS),
             _runtime: runtime,
         };
         decoder
@@ -242,7 +247,10 @@ impl MftDecoder {
         Ok(())
     }
 
-    /// Copies one NV12 picture out as I420.
+    /// Copies the visible part of one NV12 picture out, as it is, into a
+    /// buffer of the pool. A picture for which every buffer is out is
+    /// dropped and counted ([`Nv12Pool::exhausted`]); it is not an error of
+    /// the stream.
     fn take_picture(&mut self, sample: &IMFSample) -> Result<(), DecodeError> {
         let format = self.format;
         if format.coded.0 > MAX_FRAME_DIMENSION || format.coded.1 > MAX_FRAME_DIMENSION {
@@ -261,24 +269,37 @@ impl MftDecoder {
                 sample.GetSampleTime().unwrap_or(0),
             )
         };
+        let pool = &self.pool;
         let picture = com::with_locked(&buffer, |bytes| {
             let (stride, uv_offset) =
-                nv12_output_layout(format.stride, format.coded.0, format.coded.1, bytes.len())?;
-            nv12_to_i420(bytes, stride, uv_offset, format.visible.0, format.visible.1)
+                nv12_output_layout(format.stride, format.coded.0, format.coded.1, bytes.len())
+                    .ok_or(FrameError::PlaneTooShort { plane: "Y" })?;
+            Nv12Frame::copy_surface(
+                pool,
+                bytes,
+                stride,
+                uv_offset,
+                format.visible.0,
+                format.visible.1,
+            )
         })
         .map_err(|error| corrupt("Lock", &error))?;
-        let Some(picture) = picture else {
-            return Err(DecodeError::Corrupt(BackendFailure {
-                backend: Backend::MediaFoundation,
-                operation: "the NV12 picture is shorter than its size",
-                code: -1,
-            }));
+        let picture = match picture {
+            Ok(picture) => picture,
+            Err(FrameError::PoolExhausted) => return Ok(()),
+            Err(_) => {
+                return Err(DecodeError::Corrupt(BackendFailure {
+                    backend: Backend::MediaFoundation,
+                    operation: "the NV12 picture is shorter than its size",
+                    code: -1,
+                }));
+            }
         };
         if self.pictures.len() >= MAX_PENDING_FRAMES {
             self.pictures.pop_front();
         }
         self.pictures
-            .push_back(GpuFrame::from_i420(picture, timestamp));
+            .push_back(GpuFrame::from_nv12(picture, timestamp));
         Ok(())
     }
 

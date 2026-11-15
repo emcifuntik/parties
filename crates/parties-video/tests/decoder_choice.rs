@@ -1,0 +1,168 @@
+//! Which decoder a stream gets, and how it falls back, with decoder doubles
+//! registered under the names of the vendor backends: one that cannot be
+//! made, one that fails on every frame, one that hands out NV12 as the
+//! hardware decoders' system-memory paths do. No graphics card is touched.
+
+mod support;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use parties_encdec::{Backend, Platform, Registry};
+use parties_proto::ids::TrackId;
+use parties_video::receive::DECODE_FAILURES_BEFORE_FALLBACK;
+use parties_video::{Codecs, ReceiveDrop, ReceiveStats};
+use support::doubles::{DoubleCounters, Script, ScriptedDecoderFactory};
+use support::{
+    LinkConfig, Session, Shown, codecs_with, collecting_receive, h264_send, software_codecs,
+};
+
+const SIZE: (u32, u32) = (320, 180);
+const PSNR_FLOOR_DB: f64 = 30.0;
+
+/// The software codecs plus a scripted decoder under `backend`.
+fn with_double(backend: Backend, script: Script) -> (Codecs, Arc<DoubleCounters>) {
+    let counters = Arc::new(DoubleCounters::default());
+    let codecs = codecs_with(|registry| {
+        registry
+            .register_decoder(Box::new(ScriptedDecoderFactory {
+                backend,
+                script,
+                counters: Arc::clone(&counters),
+            }))
+            .expect("the backend is in the chain");
+    });
+    (codecs, counters)
+}
+
+fn start(track: u32, receive_codecs: Codecs) -> Session {
+    Session::start(
+        h264_send(TrackId(track), 30, 1_500_000),
+        software_codecs(),
+        collecting_receive(TrackId(track)),
+        receive_codecs,
+        LinkConfig::clean(u64::from(track), 10_000),
+        SIZE,
+        60,
+    )
+}
+
+fn assert_shown_well(shown: &[Shown], what: &str) {
+    assert!(shown.len() >= 30, "{what}: {} shown", shown.len());
+    for s in shown {
+        let db = s
+            .psnr_db
+            .unwrap_or_else(|| panic!("{what}: picture {} carries its index", s.frame_seq));
+        assert!(
+            db >= PSNR_FLOOR_DB,
+            "{what}: picture {} at {db:.1} dB",
+            s.frame_seq
+        );
+    }
+}
+
+fn finish(session: Session, what: &str) -> (ReceiveStats, Vec<Shown>) {
+    let receive = session.receive.stats();
+    let shown = session.stop();
+    println!("{what}: {receive:?}");
+    (receive, shown)
+}
+
+#[test]
+fn a_hardware_decoder_that_cannot_be_made_is_not_asked_again() {
+    let (codecs, counters) = with_double(Backend::Nvdec, Script::CannotBeMade);
+    let mut session = start(31, codecs);
+    session.run_for(Duration::from_secs(2));
+    // A new size makes a new decoder: the double is not asked again.
+    session.set_source_size(256, 144);
+    session.run_for(Duration::from_secs(2));
+    let (receive, shown) = finish(session, "cannot be made");
+
+    assert_eq!(counters.attempts(), 1, "asked once for the stream");
+    assert_eq!(receive.decoders_excluded, 1);
+    assert!(receive.decoders_created >= 2, "{receive:?}");
+    assert_eq!(receive.decoder.map(|d| d.backend), Some(Backend::OpenH264));
+    assert_eq!(
+        receive.host_copies, 0,
+        "the software decoder copies nothing"
+    );
+    assert_eq!(receive.drops.get(ReceiveDrop::NoDecoder), 0);
+    assert!(shown.iter().any(|s| (s.width, s.height) == (256, 144)));
+    assert_shown_well(&shown, "cannot be made");
+}
+
+#[test]
+fn a_hardware_decoder_that_keeps_failing_gives_way_to_the_next() {
+    let (codecs, counters) = with_double(Backend::Nvdec, Script::FailsEveryFrame);
+    let mut session = start(32, codecs);
+    session.run_for(Duration::from_secs(5));
+    let (receive, shown) = finish(session, "keeps failing");
+
+    let limit = u64::from(DECODE_FAILURES_BEFORE_FALLBACK);
+    assert_eq!(
+        counters.created(),
+        limit,
+        "made until it failed {limit} times"
+    );
+    assert_eq!(counters.failures(), limit);
+    assert_eq!(receive.decode_failures, limit);
+    assert_eq!(receive.decoders_excluded, 1);
+    assert_eq!(receive.decoder.map(|d| d.backend), Some(Backend::OpenH264));
+    assert!(receive.drops.get(ReceiveDrop::DecodeFailed) >= limit);
+    assert_shown_well(&shown, "keeps failing");
+}
+
+#[test]
+fn a_software_decoder_is_never_left_out() {
+    // The only H.264 decoder is a software one that fails on every frame:
+    // it is made again at every keyframe, as the last resort.
+    let counters = Arc::new(DoubleCounters::default());
+    let mut registry = Registry::new(Platform::Windows);
+    registry
+        .register_decoder(Box::new(ScriptedDecoderFactory {
+            backend: Backend::OpenH264,
+            script: Script::FailsEveryFrame,
+            counters: Arc::clone(&counters),
+        }))
+        .expect("OpenH264 is in the chain");
+    let registry = Arc::new(registry);
+    let mut session = start(33, Codecs::new(Arc::clone(&registry), registry));
+    session.run_for(Duration::from_secs(5));
+    let (receive, shown) = finish(session, "software keeps failing");
+
+    let limit = u64::from(DECODE_FAILURES_BEFORE_FALLBACK);
+    assert!(
+        counters.created() > limit,
+        "made again past the limit: {}",
+        counters.created()
+    );
+    assert_eq!(receive.decoders_excluded, 0);
+    assert_eq!(receive.decode_failures, counters.failures());
+    assert!(shown.is_empty());
+}
+
+#[test]
+fn nv12_pictures_of_a_hardware_decoder_are_shown_and_counted() {
+    let (codecs, counters) = with_double(Backend::Nvdec, Script::Nv12);
+    let mut session = start(34, codecs);
+    session.run_for(Duration::from_secs(4));
+    let (receive, shown) = finish(session, "NV12");
+
+    assert_eq!(receive.decoder.map(|d| d.backend), Some(Backend::Nvdec));
+    assert_eq!(receive.decoders_created, 1);
+    assert_eq!(receive.decode_failures, 0);
+    assert_eq!(receive.decoders_excluded, 0);
+    assert!(receive.pictures_decoded > 0);
+    assert_eq!(
+        receive.host_copies, receive.pictures_decoded,
+        "every picture of the hardware path was copied off the card once"
+    );
+    assert_eq!(
+        counters
+            .exhausted
+            .load(std::sync::atomic::Ordering::Acquire),
+        0,
+        "the pipeline gives the pool's buffers back"
+    );
+    assert_shown_well(&shown, "NV12");
+}

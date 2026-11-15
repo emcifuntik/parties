@@ -3,9 +3,11 @@
 //! of what can be shared ([`enumerate`]), and the scaler of captured
 //! textures ([`scaler`]).
 //!
-//! **Written and compiled, never run**: the work this crate was written in
-//! could not touch the screen, a camera or a GPU. The tests that would run
-//! them are `#[ignore]`d (`tests/capture.rs`).
+//! **Written without the screen, a camera or a GPU at hand**: the tests that
+//! would run them are `#[ignore]`d (`tests/capture.rs`). The capture of a
+//! monitor and the picker's lists ran once in the desktop client
+//! (2026-11-15, `docs/rust-rewrite/08-client-design.md` section 5.2.1);
+//! the capture of a window and the camera never ran.
 //!
 //! Every `unsafe` block here calls into the operating system and states,
 //! in its `SAFETY:` comment, why its arguments are valid.

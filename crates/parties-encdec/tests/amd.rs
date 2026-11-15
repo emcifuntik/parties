@@ -471,8 +471,9 @@ mod gpu {
             .iter()
             .find_map(|unit| decoder.decode(unit).expect("decodes"))
             .expect("a picture");
-        // The Direct3D 12 interop of the C++ is not ported: memory output.
-        assert!(matches!(picture.surface, Surface::I420(_)));
+        // The Direct3D 12 interop of the C++ is not ported: memory output,
+        // NV12 from the decoder's pool.
+        assert!(matches!(picture.surface, Surface::Nv12(_)));
     }
 
     #[test]

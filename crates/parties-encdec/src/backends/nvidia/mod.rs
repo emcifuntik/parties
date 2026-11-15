@@ -48,7 +48,7 @@
 //! | Path | Output | Copies of a decoded picture |
 //! |---|---|---|
 //! | Direct3D 12 | [`Surface::D3d12`](crate::frame::Surface::D3d12): the textures of a [`D3d12Payload`](super::d3d12::D3d12Payload), with the fence value to wait for | One, on the GPU, from the decoder's surface into a texture Direct3D 12 can sample (`DecodeStats::gpu_copies`; the exception R-04 of `docs/rust-rewrite/02-target-architecture.md` section 10). None to host memory |
-//! | System memory | [`Surface::I420`](crate::frame::Surface::I420) | One from the GPU into pinned host memory (`DecodeStats::host_copies`), then one on the CPU from NV12 into the I420 frame |
+//! | System memory | [`Surface::Nv12`](crate::frame::Surface::Nv12) | One from the GPU into pinned host memory (`DecodeStats::host_copies`), then one on the CPU into a buffer of the decoder's [`Nv12Pool`](crate::frame::Nv12Pool) (no allocation per picture; a picture is dropped and counted when every buffer is out) |
 //!
 //! [`NVDEC_PRESENTATION_SURFACES`] textures exist on the Direct3D 12 path;
 //! a frame holds one until the renderer drops it. When the renderer holds
@@ -265,7 +265,7 @@ pub enum NvdecOutput {
     /// Into Direct3D 12 textures of the render device: no copy to host
     /// memory.
     D3d12,
-    /// Into system memory, as I420.
+    /// Into system memory, as NV12.
     Host,
 }
 

@@ -289,10 +289,16 @@ memory on that path (`DecodeStats::host_copies` stays zero).
 
 A second one is the window's, until lurq takes textures
 ([08](08-client-design.md) sections 6.1 and 6.4). A picture in memory is
-copied once on its way to the upload, from I420 planes into the NV12 buffer
-the toolkit takes (`parties_ui::live::video`; the copies are counted in
-`LiveCore::picture_counters`). A picture on the GPU is not shown at all
-rather than read back.
+copied once on its way to the upload, from I420 or NV12 planes into the
+NV12 buffer the toolkit takes (`parties_ui::live::video`; the copies are
+counted in `LiveCore::picture_counters`). A picture on the GPU is not shown
+at all rather than read back. For the same reason the hardware decoders
+(NVDEC, AMF, Media Foundation) take their path to host memory while the
+receive pipeline gives them no render device: each picture is copied off the
+graphics card once, as NV12 into a buffer of a bounded pool of the decoder
+(`parties_encdec::Nv12Pool`, no allocation per picture), and counted
+(`ReceiveStats::host_copies`; NVDEC's `DecodeStats::host_copies`). Both copies end
+when the window samples the decoder's texture.
 
 ### Memory
 

@@ -32,6 +32,15 @@ pub const MAX_ENCODED_FRAME_BYTES: usize = MAX_VIDEO_FRAME_STREAM_LEN as usize;
 /// the one a live view wants).
 pub const MAX_PENDING_FRAMES: usize = 4;
 
+/// How many picture buffers a decoder that hands out pictures in system
+/// memory ([`Nv12Frame`](crate::frame::Nv12Frame)) has out at once: its own
+/// pending pictures ([`MAX_PENDING_FRAMES`]), the one a pipeline is showing
+/// and the one it is handing over, and one the window still holds. A
+/// picture that would need one more is dropped and counted
+/// ([`Nv12Pool::exhausted`](crate::frame::Nv12Pool::exhausted)); nothing is
+/// allocated past the bound.
+pub const NV12_POOL_BUFFERS: usize = MAX_PENDING_FRAMES + 3;
+
 /// How many `(backend, codec)` pairs a selection can hold: every backend
 /// with every codec.
 pub const MAX_CANDIDATES: usize = crate::codec::Backend::COUNT * crate::codec::Codec::ALL.len();

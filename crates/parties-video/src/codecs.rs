@@ -18,7 +18,8 @@
 use std::sync::Arc;
 
 use parties_encdec::{
-    Created, DecoderConfig, EncoderConfig, Registry, SelectionError, VideoDecoder, VideoEncoder,
+    Backend, Created, DecoderConfig, EncoderConfig, Registry, SelectionError, VideoDecoder,
+    VideoEncoder,
 };
 
 /// The two registries of a client. Cheap to clone.
@@ -94,5 +95,19 @@ impl Codecs {
         config: &DecoderConfig,
     ) -> Result<Created<dyn VideoDecoder>, SelectionError> {
         self.primary.create_decoder(config)
+    }
+
+    /// Makes a decoder from the primary registry without the backends of
+    /// `excluded`: those that already failed for the stream.
+    ///
+    /// # Errors
+    ///
+    /// Why no backend could make one.
+    pub fn create_decoder_excluding(
+        &self,
+        config: &DecoderConfig,
+        excluded: &[Backend],
+    ) -> Result<Created<dyn VideoDecoder>, SelectionError> {
+        self.primary.create_decoder_excluding(config, excluded)
     }
 }

@@ -12,9 +12,9 @@
 //! |---|---|---|
 //! | `software_av1` | Software AV1 decoding | Complete (feature `software-av1`) |
 //! | `openh264` | OpenH264: software H.264 encoding and decoding | Complete (feature `software-h264`), tested |
-//! | [`media_foundation`] | Media Foundation: hardware encoding of AV1, H.265, H.264; decoding of H.264, H.265 | Written (Windows); its policies tested everywhere, the transforms only by ignored GPU tests, never run yet |
-//! | [`nvidia`] | NVENC encoding and NVDEC decoding of AV1, H.265, H.264 | Written (Windows), registered when an NVIDIA adapter is present; its policies tested everywhere, the sessions only by ignored GPU tests, never run yet. NVDEC delivers Direct3D 12 textures with a render device, I420 without |
-//! | [`amf`] | AMD AMF encoding and decoding of AV1, H.265, H.264 | Written (Windows), registered when an AMD adapter is present; its policies tested everywhere, the sessions only by ignored GPU tests, never run yet. The decoder copies every picture to system memory: the Direct3D 12 interop of the C++ is not ported |
+//! | [`media_foundation`] | Media Foundation: hardware encoding of AV1, H.265, H.264; decoding of H.264, H.265 | Written (Windows); its policies tested everywhere, the transforms only by ignored GPU tests, never run yet. The decoder hands out NV12 in memory |
+//! | [`nvidia`] | NVENC encoding and NVDEC decoding of AV1, H.265, H.264 | Written (Windows), registered when an NVIDIA adapter is present; its policies tested everywhere, the sessions only by ignored GPU tests. NVENC encoded the first real share (`docs/rust-rewrite/08-client-design.md` section 5.2.1); NVDEC has not run in the client yet. NVDEC delivers Direct3D 12 textures with a render device, NV12 in memory without |
+//! | [`amf`] | AMD AMF encoding and decoding of AV1, H.265, H.264 | Written (Windows), registered when an AMD adapter is present; its policies tested everywhere, the sessions only by ignored GPU tests, never run yet. The decoder copies every picture to system memory, as NV12: the Direct3D 12 interop of the C++ is not ported |
 //! | [`video_toolbox`] | VideoToolbox | Policy only: the data-rate windows (not registered) |
 //! | [`vendor`] | | What NVENC, NVDEC and AMF share: input registration, the owed keyframe, error classification, the decoder state machine |
 //! | `d3d11` | | Windows: what a [`NativeHandle`](crate::frame::NativeHandle) holds for the encoders, the textures the encoders copy into, the staging texture of OpenH264's texture input |

@@ -1,6 +1,8 @@
 //! The lists of the share picker on Windows: displays, windows, cameras.
 //!
-//! **Written and compiled, never run** (see the [parent module](super)).
+//! **Ran on a real machine once** (2026-11-15: a monitor captured and
+//! shared, the picker's lists shown); its tests are `#[ignore]`d and were
+//! not run (see the [parent module](super)).
 //! The window filters are pure and tested
 //! ([`filter_windows`](crate::source::targets::filter_windows)); this
 //! module only reads what the system reports. Thumbnails are not taken

@@ -166,7 +166,12 @@ pub struct Shown {
 
 /// What a test learns from a shown picture.
 pub fn inspect(frame: &DisplayFrame, reference: &Reference) -> Shown {
-    let planes = frame.picture.as_i420();
+    // A hardware decoder's picture in memory is NV12: compared as I420.
+    let converted = frame
+        .picture
+        .as_nv12()
+        .and_then(|planes| planes.to_i420().ok());
+    let planes = frame.picture.as_i420().or(converted.as_ref());
     let quality = planes.and_then(|planes| psnr(planes, reference));
     let latency_ms = clock::wire_ms(frame.decoded_at_us).wrapping_sub(frame.capture_ts_ms);
     Shown {

@@ -46,8 +46,8 @@ use crate::decoder::VideoDecoder;
 use crate::encoder::VideoEncoder;
 use crate::error::{ConfigError, CreateError};
 use crate::selection::{
-    Candidate, Direction, Machine, Plan, Platform, Skipped, decoder_order, decoder_plan,
-    encoder_order, encoder_plan, handled_codecs,
+    Candidate, Direction, Machine, Plan, Platform, SkipReason, Skipped, decoder_order,
+    decoder_plan, encoder_order, encoder_plan, handled_codecs,
 };
 
 /// Makes encoders of one backend.
@@ -383,8 +383,29 @@ impl Registry {
         &self,
         config: &DecoderConfig,
     ) -> Result<Created<dyn VideoDecoder>, SelectionError> {
+        self.create_decoder_excluding(config, &[])
+    }
+
+    /// [`create_decoder`](Self::create_decoder) with the backends of
+    /// `excluded` left out: those a pipeline already saw fail for this
+    /// stream (a decoder that could not be made, or that kept failing), so
+    /// that the next one in the order is made instead of the same again.
+    /// They appear in [`SelectionError::NoBackend`]'s `skipped` as
+    /// [`SkipReason::Excluded`].
+    ///
+    /// # Errors
+    ///
+    /// As [`create_decoder`](Self::create_decoder).
+    pub fn create_decoder_excluding(
+        &self,
+        config: &DecoderConfig,
+        excluded: &[Backend],
+    ) -> Result<Created<dyn VideoDecoder>, SelectionError> {
         config.validate()?;
-        let plan = decoder_plan(&self.machine(), config.codec, config.hardware);
+        let mut plan = decoder_plan(&self.machine(), config.codec, config.hardware);
+        if !excluded.is_empty() {
+            exclude(&mut plan, excluded);
+        }
         walk(plan, |candidate| {
             let factory = self
                 .decoders
@@ -416,6 +437,22 @@ const fn not_registered(backend: Backend) -> CreateError {
         backend,
         reason: "no constructor is registered",
     }
+}
+
+/// Moves the candidates of the `excluded` backends from the plan's
+/// candidates to its skipped ones, in their place in the order.
+fn exclude(plan: &mut Plan, excluded: &[Backend]) {
+    let (kept, left_out): (Vec<Candidate>, Vec<Candidate>) = plan
+        .candidates
+        .iter()
+        .partition(|candidate| !excluded.contains(&candidate.backend));
+    plan.candidates = kept;
+    plan.skipped
+        .extend(left_out.into_iter().map(|candidate| Skipped {
+            backend: candidate.backend,
+            codec: candidate.codec,
+            reason: SkipReason::Excluded,
+        }));
 }
 
 /// Tries the candidates of `plan` in order and returns the first that

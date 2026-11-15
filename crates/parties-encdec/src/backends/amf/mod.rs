@@ -50,7 +50,7 @@
 //!
 //! | Path | Output | Copies of a decoded picture |
 //! |---|---|---|
-//! | Always | [`Surface::I420`](crate::frame::Surface::I420) | One from the GPU into system memory (`AMFData::Convert`, counted in `AmfDecoder::host_copies`), then one on the CPU from NV12 into the I420 frame |
+//! | Always | [`Surface::Nv12`](crate::frame::Surface::Nv12) | One from the GPU into system memory (`AMFData::Convert`, counted in `AmfDecoder::host_copies`), then one on the CPU into a buffer of the decoder's [`Nv12Pool`](crate::frame::Nv12Pool) (no allocation per picture; a picture is dropped and counted when every buffer is out) |
 //!
 //! # What differs from the C++, on purpose
 //!
