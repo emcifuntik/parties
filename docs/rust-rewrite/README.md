@@ -37,8 +37,12 @@
 > uploads and downloads streamed with their hash checked; profile
 > pictures; video: sharing a screen and a camera through `parties-video`
 > with the role limits applied, watching the streams the user chooses,
-> the own preview, verified with synthetic sources and software codecs,
-> the capture of a real screen or camera compiled and never run; the
+> the own preview, verified with synthetic sources and software codecs;
+> a real 4K screen was shared once through a hardware AV1 encoder and
+> watched in a second client, which showed that a screen above the role
+> limit cannot be shared until frames are scaled on the graphics card and
+> that such a picture needs a hardware decoder (section 5.2.1 of
+> [08-client-design.md](08-client-design.md)); cameras never ran; the
 > client's side of the server query: how the saved parties are while
 > somebody looks at them, and what an address the user named answers,
 > verified with the pinned key where there is one),

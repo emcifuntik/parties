@@ -490,6 +490,34 @@ of simultaneous hardware decoders capped per device class.
 | Hardware | Media Foundation / D3D; NVDEC and AMF directly where they are faster | VideoToolbox |
 | Software | AV1 (`rav1d`, the Rust port of dav1d), H.264 | AV1 (`rav1d`) |
 
+### 5.2.1 What a first run on a real machine showed
+
+On 2026-11-15 the desktop client shared a real screen for the first time:
+a monitor of 3840 by 2160 on Windows 11 with an NVIDIA RTX 5090, to a
+second client on the same machine through the real server. The capture,
+the hardware AV1 encoder (about 48 frames a second at 7 to 9 Mbit/s for
+a mostly still screen), the server and the viewer's picture all worked.
+Three things did not, and they decide what comes next for video:
+
+- **A screen larger than the role limit cannot be shared.** The default
+  role allows 1080 lines. Captured frames stay on the graphics card, the
+  send pipeline does not scale such frames, and the share ends at once
+  (`ShareEnd::Limit(MaxVideoHeight)`). On a 4K monitor a member with the
+  default role cannot share a screen at all until frames are scaled on
+  the graphics card.
+- **Software AV1 decoding is far too slow for that picture.** Without
+  the decoder's assembly routines one frame took six seconds and kept
+  six processor cores busy; nothing turned the routines on, although
+  `parties-encdec` says release builds do. The desktop client now turns
+  them on (`av1-asm`, a default feature): 171 ms a frame, about three
+  frames a second shown, two cores busy. That was a build with debug
+  checks on, so a release build is faster, but 2160 lines in real time
+  need a hardware decoder. The receive pipeline gives decoders no
+  device today, so none is used.
+- **The sharer sees no preview** of a real capture: its frames are
+  textures of another device than the window draws with (section 6.1).
+  The tile is empty and a notice says so.
+
 ### 5.3 Codec choice
 
 Today the publisher prefers AV1 > H.265 > H.264 and every viewer must cope,

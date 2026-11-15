@@ -3141,6 +3141,7 @@ dependencies = [
  "arboard",
  "parties-audio",
  "parties-core",
+ "parties-encdec",
  "parties-identity",
  "parties-proto",
  "parties-server",

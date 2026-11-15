@@ -33,7 +33,19 @@ missing_safety_doc = "deny"
 name = "parties"
 path = "src/main.rs"
 
+[features]
+default = ["av1-asm"]
+# The assembly routines of the software AV1 decoder. Without them a
+# stream in AV1 that no hardware decodes is decoded far slower than it
+# arrives: measured on a 4K screen share at 8 Mbit/s, six seconds a frame
+# and six processor cores busy. They need `nasm` at build time; a machine
+# without it builds with `--no-default-features`.
+av1-asm = ["parties-encdec/software-av1-asm"]
+
 [dependencies]
+# Named here only to turn on its assembly (see `av1-asm` above): the
+# engine brings the codecs.
+parties-encdec = { path = "../../crates/parties-encdec" }
 # The engine: sessions, the mirror of each server's state, voice.
 parties-core = { path = "../../crates/parties-core" }
 # The client database, the keystore trait and its operating-system

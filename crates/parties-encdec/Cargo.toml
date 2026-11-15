@@ -44,7 +44,8 @@ software-h264 = ["dep:openh264-sys2"]
 software-av1 = ["dep:rav1d", "dep:libc"]
 # The hand-written assembly of the software AV1 decoder. Off by default
 # because it needs tools outside cargo at build time: `nasm` on x86 and a C
-# toolchain on ARM. Release builds of the client turn it on.
+# toolchain on ARM. The desktop client turns it on
+# (`av1-asm` in `apps/parties-desktop`).
 #
 # `rav1d/bitdepth_16` comes with it only because `rav1d` 1.1 does not link
 # with the assembly and 8-bit alone (its 16-bit tables reference assembly
