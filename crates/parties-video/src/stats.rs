@@ -30,11 +30,17 @@ pub enum SendDrop {
     TooLarge,
     /// The transport could not send it (reported when it says so).
     SendFailed,
+    /// The server refused it for a limit of the publisher's roles
+    /// (reported when the transport says so).
+    Refused,
+    /// Skipped before the encoder while the pipeline holds after such a
+    /// refusal ([`crate::refusal`]).
+    LimitHold,
 }
 
 impl SendDrop {
     /// Every reason, in the order of [`SendDrops`].
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::Pacing,
         Self::TooSmall,
         Self::Superseded,
@@ -45,6 +51,8 @@ impl SendDrop {
         Self::EncoderSkipped,
         Self::TooLarge,
         Self::SendFailed,
+        Self::Refused,
+        Self::LimitHold,
     ];
 
     const fn index(self) -> usize {
@@ -176,8 +184,12 @@ pub struct SendStats {
     pub width: u32,
     /// See [`width`](Self::width).
     pub height: u32,
-    /// The frame rate asked for.
+    /// The frame rate asked for: the ceiling of the frame rate.
     pub target_fps: u32,
+    /// The bitrate asked for, in bits per second: the ceiling the send
+    /// controller adapts below
+    /// ([`SendHandle::set_target_bitrate`](crate::SendHandle::set_target_bitrate)).
+    pub target_bitrate_bps: u32,
     /// Frames per second the source delivered.
     pub fps_captured: f64,
     /// Frames per second handed to the transport.
@@ -199,6 +211,13 @@ pub struct SendStats {
     pub keyframe_requests: u64,
     /// Those that were dropped by the cooldown.
     pub keyframe_requests_coalesced: u64,
+    /// How often the pipeline began to hold because the server refused its
+    /// frames for a limit ([`crate::refusal`]): one per run of refused
+    /// frames, each answered with one keyframe.
+    pub refusal_episodes: u64,
+    /// Whether the pipeline holds now: nothing is sent until the hold is
+    /// over.
+    pub holding: bool,
     /// Frames dropped, by reason.
     pub drops: SendDrops,
     /// The mean encode time of the last window, in microseconds.

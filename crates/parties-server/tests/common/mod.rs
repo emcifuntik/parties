@@ -299,6 +299,14 @@ impl Mirror {
                     .expect("a subscriber of a known track");
                 assert_eq!(track.user_id, self.user, "only the publisher is told");
             }
+            event::Body::FramesRefused(refused) => {
+                let track = self
+                    .tracks
+                    .get(&refused.track_id)
+                    .expect("refused frames of a known track");
+                assert_eq!(track.user_id, self.user, "only the publisher is told");
+                assert!(refused.count >= 1, "a report of at least one frame");
+            }
             event::Body::ChannelCreated(created) => {
                 let channel = created.channel.clone().expect("a channel");
                 assert!(
@@ -461,6 +469,7 @@ pub fn event_name(event: &v2::Event) -> &'static str {
         event::Body::TrackUpdated(_) => "TrackUpdated",
         event::Body::TrackUnpublished(_) => "TrackUnpublished",
         event::Body::SubscriberChanged(_) => "SubscriberChanged",
+        event::Body::FramesRefused(_) => "FramesRefused",
         event::Body::ChannelCreated(_) => "ChannelCreated",
         event::Body::ChannelUpdated(_) => "ChannelUpdated",
         event::Body::ChannelDeleted(_) => "ChannelDeleted",

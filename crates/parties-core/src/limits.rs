@@ -106,6 +106,10 @@
 //! | [`MAX_QUEUED_VIDEO_REQUESTS`] | A track or a subscription that is given back beyond it is not told to the server, which ends both with the room |
 //! | [`MAX_GIVE_BACK_ATTEMPTS`], [`GIVE_BACK_RETRY_MIN`], [`GIVE_BACK_RETRY_MAX`] | A track or a subscription the server said to give back later is given back after the time it named, within these bounds, and at most this often. After that the server keeps it until the session leaves its room |
 //! | [`VIDEO_TICK`], [`VIDEO_DIAGNOSTICS_INTERVAL`] | The pipelines get the connection's statistics this often, and the diagnostics of the video are published at most this often |
+//! | [`LIMIT_BACKOFF`], [`LIMIT_FLOOR_FPS`], [`LIMIT_FLOOR_STRIKES`] | An episode of frames the server refused for a role limit lowers the share's ceiling to this share of what it was, down to the floor; this many episodes in a row that can lower nothing end the share with [`ShareEnd::Limit`](crate::ShareEnd::Limit) |
+//! | [`LIMIT_RECOVERY`], [`LIMIT_RECOVERY_MAX`], [`LIMIT_RECOVERY_STEPS`] | A lowered ceiling rises by one step after this long without a refusal; a refusal after a rise doubles the wait, up to the longest |
+//! | [`LIMIT_EVIDENCE_WINDOW`], [`LIMIT_EVIDENCE_KEPT`], [`MAX_COUNTED_FRAMES`] | What a share counts of the frames it sent, to tell what a refusal was for. A frame beyond the bound pushes the oldest out of the count |
+//! | [`LIMIT_REASON_WAIT`] | The step that answers a refusal waits this long for the server's `FramesRefused` event when the stop of a stream was heard first; then it is made from the share's own numbers |
 //!
 //! # Server query
 //!
@@ -439,6 +443,59 @@ pub const VIDEO_TICK: Duration = Duration::from_millis(100);
 /// How often the diagnostics of a session's video are sampled and
 /// published. The pipelines publish their own statistics every 250 ms.
 pub const VIDEO_DIAGNOSTICS_INTERVAL: Duration = Duration::from_millis(500);
+
+/// What is left of a share's ceiling (its bitrate, or its frame rate)
+/// after an episode of frames the server refused for a limit of the
+/// member's roles, as numerator and denominator: seven tenths. The server
+/// tolerates five quarters of a limit, so a share that was just over that
+/// lands at seven eighths of the limit.
+pub const LIMIT_BACKOFF: (u32, u32) = (7, 10);
+
+/// The lowest frame rate refusals bring a share down to, in frames a
+/// second (or the share's own, where that is lower). The lowest bitrate
+/// is the lowest a pipeline encodes at, `parties_media::VIDEO_MIN_BITRATE`.
+pub const LIMIT_FLOOR_FPS: u32 = 5;
+
+/// How many episodes of refusals in a row that can lower nothing end a
+/// share with [`ShareEnd::Limit`](crate::ShareEnd::Limit): it cannot get
+/// under the limit.
+pub const LIMIT_FLOOR_STRIKES: u32 = 3;
+
+/// How long a share stays without a refusal before a lowered ceiling
+/// rises by one step.
+pub const LIMIT_RECOVERY: Duration = Duration::from_secs(30);
+
+/// The longest wait before a lowered ceiling rises: the wait doubles with
+/// every refusal that follows a rise.
+pub const LIMIT_RECOVERY_MAX: Duration = Duration::from_secs(480);
+
+/// How many steps take a ceiling from nothing back to its clamp: a step up
+/// is an eighth of the clamp.
+pub const LIMIT_RECOVERY_STEPS: u32 = 8;
+
+/// How far back a share's own count of what it sent reaches, for telling
+/// what a refusal was for: two seconds, the window of the server's bitrate
+/// check (`parties_proto::limits::VIDEO_BITRATE_WINDOW`). The frame rate
+/// is counted over the last second of it, the window of the server's
+/// frame-rate check.
+pub const LIMIT_EVIDENCE_WINDOW: Duration = parties_proto::limits::VIDEO_BITRATE_WINDOW;
+
+/// How much longer than [`LIMIT_EVIDENCE_WINDOW`] that count is kept: the
+/// numbers of the moment a refusal came in are read when its step is
+/// made, a moment later ([`LIMIT_REASON_WAIT`] and a tick).
+pub const LIMIT_EVIDENCE_KEPT: Duration = Duration::from_secs(1);
+
+/// How many frames that count holds: three seconds at the highest frame
+/// rate of a pipeline, with room. A frame beyond it pushes the oldest
+/// out.
+pub const MAX_COUNTED_FRAMES: usize = 512;
+
+/// How long the step that answers a refusal waits for the server to say
+/// what it refused for (`FramesRefused`), when the stop of a stream was
+/// heard before the event. The pipeline holds for a second at least, so
+/// the step is made well before the keyframe that ends the hold. A server
+/// that sends no such event costs this wait and nothing else.
+pub const LIMIT_REASON_WAIT: Duration = Duration::from_millis(300);
 
 // ---------------------------------------------------------------------
 // Server query

@@ -14,20 +14,25 @@ mod support;
 
 use core::time::Duration;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
-use parties_core::video::{Codec, DisplayFrame, Scale};
+use parties_core::video::{
+    Codec, DisplayFrame, OpenedSource, Scale, SourceError, SyntheticSources,
+};
 use parties_core::{
     AppliedSettings, Change, ChangeStream, Connect, RequestError, ServerRef, SessionHandle,
     SessionId, SessionReader, SessionState, ShareEnd, ShareKind, SharePhase, ShareSettings,
-    ShareSource, SyntheticPattern, Update, VideoControl, VideoError, VideoFrames, VideoStream,
-    WatchState,
+    ShareSource, ShareTargets, SyntheticPattern, Update, VideoControl, VideoError, VideoFrames,
+    VideoHost, VideoSources, VideoStream, WatchState,
 };
-use parties_encdec::I420Frame;
+use parties_encdec::{CodecSet, I420Frame};
 use parties_identity::JoinLink;
 use parties_perm::{LimitKind, Permissions};
 use parties_proto::v2::{self, ChannelKind};
-use parties_testkit::relay::{ImpairedRelay, LinkImpairment};
+use parties_testkit::relay::{ImpairedRelay, LinkImpairment, Outage};
 use parties_video::source::synthetic::{read_index, render};
+use parties_video::{CapturedFrame, Codecs, SendDrop, SourceKind, SourceRequest, VideoSource};
+use support::greedy::{Appetite, Told, greedy_host};
 use support::real::RealServer;
 use support::{Client, soon, wait_for};
 
@@ -186,8 +191,19 @@ impl Party {
 
     /// A member who comes in with the join code, through `link`.
     async fn member_through(&self, seed: u8, name: &str, link: &JoinLink) -> Seat {
+        self.member_with(Client::new(seed), name, link).await
+    }
+
+    async fn member(&self, seed: u8, name: &str) -> Seat {
+        self.member_through(seed, name, &self.server.link(None))
+            .await
+    }
+
+    /// A member whose engine the test made (another video host), who
+    /// comes in with the join code, through `link`.
+    async fn member_with(&self, client: Client, name: &str, link: &JoinLink) -> Seat {
         let mut seat = Seat::connect(
-            Client::new(seed),
+            client,
             ServerRef::link(link)
                 .expect("a link")
                 .with_display_name(name)
@@ -198,9 +214,15 @@ impl Party {
         seat
     }
 
-    async fn member(&self, seed: u8, name: &str) -> Seat {
-        self.member_through(seed, name, &self.server.link(None))
-            .await
+    /// A link to the server by way of a relay in front of it.
+    fn link_through(&self, relay: &ImpairedRelay) -> JoinLink {
+        format!(
+            "parties://{}#k={}",
+            relay.front_addr(),
+            self.server.key.public_key()
+        )
+        .parse()
+        .expect("a join link")
     }
 }
 
@@ -863,5 +885,657 @@ async fn a_watcher_behind_a_bad_path_asks_for_a_keyframe_and_recovers() {
         latencies[latencies.len() / 2]
     };
     assert!(median < 400, "median latency after the loss: {median} ms");
+    party.server.shutdown().await;
+}
+
+/// A capture that ends by itself after some pictures: a window that is
+/// closed while it is shared.
+struct ClosingSource {
+    inner: Box<dyn VideoSource>,
+    left: u32,
+}
+
+impl VideoSource for ClosingSource {
+    fn kind(&self) -> SourceKind {
+        self.inner.kind()
+    }
+
+    fn start(&mut self, request: &SourceRequest) -> Result<(), SourceError> {
+        self.inner.start(request)
+    }
+
+    fn next_frame(&mut self, timeout: Duration) -> Result<Option<CapturedFrame>, SourceError> {
+        if self.left == 0 {
+            return Err(SourceError::Closed(SourceKind::Window));
+        }
+        let frame = self.inner.next_frame(timeout)?;
+        if frame.is_some() {
+            self.left -= 1;
+        }
+        Ok(frame)
+    }
+
+    fn set_rate(&mut self, fps: u32) {
+        self.inner.set_rate(fps);
+    }
+
+    fn stop(&mut self) {
+        self.inner.stop();
+    }
+}
+
+/// Test patterns that end after `pictures` pictures.
+struct ClosingSources {
+    pictures: u32,
+}
+
+impl VideoSources for ClosingSources {
+    fn targets(&self) -> ShareTargets {
+        SyntheticSources.targets()
+    }
+
+    fn open(&self, source: &ShareSource) -> Result<OpenedSource, SourceError> {
+        let opened = SyntheticSources::open_pattern(source)?;
+        Ok(OpenedSource {
+            source: Box::new(ClosingSource {
+                inner: opened.source,
+                left: self.pictures,
+            }),
+            device: opened.device,
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_share_whose_source_ends_says_so_and_gives_its_track_back() {
+    let (party, mut mila) = Party::start(218, 49).await;
+    // Jonas's captures end after four seconds of pictures.
+    let host = VideoHost::new(
+        Codecs::software(),
+        CodecSet::of(Codec::H264),
+        ClosingSources { pictures: 120 },
+    );
+    let mut jonas = party
+        .member_with(
+            Client::with_video(50, host),
+            "Jonas",
+            &party.server.link(None),
+        )
+        .await;
+    mila.join(party.room).await;
+    jonas.join(party.room).await;
+    let mut changes = jonas.reader.changes();
+
+    let track = jonas.share_pattern(ShareKind::Screen, SIZE).await;
+    let frames = mila.watch(track).await;
+    for frame in pictures(&frames, 10).await {
+        check_picture(&frame, SIZE);
+    }
+    assert!(jonas.video().frames(jonas.session, track).is_some());
+
+    // The window is closed: the share ends by itself, and says why.
+    assert_eq!(
+        ended(&mut changes, ShareKind::Screen).await,
+        ShareEnd::Source(SourceError::Closed(SourceKind::Window))
+    );
+    // Its row is gone, its preview is gone, and the track was given back:
+    // the stream leaves the viewer's mirror, and her slot with it.
+    jonas
+        .wait(|state| state.shares.is_empty() && state.streams.is_empty())
+        .await;
+    assert!(jonas.video().frames(jonas.session, track).is_none());
+    mila.wait(|state| state.streams.is_empty()).await;
+    assert!(mila.video().frames(mila.session, track).is_none());
+    assert_eq!(
+        soon(jonas.video().stop_share(jonas.session, ShareKind::Screen)).await,
+        Err(VideoError::NotSharing)
+    );
+
+    // Nothing of it is left in the way of the next share, which is a new
+    // track and shows pictures again.
+    let again = jonas.share_pattern(ShareKind::Screen, SIZE).await;
+    assert_ne!(again, track);
+    let frames = mila.watch(again).await;
+    for frame in pictures(&frames, 5).await {
+        check_picture(&frame, SIZE);
+    }
+    // And it ends the same way.
+    assert_eq!(
+        ended(&mut changes, ShareKind::Screen).await,
+        ShareEnd::Source(SourceError::Closed(SourceKind::Window))
+    );
+    mila.wait(|state| state.streams.is_empty()).await;
+    party.server.shutdown().await;
+}
+
+/// The place of the bitrate in the server's count of refused frames
+/// (`parties_server::net::Probe::video_limited`).
+const LIMITED_BITRATE: usize = 0;
+
+/// How a publisher reaches the server in the tests of refused frames.
+///
+/// The server tells a publisher of a refused frame in two ways. The stop
+/// of the frame's stream arrives only while the frame is not acknowledged
+/// whole: on loopback a frame of a few kilobytes is acknowledged before
+/// the server has looked at its header (measured: the share saw one stop
+/// in 250 refusals), and a real uplink spreads a frame over some
+/// milliseconds, so that the stop comes in time. The `FramesRefused` event
+/// arrives on both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Path {
+    /// Directly, on loopback: the event is what tells the share.
+    Loopback,
+    /// Behind an uplink of 4 Mbit/s with 10 ms of delay each way: the
+    /// stops are seen as well.
+    Uplink,
+}
+
+/// A member whose encoder makes more than its target
+/// ([`support::greedy`]): what makes a real server refuse frames of a share
+/// that clamps itself.
+async fn greedy_member(
+    party: &Party,
+    seed: u8,
+    name: &str,
+    appetite: Appetite,
+    path: Path,
+) -> (Seat, Arc<Told>, Option<ImpairedRelay>) {
+    let (host, told) = greedy_host(appetite);
+    let relay = (path == Path::Uplink).then(|| {
+        let relay = ImpairedRelay::start(party.server.address, u64::from(seed))
+            .expect("a relay on loopback");
+        relay.set_uplink(LinkImpairment::impair(0.0, 10, 0, 4_000_000.0));
+        relay.set_downlink(LinkImpairment::impair(0.0, 10, 0, 0.0));
+        relay
+    });
+    let link = relay.as_ref().map_or_else(
+        || party.server.link(None),
+        |relay| party.link_through(relay),
+    );
+    let seat = party
+        .member_with(Client::with_video(seed, host), name, &link)
+        .await;
+    (seat, told, relay)
+}
+
+/// The next time the server tells a session that it refused frames of
+/// `track`.
+async fn told_of_refusal(changes: &mut ChangeStream, track: u32) -> v2::FramesRefused {
+    soon(async {
+        loop {
+            match changes.next().await {
+                Some(Update::Batch(batch)) => {
+                    for change in batch.changes.iter() {
+                        if let Change::Event(body) = change
+                            && let v2::event::Body::FramesRefused(refused) = &**body
+                            && refused.track_id == track
+                        {
+                            return *refused;
+                        }
+                    }
+                }
+                Some(Update::Resync) => {}
+                None => panic!("the session ended"),
+            }
+        }
+    })
+    .await
+}
+
+/// The first picture a slot shows from now on.
+async fn next_picture(frames: &VideoFrames) -> Arc<DisplayFrame> {
+    let slot = Arc::clone(frames.received().expect("a watched stream"));
+    soon(async move {
+        let seen = slot.generation();
+        loop {
+            if let Some((_, frame)) = slot.newer_than(seen) {
+                return frame;
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_share_whose_frames_the_server_refuses_holds_lowers_its_rate_and_goes_on() {
+    a_refused_share_lowers_its_rate(Path::Loopback, [216, 45, 46]).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_share_behind_an_uplink_sees_the_stops_and_does_the_same() {
+    a_refused_share_lowers_its_rate(Path::Uplink, [219, 51, 52]).await;
+}
+
+/// The server refuses frames of a share whose encoder makes two and a
+/// half times its target. The share is told, holds, sends one keyframe
+/// and lowers its rate until nothing is refused, and its viewer has
+/// pictures again.
+async fn a_refused_share_lowers_its_rate(path: Path, [server, owner, member]: [u8; 3]) {
+    let (party, mut mila) = Party::start(server, owner).await;
+    // 600 kbit/s for everyone but the owner: the server lets 750 pass.
+    set_everyone(
+        &mut mila,
+        |granted| granted,
+        |limits| {
+            limits.max_video_bitrate = 600;
+        },
+    )
+    .await;
+    // Jonas's encoder makes two and a half times what it is asked for.
+    let (mut jonas, told, _relay) =
+        greedy_member(&party, member, "Jonas", Appetite::Percent(250), path).await;
+    let mut changes = jonas.reader.changes();
+    jonas
+        .wait(|state| state.limits.max_video_bitrate == 600)
+        .await;
+    mila.join(party.room).await;
+    jonas.join(party.room).await;
+
+    // The share clamps itself: 600 kbit/s of the 1500 it was set to.
+    let track = jonas.share_pattern(ShareKind::Screen, SIZE).await;
+    let clamp = AppliedSettings {
+        fps: 30,
+        bitrate_bps: 600_000,
+        max_height: 1_080,
+    };
+    assert_eq!(
+        jonas
+            .handle
+            .state()
+            .shares
+            .get(ShareKind::Screen)
+            .map(|share| share.applied),
+        Some(clamp)
+    );
+    let frames = mila.watch(track).await;
+    for frame in pictures(&frames, 10).await {
+        check_picture(&frame, SIZE);
+    }
+    let sent = |seat: &Seat| {
+        seat.handle
+            .video_diagnostics()
+            .sent(ShareKind::Screen)
+            .map(|sent| sent.stats)
+            .expect("the share runs")
+    };
+
+    // 1500 kbit/s leave, and after about two seconds the server's budget
+    // is spent: it refuses a frame.
+    let limited = || party.server.server.probe().video_limited[LIMITED_BITRATE];
+    soon(async {
+        while limited() == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    let refused_at = std::time::Instant::now();
+    let keyframes_before = sent(&jonas).keyframes_sent;
+
+    // The share is told, whatever the path: the first refusal of a track
+    // at once, so within a round trip, and never later than the second the
+    // server coalesces over, its tick of 100 ms and a round trip.
+    let first = told_of_refusal(&mut changes, track).await;
+    let told_after = refused_at.elapsed();
+    assert_eq!(
+        (first.reason, first.count >= 1),
+        (v2::FrameRefusalReason::Bitrate as i32, true),
+        "{first:?}"
+    );
+    assert!(
+        told_after < Duration::from_millis(1_500),
+        "told {told_after:?} after the refusal"
+    );
+
+    // The viewer has pictures again within three seconds. What was on its
+    // way when the frame was refused arrives at once; then the share holds
+    // for a second, and goes on from a keyframe.
+    tokio::time::sleep(Duration::from_millis(400).saturating_sub(refused_at.elapsed())).await;
+    let resumed = next_picture(&frames).await;
+    let frozen = refused_at.elapsed();
+    check_picture(&resumed, SIZE);
+    assert!(
+        Duration::from_millis(900) < frozen && frozen < Duration::from_secs(3),
+        "pictures again {frozen:?} after the refusal"
+    );
+
+    // The share says that it is held back, and by how much.
+    let sample = jonas.handle.video_diagnostics();
+    let ceiling = *sample.ceiling(ShareKind::Screen).expect("the ceiling");
+    assert!(ceiling.held_back() && ceiling.refusals >= 1, "{ceiling:?}");
+    assert_eq!(ceiling.configured, clamp);
+    assert!(sample.counters.refusal_events >= 1);
+    assert!(sample.counters.frames_refused_told >= 1);
+    if path == Path::Uplink {
+        // Behind an uplink the stop of the stream arrives too.
+        assert!(sample.counters.frames_refused >= 1);
+    }
+
+    // It lowers its rate until the server refuses nothing more: 420 kbit/s
+    // still makes 1050, 294 makes 735. Fifteen seconds bound it; five
+    // quiet seconds are the end.
+    let mut refused = limited();
+    let mut quiet_since = std::time::Instant::now();
+    while quiet_since.elapsed() < Duration::from_secs(5) {
+        assert!(
+            refused_at.elapsed() < Duration::from_secs(20),
+            "the server still refuses frames: {refused}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let now = limited();
+        if now != refused {
+            refused = now;
+            quiet_since = std::time::Instant::now();
+        }
+        // Never above the clamp, whatever happens.
+        if let Some(ceiling) = jonas.handle.video_diagnostics().ceiling(ShareKind::Screen) {
+            assert!(ceiling.bitrate_bps <= clamp.bitrate_bps && ceiling.fps <= clamp.fps);
+        }
+    }
+    let settled = quiet_since.duration_since(refused_at);
+    let stats = sent(&jonas);
+    let sample = jonas.handle.video_diagnostics();
+    let ceiling = *sample.ceiling(ShareKind::Screen).expect("the ceiling");
+    let keyframes = stats.keyframes_sent - keyframes_before;
+    println!(
+        "refused ({path:?}): {refused} frames at the server, {} stops seen, {} told in {} \
+         events, the first after {told_after:?}; settled after {settled:?}; {keyframes} \
+         keyframes; {ceiling:?}; pictures again after {frozen:?}",
+        sample.counters.frames_refused,
+        sample.counters.frames_refused_told,
+        sample.counters.refusal_events,
+    );
+    println!("refused ({path:?}): {stats:?}");
+    // Every refused frame was told, and none for another track.
+    assert_eq!(sample.counters.frames_refused_told, refused);
+    assert_eq!(sample.counters.refusal_events_unknown, 0);
+    assert!(
+        settled < Duration::from_secs(15),
+        "settled after {settled:?}"
+    );
+    // The bitrate came down, to seven tenths per episode, and the frame
+    // rate stayed: the share sent no more frames than it may.
+    assert!(
+        (1..=4).contains(&ceiling.refusals),
+        "{} episodes",
+        ceiling.refusals
+    );
+    let mut expected = clamp.bitrate_bps;
+    for _ in 0..ceiling.refusals {
+        expected = (expected * 7 / 10).max(200_000);
+    }
+    assert_eq!((ceiling.bitrate_bps, ceiling.fps), (expected, 30));
+    assert_eq!(stats.target_bitrate_bps, expected);
+    assert_eq!(stats.target_fps, 30);
+    assert!(told.target_bps.load(Ordering::SeqCst) <= expected);
+    // What the user set and what the roles leave of it are as they were.
+    let state = jonas.handle.state();
+    let share = state.shares.get(ShareKind::Screen).expect("the share");
+    assert_eq!((share.applied, share.phase), (clamp, SharePhase::Live));
+    // One keyframe per episode, and at most one more that a viewer asked
+    // for: five at most in the time it took, and no storm. A keyframe per
+    // refused frame would be one for each frame the server refused, and
+    // more with every keyframe it refused in turn.
+    assert_eq!(stats.refusal_episodes, u64::from(ceiling.refusals));
+    assert!(
+        keyframes <= u64::from(ceiling.refusals) + 1,
+        "{keyframes} keyframes for {} episodes",
+        ceiling.refusals
+    );
+    assert!(keyframes <= 5);
+    assert!(stats.drops.get(SendDrop::LimitHold) > 0);
+    // Few frames were sent only to be refused.
+    assert!(refused <= 40, "{refused} frames refused");
+    // It is not the path's doing.
+    assert_eq!(stats.controller.decreases, 0);
+
+    // And the pictures are whole and in order.
+    let shown = pictures(&frames, 45).await;
+    for frame in &shown {
+        check_picture(frame, SIZE);
+    }
+    assert!(
+        shown
+            .windows(2)
+            .all(|pair| pair[1].frame_seq > pair[0].frame_seq)
+    );
+    assert_eq!(limited(), refused, "nothing more was refused");
+    party.server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_share_that_cannot_get_under_its_limit_ends() {
+    a_share_over_its_limit_ends(Path::Loopback, [217, 47, 48]).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_share_behind_an_uplink_that_cannot_get_under_its_limit_ends() {
+    a_share_over_its_limit_ends(Path::Uplink, [220, 53, 54]).await;
+}
+
+/// The server refuses frames of a share whose encoder makes 1500 kbit/s
+/// whatever it is asked for. The share lowers its ceiling to the floor,
+/// is refused there three times more, and ends.
+async fn a_share_over_its_limit_ends(path: Path, [server, owner, member]: [u8; 3]) {
+    let (party, mut mila) = Party::start(server, owner).await;
+    // 300 kbit/s: the server lets 375 pass.
+    set_everyone(
+        &mut mila,
+        |granted| granted,
+        |limits| {
+            limits.max_video_bitrate = 300;
+        },
+    )
+    .await;
+    // Jonas's encoder makes 1500 kbit/s whatever it is asked for.
+    let (mut jonas, told, _relay) =
+        greedy_member(&party, member, "Jonas", Appetite::Fixed(1_500_000), path).await;
+    jonas
+        .wait(|state| state.limits.max_video_bitrate == 300)
+        .await;
+    mila.join(party.room).await;
+    jonas.join(party.room).await;
+    let mut changes = jonas.reader.changes();
+
+    let track = jonas.share_pattern(ShareKind::Camera, SIZE).await;
+    let frames = mila.watch(track).await;
+    pictures(&frames, 5).await;
+
+    // The share lowers its ceiling twice, to the floor of 200 kbit/s, and
+    // is refused there three times more. Each episode is one hold and one
+    // keyframe; the holds grow from one second to four.
+    let began = std::time::Instant::now();
+    let mut lowest = u32::MAX;
+    let mut episodes = 0;
+    let mut keyframes = 0;
+    let mut holds = 0;
+    while jonas.handle.state().shares.get(ShareKind::Camera).is_some() {
+        assert!(
+            began.elapsed() < Duration::from_secs(40),
+            "the share goes on: {episodes} episodes, lowest ceiling {lowest}"
+        );
+        let sample = jonas.handle.video_diagnostics();
+        if let (Some(ceiling), Some(sent)) = (
+            sample.ceiling(ShareKind::Camera),
+            sample.sent(ShareKind::Camera),
+        ) {
+            assert!(ceiling.bitrate_bps <= ceiling.configured.bitrate_bps);
+            lowest = lowest.min(ceiling.bitrate_bps);
+            episodes = episodes.max(ceiling.refusals);
+            keyframes = keyframes.max(sent.stats.keyframes_sent);
+            holds = holds.max(sent.stats.refusal_episodes);
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let lasted = began.elapsed();
+    let refused = party.server.server.probe().video_limited[LIMITED_BITRATE];
+    println!(
+        "over the limit ({path:?}): ended after {lasted:?}; {episodes} episodes seen, {holds} \
+         holds, {keyframes} keyframes, lowest ceiling {lowest}, {refused} frames refused"
+    );
+
+    // It ends, and says why.
+    assert_eq!(
+        ended(&mut changes, ShareKind::Camera).await,
+        ShareEnd::Limit(LimitKind::MaxVideoBitrate)
+    );
+    assert_eq!(lowest, 200_000, "the floor was reached");
+    assert_eq!(told.target_bps.load(Ordering::SeqCst), 200_000);
+    // Five episodes: two that lowered the ceiling, three strikes. The last
+    // ends the share before a sample shows it.
+    assert!((3..=5).contains(&episodes), "{episodes} episodes");
+    // No storm on the way: the keyframes of the start and one per hold.
+    assert!(keyframes <= 8, "{keyframes} keyframes");
+    assert!(refused > 0 && refused <= 60, "{refused} frames refused");
+    // The track is given back: the stream leaves every mirror.
+    mila.wait(|state| state.streams.is_empty()).await;
+    jonas.wait(|state| state.streams.is_empty()).await;
+    assert!(mila.video().frames(mila.session, track).is_none());
+
+    // The diagnostics say nothing of a share that is over.
+    let sample = jonas.handle.video_diagnostics();
+    assert!(sample.ceilings.is_empty() && sample.sent.is_empty());
+
+    // The next share starts at its clamp again.
+    jonas.share_pattern(ShareKind::Camera, SIZE).await;
+    let ceiling = soon(async {
+        loop {
+            let sample = jonas.handle.video_diagnostics();
+            if let Some(ceiling) = sample.ceiling(ShareKind::Camera) {
+                return *ceiling;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert_eq!(ceiling.configured.bitrate_bps, 300_000);
+    assert!(ceiling.refusals <= 1, "{ceiling:?}");
+    soon(jonas.video().stop_share(jonas.session, ShareKind::Camera))
+        .await
+        .expect("stopped");
+    party.server.shutdown().await;
+}
+
+/// The place of the frame rate in the server's count of refused frames.
+const LIMITED_FRAME_RATE: usize = 1;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn frames_that_arrive_in_a_burst_lower_the_frame_rate_on_the_servers_word() {
+    let (party, mut mila) = Party::start(221, 55).await;
+    // Ten frames a second for everyone but the owner: the server lets
+    // twelve and a half pass, with a burst of as many.
+    set_everyone(
+        &mut mila,
+        |granted| granted,
+        |limits| {
+            limits.max_video_fps = 10;
+        },
+    )
+    .await;
+    // Jonas reaches the server through a relay; his encoder is an
+    // ordinary one.
+    let relay = ImpairedRelay::start(party.server.address, 56).expect("a relay on loopback");
+    let mut jonas = party
+        .member_through(56, "Jonas", &party.link_through(&relay))
+        .await;
+    jonas.wait(|state| state.limits.max_video_fps == 10).await;
+    mila.join(party.room).await;
+    jonas.join(party.room).await;
+    let mut changes = jonas.reader.changes();
+
+    // The share clamps itself to ten frames a second, and sends no more.
+    let track = jonas.share_pattern(ShareKind::Screen, SIZE).await;
+    let clamp = AppliedSettings {
+        fps: 10,
+        bitrate_bps: 1_500_000,
+        max_height: 1_080,
+    };
+    let applied = |seat: &Seat| {
+        seat.handle
+            .state()
+            .shares
+            .get(ShareKind::Screen)
+            .map(|share| share.applied)
+    };
+    assert_eq!(applied(&jonas), Some(clamp));
+    let frames = mila.watch(track).await;
+    for frame in pictures(&frames, 10).await {
+        check_picture(&frame, SIZE);
+    }
+    let limited = |reason: usize| party.server.server.probe().video_limited[reason];
+    assert_eq!(
+        (limited(LIMITED_BITRATE), limited(LIMITED_FRAME_RATE)),
+        (0, 0)
+    );
+
+    // His uplink carries nothing for two and a half seconds. The frames of
+    // that time wait in the connection and reach the server together when
+    // the path is back: more at once than the server lets pass.
+    relay.set_uplink(LinkImpairment::NONE.with_outage(Outage {
+        starts_after: Duration::ZERO,
+        lasts: Duration::from_millis(2_500),
+    }));
+    let refused = told_of_refusal(&mut changes, track).await;
+    assert_eq!(
+        refused.reason,
+        v2::FrameRefusalReason::FrameRate as i32,
+        "{refused:?}"
+    );
+    assert!(limited(LIMITED_FRAME_RATE) >= 1);
+
+    // By its own count the share sent what it may: ten frames a second,
+    // and a fraction of its bitrate. Only the server's word says that the
+    // frame rate was over, and so the frame rate comes down, to seven
+    // tenths, and the bitrate stays.
+    let ceiling = soon(async {
+        loop {
+            let sample = jonas.handle.video_diagnostics();
+            if let Some(ceiling) = sample.ceiling(ShareKind::Screen)
+                && ceiling.held_back()
+            {
+                return *ceiling;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    println!(
+        "burst: {refused:?}; {} frames refused for the frame rate, {} for the bitrate; \
+         {ceiling:?}; relay dropped {}",
+        limited(LIMITED_FRAME_RATE),
+        limited(LIMITED_BITRATE),
+        relay.uplink_stats().dropped()
+    );
+    assert_eq!(
+        (ceiling.bitrate_bps, ceiling.fps, ceiling.configured),
+        (1_500_000, 7, clamp)
+    );
+    assert_eq!(limited(LIMITED_BITRATE), 0);
+    assert_eq!(applied(&jonas), Some(clamp), "the clamp is as it was");
+
+    // The pipeline runs at the lower rate, and the viewer has pictures
+    // again, whole and in order.
+    soon(async {
+        loop {
+            let sample = jonas.handle.video_diagnostics();
+            if sample
+                .sent(ShareKind::Screen)
+                .is_some_and(|sent| sent.stats.target_fps == 7 && !sent.stats.holding)
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    let shown = pictures(&frames, 10).await;
+    for frame in &shown {
+        check_picture(frame, SIZE);
+    }
+    assert!(
+        shown
+            .windows(2)
+            .all(|pair| pair[1].frame_seq > pair[0].frame_seq)
+    );
     party.server.shutdown().await;
 }

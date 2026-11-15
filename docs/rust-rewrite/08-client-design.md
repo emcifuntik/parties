@@ -238,12 +238,66 @@ not in it yet. What the documents left open and the crate settles:
   frames themselves to the limits ([06](06-server-design.md) section
   6.2): a frame over the bitrate or the frame rate by more than a
   quarter, measured over two seconds and one second, is stopped with
-  `LIMIT_EXCEEDED`. A share that keeps to its own clamp stays under
-  that. **Open:** a frame stopped that way is counted
-  (`VideoCounters::frames_refused`) and answered with a keyframe like
-  any frame that failed, but the share does not lower its target for
-  it, so an encoder that overshoots its target for long keeps losing
-  frames. No test makes the server refuse a frame of a real share.
+  `LIMIT_EXCEEDED`, as is a frame higher than allowed or not what the
+  track announced, and after a refusal every delta frame until a keyframe
+  passes. A share that keeps to its own clamp stays under that.
+- **A share whose frames are refused all the same** (an encoder that
+  makes more than its target, frames that arrive in a burst) holds, sends
+  one keyframe, and lowers its rate. It hears of a refusal in two ways:
+  the stop of the frame's stream, which arrives only while the frame is
+  not acknowledged whole, and the event `FramesRefused`
+  ([03](03-protocol-v2.md) section 6.3), which always arrives, the first
+  of a track at once and at most one a second after that. Both name the
+  frame by its sequence number, and a refusal is answered once whichever
+  is heard first; an event for a track the session does not publish is
+  counted and ignored. A server that sends no such event leaves the
+  stops.
+  - *One hold, one keyframe.* A refused frame is not a lost frame: it is
+    counted apart (`VideoCounters::frames_refused`) and does not make the
+    next frame a keyframe, which the server would refuse too. The
+    pipeline sends nothing for one second (the window of the server's
+    frame-rate check, in which its bitrate check regains more than a
+    second of the limit), then one keyframe, however many frames were
+    refused; that keyframe also answers the viewers' requests of its
+    second. A refusal within two seconds after it doubles the next hold,
+    up to four seconds. A frame the network lost is answered as before,
+    with a keyframe on the next frame.
+  - *Down.* Each hold lowers the share's ceiling to seven tenths: the
+    bitrate, or the frame rate when that is what was over, down to
+    200 kbit/s and 5 frames a second. What was over is what the server
+    said in `FramesRefused`: the frame rate, the bitrate, or the size
+    (the height or the announced format: the encoder is being replaced
+    already, nothing is lowered). The share's own count adds what the
+    server's one reason leaves out: more bits in the two seconds before
+    the refusal than the roles allow, or more frames in the second
+    before it, lower that ceiling too. The server's word decides where
+    the share's count cannot: the server counts frames as they arrive,
+    and frames that waited behind a stall arrive in a burst that the
+    share's count does not show. Without the server's word (an older
+    server, or an event that came later than 300 ms after a stop) the
+    share's count decides alone: more frames is the frame rate, a
+    stopped frame that is higher than the roles allow now or no longer
+    the announced format is the size, and anything else, also nothing
+    at all, is the bitrate.
+  - *Up.* After 30 s without a refusal a lowered ceiling rises by an
+    eighth of the configured one, never above the clamp of the role
+    limits. A refusal that follows a rise doubles that wait, up to eight
+    minutes, so a share whose encoder always overshoots settles under
+    the limit and probes rarely.
+  - *The end.* A share that is refused three times in a row with nothing
+    left to lower cannot get under the limit and ends with
+    `ShareEnd::Limit`: viewers of a share that only holds would see a
+    still picture with no reason given. Before that the share's state
+    does not change; the current ceiling is in the diagnostics next to
+    the configured one (`VideoDiagnostics::ceilings`).
+  - *How soon.* The first refusal of a track is told within a round
+    trip; one that follows an event within a second is told when that
+    second is over, so at the latest a second, the server's tick of
+    100 ms and a round trip after the frame was refused. The stop alone
+    would not do: a frame of a few packets on a fast path is
+    acknowledged before the server has looked at its header (in the
+    tests one stop in 250 refusals was seen on loopback with frames of
+    6 kB, and every one behind an uplink of 4 Mbit/s).
 - **The codec of a share** is the one the user prefers when every other
   member of the room lists it in `decode_codecs`, otherwise the best one all
   of them list, and H.264 when they have nothing in common or a member lists
@@ -266,9 +320,10 @@ not in it yet. What the documents left open and the crate settles:
   opens a stream for every outgoing frame and one accepts the incoming ones;
   the session task publishes, subscribes and announces. What becomes of a
   frame that was sent is reported to its pipeline exactly once: delivered
-  when the peer acknowledged the whole stream, failed otherwise, also when
-  the frame was dropped before a stream was opened for it. A failure makes
-  the next frame a keyframe.
+  when the peer acknowledged the whole stream, refused when the server
+  stopped it for a role limit, failed otherwise, also when the frame was
+  dropped before a stream was opened for it. A failure makes the next
+  frame a keyframe; a refusal is answered with a hold (above).
 - **What a client drops** of received video, and counts: a frame of a track
   the user does not watch or no stream of the room has, turned away after
   its header; a frame longer than a frame stream may be; a frame beyond the
@@ -287,7 +342,9 @@ not in it yet. What the documents left open and the crate settles:
   (`SubscriberChanged` is sent to the publisher only). The wire announces no
   frame rate. Per stream the statistics of the pipelines (size, frame rates,
   bitrate, codec and whether hardware, drops, keyframes, delays, freezes) are
-  published beside the state, at most every 500 ms.
+  published beside the state, at most every 500 ms, and with them for each
+  share its current ceiling of bitrate and frame rate next to the
+  configured one.
 
 - **The server query asks two things, and only while somebody asks.**
   ([03](03-protocol-v2.md) section 8.) The saved parties the engine has no

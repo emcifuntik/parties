@@ -21,6 +21,7 @@ use parties_core::{
     Update, VideoControl, VideoCounters, VideoError, VideoHost, VideoSources, WatchState,
 };
 use parties_encdec::CodecSet;
+use parties_identity::JoinLink;
 use parties_proto::bytes::Bytes;
 use parties_proto::codes::CloseCode;
 use parties_proto::ids::TrackId;
@@ -28,12 +29,14 @@ use parties_proto::media::video::{
     VideoCodecId, VideoFlags, VideoFrameHeader, VideoLayer, VideoStreamHeader,
 };
 use parties_proto::media::{KeyframeReason, KeyframeRequest};
-use parties_proto::v2::VideoCodec;
+use parties_proto::v2::{StatusCode, VideoCodec};
+use parties_testkit::relay::{ImpairedRelay, LinkImpairment};
 use parties_transport::Connection;
 use parties_video::Codecs;
 use parties_video::stream_audio::{
     StreamAudioCapture, StreamAudioError, StreamAudioProvider, StreamAudioScope,
 };
+use support::greedy::{Appetite, greedy_host};
 use support::room::RoomServer;
 use support::{Client, LOBBY, soon, wait_for};
 
@@ -50,7 +53,12 @@ struct Seat {
 impl Seat {
     /// A member in the lobby.
     async fn in_lobby(client: Client, server: &RoomServer) -> Self {
-        let session = client.join_link(&server.link()).await;
+        Self::in_lobby_through(client, &server.link()).await
+    }
+
+    /// A member in the lobby who reaches the server through `link`.
+    async fn in_lobby_through(client: Client, link: &JoinLink) -> Self {
+        let session = client.join_link(link).await;
         let handle = client.engine.session(session).expect("the session");
         let reader = client.reader(session);
         let user_id = handle.state().user_id;
@@ -567,6 +575,228 @@ async fn a_share_that_is_stopped_while_its_source_opens_never_goes_live() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_share_that_is_stopped_while_its_track_is_asked_for_gives_the_track_back() {
+    let server = RoomServer::start(70, "Night Shift");
+    let opened = Arc::new(AtomicU32::new(0));
+    let host = VideoHost::new(
+        Codecs::software(),
+        CodecSet::of(parties_encdec::Codec::H264),
+        SlowSources {
+            delay: Duration::ZERO,
+            opened: Arc::clone(&opened),
+        },
+    );
+    let mut mila = Seat::in_lobby(Client::with_video(71, host), &server).await;
+    let session = mila.session;
+    let start = |seat: &Seat| {
+        let video = seat.video();
+        tokio::spawn(async move {
+            video
+                .share(session, pattern(ShareKind::Screen), settings())
+                .await
+        })
+    };
+    let held = |count: usize| {
+        let server = &server;
+        soon(async move {
+            while server.held_tracks() != count {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+    };
+
+    // The server takes its time over `PublishTrack`. The share is a row
+    // that starts, and has no track yet.
+    server.hold_tracks(true);
+    let starting = start(&mila);
+    held(1).await;
+    let state = mila
+        .wait(|state| state.shares.get(ShareKind::Screen).is_some())
+        .await;
+    let share = state.shares.get(ShareKind::Screen).expect("the share");
+    assert_eq!((share.phase, share.track_id), (SharePhase::Starting, None));
+
+    // The user stops before the answer: the call that started the share
+    // returns, and the row goes.
+    soon(mila.video().stop_share(session, ShareKind::Screen))
+        .await
+        .expect("stopped");
+    assert_eq!(
+        soon(starting).await.expect("the call returns"),
+        Err(VideoError::Stopped)
+    );
+    mila.wait(|state| state.shares.is_empty()).await;
+    // There is nothing to stop now, and no second share of the kind while
+    // the track of the first is on its way: the server never counts two.
+    assert_eq!(
+        soon(mila.video().stop_share(session, ShareKind::Screen)).await,
+        Err(VideoError::NotSharing)
+    );
+    assert_eq!(mila.share(ShareKind::Screen).await, Err(VideoError::Busy));
+    assert_eq!(server.held_tracks(), 1, "nothing more was asked");
+
+    // The server gives the track. It is nobody's: the client hands it
+    // back at once, and starts nothing for it.
+    server.hold_tracks(false);
+    soon(async {
+        while server.video_requests(mila.user_id).unpublished == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert!(server.video_tracks(mila.user_id).is_empty());
+    mila.wait(|state| state.shares.is_empty() && state.streams.is_empty())
+        .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let requests = server.video_requests(mila.user_id);
+    assert_eq!(
+        (requests.published, requests.unpublished, requests.announced),
+        (1, 1, 0)
+    );
+    assert_eq!(opened.load(Ordering::SeqCst), 0, "no source was opened");
+    let state = mila.handle.state();
+    assert!(state.shares.is_empty() && state.streams.is_empty());
+    assert_eq!(
+        mila.handle.video_diagnostics().counters,
+        VideoCounters::default(),
+        "no frame was made"
+    );
+
+    // The same with a server that refuses in the end: there is no track
+    // to hand back, and the kind is free again all the same.
+    server.hold_tracks(true);
+    let starting = start(&mila);
+    held(1).await;
+    soon(mila.video().stop_share(session, ShareKind::Screen))
+        .await
+        .expect("stopped");
+    assert_eq!(
+        soon(starting).await.expect("the call returns"),
+        Err(VideoError::Stopped)
+    );
+    server.refuse_tracks(Some(StatusCode::LimitExceeded));
+    server.hold_tracks(false);
+    server.refuse_tracks(None);
+
+    // The next share goes live, as if nothing had been.
+    soon(async {
+        loop {
+            match mila.share(ShareKind::Screen).await {
+                // The refusal is still on its way.
+                Err(VideoError::Busy) => tokio::time::sleep(Duration::from_millis(10)).await,
+                shared => break shared.expect("the share goes live"),
+            }
+        }
+    })
+    .await;
+    let track = mila.track(ShareKind::Screen);
+    assert_eq!(opened.load(Ordering::SeqCst), 1);
+    let requests = server.video_requests(mila.user_id);
+    assert_eq!((requests.published, requests.unpublished), (2, 1));
+    assert_eq!(server.video_tracks(mila.user_id)[0].id, track);
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_announcement_that_does_not_get_through_is_made_again() {
+    let server = RoomServer::start(72, "Night Shift");
+    let mila = Seat::in_lobby(Client::new(73), &server).await;
+    let user = mila.user_id;
+    let announced = || server.video_requests(user).announced;
+    let until_announced = |count: u32| {
+        let announced = &announced;
+        soon(async move {
+            while announced() < count {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+    };
+
+    // The server says to wait, twice, when the share announces the codec
+    // and the size of its first frame.
+    server.refuse_announcements(2, StatusCode::RateLimited);
+    mila.share(ShareKind::Screen).await.expect("shared");
+    let track = mila.track(ShareKind::Screen);
+    until_announced(1).await;
+    let first = std::time::Instant::now();
+
+    // The encoder goes on making frames, and none of them leaves: the
+    // server was not told what they are. The announcement is not made
+    // again for every frame: the second one waits a second.
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(announced(), 1);
+    let counters = mila.handle.video_diagnostics().counters;
+    assert_eq!(counters.frames_delivered, 0);
+    assert!(counters.frames_unannounced >= 10, "{counters:?}");
+    assert_eq!(server.video_tracks(mila.user_id)[0].codec, 0);
+
+    // The second is refused as well; the third gets through, two seconds
+    // after the first, and the frames flow.
+    until_announced(3).await;
+    assert!(
+        first.elapsed() >= Duration::from_millis(1_900),
+        "three announcements within {:?}",
+        first.elapsed()
+    );
+    mila.counters(|counters| counters.frames_delivered >= 10)
+        .await;
+    let listed = &server.video_tracks(mila.user_id)[0];
+    assert_eq!(
+        (listed.id, listed.codec, listed.width, listed.height),
+        (track, VideoCodec::H264 as i32, SIZE.0, SIZE.1)
+    );
+    assert_eq!(announced(), 3, "what got through is not announced again");
+
+    // A refusal for good: the encoder changes its size, and the server
+    // will not have it. The frames of that size never leave, the share
+    // stays, and nothing is asked again.
+    server.refuse_announcements(1, StatusCode::Invalid);
+    let half = ShareSettings {
+        scale: Scale::Half,
+        ..settings()
+    };
+    soon(
+        mila.video()
+            .update_share(mila.session, ShareKind::Screen, half),
+    )
+    .await
+    .expect("a running share takes new settings");
+    until_announced(4).await;
+    // What was on its way at the full size arrives, and the counters are
+    // sampled twice a second.
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    let before = mila.handle.video_diagnostics().counters;
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    let after = mila.handle.video_diagnostics().counters;
+    assert_eq!(after.frames_delivered, before.frames_delivered);
+    assert!(after.frames_unannounced > before.frames_unannounced + 10);
+    assert_eq!(announced(), 4);
+    assert_eq!(
+        mila.handle
+            .state()
+            .shares
+            .get(ShareKind::Screen)
+            .map(|share| share.phase),
+        Some(SharePhase::Live)
+    );
+    let listed = &server.video_tracks(mila.user_id)[0];
+    assert_eq!((listed.width, listed.height), SIZE, "as announced before");
+
+    // Back at the size the server knows: the frames flow again without a
+    // word, because that format is the one it confirmed.
+    soon(
+        mila.video()
+            .update_share(mila.session, ShareKind::Screen, settings()),
+    )
+    .await
+    .expect("a running share takes new settings");
+    mila.counters(|counters| counters.frames_delivered > after.frames_delivered + 10)
+        .await;
+    assert_eq!(announced(), 4);
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn what_a_session_cannot_do_is_refused_with_its_reason() {
     let server = RoomServer::start(68, "Night Shift");
     let mut mila = Seat::in_lobby(Client::new(69), &server).await;
@@ -633,5 +863,162 @@ async fn what_a_session_cannot_do_is_refused_with_its_reason() {
         Err(VideoError::NoSuchSession)
     );
     assert!(video.frames(session, own).is_none());
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_server_that_only_stops_the_stream_is_answered_from_the_shares_own_numbers() {
+    // A server from before the `FramesRefused` event: all it says of a
+    // refused frame is the stop of its stream. The share's frames are
+    // 6 kB long and its uplink carries 4 Mbit/s, so that the stop arrives
+    // while the frame is still on its way.
+    let server = RoomServer::start(74, "Night Shift");
+    let relay = ImpairedRelay::start(server.address, 75).expect("a relay on loopback");
+    relay.set_uplink(LinkImpairment::impair(0.0, 10, 0, 4_000_000.0));
+    relay.set_downlink(LinkImpairment::impair(0.0, 10, 0, 0.0));
+    let (host, _told) = greedy_host(Appetite::Fixed(1_500_000));
+    let mila = Seat::in_lobby_through(
+        Client::with_video(75, host),
+        &server.link_at(relay.front_addr()),
+    )
+    .await;
+    let roomy = ShareSettings {
+        bitrate_bps: 2_000_000,
+        ..settings()
+    };
+    soon(
+        mila.video()
+            .share(mila.session, pattern(ShareKind::Screen), roomy),
+    )
+    .await
+    .expect("shared");
+    let before = mila
+        .counters(|counters| counters.frames_delivered >= 30)
+        .await;
+    assert_eq!(before.frames_refused, 0);
+    let stats = || {
+        mila.handle
+            .video_diagnostics()
+            .sent(ShareKind::Screen)
+            .map(|sent| sent.stats)
+            .expect("the share runs")
+    };
+    let keyframes_before = stats().keyframes_sent;
+
+    // The server stops one frame.
+    server.stop_frames(1);
+    let after = mila.counters(|counters| counters.frames_refused >= 1).await;
+    // The share holds, and lowers its bitrate: by its own count it sent
+    // less than the roles allow, no more frames than they allow, and the
+    // frame was what the track announces, so the bitrate it is.
+    let ceiling = soon(async {
+        loop {
+            let sample = mila.handle.video_diagnostics();
+            if let Some(ceiling) = sample.ceiling(ShareKind::Screen)
+                && ceiling.held_back()
+            {
+                return *ceiling;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert_eq!(
+        (ceiling.bitrate_bps, ceiling.fps, ceiling.refusals),
+        (1_400_000, 30, 1)
+    );
+    // One keyframe after the hold, and the frames flow again.
+    let resumed = mila
+        .counters(|counters| counters.frames_delivered >= after.frames_delivered + 30)
+        .await;
+    let stats = stats();
+    println!("stopped: {resumed:?}");
+    println!("stopped: {stats:?}");
+    assert_eq!(stats.refusal_episodes, 1);
+    assert_eq!(stats.keyframes_sent, keyframes_before + 1);
+    assert!(!stats.holding);
+    // Nothing was told: this server has no such event.
+    assert_eq!(
+        (
+            resumed.frames_refused,
+            resumed.frames_refused_told,
+            resumed.refusal_events,
+            resumed.refusal_events_unknown
+        ),
+        (1, 0, 0, 0)
+    );
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn refused_frames_of_a_track_that_is_not_shared_are_counted_and_ignored() {
+    let server = RoomServer::start(76, "Night Shift");
+    let mila = Seat::in_lobby(Client::new(77), &server).await;
+    let mut jonas = Seat::in_lobby(Client::new(78), &server).await;
+    mila.share(ShareKind::Screen).await.expect("shared");
+    let track = mila.track(ShareKind::Screen);
+    mila.counters(|counters| counters.frames_delivered >= 10)
+        .await;
+    // Jonas watches: the counters of a session are sampled while it shares
+    // or watches something.
+    jonas.wait(|state| state.streams.contains(track)).await;
+    soon(jonas.video().watch(jonas.session, track))
+        .await
+        .expect("watched");
+
+    // The server gets its publishers wrong: it tells the watcher, and it
+    // tells the publisher of a track it does not have.
+    let refused = |track_id: u32| {
+        parties_proto::v2::event::Body::FramesRefused(parties_proto::v2::FramesRefused {
+            track_id,
+            reason: parties_proto::v2::FrameRefusalReason::Bitrate as i32,
+            count: 5,
+            last_frame_seq: 5,
+        })
+    };
+    server.tell(jonas.user_id, refused(track));
+    server.tell(mila.user_id, refused(9_999));
+    jonas
+        .counters(|counters| counters.refusal_events_unknown == 1)
+        .await;
+    let counted = mila
+        .counters(|counters| counters.refusal_events_unknown == 1)
+        .await;
+    assert_eq!(
+        (counted.refusal_events, counted.frames_refused_told),
+        (0, 0)
+    );
+    // Nothing came of it: the share runs at its clamp and never held.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let sample = mila.handle.video_diagnostics();
+    let ceiling = sample.ceiling(ShareKind::Screen).expect("the ceiling");
+    assert!(!ceiling.held_back() && ceiling.refusals == 0, "{ceiling:?}");
+    let stats = sample.sent(ShareKind::Screen).expect("the share").stats;
+    assert_eq!((stats.refusal_episodes, stats.holding), (0, false));
+
+    // The same event for the track she shares is taken: the share holds
+    // and lowers its bitrate, although no stream of it was ever stopped.
+    server.tell(mila.user_id, refused(track));
+    let counted = mila.counters(|counters| counters.refusal_events == 1).await;
+    assert_eq!(
+        (counted.frames_refused_told, counted.frames_refused),
+        (5, 0)
+    );
+    let ceiling = soon(async {
+        loop {
+            let sample = mila.handle.video_diagnostics();
+            if let Some(ceiling) = sample.ceiling(ShareKind::Screen)
+                && ceiling.held_back()
+            {
+                return *ceiling;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert_eq!(
+        (ceiling.bitrate_bps, ceiling.fps, ceiling.refusals),
+        (700_000, 30, 1)
+    );
     server.shutdown().await;
 }

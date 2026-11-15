@@ -158,6 +158,16 @@
 //!   clamped, the picture is scaled under the height; the server refuses
 //!   a member without the permission, and one that shares as many streams
 //!   as its roles allow.
+//! - **A share whose frames the server refuses backs off.** The server
+//!   holds the frames themselves to the limits, and tells the publisher
+//!   of what it refused (`FramesRefused`, and the stop of the frame's
+//!   stream when that arrives in time). The share then sends nothing for
+//!   a second or more, goes on from one keyframe, and lowers the ceiling
+//!   of its bitrate or of its frame rate to seven tenths; the ceiling
+//!   rises again when the refusals stop, never above what the limits
+//!   leave, and is in the diagnostics next to the configured one
+//!   ([`ShareCeiling`]). A share that cannot get under the limit ends
+//!   with [`ShareEnd::Limit`].
 //! - **A format is announced before it is sent.** The first frame of an
 //!   encoder names its codec and size; the session tells the server
 //!   (`UpdateTrack`) and sends frames of that format only once the server
@@ -411,8 +421,8 @@ pub use transfer::{
     NewUpload, Transfer, TransferError, TransferId, TransferKind, TransferStatus, UploadSource,
 };
 pub use video::{
-    AppliedSettings, FramePicture, SentStream, Share, ShareEnd, ShareKind, SharePhase,
-    ShareSettings, ShareSource, ShareTargets, SyntheticPattern, SyntheticTarget, VideoControl,
-    VideoCounters, VideoDiagnostics, VideoError, VideoFrames, VideoHost, VideoSources, VideoStream,
-    WatchState, WatchedStream,
+    AppliedSettings, FramePicture, SentStream, Share, ShareCeiling, ShareEnd, ShareKind,
+    SharePhase, ShareSettings, ShareSource, ShareTargets, SyntheticPattern, SyntheticTarget,
+    VideoControl, VideoCounters, VideoDiagnostics, VideoError, VideoFrames, VideoHost,
+    VideoSources, VideoStream, WatchState, WatchedStream,
 };

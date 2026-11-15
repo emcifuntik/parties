@@ -662,6 +662,25 @@ impl World {
         self.finish()
     }
 
+    /// The network part refused frames of a video track for a limit of its
+    /// publisher's roles (`net::police`): the session that publishes the
+    /// track is told with a `FramesRefused` event, and nobody else. A
+    /// track that ended meanwhile, or that is not `publisher`'s, tells
+    /// nobody.
+    pub fn frames_refused(
+        &mut self,
+        publisher: SessionId,
+        track: TrackId,
+        reason: v2::FrameRefusalReason,
+        count: u32,
+        last_frame_seq: u32,
+        now: Timestamp,
+    ) -> Outcome {
+        self.begin(now);
+        self.emit_frames_refused(publisher, track, reason, count, last_frame_seq);
+        self.finish()
+    }
+
     /// Carries out what became due by `now` without a request. See
     /// [`World::next_deadline`].
     pub fn tick(&mut self, now: Timestamp) -> Outcome {

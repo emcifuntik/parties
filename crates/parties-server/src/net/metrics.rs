@@ -22,7 +22,8 @@
 //! | `parties_audio_dropped_total{reason}` | counter | Audio datagrams dropped: `unrouted`, `rate`, `malformed` |
 //! | `parties_video_forwarded_total` | counter | Video frames forwarded, per viewer |
 //! | `parties_video_rejected_total` | counter | Frame streams refused or dropped on the way in |
-//! | `parties_video_limited_total{limit}` | counter | Frames refused for a role limit: `bitrate`, `frame_rate`, `height` |
+//! | `parties_video_limited_total{limit}` | counter | Frames refused for a role limit: `bitrate`, `frame_rate`, `height`, `announced` |
+//! | `parties_video_refusal_events_total` | counter | `FramesRefused` events handed to the world for a publisher: at most one per track and second |
 //! | `parties_transfers` | gauge | Transfer streams open |
 //! | `parties_transfers_total{result}` | counter | Transfer streams `started` and `refused` |
 //! | `parties_outbox_overflows_total` | counter | Sessions closed because their outbox overflowed |
@@ -338,6 +339,12 @@ pub(crate) fn render(shared: &Shared, gauges: &Gauges, queries: &QueryStats) -> 
             load(&counters.video_limited[reason.index()]),
         );
     }
+    text.single(
+        "parties_video_refusal_events_total",
+        "counter",
+        "FramesRefused events handed to the world for a publisher.",
+        load(&counters.video_refusal_events),
+    );
 
     text.single(
         "parties_transfers",

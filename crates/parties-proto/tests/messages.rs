@@ -6,10 +6,11 @@ mod common;
 use common::hex;
 use parties_proto::prost::Message;
 use parties_proto::v2::{
-    AuthOk, AuthRefusal, AuthRefusalReason, AuthResult, ClientFrame, ClientHandshake, Event, Hello,
-    HierarchyRule, JoinVoice, LimitCaps, Overwrite, PublishTrackResult, Response, ServerFrame,
-    ServerHandshake, SetVoiceState, Status, StatusCode, Track, TrackKind, TrackUnpublished,
-    VideoCodec, auth_result, client_frame, event, overwrite, response,
+    AuthOk, AuthRefusal, AuthRefusalReason, AuthResult, ClientFrame, ClientHandshake, Event,
+    FrameRefusalReason, FramesRefused, Hello, HierarchyRule, JoinVoice, LimitCaps, Overwrite,
+    PublishTrackResult, Response, ServerFrame, ServerHandshake, SetVoiceState, Status, StatusCode,
+    Track, TrackKind, TrackUnpublished, VideoCodec, auth_result, client_frame, event, overwrite,
+    response,
 };
 
 #[track_caller]
@@ -149,6 +150,22 @@ fn server_frame_golden_bytes() {
     });
     // ServerFrame.event = 2; Event.seq = 1; track_unpublished = 35 (9a 02).
     assert_golden(&event, &hex("12 07 08 2a 9a 02 02 08 05"));
+
+    let refused = ServerFrame::from(Event {
+        seq: 43,
+        body: Some(event::Body::FramesRefused(FramesRefused {
+            track_id: 5,
+            reason: FrameRefusalReason::FrameRate.into(),
+            count: 12,
+            last_frame_seq: 300,
+        })),
+    });
+    // frames_refused = 37 (aa 02); track_id = 1, reason = 2, count = 3,
+    // last_frame_seq = 4 (300 is ac 02).
+    assert_golden(
+        &refused,
+        &hex("12 0e 08 2b aa 02 09 08 05 10 02 18 0c 20 ac 02"),
+    );
 
     let response = ServerFrame::from(Response {
         request_id: 7,

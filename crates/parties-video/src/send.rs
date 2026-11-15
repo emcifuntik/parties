@@ -30,10 +30,16 @@
 //!   [`ENCODER_REINIT_MIN_INTERVAL_US`]. A new encoder starts at the
 //!   controller's adapted bitrate, so a decrease survives a re-creation.
 //! - **Keyframes** are forced for a new encoder, after a frame was lost on
-//!   the sender's side (a failed encode, a refused send: the controller's
-//!   request), and for viewers' requests, at most one per second
-//!   ([`crate::keyframe`]). The encoders send no periodic keyframes beyond
-//!   the long safety interval.
+//!   the sender's side (a failed encode, a send that did not go out: the
+//!   controller's request), and for viewers' requests, at most one per
+//!   second ([`crate::keyframe`]). The encoders send no periodic keyframes
+//!   beyond the long safety interval.
+//! - **A frame the server refused** for a limit of the publisher's roles
+//!   is not a lost frame (this is new in 2.0: the C++ server enforced no
+//!   limits). The pipeline holds, sends nothing for a second or more, and
+//!   then one keyframe ([`crate::refusal`]); the send controller is not
+//!   told of congestion. Lowering the target is the owner's part, which
+//!   counts the holds ([`SendHandle::refusal_episodes`]).
 //! - **`frame_seq`** starts at 0 with the pipeline and is never reset while
 //!   it runs: a re-created encoder continues the sequence (a reset would
 //!   look like a backward jump to every viewer's reorder buffer). A frame
@@ -64,7 +70,7 @@
 //!   even), and the scale setting does not apply to them. The C++ scales
 //!   them with a shader before the encoder.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
@@ -91,12 +97,13 @@ use crate::limits::{
 };
 use crate::meter::{DurationMeter, RateMeter};
 use crate::pacing::FramePacer;
+use crate::refusal::{HoldDecision, RefusalHold};
 use crate::sizing::{Scale, encode_size, even, scale_i420};
 use crate::source::{CapturedFrame, SourceError, SourceRequest, VideoSource};
 use crate::stats::{SendDrop, SendDrops, SendStats};
 use crate::sync::{LatestSlot, lock, spawn_counted};
 use crate::transport::{
-    CompletionCounters, FrameCompletion, FrameTransport, OutgoingFrame, pack_prefix,
+    CompletionCounters, FrameCompletion, FrameTransport, NewestSeq, OutgoingFrame, pack_prefix,
 };
 
 /// The floor of a camera's adapted bitrate: a webcam stays watchable far
@@ -201,6 +208,14 @@ struct SendShared {
     keyframe_wanted: AtomicBool,
     keyframe_requests: AtomicU64,
     keyframe_requests_coalesced: AtomicU64,
+    /// How often the pipeline began to hold after a refusal.
+    refusal_episodes: AtomicU64,
+    /// When it last began to ([`now_us`]).
+    refusal_episode_us: AtomicI64,
+    /// The newest frame the server reported as refused
+    /// ([`SendHandle::on_refusal_reported`]) that the encode thread has
+    /// not looked at.
+    reported_refused: NewestSeq,
 
     // The capture thread's counters.
     frames_paced: AtomicU64,
@@ -305,6 +320,37 @@ impl SendHandle {
         *lock(&self.shared.stats)
     }
 
+    /// How often the pipeline began to hold because the server refused its
+    /// frames for a limit of the publisher's roles ([`crate::refusal`]).
+    /// Current at once, unlike the statistics: the owner reads it to lower
+    /// the target bitrate or the frame rate while the pipeline holds, so
+    /// that the keyframe after the hold is encoded at the lower rate.
+    #[must_use]
+    pub fn refusal_episodes(&self) -> u64 {
+        self.shared.refusal_episodes.load(Ordering::Acquire)
+    }
+
+    /// When the pipeline last began to hold, on [`now_us`]: what the
+    /// owner had sent by then is what the refusal was about.
+    #[must_use]
+    pub fn refusal_episode_us(&self) -> i64 {
+        self.shared.refusal_episode_us.load(Ordering::Acquire)
+    }
+
+    /// The server reported that it refused frames of the track for a limit
+    /// of the publisher's roles, the newest of them with this `frame_seq`
+    /// (the `FramesRefused` event, `docs/rust-rewrite/03-protocol-v2.md`
+    /// section 6.3). It is answered like a frame whose stream was seen to
+    /// be stopped ([`FrameCompletion::refused`]), and counted once with
+    /// it: a report of frames from before the keyframe of the hold that
+    /// runs, or while the pipeline holds, changes nothing
+    /// ([`crate::refusal`]). The report always arrives; the stop only
+    /// while the frame is not acknowledged whole.
+    pub fn on_refusal_reported(&self, last_frame_seq: u32) {
+        self.shared.reported_refused.note(last_frame_seq);
+        self.shared.slot.wake();
+    }
+
     /// Why the source stopped, if it did. The share is over then; the
     /// engine stops the pipeline.
     #[must_use]
@@ -358,6 +404,9 @@ impl SendPipeline {
             keyframe_wanted: AtomicBool::new(false),
             keyframe_requests: AtomicU64::new(0),
             keyframe_requests_coalesced: AtomicU64::new(0),
+            refusal_episodes: AtomicU64::new(0),
+            refusal_episode_us: AtomicI64::new(0),
+            reported_refused: NewestSeq::default(),
             frames_paced: AtomicU64::new(0),
             drops_pacing: AtomicU64::new(0),
             drops_too_small: AtomicU64::new(0),
@@ -522,7 +571,11 @@ struct SendCore {
     force_keyframe: bool,
     /// The bitrate the encoder runs at, as last published by the controller.
     bitrate_bps: u32,
+    /// The ceiling the controller adapts below, as last asked for.
+    target_bps: u32,
     frame_seq: u32,
+    /// The answer to frames the server refused for a limit.
+    refusal: RefusalHold,
 
     drops: SendDrops,
     frames_sent: u64,
@@ -543,7 +596,8 @@ impl SendCore {
         codecs: Codecs,
         transport: Box<dyn FrameTransport>,
     ) -> Self {
-        let mut controller = VideoSendController::new(config.controller_config());
+        let controller_config = config.controller_config();
+        let mut controller = VideoSendController::new(controller_config);
         let bitrate_bps = controller
             .take_bitrate_update()
             .unwrap_or_else(|| controller.bitrate_bps())
@@ -562,7 +616,9 @@ impl SendCore {
             consecutive_failures: 0,
             force_keyframe: true,
             bitrate_bps,
+            target_bps: controller_config.target_bitrate_bps,
             frame_seq: 0,
+            refusal: RefusalHold::new(),
             drops: SendDrops::default(),
             frames_sent: 0,
             keyframes_sent: 0,
@@ -579,19 +635,35 @@ impl SendCore {
     /// Takes what the transport and the engine reported, ticks the
     /// controller and applies its bitrate decision.
     fn feedback(&mut self, shared: &SendShared, now: i64) {
-        let (completed, failed) = shared.counters.take();
-        if completed > 0 {
+        let done = shared.counters.take();
+        if done.bytes > 0 {
             self.controller
-                .on_completed(usize::try_from(completed).unwrap_or(usize::MAX));
+                .on_completed(usize::try_from(done.bytes).unwrap_or(usize::MAX));
         }
-        for _ in 0..failed {
+        for _ in 0..done.failed {
             self.controller.on_send_failed();
         }
-        self.drops.add_n(SendDrop::SendFailed, failed);
+        self.drops.add_n(SendDrop::SendFailed, done.failed);
+        // A frame the server refused for a limit: its bytes are accounted
+        // for above, and that is all the controller hears of it. The path
+        // carried the frame; the answer is a hold and one keyframe.
+        self.drops.add_n(SendDrop::Refused, done.refused);
+        // The stops the transport saw, and what the server reported: the
+        // same frames, mostly, and one episode whichever comes first.
+        for newest in [done.newest_refused, shared.reported_refused.take()]
+            .into_iter()
+            .flatten()
+        {
+            if self.refusal.on_refused(newest, now) {
+                shared.refusal_episode_us.store(now, Ordering::Release);
+                shared.refusal_episodes.fetch_add(1, Ordering::AcqRel);
+            }
+        }
         if let Some(sample) = lock(&shared.connection_stats).take() {
             self.controller.on_connection_stats(now, &sample);
         }
         if let Some(target) = lock(&shared.pending_target_bps).take() {
+            self.target_bps = target;
             self.controller.set_target_bitrate(target);
         }
         self.controller.tick(now);
@@ -621,6 +693,19 @@ impl SendCore {
 
     /// One captured frame, from admission to the transport.
     fn process(&mut self, shared: &SendShared, captured: CapturedFrame, now: i64) {
+        // After a refusal nothing is encoded until the hold is over: the
+        // server would refuse it, and the first frame after the hold is a
+        // keyframe anyway.
+        match self.refusal.decide(now) {
+            HoldDecision::Hold => {
+                self.drops.add(SendDrop::LimitHold);
+                return;
+            }
+            // Asked for until a frame reaches the encoder, also when this
+            // one does not (admission, no encoder).
+            HoldDecision::Keyframe => self.force_keyframe = true,
+            HoldDecision::Send => {}
+        }
         if !self.controller.admit_frame() {
             self.drops.add(SendDrop::Admission);
             return;
@@ -675,7 +760,13 @@ impl SendCore {
             Ok(Some(encoded)) => {
                 self.consecutive_failures = 0;
                 let info = active.info;
-                self.send(encoded, info, finished);
+                if let Some(keyframe_seq) = self.send(encoded, info, finished)
+                    && self.refusal.on_keyframe_sent(keyframe_seq, finished)
+                {
+                    // The keyframe of a hold answers the viewers' requests
+                    // of this second as well.
+                    lock(&shared.keyframe_gate).note_forced(finished);
+                }
             }
             Ok(None) => {
                 self.consecutive_failures = 0;
@@ -773,8 +864,9 @@ impl SendCore {
         }
     }
 
-    /// Packs an encoded frame into its stream and hands it over.
-    fn send(&mut self, encoded: EncodedFrame, info: EncoderInfo, now: i64) {
+    /// Packs an encoded frame into its stream and hands it over. Returns
+    /// the sequence number of a keyframe that was handed over.
+    fn send(&mut self, encoded: EncodedFrame, info: EncoderInfo, now: i64) -> Option<u32> {
         let frame_seq = self.frame_seq;
         // Stamped after encode; a frame that cannot be sent keeps its
         // number, so that viewers see the gap.
@@ -800,7 +892,7 @@ impl SendCore {
                 self.drops.add(SendDrop::TooLarge);
                 self.controller.on_encoder_drop();
                 self.force_keyframe = true;
-                return;
+                return None;
             }
         };
         let keyframe = encoded.keyframe;
@@ -811,7 +903,7 @@ impl SendCore {
         self.peak_outstanding = self
             .peak_outstanding
             .max(self.controller.outstanding_bytes());
-        let completion = FrameCompletion::new(Arc::clone(&self.counters), len as u64);
+        let completion = FrameCompletion::new(Arc::clone(&self.counters), len as u64, frame_seq);
         self.transport.send_frame(OutgoingFrame {
             track: self.track,
             header,
@@ -824,6 +916,7 @@ impl SendCore {
             self.keyframes_sent = self.keyframes_sent.saturating_add(1);
         }
         self.sent.add(now, len);
+        keyframe.then_some(frame_seq)
     }
 
     fn publish_stats(&mut self, shared: &SendShared, now: i64, force: bool) {
@@ -869,6 +962,7 @@ impl SendCore {
             width,
             height,
             target_fps: shared.fps.load(Ordering::Acquire),
+            target_bitrate_bps: self.target_bps,
             fps_captured: self.fps_captured,
             fps_sent: self.sent.events_per_s(),
             bitrate_sent_bps: self.sent.bits_per_s(),
@@ -879,6 +973,8 @@ impl SendCore {
             keyframes_sent: self.keyframes_sent,
             keyframe_requests: shared.keyframe_requests.load(Ordering::Acquire),
             keyframe_requests_coalesced: shared.keyframe_requests_coalesced.load(Ordering::Acquire),
+            refusal_episodes: shared.refusal_episodes.load(Ordering::Acquire),
+            holding: self.refusal.holding(),
             drops,
             encode_mean_us: self.encode_time.mean_us(),
             encode_max_us: self.encode_time.max_us(),

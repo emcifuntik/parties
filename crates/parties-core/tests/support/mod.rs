@@ -7,6 +7,7 @@
 //! | [`chat`] | [`chat::ChatServer`]: a server with a chat, files and pictures that answers by itself, and can be made to misbehave |
 //! | [`real`] | [`real::RealServer`]: the real server (`parties-server`), in process, over a world in a temporary directory |
 //! | [`sound`] | Tones for a virtual microphone, and how much of a tone the virtual speakers played |
+//! | [`greedy`] | [`greedy::greedy_host`]: a video host whose encoder makes more than its target, so that a real server refuses frames of a share |
 //!
 //! [`TestServer`] is the transport's server
 //! endpoint and handshake with a script in place of a world: it admits a
@@ -23,6 +24,7 @@
 #![allow(dead_code)]
 
 pub mod chat;
+pub mod greedy;
 pub mod query;
 pub mod real;
 pub mod room;

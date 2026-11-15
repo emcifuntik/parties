@@ -656,7 +656,7 @@ async fn video_frame(
         .or_insert_with(|| VideoPolicer::new(limits, shared.now_us()))
         .check_header(&header.frame, limits, shared.now_us());
     if let Err(reason) = checked {
-        refuse_frame(&shared, reader, reason);
+        refuse_frame(&shared, session, reader, reason);
         return;
     }
     // Read the frame, charging every chunk to the session's ingress budget.
@@ -799,14 +799,33 @@ async fn video_frame(
     }
 }
 
-/// Refuses a frame over a role limit: the publisher learns it from the
-/// stream's `LIMIT_EXCEEDED` (`docs/rust-rewrite/03-protocol-v2.md`
-/// section 2.4).
-fn refuse_frame(shared: &Shared, reader: VideoFrameReader, reason: LimitReason) {
+/// Refuses a frame over a role limit. The publisher learns it from the
+/// stream's `LIMIT_EXCEEDED` when that arrives in time
+/// (`docs/rust-rewrite/03-protocol-v2.md` section 2.4), and always from
+/// the `FramesRefused` event (section 6.3): at once for the first refusal
+/// of a track, and with the media task's tick for what follows within the
+/// interval ([`super::police::RefusalReports`]).
+fn refuse_frame(
+    shared: &Shared,
+    publisher: SessionId,
+    reader: VideoFrameReader,
+    reason: LimitReason,
+) {
     if let Some(counter) = shared.counters.video_limited.get(reason.index()) {
         Counters::add(counter);
     }
+    let header = *reader.header();
     reader.reject(StreamResetCode::LimitExceeded);
+    let report = shared.video().reports.refused(
+        publisher,
+        header.track,
+        reason,
+        header.frame.frame_seq,
+        shared.now_us(),
+    );
+    if let Some(report) = report {
+        shared.report_refusals(&[report]);
+    }
 }
 
 /// Writes one frame to one viewer and waits for its acknowledgement, or

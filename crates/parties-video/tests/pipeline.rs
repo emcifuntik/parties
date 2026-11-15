@@ -653,3 +653,190 @@ fn keyframe_requests_are_coalesced_at_the_sender() {
     // The first keyframe, then one per accepted request.
     assert_eq!(send.keyframes_sent, 3);
 }
+
+#[test]
+fn a_refused_frame_is_answered_with_a_hold_and_one_keyframe() {
+    let track = TrackId(17);
+    let mut session = Session::start(
+        h264_send(track, 30, 1_000_000),
+        software_codecs(),
+        collecting_receive(track),
+        software_codecs(),
+        LinkConfig::clean(59, 10_000),
+        SIZE,
+        60,
+    );
+    session.run_for(Duration::from_secs(1));
+    let before = session.send.stats();
+    assert_eq!(before.keyframes_sent, 1);
+    assert_eq!(before.refusal_episodes, 0);
+
+    // The far end refuses a frame for a limit. Its budget is spent for
+    // 300 ms: a keyframe sent at once, as after a lost frame, would be
+    // refused as well.
+    session.link.refuse_next(300_000);
+    let refused_at = now_us();
+    session.run_for(Duration::from_millis(500));
+    let during = session.send.stats();
+    assert!(during.holding, "the pipeline holds: {during:?}");
+    assert_eq!(session.send.refusal_episodes(), 1);
+    session.run_for(Duration::from_millis(2_500));
+
+    let send = session.send.stats();
+    let link_stats = session.link.stats();
+    let requests = session.relay.count();
+    let shown = session.stop();
+    println!("refused: link {link_stats:?}, {requests} requests");
+    println!("refused: send {send:?}");
+
+    // The frame that was refused and the ones that were on their way
+    // behind it: all of them one episode, answered with one keyframe that
+    // the far end let pass.
+    assert!(
+        (1..=8).contains(&link_stats.refused),
+        "{} frames were refused",
+        link_stats.refused
+    );
+    assert_eq!(link_stats.refused_keyframes, 0, "no keyframe was wasted");
+    assert_eq!(send.drops.get(SendDrop::Refused), link_stats.refused);
+    assert_eq!(send.refusal_episodes, 1);
+    assert_eq!(send.keyframes_sent, 2, "one keyframe for the refusal");
+    assert!(!send.holding);
+    // Nothing was encoded during the hold: a second at 30 frames a second.
+    let held = send.drops.get(SendDrop::LimitHold);
+    assert!((20..=34).contains(&held), "{held} frames were held");
+    // It is not the path's doing: no failure, no congestion, no decrease.
+    assert_eq!(send.drops.get(SendDrop::SendFailed), 0);
+    assert_eq!(send.controller.send_failures, 0);
+    assert_eq!(send.controller.decreases, 0);
+    // The viewer saw nothing broken, froze for about the hold, and went on
+    // from the keyframe without asking for one.
+    assert_in_order(&shown);
+    assert_quality(&shown, "refused");
+    let after: Vec<&Shown> = shown
+        .iter()
+        .filter(|s| s.decoded_at_us > refused_at + 200_000)
+        .collect();
+    let resumed = after.first().expect("pictures after the hold");
+    assert!(resumed.keyframe, "the stream resumes at the keyframe");
+    let frozen_us = resumed.decoded_at_us - refused_at;
+    assert!(
+        (900_000..1_600_000).contains(&frozen_us),
+        "frozen for {frozen_us} us"
+    );
+    assert!(after.len() >= 40, "{} pictures after the hold", after.len());
+    assert!(requests <= 1, "{requests} keyframe requests of the viewer");
+}
+
+#[test]
+fn refusals_that_go_on_cost_one_keyframe_per_hold() {
+    let track = TrackId(18);
+    let mut session = Session::start(
+        h264_send(track, 30, 1_000_000),
+        software_codecs(),
+        collecting_receive(track),
+        software_codecs(),
+        LinkConfig::clean(61, 10_000),
+        SIZE,
+        60,
+    );
+    session.run_for(Duration::from_secs(1));
+    let keyframes_before = session.send.stats().keyframes_sent;
+
+    // The far end refuses everything for eight seconds: a publisher that
+    // does not get under its limit. The holds are 1 s, 2 s and 4 s long,
+    // each followed by one keyframe, which is refused.
+    session.link.set_refuse_all(true);
+    session.run_for(Duration::from_secs(8));
+    let send = session.send.stats();
+    let link_stats = session.link.stats();
+    println!("refusing: link {link_stats:?}");
+    println!("refusing: send {send:?}");
+    let episodes = send.refusal_episodes;
+    assert!((3..=4).contains(&episodes), "{episodes} episodes");
+    // One keyframe per hold that ended, where a keyframe per refused frame
+    // would have been one for each of the frames of eight seconds.
+    let keyframes = send.keyframes_sent - keyframes_before;
+    assert!(
+        (2..=3).contains(&keyframes),
+        "{keyframes} keyframes in eight seconds of refusals"
+    );
+    assert!(
+        link_stats.refused <= 3 * 8 + 6,
+        "{} frames were sent to be refused",
+        link_stats.refused
+    );
+    assert!(send.drops.get(SendDrop::LimitHold) > 150);
+    assert_eq!(send.controller.send_failures, 0);
+
+    // The far end lets frames pass again: the keyframe of the hold that
+    // runs gets through, and the stream is back.
+    session.link.set_refuse_all(false);
+    let open_at = now_us();
+    session.run_for(Duration::from_secs(6));
+    let send = session.send.stats();
+    let shown = session.stop();
+    println!("refusing, after: send {send:?}");
+    assert!(send.refusal_episodes <= episodes + 1);
+    assert!(!send.holding);
+    assert_in_order(&shown);
+    assert_quality(&shown, "refusing");
+    let back = shown.iter().filter(|s| s.decoded_at_us > open_at).count();
+    assert!(back >= 30, "{back} pictures after the refusals ended");
+}
+
+/// One refusal, heard in each of the three ways a publisher hears of it:
+/// the stop of the stream alone, the server's report alone (a fast path:
+/// the frame was acknowledged whole before the server looked at it), and
+/// both.
+fn one_refusal(track: u32, seen: bool, reported: bool) {
+    let track = TrackId(track);
+    let mut session = Session::start(
+        h264_send(track, 30, 1_000_000),
+        software_codecs(),
+        collecting_receive(track),
+        software_codecs(),
+        LinkConfig::clean(67, 10_000),
+        SIZE,
+        60,
+    );
+    session.link.set_refusal_signals(seen, reported);
+    session.run_for(Duration::from_secs(1));
+    session.link.refuse_next(300_000);
+    let refused_at = now_us();
+    session.run_for(Duration::from_millis(3_000));
+    let send = session.send.stats();
+    let link_stats = session.link.stats();
+    let shown = session.stop();
+    println!("refusal seen {seen}, reported {reported}: link {link_stats:?}");
+    println!("refusal seen {seen}, reported {reported}: send {send:?}");
+
+    // However it was heard, and however many frames were on their way:
+    // one episode, one hold, one keyframe that passes.
+    assert!((1..=8).contains(&link_stats.refused));
+    assert_eq!(link_stats.refused_keyframes, 0);
+    assert_eq!(send.refusal_episodes, 1);
+    assert_eq!(send.keyframes_sent, 2);
+    let seen_stops = if seen { link_stats.refused } else { 0 };
+    assert_eq!(send.drops.get(SendDrop::Refused), seen_stops);
+    let held = send.drops.get(SendDrop::LimitHold);
+    assert!((20..=34).contains(&held), "{held} frames were held");
+    assert_eq!(send.controller.send_failures, 0);
+    assert_in_order(&shown);
+    assert_quality(&shown, "one refusal");
+    let after = shown
+        .iter()
+        .filter(|s| s.decoded_at_us > refused_at + 200_000)
+        .count();
+    assert!(after >= 40, "{after} pictures after the hold");
+}
+
+#[test]
+fn a_refusal_that_is_only_reported_is_answered_like_one_that_is_seen() {
+    one_refusal(19, false, true);
+}
+
+#[test]
+fn a_refusal_that_is_seen_and_reported_is_answered_once() {
+    one_refusal(20, true, true);
+}

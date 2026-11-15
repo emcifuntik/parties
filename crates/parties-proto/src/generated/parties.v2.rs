@@ -2550,6 +2550,72 @@ pub struct SubscriberChanged {
     #[prost(bool, tag = "4")]
     pub subscribed: bool,
 }
+/// The server refused frames of a video track for a limit of its
+/// publisher's roles: each had its stream stopped with LIMIT_EXCEEDED, and
+/// none reached a viewer. After a refusal the server refuses every delta
+/// frame of the track until a keyframe passes. Sent to the session that
+/// publishes the track, at most once a second per track (section 9): the
+/// stop of a stream reaches a publisher only while the frame is not
+/// acknowledged whole, this event always.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct FramesRefused {
+    #[prost(uint32, tag = "1")]
+    pub track_id: u32,
+    /// Why the first of these frames was refused. The ones after it are
+    /// mostly delta frames of a track that waits for a keyframe.
+    #[prost(enumeration = "FrameRefusalReason", tag = "2")]
+    pub reason: i32,
+    /// How many frames were refused since the last such event for the track;
+    /// at least 1.
+    #[prost(uint32, tag = "3")]
+    pub count: u32,
+    /// The `frame_seq` of the newest of them: a publisher that has sent a
+    /// keyframe with a later number since has answered these already.
+    #[prost(uint32, tag = "4")]
+    pub last_frame_seq: u32,
+}
+/// Why the server refused a frame of a video track (section 6.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum FrameRefusalReason {
+    /// A reason this version of the schema does not name. It says nothing:
+    /// a publisher decides by what it sent itself.
+    Unspecified = 0,
+    /// Over the bitrate the publisher's roles allow in the channel.
+    Bitrate = 1,
+    /// Over the frame rate the roles allow.
+    FrameRate = 2,
+    /// Higher than the roles allow.
+    Height = 3,
+    /// Another codec than the track announced, or larger than it announced.
+    Announced = 4,
+}
+impl FrameRefusalReason {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "FRAME_REFUSAL_REASON_UNSPECIFIED",
+            Self::Bitrate => "FRAME_REFUSAL_REASON_BITRATE",
+            Self::FrameRate => "FRAME_REFUSAL_REASON_FRAME_RATE",
+            Self::Height => "FRAME_REFUSAL_REASON_HEIGHT",
+            Self::Announced => "FRAME_REFUSAL_REASON_ANNOUNCED",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "FRAME_REFUSAL_REASON_UNSPECIFIED" => Some(Self::Unspecified),
+            "FRAME_REFUSAL_REASON_BITRATE" => Some(Self::Bitrate),
+            "FRAME_REFUSAL_REASON_FRAME_RATE" => Some(Self::FrameRate),
+            "FRAME_REFUSAL_REASON_HEIGHT" => Some(Self::Height),
+            "FRAME_REFUSAL_REASON_ANNOUNCED" => Some(Self::Announced),
+            _ => None,
+        }
+    }
+}
 /// One request from the client.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ClientFrame {
@@ -2832,7 +2898,7 @@ pub struct Event {
     pub seq: u64,
     #[prost(
         oneof = "event::Body",
-        tags = "16, 17, 18, 19, 20, 32, 33, 34, 35, 36, 64, 65, 66, 67, 68, 96, 128, 129, 130, 160, 161, 162, 192, 193"
+        tags = "16, 17, 18, 19, 20, 32, 33, 34, 35, 36, 37, 64, 65, 66, 67, 68, 96, 128, 129, 130, 160, 161, 162, 192, 193"
     )]
     pub body: ::core::option::Option<event::Body>,
 }
@@ -2862,6 +2928,8 @@ pub mod event {
         TrackUnpublished(super::TrackUnpublished),
         #[prost(message, tag = "36")]
         SubscriberChanged(super::SubscriberChanged),
+        #[prost(message, tag = "37")]
+        FramesRefused(super::FramesRefused),
         /// Chat, 64 to 95.
         #[prost(message, tag = "64")]
         MessageCreated(super::MessageCreated),

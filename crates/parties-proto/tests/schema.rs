@@ -547,6 +547,7 @@ const EVENTS: &[&str] = &[
     "track_updated",
     "track_unpublished",
     "subscriber_changed",
+    "frames_refused",
     "permissions_updated",
     "join_code_changed",
 ];

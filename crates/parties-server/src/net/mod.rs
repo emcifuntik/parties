@@ -187,6 +187,8 @@ pub(crate) struct Counters {
     pub video_forwarded: AtomicU64,
     /// Frames refused for a role limit, by limit.
     pub video_limited: [AtomicU64; video::LIMIT_REASONS],
+    /// `FramesRefused` events handed to the world for a publisher.
+    pub video_refusal_events: AtomicU64,
     pub transfers_started: AtomicU64,
     pub transfers_refused: AtomicU64,
     pub rate_limited: AtomicU64,
@@ -236,6 +238,10 @@ pub(crate) struct VideoHub {
     /// The role limits of each video track that sent a frame; forgotten
     /// with the track's route.
     pub policers: HashMap<TrackId, police::VideoPolicer>,
+    /// The refused frames no `FramesRefused` event has told yet: one entry
+    /// per track that had a frame refused, forgotten with the track's
+    /// route.
+    pub reports: police::RefusalReports,
 }
 
 /// What every task of the network part shares.
@@ -412,6 +418,21 @@ impl Shared {
         }
     }
 
+    /// Hands the reports of refused frames to the world, which tells each
+    /// publisher with a `FramesRefused` event through its outbox. A report
+    /// the world's queue has no room for waits for the next tick: this
+    /// never waits for the world.
+    pub fn report_refusals(&self, reports: &[police::RefusalReport]) {
+        for report in reports {
+            let command = Command::FramesRefused { report: *report };
+            if self.world.try_send(command).is_ok() {
+                Counters::add(&self.counters.video_refusal_events);
+            } else {
+                self.video().reports.put_back(report);
+            }
+        }
+    }
+
     /// Carries out the keyframe requests among `actions`; the other actions
     /// concern a frame being forwarded and are the caller's.
     pub fn request_keyframes(&self, table: &MediaTable, actions: &[Action]) {
@@ -471,6 +492,8 @@ pub struct Probe {
     pub outbox_overflows: u64,
     /// Video frames refused for a role limit, by [`video::LimitReason::index`].
     pub video_limited: [u64; video::LIMIT_REASONS],
+    /// `FramesRefused` events handed to the world for a publisher.
+    pub video_refusal_events: u64,
     /// Server queries answered.
     pub queries_answered: u64,
     /// Server queries not answered: malformed, switched off, over a rate,
@@ -675,6 +698,7 @@ impl Server {
             video_limited: core::array::from_fn(|reason| {
                 counters.video_limited[reason].load(Ordering::Relaxed)
             }),
+            video_refusal_events: counters.video_refusal_events.load(Ordering::Relaxed),
             queries_answered: counters.query_answered.load(Ordering::Relaxed),
             queries_refused: counters.query_malformed.load(Ordering::Relaxed)
                 + counters.query_off.load(Ordering::Relaxed)
@@ -861,6 +885,7 @@ async fn media_loop(shared: Arc<Shared>) {
     let samples_every = (PATH_SAMPLE_INTERVAL.as_millis() / MEDIA_TICK.as_millis().max(1)).max(1);
     let mut ticks: u128 = 0;
     let mut actions = Vec::new();
+    let mut refusals = Vec::new();
     loop {
         interval.tick().await;
         ticks = ticks.wrapping_add(1);
@@ -872,10 +897,15 @@ async fn media_loop(shared: Arc<Shared>) {
                 core,
                 samplers,
                 policers,
+                reports,
             } = &mut *hub;
+            // What was refused since each track's last report, once its
+            // interval is over.
+            reports.due(now, &mut refusals);
             if ticks.is_multiple_of(samples_every) {
                 samplers.retain(|session, _| table.peers.contains_key(session));
                 policers.retain(|track, _| table.routing.track(*track).is_some());
+                reports.retain(|track| table.routing.track(track).is_some());
                 for (session, peer) in &table.peers {
                     let stats = peer.connection.stats();
                     let sample = samplers.entry(*session).or_default().sample(&stats);
@@ -890,5 +920,7 @@ async fn media_loop(shared: Arc<Shared>) {
         }
         shared.request_keyframes(&table, &actions);
         actions.clear();
+        shared.report_refusals(&refusals);
+        refusals.clear();
     }
 }

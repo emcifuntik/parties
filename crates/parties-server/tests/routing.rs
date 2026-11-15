@@ -661,3 +661,54 @@ fn track_identifiers_are_small_and_not_reused_at_once() {
     );
     r.h.check();
 }
+
+#[test]
+fn refused_frames_are_told_to_the_publisher_and_nobody_else() {
+    let mut r = room();
+    let screen = r.h.publish(r.a, v2::TrackKind::Screen, None);
+    r.h.ok(r.b, Body::Subscribe(v2::Subscribe { track_id: screen.0 }));
+    let everyone = [r.a, r.b, r.c, r.owner];
+    let marks = everyone.map(|client| r.h.mark(client));
+    let refused = |h: &mut Harness, publisher: SessionId, track: TrackId| {
+        let outcome = h.world.frames_refused(
+            publisher,
+            track,
+            v2::FrameRefusalReason::FrameRate,
+            12,
+            300,
+            h.now,
+        );
+        let told = outcome.events.len();
+        h.absorb(outcome);
+        told
+    };
+
+    // The network part refused twelve frames of A's screen: A is told what
+    // was refused and why, and neither the viewer nor anyone else is.
+    assert_eq!(refused(&mut r.h, r.a.session, screen), 1);
+    assert_eq!(r.h.mirror(r.a).kinds_since(marks[0]), ["FramesRefused"]);
+    let event = r.h.mirror(r.a).events.last().expect("the event");
+    assert_eq!(
+        event.body,
+        Some(v2::event::Body::FramesRefused(v2::FramesRefused {
+            track_id: screen.0,
+            reason: v2::FrameRefusalReason::FrameRate as i32,
+            count: 12,
+            last_frame_seq: 300,
+        }))
+    );
+    for (client, mark) in everyone.into_iter().zip(marks).skip(1) {
+        assert!(r.h.mirror(client).kinds_since(mark).is_empty());
+    }
+
+    // A session that does not publish the track, a track nobody has, and a
+    // track that ended meanwhile: nobody is told.
+    assert_eq!(refused(&mut r.h, r.b.session, screen), 0);
+    assert_eq!(refused(&mut r.h, r.a.session, TrackId(9_999)), 0);
+    r.h.ok(
+        r.a,
+        Body::UnpublishTrack(v2::UnpublishTrack { track_id: screen.0 }),
+    );
+    assert_eq!(refused(&mut r.h, r.a.session, screen), 0);
+    r.h.check();
+}

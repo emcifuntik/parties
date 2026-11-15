@@ -67,6 +67,13 @@ enum parties.v2.ChannelKind
   2 CHANNEL_KIND_VOICE
   3 CHANNEL_KIND_TEXT
 
+enum parties.v2.FrameRefusalReason
+  0 FRAME_REFUSAL_REASON_UNSPECIFIED
+  1 FRAME_REFUSAL_REASON_BITRATE
+  2 FRAME_REFUSAL_REASON_FRAME_RATE
+  3 FRAME_REFUSAL_REASON_HEIGHT
+  4 FRAME_REFUSAL_REASON_ANNOUNCED
+
 enum parties.v2.HierarchyRule
   0 HIERARCHY_RULE_UNSPECIFIED
   1 HIERARCHY_RULE_H1
@@ -448,6 +455,7 @@ message parties.v2.Event
   34 track_updated: message parties.v2.TrackUpdated (oneof body)
   35 track_unpublished: message parties.v2.TrackUnpublished (oneof body)
   36 subscriber_changed: message parties.v2.SubscriberChanged (oneof body)
+  37 frames_refused: message parties.v2.FramesRefused (oneof body)
   64 message_created: message parties.v2.MessageCreated (oneof body)
   65 message_updated: message parties.v2.MessageUpdated (oneof body)
   66 message_deleted: message parties.v2.MessageDeleted (oneof body)
@@ -506,6 +514,12 @@ message parties.v2.FetchServerStatsResult
   15 attachment_count: uint64
   16 attachment_bytes: uint64
   17 host: message parties.v2.HostConfiguration
+
+message parties.v2.FramesRefused
+  1 track_id: uint32
+  2 reason: enum parties.v2.FrameRefusalReason
+  3 count: uint32
+  4 last_frame_seq: uint32
 
 message parties.v2.Hello
   1 protocol_minor: uint32

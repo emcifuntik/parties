@@ -12,7 +12,9 @@ use parties_proto::media::video::{
     VideoCodecId, VideoFlags, VideoFrameHeader, VideoLayer, VideoStreamHeader,
 };
 use parties_proto::v2::{self, client_frame::Body};
-use parties_server::net::limits::{VIDEO_BITRATE_TOLERANCE, VIDEO_BITRATE_WINDOW};
+use parties_server::net::limits::{
+    FRAMES_REFUSED_INTERVAL, VIDEO_BITRATE_TOLERANCE, VIDEO_BITRATE_WINDOW,
+};
 use parties_server::net::video::LimitReason;
 use parties_transport::StreamError;
 use wire::{Raw, TempDir, claim, code, file_bytes, sign_in, soon, start, test_limits};
@@ -206,6 +208,119 @@ async fn a_publisher_over_its_bitrate_is_held_to_it() {
     assert!(
         passed_f * frame <= allowed,
         "{passed} frames of {FRAME} bytes passed in {elapsed:.2} s"
+    );
+    soon(server.server.shutdown()).await.expect("stopped");
+}
+
+/// The next `FramesRefused` event of a session.
+async fn told(raw: &mut Raw) -> v2::FramesRefused {
+    let event = raw
+        .event(|event| matches!(event.body, Some(v2::event::Body::FramesRefused(_))))
+        .await;
+    match event.body {
+        Some(v2::event::Body::FramesRefused(refused)) => refused,
+        other => panic!("a FramesRefused event was expected, not {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_publisher_is_always_told_of_refused_frames_once_a_second() {
+    let dir = TempDir::new("video-told");
+    let server = start(dir.path(), test_limits());
+    let (mut viewer, mut publisher, track) = publishing(&server).await;
+    // Frames of one packet: on loopback each is acknowledged whole before
+    // the server has looked at it, and the stop of its stream says
+    // nothing.
+    let payload = Bytes::from(file_bytes(600, 7));
+    let frame = |seq: u32, keyframe: bool, height: u16| {
+        header(track, seq, keyframe, VideoCodecId::AV1, height)
+    };
+    let mut seen = 0;
+    let mut stops = 0_u32;
+
+    // A frame higher than announced: the first refusal of the track is
+    // told at once, with its reason and its number.
+    let started = std::time::Instant::now();
+    if send(&publisher, &frame(1, true, 1080), payload.clone())
+        .await
+        .is_err()
+    {
+        stops += 1;
+    }
+    seen = decided(&server, seen, 1).await;
+    assert_eq!(
+        told(&mut publisher).await,
+        v2::FramesRefused {
+            track_id: track,
+            reason: v2::FrameRefusalReason::Announced as i32,
+            count: 1,
+            last_frame_seq: 1,
+        }
+    );
+    let first_told = started.elapsed();
+    assert!(
+        first_told < FRAMES_REFUSED_INTERVAL / 2,
+        "the first refusal was told after {first_told:?}"
+    );
+
+    // Thirty delta frames behind it, all refused: the track waits for a
+    // keyframe. They are told together, once the second is over, with the
+    // reason of the first of them.
+    for seq in 2..32 {
+        if send(&publisher, &frame(seq, false, 720), payload.clone())
+            .await
+            .is_err()
+        {
+            stops += 1;
+        }
+        seen = decided(&server, seen, 1).await;
+    }
+    assert_eq!(
+        told(&mut publisher).await,
+        v2::FramesRefused {
+            track_id: track,
+            reason: v2::FrameRefusalReason::Announced as i32,
+            count: 30,
+            last_frame_seq: 31,
+        }
+    );
+    let second_told = started.elapsed();
+    assert!(
+        second_told >= FRAMES_REFUSED_INTERVAL,
+        "two events within {second_told:?}"
+    );
+    println!("stops seen: {stops} of 31 refused frames");
+
+    // A keyframe as announced passes; nothing more is told.
+    send(&publisher, &frame(32, true, 720), payload.clone())
+        .await
+        .expect("a keyframe as announced passes");
+    assert_eq!(received(&viewer).await, 32);
+    tokio::time::sleep(FRAMES_REFUSED_INTERVAL + core::time::Duration::from_millis(300)).await;
+    let probe = server.server.probe();
+    assert_eq!(probe.video_limited[LimitReason::Announced.index()], 31);
+    assert_eq!(probe.video_refusal_events, 2);
+    let metrics = server.server.metrics_text();
+    assert!(metrics.contains("parties_video_refusal_events_total 2"));
+
+    // Only the publisher was told: the viewer got its picture and no such
+    // event. Both sessions answer the next request, so nothing waits in
+    // front of it.
+    viewer
+        .ok(Body::Unsubscribe(v2::Unsubscribe { track_id: track }))
+        .await;
+    publisher
+        .ok(Body::UnpublishTrack(v2::UnpublishTrack { track_id: track }))
+        .await;
+    let is_refusal =
+        |event: &v2::Event| matches!(event.body, Some(v2::event::Body::FramesRefused(_)));
+    assert!(
+        !viewer.events.iter().any(is_refusal),
+        "the viewer was told of refused frames"
+    );
+    assert!(
+        !publisher.events.iter().any(is_refusal),
+        "a third event for the publisher"
     );
     soon(server.server.shutdown()).await.expect("stopped");
 }

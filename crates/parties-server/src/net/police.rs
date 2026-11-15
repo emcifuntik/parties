@@ -10,7 +10,7 @@
 //! |---|---|---|
 //! | Codec and size | The frame header: the codec byte, width and height | [`LimitReason::Announced`]: a frame of another codec, or larger than the track announced |
 //! | Height | The frame header | [`LimitReason::Height`]: higher than `max_video_height` |
-//! | Frame rate | The arrival of frames | [`LimitReason::FrameRate`]: over `max_video_fps` by more than [`VIDEO_FRAME_RATE_TOLERANCE`], with a burst of one second |
+//! | Frame rate | The arrival of frames | [`LimitReason::FrameRate`]: over `max_video_fps` by more than [`VIDEO_FRAME_RATE_TOLERANCE`], with a burst of [`VIDEO_FRAME_RATE_WINDOW`] |
 //! | Bitrate | The lengths of the frames that passed | [`LimitReason::Bitrate`]: over `max_video_bitrate` by more than [`VIDEO_BITRATE_TOLERANCE`], with a burst of [`VIDEO_BITRATE_WINDOW`] |
 //!
 //! Every check is made on the frame header, before the payload is read.
@@ -19,27 +19,49 @@
 //! a frame the viewers never got, so every delta frame is refused (under
 //! the same reason) until a keyframe passes.
 //!
-//! How the publisher learns of it: the stop is the protocol's signal for a
-//! refused stream (`docs/rust-rewrite/03-protocol-v2.md` section 2.4,
-//! `LIMIT_EXCEEDED`). QUIC delivers it only while the frame is not yet
-//! acknowledged whole; a small frame that arrived whole before the server
-//! looked at it is acknowledged, and its publisher sees nothing but the
-//! viewers' keyframe requests. A signal the publisher always gets needs a
-//! field in the protocol (a count of refused frames in `LinkReportResult`,
-//! for example); this crate does not change the protocol.
+//! How the publisher learns of it, in two ways:
+//!
+//! - **The stop** is the protocol's signal for a refused stream
+//!   (`docs/rust-rewrite/03-protocol-v2.md` section 2.4, `LIMIT_EXCEEDED`).
+//!   QUIC delivers it only while the frame is not yet acknowledged whole;
+//!   a small frame that arrived whole before the server looked at it is
+//!   acknowledged, and on a fast path that is nearly every frame.
+//! - **The event** `FramesRefused` always arrives (section 6.3 of the same
+//!   document): it goes to the session that publishes the track, on the
+//!   control stream, through the session's outbox like every other event,
+//!   so video cannot starve it. It says the reason of the first refused
+//!   frame, how many frames were refused, and the sequence number of the
+//!   newest of them. [`RefusalReports`] coalesces: the first refusal of a
+//!   track is reported at once, and what is refused within
+//!   [`FRAMES_REFUSED_INTERVAL`] after a report is reported together when
+//!   that time is over. However many frames a publisher has refused, one
+//!   report per track waits and one event per track and interval is sent,
+//!   so the outbox of a publisher that does not read grows by one small
+//!   frame a second per track until its bound closes it, like any other
+//!   slow consumer. A report the world's queue has no room for is kept and
+//!   handed over with the next tick; nothing is lost but the split of the
+//!   count over events.
 //!
 //! What needs the client's cooperation: the server cannot make an encoder
 //! lower its rate, only refuse what is over it. A publisher that is told
-//! `LIMIT_EXCEEDED` should lower its target and send a keyframe; one that
+//! of a refusal should lower its target and send a keyframe; one that
 //! changes its size or codec announces it with `UpdateTrack` before the
 //! first frame of the new kind. A publisher that does neither only loses
 //! its own frames: nothing over the limit reaches a viewer.
 
+use std::collections::HashMap;
+
+use parties_media::video_seq_newer;
+use parties_proto::ids::{SessionId, TrackId};
 use parties_proto::media::video::VideoFrameHeader;
+use parties_proto::v2::FrameRefusalReason;
 
 use crate::routing::VideoLimits;
 
-use super::limits::{VIDEO_BITRATE_TOLERANCE, VIDEO_BITRATE_WINDOW, VIDEO_FRAME_RATE_TOLERANCE};
+use super::limits::{
+    FRAMES_REFUSED_INTERVAL, VIDEO_BITRATE_TOLERANCE, VIDEO_BITRATE_WINDOW,
+    VIDEO_FRAME_RATE_TOLERANCE, VIDEO_FRAME_RATE_WINDOW,
+};
 
 /// How many reasons a frame is refused for.
 pub const LIMIT_REASONS: usize = 4;
@@ -86,6 +108,153 @@ impl LimitReason {
             Self::Height => "height",
             Self::Announced => "announced",
         }
+    }
+
+    /// The reason as the `FramesRefused` event says it.
+    #[must_use]
+    pub const fn wire(self) -> FrameRefusalReason {
+        match self {
+            Self::Bitrate => FrameRefusalReason::Bitrate,
+            Self::FrameRate => FrameRefusalReason::FrameRate,
+            Self::Height => FrameRefusalReason::Height,
+            Self::Announced => FrameRefusalReason::Announced,
+        }
+    }
+}
+
+/// What a publisher is told of refused frames of one track: the content of
+/// one `FramesRefused` event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RefusalReport {
+    /// The session that publishes the track: the only one that is told.
+    pub publisher: SessionId,
+    /// The track.
+    pub track: TrackId,
+    /// Why the first of the frames was refused.
+    pub reason: LimitReason,
+    /// How many frames were refused since the last report; at least 1.
+    pub count: u32,
+    /// The `frame_seq` of the newest of them.
+    pub last_frame_seq: u32,
+}
+
+/// The refusals of one track that no report has told yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PendingReport {
+    publisher: SessionId,
+    /// 0: nothing waits.
+    count: u32,
+    reason: LimitReason,
+    last_frame_seq: u32,
+    /// When the last report was made. `None`: never, or the last one could
+    /// not be handed over.
+    reported_us: Option<i64>,
+}
+
+/// Coalesces the refusals of every track into reports: at most one per
+/// track per [`FRAMES_REFUSED_INTERVAL`]. Pure: time is an argument. See
+/// the [module documentation](self).
+///
+/// One entry per track that had a frame refused, forgotten with the
+/// track's route ([`RefusalReports::retain`]).
+#[derive(Clone, Debug, Default)]
+pub struct RefusalReports {
+    tracks: HashMap<TrackId, PendingReport>,
+}
+
+impl RefusalReports {
+    const INTERVAL_US: i64 = FRAMES_REFUSED_INTERVAL.as_micros() as i64;
+
+    /// A frame of `track` with this sequence number was refused at
+    /// `now_us`. Returns the report to make now: the first refusal of a
+    /// track, and the first after an interval without a report, are told
+    /// at once.
+    pub fn refused(
+        &mut self,
+        publisher: SessionId,
+        track: TrackId,
+        reason: LimitReason,
+        frame_seq: u32,
+        now_us: i64,
+    ) -> Option<RefusalReport> {
+        let pending = self.tracks.entry(track).or_insert(PendingReport {
+            publisher,
+            count: 0,
+            reason,
+            last_frame_seq: frame_seq,
+            reported_us: None,
+        });
+        if pending.count == 0 {
+            // The first of a span gives its reason.
+            pending.reason = reason;
+            pending.last_frame_seq = frame_seq;
+        } else if video_seq_newer(frame_seq, pending.last_frame_seq) {
+            // Frames are read next to each other: the newest number stays.
+            pending.last_frame_seq = frame_seq;
+        }
+        pending.publisher = publisher;
+        pending.count = pending.count.saturating_add(1);
+        Self::take(track, pending, now_us)
+    }
+
+    /// The reports that became due by `now_us`: what was refused within an
+    /// interval after a report. Called on every tick of the media task.
+    pub fn due(&mut self, now_us: i64, reports: &mut Vec<RefusalReport>) {
+        for (track, pending) in &mut self.tracks {
+            reports.extend(Self::take(*track, pending, now_us));
+        }
+    }
+
+    /// A report could not be handed over: its frames wait again, and are
+    /// due at once.
+    pub fn put_back(&mut self, report: &RefusalReport) {
+        let Some(pending) = self.tracks.get_mut(&report.track) else {
+            // The track ended meanwhile: nobody is left to tell.
+            return;
+        };
+        if pending.count == 0 || !video_seq_newer(pending.last_frame_seq, report.last_frame_seq) {
+            pending.last_frame_seq = report.last_frame_seq;
+        }
+        pending.reason = report.reason;
+        pending.count = pending.count.saturating_add(report.count);
+        pending.reported_us = None;
+    }
+
+    /// Forgets the tracks `keep` does not name: their routes ended.
+    pub fn retain(&mut self, mut keep: impl FnMut(TrackId) -> bool) {
+        self.tracks.retain(|track, _| keep(*track));
+    }
+
+    /// How many tracks have an entry.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.tracks.len()
+    }
+
+    /// Whether no track has an entry.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.tracks.is_empty()
+    }
+
+    fn take(track: TrackId, pending: &mut PendingReport, now_us: i64) -> Option<RefusalReport> {
+        if pending.count == 0
+            || pending
+                .reported_us
+                .is_some_and(|last| now_us.saturating_sub(last) < Self::INTERVAL_US)
+        {
+            return None;
+        }
+        let report = RefusalReport {
+            publisher: pending.publisher,
+            track,
+            reason: pending.reason,
+            count: pending.count,
+            last_frame_seq: pending.last_frame_seq,
+        };
+        pending.count = 0;
+        pending.reported_us = Some(now_us);
+        Some(report)
     }
 }
 
@@ -210,11 +379,12 @@ impl VideoPolicer {
         }
         if limits.max_frame_rate != u32::MAX {
             let per_second = tolerated(limits.max_frame_rate, VIDEO_FRAME_RATE_TOLERANCE);
-            self.frames.refill(per_second, MICROS, now_us);
+            let window = i128::try_from(VIDEO_FRAME_RATE_WINDOW.as_micros()).unwrap_or(i128::MAX);
+            self.frames.refill(per_second, window, now_us);
             if self.frames.level < MICROS {
                 return Err(self.refuse(LimitReason::FrameRate));
             }
-            self.frames.charge(1, per_second, MICROS);
+            self.frames.charge(1, per_second, window);
         }
         self.waiting = None;
         Ok(())
@@ -382,6 +552,151 @@ mod tests {
             policer.check_header(&header(true, 720), VideoLimits::NONE, 0),
             Ok(())
         );
+    }
+
+    const SECOND: i64 = 1_000_000;
+
+    fn report(count: u32, reason: LimitReason, last_frame_seq: u32) -> RefusalReport {
+        RefusalReport {
+            publisher: SessionId(7),
+            track: TrackId(3),
+            reason,
+            count,
+            last_frame_seq,
+        }
+    }
+
+    #[test]
+    fn the_first_refusal_is_reported_at_once_and_the_rest_once_a_second() {
+        let mut reports = RefusalReports::default();
+        let refused = |reports: &mut RefusalReports, reason, seq, now| {
+            reports.refused(SessionId(7), TrackId(3), reason, seq, now)
+        };
+        // The first refusal of a track: told at once, with its reason.
+        assert_eq!(
+            refused(&mut reports, LimitReason::Bitrate, 10, 0),
+            Some(report(1, LimitReason::Bitrate, 10))
+        );
+        // A publisher that goes on: thirty frames a second for a second,
+        // delta frames of a track that waits for a keyframe. Nothing is
+        // told until the interval is over.
+        let mut due = Vec::new();
+        for frame in 1..30_u32 {
+            let now = i64::from(frame) * 33_333;
+            assert_eq!(
+                refused(&mut reports, LimitReason::Bitrate, 10 + frame, now),
+                None
+            );
+            reports.due(now, &mut due);
+            assert!(due.is_empty());
+        }
+        // Then all of them in one report, by the tick.
+        reports.due(SECOND, &mut due);
+        assert_eq!(due, [report(29, LimitReason::Bitrate, 39)]);
+        due.clear();
+        // Nothing waits: nothing is told, however long.
+        reports.due(10 * SECOND, &mut due);
+        assert!(due.is_empty());
+        // After a quiet interval the next refusal is told at once again,
+        // with the reason of the first frame of its span.
+        assert_eq!(
+            refused(&mut reports, LimitReason::FrameRate, 80, 10 * SECOND),
+            Some(report(1, LimitReason::FrameRate, 80))
+        );
+        assert_eq!(
+            refused(&mut reports, LimitReason::Height, 82, 10 * SECOND + 1),
+            None
+        );
+        // Frames are read next to each other: an older number that is
+        // counted later does not become the newest.
+        assert_eq!(
+            refused(&mut reports, LimitReason::Bitrate, 81, 10 * SECOND + 2),
+            None
+        );
+        reports.due(11 * SECOND, &mut due);
+        assert_eq!(due, [report(2, LimitReason::Height, 82)]);
+        assert_eq!(reports.len(), 1);
+    }
+
+    #[test]
+    fn a_flood_of_refusals_is_one_report_a_second_per_track() {
+        let mut reports = RefusalReports::default();
+        let mut told = Vec::new();
+        // Ten seconds of a thousand refused frames a second on each of
+        // three tracks, with a tick every 100 ms.
+        for millisecond in 0..10_000_i64 {
+            let now = millisecond * 1_000;
+            for track in 1..=3_u32 {
+                told.extend(reports.refused(
+                    SessionId(u64::from(track)),
+                    TrackId(track),
+                    LimitReason::Bitrate,
+                    u32::try_from(millisecond).expect("small"),
+                    now,
+                ));
+            }
+            if millisecond % 100 == 0 {
+                reports.due(now, &mut told);
+            }
+        }
+        reports.due(10 * SECOND, &mut told);
+        // Ten or eleven reports per track, and every frame counted once.
+        for track in 1..=3_u32 {
+            let of_track: Vec<&RefusalReport> = told
+                .iter()
+                .filter(|report| report.track == TrackId(track))
+                .collect();
+            assert!(
+                (10..=11).contains(&of_track.len()),
+                "{} reports",
+                of_track.len()
+            );
+            assert!(
+                of_track
+                    .iter()
+                    .all(|report| report.publisher == SessionId(u64::from(track)))
+            );
+            let frames: u64 = of_track.iter().map(|report| u64::from(report.count)).sum();
+            assert_eq!(frames, 10_000);
+        }
+        // One entry per track, whatever was refused.
+        assert_eq!(reports.len(), 3);
+        reports.retain(|track| track == TrackId(2));
+        assert_eq!(reports.len(), 1);
+        reports.retain(|_| false);
+        assert!(reports.is_empty());
+    }
+
+    #[test]
+    fn a_report_that_was_not_handed_over_is_kept() {
+        let mut reports = RefusalReports::default();
+        let first = reports
+            .refused(SessionId(7), TrackId(3), LimitReason::FrameRate, 5, 0)
+            .expect("the first refusal is reported at once");
+        // The world's queue is full: the report goes back.
+        reports.put_back(&first);
+        // More is refused meanwhile, for another reason.
+        let more = reports.refused(SessionId(7), TrackId(3), LimitReason::Bitrate, 6, 1_000);
+        // Due at once, as one report with the reason of the first frame.
+        assert_eq!(more, Some(report(2, LimitReason::FrameRate, 6)));
+        // Put back again with nothing new: the next tick takes it.
+        reports.put_back(&more.expect("a report"));
+        let mut due = Vec::new();
+        reports.due(2_000, &mut due);
+        assert_eq!(due, [report(2, LimitReason::FrameRate, 6)]);
+        // A report of a track that ended meanwhile is nobody's.
+        reports.retain(|_| false);
+        reports.put_back(&due[0]);
+        assert!(reports.is_empty());
+    }
+
+    #[test]
+    fn reasons_cross_the_wire_by_name() {
+        let wire: Vec<i32> = LimitReason::ALL
+            .iter()
+            .map(|reason| reason.wire() as i32)
+            .collect();
+        assert_eq!(wire, [1, 2, 3, 4]);
     }
 
     #[test]

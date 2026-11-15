@@ -38,6 +38,7 @@ use super::admission::{CredentialKind, Lockout};
 use super::limits::{MAX_WORLD_SLEEP, OUTBOX_FRAME_OVERHEAD};
 use super::media::{MediaTable, Peer};
 use super::outbox::{Outbox, Push};
+use super::police::RefusalReport;
 use super::{Shared, wall_clock};
 
 /// A host action run on the world's thread.
@@ -102,6 +103,9 @@ pub(crate) enum Command {
         data: Bytes,
         reply: oneshot::Sender<Result<(), HostError>>,
     },
+    /// Frames of a video track were refused for a role limit: its
+    /// publisher is told with a `FramesRefused` event.
+    FramesRefused { report: RefusalReport },
     /// A host action.
     Host { act: HostAction },
     /// Close every session and stop.
@@ -319,6 +323,17 @@ impl WorldTask {
                     self.world.picture_stored(session, hash, format, &data, now);
                 self.apply(outcome);
                 let _ = reply.send(result);
+            }
+            Command::FramesRefused { report } => {
+                let outcome = self.world.frames_refused(
+                    report.publisher,
+                    report.track,
+                    report.reason.wire(),
+                    report.count,
+                    report.last_frame_seq,
+                    now,
+                );
+                self.apply(outcome);
             }
             Command::Host { act } => {
                 let outcome = act(&mut self.world, now);

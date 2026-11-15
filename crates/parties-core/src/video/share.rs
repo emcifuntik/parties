@@ -257,9 +257,12 @@ impl ShareMachine {
 /// (`docs/rust-rewrite/05-permissions-and-roles.md` section 6).
 ///
 /// The server checks the height a track announces and how many video
-/// tracks a member publishes, and refuses with `LIMIT_EXCEEDED`; nothing
-/// on the server sees a frame rate or a bitrate. So the client clamps: the
-/// frame rate and the bitrate to the limit, the picture to the height.
+/// tracks a member publishes, and refuses with `LIMIT_EXCEEDED`. It also
+/// holds the frames themselves to the bitrate, the frame rate and the
+/// height, and stops what is over. So the client clamps first: the frame
+/// rate and the bitrate to the limit, the picture to the height. What a
+/// share does when its frames are refused all the same is
+/// [`backoff`](super::backoff).
 ///
 /// # Errors
 ///

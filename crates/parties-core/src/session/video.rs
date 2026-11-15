@@ -25,12 +25,45 @@
 //!
 //! Every frame is one unidirectional stream. Its
 //! [`FrameCompletion`](parties_video::FrameCompletion) is resolved exactly
-//! once: delivered when the peer acknowledged the whole stream, failed
-//! otherwise (the stream was refused or reset, the connection ended, the
+//! once: delivered when the peer acknowledged the whole stream, refused
+//! when the server stopped it for a limit of the member's roles, failed
+//! otherwise (the stream was reset, the connection ended, the
 //! acknowledgement did not come within
 //! [`VIDEO_SEND_TIMEOUT`], the frame was shed before a stream was opened).
 //! The type makes "once" hold: resolving consumes it, and dropping it
 //! unresolved is a failure.
+//!
+//! # Refused frames
+//!
+//! The server holds the frames of a share to the bitrate, the frame rate
+//! and the height of the member's roles, although the share clamps itself
+//! to them first, and stops a frame that is over with `LIMIT_EXCEEDED`
+//! (`parties-server`, `net/police.rs`). The share hears of it in two ways:
+//! the stop of the frame's stream, which arrives only while the frame is
+//! not acknowledged whole (on a fast path hardly ever), and the
+//! `FramesRefused` event, which always arrives, at most once a second for
+//! a track, with the server's reason. Both name the frame by its sequence
+//! number, and the pipeline answers a refusal once, whichever it hears
+//! first. Three parts answer:
+//!
+//! - The pipeline holds: it sends nothing for a second or more, then one
+//!   keyframe, however many frames were refused
+//!   (`parties_video::refusal`). A refused frame is not reported to it as
+//!   failed, so it does not make the next frame a keyframe.
+//! - The egress task counts what the share sent ([`Outflow`]), so that the
+//!   session can tell what a refusal was for where the server did not say,
+//!   and what else was over where it did.
+//! - The session lowers the share's ceiling once per hold, lets it rise
+//!   again when the refusals stop, and ends the share with
+//!   [`ShareEnd::Limit`] when they go on with nothing left to lower
+//!   ([`crate::video::backoff`]). The step waits [`LIMIT_REASON_WAIT`] for
+//!   the server's word when a stop was heard first; the pipeline holds far
+//!   longer. The ceiling is in the diagnostics ([`ShareCeiling`]) next to
+//!   the configured one.
+//!
+//! An event for a track the session does not publish is counted
+//! ([`VideoCounters::refusal_events_unknown`]) and changes nothing. A
+//! server that sends no such event (an older one) leaves the stops.
 //!
 //! # Receiving
 //!
@@ -54,7 +87,7 @@
 //! protocol allows (4 a second): one over that is not sent, and the
 //! pipeline asks again.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -64,7 +97,7 @@ use parties_perm::LimitKind;
 use parties_proto::bytes::{Bytes, BytesMut};
 use parties_proto::codes::StreamResetCode;
 use parties_proto::ids::TrackId;
-use parties_proto::limits::RATE_KEYFRAME_REQUEST;
+use parties_proto::limits::{FRAMES_REFUSED_INTERVAL, RATE_KEYFRAME_REQUEST};
 use parties_proto::media::{KeyframeRequest, VideoFrameHeader};
 use parties_proto::v2::{self, Response, TrackKind, client_frame::Body, event, response::Payload};
 use parties_transport::{Connection, IncomingStreamError, IncomingVideoFrame, StreamError};
@@ -82,12 +115,14 @@ use tokio::time::{Instant, timeout};
 use super::task::{Answer, Live, SessionTask};
 use crate::error::RequestError;
 use crate::limits::{
-    ANNOUNCE_RETRY, GIVE_BACK_RETRY_MAX, GIVE_BACK_RETRY_MIN, MAX_COUNTED_VIEWERS,
+    ANNOUNCE_RETRY, GIVE_BACK_RETRY_MAX, GIVE_BACK_RETRY_MIN, LIMIT_EVIDENCE_KEPT,
+    LIMIT_EVIDENCE_WINDOW, LIMIT_REASON_WAIT, MAX_COUNTED_FRAMES, MAX_COUNTED_VIEWERS,
     MAX_FRAMES_IN_FLIGHT, MAX_GIVE_BACK_ATTEMPTS, MAX_INCOMING_FRAMES, MAX_QUEUED_VIDEO_REQUESTS,
     MAX_STREAM_ROWS, MAX_WATCHED_STREAMS, VIDEO_DIAGNOSTICS_INTERVAL, VIDEO_EGRESS_QUEUE,
     VIDEO_FRAME_TIMEOUT, VIDEO_HEADER_TIMEOUT, VIDEO_INGRESS_BYTES, VIDEO_SEND_TIMEOUT,
 };
 use crate::state::{Change, Row, Table};
+use crate::video::backoff::{Evidence, LimitBackoff, ServerReason, Step, StoppedFrame, classify};
 use crate::video::preview::PreviewTee;
 use crate::video::share::{
     Phase, Published, ShareMachine, Started, Stopped, apply_limits, codec_of_wire, encode_box,
@@ -95,7 +130,7 @@ use crate::video::share::{
 };
 use crate::video::watch::{Added, RouteTable, Routed, WatchRefusal, WatchSet, Watching};
 use crate::video::{
-    AppliedSettings, PreviewSlot, SentStream, Share, ShareEnd, ShareKind, SharePhase,
+    AppliedSettings, PreviewSlot, SentStream, Share, ShareCeiling, ShareEnd, ShareKind, SharePhase,
     ShareSettings, ShareSource, VideoCounters, VideoDiagnostics, VideoError, VideoFrames,
     VideoHost, VideoStream, WatchState, WatchedStream,
 };
@@ -138,6 +173,9 @@ struct Counters {
     frames_delivered: AtomicU64,
     frames_failed: AtomicU64,
     frames_refused: AtomicU64,
+    frames_refused_told: AtomicU64,
+    refusal_events: AtomicU64,
+    refusal_events_unknown: AtomicU64,
     frames_shed: AtomicU64,
     frames_unannounced: AtomicU64,
     frames_received: AtomicU64,
@@ -164,6 +202,9 @@ impl Counters {
             frames_delivered: read(&self.frames_delivered),
             frames_failed: read(&self.frames_failed),
             frames_refused: read(&self.frames_refused),
+            frames_refused_told: read(&self.frames_refused_told),
+            refusal_events: read(&self.refusal_events),
+            refusal_events_unknown: read(&self.refusal_events_unknown),
             frames_shed: read(&self.frames_shed),
             frames_unannounced: read(&self.frames_unannounced),
             frames_received: read(&self.frames_received),
@@ -247,6 +288,104 @@ impl FrameTransport for Egress {
     }
 }
 
+/// A frame whose stream the share saw stopped with `LIMIT_EXCEEDED`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SeenStop {
+    /// When the stop came in ([`now_us`]).
+    at_us: i64,
+    /// The height of the frame.
+    height: u32,
+    /// Its codec and size, as a [`format_key`].
+    format: u64,
+}
+
+#[derive(Debug, Default)]
+struct OutflowCount {
+    /// When each frame left and how long it was, oldest first: the frames
+    /// of the last [`LIMIT_EVIDENCE_WINDOW`] and [`LIMIT_EVIDENCE_KEPT`],
+    /// at most [`MAX_COUNTED_FRAMES`].
+    sent: VecDeque<(i64, u32)>,
+    /// The last frame whose stream was seen stopped.
+    stopped: Option<SeenStop>,
+}
+
+/// What one share sent, counted where its frames leave, so that the
+/// session can tell what a refusal was for
+/// ([`classify`]). Shared by the frames under way and
+/// the session task; the lock guards plain numbers.
+#[derive(Debug, Default)]
+struct Outflow {
+    count: Mutex<OutflowCount>,
+}
+
+/// A duration in microseconds, as the clock of the pipelines counts.
+fn micros(duration: core::time::Duration) -> i64 {
+    i64::try_from(duration.as_micros()).unwrap_or(i64::MAX)
+}
+
+impl Outflow {
+    /// A frame of `len` bytes leaves at `now_us`.
+    fn sent(&self, len: usize, now_us: i64) {
+        let mut count = lock(&self.count);
+        let kept = micros(LIMIT_EVIDENCE_WINDOW).saturating_add(micros(LIMIT_EVIDENCE_KEPT));
+        while count.sent.len() >= MAX_COUNTED_FRAMES
+            || count
+                .sent
+                .front()
+                .is_some_and(|(at, _)| now_us.saturating_sub(*at) > kept)
+        {
+            count.sent.pop_front();
+        }
+        count
+            .sent
+            .push_back((now_us, u32::try_from(len).unwrap_or(u32::MAX)));
+    }
+
+    /// The server stopped the stream of a frame with this header, and the
+    /// stop came in at `now_us`.
+    fn stopped(&self, header: &VideoFrameHeader, now_us: i64) {
+        lock(&self.count).stopped = Some(SeenStop {
+            at_us: now_us,
+            height: u32::from(header.height),
+            format: format_key(header),
+        });
+    }
+
+    /// What had left by `at_us`: the bits a second over
+    /// [`LIMIT_EVIDENCE_WINDOW`] before it, stream headers included, and
+    /// the frames of the last second before it, the windows the server
+    /// counts over. A share that has only just begun is measured over the
+    /// whole window, as the server's budget is.
+    fn measure(&self, at_us: i64) -> (u64, u32) {
+        let count = lock(&self.count);
+        let window = micros(LIMIT_EVIDENCE_WINDOW);
+        let mut bits = 0_u64;
+        let mut frames = 0_u32;
+        for (at, len) in &count.sent {
+            let age = at_us.saturating_sub(*at);
+            if !(0..=window).contains(&age) {
+                continue;
+            }
+            bits = bits.saturating_add(u64::from(*len) * 8);
+            if age <= 1_000_000 {
+                frames = frames.saturating_add(1);
+            }
+        }
+        (
+            bits.saturating_mul(1_000_000) / window.max(1).unsigned_abs(),
+            frames,
+        )
+    }
+
+    /// The last frame that was seen stopped, when its stop came in at or
+    /// after `since_us`.
+    fn stopped_since(&self, since_us: i64) -> Option<SeenStop> {
+        lock(&self.count)
+            .stopped
+            .filter(|stopped| stopped.at_us >= since_us)
+    }
+}
+
 /// Sends the frames of one share, each on a stream of its own, until the
 /// pipeline is gone. Frames under way then are abandoned: their streams
 /// are reset, and nobody waits for their fate any more.
@@ -254,6 +393,7 @@ async fn egress(
     connection: Connection,
     mut frames: mpsc::Receiver<OutgoingFrame>,
     counters: Arc<Counters>,
+    outflow: Arc<Outflow>,
 ) {
     let mut flights = JoinSet::new();
     loop {
@@ -265,7 +405,12 @@ async fn egress(
                     frame.completion.failed();
                     continue;
                 }
-                flights.spawn(send_frame(connection.clone(), frame, Arc::clone(&counters)));
+                flights.spawn(send_frame(
+                    connection.clone(),
+                    frame,
+                    Arc::clone(&counters),
+                    Arc::clone(&outflow),
+                ));
             }
             Some(_) = flights.join_next(), if !flights.is_empty() => {}
         }
@@ -273,7 +418,13 @@ async fn egress(
 }
 
 /// Sends one frame and reports its fate, once.
-async fn send_frame(connection: Connection, frame: OutgoingFrame, counters: Arc<Counters>) {
+async fn send_frame(
+    connection: Connection,
+    frame: OutgoingFrame,
+    counters: Arc<Counters>,
+    outflow: Arc<Outflow>,
+) {
+    let len = frame.len();
     let OutgoingFrame {
         header,
         prefix,
@@ -281,6 +432,7 @@ async fn send_frame(connection: Connection, frame: OutgoingFrame, counters: Arc<
         completion,
         ..
     } = frame;
+    outflow.sent(len, now_us());
     let sent = timeout(VIDEO_SEND_TIMEOUT, async {
         let mut writer = connection
             .forward_video_frame(prefix, header.is_keyframe())
@@ -301,11 +453,16 @@ async fn send_frame(connection: Connection, frame: OutgoingFrame, counters: Arc<
             Ok(Err(StreamError::Stopped(StreamResetCode::LimitExceeded)))
         ) {
             // The server holds the share to a limit of the user's roles
-            // and this frame was over it. Counted apart: it is not the
-            // network's doing.
+            // and this frame was over it, or the track waits for a
+            // keyframe after such a frame. It is not the network's doing:
+            // counted apart, and the pipeline holds instead of making its
+            // next frame a keyframe.
             bump(&counters.frames_refused);
+            outflow.stopped(&header, now_us());
+            completion.refused();
+        } else {
+            completion.failed();
         }
-        completion.failed();
     }
 }
 
@@ -524,7 +681,22 @@ struct ShareSlot {
     machine: ShareMachine,
     /// What is shared, with what settings, while a share is under way.
     wanted: Option<(ShareSource, ShareSettings)>,
+    /// What the limits of the member's roles leave of the settings: the
+    /// clamp, and the configured ceiling of the share.
     applied: AppliedSettings,
+    /// How far refusals of the server hold the share below that.
+    backoff: LimitBackoff,
+    /// What the share sent, counted where its frames leave.
+    outflow: Option<Arc<Outflow>>,
+    /// How many holds of the pipeline the back-off has seen.
+    holds_seen: u64,
+    /// A hold of the pipeline is not answered yet: its step is made once
+    /// the server has said what it refused for, and by then at the
+    /// latest ([`now_us`]).
+    step_due: Option<i64>,
+    /// What the server last said it refused frames of the share for, and
+    /// when the event came in ([`now_us`]).
+    server_reason: Option<(ServerReason, i64)>,
     /// The caller that waits for the share to go live.
     reply: Option<VideoReply>,
     running: Option<Running>,
@@ -554,6 +726,11 @@ impl ShareSlot {
                 bitrate_bps: 0,
                 max_height: 0,
             },
+            backoff: LimitBackoff::new(),
+            outflow: None,
+            holds_seen: 0,
+            step_due: None,
+            server_reason: None,
             reply: None,
             running: None,
             announcement: None,
@@ -882,6 +1059,11 @@ impl SessionTask {
         let slot = &mut self.video.slots[kind.index()];
         slot.wanted = Some((source, settings));
         slot.applied = applied;
+        // A new share starts at its clamp, whatever became of the last.
+        slot.backoff = LimitBackoff::new();
+        slot.holds_seen = 0;
+        slot.step_due = None;
+        slot.server_reason = None;
         slot.reply = Some(reply);
         slot.listed = false;
         // No codec and no size yet: the encoder does not exist. The
@@ -1076,13 +1258,18 @@ impl SessionTask {
             wake: Arc::clone(&self.video.wake),
         });
         let (frames, queued) = mpsc::channel(VIDEO_EGRESS_QUEUE);
+        let outflow = Arc::new(Outflow::default());
         self.shared.runtime.spawn(egress(
             link.connection.clone(),
             queued,
             Arc::clone(&self.video.counters),
+            Arc::clone(&outflow),
         ));
         let preferred = preferred_codec(settings.codec, allowed);
-        let applied = slot.applied;
+        // The clamp, with the ceilings of the back-off: a share that
+        // starts is at its clamp.
+        let applied = slot.backoff.applied(&slot.applied);
+        slot.outflow = Some(outflow);
         slot.announcement = Some(Arc::clone(&announcement));
         slot.asked = 0;
         slot.retry_at = None;
@@ -1294,11 +1481,16 @@ impl SessionTask {
     }
 
     /// An event the mirror keeps no state for: who watches the user's
-    /// shares.
+    /// shares, and frames of them the server refused.
     pub(super) fn video_event(&mut self, body: &event::Body) {
-        let event::Body::SubscriberChanged(changed) = body else {
-            return;
-        };
+        match body {
+            event::Body::SubscriberChanged(changed) => self.video_subscriber_changed(changed),
+            event::Body::FramesRefused(refused) => self.video_frames_refused(refused),
+            _ => {}
+        }
+    }
+
+    fn video_subscriber_changed(&mut self, changed: &v2::SubscriberChanged) {
         let own = self
             .video
             .slots
@@ -1314,6 +1506,33 @@ impl SessionTask {
             viewers.insert(changed.session_id);
         }
         self.video.stale = true;
+    }
+
+    /// The server refused frames of a share for a limit of the member's
+    /// roles (`FramesRefused`). The pipeline takes it like a stream it saw
+    /// stopped, once for the same frames; the reason waits for the step of
+    /// the back-off ([`SessionTask::video_hold_back`]).
+    fn video_frames_refused(&mut self, refused: &v2::FramesRefused) {
+        let counters = &self.video.counters;
+        let share = self.video.slots.iter_mut().find_map(|slot| {
+            if slot.machine.track() != Some(refused.track_id) {
+                return None;
+            }
+            let pipeline = slot.running.as_ref()?.pipeline.handle();
+            Some((slot, pipeline))
+        });
+        let Some((slot, pipeline)) = share else {
+            // Not a track this session sends frames of: a server that gets
+            // its publishers wrong, or a share that ended a moment ago.
+            bump(&counters.refusal_events_unknown);
+            return;
+        };
+        bump(&counters.refusal_events);
+        counters
+            .frames_refused_told
+            .fetch_add(u64::from(refused.count), Ordering::Relaxed);
+        slot.server_reason = Some((ServerReason::from_wire(refused.reason), now_us()));
+        pipeline.on_refusal_reported(refused.last_frame_seq);
     }
 
     // -----------------------------------------------------------------
@@ -1333,11 +1552,18 @@ impl SessionTask {
         let slot = &mut self.video.slots[kind.index()];
         slot.wanted = None;
         slot.announcement = None;
+        slot.outflow = None;
+        slot.backoff = LimitBackoff::new();
+        slot.holds_seen = 0;
+        slot.step_due = None;
+        slot.server_reason = None;
         slot.asked = 0;
         slot.retry_at = None;
         slot.listed = false;
         slot.told = None;
-        if let Some(mut running) = slot.running.take() {
+        let ran = slot.running.take();
+        let was_running = ran.is_some();
+        if let Some(mut running) = ran {
             if let Some(audio) = &mut running.audio {
                 audio.stop();
             }
@@ -1351,6 +1577,12 @@ impl SessionTask {
             self.batch.push(Change::ShareEnded { kind, reason });
         }
         self.video.stale = true;
+        if was_running {
+            // The diagnostics say nothing of a share that is over, also
+            // when it was the last thing the session shared or watched and
+            // no tick samples them any more.
+            self.video_report(true);
+        }
     }
 
     /// Ends a share that the user did not stop, and gives its track back.
@@ -1420,7 +1652,9 @@ impl SessionTask {
             return;
         };
         let now = Told {
-            applied: slot.applied,
+            // Never above the clamp, and below it while the server's
+            // refusals hold the share back.
+            applied: slot.backoff.applied(&slot.applied),
             scale: settings.scale,
             preferred: preferred_codec(settings.codec, allowed),
             allowed,
@@ -1748,12 +1982,90 @@ impl SessionTask {
             running.pipeline.on_connection_stats(sample);
             if let Some(error) = running.pipeline.source_error() {
                 self.video_end_share(kind, ShareEnd::Source(error));
+                continue;
             }
+            self.video_hold_back(kind);
         }
         for watch in self.video.pipelines.values() {
             watch.pipeline.set_rtt(rtt_us);
         }
         self.video_report(false);
+    }
+
+    /// Answers the refusals of the server for a share that runs: one step
+    /// of its back-off for each hold its pipeline began, and a step back
+    /// up when it has been quiet for long enough.
+    ///
+    /// The step of a hold is made once the server has said what it
+    /// refused for, or [`LIMIT_REASON_WAIT`] after the hold was seen: the
+    /// stop of a stream may be heard a moment before the event. The
+    /// pipeline holds for a second at least, so the lower target reaches
+    /// the encoder before the keyframe that ends the hold.
+    fn video_hold_back(&mut self, kind: ShareKind) {
+        let Some(channel) = self.video.channel else {
+            return;
+        };
+        let limits = self.video_limits(channel);
+        let now = now_us();
+        let slot = &mut self.video.slots[kind.index()];
+        let Some(running) = &slot.running else {
+            return;
+        };
+        let holds = running.pipeline.refusal_episodes();
+        if holds != slot.holds_seen {
+            slot.holds_seen = holds;
+            slot.step_due
+                .get_or_insert(now.saturating_add(micros(LIMIT_REASON_WAIT)));
+        }
+        // The server's word, while it is about this hold: the server says
+        // at most one a second.
+        let told = slot
+            .server_reason
+            .filter(|(_, at)| now.saturating_sub(*at) <= micros(FRAMES_REFUSED_INTERVAL))
+            .map(|(told, _)| told);
+        let tell = match slot.step_due {
+            None => slot.backoff.recover(&slot.applied, now),
+            Some(due) if told.is_none() && now < due => false,
+            Some(_) => {
+                slot.step_due = None;
+                slot.server_reason = None;
+                // What the share had sent when the hold began, and the
+                // frame it saw stopped about then, if it saw one.
+                let began = running.pipeline.refusal_episode_us();
+                let confirmed = slot.announcement.as_ref().map_or(0, |announcement| {
+                    announcement.confirmed.load(Ordering::Acquire)
+                });
+                let (bitrate_bps, fps, stopped) =
+                    slot.outflow.as_ref().map_or((0, 0, None), |outflow| {
+                        let (bitrate_bps, fps) = outflow.measure(began);
+                        let seen = began.saturating_sub(micros(LIMIT_REASON_WAIT));
+                        (bitrate_bps, fps, outflow.stopped_since(seen))
+                    });
+                let evidence = Evidence {
+                    bitrate_bps,
+                    fps,
+                    stopped: stopped.map(|frame| StoppedFrame {
+                        height: frame.height,
+                        announced: frame.format == confirmed,
+                    }),
+                    reason: told,
+                };
+                let cause = classify(&evidence, &limits);
+                match slot.backoff.on_refusal(cause, &slot.applied, now) {
+                    Step::Lowered => true,
+                    Step::Struck => false,
+                    // Refused again and again with nothing left to lower:
+                    // the share cannot get under the limit.
+                    Step::End(limit) => {
+                        self.video_end_share(kind, ShareEnd::Limit(limit));
+                        return;
+                    }
+                }
+            }
+        };
+        if tell {
+            self.video_tell_pipeline(kind);
+        }
     }
 
     /// Publishes the diagnostics when they are due: at most every
@@ -1791,10 +2103,26 @@ impl SessionTask {
                 })
             })
             .collect();
+        let ceilings = ShareKind::ALL
+            .into_iter()
+            .filter_map(|kind| {
+                let slot = &self.video.slots[kind.index()];
+                slot.running.as_ref()?;
+                let (bitrate_bps, fps) = slot.backoff.ceiling(&slot.applied);
+                Some(ShareCeiling {
+                    kind,
+                    configured: slot.applied,
+                    bitrate_bps,
+                    fps,
+                    refusals: slot.backoff.episodes(),
+                })
+            })
+            .collect();
         let sample = VideoDiagnostics {
             sent,
             watched,
             counters: self.video.counters.snapshot(),
+            ceilings,
         };
         self.video_diagnostics.send_if_modified(|current| {
             if **current == sample {
@@ -1849,6 +2177,62 @@ mod tests {
             format_of(format_key(&header(VideoCodecId(255), u16::MAX, u16::MAX))),
             (255, 65_535, 65_535)
         );
+    }
+
+    #[test]
+    fn a_share_counts_what_it_sent_before_a_refusal() {
+        let outflow = Outflow::default();
+        // Three seconds of thirty frames a second, 5 000 bytes each.
+        for index in 0..90_i64 {
+            outflow.sent(5_000, index * 33_333);
+        }
+        // The bits of the last two seconds, the frames of the last one.
+        let now = 90 * 33_333 - 1;
+        assert_eq!(outflow.measure(now), (1_200_000, 30));
+        // The numbers of a moment that is past can still be read, for the
+        // step that is made a moment after its refusal: what left after
+        // that moment does not count.
+        assert_eq!(outflow.measure(now - 500_000), (1_200_000, 30));
+        for index in 90..120_i64 {
+            outflow.sent(50_000, index * 33_333);
+        }
+        assert_eq!(outflow.measure(now), (1_200_000, 30));
+        assert_eq!(outflow.measure(120 * 33_333), (6_600_000, 30));
+
+        // A share that has only just begun is measured over the whole
+        // window, as the server's budget is.
+        let outflow = Outflow::default();
+        for index in 0..10_i64 {
+            outflow.sent(25_000, index * 10_000);
+        }
+        assert_eq!(outflow.measure(100_000), (1_000_000, 10));
+        // A hold: nothing left for a second and a half.
+        assert_eq!(outflow.measure(1_600_000), (1_000_000, 0));
+        assert_eq!(outflow.measure(2_200_000), (0, 0));
+
+        // The count is bounded, whatever is sent.
+        for _ in 0..1_000 {
+            outflow.sent(1, 200_000);
+        }
+        assert_eq!(lock(&outflow.count).sent.len(), MAX_COUNTED_FRAMES);
+    }
+
+    #[test]
+    fn a_share_remembers_the_last_frame_it_saw_stopped() {
+        let outflow = Outflow::default();
+        assert_eq!(outflow.stopped_since(0), None);
+        let small = header(VideoCodecId::H264, 320, 180);
+        outflow.stopped(&small, 1_000);
+        outflow.stopped(&header(VideoCodecId::H264, 640, 360), 2_000);
+        let last = SeenStop {
+            at_us: 2_000,
+            height: 360,
+            format: format_key(&header(VideoCodecId::H264, 640, 360)),
+        };
+        assert_eq!(outflow.stopped_since(1_500), Some(last));
+        assert_eq!(outflow.stopped_since(2_000), Some(last));
+        // A stop of an earlier hold says nothing of this one.
+        assert_eq!(outflow.stopped_since(2_001), None);
     }
 
     #[tokio::test]

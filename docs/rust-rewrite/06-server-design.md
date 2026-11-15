@@ -203,6 +203,27 @@ The per-track forwarder is a port of the current forwarding logic:
 - Ask the publisher for a keyframe when a held viewer can resume, at most
   once per cooldown per track.
 
+Before any of that, on the frame header, the network part holds each track
+to the limits of its publisher's roles in the channel and to what the track
+announced ([03](03-protocol-v2.md) section 6.3): the bitrate and the frame
+rate as budgets with a quarter of tolerance, the height, the announced codec
+and size. A frame over one of them is stopped with `LIMIT_EXCEEDED`, counted
+by reason (`parties_video_limited_total`), and never reaches a viewer; the
+delta frames after it are refused until a keyframe passes.
+
+The publisher is told with the event `FramesRefused`, because the stop of a
+stream reaches it only while the frame is not acknowledged whole. The
+network part coalesces per track: the first refusal is reported at once, and
+what is refused within a second after a report is reported together by the
+media task's tick (every 100 ms) when that second is over. A report is a
+command to the world, which sends the event to the session that publishes
+the track through that session's outbox, with a sequence number like every
+other event: video cannot starve it, and it cannot grow without bound,
+because one report per track waits at most and one event per track and
+second is sent. A report the world's queue has no room for stays with the
+network part and is handed over with the next tick. The events handed over
+are counted (`parties_video_refusal_events_total`).
+
 A forwarded frame is one unidirectional stream. Its bytes count as
 outstanding from the write until the transport reports that the peer
 acknowledged all of the stream's data. Stale queued frames are reset.

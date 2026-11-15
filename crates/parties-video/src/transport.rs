@@ -15,11 +15,14 @@
 //! all of the stream's data (section 6.4 of the same document). That report
 //! is the [`FrameCompletion`] that travels inside the frame: the transport
 //! resolves it exactly once, with [`FrameCompletion::delivered`] when the
-//! stream was acknowledged and [`FrameCompletion::failed`] when it was not
-//! (refused, reset, the connection gone). Dropping it unresolved counts as
-//! a failure, so a transport cannot leave the count too high by losing a
-//! frame. A failure makes the next frame a keyframe, as the C++
-//! `send_video_frame` does on a refused send.
+//! stream was acknowledged, with [`FrameCompletion::refused`] when the
+//! server stopped it for a limit of the publisher's roles, and with
+//! [`FrameCompletion::failed`] when it was lost otherwise (reset, shed, the
+//! connection gone). Dropping it unresolved counts as a failure, so a
+//! transport cannot leave the count too high by losing a frame. A failure
+//! makes the next frame a keyframe, as the C++ `send_video_frame` does on a
+//! send that did not go out; a refusal is answered with a hold and one
+//! keyframe ([`crate::refusal`]).
 //!
 //! # Copies
 //!
@@ -34,6 +37,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use bytes::{BufMut, Bytes, BytesMut};
+use parties_media::video_seq_newer;
 use parties_proto::ids::TrackId;
 use parties_proto::limits::MAX_VIDEO_FRAME_STREAM_LEN;
 use parties_proto::media::{KeyframeReason, KeyframeRequest, VideoFrameHeader, VideoStreamHeader};
@@ -83,18 +87,81 @@ impl OutgoingFrame {
 pub(crate) struct CompletionCounters {
     /// Bytes whose fate is known, delivered or not.
     pub completed_bytes: AtomicU64,
-    /// Frames that were not delivered.
+    /// Frames that were not delivered, other than the refused ones.
     pub failed_frames: AtomicU64,
+    /// Frames the server refused for a limit.
+    pub refused_frames: AtomicU64,
+    /// The sequence number of the newest refused frame since the last
+    /// look.
+    pub newest_refused: NewestSeq,
+}
+
+/// Marks a [`NewestSeq`] as holding a sequence number.
+const REFUSED_SEQ_SET: u64 = 1 << 32;
+
+/// The newest of the sequence numbers it was given since it was last
+/// taken, across the wrap of the counter. Written from any thread.
+#[derive(Debug, Default)]
+pub(crate) struct NewestSeq(AtomicU64);
+
+impl NewestSeq {
+    /// Notes `seq`; the newest number stays.
+    pub(crate) fn note(&self, seq: u32) {
+        let _ = self
+            .0
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+                let newer = current & REFUSED_SEQ_SET == 0 || video_seq_newer(seq, current as u32);
+                newer.then_some(REFUSED_SEQ_SET | u64::from(seq))
+            });
+    }
+
+    /// Takes the newest number noted since the last call.
+    pub(crate) fn take(&self) -> Option<u32> {
+        let newest = self.0.swap(0, Ordering::AcqRel);
+        // The low half is the number.
+        (newest & REFUSED_SEQ_SET != 0).then_some(newest as u32)
+    }
+}
+
+/// What the completions of a pipeline's frames reported since the last
+/// look.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Completions {
+    /// Bytes whose fate is known.
+    pub bytes: u64,
+    /// Frames that were lost on the way.
+    pub failed: u64,
+    /// Frames the server refused for a limit.
+    pub refused: u64,
+    /// The sequence number of the newest of them.
+    pub newest_refused: Option<u32>,
 }
 
 impl CompletionCounters {
-    /// Takes what accumulated since the last call: (bytes, failed frames).
-    pub(crate) fn take(&self) -> (u64, u64) {
-        (
-            self.completed_bytes.swap(0, Ordering::AcqRel),
-            self.failed_frames.swap(0, Ordering::AcqRel),
-        )
+    /// Takes what accumulated since the last call.
+    pub(crate) fn take(&self) -> Completions {
+        Completions {
+            bytes: self.completed_bytes.swap(0, Ordering::AcqRel),
+            failed: self.failed_frames.swap(0, Ordering::AcqRel),
+            refused: self.refused_frames.swap(0, Ordering::AcqRel),
+            newest_refused: self.newest_refused.take(),
+        }
     }
+
+    fn refused(&self, seq: u32) {
+        self.refused_frames.fetch_add(1, Ordering::AcqRel);
+        // Completions resolve on any thread and in any order: the newest
+        // number stays.
+        self.newest_refused.note(seq);
+    }
+}
+
+/// How a frame ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fate {
+    Delivered,
+    Failed,
+    Refused,
 }
 
 /// The report of one frame's fate, resolved exactly once. See the
@@ -102,13 +169,15 @@ impl CompletionCounters {
 pub struct FrameCompletion {
     counters: Option<Arc<CompletionCounters>>,
     bytes: u64,
+    seq: u32,
 }
 
 impl FrameCompletion {
-    pub(crate) const fn new(counters: Arc<CompletionCounters>, bytes: u64) -> Self {
+    pub(crate) const fn new(counters: Arc<CompletionCounters>, bytes: u64, seq: u32) -> Self {
         Self {
             counters: Some(counters),
             bytes,
+            seq,
         }
     }
 
@@ -118,27 +187,41 @@ impl FrameCompletion {
         Self {
             counters: None,
             bytes: 0,
+            seq: 0,
         }
     }
 
     /// The peer acknowledged the whole stream.
     pub fn delivered(mut self) {
-        self.resolve(false);
+        self.resolve(Fate::Delivered);
     }
 
-    /// The stream was not delivered: refused, reset or lost with its
-    /// connection.
+    /// The stream was not delivered: reset, shed before it was opened, or
+    /// lost with its connection. The next frame is a keyframe.
     pub fn failed(mut self) {
-        self.resolve(true);
+        self.resolve(Fate::Failed);
     }
 
-    fn resolve(&mut self, failed: bool) {
+    /// The server stopped the stream with `LIMIT_EXCEEDED`: the frame was
+    /// over a limit of the publisher's roles, or the track waits for a
+    /// keyframe after such a frame. The pipeline holds and then sends one
+    /// keyframe ([`crate::refusal`]); it is not a sign of a congested
+    /// path.
+    pub fn refused(mut self) {
+        self.resolve(Fate::Refused);
+    }
+
+    fn resolve(&mut self, fate: Fate) {
         if let Some(counters) = self.counters.take() {
             counters
                 .completed_bytes
                 .fetch_add(self.bytes, Ordering::AcqRel);
-            if failed {
-                counters.failed_frames.fetch_add(1, Ordering::AcqRel);
+            match fate {
+                Fate::Delivered => {}
+                Fate::Failed => {
+                    counters.failed_frames.fetch_add(1, Ordering::AcqRel);
+                }
+                Fate::Refused => counters.refused(self.seq),
             }
         }
     }
@@ -147,7 +230,7 @@ impl FrameCompletion {
 impl Drop for FrameCompletion {
     fn drop(&mut self) {
         // Unresolved: the frame was lost on the way.
-        self.resolve(true);
+        self.resolve(Fate::Failed);
     }
 }
 
@@ -362,13 +445,48 @@ mod tests {
     #[test]
     fn a_completion_resolves_once_and_dropping_it_is_a_failure() {
         let counters = Arc::new(CompletionCounters::default());
-        FrameCompletion::new(Arc::clone(&counters), 100).delivered();
-        FrameCompletion::new(Arc::clone(&counters), 50).failed();
-        drop(FrameCompletion::new(Arc::clone(&counters), 25));
-        assert_eq!(counters.take(), (175, 2));
-        assert_eq!(counters.take(), (0, 0));
+        FrameCompletion::new(Arc::clone(&counters), 100, 1).delivered();
+        FrameCompletion::new(Arc::clone(&counters), 50, 2).failed();
+        drop(FrameCompletion::new(Arc::clone(&counters), 25, 3));
+        assert_eq!(
+            counters.take(),
+            Completions {
+                bytes: 175,
+                failed: 2,
+                refused: 0,
+                newest_refused: None,
+            }
+        );
+        assert_eq!(counters.take(), Completions::default());
         FrameCompletion::detached().failed();
+        FrameCompletion::detached().refused();
         drop(FrameCompletion::detached());
-        assert_eq!(counters.take(), (0, 0));
+        assert_eq!(counters.take(), Completions::default());
+    }
+
+    #[test]
+    fn refused_frames_are_counted_apart_with_the_newest_of_them() {
+        let counters = Arc::new(CompletionCounters::default());
+        // Out of order, as streams resolve; and number 0 is a number.
+        for seq in [7, 9, 8] {
+            FrameCompletion::new(Arc::clone(&counters), 10, seq).refused();
+        }
+        FrameCompletion::new(Arc::clone(&counters), 10, 10).failed();
+        assert_eq!(
+            counters.take(),
+            Completions {
+                bytes: 40,
+                failed: 1,
+                refused: 3,
+                newest_refused: Some(9),
+            }
+        );
+        FrameCompletion::new(Arc::clone(&counters), 1, 0).refused();
+        assert_eq!(counters.take().newest_refused, Some(0));
+        // Across the wrap the later frame is the newer one.
+        FrameCompletion::new(Arc::clone(&counters), 1, 2).refused();
+        FrameCompletion::new(Arc::clone(&counters), 1, u32::MAX).refused();
+        assert_eq!(counters.take().newest_refused, Some(2));
+        assert_eq!(counters.take(), Completions::default());
     }
 }

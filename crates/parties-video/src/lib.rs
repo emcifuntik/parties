@@ -21,7 +21,10 @@
 //! [`SendPipeline::start`] takes a [`VideoSource`], the [`Codecs`] and a
 //! [`FrameTransport`]; the clonable [`SendHandle`] changes the bitrate,
 //! frame rate, scale and codecs, takes keyframe requests (paced at one a
-//! second) and the connection's statistics, and reads [`SendStats`].
+//! second) and the connection's statistics, and reads [`SendStats`]. A
+//! frame the server refused for a limit of the publisher's roles
+//! ([`FrameCompletion::refused`]) is answered with a hold and one keyframe
+//! ([`refusal`]).
 //!
 //! # Receiving
 //!
@@ -57,6 +60,7 @@ pub mod limits;
 pub mod meter;
 pub mod pacing;
 pub mod receive;
+pub mod refusal;
 pub mod send;
 pub mod sizing;
 pub mod source;

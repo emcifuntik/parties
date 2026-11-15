@@ -75,7 +75,8 @@ pub enum Change {
     /// here (a large server sends only a part of it). `ListMembers` by id
     /// fetches the record.
     UnknownMember(u64),
-    /// An event as the server sent it: `SubscriberChanged` and
+    /// An event as the server sent it: `SubscriberChanged`,
+    /// `FramesRefused` and
     /// `JoinCodeChanged`, which the mirror keeps no state for, and the
     /// chat events. What a chat event changed in an open chat or in an
     /// unread marker comes as [`Change::Message`], [`Change::Chat`] and

@@ -23,7 +23,8 @@
 //! | [`MAX_TRANSFERS`] | 256 at once | A new transfer stream is reset with `LIMIT_EXCEEDED` |
 //! | [`MAX_TRANSFERS_PER_ADDRESS`] | 32 per address (per /64 for IPv6) | As above: the connections of one address cannot take the whole pool |
 //! | [`VIDEO_BITRATE_WINDOW`], [`VIDEO_BITRATE_TOLERANCE`] | 2 s, 5/4 | A frame over the role's bitrate (a burst of the window) is reset with `LIMIT_EXCEEDED`, counted, and the track waits for its next keyframe |
-//! | [`VIDEO_FRAME_RATE_TOLERANCE`] | 5/4, burst of 1 s | A frame over the role's frame rate, likewise |
+//! | [`VIDEO_FRAME_RATE_TOLERANCE`], [`VIDEO_FRAME_RATE_WINDOW`] | 5/4, burst of 1 s | A frame over the role's frame rate, likewise |
+//! | [`FRAMES_REFUSED_INTERVAL`] | 1 s per track | The publisher is told of refused frames with a `FramesRefused` event: the first at once, the ones of the second after it together, with their count. Per track one report waits at most, whatever is refused |
 //! | [`MAX_BIDI_STREAMS_PER_CONNECTION`], [`MAX_UNI_STREAMS_PER_CONNECTION`] | 9, 64 | Granted by the transport ([`super::server_transport`]): the client waits for a stream to end |
 //! | [`MAX_VIDEO_FRAMES_IN_FLIGHT`] | 48 per viewer | A frame for that viewer is dropped as if the transport had refused it: the viewer waits for a keyframe |
 //! | [`STREAM_HEADER_TIMEOUT`] | 10 s | A stream whose type or header has not arrived is reset |
@@ -104,19 +105,14 @@ pub const MAX_TRANSFERS: usize = 256;
 /// every slot from the other clients.
 pub const MAX_TRANSFERS_PER_ADDRESS: usize = MAX_TRANSFERS / 8;
 
-/// The window a publisher's video bitrate is measured over: the bucket holds
-/// this long of the role's bitrate, so a keyframe may be larger than the
-/// average.
-pub const VIDEO_BITRATE_WINDOW: Duration = Duration::from_secs(2);
-
-/// How far over the role's video bitrate a publisher may go before frames
-/// are refused, as a fraction (numerator, denominator): encoders overshoot
-/// their target.
-pub const VIDEO_BITRATE_TOLERANCE: (u64, u64) = (5, 4);
-
-/// How far over the role's frame rate a publisher may go, likewise; the
-/// burst is one second of frames.
-pub const VIDEO_FRAME_RATE_TOLERANCE: (u64, u64) = (5, 4);
+// The role limits on video frames and how often a publisher is told of
+// refused ones are numbers of the protocol: a publisher reasons from them
+// (`docs/rust-rewrite/03-protocol-v2.md` sections 6.3 and 9). They are
+// defined once, in `parties-proto`.
+pub use parties_proto::limits::{
+    FRAMES_REFUSED_INTERVAL, VIDEO_BITRATE_TOLERANCE, VIDEO_BITRATE_WINDOW,
+    VIDEO_FRAME_RATE_TOLERANCE, VIDEO_FRAME_RATE_WINDOW,
+};
 
 /// Transfer streams of one connection at once.
 pub const MAX_TRANSFERS_PER_CONNECTION: usize = MAX_FILE_STREAMS as usize;

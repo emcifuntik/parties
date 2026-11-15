@@ -291,6 +291,12 @@ fn media_limits_are_pinned() {
     assert_eq!(limits::AUDIO_CLOCK_RATE, 48_000);
     assert_eq!(limits::MAX_VIDEO_FRAME_STREAM_LEN, 4 * MIB);
     assert_eq!(limits::MAX_BUFFERED_VIDEO_INGRESS, 16 * MIB);
+    // The role limits on video frames, and how often a publisher is told.
+    assert_eq!(limits::VIDEO_BITRATE_WINDOW, Duration::from_secs(2));
+    assert_eq!(limits::VIDEO_BITRATE_TOLERANCE, (5, 4));
+    assert_eq!(limits::VIDEO_FRAME_RATE_WINDOW, Duration::from_secs(1));
+    assert_eq!(limits::VIDEO_FRAME_RATE_TOLERANCE, (5, 4));
+    assert_eq!(limits::FRAMES_REFUSED_INTERVAL, Duration::from_secs(1));
     // A frame stream fits the receive window of its stream.
     const {
         assert!(limits::MAX_VIDEO_FRAME_STREAM_LEN <= limits::UNI_STREAM_RECEIVE_WINDOW);

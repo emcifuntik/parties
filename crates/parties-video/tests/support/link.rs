@@ -98,11 +98,67 @@ impl LinkConfig {
     }
 }
 
+/// The far end as a server that holds the track to a limit, the way
+/// `parties-server` does (`net/police.rs`): a frame it refuses is stopped
+/// with `LIMIT_EXCEEDED` and reaches no viewer, and after a refusal every
+/// delta frame is refused until a keyframe passes.
+#[derive(Clone, Copy, Debug, Default)]
+struct Refuser {
+    /// Refuse the next frame, whatever it is.
+    next: bool,
+    /// Refuse every frame: a publisher that never gets under its limit.
+    all: bool,
+    /// A frame was refused: delta frames are refused until a keyframe
+    /// passes.
+    waiting: bool,
+    /// How long after a refusal the budget stays spent, in microseconds:
+    /// keyframes are refused as well until then.
+    spent_us: i64,
+    /// Until when the budget is spent.
+    spent_until_us: i64,
+    /// The sender does not see the stop: the frame was acknowledged whole
+    /// before the far end looked at it, as on a fast path.
+    unseen: bool,
+    /// The far end reports each refused frame to the sender, as the
+    /// server's `FramesRefused` event does.
+    reports: bool,
+}
+
+impl Refuser {
+    fn refuses(&mut self, keyframe: bool, now_us: i64) -> bool {
+        if self.all || self.next {
+            self.next = false;
+            self.waiting = true;
+            self.spent_until_us = now_us + self.spent_us;
+            return true;
+        }
+        if self.waiting {
+            if !keyframe || now_us < self.spent_until_us {
+                return true;
+            }
+            self.waiting = false;
+        }
+        false
+    }
+}
+
+/// How the sender learns of a frame's fate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Outcome {
+    Delivered,
+    Failed,
+    Refused,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct LinkStats {
     pub frames: u64,
     pub bytes: u64,
     pub lost: u64,
+    /// Frames the far end refused for a limit.
+    pub refused: u64,
+    /// Keyframes among them.
+    pub refused_keyframes: u64,
     pub reordered: u64,
     /// The longest a frame waited for the link (serialization queue), in
     /// microseconds.
@@ -113,7 +169,9 @@ enum Event {
     Started(VideoFrameHeader),
     Frame(bytes::Bytes),
     Aborted(u32),
-    Completion(FrameCompletion, bool),
+    Completion(FrameCompletion, Outcome),
+    /// The far end reports that it refused the frame with this number.
+    Reported(u32),
 }
 
 struct Scheduled {
@@ -146,6 +204,7 @@ struct State {
     order: u64,
     /// When the link finishes serializing what it was given.
     busy_until_us: i64,
+    refuser: Refuser,
     stats: LinkStats,
 }
 
@@ -194,6 +253,7 @@ impl Link {
                 queue: BinaryHeap::new(),
                 order: 0,
                 busy_until_us: 0,
+                refuser: Refuser::default(),
                 stats: LinkStats::default(),
             }),
             ready: Condvar::new(),
@@ -231,6 +291,30 @@ impl Link {
 
     pub fn set_loss(&self, loss: f64) {
         self.shared.state.lock().unwrap().config.loss = loss;
+    }
+
+    /// The far end refuses the next frame for a limit, and then every
+    /// delta frame until a keyframe passes. For `spent_us` after a refusal
+    /// its budget is spent: it refuses keyframes too.
+    pub fn refuse_next(&self, spent_us: i64) {
+        let mut state = self.shared.state.lock().unwrap();
+        state.refuser.next = true;
+        state.refuser.spent_us = spent_us;
+    }
+
+    /// How the sender hears of refused frames: whether it sees the stop
+    /// of the stream (`seen`), and whether the far end reports the frame
+    /// (`reported`). By default it sees the stop and gets no report.
+    pub fn set_refusal_signals(&self, seen: bool, reported: bool) {
+        let mut state = self.shared.state.lock().unwrap();
+        state.refuser.unseen = !seen;
+        state.refuser.reports = reported;
+    }
+
+    /// The far end refuses every frame, or stops doing so (the track then
+    /// still waits for a keyframe).
+    pub fn set_refuse_all(&self, all: bool) {
+        self.shared.state.lock().unwrap().refuser.all = all;
     }
 
     pub fn stats(&self) -> LinkStats {
@@ -289,19 +373,35 @@ impl FrameTransport for LinkTransport {
             .fetch_add(packets, Ordering::AcqRel);
 
         let header = frame.header;
-        if lost {
+        if state.refuser.refuses(header.is_keyframe(), now) {
+            // Stopped when its header arrived: no viewer hears of it, and
+            // the sender is told one propagation delay later.
+            state.stats.refused += 1;
+            if header.is_keyframe() {
+                state.stats.refused_keyframes += 1;
+            }
+            let told = first_byte + config.delay_us;
+            if state.refuser.unseen {
+                state.schedule(ack, Event::Completion(frame.completion, Outcome::Delivered));
+            } else {
+                state.schedule(told, Event::Completion(frame.completion, Outcome::Refused));
+            }
+            if state.refuser.reports {
+                state.schedule(told, Event::Reported(header.frame_seq));
+            }
+        } else if lost {
             state.stats.lost += 1;
             self.shared
                 .lost_packets
                 .fetch_add(packets, Ordering::AcqRel);
             match config.loss_mode {
                 LossMode::Silent => {
-                    state.schedule(ack, Event::Completion(frame.completion, true));
+                    state.schedule(ack, Event::Completion(frame.completion, Outcome::Delivered));
                 }
                 LossMode::Reset => {
                     state.schedule(first_byte, Event::Started(header));
                     state.schedule(last_byte, Event::Aborted(header.frame_seq));
-                    state.schedule(ack, Event::Completion(frame.completion, false));
+                    state.schedule(ack, Event::Completion(frame.completion, Outcome::Failed));
                 }
             }
         } else {
@@ -310,7 +410,7 @@ impl FrameTransport for LinkTransport {
             stream.extend_from_slice(&frame.payload);
             state.schedule(first_byte, Event::Started(header));
             state.schedule(last_byte, Event::Frame(stream.freeze()));
-            state.schedule(ack, Event::Completion(frame.completion, true));
+            state.schedule(ack, Event::Completion(frame.completion, Outcome::Delivered));
         }
         drop(state);
         self.shared.ready.notify_one();
@@ -342,11 +442,14 @@ fn run(shared: &Shared, input: &ReceiveInput) {
                     input.on_frame(&header.frame, payload);
                 }
                 Event::Aborted(seq) => input.on_frame_aborted(Some(seq)),
-                Event::Completion(completion, delivered) => {
-                    if delivered {
-                        completion.delivered();
-                    } else {
-                        completion.failed();
+                Event::Completion(completion, outcome) => match outcome {
+                    Outcome::Delivered => completion.delivered(),
+                    Outcome::Failed => completion.failed(),
+                    Outcome::Refused => completion.refused(),
+                },
+                Event::Reported(seq) => {
+                    if let Some(sender) = shared.sender.lock().unwrap().as_ref() {
+                        sender.on_refusal_reported(seq);
                     }
                 }
             }

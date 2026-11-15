@@ -300,7 +300,8 @@ client's clock.
 `ServerUpdated`, `ChannelCreated`, `ChannelUpdated`, `ChannelDeleted`,
 `RoleCreated`, `RoleUpdated`, `RoleDeleted`, `MemberJoined`, `MemberUpdated`,
 `MemberLeft`, `PresenceUpdated`, `VoiceStateUpdated`, `TrackPublished`,
-`TrackUpdated`, `TrackUnpublished`, `SubscriberChanged`, `MessageCreated`,
+`TrackUpdated`, `TrackUnpublished`, `SubscriberChanged`, `FramesRefused`
+(section 6.3; to the publisher of the track only), `MessageCreated`,
 `MessageUpdated`, `MessageDeleted`, `ReactionChanged`, `TypingStarted`,
 `PermissionsUpdated`, `JoinCodeChanged`, `Removed` (kick or ban, sent just
 before the server closes the connection).
@@ -407,6 +408,44 @@ streams only for tracks the session is currently publishing, caps the bytes
 buffered across a session's unfinished streams at 16 MiB, and aborts anything
 else. The server forwards a frame to each subscribed viewer on a new stream
 with identical bytes.
+
+The server holds the frames of a track to the limits of its publisher's
+roles in the channel ([05](05-permissions-and-roles.md) section 6) and to
+what the track announced, on the frame header, before it reads the payload:
+
+| Check | A frame is refused when |
+|---|---|
+| Bitrate | The track is over `max_video_bitrate` by more than a quarter (5/4), measured as a budget of 2 s of that rate. A frame may overdraw the budget; the next waits until it is refilled |
+| Frame rate | The track is over `max_video_fps` by more than a quarter, with a budget of 1 s of frames, counted as the frames arrive |
+| Height | The frame is higher than `max_video_height` |
+| Announced format | The frame is of another codec than the track announced with `PublishTrack` or `UpdateTrack`, or larger |
+
+A refused frame has its stream stopped with `LIMIT_EXCEEDED` (section 10)
+and reaches no viewer. The frames that follow it build on a frame the
+viewers never got, so the server refuses every delta frame of the track
+until a keyframe passes.
+
+The publisher learns of a refusal in two ways. The stop of the stream
+reaches it only while the frame is not yet acknowledged whole: a frame of a
+few packets on a fast path is acknowledged before the server has looked at
+its header. So the server also sends the publisher's session, and nobody
+else, the event `FramesRefused` on the control stream:
+
+| Field | Meaning |
+|---|---|
+| `track_id` | The track |
+| `reason` | Why the first of the frames was refused: `BITRATE`, `FRAME_RATE`, `HEIGHT` or `ANNOUNCED`. A value the receiver does not know, and `UNSPECIFIED`, say nothing: the publisher decides by what it sent itself |
+| `count` | How many frames were refused since the last such event for the track, at least 1 |
+| `last_frame_seq` | The `frame_seq` of the newest of them |
+
+The first refusal of a track is told at once, and what is refused within a
+second after an event is told together when that second is over: at most
+one event per track per second (section 9), whatever a publisher sends. A
+publisher that is told should send nothing for a second (the frame-rate
+budget is full again then, and the bitrate budget has regained more than a
+second of the limit), then one keyframe, at a lower bitrate or frame rate.
+`last_frame_seq` lets it answer a refusal once when it hears of it both
+ways: frames older than a keyframe it has sent since are answered already.
 
 The `layer` field and the `discardable` flag are placeholders for simulcast
 and temporal scalability. 2.0 sends single-layer video.
@@ -588,6 +627,8 @@ the long-header form, and the four bytes after it are not a QUIC version.
 | Display name | 1–32 characters after normalisation |
 | Outbox per connection | 2 MiB of control frames, twice the largest snapshot; overflow closes with `SLOW_CONSUMER` |
 | Video backlog per viewer | The byte budget toward one viewer stays between 64 KiB and 2 MiB |
+| Role limits on video frames | Bitrate: 5/4 of the limit, over a budget of 2 s. Frame rate: 5/4 of the limit, over a budget of 1 s. A frame over either, higher than allowed or not as announced is stopped with `LIMIT_EXCEEDED` |
+| `FramesRefused` events | At most one per track per second, to the publisher: the first refusal at once, the following ones of that second together |
 | Reorder buffer per video track | 240 frames and 8 MiB; a missing frame is waited for at most 1.5 s; 64 aborted frames remembered |
 | Playout queue per video track | 64 frames; a frame is delayed at most 300 ms, from 3 s of transit history |
 | Message | 10 attachments, 20 different reaction emoji, 50 mentioned members and roles; 50 pins per channel |
@@ -692,7 +733,7 @@ start at `0x100`, so a code means the same wherever it appears.
 | `0x101` | `UNKNOWN_STREAM_TYPE`: the receiver does not know the type the stream starts with |
 | `0x102` | `NOT_ALLOWED`: the session may not open this stream now (not authenticated, not the publisher of the track, no permission) |
 | `0x103` | `TOO_LARGE`: the stream is longer than its limit |
-| `0x104` | `LIMIT_EXCEEDED`: too many streams of this type are open, or the session's buffered video is over its cap |
+| `0x104` | `LIMIT_EXCEEDED`: too many streams of this type are open, the session's buffered video is over its cap, or a video frame is over a limit of its publisher's roles (section 6.3) |
 | `0x105` | `MALFORMED`: the header of the stream does not decode |
 | `0x106` | `FRAME_DROPPED`: the sender dropped a queued video frame that is no longer useful |
 

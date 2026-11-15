@@ -11,6 +11,7 @@
 //! | this one | [`VideoControl`]: what a caller asks for. The rows of the mirror ([`VideoStream`], [`Share`]), the settings of a share, [`VideoFrames`], [`VideoDiagnostics`] |
 //! | [`host`] | [`VideoHost`]: where sources and codecs come from. The seam to the platform; the default offers test patterns and software codecs only |
 //! | `share` | Pure: the state machine of a share with its generations, what the role limits leave of the settings, the codecs of a room |
+//! | `backoff` | Pure: what a share does when the server refuses its frames for a role limit: what the refusal was for, how far the ceiling comes down, when it rises again, and when the share ends |
 //! | `watch` | Pure: the subscriptions with their bound, and where an incoming frame goes |
 //! | `preview` | The user's own stream, as captured |
 //! | `service` | What the sessions and the callers share: the host and the picture slots |
@@ -43,12 +44,20 @@
 //! - **The user's own stream** is shown from what was captured
 //!   ([`VideoFrames::preview`]), without the encoder and without the
 //!   network.
+//! - **A share keeps to the limits of the member's roles, twice.** It
+//!   clamps its settings before it sends anything ([`Share::applied`]).
+//!   The server holds the frames themselves to the limits and refuses
+//!   what is over; a share whose frames are refused holds, sends one
+//!   keyframe, and lowers its ceiling ([`ShareCeiling`]), which rises
+//!   again when the refusals stop. One that cannot get under the limit
+//!   ends with [`ShareEnd::Limit`].
 //! - **Nothing survives its room or its connection.** Leaving the room,
 //!   losing the connection or dropping the engine stops every share and
 //!   every subscription. After a reconnect the session is back in its
 //!   room and lists the streams there; it shares and watches nothing until
 //!   asked again, as in 1.x.
 
+pub(crate) mod backoff;
 pub mod host;
 pub(crate) mod preview;
 pub(crate) mod service;
@@ -305,8 +314,11 @@ pub enum ShareEnd {
     /// What was captured is gone, or the capture failed: the window was
     /// closed, the camera unplugged.
     Source(SourceError),
-    /// A limit of the member's roles leaves nothing to share, or the
-    /// server refused the size the encoder settled on.
+    /// A limit of the member's roles leaves nothing to share, the server
+    /// refused the size the encoder settled on, or the server kept
+    /// refusing the share's frames for the limit although the share had
+    /// lowered its bitrate or its frame rate as far as it goes
+    /// ([`ShareCeiling`]).
     Limit(LimitKind),
 }
 
@@ -573,6 +585,45 @@ impl WatchedStream {
     }
 }
 
+/// How far a share of the user is held below its settings because the
+/// server refused its frames for a limit of the member's roles
+/// ([`VideoDiagnostics::ceilings`]).
+///
+/// The server stops a frame that is over the bitrate, the frame rate or
+/// the height of the member's roles with `LIMIT_EXCEEDED`, and says so
+/// with a `FramesRefused` event within about a second. Each run of
+/// such frames lowers the ceiling the refusal was about to seven tenths
+/// of what it was, down to 200 kbit/s and 5 frames a second; the share
+/// holds for a second or more and goes on from one keyframe. After 30 s
+/// without a refusal a lowered ceiling rises by an eighth of the
+/// configured one, and a refusal that follows a rise doubles that wait, up
+/// to eight minutes. A share that is refused three times in a row with
+/// nothing left to lower ends with [`ShareEnd::Limit`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShareCeiling {
+    /// The share.
+    pub kind: ShareKind,
+    /// The configured ceiling: what the limits of the member's roles left
+    /// of the settings ([`Share::applied`]). The current one never rises
+    /// above it.
+    pub configured: AppliedSettings,
+    /// The current ceiling of the bitrate, in bits a second: what the
+    /// pipeline adapts below.
+    pub bitrate_bps: u32,
+    /// The current ceiling of the frame rate, in frames a second.
+    pub fps: u32,
+    /// How many runs of refused frames the share had since it started.
+    pub refusals: u32,
+}
+
+impl ShareCeiling {
+    /// Whether the share runs below its configured ceiling.
+    #[must_use]
+    pub const fn held_back(&self) -> bool {
+        self.bitrate_bps < self.configured.bitrate_bps || self.fps < self.configured.fps
+    }
+}
+
 /// What became of the video frames and keyframe requests of a session,
 /// counted from its start over every connection it had.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -587,9 +638,21 @@ pub struct VideoCounters {
     /// `LIMIT_EXCEEDED`: over the bitrate, the frame rate or the height of
     /// the user's roles, or not what the track announced. The server can
     /// only say so while the frame is not yet acknowledged whole, so a
-    /// small frame it refused may be counted as delivered. The share does
-    /// not lower its target for it yet.
+    /// small frame it refused may be counted as delivered. A run of them
+    /// is answered with a hold, one keyframe and a lower ceiling
+    /// ([`ShareCeiling`]); the next frame is not a keyframe for it.
     pub frames_refused: u64,
+    /// Frames of the user's shares the server said it refused
+    /// (`FramesRefused`): every one of them, the ones counted in
+    /// [`Self::frames_refused`] among them. A server that sends no such
+    /// event leaves this at 0.
+    pub frames_refused_told: u64,
+    /// `FramesRefused` events for a share of the user: the server sends at
+    /// most one a second for a track.
+    pub refusal_events: u64,
+    /// `FramesRefused` events for a track the session sends no frames of.
+    /// Counted, and nothing else.
+    pub refusal_events_unknown: u64,
     /// Frames a send pipeline handed over that were dropped before a
     /// stream was opened for them: the queue to the connection was full,
     /// or as many frames were under way as may be.
@@ -646,9 +709,18 @@ pub struct VideoDiagnostics {
     pub watched: Vec<WatchedStream>,
     /// The session's counters.
     pub counters: VideoCounters,
+    /// For each share of the user that runs, the current ceiling of its
+    /// bitrate and frame rate next to the configured one.
+    pub ceilings: Vec<ShareCeiling>,
 }
 
 impl VideoDiagnostics {
+    /// The ceiling of a share of the user.
+    #[must_use]
+    pub fn ceiling(&self, kind: ShareKind) -> Option<&ShareCeiling> {
+        self.ceilings.iter().find(|ceiling| ceiling.kind == kind)
+    }
+
     /// The statistics of the stream of a track the user watches.
     #[must_use]
     pub fn watched(&self, track_id: u32) -> Option<&WatchedStream> {

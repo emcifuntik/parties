@@ -856,6 +856,30 @@ impl World {
         }
     }
 
+    /// Frames of a track were refused for a role limit: for the session
+    /// that publishes it, when `publisher` is that session.
+    pub(super) fn emit_frames_refused(
+        &mut self,
+        publisher: SessionId,
+        track: TrackId,
+        reason: v2::FrameRefusalReason,
+        count: u32,
+        last_frame_seq: u32,
+    ) {
+        let owner = self.tracks.get(&track).map(|track| track.session);
+        if owner == Some(publisher) && self.sessions.contains_key(&publisher) {
+            self.outbox.push(
+                Body::FramesRefused(v2::FramesRefused {
+                    track_id: track.0,
+                    reason: reason as i32,
+                    count,
+                    last_frame_seq,
+                }),
+                vec![publisher],
+            );
+        }
+    }
+
     // ------------------------------------------------------------------
     // Events of the chat: for the sessions that see the channel
     // ------------------------------------------------------------------

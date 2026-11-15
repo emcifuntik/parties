@@ -27,7 +27,10 @@
 //!
 //! What it does for tests only: it counts what each member sent and what
 //! was forwarded, it can mute and deafen members as a moderator would, it
-//! can refuse changes of the voice state, forward audio into rooms it does
+//! can refuse changes of the voice state, leave the request for a video
+//! track unanswered until the test says so, refuse the announcement of a
+//! track's format, stop frame streams with `LIMIT_EXCEEDED`, forward audio
+//! into rooms it does
 //! not belong in ("leaky"), send any datagram to a member, hand out the
 //! connection of a member so that a test opens frame streams on it, and
 //! close every connection with a close code.
@@ -43,7 +46,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use parties_identity::{JoinLink, PublicKey};
 use parties_proto::bytes::Bytes;
-use parties_proto::codes::CloseCode;
+use parties_proto::codes::{CloseCode, StreamResetCode};
 use parties_proto::media::Datagram;
 use parties_proto::v2::client_frame::Body;
 use parties_proto::v2::{
@@ -131,6 +134,18 @@ struct World {
     refuse_voice_state: Option<StatusCode>,
     /// Answer `PublishTrack` with this instead of carrying it out.
     refuse_tracks: Option<StatusCode>,
+    /// Do not answer the `PublishTrack` of a screen or a camera yet: keep
+    /// it in `held_tracks`.
+    hold_tracks: bool,
+    /// The `PublishTrack` requests that wait for their answer, with their
+    /// sessions.
+    held_tracks: Vec<(u64, ClientFrame)>,
+    /// Answer this many more `UpdateTrack` with this code instead of
+    /// carrying them out.
+    refuse_announcements: Option<(u32, StatusCode)>,
+    /// Stop this many more frame streams with `LIMIT_EXCEEDED` when their
+    /// header has arrived.
+    stop_frames: u32,
 }
 
 impl World {
@@ -369,6 +384,20 @@ impl World {
                 self.say_voice_state(session_id);
             }
             Some(Body::PublishTrack(publish)) => {
+                let video = publish.kind == TrackKind::Screen as i32
+                    || publish.kind == TrackKind::Camera as i32;
+                if video && self.hold_tracks {
+                    // Answered when the test says so.
+                    self.held_tracks.push((
+                        session_id,
+                        ClientFrame {
+                            request_id: id,
+                            body: Some(Body::PublishTrack(publish)),
+                            ..ClientFrame::default()
+                        },
+                    ));
+                    return;
+                }
                 if let Some(code) = self.refuse_tracks {
                     self.refuse(session_id, id, code);
                     return;
@@ -377,8 +406,6 @@ impl World {
                     .sessions
                     .get(&session_id)
                     .and_then(|session| Some((session.user_id, session.channel?)));
-                let video = publish.kind == TrackKind::Screen as i32
-                    || publish.kind == TrackKind::Camera as i32;
                 if let (true, Some((user_id, channel_id))) = (video, seat) {
                     self.count_video(session_id, |counted| counted.published += 1);
                     self.next_track += 1;
@@ -430,6 +457,14 @@ impl World {
                 self.count_video(session_id, |counted| counted.announced += 1);
                 if self.own_video(session_id, update.track_id).is_none() {
                     self.refuse(session_id, id, StatusCode::NotFound);
+                    return;
+                }
+                if let Some((left, code)) = &mut self.refuse_announcements
+                    && *left > 0
+                {
+                    *left -= 1;
+                    let code = *code;
+                    self.refuse(session_id, id, code);
                     return;
                 }
                 let track = self.video.get_mut(&update.track_id).map(|track| {
@@ -573,6 +608,10 @@ impl RoomServer {
             leaky: false,
             refuse_voice_state: None,
             refuse_tracks: None,
+            hold_tracks: false,
+            held_tracks: Vec::new(),
+            refuse_announcements: None,
+            stop_frames: 0,
         }));
         let open = JoinRequirements {
             policy: JoinPolicy::Open.into(),
@@ -652,6 +691,31 @@ impl RoomServer {
         lock(&self.world).refuse_tracks = code;
     }
 
+    /// Leaves the `PublishTrack` requests of screens and cameras without
+    /// an answer from now on: a server that takes its time. With `false`
+    /// the ones that wait are carried out, in the order they came, and the
+    /// ones that follow are answered at once again.
+    pub fn hold_tracks(&self, hold: bool) {
+        let mut world = lock(&self.world);
+        world.hold_tracks = hold;
+        if !hold {
+            for (session_id, frame) in core::mem::take(&mut world.held_tracks) {
+                world.request(session_id, frame);
+            }
+        }
+    }
+
+    /// How many `PublishTrack` requests wait for their answer.
+    pub fn held_tracks(&self) -> usize {
+        lock(&self.world).held_tracks.len()
+    }
+
+    /// Answers the next `count` `UpdateTrack` requests with `code` instead
+    /// of carrying them out. They are counted as announcements.
+    pub fn refuse_announcements(&self, count: u32, code: StatusCode) {
+        lock(&self.world).refuse_announcements = Some((count, code));
+    }
+
     /// The voice track of a member, once it has one.
     pub fn track(&self, user_id: u64) -> Option<u32> {
         lock(&self.world)
@@ -675,6 +739,14 @@ impl RoomServer {
             taken &= connection.send_datagram(datagram.clone()).is_ok();
         }
         taken
+    }
+
+    /// Stops the next `count` frame streams with `LIMIT_EXCEEDED` when
+    /// their header has arrived, as a server does that holds a publisher
+    /// to a limit, and says nothing else about it: a server from before
+    /// the `FramesRefused` event.
+    pub fn stop_frames(&self, count: u32) {
+        lock(&self.world).stop_frames = count;
     }
 
     /// The requests about video a member made.
@@ -702,6 +774,24 @@ impl RoomServer {
             .subscribers
             .get(&track_id)
             .map_or(0, BTreeSet::len)
+    }
+
+    /// Sends an event to the sessions of a member, and to nobody else,
+    /// whatever it says: what a server tells one session only, or a
+    /// server that tells the wrong one.
+    pub fn tell(&self, user_id: u64, body: event::Body) {
+        let mut world = lock(&self.world);
+        world.seq += 1;
+        let frame: ServerFrame = Event {
+            seq: world.seq,
+            body: Some(body),
+        }
+        .into();
+        for session in world.sessions.values() {
+            if session.user_id == user_id {
+                let _ = session.outbox.try_send(frame.clone());
+            }
+        }
     }
 
     /// The connection of a member's session: a test opens frame streams
@@ -840,9 +930,19 @@ async fn serve(
             // The frames of a publisher are read and dropped: nothing is
             // forwarded here.
             Ok(incoming) = connection.accept_video_frame() => {
+                let stop = {
+                    let mut world = lock(world);
+                    let stop = world.stop_frames > 0;
+                    world.stop_frames = world.stop_frames.saturating_sub(1);
+                    stop
+                };
                 tokio::spawn(async move {
                     if let Ok(reader) = incoming.read_header().await {
-                        let _ = reader.read_payload().await;
+                        if stop {
+                            reader.reject(StreamResetCode::LimitExceeded);
+                        } else {
+                            let _ = reader.read_payload().await;
+                        }
                     }
                 });
             }

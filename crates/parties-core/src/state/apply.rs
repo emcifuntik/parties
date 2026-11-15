@@ -174,13 +174,15 @@ impl SessionState {
                 changes.push(Change::Event(Arc::new(Body::MessageCreated(created))));
             }
             // No state is kept for these: who subscribes to a track is not
-            // part of the snapshot, and join codes are a list a view
-            // fetches.
+            // part of the snapshot, frames the server refused are the
+            // business of the share they belong to, and join codes are a
+            // list a view fetches.
             body @ (Body::MessageUpdated(_)
             | Body::MessageDeleted(_)
             | Body::ReactionChanged(_)
             | Body::TypingStarted(_)
             | Body::SubscriberChanged(_)
+            | Body::FramesRefused(_)
             | Body::JoinCodeChanged(_)) => changes.push(Change::Event(Arc::new(body))),
 
             // An event without the message it is about.

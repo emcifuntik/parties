@@ -200,6 +200,39 @@ pub const MAX_VIDEO_FRAME_STREAM_LEN: u64 = 4 * MIB;
 pub const MAX_BUFFERED_VIDEO_INGRESS: u64 = 16 * MIB;
 
 // ---------------------------------------------------------------------------
+// Role limits on video frames (03 sections 6.3 and 9)
+//
+// The server holds the frames of a track to the limits of its publisher's
+// roles with these numbers, and a publisher that is refused reasons from
+// them (how long to hold before its next keyframe): both use this one
+// definition.
+// ---------------------------------------------------------------------------
+
+/// The window a publisher's video bitrate is measured over: the server's
+/// budget holds this long of the role's bitrate, so a keyframe may be
+/// larger than the average (03 section 6.3).
+pub const VIDEO_BITRATE_WINDOW: Duration = Duration::from_secs(2);
+
+/// How far over the role's video bitrate a publisher may go before frames
+/// are refused, as a fraction (numerator, denominator): encoders overshoot
+/// their target (03 section 6.3).
+pub const VIDEO_BITRATE_TOLERANCE: (u64, u64) = (5, 4);
+
+/// The window a publisher's frame rate is measured over: the server's
+/// budget holds this long of the role's frames (03 section 6.3).
+pub const VIDEO_FRAME_RATE_WINDOW: Duration = Duration::from_secs(1);
+
+/// How far over the role's frame rate a publisher may go, as a fraction
+/// (numerator, denominator) (03 section 6.3).
+pub const VIDEO_FRAME_RATE_TOLERANCE: (u64, u64) = (5, 4);
+
+/// How often at most the server tells a publisher that frames of one of
+/// its tracks were refused (`FramesRefused`, 03 sections 6.3 and 9): the
+/// first refusal is told at once, and the ones of the interval after it
+/// are told together when it is over.
+pub const FRAMES_REFUSED_INTERVAL: Duration = Duration::from_secs(1);
+
+// ---------------------------------------------------------------------------
 // Media queues (03 sections 6.2, 6.4 and 9)
 //
 // The flow control of `parties-media` is a port of the C++, and so are the

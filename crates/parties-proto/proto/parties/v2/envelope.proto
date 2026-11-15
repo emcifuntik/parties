@@ -271,6 +271,7 @@ message Event {
     TrackUpdated track_updated = 34;
     TrackUnpublished track_unpublished = 35;
     SubscriberChanged subscriber_changed = 36;
+    FramesRefused frames_refused = 37;
 
     // Chat, 64 to 95.
     MessageCreated message_created = 64;
