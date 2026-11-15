@@ -613,7 +613,7 @@ async fn a_share_the_party_refuses_is_one_notice() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_share_that_ends_with_its_room_is_said_once() {
+async fn a_share_that_ends_with_its_room_says_nothing() {
     let stage = Stage::start(228).await;
     let (mila, jonas) = (&stage.mila, &stage.jonas);
     let mila_id = mila.state().me.user;
@@ -650,21 +650,14 @@ async fn a_share_that_ends_with_its_room_is_said_once() {
     assert_moving(&numbers(&watched, 4).await, "the stream, watched again");
 
     // Mila leaves the room without stopping her share: it ends with the
-    // room, and her window says why, once.
+    // room. That is her own doing, and her window says nothing about it.
     mila.dispatch(Command::LeaveRoom);
-    let state = mila
-        .until("the share that ended", |state| !state.toasts.is_empty())
-        .await;
-    assert_eq!(state.toasts.len(), 1);
     mila.until("out of the room", |state| {
         state.me.room.is_none() && !state.me.streams.screen
     })
     .await;
     mila.settled().await;
-    assert_eq!(
-        failures(&mila.state()),
-        ["Your screen share ended. You left the room."]
-    );
+    assert_eq!(failures(&mila.state()), [""; 0]);
     assert!(mila.model.stream_surfaces().is_empty());
 
     // The stream leaves the other window: its tile, the stream on show and

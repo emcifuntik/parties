@@ -641,7 +641,9 @@ pub fn settle(
             Vec::new()
         }
         Outcome::ShareEnded { kind, reason } => {
-            view.failed(text::share_ended_text(kind, &reason), now_ms);
+            if let Some(said) = text::share_ended_text(kind, &reason) {
+                view.failed(said, now_ms);
+            }
             Vec::new()
         }
         Outcome::Undrawable { own } => {

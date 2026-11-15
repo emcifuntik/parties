@@ -357,20 +357,22 @@ pub fn video_refused(doing: &str, error: &VideoError) -> String {
 }
 
 /// The sentences for a share that ended without the user stopping it:
-/// what ended, and why.
-pub fn share_ended_text(kind: VideoKind, reason: &ShareEnd) -> String {
+/// what ended, and why. `None` for a share that ended with the room the
+/// user left: the room going is what they see, and a share that went
+/// with it is no news, least of all a warning after their own "Leave".
+pub fn share_ended_text(kind: VideoKind, reason: &ShareEnd) -> Option<String> {
     let what = match kind {
         VideoKind::Screen => "Your screen share ended.",
         VideoKind::Camera => "Your camera was turned off.",
     };
     let why = match reason {
-        ShareEnd::LeftRoom => "You left the room.",
+        ShareEnd::LeftRoom => return None,
         ShareEnd::Disconnected => "The connection to the party was lost.",
         ShareEnd::Unpublished => "The party ended it.",
         ShareEnd::Source(error) => source_error_text(error),
         ShareEnd::Limit(limit) => limit_text(*limit),
     };
-    format!("{what} {why}")
+    Some(format!("{what} {why}"))
 }
 
 /// A bitrate: "8.2 Mbps", "640 kbps".
@@ -427,15 +429,16 @@ pub fn size(bytes: u64) -> String {
     format!("{}.{} {}", tenths / 10, tenths % 10, UNITS[unit])
 }
 
-/// The time of day of an instant: "18:41".
+/// The time of day of an instant: "18:41", in the user's time zone.
 pub fn clock(unix_ms: i64) -> String {
-    let in_day = unix_ms.rem_euclid(DAY);
+    let in_day = local(unix_ms).rem_euclid(DAY);
     format!("{:02}:{:02}", in_day / HOUR, in_day % HOUR / MINUTE)
 }
 
-/// The day an instant is in, counted from 1970-01-01.
+/// The day an instant is in, counted from 1970-01-01, in the user's time
+/// zone: a message of 00:30 belongs to the day the user's clock shows.
 pub fn day_of(unix_ms: i64) -> i64 {
-    unix_ms.div_euclid(DAY)
+    local(unix_ms).div_euclid(DAY)
 }
 
 /// The name of the day of an instant, as the rule above its first message

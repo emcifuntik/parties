@@ -443,10 +443,18 @@ fn a_share_that_ended_by_itself_is_said_with_its_reason() {
         assert_eq!(view.toasts[0].toast.kind, ToastKind::Failed);
         view.toasts[0].toast.text.clone()
     };
-    assert_eq!(
-        said(VideoKind::Screen, ShareEnd::LeftRoom),
-        "Your screen share ended. You left the room."
+    // A share that went with the room the user left is no news.
+    let mut view = on_party();
+    settle(
+        &mut view,
+        &sources,
+        Outcome::ShareEnded {
+            kind: VideoKind::Screen,
+            reason: ShareEnd::LeftRoom,
+        },
+        NOW,
     );
+    assert!(view.toasts.is_empty());
     assert_eq!(
         said(VideoKind::Camera, ShareEnd::Disconnected),
         "Your camera was turned off. The connection to the party was lost."
