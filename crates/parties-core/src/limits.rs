@@ -80,6 +80,31 @@
 //! | [`MAX_WANTED_PICTURES`] | A hash beyond it is not queued. It is asked for again with the next lookup |
 //! | Sixteen pictures a request (the protocol) | The rest waits for the next request; one runs at a time |
 //! | [`MAX_MISSING_PICTURES`], [`PICTURE_RETRY_AFTER`] | A hash no picture came for is not asked for again for this long. Beyond the bound the entry that runs out first is forgotten |
+//!
+//! # Video
+//!
+//! The bounds of the pipelines themselves (the slot between capture and
+//! encoder, the reorder buffer, the decode queue, the rates) are those of
+//! `parties_video::limits` and `parties-media`.
+//!
+//! | Bound | What happens when it is reached |
+//! |---|---|
+//! | One screen and one camera a session (the protocol's kinds) | A second share of a kind is refused with [`VideoError::Busy`](crate::VideoError::Busy). The server may allow fewer (`max_published_video_tracks`) and refuses with `LIMIT_EXCEEDED` |
+//! | [`MAX_WATCHED_STREAMS`] | One more stream is refused with [`VideoError::TooManyWatched`](crate::VideoError::TooManyWatched) |
+//! | [`MAX_STREAM_ROWS`] | Further streams of the room have no row and cannot be watched |
+//! | [`VIDEO_EGRESS_QUEUE`] | The send pipeline never waits: a frame the queue has no room for is not sent ([`VideoCounters::frames_shed`](crate::VideoCounters::frames_shed)), and the pipeline makes the next one a keyframe |
+//! | [`MAX_FRAMES_IN_FLIGHT`] | The same, for a frame beyond the streams a share has open |
+//! | [`VIDEO_SEND_TIMEOUT`] | A frame that is not acknowledged in time is failed and its stream reset ([`VideoCounters::frames_failed`](crate::VideoCounters::frames_failed)) |
+//! | [`ANNOUNCE_RETRY`] | A codec and size whose announcement did not get through are announced again after this long; their frames are not sent until then ([`VideoCounters::frames_unannounced`](crate::VideoCounters::frames_unannounced)) |
+//! | [`MAX_INCOMING_FRAMES`] | The session accepts no further frame stream until one ends. The server cannot open more: the client grants it that many streams |
+//! | [`VIDEO_INGRESS_BYTES`] | The frame is turned away with `FRAME_DROPPED` ([`VideoCounters::frames_over_budget`](crate::VideoCounters::frames_over_budget)); its pipeline sees a gap and asks for a keyframe |
+//! | 4 MiB a frame stream (the protocol) | The transport stops the stream with `TOO_LARGE` ([`VideoCounters::frames_too_large`](crate::VideoCounters::frames_too_large)) |
+//! | [`VIDEO_HEADER_TIMEOUT`], [`VIDEO_FRAME_TIMEOUT`] | A frame stream that does not say what it is, or does not end, in time is stopped ([`VideoCounters::frames_malformed`](crate::VideoCounters::frames_malformed), [`VideoCounters::frames_aborted`](crate::VideoCounters::frames_aborted)) |
+//! | Four keyframe requests a second a session (the protocol) | A request over it is not sent ([`VideoCounters::keyframe_requests_limited`](crate::VideoCounters::keyframe_requests_limited)); the receive pipeline asks again with its backoff |
+//! | [`MAX_COUNTED_VIEWERS`] | Further viewers of a share are not counted |
+//! | [`MAX_QUEUED_VIDEO_REQUESTS`] | A track or a subscription that is given back beyond it is not told to the server, which ends both with the room |
+//! | [`MAX_GIVE_BACK_ATTEMPTS`], [`GIVE_BACK_RETRY_MIN`], [`GIVE_BACK_RETRY_MAX`] | A track or a subscription the server said to give back later is given back after the time it named, within these bounds, and at most this often. After that the server keeps it until the session leaves its room |
+//! | [`VIDEO_TICK`], [`VIDEO_DIAGNOSTICS_INTERVAL`] | The pipelines get the connection's statistics this often, and the diagnostics of the video are published at most this often |
 
 use core::time::Duration;
 
@@ -306,3 +331,81 @@ pub const MAX_MISSING_PICTURES: usize = 256;
 
 /// How long a hash no picture came for is not asked for again.
 pub const PICTURE_RETRY_AFTER: Duration = Duration::from_secs(60);
+
+// ---------------------------------------------------------------------
+// Video
+// ---------------------------------------------------------------------
+
+/// How many streams a session watches at once: the number of video tracks
+/// the server lets one session subscribe to. The C++ client had no bound
+/// of its own; every watched stream is a decoder and two threads.
+pub const MAX_WATCHED_STREAMS: usize = 16;
+
+/// How many video streams of one voice room have a row.
+pub const MAX_STREAM_ROWS: usize = 256;
+
+/// How many encoded frames wait between a send pipeline and the task that
+/// opens their streams. In steady state none waits: the pipeline admits a
+/// frame only while little is outstanding.
+pub const VIDEO_EGRESS_QUEUE: usize = 8;
+
+/// How many frames of one share are under way at once, each on a stream of
+/// its own: half of the unidirectional streams the server grants a client
+/// (`docs/rust-rewrite/03-protocol-v2.md` section 9), so that a screen and
+/// a camera together stay within them.
+pub const MAX_FRAMES_IN_FLIGHT: usize = 32;
+
+/// How long a frame may take from the opening of its stream to the peer's
+/// acknowledgement of all of it.
+pub const VIDEO_SEND_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long the codec and the size of a share's frames wait to be
+/// announced again after an announcement that did not get through (the
+/// server said to wait, or did not answer).
+pub const ANNOUNCE_RETRY: Duration = Duration::from_secs(1);
+
+/// How many frame streams of the server a session reads at once: the
+/// unidirectional streams a client grants the server (section 9).
+pub const MAX_INCOMING_FRAMES: usize = 64;
+
+/// How many bytes of frames that have not arrived whole a session holds:
+/// 16 MiB, the bound the server has for a publisher's frames (section 9).
+/// A frame is at most 4 MiB, and a frame of a megabit stream a few
+/// kilobytes.
+pub const VIDEO_INGRESS_BYTES: usize = 16 * 1024 * 1024;
+
+/// How long a frame stream may take to say its track and its frame
+/// header.
+pub const VIDEO_HEADER_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long a frame may take to arrive whole after its header.
+pub const VIDEO_FRAME_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How many sessions are counted as watching one share of the user.
+pub const MAX_COUNTED_VIEWERS: usize = 4_096;
+
+/// How many requests of the video that nobody waits for (a track or a
+/// subscription given back) wait for the end of a round of the session's
+/// task.
+pub const MAX_QUEUED_VIDEO_REQUESTS: usize = 64;
+
+/// How often a track or a subscription is given back again after the
+/// server said to wait (`UnpublishTrack` and `PublishTrack` share one rate
+/// class, so a member who starts and stops shares quickly runs into it).
+pub const MAX_GIVE_BACK_ATTEMPTS: u8 = 5;
+
+/// The shortest wait before a track or a subscription is given back
+/// again.
+pub const GIVE_BACK_RETRY_MIN: Duration = Duration::from_millis(200);
+
+/// The longest wait before a track or a subscription is given back again,
+/// whatever the server named.
+pub const GIVE_BACK_RETRY_MAX: Duration = Duration::from_secs(5);
+
+/// How often the pipelines of a session are given the connection's
+/// statistics, and a source that ended is noticed.
+pub const VIDEO_TICK: Duration = Duration::from_millis(100);
+
+/// How often the diagnostics of a session's video are sampled and
+/// published. The pipelines publish their own statistics every 250 ms.
+pub const VIDEO_DIAGNOSTICS_INTERVAL: Duration = Duration::from_millis(500);

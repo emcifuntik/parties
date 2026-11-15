@@ -1,6 +1,6 @@
 [package]
 name = "parties-core"
-description = "Client engine of Parties 2.0: one session per server, a mirror of each server's state, typed requests, server trust, reconnect, voice, and the chat with its files and pictures. Headless: no UI toolkit."
+description = "Client engine of Parties 2.0: one session per server, a mirror of each server's state, typed requests, server trust, reconnect, voice, video, and the chat with its files and pictures. Headless: no UI toolkit."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -30,6 +30,12 @@ parties-audio = { path = "../parties-audio" }
 # The datagram backlog gate: voice datagrams are refused while the
 # transport's send queue does not drain.
 parties-media = { path = "../parties-media" }
+# The video of a stream: the send and receive pipelines, capture sources,
+# the latest-frame slot a renderer reads, per-stream statistics.
+parties-video = { path = "../parties-video" }
+# The codec library: the codecs a share prefers and a room can decode, the
+# picture type of a frame, the device handle a capture hands its encoder.
+parties-encdec = { path = "../parties-encdec" }
 # The runtime of the session tasks (MIT): tasks, timers, the channels between
 # a session and its callers, name resolution of a party's address, and the
 # files of uploads and downloads, which are read and written on the blocking

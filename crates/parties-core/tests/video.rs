@@ -1,0 +1,867 @@
+//! Video against the real server, in process: one engine shares a test
+//! pattern into its voice room, others watch it, and what they are shown
+//! is checked against what was shared (the pattern draws its number into
+//! every picture).
+//!
+//! Nothing here touches a screen, a camera or a GPU: every engine runs on
+//! the default video host, test patterns and the software codecs. The
+//! tests that need the real things are in `video_devices.rs`, ignored.
+//!
+//! These run in real time, in debug builds and next to each other: the
+//! pictures are small and the bounds generous.
+
+mod support;
+
+use core::time::Duration;
+use std::sync::Arc;
+
+use parties_core::video::{Codec, DisplayFrame, Scale};
+use parties_core::{
+    AppliedSettings, Change, ChangeStream, Connect, RequestError, ServerRef, SessionHandle,
+    SessionId, SessionReader, SessionState, ShareEnd, ShareKind, SharePhase, ShareSettings,
+    ShareSource, SyntheticPattern, Update, VideoControl, VideoError, VideoFrames, VideoStream,
+    WatchState,
+};
+use parties_encdec::I420Frame;
+use parties_identity::JoinLink;
+use parties_perm::{LimitKind, Permissions};
+use parties_proto::v2::{self, ChannelKind};
+use parties_testkit::relay::{ImpairedRelay, LinkImpairment};
+use parties_video::source::synthetic::{read_index, render};
+use support::real::RealServer;
+use support::{Client, soon, wait_for};
+
+/// The size of the pattern the tests share.
+const SIZE: (u32, u32) = (320, 180);
+
+/// A picture that came through the software codecs at a megabit is this
+/// close to its original, or closer.
+const PSNR_FLOOR_DB: f64 = 30.0;
+
+struct Seat {
+    client: Client,
+    session: SessionId,
+    handle: SessionHandle,
+    reader: SessionReader,
+    user_id: u64,
+}
+
+impl Seat {
+    async fn connect(client: Client, reference: ServerRef) -> Self {
+        let session = match soon(client.engine.connect(reference))
+            .await
+            .expect("the server admits the session")
+        {
+            Connect::Connected(session) => session,
+            Connect::TrustNeeded(_) => panic!("a link vouches for the key"),
+        };
+        let handle = client.engine.session(session).expect("the session");
+        let reader = client.reader(session);
+        let user_id = handle.state().user_id;
+        Self {
+            client,
+            session,
+            handle,
+            reader,
+            user_id,
+        }
+    }
+
+    fn video(&self) -> VideoControl {
+        self.client.engine.video()
+    }
+
+    /// Joins a voice room, saying what this client can decode.
+    async fn join(&mut self, room: u64) {
+        let codecs = self.video().decode_codecs();
+        soon(self.handle.join_voice(room, &codecs))
+            .await
+            .expect("joined");
+        let own = self.handle.state().server_session_id;
+        self.wait(|state| {
+            state
+                .voice_states
+                .get(own)
+                .is_some_and(|voice| voice.channel_id == room)
+        })
+        .await;
+    }
+
+    async fn wait(&mut self, wanted: impl FnMut(&SessionState) -> bool) -> Arc<SessionState> {
+        wait_for(&mut self.reader, wanted).await
+    }
+
+    async fn share(&self, source: ShareSource, settings: ShareSettings) -> Result<(), VideoError> {
+        soon(self.video().share(self.session, source, settings)).await
+    }
+
+    /// Shares a pattern and returns its track.
+    async fn share_pattern(&mut self, kind: ShareKind, size: (u32, u32)) -> u32 {
+        self.share(pattern(kind, size), settings())
+            .await
+            .expect("the share goes live");
+        let state = self.handle.state();
+        let share = state.shares.get(kind).expect("a row for the share");
+        assert_eq!(share.phase, SharePhase::Live);
+        share.track_id.expect("a live share has its track")
+    }
+
+    async fn watch(&mut self, track: u32) -> VideoFrames {
+        soon(self.video().watch(self.session, track))
+            .await
+            .expect("the server confirms the subscription");
+        self.wait(|state| watching(state, track) == Some(WatchState::Watching))
+            .await;
+        self.video()
+            .frames(self.session, track)
+            .expect("a watched stream has a picture slot")
+    }
+}
+
+fn watching(state: &SessionState, track: u32) -> Option<WatchState> {
+    state.streams.get(track).map(|stream| stream.watch)
+}
+
+fn stream(state: &SessionState, track: u32) -> VideoStream {
+    VideoStream::clone(state.streams.get(track).expect("the stream has a row"))
+}
+
+fn pattern(kind: ShareKind, (width, height): (u32, u32)) -> ShareSource {
+    ShareSource::Synthetic(SyntheticPattern {
+        kind,
+        width,
+        height,
+        fps: 30,
+        detail: 0,
+    })
+}
+
+fn settings() -> ShareSettings {
+    ShareSettings {
+        scale: Scale::Full,
+        max_height: None,
+        fps: 30,
+        bitrate_bps: 1_500_000,
+        codec: Codec::Av1,
+        audio: false,
+    }
+}
+
+/// A server with an owner and a voice room.
+struct Party {
+    server: RealServer,
+    room: u64,
+    code: String,
+}
+
+impl Party {
+    /// Starts a server; the owner comes in with the claim, makes a voice
+    /// room and a join code for the others.
+    async fn start(seed: u8, owner_seed: u8) -> (Self, Seat) {
+        let server = RealServer::start(seed);
+        let link = ServerRef::link(&server.link(None)).expect("a link");
+        let owner = Seat::connect(
+            Client::new(owner_seed),
+            link.with_display_name("Mila")
+                .with_owner_claim(server.claim_token()),
+        )
+        .await;
+        let room = soon(owner.handle.request(v2::CreateChannel {
+            kind: ChannelKind::Voice as i32,
+            name: "stage".to_owned(),
+            ..v2::CreateChannel::default()
+        }))
+        .await
+        .expect("a voice room")
+        .id;
+        let code = soon(owner.handle.request(v2::CreateJoinCode {
+            max_uses: 8,
+            ..v2::CreateJoinCode::default()
+        }))
+        .await
+        .expect("a join code")
+        .code;
+        (Self { server, room, code }, owner)
+    }
+
+    /// A member who comes in with the join code, through `link`.
+    async fn member_through(&self, seed: u8, name: &str, link: &JoinLink) -> Seat {
+        let mut seat = Seat::connect(
+            Client::new(seed),
+            ServerRef::link(link)
+                .expect("a link")
+                .with_display_name(name)
+                .with_join_code(self.code.parse().expect("a join code")),
+        )
+        .await;
+        seat.wait(|state| state.channels.contains(self.room)).await;
+        seat
+    }
+
+    async fn member(&self, seed: u8, name: &str) -> Seat {
+        self.member_through(seed, name, &self.server.link(None))
+            .await
+    }
+}
+
+/// The peak signal-to-noise ratio of the luma of two pictures, in dB.
+fn psnr(shown: &I420Frame, original: &I420Frame) -> f64 {
+    assert_eq!(
+        (shown.width(), shown.height()),
+        (original.width(), original.height())
+    );
+    let squared: u64 = shown
+        .y()
+        .iter()
+        .zip(original.y())
+        .map(|(a, b)| {
+            let difference = u64::from(a.abs_diff(*b));
+            difference * difference
+        })
+        .sum();
+    if squared == 0 {
+        return f64::INFINITY;
+    }
+    let mean = squared as f64 / shown.y().len() as f64;
+    10.0 * (255.0_f64 * 255.0 / mean).log10()
+}
+
+/// Checks a picture against the pattern it was made from, and returns the
+/// number the pattern drew into it.
+fn check_picture(frame: &DisplayFrame, size: (u32, u32)) -> u32 {
+    assert_eq!((frame.width(), frame.height()), size);
+    let planes = frame.planes().expect("the software decoders give planes");
+    let index = read_index(planes).expect("the pattern carries its number");
+    let original = render(index, size.0, size.1).expect("the pattern renders");
+    let db = psnr(planes, &original);
+    assert!(
+        db >= PSNR_FLOOR_DB,
+        "picture {} (number {index}) is {db:.1} dB from what was shared",
+        frame.frame_seq
+    );
+    index
+}
+
+/// How long a picture took from its capture to its decoder, in
+/// milliseconds. Both ends run in this process, on one clock.
+fn latency_ms(frame: &DisplayFrame) -> u32 {
+    let decoded = parties_video::clock::wire_ms(frame.decoded_at_us);
+    decoded.wrapping_sub(frame.capture_ts_ms)
+}
+
+/// Reads the slot of a watched stream as a renderer does, until it has
+/// seen `count` pictures.
+async fn pictures(frames: &VideoFrames, count: usize) -> Vec<Arc<DisplayFrame>> {
+    let slot = Arc::clone(frames.received().expect("a watched stream"));
+    soon(async move {
+        let mut seen = slot.generation();
+        let mut shown = Vec::new();
+        while shown.len() < count {
+            if let Some((generation, frame)) = slot.newer_than(seen) {
+                seen = generation;
+                shown.push(frame);
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        shown
+    })
+    .await
+}
+
+/// The next share of `kind` that ended by itself.
+async fn ended(changes: &mut ChangeStream, kind: ShareKind) -> ShareEnd {
+    soon(async {
+        loop {
+            match changes.next().await {
+                Some(Update::Batch(batch)) => {
+                    for change in batch.changes.iter() {
+                        if let Change::ShareEnded { kind: what, reason } = change
+                            && *what == kind
+                        {
+                            return reason.clone();
+                        }
+                    }
+                }
+                Some(Update::Resync) => {}
+                None => panic!("the session ended"),
+            }
+        }
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_share_reaches_the_member_who_watches_it_and_nobody_else() {
+    let (party, mut mila) = Party::start(210, 31).await;
+    let mut jonas = party.member(32, "Jonas").await;
+    let mut ada = party.member(33, "Ada").await;
+    for seat in [&mut mila, &mut jonas, &mut ada] {
+        seat.join(party.room).await;
+    }
+
+    // Mila shares. The share is hers, and live.
+    let track = mila.share_pattern(ShareKind::Screen, SIZE).await;
+    let state = mila.wait(|state| state.streams.contains(track)).await;
+    let own = stream(&state, track);
+    assert!(own.own && own.kind == ShareKind::Screen);
+    assert_eq!(own.user_id, mila.user_id);
+    assert_eq!(own.watch, WatchState::NotWatching);
+
+    // The others see who shares what, once the encoder has said its codec
+    // and size: H.264, the one codec the software encoders have.
+    for seat in [&mut jonas, &mut ada] {
+        let state = seat
+            .wait(|state| state.streams.get(track).is_some_and(|stream| stream.live))
+            .await;
+        let row = stream(&state, track);
+        assert!(!row.own);
+        assert_eq!((row.kind, row.user_id), (ShareKind::Screen, mila.user_id));
+        assert_eq!(row.codec, Some(Codec::H264));
+        assert_eq!((row.width, row.height), SIZE);
+        // Who watches is told to the publisher only.
+        assert_eq!((row.viewers, row.watch), (None, WatchState::NotWatching));
+        assert!(seat.video().frames(seat.session, track).is_none());
+    }
+
+    // Jonas watches; Mila is told that somebody does.
+    let frames = jonas.watch(track).await;
+    mila.wait(|state| stream(state, track).viewers == Some(1))
+        .await;
+
+    // What Jonas is shown is what Mila shared, in order and in time.
+    let shown = pictures(&frames, 60).await;
+    let mut numbers = Vec::new();
+    let mut latencies = Vec::new();
+    for frame in &shown {
+        assert_eq!(frame.track.0, track);
+        numbers.push(check_picture(frame, SIZE));
+        latencies.push(latency_ms(frame));
+    }
+    assert!(
+        shown
+            .windows(2)
+            .all(|pair| pair[1].frame_seq > pair[0].frame_seq),
+        "pictures are shown in order"
+    );
+    assert!(numbers.windows(2).all(|pair| pair[1] > pair[0]));
+    latencies.sort_unstable();
+    let median = latencies[latencies.len() / 2];
+    println!(
+        "capture to picture: median {median} ms, max {} ms",
+        latencies[latencies.len() - 1]
+    );
+    assert!(median < 300, "median latency {median} ms");
+    assert!(
+        latencies[latencies.len() * 9 / 10] < 600,
+        "latencies {latencies:?}"
+    );
+
+    // Mila sees her own share as it was captured, without the network.
+    let preview = mila
+        .video()
+        .frames(mila.session, track)
+        .expect("a live share has a preview");
+    assert!(preview.received().is_none());
+    let captured = soon(async {
+        let slot = Arc::clone(preview.preview().expect("the preview slot"));
+        loop {
+            if let Some(frame) = slot.latest() {
+                return frame;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    assert_eq!((captured.frame.width, captured.frame.height), SIZE);
+    assert!(captured.frame.as_i420().and_then(read_index).is_some());
+
+    // The statistics of both ends, as a diagnostics card shows them.
+    let sample = soon(jonas.reader.video_diagnostics_changed())
+        .await
+        .expect("the session is alive");
+    let watched = sample.watched(track).expect("the watched stream");
+    assert_eq!(
+        (watched.kind, watched.user_id),
+        (ShareKind::Screen, mila.user_id)
+    );
+    assert_eq!(watched.codec(), Some(Codec::H264));
+    assert!(!watched.hardware());
+    assert_eq!((watched.stats.width, watched.stats.height), SIZE);
+    assert!(watched.stats.pictures_decoded > 0 && watched.stats.keyframes_received > 0);
+    assert!(sample.counters.frames_received > 0);
+    assert_eq!(
+        (
+            sample.counters.frames_unknown,
+            sample.counters.frames_unsubscribed,
+            sample.counters.frames_malformed,
+        ),
+        (0, 0, 0)
+    );
+    let sample = mila.handle.video_diagnostics();
+    let sent = sample.sent(ShareKind::Screen).expect("the share");
+    assert_eq!(sent.track_id, track);
+    assert_eq!(sent.codec(), Some(Codec::H264));
+    assert!(!sent.hardware());
+    assert!(sent.stats.frames_sent > 0 && sent.stats.keyframes_sent > 0);
+    assert!(sample.counters.frames_delivered > 0);
+
+    // A setting changes while the share runs.
+    soon(mila.video().update_share(
+        mila.session,
+        ShareKind::Screen,
+        ShareSettings {
+            fps: 15,
+            ..settings()
+        },
+    ))
+    .await
+    .expect("a running share takes new settings");
+    let state = mila
+        .wait(|state| {
+            state
+                .shares
+                .get(ShareKind::Screen)
+                .is_some_and(|share| share.applied.fps == 15)
+        })
+        .await;
+    assert_eq!(
+        state.shares.get(ShareKind::Screen).map(|share| share.phase),
+        Some(SharePhase::Live)
+    );
+
+    // Mila stops: the stream leaves every mirror, and Jonas's slot goes.
+    let frames_sent = mila
+        .handle
+        .video_diagnostics()
+        .sent(ShareKind::Screen)
+        .map_or(0, |sent| sent.stats.frames_sent);
+    soon(mila.video().stop_share(mila.session, ShareKind::Screen))
+        .await
+        .expect("stopped");
+    for seat in [&mut mila, &mut jonas, &mut ada] {
+        seat.wait(|state| state.streams.is_empty()).await;
+    }
+    assert!(mila.handle.state().shares.is_empty());
+    assert!(jonas.video().frames(jonas.session, track).is_none());
+    assert!(mila.video().frames(mila.session, track).is_none());
+    assert_eq!(
+        soon(mila.video().stop_share(mila.session, ShareKind::Screen)).await,
+        Err(VideoError::NotSharing)
+    );
+
+    // Ada never watched, and got nothing: the server forwarded every
+    // frame to at most one viewer, and her session counted no frame of
+    // any kind.
+    let forwarded = party.server.server.probe().video_forwarded;
+    assert!(forwarded > 0);
+    assert!(
+        forwarded <= frames_sent + 30,
+        "{forwarded} frames forwarded of about {frames_sent} sent"
+    );
+    assert!(soon(ada.client.engine.disconnect(ada.session)).await);
+    let counted = ada.reader.video_diagnostics().counters;
+    assert_eq!(counted, parties_core::VideoCounters::default());
+    party.server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn leaving_the_room_ends_the_share_and_the_subscription() {
+    let (party, mut mila) = Party::start(211, 34).await;
+    let mut jonas = party.member(35, "Jonas").await;
+    mila.join(party.room).await;
+    jonas.join(party.room).await;
+    let mut changes = mila.reader.changes();
+
+    // Outside a room there is nothing to share into, or to watch.
+    let outsider = party.member(36, "Ada").await;
+    assert_eq!(
+        outsider
+            .share(pattern(ShareKind::Screen, SIZE), settings())
+            .await,
+        Err(VideoError::NotInRoom)
+    );
+    assert!(outsider.handle.state().streams.is_empty());
+
+    let track = mila.share_pattern(ShareKind::Screen, SIZE).await;
+    let frames = jonas.watch(track).await;
+    pictures(&frames, 5).await;
+
+    // Mila leaves the room: her share ends, and says why.
+    soon(mila.handle.leave_voice()).await.expect("left");
+    assert_eq!(
+        ended(&mut changes, ShareKind::Screen).await,
+        ShareEnd::LeftRoom
+    );
+    mila.wait(|state| state.shares.is_empty() && state.streams.is_empty())
+        .await;
+    jonas.wait(|state| state.streams.is_empty()).await;
+    assert!(jonas.video().frames(jonas.session, track).is_none());
+    assert_eq!(
+        soon(jonas.video().unwatch(jonas.session, track)).await,
+        Err(VideoError::NoSuchStream)
+    );
+
+    // The room goes on. Jonas shares into it, and Ada, who comes in now,
+    // sees his stream from its first keyframe.
+    let again = jonas.share_pattern(ShareKind::Screen, SIZE).await;
+    assert_ne!(again, track);
+    let mut ada = outsider;
+    ada.join(party.room).await;
+    let frames = ada.watch(again).await;
+    for frame in pictures(&frames, 5).await {
+        check_picture(&frame, SIZE);
+    }
+
+    // The watcher leaves: her subscription ends with her room.
+    soon(ada.handle.leave_voice()).await.expect("left");
+    ada.wait(|state| state.streams.is_empty()).await;
+    assert!(ada.video().frames(ada.session, again).is_none());
+    jonas
+        .wait(|state| stream(state, again).viewers == Some(0))
+        .await;
+    party.server.shutdown().await;
+}
+
+/// Replaces what the `@everyone` role grants and allows.
+async fn set_everyone(
+    owner: &mut Seat,
+    permissions: impl FnOnce(Permissions) -> Permissions,
+    limits: impl FnOnce(&mut v2::RoleLimits),
+) {
+    let state = owner.handle.state();
+    let role = state
+        .roles
+        .get(state.everyone_role_id)
+        .expect("the role every member has");
+    let mut new_limits = role.limits.unwrap_or_default();
+    limits(&mut new_limits);
+    let granted = permissions(Permissions::from_bits_truncate(role.permissions));
+    soon(owner.handle.request(v2::UpdateRole {
+        role_id: role.id,
+        base_revision: role.revision,
+        permissions: Some(granted.bits()),
+        limits: Some(new_limits),
+        ..v2::UpdateRole::default()
+    }))
+    .await
+    .expect("the owner changes the role");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_roles_decide_who_shares_and_how_much() {
+    let (party, mut mila) = Party::start(212, 37).await;
+    let mut jonas = party.member(38, "Jonas").await;
+    mila.join(party.room).await;
+    jonas.join(party.room).await;
+    let mut changes = jonas.reader.changes();
+
+    // Without the permission to share a screen the server refuses, and
+    // says which permission is missing. Nothing is shared.
+    set_everyone(
+        &mut mila,
+        |granted| granted.difference(Permissions::STREAM_SCREEN),
+        |_| {},
+    )
+    .await;
+    jonas
+        .wait(|state| {
+            !state
+                .server_permissions
+                .contains(Permissions::STREAM_SCREEN)
+        })
+        .await;
+    match jonas
+        .share(pattern(ShareKind::Screen, SIZE), settings())
+        .await
+    {
+        Err(VideoError::Request(RequestError::PermissionDenied { missing, .. })) => {
+            assert!(missing.contains(Permissions::STREAM_SCREEN));
+        }
+        other => panic!("a refusal for the missing permission was expected, not {other:?}"),
+    }
+    let state = jonas.handle.state();
+    assert!(state.shares.is_empty() && state.streams.is_empty());
+
+    // The camera is another permission.
+    let camera = jonas.share_pattern(ShareKind::Camera, SIZE).await;
+    let state = jonas.handle.state();
+    assert_eq!(
+        state
+            .shares
+            .get(ShareKind::Camera)
+            .map(|share| share.applied),
+        Some(AppliedSettings {
+            fps: 30,
+            bitrate_bps: 1_500_000,
+            max_height: 1_080,
+        }),
+        "the settings within the default limits of a new server"
+    );
+    mila.wait(|state| state.streams.get(camera).is_some_and(|stream| stream.live))
+        .await;
+
+    // The limits change while the camera runs: the share follows. The
+    // frame rate and the bitrate are clamped, and the picture is scaled
+    // under the height, which the server sees announced.
+    set_everyone(
+        &mut mila,
+        |granted| granted.union(Permissions::STREAM_SCREEN),
+        |limits| {
+            limits.max_video_height = 90;
+            limits.max_video_fps = 10;
+            limits.max_video_bitrate = 300;
+            limits.max_published_video_tracks = 1;
+        },
+    )
+    .await;
+    let state = jonas
+        .wait(|state| {
+            state
+                .shares
+                .get(ShareKind::Camera)
+                .is_some_and(|share| share.applied.max_height == 90)
+        })
+        .await;
+    assert_eq!(
+        state
+            .shares
+            .get(ShareKind::Camera)
+            .map(|share| share.applied),
+        Some(AppliedSettings {
+            fps: 10,
+            bitrate_bps: 300_000,
+            max_height: 90,
+        })
+    );
+    // What the user set is kept: it applies again when the limits rise.
+    assert_eq!(
+        state
+            .shares
+            .get(ShareKind::Camera)
+            .map(|share| share.settings),
+        Some(settings())
+    );
+    let state = mila
+        .wait(|state| {
+            state
+                .streams
+                .get(camera)
+                .is_some_and(|stream| stream.height == 90)
+        })
+        .await;
+    assert_eq!(stream(&state, camera).width, 160);
+
+    // One video track a member now: the server refuses a second share.
+    jonas
+        .wait(|state| {
+            state
+                .server_permissions
+                .contains(Permissions::STREAM_SCREEN)
+        })
+        .await;
+    match jonas
+        .share(pattern(ShareKind::Screen, SIZE), settings())
+        .await
+    {
+        Err(VideoError::Request(RequestError::LimitExceeded { .. })) => {}
+        other => panic!("a refusal for the limit was expected, not {other:?}"),
+    }
+    assert!(jonas.handle.state().shares.get(ShareKind::Screen).is_none());
+    // And one share of a kind at a time, whatever the roles say.
+    assert_eq!(
+        jonas
+            .share(pattern(ShareKind::Camera, SIZE), settings())
+            .await,
+        Err(VideoError::Busy)
+    );
+
+    // A limit that leaves nothing ends the share, and refuses a new one
+    // before the server is asked.
+    set_everyone(
+        &mut mila,
+        |granted| granted,
+        |limits| {
+            limits.max_video_height = 32;
+        },
+    )
+    .await;
+    assert_eq!(
+        ended(&mut changes, ShareKind::Camera).await,
+        ShareEnd::Limit(LimitKind::MaxVideoHeight)
+    );
+    jonas.wait(|state| state.shares.is_empty()).await;
+    mila.wait(|state| state.streams.is_empty()).await;
+    assert_eq!(
+        jonas
+            .share(pattern(ShareKind::Camera, SIZE), settings())
+            .await,
+        Err(VideoError::Limit(LimitKind::MaxVideoHeight))
+    );
+    party.server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_screen_and_a_camera_are_two_streams() {
+    const CAMERA_SIZE: (u32, u32) = (192, 144);
+    let (party, mut mila) = Party::start(213, 39).await;
+    let mut jonas = party.member(40, "Jonas").await;
+    mila.join(party.room).await;
+    jonas.join(party.room).await;
+
+    let screen = mila.share_pattern(ShareKind::Screen, SIZE).await;
+    let camera = mila.share_pattern(ShareKind::Camera, CAMERA_SIZE).await;
+    assert_ne!(screen, camera);
+    let state = mila.handle.state();
+    assert_eq!(state.shares.len(), 2);
+    let state = jonas
+        .wait(|state| state.streams.len() == 2 && state.streams.values().all(|row| row.live))
+        .await;
+    assert_eq!(stream(&state, screen).kind, ShareKind::Screen);
+    assert_eq!(stream(&state, camera).kind, ShareKind::Camera);
+    assert_eq!(
+        (stream(&state, camera).width, stream(&state, camera).height),
+        CAMERA_SIZE
+    );
+
+    // Each stream has its own slot, and its own pictures.
+    let screen_frames = jonas.watch(screen).await;
+    let camera_frames = jonas.watch(camera).await;
+    let (screen_shown, camera_shown) =
+        tokio::join!(pictures(&screen_frames, 20), pictures(&camera_frames, 20));
+    for frame in &screen_shown {
+        assert_eq!(frame.track.0, screen);
+        check_picture(frame, SIZE);
+    }
+    for frame in &camera_shown {
+        assert_eq!(frame.track.0, camera);
+        check_picture(frame, CAMERA_SIZE);
+    }
+    let sample = soon(jonas.reader.video_diagnostics_changed())
+        .await
+        .expect("the session is alive");
+    assert_eq!(sample.watched.len(), 2);
+    assert_eq!(
+        sample.watched(camera).map(|stream| stream.kind),
+        Some(ShareKind::Camera)
+    );
+
+    // One stops, the other goes on.
+    soon(jonas.video().unwatch(jonas.session, screen))
+        .await
+        .expect("unwatched");
+    jonas
+        .wait(|state| watching(state, screen) == Some(WatchState::NotWatching))
+        .await;
+    assert!(jonas.video().frames(jonas.session, screen).is_none());
+    soon(mila.video().stop_share(mila.session, ShareKind::Camera))
+        .await
+        .expect("stopped");
+    let state = jonas.wait(|state| state.streams.len() == 1).await;
+    assert!(state.streams.contains(screen));
+    assert!(jonas.video().frames(jonas.session, camera).is_none());
+    assert_eq!(
+        mila.handle.state().shares.ids().collect::<Vec<_>>(),
+        [ShareKind::Screen]
+    );
+
+    // The screen can be watched again, from a keyframe.
+    let frames = jonas.watch(screen).await;
+    for frame in pictures(&frames, 5).await {
+        check_picture(&frame, SIZE);
+    }
+    party.server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_watcher_behind_a_bad_path_asks_for_a_keyframe_and_recovers() {
+    let (party, mut mila) = Party::start(214, 41).await;
+    // Jonas reaches the server through a relay.
+    let relay = ImpairedRelay::start(party.server.address, 9).expect("a relay on loopback");
+    let link: JoinLink = format!(
+        "parties://{}#k={}",
+        relay.front_addr(),
+        party.server.key.public_key()
+    )
+    .parse()
+    .expect("a join link");
+    let mut jonas = party.member_through(42, "Jonas", &link).await;
+    mila.join(party.room).await;
+    jonas.join(party.room).await;
+
+    let track = mila.share_pattern(ShareKind::Screen, SIZE).await;
+    let frames = jonas.watch(track).await;
+    for frame in pictures(&frames, 15).await {
+        check_picture(&frame, SIZE);
+    }
+    let before = jonas.handle.video_diagnostics();
+    let keyframes_before = mila
+        .handle
+        .video_diagnostics()
+        .sent(ShareKind::Screen)
+        .map_or(0, |sent| sent.stats.keyframes_sent);
+
+    // The path toward Jonas loses most of what it carries, for a while:
+    // frames arrive late or not at all, and the server gives up on them.
+    relay.set_downlink(LinkImpairment::impair(0.6, 40, 20, 0.0));
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    relay.clear();
+
+    // Jonas has asked for a keyframe, Mila has made one, and the pictures
+    // are whole again: every one of them is checked.
+    let asked = soon(async {
+        loop {
+            let sample = jonas.handle.video_diagnostics();
+            let requests = sample
+                .watched(track)
+                .map_or(0, |stream| stream.stats.router.requests_sent);
+            let earlier = before
+                .watched(track)
+                .map_or(0, |stream| stream.stats.router.requests_sent);
+            if requests > earlier
+                && sample.counters.keyframe_requests_sent > before.counters.keyframe_requests_sent
+            {
+                return sample;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    println!(
+        "after the loss: {:?}; relay dropped {}",
+        asked.counters,
+        relay.downlink_stats().dropped()
+    );
+    assert!(relay.downlink_stats().dropped() > 0);
+    soon(async {
+        loop {
+            let keyframes = mila
+                .handle
+                .video_diagnostics()
+                .sent(ShareKind::Screen)
+                .map_or(0, |sent| sent.stats.keyframes_sent);
+            if keyframes > keyframes_before {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    // What is still on its way from the bad time passes first.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let recovered = pictures(&frames, 30).await;
+    for frame in &recovered {
+        check_picture(frame, SIZE);
+    }
+    assert!(
+        recovered
+            .windows(2)
+            .all(|pair| pair[1].frame_seq > pair[0].frame_seq)
+    );
+    let median = {
+        let mut latencies: Vec<u32> = recovered.iter().map(|frame| latency_ms(frame)).collect();
+        latencies.sort_unstable();
+        latencies[latencies.len() / 2]
+    };
+    assert!(median < 400, "median latency after the loss: {median} ms");
+    party.server.shutdown().await;
+}

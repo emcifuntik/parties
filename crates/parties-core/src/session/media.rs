@@ -38,7 +38,8 @@
 //! must be one the mirror lists in the user's room, published by a session
 //! that is in that room: anything else is dropped and counted. So is a
 //! track that delivers more than the protocol allows, what a locally muted
-//! member sends, and everything while the user is deafened.
+//! member sends, and everything while the user is deafened. A keyframe
+//! request is handed on to the session's video ([`super::video`]).
 
 use core::time::Duration;
 use std::collections::BTreeMap;
@@ -48,7 +49,7 @@ use parties_audio::playback::MixKind;
 use parties_audio::ring::AudioPacket;
 use parties_audio::worker::IncomingPacket;
 use parties_proto::ids::TrackId;
-use parties_proto::media::{AudioHeader, Datagram};
+use parties_proto::media::{AudioHeader, Datagram, KeyframeRequest};
 use parties_proto::v2::{Track, TrackKind, VoiceState};
 use parties_transport::Connection;
 use tokio::time::Instant;
@@ -436,31 +437,36 @@ impl Media {
     // -----------------------------------------------------------------
 
     /// Takes a datagram of the server, as its bytes. Nothing in it is
-    /// trusted.
-    pub(crate) fn received(&mut self, datagram: &[u8], audio: &AudioService) {
+    /// trusted. A keyframe request is not the voice's: it is handed back
+    /// for the session's video.
+    pub(crate) fn received(
+        &mut self,
+        datagram: &[u8],
+        audio: &AudioService,
+    ) -> Option<KeyframeRequest> {
         let audio_datagram = match Datagram::decode(datagram) {
             Ok(Datagram::Audio(audio_datagram)) => audio_datagram,
-            // A keyframe request is for the video pass; a type this
-            // version does not know is ignored (section 6.1).
-            Ok(Datagram::KeyframeRequest(_) | Datagram::Unknown(_)) => {
+            Ok(Datagram::KeyframeRequest(request)) => return Some(request),
+            // A type this version does not know is ignored (section 6.1).
+            Ok(Datagram::Unknown(_)) => {
                 self.stats.ignored = self.stats.ignored.saturating_add(1);
-                return;
+                return None;
             }
             // Cut short, or longer than the protocol allows.
             Err(_) => {
                 self.stats.malformed = self.stats.malformed.saturating_add(1);
-                return;
+                return None;
             }
         };
         let header = audio_datagram.header;
         let now = self.now();
         let Some(entry) = self.routes.get_mut(&header.track.0) else {
             self.stats.unknown_sender = self.stats.unknown_sender.saturating_add(1);
-            return;
+            return None;
         };
         if !entry.bucket.take(now) {
             self.stats.rate_limited = self.stats.rate_limited.saturating_add(1);
-            return;
+            return None;
         }
         self.stats.received = self.stats.received.saturating_add(1);
         self.sequence.count(entry.sequence.observe(header.seq));
@@ -469,11 +475,11 @@ impl Media {
         }
         if !self.paths.play {
             self.stats.unplayed = self.stats.unplayed.saturating_add(1);
-            return;
+            return None;
         }
         if entry.muted {
             self.stats.muted = self.stats.muted.saturating_add(1);
-            return;
+            return None;
         }
         // A payload within the protocol's limit fits the packet of the
         // queue; one that does not was refused by the decoder above.
@@ -488,6 +494,7 @@ impl Media {
         } else {
             self.stats.overflowed = self.stats.overflowed.saturating_add(1);
         }
+        None
     }
 
     // -----------------------------------------------------------------
@@ -943,7 +950,7 @@ mod tests {
     fn the_receive_path_plays_the_room_and_counts_the_rest() {
         let mut fixture = Fixture::new();
         // Alice, in the room: handed to the mixer as it came.
-        fixture
+        let _ = fixture
             .media
             .received(&datagram(ALICE_TRACK, 0, 20, 3), &fixture.audio);
         let played = fixture.received.pop().expect("a packet for the mixer");
@@ -955,16 +962,25 @@ mod tests {
         // Carol is in another room, track 999 is nobody's, and the user's
         // own track is not played back.
         for other in [CAROL_TRACK, 999, MY_TRACK] {
-            fixture
+            let _ = fixture
                 .media
                 .received(&datagram(other, 0, 20, 3), &fixture.audio);
         }
+        // A keyframe request is handed back for the session's video; it is
+        // nothing of the voice's.
+        let request = fixture.media.received(&[0x02, 0x05, 0x01], &fixture.audio);
+        assert_eq!(
+            request,
+            Some(KeyframeRequest {
+                track: TrackId(5),
+                reason: parties_proto::media::KeyframeReason::LOSS,
+            })
+        );
         // What is not audio, and what is not a datagram of the protocol.
-        fixture.media.received(&[0x02, 0x05, 0x01], &fixture.audio);
-        fixture.media.received(&[0x7F, 1, 2], &fixture.audio);
-        fixture.media.received(&[], &fixture.audio);
-        fixture.media.received(&[0x01, 0x05, 0x00], &fixture.audio);
-        fixture
+        let _ = fixture.media.received(&[0x7F, 1, 2], &fixture.audio);
+        let _ = fixture.media.received(&[], &fixture.audio);
+        let _ = fixture.media.received(&[0x01, 0x05, 0x00], &fixture.audio);
+        let _ = fixture
             .media
             .received(&datagram(ALICE_TRACK, 1, 20, 1_001), &fixture.audio);
         assert!(fixture.received.pop().is_none());
@@ -977,12 +993,12 @@ mod tests {
                 stats.ignored,
                 stats.malformed
             ),
-            (1, 1, 3, 2, 3)
+            (1, 1, 3, 1, 3)
         );
 
         // Loss and order, from the sequence numbers.
         for seq in [1, 4, 3] {
-            fixture
+            let _ = fixture
                 .media
                 .received(&datagram(ALICE_TRACK, seq, 20, 3), &fixture.audio);
         }
@@ -993,7 +1009,7 @@ mod tests {
         // Deafened: counted, not played.
         fixture.state.voice.deafened = true;
         fixture.sync();
-        fixture
+        let _ = fixture
             .media
             .received(&datagram(ALICE_TRACK, 5, 20, 3), &fixture.audio);
         assert!(fixture.received.pop().is_none());
@@ -1006,7 +1022,7 @@ mod tests {
             .set_user(SESSION, ALICE, |user| user.muted = true)
             .expect("room for a member");
         fixture.sync();
-        fixture
+        let _ = fixture
             .media
             .received(&datagram(ALICE_TRACK, 6, 20, 3), &fixture.audio);
         assert!(fixture.received.pop().is_none());
@@ -1023,7 +1039,7 @@ mod tests {
             state: Some(voice(ALICE_SESSION, ALICE, STAGE)),
         }));
         assert_eq!(fixture.spoken(), [(ALICE_SESSION, false)]);
-        fixture
+        let _ = fixture
             .media
             .received(&datagram(ALICE_TRACK, 7, 20, 3), &fixture.audio);
         assert!(fixture.received.pop().is_none());
@@ -1035,13 +1051,13 @@ mod tests {
         let mut fixture = Fixture::new();
         // Level 127 is silence, and 61 is below the floor of the meters.
         for (seq, level) in [(0, 127), (1, 61)] {
-            fixture
+            let _ = fixture
                 .media
                 .received(&datagram(ALICE_TRACK, seq, level, 3), &fixture.audio);
         }
         assert!(fixture.spoken().is_empty());
         assert_eq!(fixture.stats().played, 2);
-        fixture
+        let _ = fixture
             .media
             .received(&datagram(ALICE_TRACK, 2, 60, 3), &fixture.audio);
         assert_eq!(fixture.spoken(), [(ALICE_SESSION, true)]);
@@ -1052,7 +1068,7 @@ mod tests {
         let mut fixture = Fixture::new();
         // A thousand packets of one track at once.
         for seq in 0..1_000 {
-            fixture
+            let _ = fixture
                 .media
                 .received(&datagram(ALICE_TRACK, seq, 20, 3), &fixture.audio);
             // The worker keeps up.
@@ -1088,7 +1104,7 @@ mod tests {
         // once, and nobody reads the queue to the worker.
         for track_id in tracks {
             for seq in 0..30 {
-                fixture
+                let _ = fixture
                     .media
                     .received(&datagram(track_id, seq, 20, 3), &fixture.audio);
             }
@@ -1131,7 +1147,7 @@ mod tests {
             .collect();
         // The first packet each way makes the speaking rows and the room
         // for their changes.
-        fixture.media.received(&incoming[0], &fixture.audio);
+        let _ = fixture.media.received(&incoming[0], &fixture.audio);
         fixture.received.pop();
         fixture.encoded.push(encoded(0)).expect("room");
         fixture.media.pump(&sink, &fixture.audio, MY_SESSION);
@@ -1145,7 +1161,7 @@ mod tests {
         reset_violation_count();
         assert_no_alloc(|| {
             for n in 1..=PACKETS {
-                fixture
+                let _ = fixture
                     .media
                     .received(&incoming[usize::from(n)], &fixture.audio);
                 let played = fixture.received.pop();

@@ -15,7 +15,10 @@
 //! - the chat ([`super::chat`]): pages of history arriving on their bulk
 //!   streams, read markers that are due, typing rows that end;
 //! - transfers ([`super::transfers`]): the steps of uploads and downloads
-//!   ending, and the clock that samples how far they are.
+//!   ending, and the clock that samples how far they are;
+//! - video ([`super::video`]): the start jobs of shares ending, an encoder
+//!   settling on a format, and the clock that feeds the pipelines. The
+//!   frames themselves never pass through here.
 //!
 //! What an input makes possible is started at the end of its round, in one
 //! place ([`SessionTask::pump`]): a message whose uploads are complete is
@@ -58,13 +61,14 @@ use super::link::{self, Credentials};
 use super::media::Media;
 use super::pictures::{OwnPicture, PictureJobs, PictureReply};
 use super::transfers::Transfers;
+use super::video::SessionVideo;
 use super::{Command, Reply};
 use crate::chat::{ChatDiagnostics, MessageKey};
 use crate::engine::{EngineState, SessionId, Shared};
 use crate::error::RequestError;
 use crate::limits::{
     DATAGRAM_READ_BATCH, MAX_BULK_STREAMS, MAX_IN_FLIGHT_REQUESTS, MAX_QUEUED_BULK_REQUESTS,
-    MAX_REQUEST_OUTBOX_BYTES, SPEAKING_TICK, TRANSFER_PROGRESS_INTERVAL,
+    MAX_REQUEST_OUTBOX_BYTES, SPEAKING_TICK, TRANSFER_PROGRESS_INTERVAL, VIDEO_TICK,
 };
 use crate::reconnect::{Reconnect, Step, Verdict, verdict_of_loss};
 use crate::state::{
@@ -72,6 +76,7 @@ use crate::state::{
     VoiceDiagnostics,
 };
 use crate::transfer::TransferId;
+use crate::video::{ShareKind, VideoDiagnostics};
 
 /// Acknowledges a `Close` command once the session is gone.
 type Done = Option<oneshot::Sender<()>>;
@@ -173,6 +178,20 @@ pub(super) enum Answer {
         picture: Option<OwnPicture>,
         reply: PictureReply,
     },
+    /// The session itself: the track of a share.
+    VideoPublish { kind: ShareKind, generation: u64 },
+    /// The session itself: the codec and the size of a share's frames.
+    VideoAnnounce {
+        kind: ShareKind,
+        generation: u64,
+        format: u64,
+    },
+    /// The session itself: the subscription to a stream.
+    VideoSubscribe { track_id: u32 },
+    /// The session itself: a track or a subscription that is given back.
+    /// `again` is the request, to send it once more when the server says
+    /// to wait.
+    VideoGiveBack { again: Box<Body>, attempt: u8 },
     /// Nobody: a typing notice, a read marker that did not go through the
     /// queue.
     Quiet,
@@ -362,6 +381,9 @@ pub(crate) struct SessionTask {
     pub(super) transfers: Transfers,
     /// The profile pictures to fetch and to send.
     pub(super) pictures: PictureJobs,
+    /// The shares of the session and the streams it watches.
+    pub(super) video: SessionVideo,
+    pub(super) video_diagnostics: watch::Sender<Arc<VideoDiagnostics>>,
 }
 
 /// Where a session task publishes: the sending ends of what a
@@ -375,6 +397,8 @@ pub(crate) struct Outputs {
     pub diagnostics: watch::Sender<VoiceDiagnostics>,
     /// What a server sent about the chat that was not kept.
     pub chat_diagnostics: watch::Sender<ChatDiagnostics>,
+    /// The diagnostics of the video.
+    pub video_diagnostics: watch::Sender<Arc<VideoDiagnostics>>,
 }
 
 impl SessionTask {
@@ -390,6 +414,7 @@ impl SessionTask {
             changes,
             diagnostics,
             chat_diagnostics,
+            video_diagnostics,
         } = outputs;
         let shutdown = shared.shutdown();
         let reconnect = Reconnect::new(shared.config.reconnect, Duration::ZERO);
@@ -417,6 +442,8 @@ impl SessionTask {
             chat_diagnostics,
             transfers: Transfers::new(),
             pictures: PictureJobs::new(),
+            video: SessionVideo::new(),
+            video_diagnostics,
         }
     }
 
@@ -431,6 +458,7 @@ impl SessionTask {
         // The session is over for good: nothing of it moves any more, and
         // the uploads of messages that were never sent go with it.
         self.transfers_shutdown();
+        self.video_shutdown();
         self.publish();
         self.shared.unregister(self.id);
         if let Some(done) = done {
@@ -521,9 +549,15 @@ impl SessionTask {
                 Some(output) = self.transfers.workers.join_next(), if !self.transfers.workers.is_empty() => {
                     self.worker_ended(output);
                 }
+                // The start job of a share that the connection did not
+                // outlive: what it started is stopped.
+                Some(done) = self.video.jobs.join_next(), if !self.video.jobs.is_empty() => {
+                    self.video_job_done(done);
+                }
             }
             self.pump(None);
             self.publish();
+            self.video_answer();
         }
     }
 
@@ -547,6 +581,7 @@ impl SessionTask {
         self.chat_pump(live.as_deref_mut());
         if let Some(live) = live {
             self.pictures_pump(live);
+            self.video_pump(live);
         }
     }
 
@@ -585,9 +620,15 @@ impl SessionTask {
                 Some(output) = self.transfers.workers.join_next(), if !self.transfers.workers.is_empty() => {
                     self.worker_ended(output);
                 }
+                // The start job of a share that the connection did not
+                // outlive: what it started is stopped.
+                Some(done) = self.video.jobs.join_next(), if !self.video.jobs.is_empty() => {
+                    self.video_job_done(done);
+                }
             }
             self.pump(None);
             self.publish();
+            self.video_answer();
         }
     }
 
@@ -607,6 +648,11 @@ impl SessionTask {
             }
             Command::Transfer(command) => {
                 self.transfer_command(command);
+                None
+            }
+            // Nothing is shared or watched without a connection.
+            Command::Video(command) => {
+                self.video_command(None, command);
                 None
             }
             Command::FetchPicture(hash) => {
@@ -692,12 +738,18 @@ impl SessionTask {
         let mut datagrams = true;
         self.media_stale = true;
         self.sync_media(&mut live);
+        // The video of this connection: its frame streams are accepted.
+        let mut video_ticker = interval(VIDEO_TICK);
+        video_ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        self.video_connected(&live.connection);
+        self.video_sync(true);
         self.pump(Some(&mut live));
         if let Some(error) = live.broken.take() {
             let lost = write_failed(&live.connection, &FrameWriteError::Stream(error));
             return self.ended(Ended::Lost(lost), live);
         }
         self.publish();
+        self.video_answer();
 
         let ended = loop {
             let deadline = live.wire.next_deadline();
@@ -780,6 +832,7 @@ impl SessionTask {
                     }
                     Some(Command::Chat(command)) => self.chat_command(Some(&mut live), command),
                     Some(Command::Transfer(command)) => self.transfer_command(command),
+                    Some(Command::Video(command)) => self.video_command(Some(&mut live), command),
                     Some(Command::FetchPicture(hash)) => self.picture_wanted(hash),
                     Some(Command::OwnPicture { picture, reply }) => {
                         self.own_picture(Some(&mut live), picture, reply);
@@ -802,12 +855,12 @@ impl SessionTask {
                 }
                 datagram = live.connection.read_datagram(), if datagrams => match datagram {
                     Ok(datagram) => {
-                        self.media.received(datagram.bytes(), audio);
+                        self.datagram(datagram.bytes(), audio);
                         // Whatever else has arrived, up to a bound: the
                         // other inputs get their turn.
                         for _ in 1..DATAGRAM_READ_BATCH {
                             match ready_datagram(&live.connection) {
-                                Some(datagram) => self.media.received(datagram.bytes(), audio),
+                                Some(datagram) => self.datagram(datagram.bytes(), audio),
                                 None => break,
                             }
                         }
@@ -843,8 +896,20 @@ impl SessionTask {
                 _ = progress.tick(), if self.transfers.moving() => {
                     self.transfer_progress();
                 }
+                // The start job of a share ended.
+                Some(done) = self.video.jobs.join_next(), if !self.video.jobs.is_empty() => {
+                    self.video_job_done(done);
+                }
+                // The encoder of a share makes frames of a new format.
+                () = self.video.wake.notified() => {
+                    self.video_announce(&mut live);
+                }
+                _ = video_ticker.tick(), if self.video.active() => {
+                    self.video_tick(&mut live);
+                }
             }
             self.sync_media(&mut live);
+            self.video_sync(true);
             self.pump(Some(&mut live));
             if let Some(error) = live.broken.take() {
                 break Ended::Lost(write_failed(
@@ -853,6 +918,7 @@ impl SessionTask {
                 ));
             }
             self.publish();
+            self.video_answer();
         };
         self.ended(ended, live)
     }
@@ -874,6 +940,8 @@ impl SessionTask {
             // not come back to a room it was on its way out of.
             self.set_voice_channel(None);
         }
+        // Nothing is shared or watched without a connection.
+        self.video_disconnected();
         // Nobody speaks in a room the session is not connected to, and
         // nothing is sent or played.
         let shared = Arc::clone(&self.shared);
@@ -883,6 +951,7 @@ impl SessionTask {
             self.report(sample);
         }
         self.publish();
+        self.video_answer();
         ended
     }
 
@@ -906,6 +975,14 @@ impl SessionTask {
                 ..v2::PublishTrack::default()
             });
             self.send(live, request, String::new(), Answer::Publish);
+        }
+    }
+
+    /// A datagram of the server: audio for the voice, a keyframe request
+    /// for a share.
+    fn datagram(&mut self, datagram: &[u8], audio: &crate::audio::service::AudioService) {
+        if let Some(request) = self.media.received(datagram, audio) {
+            self.video_keyframe_requested(request);
         }
     }
 
@@ -982,6 +1059,7 @@ impl SessionTask {
         }
         for body in events {
             self.chat_event(&body);
+            self.video_event(&body);
         }
     }
 
@@ -1005,6 +1083,9 @@ impl SessionTask {
             .as_ref()
             .filter(|status| status.code != StatusCode::Ok as i32)
             .map(|status| RequestError::from_status(status, pending.kind));
+        if matches!(pending.effect, Effect::Joined { .. } | Effect::Left) {
+            self.video.moving = false;
+        }
         let result = match refused {
             Some(error) => Err(error),
             None => {
@@ -1066,6 +1147,18 @@ impl SessionTask {
             Answer::ChatAck { channel_id } => self.chat_acked(channel_id, &result),
             Answer::UploadBegin { id, attempt } => self.upload_announced(id, attempt, result),
             Answer::Profile { picture, reply } => self.profile_answered(picture, reply, result),
+            Answer::VideoPublish { kind, generation } => {
+                self.video_published(kind, generation, result);
+            }
+            Answer::VideoAnnounce {
+                kind,
+                generation,
+                format,
+            } => self.video_announced(kind, generation, format, result),
+            Answer::VideoSubscribe { track_id } => self.video_subscribed(track_id, result),
+            Answer::VideoGiveBack { again, attempt } => {
+                self.video_gave_back(again, attempt, &result);
+            }
             Answer::Quiet => {}
         }
     }
@@ -1117,6 +1210,11 @@ impl SessionTask {
         }
         let kind = RequestKind::of(&body);
         let effect = Effect::of(&body);
+        if matches!(effect, Effect::Joined { .. } | Effect::Left) {
+            // The session is on its way to another room, or out of its
+            // room: what it shares there ends with that.
+            self.video.moving = true;
+        }
         let request_id = live.wire.allocate();
         let frame = ClientFrame {
             request_id,

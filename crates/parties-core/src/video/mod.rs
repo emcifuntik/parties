@@ -1,0 +1,830 @@
+//! The video service of the engine: [`Engine::video`](crate::Engine::video)
+//! (`docs/rust-rewrite/08-client-design.md` sections 2 and 5).
+//!
+//! With it a client shares a screen, a window or a camera into the voice
+//! room it is in, and watches the streams of the others. The pipelines are
+//! those of `parties-video`: this crate decides when one runs, connects it
+//! to the session's connection, and says what there is to see.
+//!
+//! | Module | What it holds |
+//! |---|---|
+//! | this one | [`VideoControl`]: what a caller asks for. The rows of the mirror ([`VideoStream`], [`Share`]), the settings of a share, [`VideoFrames`], [`VideoDiagnostics`] |
+//! | [`host`] | [`VideoHost`]: where sources and codecs come from. The seam to the platform; the default offers test patterns and software codecs only |
+//! | `share` | Pure: the state machine of a share with its generations, what the role limits leave of the settings, the codecs of a room |
+//! | `watch` | Pure: the subscriptions with their bound, and where an incoming frame goes |
+//! | `preview` | The user's own stream, as captured |
+//! | `service` | What the sessions and the callers share: the host and the picture slots |
+//!
+//! The session's side (requests, frame streams, keyframe requests,
+//! statistics) is `session::video`.
+//!
+//! # Shape
+//!
+//! ```text
+//! sharing:  source ─▶ send pipeline (parties-video) ─ frames, bounded ─▶ egress task ─▶ one stream per frame
+//!                      ▲ keyframe requests, connection statistics, settings   │ acknowledged or not: reported once
+//!                      └────────────────────── session task ◀─────────────────┘
+//! watching: one stream per frame ─▶ ingress task: route by track ─▶ receive pipeline (parties-video) ─▶ picture slot
+//!                                        │ unknown, unsubscribed, over budget: dropped and counted
+//! ```
+//!
+//! - **The session task is still the single writer.** It publishes and
+//!   unpublishes, subscribes and unsubscribes, and keeps the rows of
+//!   [`SessionState::streams`](crate::SessionState::streams) and
+//!   [`SessionState::shares`](crate::SessionState::shares). Frames never
+//!   pass through it: two tasks per connection move them, and the
+//!   pipelines run on threads of their own.
+//! - **One screen and one camera** at a time, as in 1.x and as the
+//!   protocol's kinds have it. The server may allow fewer
+//!   (`max_published_video_tracks`).
+//! - **Watching is the user's choice.** Nothing is subscribed to by
+//!   itself; a session watches at most
+//!   [`MAX_WATCHED_STREAMS`](crate::limits::MAX_WATCHED_STREAMS) streams.
+//! - **The user's own stream** is shown from what was captured
+//!   ([`VideoFrames::preview`]), without the encoder and without the
+//!   network.
+//! - **Nothing survives its room or its connection.** Leaving the room,
+//!   losing the connection or dropping the engine stops every share and
+//!   every subscription. After a reconnect the session is back in its
+//!   room and lists the streams there; it shares and watches nothing until
+//!   asked again, as in 1.x.
+
+pub mod host;
+pub(crate) mod preview;
+pub(crate) mod service;
+pub(crate) mod share;
+pub(crate) mod watch;
+
+use std::sync::Arc;
+
+use parties_media::{VIDEO_DEFAULT_BITRATE, VIDEO_MAX_BITRATE};
+use parties_proto::v2::VideoCodec;
+use thiserror::Error;
+use tokio::sync::oneshot;
+
+pub use parties_encdec::{Codec, GpuFrame};
+pub use parties_perm::LimitKind;
+pub use parties_video::sizing::Scale;
+pub use parties_video::source::targets::{CameraTarget, ScreenTarget, WindowTarget};
+pub use parties_video::{
+    CapturedFrame, DisplayFrame, LatestFrame, ReceiveStats, SendStats, SourceError,
+};
+
+pub use self::host::{OpenedSource, SyntheticSources, VideoHost, VideoSources};
+pub use self::preview::PreviewSlot;
+use crate::engine::{SessionId, Shared};
+use crate::error::RequestError;
+use crate::session::video::VideoCommand;
+
+/// What a share carries: the two kinds of video track of the protocol
+/// (`docs/rust-rewrite/03-protocol-v2.md` section 5.2). A session has at
+/// most one share of each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ShareKind {
+    /// A screen or a window.
+    Screen,
+    /// A camera.
+    Camera,
+}
+
+impl ShareKind {
+    /// Both kinds.
+    pub const ALL: [Self; 2] = [Self::Screen, Self::Camera];
+
+    pub(crate) const fn index(self) -> usize {
+        match self {
+            Self::Screen => 0,
+            Self::Camera => 1,
+        }
+    }
+}
+
+/// A generated test pattern: the source of a client without capture
+/// devices, and of tests. Every picture carries its number
+/// (`parties_video::source::synthetic`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SyntheticPattern {
+    /// What the pattern is shared as.
+    pub kind: ShareKind,
+    /// The width of its pictures, in pixels.
+    pub width: u32,
+    /// The height of its pictures, in pixels.
+    pub height: u32,
+    /// How many pictures a second it makes.
+    pub fps: u32,
+    /// The amplitude of a texture on its pictures, which costs an encoder
+    /// bits the way the detail of a real screen does. 0 for none.
+    pub detail: u8,
+}
+
+/// A test pattern as a picker lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SyntheticTarget {
+    /// Its name.
+    pub name: String,
+    /// What it makes.
+    pub pattern: SyntheticPattern,
+}
+
+/// What can be shared, as plain data for a picker
+/// ([`VideoControl::targets`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ShareTargets {
+    /// The displays.
+    pub screens: Vec<ScreenTarget>,
+    /// The windows, front to back.
+    pub windows: Vec<WindowTarget>,
+    /// The cameras.
+    pub cameras: Vec<CameraTarget>,
+    /// Test patterns.
+    pub synthetic: Vec<SyntheticTarget>,
+}
+
+/// What to share: one row of [`ShareTargets`].
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ShareSource {
+    /// A display, by [`ScreenTarget::id`].
+    Screen {
+        /// The display.
+        id: u64,
+    },
+    /// A window, by [`WindowTarget::id`].
+    Window {
+        /// The window.
+        id: u64,
+        /// The process that owns it ([`WindowTarget::process_id`]): its
+        /// sound is the sound of the share.
+        process_id: u32,
+    },
+    /// A camera, by [`CameraTarget::id`].
+    Camera {
+        /// The camera.
+        id: String,
+    },
+    /// A test pattern.
+    Synthetic(SyntheticPattern),
+}
+
+impl ShareSource {
+    /// What the source is shared as.
+    #[must_use]
+    pub const fn kind(&self) -> ShareKind {
+        match self {
+            Self::Screen { .. } | Self::Window { .. } => ShareKind::Screen,
+            Self::Camera { .. } => ShareKind::Camera,
+            Self::Synthetic(pattern) => pattern.kind,
+        }
+    }
+}
+
+/// The settings of a share: what the share dialog of the window sets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShareSettings {
+    /// The scale of the picture: the captured size, or three quarters, a
+    /// half or a quarter of each side.
+    pub scale: Scale,
+    /// The highest picture to encode, in pixels; a picture above it is
+    /// scaled down with its aspect kept. `None` for no bound but the
+    /// roles'. The presets of a camera are 480, 720 and 1080.
+    pub max_height: Option<u32>,
+    /// Frames a second: 15, 30, 60 or 120 in the dialog, anything from 1
+    /// to 120 here.
+    pub fps: u32,
+    /// The highest bitrate, in bits a second. The pipeline goes below it
+    /// when the connection does not carry it.
+    pub bitrate_bps: u32,
+    /// The codec to try first. The share uses it when the encoders of
+    /// this machine have it and every member of the room can decode it.
+    pub codec: Codec,
+    /// Whether the sound of what is shared goes with it. Only its seam is
+    /// here: the capture of the platform is started and stopped with the
+    /// share ([`VideoHost::with_stream_audio`]), and nothing sends it
+    /// yet.
+    pub audio: bool,
+}
+
+impl ShareSettings {
+    /// The defaults of a screen share, as in 1.x: the captured size, 60
+    /// frames a second, 2 Mbit/s, AV1 first, with sound.
+    #[must_use]
+    pub const fn screen() -> Self {
+        Self {
+            scale: Scale::Full,
+            max_height: None,
+            fps: 60,
+            bitrate_bps: VIDEO_DEFAULT_BITRATE,
+            codec: Codec::Av1,
+            audio: true,
+        }
+    }
+
+    /// The defaults of a camera, as in 1.x: 720 pixels high, 30 frames a
+    /// second, 1.5 Mbit/s, without sound.
+    #[must_use]
+    pub const fn camera() -> Self {
+        Self {
+            scale: Scale::Full,
+            max_height: Some(720),
+            fps: 30,
+            bitrate_bps: 1_500_000,
+            codec: Codec::Av1,
+            audio: false,
+        }
+    }
+
+    /// The defaults of a kind.
+    #[must_use]
+    pub const fn of(kind: ShareKind) -> Self {
+        match kind {
+            ShareKind::Screen => Self::screen(),
+            ShareKind::Camera => Self::camera(),
+        }
+    }
+}
+
+/// The highest bitrate a share can be set to, in bits a second.
+pub const MAX_SHARE_BITRATE: u32 = VIDEO_MAX_BITRATE;
+
+/// What is left of the settings of a share after the limits of the
+/// member's roles (`docs/rust-rewrite/05-permissions-and-roles.md`
+/// section 6): what the pipeline runs with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AppliedSettings {
+    /// Frames a second.
+    pub fps: u32,
+    /// The highest bitrate, in bits a second.
+    pub bitrate_bps: u32,
+    /// The highest picture, in pixels.
+    pub max_height: u32,
+}
+
+/// Where a share of the user stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SharePhase {
+    /// The server is asked for the track, or the source is being opened.
+    Starting,
+    /// Frames flow.
+    Live,
+}
+
+/// A share of the user: a row of
+/// [`SessionState::shares`](crate::SessionState::shares), from the moment
+/// [`VideoControl::share`] is taken until the share ends.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Share {
+    /// The kind, which is the id of the row.
+    pub kind: ShareKind,
+    /// What is shared.
+    pub source: ShareSource,
+    /// What the user set.
+    pub settings: ShareSettings,
+    /// What the limits of the member's roles left of it. It follows when
+    /// the limits change.
+    pub applied: AppliedSettings,
+    /// Where it stands.
+    pub phase: SharePhase,
+    /// The track the server gave it: the id of its row in
+    /// [`SessionState::streams`](crate::SessionState::streams).
+    pub track_id: Option<u32>,
+    /// Whether a capture of the share's sound runs.
+    pub audio: bool,
+}
+
+/// Why a share of the user ended without the user stopping it
+/// ([`Change::ShareEnded`](crate::Change::ShareEnded)).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ShareEnd {
+    /// The session left its voice room, or went to another.
+    LeftRoom,
+    /// The connection ended. A reconnect does not bring the share back.
+    Disconnected,
+    /// The server ended the track: the member lost the permission to
+    /// share, or a moderator took the member out of the room (the server
+    /// ends the tracks before it says that the member left).
+    Unpublished,
+    /// What was captured is gone, or the capture failed: the window was
+    /// closed, the camera unplugged.
+    Source(SourceError),
+    /// A limit of the member's roles leaves nothing to share, or the
+    /// server refused the size the encoder settled on.
+    Limit(LimitKind),
+}
+
+/// Whether the user watches a stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WatchState {
+    /// Not watched.
+    NotWatching,
+    /// The server is asked for it. Pictures may arrive already.
+    Subscribing,
+    /// Watched.
+    Watching,
+}
+
+/// One stream of the user's voice room: a row of
+/// [`SessionState::streams`](crate::SessionState::streams), by track id.
+/// The user's own shares are among them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VideoStream {
+    /// The track, which is the id of the row.
+    pub track_id: u32,
+    /// A screen or a camera.
+    pub kind: ShareKind,
+    /// The member who shares it.
+    pub user_id: u64,
+    /// The session that shares it, as the server numbers it.
+    pub session_id: u64,
+    /// Whether it is a share of this session. It is not watched: its
+    /// pictures are the preview.
+    pub own: bool,
+    /// The codec its publisher announced.
+    pub codec: Option<Codec>,
+    /// The width its publisher announced, in pixels; 0 before the
+    /// encoder exists.
+    pub width: u32,
+    /// The height its publisher announced, in pixels.
+    pub height: u32,
+    /// Whether the publisher has announced a codec and a size: its
+    /// encoder exists and frames flow. The wire announces no frame rate;
+    /// the rate of a watched stream is in its statistics.
+    pub live: bool,
+    /// The track of the stream's sound, when it has one.
+    pub audio_track: Option<u32>,
+    /// How many sessions watch it. The server says so to the publisher
+    /// only: `None` for the streams of others.
+    pub viewers: Option<u32>,
+    /// Whether the user watches it.
+    pub watch: WatchState,
+}
+
+/// Why something about video was not done.
+#[derive(Clone, Debug, PartialEq, Error)]
+pub enum VideoError {
+    /// The engine has no such session.
+    #[error("there is no such session")]
+    NoSuchSession,
+    /// The session is not connected.
+    #[error("the session is not connected")]
+    NotConnected,
+    /// The session is in no voice room: a share goes into the room the
+    /// user is in, and the streams to watch are those of that room.
+    #[error("the session is in no voice room")]
+    NotInRoom,
+    /// A share of this kind runs already, or is on its way in or out.
+    #[error("a share of this kind is under way")]
+    Busy,
+    /// There is no share of this kind.
+    #[error("nothing of this kind is shared")]
+    NotSharing,
+    /// A limit of the member's roles leaves nothing to share.
+    #[error("the limit {} leaves nothing to share", .0.name())]
+    Limit(LimitKind),
+    /// The server refused: the permission to share is missing
+    /// ([`RequestError::PermissionDenied`]), the member shares as much as
+    /// its roles allow ([`RequestError::LimitExceeded`]), or the request
+    /// did not get through.
+    #[error(transparent)]
+    Request(#[from] RequestError),
+    /// The source did not start, or this client cannot capture it.
+    #[error(transparent)]
+    Source(#[from] SourceError),
+    /// A thread of the pipeline could not be started.
+    #[error("the pipeline did not start: {0}")]
+    Pipeline(String),
+    /// The share or the subscription was taken back, or its room or its
+    /// connection ended, before it was confirmed.
+    #[error("it ended before it was confirmed")]
+    Stopped,
+    /// The room has no such stream.
+    #[error("the room has no such stream")]
+    NoSuchStream,
+    /// The stream is the user's own: it is previewed, not watched.
+    #[error("the stream is the user's own")]
+    OwnStream,
+    /// As many streams are watched as a session may
+    /// ([`MAX_WATCHED_STREAMS`](crate::limits::MAX_WATCHED_STREAMS)).
+    #[error("too many streams are watched")]
+    TooManyWatched,
+}
+
+/// A picture of a stream.
+#[derive(Clone, Debug)]
+pub enum FramePicture {
+    /// Decoded from a stream the user watches.
+    Received(Arc<DisplayFrame>),
+    /// Captured for a share of the user.
+    Captured(Arc<CapturedFrame>),
+}
+
+impl FramePicture {
+    /// The picture.
+    #[must_use]
+    pub fn picture(&self) -> &GpuFrame {
+        match self {
+            Self::Received(frame) => &frame.picture,
+            Self::Captured(frame) => &frame.frame,
+        }
+    }
+}
+
+/// Where the pictures of one stream are read: the latest picture of a
+/// stream the user watches, or of the user's own share. A renderer reads
+/// it on each draw and never waits for a pipeline: reading clones a
+/// pointer under a lock that is held for a pointer swap.
+#[derive(Clone, Debug)]
+pub struct VideoFrames {
+    slot: Slot,
+}
+
+#[derive(Clone, Debug)]
+enum Slot {
+    Received(Arc<LatestFrame>),
+    Preview(Arc<PreviewSlot>),
+}
+
+impl VideoFrames {
+    pub(crate) const fn received_from(slot: Arc<LatestFrame>) -> Self {
+        Self {
+            slot: Slot::Received(slot),
+        }
+    }
+
+    pub(crate) const fn preview_of(slot: Arc<PreviewSlot>) -> Self {
+        Self {
+            slot: Slot::Preview(slot),
+        }
+    }
+
+    /// The slot of a watched stream, as `parties-video` hands it out:
+    /// decoded pictures, in the order they are to be shown.
+    #[must_use]
+    pub const fn received(&self) -> Option<&Arc<LatestFrame>> {
+        match &self.slot {
+            Slot::Received(slot) => Some(slot),
+            Slot::Preview(_) => None,
+        }
+    }
+
+    /// The slot of the user's own share: pictures as they were captured,
+    /// before the encoder and without the network.
+    #[must_use]
+    pub const fn preview(&self) -> Option<&Arc<PreviewSlot>> {
+        match &self.slot {
+            Slot::Preview(slot) => Some(slot),
+            Slot::Received(_) => None,
+        }
+    }
+
+    /// The newest picture, if there is one.
+    #[must_use]
+    pub fn latest(&self) -> Option<FramePicture> {
+        match &self.slot {
+            Slot::Received(slot) => slot.latest().map(FramePicture::Received),
+            Slot::Preview(slot) => slot.latest().map(FramePicture::Captured),
+        }
+    }
+
+    /// The newest picture if it is newer than generation `seen`, with its
+    /// generation: a renderer that keeps the generation it drew uploads
+    /// each picture once.
+    #[must_use]
+    pub fn newer_than(&self, seen: u64) -> Option<(u64, FramePicture)> {
+        match &self.slot {
+            Slot::Received(slot) => slot
+                .newer_than(seen)
+                .map(|(generation, frame)| (generation, FramePicture::Received(frame))),
+            Slot::Preview(slot) => slot
+                .newer_than(seen)
+                .map(|(generation, frame)| (generation, FramePicture::Captured(frame))),
+        }
+    }
+
+    /// How many pictures the slot was given.
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        match &self.slot {
+            Slot::Received(slot) => slot.generation(),
+            Slot::Preview(slot) => slot.generation(),
+        }
+    }
+}
+
+/// The statistics of a share of the user: what the diagnostics card of
+/// the stream shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SentStream {
+    /// The track.
+    pub track_id: u32,
+    /// A screen or a camera.
+    pub kind: ShareKind,
+    /// The send pipeline's statistics: the encoded size, the frame rates
+    /// captured and sent, the bitrate, the encoder and whether it fell
+    /// back to software, keyframes and the requests for them, drops by
+    /// reason, and the send controller's view of the connection.
+    pub stats: SendStats,
+}
+
+impl SentStream {
+    /// The codec the encoder produces.
+    #[must_use]
+    pub fn codec(&self) -> Option<Codec> {
+        self.stats.encoder.map(|encoder| encoder.codec)
+    }
+
+    /// Whether the encoder runs on hardware: every backend but the
+    /// software ones.
+    #[must_use]
+    pub fn hardware(&self) -> bool {
+        self.stats
+            .encoder
+            .is_some_and(|encoder| encoder.backend.kind() != parties_encdec::BackendKind::Software)
+    }
+}
+
+/// The statistics of a stream the user watches.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WatchedStream {
+    /// The track.
+    pub track_id: u32,
+    /// A screen or a camera.
+    pub kind: ShareKind,
+    /// The member who shares it.
+    pub user_id: u64,
+    /// The receive pipeline's statistics: the size of the pictures, the
+    /// frame rates received and decoded, the bitrate, the decoder,
+    /// keyframes and the requests for them, drops by reason, the decode
+    /// time, the playout delay, and freezes.
+    pub stats: ReceiveStats,
+}
+
+impl WatchedStream {
+    /// The codec the decoder takes.
+    #[must_use]
+    pub fn codec(&self) -> Option<Codec> {
+        self.stats.decoder.map(|decoder| decoder.codec)
+    }
+
+    /// Whether the decoder runs on hardware.
+    #[must_use]
+    pub fn hardware(&self) -> bool {
+        self.stats
+            .decoder
+            .is_some_and(|decoder| decoder.backend.kind() != parties_encdec::BackendKind::Software)
+    }
+}
+
+/// What became of the video frames and keyframe requests of a session,
+/// counted from its start over every connection it had.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VideoCounters {
+    /// Frames of the user's shares that the peer acknowledged.
+    pub frames_delivered: u64,
+    /// Frames of the user's shares that were not delivered: the stream
+    /// was refused or reset, the connection ended, or the acknowledgement
+    /// did not come in time. The next frame of the share is a keyframe.
+    pub frames_failed: u64,
+    /// Of [`Self::frames_failed`], the frames the server stopped with
+    /// `LIMIT_EXCEEDED`: over the bitrate, the frame rate or the height of
+    /// the user's roles, or not what the track announced. The server can
+    /// only say so while the frame is not yet acknowledged whole, so a
+    /// small frame it refused may be counted as delivered. The share does
+    /// not lower its target for it yet.
+    pub frames_refused: u64,
+    /// Frames a send pipeline handed over that were dropped before a
+    /// stream was opened for them: the queue to the connection was full,
+    /// or as many frames were under way as may be.
+    pub frames_shed: u64,
+    /// Frames of the user's shares that were not sent because the server
+    /// had not yet confirmed the codec and the size they are encoded
+    /// with: the first frames of a share, and of every new encoder.
+    pub frames_unannounced: u64,
+    /// Frames that arrived whole for a stream the user watches.
+    pub frames_received: u64,
+    /// Frame streams that ended before their frame was whole: the server
+    /// reset them, before or after their header (it gives up on frames for
+    /// a viewer that fell behind), or the frame took too long.
+    pub frames_aborted: u64,
+    /// Frame streams of a track of the user's room that the user does not
+    /// watch. Turned away after their header.
+    pub frames_unsubscribed: u64,
+    /// Frame streams of a track no stream of the user's room has. Turned
+    /// away after their header.
+    pub frames_unknown: u64,
+    /// Streams whose header does not decode, or did not come in time.
+    pub frames_malformed: u64,
+    /// Frames longer than a frame stream may be. Turned away where the
+    /// excess shows.
+    pub frames_too_large: u64,
+    /// Frames turned away because as many bytes of unfinished frames were
+    /// held as a session holds
+    /// ([`VIDEO_INGRESS_BYTES`](crate::limits::VIDEO_INGRESS_BYTES)).
+    pub frames_over_budget: u64,
+    /// Keyframe requests of the server for a share of the user.
+    pub keyframe_requests_received: u64,
+    /// Keyframe requests of the server for a track the user does not
+    /// share.
+    pub keyframe_requests_unknown: u64,
+    /// Keyframe requests sent for streams the user watches.
+    pub keyframe_requests_sent: u64,
+    /// Keyframe requests held back because the session had sent as many
+    /// as the protocol allows; the pipeline asks again.
+    pub keyframe_requests_limited: u64,
+}
+
+/// The diagnostics of a session's video
+/// ([`SessionReader::video_diagnostics`](crate::SessionReader::video_diagnostics)):
+/// per stream what the diagnostics card shows, and the session's
+/// counters. Sampled at most every
+/// [`VIDEO_DIAGNOSTICS_INTERVAL`](crate::limits::VIDEO_DIAGNOSTICS_INTERVAL),
+/// and only while the session shares or watches something. Like the voice
+/// diagnostics they are not part of the snapshot.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VideoDiagnostics {
+    /// The shares of the user.
+    pub sent: Vec<SentStream>,
+    /// The streams the user watches, by track id.
+    pub watched: Vec<WatchedStream>,
+    /// The session's counters.
+    pub counters: VideoCounters,
+}
+
+impl VideoDiagnostics {
+    /// The statistics of the stream of a track the user watches.
+    #[must_use]
+    pub fn watched(&self, track_id: u32) -> Option<&WatchedStream> {
+        self.watched
+            .iter()
+            .find(|stream| stream.track_id == track_id)
+    }
+
+    /// The statistics of a share of the user.
+    #[must_use]
+    pub fn sent(&self, kind: ShareKind) -> Option<&SentStream> {
+        self.sent.iter().find(|stream| stream.kind == kind)
+    }
+}
+
+/// The handle to the video of an engine: what can be shared, sharing and
+/// watching. Cloning it is cheap.
+///
+/// A share goes into the voice room the session is in, and the streams to
+/// watch are those of that room
+/// ([`SessionState::streams`](crate::SessionState::streams)). What becomes
+/// of a share and of a subscription is state:
+/// [`SessionState::shares`](crate::SessionState::shares),
+/// [`VideoStream::watch`], [`Change::ShareEnded`](crate::Change::ShareEnded).
+#[derive(Clone)]
+pub struct VideoControl {
+    engine: Arc<Shared>,
+}
+
+impl core::fmt::Debug for VideoControl {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("VideoControl").finish_non_exhaustive()
+    }
+}
+
+impl VideoControl {
+    pub(crate) const fn new(engine: Arc<Shared>) -> Self {
+        Self { engine }
+    }
+
+    /// What can be shared right now: the screens, windows and cameras of
+    /// the platform, as plain data for a picker. A client without a video
+    /// host lists test patterns only. The lists are read on the blocking
+    /// pool: an operating system may take its time over them.
+    pub async fn targets(&self) -> ShareTargets {
+        let host = self.engine.video.host();
+        self.engine
+            .runtime
+            .spawn_blocking(move || host.sources.targets())
+            .await
+            .unwrap_or_default()
+    }
+
+    /// The video codecs this client can decode, best first: what
+    /// [`SessionHandle::join_voice`](crate::SessionHandle::join_voice) is
+    /// to be given, so that the publishers of the room pick a codec this
+    /// client can show.
+    #[must_use]
+    pub fn decode_codecs(&self) -> Vec<VideoCodec> {
+        share::codecs_to_wire(self.engine.video.host().decode)
+    }
+
+    /// Starts to share `source` into the voice room the session is in.
+    /// Returns once the source is open and the pipeline runs; the first
+    /// frames follow as soon as the server has confirmed their codec and
+    /// size.
+    ///
+    /// The settings are clamped to the limits of the member's roles
+    /// before anything is asked of the server
+    /// ([`Share::applied`]), and again whenever the limits change. The
+    /// share is a row of [`SessionState::shares`](crate::SessionState::shares)
+    /// from the moment it is taken, and of
+    /// [`SessionState::streams`](crate::SessionState::streams) once the
+    /// server gave it a track.
+    ///
+    /// # Errors
+    ///
+    /// A [`VideoError`]; nothing is shared then. The server refuses with
+    /// [`RequestError::PermissionDenied`] when the permission to share is
+    /// missing and with [`RequestError::LimitExceeded`] when the member
+    /// shares as many streams as its roles allow.
+    pub async fn share(
+        &self,
+        session: SessionId,
+        source: ShareSource,
+        settings: ShareSettings,
+    ) -> Result<(), VideoError> {
+        self.ask(session, |reply| VideoCommand::Share {
+            source,
+            settings,
+            reply,
+        })
+        .await
+    }
+
+    /// Changes the settings of a share that runs: the bitrate, the frame
+    /// rate, the scale, the height and the preferred codec follow without
+    /// a new share; a new size or codec makes a new encoder, and the next
+    /// frame is a keyframe. Whether the sound goes with the share is
+    /// decided when it starts and does not change here.
+    ///
+    /// # Errors
+    ///
+    /// [`VideoError::NotSharing`], or [`VideoError::Limit`] when a limit
+    /// leaves nothing of the new settings; the share goes on as it was.
+    pub async fn update_share(
+        &self,
+        session: SessionId,
+        kind: ShareKind,
+        settings: ShareSettings,
+    ) -> Result<(), VideoError> {
+        self.ask(session, |reply| VideoCommand::Update {
+            kind,
+            settings,
+            reply,
+        })
+        .await
+    }
+
+    /// Stops a share. One that was on its way never goes live, and its
+    /// [`VideoControl::share`] returns [`VideoError::Stopped`].
+    ///
+    /// # Errors
+    ///
+    /// [`VideoError::NotSharing`] when there was none.
+    pub async fn stop_share(&self, session: SessionId, kind: ShareKind) -> Result<(), VideoError> {
+        self.ask(session, |reply| VideoCommand::Stop { kind, reply })
+            .await
+    }
+
+    /// Starts to watch a stream of the room. Returns once the server has
+    /// confirmed the subscription; its pictures are read from
+    /// [`VideoControl::frames`].
+    ///
+    /// # Errors
+    ///
+    /// [`VideoError::NoSuchStream`], [`VideoError::OwnStream`],
+    /// [`VideoError::TooManyWatched`], or what the server answered; the
+    /// stream is not watched then.
+    pub async fn watch(&self, session: SessionId, track_id: u32) -> Result<(), VideoError> {
+        self.ask(session, |reply| VideoCommand::Watch { track_id, reply })
+            .await
+    }
+
+    /// Stops watching a stream. Its picture slot empties.
+    ///
+    /// # Errors
+    ///
+    /// [`VideoError::NoSuchStream`] when it was not watched.
+    pub async fn unwatch(&self, session: SessionId, track_id: u32) -> Result<(), VideoError> {
+        self.ask(session, |reply| VideoCommand::Unwatch { track_id, reply })
+            .await
+    }
+
+    /// Where the pictures of a stream are read: of a stream the user
+    /// watches, or of a share of the user that is live. `None` for any
+    /// other track. Never waits.
+    #[must_use]
+    pub fn frames(&self, session: SessionId, track_id: u32) -> Option<VideoFrames> {
+        self.engine.video.frames(session, track_id)
+    }
+
+    async fn ask(
+        &self,
+        session: SessionId,
+        command: impl FnOnce(oneshot::Sender<Result<(), VideoError>>) -> VideoCommand,
+    ) -> Result<(), VideoError> {
+        let handle = self
+            .engine
+            .handle(session)
+            .ok_or(VideoError::NoSuchSession)?;
+        let (reply, answer) = oneshot::channel();
+        if !handle.video(command(reply)).await {
+            return Err(VideoError::NoSuchSession);
+        }
+        // The task dropped the reply: the session ended.
+        answer.await.unwrap_or(Err(VideoError::Stopped))
+    }
+}

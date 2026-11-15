@@ -26,6 +26,8 @@ use crate::request::{BulkRequest, Request};
 use crate::session::pictures::OwnPicture;
 use crate::session::{SessionHandle, SessionReader};
 use crate::state::ConnectionState;
+use crate::video::VideoControl;
+use crate::video::service::VideoService;
 use crate::voice::microphone::Microphone;
 
 /// The id of a session in its engine. It is local to this process and is
@@ -140,6 +142,9 @@ pub(crate) struct Shared {
     /// The profile pictures the engine holds, by hash: one cache for all
     /// sessions.
     pub pictures: Arc<PictureStore>,
+    /// The video of the engine: where sources and codecs come from, and
+    /// where the pictures of each stream are read.
+    pub video: VideoService,
 }
 
 /// Takes a lock that only guards plain data. A panic while it was held
@@ -255,6 +260,7 @@ impl Shared {
             state.microphone = owner;
         });
         self.audio.forget_session(id);
+        self.video.forget_session(id);
     }
 
     /// Whether the engine has this session.
@@ -331,7 +337,7 @@ impl Shared {
         });
     }
 
-    fn handle(&self, id: SessionId) -> Option<SessionHandle> {
+    pub(crate) fn handle(&self, id: SessionId) -> Option<SessionHandle> {
         lock(&self.registry).sessions.get(&id).cloned()
     }
 }
@@ -341,7 +347,7 @@ impl Shared {
 /// none: a window, a bot and a command-line tool drive it the same way.
 ///
 /// Dropping the engine ends every session; their connections close with
-/// `NORMAL`.
+/// `NORMAL`, and what they shared and watched stops.
 pub struct Engine {
     shared: Arc<Shared>,
 }
@@ -388,6 +394,9 @@ impl Engine {
             Default::default()
         });
         let audio = AudioService::new(&voice, platform.audio_host());
+        // Making the host opens nothing: no device is touched before a
+        // caller lists what can be shared or starts a share.
+        let video = VideoService::new(platform.video_host());
         Ok(Self {
             shared: Arc::new(Shared {
                 platform,
@@ -401,6 +410,7 @@ impl Engine {
                 audio,
                 microphone: Mutex::new(Microphone::default()),
                 pictures: Arc::new(PictureStore::new()),
+                video,
             }),
         })
     }
@@ -416,6 +426,18 @@ impl Engine {
     #[must_use]
     pub fn audio(&self) -> AudioControl {
         AudioControl::new(Arc::clone(&self.shared))
+    }
+
+    /// The video of the engine: what can be shared, sharing a screen, a
+    /// window or a camera into the voice room a session is in, and
+    /// watching the streams of the others there.
+    ///
+    /// Nothing is captured, encoded or decoded before a caller asks for
+    /// it, and everything stops with its room, its session and the
+    /// engine.
+    #[must_use]
+    pub fn video(&self) -> VideoControl {
+        VideoControl::new(Arc::clone(&self.shared))
     }
 
     /// A reader of the engine's state: the list of sessions, and each

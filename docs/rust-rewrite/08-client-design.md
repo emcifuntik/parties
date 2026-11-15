@@ -66,12 +66,13 @@ impl Engine {
 `PlatformServices` is the seam to the shell: keystore, notifications,
 hotkeys, power management, file dialogs, deep links, clipboard.
 
-`crates/parties-core` implements the control plane of this section, voice
-and the text side: the sessions, the mirror of each server's state, a typed
-request for everything, server trust, reconnect, `Engine::audio()` with the
-voice datagrams of each session, the chat windows, file transfers and
-profile pictures. Video and the diagnostics recorder are not in it yet. What
-the documents left open and the crate settles:
+`crates/parties-core` implements the control plane of this section, voice,
+the text side and video: the sessions, the mirror of each server's state, a
+typed request for everything, server trust, reconnect, `Engine::audio()` with
+the voice datagrams of each session, the chat windows, file transfers,
+profile pictures, and `Engine::video()` with the frame streams of each
+session. The diagnostics recorder with its freeze classifier is not in it
+yet. What the documents left open and the crate settles:
 
 - **State out** is two things per session. The whole state is an immutable
   snapshot that shares its rows (latest wins, a `watch` channel); the changes
@@ -102,7 +103,8 @@ the documents left open and the crate settles:
   said (so a member who was moved comes back to where they were moved to,
   and one who was disconnected from voice does not come back to it), and the
   mute and deafen flags, which are the user's and are kept while the session
-  is in no voice channel.
+  is in no voice channel. What the user shared and watched is not restored:
+  see "Nothing of video outlives its room or its connection" below.
 - **The member's own permissions** are the server's values. For a channel
   the server has sent none for yet (one that was just created), and for
   previews, the client resolves them with `parties-perm` from the roles and
@@ -195,6 +197,95 @@ the documents left open and the crate settles:
   what was asked for) is dropped and counted, and the connection stays; the
   connection is closed with `PROTOCOL_VIOLATION` for frames that do not
   decode and for events out of order, as before.
+- **Video is one service of the engine behind a platform seam**, like audio.
+  `PlatformServices` names a video host: the sources that can be captured and
+  the codecs. The default host offers test patterns and the software codecs,
+  so a headless client and every test touch no screen, no camera and no GPU;
+  the shell selects the host of the system (Windows Graphics Capture, the
+  cameras of Media Foundation, the hardware codecs), which is written and has
+  not run yet. The pipelines are those of `parties-video`; the core decides
+  when one runs and connects it to the session's connection.
+- **One screen and one camera** per session, as in 1.x and as the track kinds
+  of [03](03-protocol-v2.md) have it. A share goes into the voice room the
+  user is in. Its settings are those of the share dialog: scale, a highest
+  height, frame rate, bitrate, the preferred codec, and whether its sound
+  goes with it. The bitrate, the frame rate, the scale, the height and the
+  codec of a running share change without a new share.
+- **A share starts in steps, and every start has a generation.** The server
+  gives the track (`PublishTrack`), then the source and the pipeline start
+  off the session's task, because a capture may take seconds to open. A step
+  that comes back for a start that is over (the user stopped, the room
+  changed, the connection ended) is dropped: its track is unpublished, its
+  pipeline stopped. This is the start job of 1.x, which compared the capture
+  and the channel of a result with the current ones.
+- **A format is announced before it is sent.** `PublishTrack` carries no
+  codec and no size. The first frame an encoder makes names both; the
+  session sends `UpdateTrack` and sends frames of that format only once the
+  server has confirmed it, also when the encoder changes its codec or size
+  later. The server never sees a frame whose format it was not told, and a
+  size the member's roles do not allow is refused before a picture of it
+  leaves.
+- **The role limits** ([05](05-permissions-and-roles.md) section 6) are
+  applied by the client before the server is asked, and again whenever they
+  change: the frame rate and the bitrate are clamped, and the picture is
+  scaled under the highest height, which the server checks when it is
+  announced. A limit that leaves nothing (a height under 64 pixels, a
+  bitrate under 200 kbit/s) refuses the share, or ends one that runs. The
+  server refuses a member without `StreamScreen` or `StreamCamera`, and
+  one that shares as many streams as its roles allow. It also holds the
+  frames themselves to the limits ([06](06-server-design.md) section
+  6.2): a frame over the bitrate or the frame rate by more than a
+  quarter, measured over two seconds and one second, is stopped with
+  `LIMIT_EXCEEDED`. A share that keeps to its own clamp stays under
+  that. **Open:** a frame stopped that way is counted
+  (`VideoCounters::frames_refused`) and answered with a keyframe like
+  any frame that failed, but the share does not lower its target for
+  it, so an encoder that overshoots its target for long keeps losing
+  frames. No test makes the server refuse a frame of a real share.
+- **The codec of a share** is the one the user prefers when every other
+  member of the room lists it in `decode_codecs`, otherwise the best one all
+  of them list, and H.264 when they have nothing in common or a member lists
+  nothing. It follows when the room's members change.
+- **Watching is the user's choice.** Nothing is subscribed to by itself, as
+  in 1.x. A session watches at most 16 streams, the number of subscriptions
+  the server gives one session; 1.x had no bound of its own. Each watched
+  stream has one receive pipeline, and its pictures are read from the
+  latest-frame slot of `parties-video` without waiting.
+- **The user's own stream is shown as it was captured** (section 5.1), from
+  a slot the capture fills on its way to the encoder. It costs nothing until
+  somebody reads it.
+- **Nothing of video outlives its room or its connection.** Leaving the
+  room, being moved, a lost connection, the end of the session or of the
+  engine stop every share and every subscription, and a share that ended
+  without the user says why. After a reconnect the session is back in its
+  room and lists the streams there; it shares and watches nothing until
+  asked again, as in 1.x.
+- **Frames do not pass through the session task.** Per connection one task
+  opens a stream for every outgoing frame and one accepts the incoming ones;
+  the session task publishes, subscribes and announces. What becomes of a
+  frame that was sent is reported to its pipeline exactly once: delivered
+  when the peer acknowledged the whole stream, failed otherwise, also when
+  the frame was dropped before a stream was opened for it. A failure makes
+  the next frame a keyframe.
+- **What a client drops** of received video, and counts: a frame of a track
+  the user does not watch or no stream of the room has, turned away after
+  its header; a frame longer than a frame stream may be; a frame beyond the
+  16 MiB of unfinished frames a session holds; a stream that does not name
+  its frame within 5 s or does not end within 10 s. None of it closes the
+  connection, as with voice datagrams.
+- **Keyframe requests** keep the discipline of the pipelines in both
+  directions: a share forces at most one keyframe a second, and the requests
+  of a session's watched streams together stay within the 4 a second of
+  [03](03-protocol-v2.md) section 9; one over that is not sent, and its
+  pipeline asks again with its backoff.
+- **What the window needs of video is state**: the streams of the user's
+  room by track (who shares what, the announced codec and size, whether the
+  user watches it), the user's shares with what the limits left of their
+  settings, and for the user's own streams how many watch them
+  (`SubscriberChanged` is sent to the publisher only). The wire announces no
+  frame rate. Per stream the statistics of the pipelines (size, frame rates,
+  bitrate, codec and whether hardware, drops, keyframes, delays, freezes) are
+  published beside the state, at most every 500 ms.
 
 ## 3. Persistence and secrets
 

@@ -36,6 +36,7 @@ pub(crate) mod media;
 pub(crate) mod pictures;
 pub(crate) mod task;
 pub(crate) mod transfers;
+pub(crate) mod video;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -48,6 +49,7 @@ use tokio::time::Instant;
 use self::chat::{ChatCommand, ChatReply};
 use self::pictures::{OwnPicture, PictureReply};
 use self::transfers::TransferCommand;
+use self::video::VideoCommand;
 use crate::chat::validate::{self, Reader};
 use crate::chat::{
     ChatDiagnostics, ChatError, ChatMessage, HistoryLoad, MessageKey, NewMessage, SearchQuery,
@@ -59,6 +61,7 @@ use crate::pictures::{PictureHash, PictureLookup, PictureStore};
 use crate::request::{BulkRequest, Request};
 use crate::state::{ChangeBatch, SessionState, VoiceDiagnostics};
 use crate::transfer::{NewUpload, TransferError, TransferId};
+use crate::video::VideoDiagnostics;
 
 /// Where the answer to a command goes.
 pub(crate) type Reply<T> = oneshot::Sender<Result<T, RequestError>>;
@@ -92,6 +95,8 @@ pub(crate) enum Command {
     Chat(ChatCommand),
     /// Start or cancel an upload or a download.
     Transfer(TransferCommand),
+    /// Share something, or watch a stream.
+    Video(VideoCommand),
     /// Fetch the profile picture with this hash, which the cache of the
     /// engine does not hold.
     FetchPicture(PictureHash),
@@ -213,6 +218,20 @@ impl SessionHandle {
     #[must_use]
     pub fn voice_diagnostics(&self) -> VoiceDiagnostics {
         self.reader.voice_diagnostics()
+    }
+
+    /// The diagnostics of the session's video, as last sampled: per
+    /// stream what its diagnostics card shows, and what became of the
+    /// session's frames.
+    #[must_use]
+    pub fn video_diagnostics(&self) -> Arc<VideoDiagnostics> {
+        self.reader.video_diagnostics()
+    }
+
+    /// Queues a command of the video service. `false` when the session
+    /// has ended.
+    pub(crate) async fn video(&self, command: VideoCommand) -> bool {
+        self.commands.send(Command::Video(command)).await.is_ok()
     }
 
     /// Joins a voice channel, leaving the current one, with the user's
@@ -818,6 +837,7 @@ pub struct SessionReader {
     changes: broadcast::Receiver<ChangeBatch>,
     diagnostics: watch::Receiver<VoiceDiagnostics>,
     chat_diagnostics: watch::Receiver<ChatDiagnostics>,
+    video_diagnostics: watch::Receiver<Arc<VideoDiagnostics>>,
 }
 
 impl Clone for SessionReader {
@@ -827,6 +847,7 @@ impl Clone for SessionReader {
             changes: self.changes.resubscribe(),
             diagnostics: self.diagnostics.clone(),
             chat_diagnostics: self.chat_diagnostics.clone(),
+            video_diagnostics: self.video_diagnostics.clone(),
         }
     }
 }
@@ -843,13 +864,34 @@ impl SessionReader {
         changes: broadcast::Receiver<ChangeBatch>,
         diagnostics: watch::Receiver<VoiceDiagnostics>,
         chat_diagnostics: watch::Receiver<ChatDiagnostics>,
+        video_diagnostics: watch::Receiver<Arc<VideoDiagnostics>>,
     ) -> Self {
         Self {
             snapshot,
             changes,
             diagnostics,
             chat_diagnostics,
+            video_diagnostics,
         }
+    }
+
+    /// The diagnostics of the session's video, as last sampled: the
+    /// statistics of each share and of each stream the user watches, and
+    /// what became of the session's frames. They are not part of the
+    /// snapshot, and a change of them is not a change of the state.
+    #[must_use]
+    pub fn video_diagnostics(&self) -> Arc<VideoDiagnostics> {
+        Arc::clone(&self.video_diagnostics.borrow())
+    }
+
+    /// Waits for video diagnostics newer than the last ones this reader
+    /// returned from here. They change at most every
+    /// [`VIDEO_DIAGNOSTICS_INTERVAL`](crate::limits::VIDEO_DIAGNOSTICS_INTERVAL),
+    /// and only while the session shares or watches something. `None`
+    /// once the session has ended.
+    pub async fn video_diagnostics_changed(&mut self) -> Option<Arc<VideoDiagnostics>> {
+        self.video_diagnostics.changed().await.ok()?;
+        Some(Arc::clone(&self.video_diagnostics.borrow_and_update()))
     }
 
     /// What the server sent about the chat, files and pictures that the

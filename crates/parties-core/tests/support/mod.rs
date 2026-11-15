@@ -35,7 +35,7 @@ use std::sync::{Arc, Mutex};
 use parties_audio::device::virtual_device::VirtualBackend;
 use parties_core::{
     Change, ChangeStream, Connect, Engine, EngineConfig, HeadlessPlatform, ReconnectPolicy,
-    ServerRef, SessionId, SessionReader, SessionState, Update,
+    ServerRef, SessionId, SessionReader, SessionState, Update, VideoHost,
 };
 use parties_identity::handshake::PasswordKey;
 use parties_identity::{Host, JoinLink, PhraseV2, PublicKey, SigningKey};
@@ -551,19 +551,25 @@ impl Client {
     }
 
     pub fn with_config(seed: u8, config: EngineConfig) -> Self {
-        Self::build(seed, config, None, None)
+        Self::build(seed, config, None, None, None)
+    }
+
+    /// A client with a video host of the test's: other sources than the
+    /// test patterns, or a capture of the sound of a share.
+    pub fn with_video(seed: u8, video: VideoHost) -> Self {
+        Self::build(seed, config(), None, None, Some(video))
     }
 
     /// A client with synthetic audio devices: the test keeps a clone of
     /// `audio` to feed the microphone and to read what was played.
     pub fn with_audio(seed: u8, config: EngineConfig, audio: VirtualBackend) -> Self {
-        Self::build(seed, config, Some(audio), None)
+        Self::build(seed, config, Some(audio), None, None)
     }
 
     /// A client with synthetic audio devices whose database holds audio
     /// settings from an earlier run.
     pub fn with_saved_audio(seed: u8, audio: VirtualBackend, saved: &VoiceSettings) -> Self {
-        Self::build(seed, config(), Some(audio), Some(saved))
+        Self::build(seed, config(), Some(audio), Some(saved), None)
     }
 
     fn build(
@@ -571,6 +577,7 @@ impl Client {
         config: EngineConfig,
         audio: Option<VirtualBackend>,
         saved: Option<&VoiceSettings>,
+        video: Option<VideoHost>,
     ) -> Self {
         let keystore = Arc::new(MemoryKeystore::new());
         let mut store = Store::open_in_memory().expect("a database in memory");
@@ -602,6 +609,9 @@ impl Client {
         );
         if let Some(audio) = audio {
             platform = platform.with_audio(audio);
+        }
+        if let Some(video) = video {
+            platform = platform.with_video(video);
         }
         let engine =
             Engine::with_config(Arc::new(platform), store, config).expect("inside a runtime");

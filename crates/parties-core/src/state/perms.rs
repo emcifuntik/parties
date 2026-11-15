@@ -74,6 +74,18 @@ fn overwrites(channel: &v2::Channel) -> Vec<Overwrite> {
 }
 
 impl SessionState {
+    /// The limits the server applies to the member in a channel: the
+    /// limits it sent ([`SessionState::limits`], the member's own under
+    /// the server-wide cap), under the cap of that channel. A channel the
+    /// mirror does not hold caps nothing.
+    #[must_use]
+    pub fn limits_in(&self, channel_id: u64) -> RoleLimits {
+        match self.channels.get(channel_id) {
+            Some(channel) => self.limits.min(caps(channel.limit_caps.as_ref())),
+            None => self.limits,
+        }
+    }
+
     /// The member's own effective permissions in a channel: the value the
     /// server sent when it sent one, otherwise the value computed here
     /// from the mirrored roles and overwrites. `None` for a channel the

@@ -18,12 +18,19 @@
 //!   to every other session in its room that is not deafened, when its
 //!   track is the sender's and the sender is neither muted nor
 //!   server-muted (section 6.2).
+//! - **Video.** A screen or a camera is published, announced
+//!   (`UpdateTrack`) and unpublished like on a real server, and the
+//!   tracks end with their room. Subscriptions are acknowledged and
+//!   counted. No frame is forwarded: the frame streams of a publisher are
+//!   read and dropped. The video tests that need pictures run against the
+//!   real server; this one is for what a real server does not do.
 //!
 //! What it does for tests only: it counts what each member sent and what
 //! was forwarded, it can mute and deafen members as a moderator would, it
 //! can refuse changes of the voice state, forward audio into rooms it does
-//! not belong in ("leaky"), send any datagram to a member, and close every
-//! connection with a close code.
+//! not belong in ("leaky"), send any datagram to a member, hand out the
+//! connection of a member so that a test opens frame streams on it, and
+//! close every connection with a close code.
 //!
 //! `parties_testkit::ForwardingServer` was the other candidate. It
 //! forwards audio and video for the transport spike, but it keeps no
@@ -31,7 +38,7 @@
 //! mirrors the server's state would see an empty world there.
 
 use core::net::SocketAddr;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use parties_identity::{JoinLink, PublicKey};
@@ -66,6 +73,21 @@ fn lock(world: &Mutex<World>) -> MutexGuard<'_, World> {
     world.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The requests about video the server counted for one member.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VideoRequests {
+    /// `PublishTrack` of a screen or a camera.
+    pub published: u32,
+    /// `UpdateTrack`.
+    pub announced: u32,
+    /// `UnpublishTrack`.
+    pub unpublished: u32,
+    /// `Subscribe`.
+    pub subscribed: u32,
+    /// `Unsubscribe`.
+    pub unsubscribed: u32,
+}
+
 /// What the server counted for one member.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Traffic {
@@ -93,6 +115,11 @@ struct World {
     members: BTreeMap<u64, Member>,
     sessions: BTreeMap<u64, Session>,
     traffic: BTreeMap<u64, Traffic>,
+    /// The video tracks, by id.
+    video: BTreeMap<u32, Track>,
+    /// Who watches each video track, by session.
+    subscribers: BTreeMap<u32, BTreeSet<u64>>,
+    video_requests: BTreeMap<u64, VideoRequests>,
     next_session: u64,
     next_track: u32,
     /// The sequence number of the last event.
@@ -220,7 +247,18 @@ impl World {
                 .sessions
                 .keys()
                 .filter_map(|session_id| self.track_of(*session_id))
+                .chain(self.video.values().cloned())
                 .collect(),
+            // What a member may share: the defaults of a new server.
+            limits: Some(v2::RoleLimits {
+                max_video_bitrate: 8_000,
+                max_video_height: 1_080,
+                max_video_fps: 60,
+                max_aux_audio_bitrate: 128,
+                max_upload_size: 50,
+                daily_upload_quota: 500,
+                max_published_video_tracks: 2,
+            }),
             ..Ready::default()
         }
     }
@@ -240,6 +278,20 @@ impl World {
                 track_id,
             }));
         }
+        // The video of the session ends with its room, and so do its
+        // subscriptions.
+        let shared: Vec<u32> = self
+            .video
+            .values()
+            .filter(|track| track.session_id == session_id)
+            .map(|track| track.id)
+            .collect();
+        for track_id in shared {
+            self.unpublish(track_id);
+        }
+        for watchers in self.subscribers.values_mut() {
+            watchers.remove(&session_id);
+        }
         self.broadcast(event::Body::VoiceStateUpdated(v2::VoiceStateUpdated {
             state: Some(VoiceState {
                 session_id,
@@ -248,6 +300,30 @@ impl World {
                 ..VoiceState::default()
             }),
         }));
+    }
+
+    /// Ends a video track and says so.
+    fn unpublish(&mut self, track_id: u32) {
+        if self.video.remove(&track_id).is_some() {
+            self.subscribers.remove(&track_id);
+            self.broadcast(event::Body::TrackUnpublished(v2::TrackUnpublished {
+                track_id,
+            }));
+        }
+    }
+
+    /// Counts a request about video of a session's member.
+    fn count_video(&mut self, session_id: u64, count: impl FnOnce(&mut VideoRequests)) {
+        if let Some(session) = self.sessions.get(&session_id) {
+            count(self.video_requests.entry(session.user_id).or_default());
+        }
+    }
+
+    /// The video track with this id, when it is the session's.
+    fn own_video(&self, session_id: u64, track_id: u32) -> Option<&Track> {
+        self.video
+            .get(&track_id)
+            .filter(|track| track.session_id == session_id)
     }
 
     fn say_voice_state(&mut self, session_id: u64) {
@@ -297,11 +373,41 @@ impl World {
                     self.refuse(session_id, id, code);
                     return;
                 }
-                let in_room = self
+                let seat = self
                     .sessions
                     .get(&session_id)
-                    .is_some_and(|session| session.channel.is_some());
-                if !in_room || publish.kind != TrackKind::Voice as i32 {
+                    .and_then(|session| Some((session.user_id, session.channel?)));
+                let video = publish.kind == TrackKind::Screen as i32
+                    || publish.kind == TrackKind::Camera as i32;
+                if let (true, Some((user_id, channel_id))) = (video, seat) {
+                    self.count_video(session_id, |counted| counted.published += 1);
+                    self.next_track += 1;
+                    let track = Track {
+                        id: self.next_track,
+                        kind: publish.kind,
+                        session_id,
+                        user_id,
+                        channel_id,
+                        codec: publish.codec,
+                        width: publish.width,
+                        height: publish.height,
+                        ..Track::default()
+                    };
+                    self.video.insert(track.id, track);
+                    // The event before the answer, as the real server.
+                    self.broadcast(event::Body::TrackPublished(v2::TrackPublished {
+                        track: Some(track),
+                    }));
+                    self.respond(
+                        session_id,
+                        id,
+                        Some(response::Payload::PublishTrack(PublishTrackResult {
+                            track: Some(track),
+                        })),
+                    );
+                    return;
+                }
+                if seat.is_none() || publish.kind != TrackKind::Voice as i32 {
                     self.refuse(session_id, id, StatusCode::FailedPrecondition);
                     return;
                 }
@@ -319,6 +425,49 @@ impl World {
                     })),
                 );
                 self.broadcast(event::Body::TrackPublished(v2::TrackPublished { track }));
+            }
+            Some(Body::UpdateTrack(update)) => {
+                self.count_video(session_id, |counted| counted.announced += 1);
+                if self.own_video(session_id, update.track_id).is_none() {
+                    self.refuse(session_id, id, StatusCode::NotFound);
+                    return;
+                }
+                let track = self.video.get_mut(&update.track_id).map(|track| {
+                    track.codec = update.codec;
+                    track.width = update.width;
+                    track.height = update.height;
+                    *track
+                });
+                self.broadcast(event::Body::TrackUpdated(v2::TrackUpdated { track }));
+                self.respond(session_id, id, None);
+            }
+            Some(Body::UnpublishTrack(unpublish)) => {
+                self.count_video(session_id, |counted| counted.unpublished += 1);
+                if self.own_video(session_id, unpublish.track_id).is_none() {
+                    self.refuse(session_id, id, StatusCode::NotFound);
+                    return;
+                }
+                self.unpublish(unpublish.track_id);
+                self.respond(session_id, id, None);
+            }
+            Some(Body::Subscribe(subscribe)) => {
+                self.count_video(session_id, |counted| counted.subscribed += 1);
+                if !self.video.contains_key(&subscribe.track_id) {
+                    self.refuse(session_id, id, StatusCode::NotFound);
+                    return;
+                }
+                self.subscribers
+                    .entry(subscribe.track_id)
+                    .or_default()
+                    .insert(session_id);
+                self.respond(session_id, id, None);
+            }
+            Some(Body::Unsubscribe(unsubscribe)) => {
+                self.count_video(session_id, |counted| counted.unsubscribed += 1);
+                if let Some(watchers) = self.subscribers.get_mut(&unsubscribe.track_id) {
+                    watchers.remove(&session_id);
+                }
+                self.respond(session_id, id, None);
             }
             // Everything else is acknowledged.
             _ => self.respond(session_id, id, None),
@@ -415,6 +564,9 @@ impl RoomServer {
             members: BTreeMap::new(),
             sessions: BTreeMap::new(),
             traffic: BTreeMap::new(),
+            video: BTreeMap::new(),
+            subscribers: BTreeMap::new(),
+            video_requests: BTreeMap::new(),
             next_session: 70,
             next_track: 0,
             seq: 10,
@@ -523,6 +675,44 @@ impl RoomServer {
             taken &= connection.send_datagram(datagram.clone()).is_ok();
         }
         taken
+    }
+
+    /// The requests about video a member made.
+    pub fn video_requests(&self, user_id: u64) -> VideoRequests {
+        lock(&self.world)
+            .video_requests
+            .get(&user_id)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// The video tracks of a member, in the order they were published.
+    pub fn video_tracks(&self, user_id: u64) -> Vec<Track> {
+        lock(&self.world)
+            .video
+            .values()
+            .filter(|track| track.user_id == user_id)
+            .cloned()
+            .collect()
+    }
+
+    /// The sessions that are subscribed to a video track.
+    pub fn subscribers(&self, track_id: u32) -> usize {
+        lock(&self.world)
+            .subscribers
+            .get(&track_id)
+            .map_or(0, BTreeSet::len)
+    }
+
+    /// The connection of a member's session: a test opens frame streams
+    /// on it, as a server that forwards would, or as one that gets it
+    /// wrong.
+    pub fn connection(&self, user_id: u64) -> Option<Connection> {
+        lock(&self.world)
+            .sessions
+            .values()
+            .find(|session| session.user_id == user_id)
+            .and_then(|session| session.connection.clone())
     }
 
     /// Closes every connection with a close code.
@@ -647,6 +837,15 @@ async fn serve(
                 Ok(Some(frame)) => lock(world).request(session_id, frame),
                 Ok(None) | Err(_) => return,
             },
+            // The frames of a publisher are read and dropped: nothing is
+            // forwarded here.
+            Ok(incoming) = connection.accept_video_frame() => {
+                tokio::spawn(async move {
+                    if let Ok(reader) = incoming.read_header().await {
+                        let _ = reader.read_payload().await;
+                    }
+                });
+            }
             Some(frame) = frames.recv() => {
                 if tx.send(&frame).await.is_err() {
                     return;

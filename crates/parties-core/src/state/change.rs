@@ -8,6 +8,7 @@ use crate::chat::{Chat, ChatMessage, MessageKey};
 use crate::error::RequestError;
 use crate::pictures::PictureHash;
 use crate::transfer::{Transfer, TransferId};
+use crate::video::{Share, ShareEnd, ShareKind, VideoStream};
 
 /// One row of a collection changed.
 #[derive(Clone, Debug, PartialEq)]
@@ -102,6 +103,22 @@ pub enum Change {
     /// ([`SessionHandle::picture`](crate::SessionHandle::picture)). The
     /// state of the session does not hold pictures.
     Picture(PictureHash),
+    /// A video stream of the user's voice room is new, changed, or ended
+    /// ([`SessionState::streams`](crate::SessionState::streams)), by
+    /// track id: what its publisher announced, who watches the user's own,
+    /// whether the user watches it.
+    Stream(Row<u32, VideoStream>),
+    /// A share of the user started, changed or ended
+    /// ([`SessionState::shares`](crate::SessionState::shares)).
+    Share(Row<ShareKind, Share>),
+    /// A share of the user ended without the user stopping it. Its rows
+    /// leave in the same batch.
+    ShareEnded {
+        /// What was shared.
+        kind: ShareKind,
+        /// Why it ended.
+        reason: ShareEnd,
+    },
     /// A session in the user's voice room started or stopped speaking
     /// ([`SessionState::speaking`](crate::SessionState::speaking)). The id
     /// is the one of its voice state; the user's own session is among

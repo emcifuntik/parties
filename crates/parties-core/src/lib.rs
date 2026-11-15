@@ -7,26 +7,27 @@
 //! the test kit's bot and `partiesctl` are all "a client that drives an
 //! [`Engine`]".
 //!
-//! Three passes are in it: the control plane, voice, and the text side.
-//! With them a client without a window can sit in a voice room, send its
-//! microphone and hear the others, read and write the chat of a channel,
-//! search it, send and fetch files, and show profile pictures. Video comes
-//! with its own pass.
+//! Four passes are in it: the control plane, voice, the text side, and
+//! video. With them a client without a window can sit in a voice room,
+//! send its microphone and hear the others, share a screen or a camera
+//! there and watch the streams of the others, read and write the chat of a
+//! channel, search it, send and fetch files, and show profile pictures.
 //!
 //! | Module | Document, section | What it holds |
 //! |---|---|---|
 //! | [`engine`] | 08, 2 | [`Engine`]: the sessions, the microphone owner, [`StateReader`] |
 //! | [`connect`] | 04, 4 | [`ServerRef`], [`Connect`], [`TrustPrompt`]: which key is trusted, and what is pinned |
-//! | [`session`] | 08, 2; 02, 6; 03, 6 | One task per server connection; [`SessionHandle`], [`SessionReader`], [`ChangeStream`]. The task also sends and receives the session's voice datagrams |
-//! | [`state`] | 03, 5.3 and 5.5 | [`SessionState`]: the mirror of a server's state; [`Change`]; [`VoiceDiagnostics`] |
+//! | [`session`] | 08, 2; 02, 6; 03, 6 | One task per server connection; [`SessionHandle`], [`SessionReader`], [`ChangeStream`]. The task also sends and receives the session's voice datagrams, and publishes, subscribes and announces for its video |
+//! | [`state`] | 03, 5.3 and 5.5 | [`SessionState`]: the mirror of a server's state, with the streams of the user's room ([`VideoStream`]) and the user's shares ([`Share`]); [`Change`]; [`VoiceDiagnostics`] |
 //! | [`chat`] | 03, 5.6; 08, 2 | [`Chat`]: the window of an open chat, as rows ([`ChatMessage`]); what is typed, read and sent ([`NewMessage`], [`Delivery`], [`ChatError`]); [`ChatDiagnostics`] |
 //! | [`transfer`] | 03, 7 | [`Transfer`]: an upload or a download as a row, with its progress; [`NewUpload`], [`TransferError`] |
 //! | [`pictures`] | 13, 3 | Profile pictures by hash: [`PictureLookup`], the cache of the engine, the checks of the user's own picture |
 //! | [`audio`] | 08, 2 and 4 | [`AudioControl`], which is [`Engine::audio`]: devices, settings, push-to-talk, members' volumes, the input meter. [`AudioHost`]: where the devices come from |
+//! | [`video`] | 08, 2 and 5; 03, 6.3 | [`VideoControl`], which is [`Engine::video`]: what can be shared, sharing and watching, the picture slots ([`VideoFrames`]). [`VideoHost`]: where sources and codecs come from. The pure parts: the state machine of a share, the subscriptions, the routing of frames |
 //! | `voice` (private) | 03, 6; 08, 2 | The decisions of the voice path as pure logic: the owner of the microphone, the gating table, speaking with hysteresis, the datagram backlog gate, loss and order |
 //! | [`request`] | 03, 5.1, 5.4 and 7 | [`Request`] and [`BulkRequest`]: every request of the protocol with its typed result |
 //! | [`reconnect`] | 08, 2; 03, 10 | [`Reconnect`]: backoff and flap guard as a pure state machine, keyed off close codes |
-//! | [`platform`] | 08, 2 | [`PlatformServices`]: the seam to the shell |
+//! | [`platform`] | 08, 2 | [`PlatformServices`]: the seam to the shell, with the audio devices and the video host |
 //! | [`error`] | 02, 7 | [`RequestError`] (the status codes, typed), [`ConnectError`] |
 //! | [`limits`] | | Every bound, and what happens when it is reached |
 //!
@@ -51,8 +52,9 @@
 //! No lock is held across an `await`. The locks there are (the list of
 //! sessions, the owner of the microphone, the client database, what is
 //! wanted of the audio, the two ends of the audio worker's packet queues,
-//! the picture cache) guard plain data, and the database is only touched
-//! on the blocking pool.
+//! the picture cache, the picture slots of the video, the routes of
+//! incoming frames, the budget of keyframe requests) guard plain data, and
+//! the database is only touched on the blocking pool.
 //!
 //! # Chat, files and pictures
 //!
@@ -129,6 +131,59 @@
 //!   ([`SessionHandle::set_muted`]). A reconnect returns to the room with
 //!   them.
 //!
+//! # Video
+//!
+//! A share goes into the voice room the user is in, and the streams to
+//! watch are those of that room ([`SessionState::streams`]).
+//!
+//! ```text
+//! source ─▶ send pipeline (parties-video) ─▶ egress task ─▶ one stream per frame ─▶ server
+//! server ─▶ one stream per frame ─▶ ingress task: route by track ─▶ receive pipeline (parties-video) ─▶ picture slot
+//! ```
+//!
+//! - **One video service per engine** ([`Engine::video`]). Sources and
+//!   codecs come from the platform ([`PlatformServices::video_host`]); a
+//!   client without one, and every test, shares test patterns and runs on
+//!   the software codecs ([`VideoHost::synthetic`]): no screen, no camera,
+//!   no GPU. A share starts on the blocking pool, because a capture may
+//!   take seconds to open; every start has a generation, and a start that
+//!   was overtaken (the user stopped, the room changed) is dropped when
+//!   it comes back.
+//! - **One screen and one camera** at a time ([`ShareKind`]), with the
+//!   settings of the share dialog ([`ShareSettings`]). The limits of the
+//!   member's roles are applied before the server is asked and again when
+//!   they change ([`Share::applied`]): the frame rate and the bitrate are
+//!   clamped, the picture is scaled under the height; the server refuses
+//!   a member without the permission, and one that shares as many streams
+//!   as its roles allow.
+//! - **A format is announced before it is sent.** The first frame of an
+//!   encoder names its codec and size; the session tells the server
+//!   (`UpdateTrack`) and sends frames of that format only once the server
+//!   has confirmed it.
+//! - **Watching is the user's choice**, of at most
+//!   [`MAX_WATCHED_STREAMS`](limits::MAX_WATCHED_STREAMS) streams
+//!   ([`VideoControl::watch`]). The pictures of a watched stream are read
+//!   from the latest-frame slot of `parties-video`
+//!   ([`VideoControl::frames`]), without waiting. The user's own share is
+//!   shown as it was captured, without the encoder and the network.
+//! - **Frames do not pass through the session task.** Two tasks per
+//!   connection move them, each frame on a stream of its own, and report
+//!   what became of every frame sent to its pipeline exactly once.
+//! - **Nothing a server sends is trusted here either.** A frame of a track
+//!   the user does not watch is turned away after its header; frames that
+//!   are too long, too slow or more than the session holds are dropped.
+//!   All of it is counted ([`VideoCounters`]), and the connection stays.
+//! - **Nothing outlives its room or its connection**: leaving the room,
+//!   a lost connection, the end of the session or of the engine stop
+//!   every share and every subscription
+//!   ([`Change::ShareEnded`]). After a reconnect the session is back in
+//!   its room and lists the streams there; it shares and watches nothing
+//!   until asked again, as in 1.x.
+//! - **What the window needs** is state: the streams of the room and
+//!   whether the user watches them, the user's shares, who watches them
+//!   ([`VideoStream::viewers`]), and per stream the statistics of its
+//!   diagnostics card ([`SessionReader::video_diagnostics`]).
+//!
 //! # Example
 //!
 //! ```no_run
@@ -201,9 +256,18 @@
 //!
 //! # Not in these passes
 //!
-//! - Video: `Engine::video()` of the design, publishing and subscribing,
-//!   the sound of a shared screen. Keyframe requests that arrive as
-//!   datagrams are counted and ignored.
+//! - Of video: the sound of a shared screen or window. Its seam is here
+//!   (a capture of the platform starts and stops with the share,
+//!   [`VideoHost::with_stream_audio`]); nothing publishes or sends a
+//!   screen-audio track, and the screen-audio tracks of others are not
+//!   played. Scaling a picture that lives on the GPU: `parties-video`
+//!   encodes it at its captured size, so a capture higher than the roles
+//!   allow ends when the server refuses its size
+//!   ([`ShareEnd::Limit`]). The system's video host
+//!   ([`VideoHost::system`]) is written and has never run. A bound on
+//!   hardware decoders per device class. Thumbnails for the picker.
+//!   Keeping the share settings between runs. Classifying freezes by
+//!   cause: the statistics say that a stream froze, not why.
 //! - Of audio: sending auxiliary audio (music, a sound board); received
 //!   auxiliary tracks are played, at the output volume. Cues (the sounds
 //!   of joining, leaving, muting). Echo cancellation and automatic gain,
@@ -256,6 +320,7 @@ pub mod request;
 pub mod session;
 pub mod state;
 pub mod transfer;
+pub mod video;
 mod voice;
 
 /// The allocator of the unit tests: the system's, which also counts what
@@ -292,4 +357,10 @@ pub use state::{
 };
 pub use transfer::{
     NewUpload, Transfer, TransferError, TransferId, TransferKind, TransferStatus, UploadSource,
+};
+pub use video::{
+    AppliedSettings, FramePicture, SentStream, Share, ShareEnd, ShareKind, SharePhase,
+    ShareSettings, ShareSource, ShareTargets, SyntheticPattern, SyntheticTarget, VideoControl,
+    VideoCounters, VideoDiagnostics, VideoError, VideoFrames, VideoHost, VideoSources, VideoStream,
+    WatchState, WatchedStream,
 };

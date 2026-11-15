@@ -3117,6 +3117,7 @@ version = "0.0.0"
 dependencies = [
  "assert_no_alloc",
  "parties-audio",
+ "parties-encdec",
  "parties-identity",
  "parties-media",
  "parties-perm",
@@ -3125,6 +3126,7 @@ dependencies = [
  "parties-store",
  "parties-testkit",
  "parties-transport",
+ "parties-video",
  "sha2",
  "thiserror 2.0.21",
  "tokio",

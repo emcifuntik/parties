@@ -438,13 +438,15 @@ fn start(
         let (changes, subscription) = broadcast::channel(CHANGE_STREAM_CAPACITY);
         let (diagnostics, sampled) = watch::channel(VoiceDiagnostics::default());
         let (chat_diagnostics, counted) = watch::channel(ChatDiagnostics::default());
-        let reader = SessionReader::new(snapshots, subscription, sampled, counted);
+        let (video_diagnostics, watched) = watch::channel(Arc::default());
+        let reader = SessionReader::new(snapshots, subscription, sampled, counted, watched);
         let handle = SessionHandle::new(id, commands, reader, shared.pictures());
         let outputs = Outputs {
             snapshot,
             changes,
             diagnostics,
             chat_diagnostics,
+            video_diagnostics,
         };
         let task = SessionTask::new(id, Arc::clone(shared), queue, state, outputs);
         (handle, summary, task)

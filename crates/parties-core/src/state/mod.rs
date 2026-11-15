@@ -31,6 +31,7 @@ use parties_store::{PartyAddress, PartyId};
 
 use crate::chat::Chat;
 use crate::transfer::{Transfer, TransferId};
+use crate::video::{Share, ShareKind, VideoStream};
 
 pub use self::change::{Change, ChangeBatch, Row};
 pub use self::connection::{ConnectionState, DisconnectReason, Removal, RemovalKind};
@@ -134,6 +135,16 @@ pub struct SessionState {
     pub chats: Table<u64, Chat>,
     /// The uploads and downloads of the session ([`crate::transfer`]).
     pub transfers: Table<TransferId, Transfer>,
+    /// The video streams of the voice room the user is in, by track id:
+    /// who shares a screen or a camera there, what its publisher
+    /// announced of it, and whether the user watches it
+    /// ([`crate::video`]). The user's own shares are among them. Empty
+    /// outside a voice room and while the session is not connected.
+    pub streams: Table<u32, VideoStream>,
+    /// What the user shares, by kind: at most a screen and a camera. A
+    /// share is here from the moment it was asked for until it ends; it
+    /// does not outlive its room or its connection.
+    pub shares: Table<ShareKind, Share>,
     /// What the server said in `Removed`, until the connection ends.
     pub(crate) removal: Option<Removal>,
 }
@@ -175,6 +186,8 @@ impl SessionState {
             speaking: Arc::default(),
             chats: Table::default(),
             transfers: Table::default(),
+            streams: Table::default(),
+            shares: Table::default(),
             removal: None,
         };
         state.install(ready, accepted);

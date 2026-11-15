@@ -6,7 +6,8 @@ mod support;
 
 use parties_core::{
     ChangeStream, Connect, Engine, ServerRef, SessionHandle, SessionReader, SessionState,
-    StateReader, TrustPrompt,
+    ShareKind, ShareSettings, ShareSource, StateReader, TrustPrompt, VideoControl,
+    VideoDiagnostics, VideoFrames,
 };
 use parties_proto::v2;
 use support::{Client, TestServer, snapshot, soon};
@@ -24,6 +25,10 @@ async fn the_engine_is_shared_between_threads_and_its_futures_are_spawned() {
     is_send_and_sync::<SessionState>();
     is_send_and_sync::<ChangeStream>();
     is_send_and_sync::<TrustPrompt>();
+    // A renderer reads the picture slots on its own thread.
+    is_send_and_sync::<VideoControl>();
+    is_send_and_sync::<VideoFrames>();
+    is_send_and_sync::<VideoDiagnostics>();
 
     let server = TestServer::start(1, snapshot("Night Shift"));
     let client = Client::new(9);
@@ -55,4 +60,16 @@ async fn the_engine_is_shared_between_threads_and_its_futures_are_spawned() {
     is_send(&changes.next());
     let mut engine = client.engine.state();
     is_send(&engine.engine_changed());
+    let video = client.engine.video();
+    is_send(&video.targets());
+    is_send(&video.share(
+        session,
+        ShareSource::Screen { id: 1 },
+        ShareSettings::screen(),
+    ));
+    is_send(&video.update_share(session, ShareKind::Screen, ShareSettings::screen()));
+    is_send(&video.stop_share(session, ShareKind::Screen));
+    is_send(&video.watch(session, 1));
+    is_send(&video.unwatch(session, 1));
+    is_send(&reader.video_diagnostics_changed());
 }

@@ -67,7 +67,9 @@ pub struct VoiceDiagnostics {
     /// Datagrams that do not decode: cut short, or longer than the
     /// protocol allows.
     pub malformed: u64,
-    /// Datagrams of a type that is not audio.
+    /// Datagrams of a type this version does not know. A keyframe request
+    /// is not among them: it is counted with the session's video
+    /// ([`VideoCounters`](crate::VideoCounters)).
     pub ignored: u64,
     /// Audio datagrams of a track the mirror does not list in the user's
     /// room, or whose publisher is not in it.

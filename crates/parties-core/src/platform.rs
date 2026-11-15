@@ -2,9 +2,9 @@
 //! (`docs/rust-rewrite/08-client-design.md` section 2).
 //!
 //! The shell knows the operating system; the engine asks it through
-//! [`PlatformServices`]. So far it needs four things of it: the keystore,
-//! what the client says about itself, the wall clock and the audio
-//! devices. Notifications, hotkeys (the push-to-talk key among them),
+//! [`PlatformServices`]. So far it needs five things of it: the keystore,
+//! what the client says about itself, the wall clock, the audio devices,
+//! and what can be captured as video. Notifications, hotkeys (the push-to-talk key among them),
 //! power management, file dialogs, deep links and the clipboard join the
 //! trait with the passes that use them.
 
@@ -15,6 +15,7 @@ use parties_store::{Keystore, MemoryKeystore, Timestamp};
 use parties_transport::handshake::client::ClientInfo;
 
 use crate::audio::{AudioHost, AudioHostFactory};
+use crate::video::VideoHost;
 
 /// What the engine needs from the platform it runs on.
 pub trait PlatformServices: Send + Sync + 'static {
@@ -47,6 +48,20 @@ pub trait PlatformServices: Send + Sync + 'static {
     fn audio_host(&self) -> AudioHostFactory {
         Box::new(AudioHost::silent)
     }
+
+    /// The video of the platform: what can be shared and the codecs to
+    /// share and watch with. The engine asks once, when it is made; making
+    /// a host opens nothing. A Windows shell returns
+    /// [`VideoHost::system`]: Windows Graphics Capture, the cameras of
+    /// Media Foundation and the hardware codecs.
+    ///
+    /// The default is a client without capture devices and without a GPU:
+    /// test patterns and the software codecs ([`VideoHost::synthetic`]).
+    /// Such a client shares a pattern and watches every stream it can
+    /// decode on the CPU.
+    fn video_host(&self) -> VideoHost {
+        VideoHost::synthetic()
+    }
 }
 
 /// The platform of a client without a shell: the test kit's bot,
@@ -55,6 +70,7 @@ pub struct HeadlessPlatform {
     keystore: Arc<dyn Keystore>,
     client: ClientInfo,
     audio: Option<VirtualBackend>,
+    video: Option<VideoHost>,
 }
 
 impl HeadlessPlatform {
@@ -65,6 +81,7 @@ impl HeadlessPlatform {
             keystore,
             client,
             audio: None,
+            video: None,
         }
     }
 
@@ -75,6 +92,16 @@ impl HeadlessPlatform {
     #[must_use]
     pub fn with_audio(mut self, backend: VirtualBackend) -> Self {
         self.audio = Some(backend);
+        self
+    }
+
+    /// Gives the platform a video host of the caller's: other sources
+    /// than the test patterns, other codecs, or a capture of the sound of
+    /// a share. Without it the platform has the default,
+    /// [`VideoHost::synthetic`].
+    #[must_use]
+    pub fn with_video(mut self, host: VideoHost) -> Self {
+        self.video = Some(host);
         self
     }
 
@@ -110,5 +137,9 @@ impl PlatformServices for HeadlessPlatform {
             }
             None => Box::new(AudioHost::silent),
         }
+    }
+
+    fn video_host(&self) -> VideoHost {
+        self.video.clone().unwrap_or_else(VideoHost::synthetic)
     }
 }
