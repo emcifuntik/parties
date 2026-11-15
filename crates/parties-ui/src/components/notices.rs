@@ -23,8 +23,10 @@ use crate::{
     commands::Command,
     model::{Reconnecting, Toast, ToastKind},
     theme::{
-        Glass, Surface, TextRole, Tokens, metrics::TITLE_BAR_HEIGHT, tokens::RADIUS_CONTROL,
-        typography::text,
+        Glass, Surface, TextRole, Tokens,
+        metrics::TITLE_BAR_HEIGHT,
+        tokens::RADIUS_CONTROL,
+        typography::{paragraph, text},
     },
     view_model::ShellModel,
 };
@@ -36,6 +38,34 @@ const TOP: f32 = 8.0;
 const GAP: f32 = 8.0;
 const BANNER: f32 = 56.0;
 const TOAST: f32 = 44.0;
+/// About how many characters of a notice fit one line of the column: the
+/// column less the mark and the padding, in the label's size. Fewer than
+/// really fit, so that a long notice gets a line too many rather than one
+/// too few.
+const LINE_CHARS: usize = 44;
+/// What a further line adds to the height of a notice.
+const LINE: f32 = 18.0;
+/// The most lines a notice is given.
+const MAX_LINES: u32 = 3;
+
+/// How many lines a notice takes: one for the short ones the design shows,
+/// more for a sentence that would not fit the column, which is wrapped
+/// instead of cut off.
+fn toast_lines(toast: &Toast) -> u32 {
+    let lines = toast.text.chars().count().div_ceil(LINE_CHARS);
+    u32::try_from(lines)
+        .unwrap_or(MAX_LINES)
+        .clamp(1, MAX_LINES)
+}
+
+/// The height of a notice of so many lines.
+fn toast_height(lines: u32) -> f32 {
+    match lines {
+        0 | 1 => TOAST,
+        2 => TOAST + LINE,
+        _ => TOAST + 2.0 * LINE,
+    }
+}
 
 pub(crate) struct Notices;
 
@@ -61,7 +91,7 @@ impl Component for Notices {
         }
         for toast in &toasts {
             column = column.child(toast_row(&tokens, &model, toast));
-            height += TOAST + GAP;
+            height += toast_height(toast_lines(toast)) + GAP;
         }
         let height = (height - GAP).max(0.0);
         Stack::new()
@@ -115,8 +145,9 @@ fn reconnect_banner(tokens: &Tokens, model: &ShellModel, banner: &Reconnecting) 
     .height(BANNER)
 }
 
-/// One notice: as wide as its text, in the middle of the column. A click
-/// sends it away.
+/// One notice: as wide as its text, in the middle of the column; a
+/// sentence longer than the column is wrapped and the notice is as wide
+/// as the column. A click sends it away.
 fn toast_row(tokens: &Tokens, model: &ShellModel, toast: &Toast) -> Row {
     let (surface, color, mark): (Surface, _, Element) = match &toast.kind {
         ToastKind::Done => (
@@ -140,15 +171,33 @@ fn toast_row(tokens: &Tokens, model: &ShellModel, toast: &Toast) -> Row {
             icon(Icon::Warning, 17.0, tokens.danger_icon).into(),
         ),
     };
+    let lines = toast_lines(toast);
+    let height = toast_height(lines);
+    let words: Element = if lines == 1 {
+        text(TextRole::Label, color, &toast.text)
+            .id(format!("toast-{}-text", toast.id))
+            .into()
+    } else {
+        paragraph(TextRole::Label, color, &toast.text)
+            .max_lines(MAX_LINES)
+            .id(format!("toast-{}-text", toast.id))
+            .flex(1.0)
+            .into()
+    };
+    let mut panel = Row::new();
+    if lines > 1 {
+        // As wide as the column: the sentence wraps inside it.
+        panel = panel.width(FILL);
+    }
     Row::new()
         .width(FILL)
-        .height(TOAST)
+        .height(height)
         .justify(Justify::Center)
         .child(
             surfaced!(
-                Row::new()
+                panel
                     .id(format!("toast-{}", toast.id))
-                    .height(TOAST)
+                    .height(height)
                     .padding_horizontal(14.0)
                     .spacing(10.0)
                     .align_items(Alignment::Center)
@@ -160,8 +209,6 @@ fn toast_row(tokens: &Tokens, model: &ShellModel, toast: &Toast) -> Row {
                 }
             )
             .child(mark)
-            .child(
-                text(TextRole::Label, color, &toast.text).id(format!("toast-{}-text", toast.id)),
-            ),
+            .child(words),
         )
 }

@@ -453,6 +453,38 @@ fn the_reconnect_banner_and_the_notices_stand_in_a_column_at_the_top() {
 }
 
 #[test]
+fn a_notice_longer_than_the_column_wraps_inside_it() {
+    use parties_ui::theme::metrics::TITLE_BAR_HEIGHT;
+
+    let mut state = fixtures::glass_notices(&Pictures::none());
+    state.reconnecting = None;
+    // A sentence of the kind the engine's refusals are: about ninety
+    // characters, twice what a line of the column holds.
+    let long = "Your share runs, but its picture is on the graphics card, which this version cannot show yet.";
+    state.toasts[1].text = long.to_owned();
+    let mut shell = Harness::with(state);
+    let top = TITLE_BAR_HEIGHT + 8.0;
+
+    // The short notices keep the size of the design.
+    assert_eq!(shell.bounds("toast-1").1, top);
+    assert_eq!(shell.bounds("toast-1").3, 44.0);
+    // The long one is as wide as the column and three lines tall, with
+    // its whole sentence inside the notice.
+    let wrapped = shell.bounds("toast-2");
+    assert_eq!((wrapped.0, wrapped.1), (512.0, top + 52.0));
+    assert_eq!((wrapped.2, wrapped.3), (416.0, 80.0));
+    assert_eq!(shell.text("toast-2-text"), long);
+    let words = shell.bounds("toast-2-text");
+    assert!(words.0 >= wrapped.0 && words.0 + words.2 <= wrapped.0 + wrapped.2);
+    assert!(words.1 >= wrapped.1 && words.1 + words.3 <= wrapped.1 + wrapped.3);
+    assert!(words.3 > 20.0, "more than one line: {words:?}");
+    // The next notice stands under it, and the column is as tall as what
+    // it holds.
+    assert_eq!(shell.bounds("toast-3").1, top + 52.0 + 88.0);
+    assert_eq!(shell.bounds("notices").3, 44.0 + 8.0 + 80.0 + 8.0 + 44.0);
+}
+
+#[test]
 fn copying_says_so_and_old_notices_give_way() {
     let mut shell = Harness::new();
     assert!(!shell.exists("notices"));

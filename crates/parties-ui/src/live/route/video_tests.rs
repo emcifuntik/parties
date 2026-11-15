@@ -407,7 +407,7 @@ fn a_refusal_is_one_notice_in_the_windows_words() {
     );
     assert_eq!(
         refused(VideoError::Limit(LimitKind::MaxVideoHeight)),
-        ["Could not share your screen. Your roles allow no picture large enough to share."]
+        ["Could not share your screen. The picture does not fit the size your roles allow."]
     );
     assert_eq!(
         refused(VideoError::NotInRoom),

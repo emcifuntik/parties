@@ -302,7 +302,10 @@ pub fn picture_error_text(error: &PictureError) -> String {
 /// What a limit of the member's roles means for a share.
 fn limit_text(limit: LimitKind) -> &'static str {
     match limit {
-        LimitKind::MaxVideoHeight => "Your roles allow no picture large enough to share.",
+        // Said for a limit so low that nothing can be shared under it, and
+        // for a picture that is higher than the limit and cannot be made
+        // smaller: both are a picture that does not fit.
+        LimitKind::MaxVideoHeight => "The picture does not fit the size your roles allow.",
         LimitKind::MaxVideoBitrate => "Your roles allow too low a bitrate to share anything.",
         LimitKind::MaxVideoFps => "Your roles allow no frame rate to share with.",
         LimitKind::MaxPublishedVideoTracks => "Your roles do not allow another stream.",
