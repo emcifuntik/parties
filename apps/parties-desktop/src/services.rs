@@ -73,16 +73,70 @@ pub trait FileDialogs: Send + Sync {
     /// the dialog starts with.
     fn save_recovery_phrase(&self, suggested: &str) -> Option<PathBuf>;
 
-    /// A picture for a profile or a party. Nothing calls it yet: pictures
-    /// are not in the engine.
+    /// A picture for a profile.
     fn open_picture(&self) -> Option<PathBuf>;
 
-    /// Files to attach to a message. Nothing calls it yet: the chat is not
-    /// in the engine.
+    /// Files to attach to a message.
     fn open_attachments(&self) -> Vec<PathBuf>;
 
-    /// Where a file of a message is saved. Nothing calls it yet.
+    /// Where a file of a message is saved. `suggested` is the name the
+    /// file has in the party: text of another member. An implementation
+    /// shows it cleaned ([`suggested_file_name`]) and builds no path from
+    /// it.
     fn save_download(&self, suggested: &str) -> Option<PathBuf>;
+}
+
+/// The longest file name a save dialog is opened with, in characters.
+const MAX_SUGGESTED_NAME: usize = 120;
+
+/// What a save dialog is opened with when the name of the file is of no
+/// use.
+const FALLBACK_NAME: &str = "download";
+
+/// The name a save dialog starts with for a file another member sent.
+///
+/// The name is that member's text. A dialog takes a path where it takes a
+/// name, so `..\\Startup\\x.exe` would point it at another folder, and a
+/// user who only presses "Save" would write there. So only what follows
+/// the last separator is kept; the characters a file name cannot hold,
+/// control characters and the marks that turn the direction of text
+/// (which hide an extension) are dropped; spaces and dots are trimmed
+/// from the ends; the length is bounded; and a name of a device of
+/// Windows (`CON`, `NUL`, `COM1`) or nothing at all becomes `download`.
+#[must_use]
+pub fn suggested_file_name(name: &str) -> String {
+    let last = name.rsplit(['/', '\\', ':']).next().unwrap_or("");
+    let kept: String = last
+        .chars()
+        .filter(|c| {
+            !c.is_control()
+                && !matches!(c, '<' | '>' | '"' | '|' | '?' | '*')
+                && !matches!(
+                    c,
+                    '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{202a}'..='\u{202e}'
+                        | '\u{2066}'..='\u{2069}'
+                )
+        })
+        .take(MAX_SUGGESTED_NAME)
+        .collect();
+    let trimmed = kept.trim_matches([' ', '.']);
+    // `NUL.txt` is the device as much as `NUL` is.
+    let stem = trimmed
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || matches!(
+            stem.as_bytes(),
+            [b'C', b'O', b'M', b'0'..=b'9'] | [b'L', b'P', b'T', b'0'..=b'9']
+        );
+    if trimmed.is_empty() || device {
+        FALLBACK_NAME.to_owned()
+    } else {
+        trimmed.to_owned()
+    }
 }
 
 /// Starting the client when the user signs in to the system. Per user,
@@ -649,5 +703,61 @@ pub mod fake {
         fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
             f.debug_struct("Fakes").finish_non_exhaustive()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::suggested_file_name;
+
+    #[test]
+    fn an_ordinary_name_is_kept() {
+        assert_eq!(suggested_file_name("notes.txt"), "notes.txt");
+        assert_eq!(
+            suggested_file_name("Holiday 2026 (1).jpeg"),
+            "Holiday 2026 (1).jpeg"
+        );
+        assert_eq!(
+            suggested_file_name("\u{444}\u{430}\u{439}\u{43b}.zip"),
+            "\u{444}\u{430}\u{439}\u{43b}.zip"
+        );
+        // A leading dot goes with the dots of the ends.
+        assert_eq!(suggested_file_name(".gitignore"), "gitignore");
+    }
+
+    #[test]
+    fn a_path_leaves_only_its_last_part() {
+        assert_eq!(suggested_file_name(r"..\..\Startup\x.exe"), "x.exe");
+        assert_eq!(suggested_file_name("../../etc/passwd"), "passwd");
+        assert_eq!(suggested_file_name(r"C:\Windows\system32\a.dll"), "a.dll");
+        assert_eq!(suggested_file_name("a.txt:hidden"), "hidden");
+        assert_eq!(suggested_file_name(r"\server\share\"), "download");
+        assert_eq!(suggested_file_name(".."), "download");
+    }
+
+    #[test]
+    fn what_a_name_cannot_hold_is_dropped() {
+        assert_eq!(suggested_file_name("a<b>c|d?e*f\"g.txt"), "abcdefg.txt");
+        assert_eq!(suggested_file_name("line\nbreak\t.txt\0"), "linebreak.txt");
+        // The mark that makes "exe.jpg" read as "gpj.exe" in a list.
+        assert_eq!(suggested_file_name("photo\u{202e}gpj.exe"), "photogpj.exe");
+        assert_eq!(suggested_file_name("  name.txt .. "), "name.txt");
+    }
+
+    #[test]
+    fn a_device_or_nothing_becomes_download() {
+        for name in [
+            "", "   ", "...", "CON", "nul", "NUL.txt", "com1", "LPT9.log", "aux .",
+        ] {
+            assert_eq!(suggested_file_name(name), "download", "{name:?}");
+        }
+        assert_eq!(suggested_file_name("COM10"), "COM10");
+        assert_eq!(suggested_file_name("console.log"), "console.log");
+    }
+
+    #[test]
+    fn the_length_is_bounded() {
+        let long = "x".repeat(10_000);
+        assert_eq!(suggested_file_name(&long).chars().count(), 120);
     }
 }

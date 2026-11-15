@@ -24,7 +24,7 @@ use parties_ui::window::Host;
 use crate::cues::{CueDevices, CueOutput};
 use crate::services::{
     Autostart, Clipboard, CueSink, FileDialogs, FileManager, LinkHandler, NoUpdater, Notification,
-    Notifier, ServiceError, Services, TimeZone, WindowControl,
+    Notifier, ServiceError, Services, TimeZone, WindowControl, suggested_file_name,
 };
 
 pub mod tray;
@@ -83,7 +83,8 @@ impl FileDialogs for SystemDialogs {
     fn save_download(&self, suggested: &str) -> Option<PathBuf> {
         rfd::FileDialog::new()
             .set_title("Save file")
-            .set_file_name(suggested)
+            // The name is another member's text: cleaned, never a path.
+            .set_file_name(suggested_file_name(suggested))
             .save_file()
     }
 }

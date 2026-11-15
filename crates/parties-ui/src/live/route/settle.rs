@@ -16,7 +16,7 @@ use super::super::project::role_color;
 use super::super::source::{PartyData, SessionSource, Sources};
 use super::super::text;
 use super::super::view::{PartyPages, ViewState};
-use super::{ask, show_party};
+use super::{ask, chat, show_party};
 use crate::model::{
     AdminChannel, ChannelId, JoinDialog, JoinServer, NewJoinCode, Onboarding, PartyId, Prompt,
     Role, RoleId, RoleKind, RoomId, TrustDialog, TrustKind, View,
@@ -321,6 +321,8 @@ fn joined(
     result: Connected,
     accepted_key: Option<parties_identity::PublicKey>,
 ) -> Vec<Effect> {
+    // The claim went with this connect and with no other.
+    let claimed = core::mem::take(&mut view.claiming);
     if !core::mem::take(&mut view.joining) {
         // The user closed the dialog while the connect was under way: no
         // dialog opens for it, and the window does not jump into a party.
@@ -376,7 +378,10 @@ fn joined(
                 online: 0,
                 needs_code: true,
             };
-            dialog.error = Some(if had_code {
+            dialog.error = Some(if claimed {
+                // A wrong, a used and an expired token are one refusal.
+                "This claim token was not accepted: it is wrong, used or has expired.".to_owned()
+            } else if had_code {
                 "This code was already used or has expired.".to_owned()
             } else {
                 "This party needs a join code.".to_owned()
@@ -566,6 +571,44 @@ pub fn settle(
             match read {
                 Ok(words) => view.key_dialog = Some(crate::model::KeyDialog::RecoveryPhrase(words)),
                 Err(text) => view.failed(text, now_ms),
+            }
+            Vec::new()
+        }
+        Outcome::Chat { chat, done } => chat::settle(view, sources, chat, done, now_ms),
+        Outcome::PictureChosen(chosen) => {
+            match chosen {
+                Ok(Some((picture, size))) => {
+                    view.crop = Some(crate::model::PictureCrop::new(picture, size));
+                }
+                // The user chose nothing: what was open stays as it was.
+                Ok(None) => {}
+                Err(text) => view.failed(text, now_ms),
+            }
+            Vec::new()
+        }
+        Outcome::PictureSaved(saved) => {
+            match saved {
+                Ok(0) => view.done("Picture saved", now_ms),
+                Ok(1) => view.failed(
+                    "Picture saved. One party did not take it; it gets it when you next \
+                     connect.",
+                    now_ms,
+                ),
+                Ok(parties) => view.failed(
+                    format!(
+                        "Picture saved. {parties} parties did not take it; they get it when \
+                         you next connect."
+                    ),
+                    now_ms,
+                ),
+                Err(text) => view.failed(format!("The picture was not saved. {text}"), now_ms),
+            }
+            Vec::new()
+        }
+        Outcome::PictureRemoved(removed) => {
+            match removed {
+                Ok(()) => view.done("Picture removed", now_ms),
+                Err(text) => view.failed(format!("The picture was not removed. {text}"), now_ms),
             }
             Vec::new()
         }

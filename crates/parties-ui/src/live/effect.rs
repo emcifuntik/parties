@@ -2,12 +2,13 @@
 //! ([`Outcome`]). Both are plain values, so that routing and the handling of
 //! outcomes are tested without an engine.
 
-use parties_core::{AudioSettings, KeyChange, RequestError};
-use parties_identity::PublicKey;
+use parties_core::{AudioSettings, ChatError, ChatMessage, KeyChange, RequestError, TransferError};
+use parties_identity::{PublicKey, Zeroizing};
 use parties_proto::v2;
 use parties_store::Settings;
 
 use super::source::SessionKey;
+use crate::model::{Picture, PictureCrop};
 
 /// Something outside the view state that a command asks for.
 #[derive(Clone, Debug, PartialEq)]
@@ -98,6 +99,16 @@ pub enum Effect {
         user: u64,
         muted: bool,
     },
+    /// Something of the chat of a channel. Boxed: a call of the chat is
+    /// several times the size of the other effects.
+    Chat(Box<ChatAsk>),
+    /// Ask the shell for a picture file and read it, to adjust it.
+    ChoosePicture,
+    /// Cut the square that is kept out of the picture being adjusted, scale
+    /// and encode it, and make it the user's profile picture.
+    SavePicture(Box<PictureCrop>),
+    /// Go back to having no profile picture.
+    RemovePicture,
 }
 
 impl Effect {
@@ -105,7 +116,7 @@ impl Effect {
     /// order they were asked for. Those are the writes to the client
     /// database, each of which is the whole of what it writes, and what
     /// is set of the engine's audio, which waits for nothing.
-    pub const fn in_order(&self) -> bool {
+    pub fn in_order(&self) -> bool {
         matches!(
             self,
             Self::SaveSettings(_)
@@ -117,7 +128,7 @@ impl Effect {
                 | Self::SetMonitoring(_)
                 | Self::SetUserVolume { .. }
                 | Self::SetUserMuted { .. }
-        )
+        ) || matches!(self, Self::Chat(ask) if ask.call.in_order())
     }
 
     /// Whether the effect sets something of the engine's audio that the
@@ -147,17 +158,204 @@ pub struct JoinTarget {
     /// The key the user has already accepted for this address: a join that
     /// is tried again does not ask about it twice.
     pub accepted_key: Option<PublicKey>,
+    /// The ownership claim token of a new server, when one was typed in
+    /// place of a join code.
+    pub claim: Option<ClaimSecret>,
 }
 
-/// The join code stays out of logs and test output.
+/// The ownership claim token of a new server, on its way from the join
+/// dialog to the one connect it is for. A secret: it is wiped when dropped,
+/// left out of `Debug`, never kept in the view state and never written
+/// anywhere.
+#[derive(Clone)]
+pub struct ClaimSecret(Zeroizing<[u8; ClaimSecret::LEN]>);
+
+impl ClaimSecret {
+    /// The bytes of a token.
+    pub const LEN: usize = 32;
+
+    /// The token a text is, when it is one: 64 hexadecimal digits, as a
+    /// server prints them at its first start. White space around them is
+    /// not part of it.
+    pub fn parse(typed: &str) -> Option<Self> {
+        let digits = typed.trim().as_bytes();
+        if digits.len() != 2 * Self::LEN {
+            return None;
+        }
+        let mut bytes = Zeroizing::new([0_u8; Self::LEN]);
+        for (byte, pair) in bytes.iter_mut().zip(digits.chunks_exact(2)) {
+            let high = char::from(pair[0]).to_digit(16)?;
+            let low = char::from(pair[1]).to_digit(16)?;
+            *byte = u8::try_from(high * 16 + low).ok()?;
+        }
+        Some(Self(bytes))
+    }
+
+    /// The bytes, to present them.
+    pub fn expose(&self) -> &[u8; Self::LEN] {
+        &self.0
+    }
+}
+
+impl PartialEq for ClaimSecret {
+    fn eq(&self, other: &Self) -> bool {
+        self.0[..] == other.0[..]
+    }
+}
+
+impl Eq for ClaimSecret {}
+
+impl core::fmt::Debug for ClaimSecret {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("ClaimSecret(..)")
+    }
+}
+
+/// The join code and the claim token stay out of logs and test output.
 impl core::fmt::Debug for JoinTarget {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("JoinTarget")
             .field("code", &self.code.as_ref().map(|_| "..."))
+            .field("claim", &self.claim.as_ref().map(|_| "..."))
             .field("name", &self.name)
             .field("accepted_key", &self.accepted_key)
             .finish_non_exhaustive()
     }
+}
+
+/// The chat that is open in the window: the channel, and the session it
+/// belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChatKey {
+    pub session: SessionKey,
+    pub party: u64,
+    pub channel: u64,
+}
+
+/// A call of the chat of one channel.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChatAsk {
+    pub chat: ChatKey,
+    pub call: ChatCall,
+}
+
+/// What the window asks of a chat. A message is named by the number of its
+/// key (`MessageKey::get`), or by its id on the server where only a
+/// delivered message will do; a transfer by its number.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ChatCall {
+    /// Fetch the page before the first message of the window.
+    LoadOlder,
+    /// Move the window to a message that it does not hold.
+    JumpTo(u64),
+    /// Move the window back to the newest messages.
+    JumpToLatest,
+    /// The user read the channel up to this message.
+    MarkRead(u64),
+    /// Send a message. `latest_first` moves the window back to the newest
+    /// messages before it: the user sent while reading older ones.
+    Send {
+        text: String,
+        reply_to: Option<u64>,
+        uploads: Vec<u64>,
+        latest_first: bool,
+    },
+    /// Replace the text of one of the user's messages. The mentions are
+    /// those the message had whose place is still in the text.
+    Edit {
+        message: u64,
+        text: String,
+        mentions: v2::Mentions,
+    },
+    /// Send a failed message again, by its key.
+    Retry(u64),
+    /// Drop a message that was not delivered, by its key.
+    Discard(u64),
+    /// Delete a message for everyone.
+    Delete(u64),
+    /// Add the user's reaction with an emoji, or take it back.
+    React {
+        message: u64,
+        emoji: &'static str,
+        add: bool,
+    },
+    /// Pin a message in its channel, or remove the pin.
+    Pin { message: u64, pinned: bool },
+    /// Fetch the pinned messages of the channel.
+    Pinned,
+    /// Search the channel for these words.
+    Search(String),
+    /// Ask the shell for files and add them to the message being written;
+    /// `room` is how many more the message takes.
+    Attach { room: usize },
+    /// Cancel a transfer, or take the row of one that ended away.
+    CancelTransfer(u64),
+    /// Ask the shell where to save an attachment and fetch it there.
+    /// `again` is the transfer of an earlier attempt, whose row goes
+    /// first.
+    Download {
+        attachment: Box<v2::Attachment>,
+        again: Option<u64>,
+    },
+}
+
+impl ChatCall {
+    /// Whether the call runs in its turn, in the order it was asked for:
+    /// what the engine takes at once and where the order is what the user
+    /// meant. Two messages sent one after the other arrive in that order.
+    /// The calls that wait for the server, or for the user in a dialog of
+    /// the shell, run beside each other.
+    pub const fn in_order(&self) -> bool {
+        matches!(
+            self,
+            Self::Send { .. }
+                | Self::Retry(_)
+                | Self::Discard(_)
+                | Self::MarkRead(_)
+                | Self::CancelTransfer(_)
+        )
+    }
+}
+
+/// What a call of the chat led to, where the window has something to do
+/// about it. What a call changes in the chat itself arrives as state.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ChatDone {
+    /// The chat was opened; an error when its first page could not be
+    /// fetched.
+    Opened(Result<(), ChatError>),
+    /// A call was refused: "load older messages", and why.
+    Refused { doing: String, error: ChatError },
+    /// A message was not taken: nothing was queued, and no row was made.
+    /// The text goes back to the composer.
+    NotSent {
+        text: String,
+        reply_to: Option<u64>,
+        error: ChatError,
+    },
+    /// The new text of a message was not taken.
+    NotEdited {
+        message: u64,
+        text: String,
+        error: ChatError,
+    },
+    /// The window was moved to a message, or could not be.
+    Jumped {
+        message: u64,
+        result: Result<(), ChatError>,
+    },
+    /// The pinned messages of the channel, newest first.
+    Pins(Result<Vec<ChatMessage>, ChatError>),
+    /// What a search found, newest first.
+    Found {
+        query: String,
+        result: Result<Vec<ChatMessage>, ChatError>,
+    },
+    /// A message was pinned, or its pin removed.
+    PinSet { pinned: bool },
+    /// A file could not be attached, or an attachment not be fetched: the
+    /// transfer never started.
+    FileRefused { upload: bool, error: TransferError },
 }
 
 /// A request on a session, with what the window does about its answer.
@@ -299,6 +497,9 @@ pub enum Connected {
     Failed(String),
 }
 
+/// A picture file the user chose, with its size in pixels.
+pub type ChosenPicture = (Picture, (u32, u32));
+
 /// What an effect led to.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
@@ -341,6 +542,18 @@ pub enum Outcome {
     /// The words of the recovery phrase, or the sentence that says why
     /// they cannot be shown.
     RecoveryPhrase(Result<Vec<String>, String>),
+    /// A call of the chat of a channel ended.
+    Chat { chat: ChatKey, done: ChatDone },
+    /// The shell handed over a picture file with its size in pixels, the
+    /// user chose none (`Ok(None)`), or the file could not be read, as a
+    /// sentence.
+    PictureChosen(Result<Option<ChosenPicture>, String>),
+    /// The user's picture was stored; the number is how many connected
+    /// parties did not take it. Or the sentence that says why it was not
+    /// stored.
+    PictureSaved(Result<usize, String>),
+    /// The user's picture is gone, or could not be removed.
+    PictureRemoved(Result<(), String>),
     /// The queue of effects is full: nothing of the command was done.
     Busy,
     /// Time passed.

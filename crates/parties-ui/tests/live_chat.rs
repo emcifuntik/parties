@@ -1,0 +1,961 @@
+//! The chat, its files, profile pictures and the ownership claim behind the
+//! window, end to end.
+//!
+//! Most of it runs against the real server in process: what
+//! `parties-server` answers, not what a script says it answers. Two windows
+//! (their view models, without a window) sit in one party and see each
+//! other. Paging back through history and a send the party refuses run
+//! against the scripted server, which answers what the test tells it.
+
+#![cfg(feature = "live")]
+
+mod live_support;
+
+use std::io::Cursor;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use live_support::real::{RealServer, TempDir};
+use live_support::{GENERAL, Live, ME, POLL, Setup, TestServer, snapshot, soon};
+use parties_identity::JoinLink;
+use parties_perm::Permissions;
+use parties_proto::v2::client_frame::Body;
+use parties_proto::v2::{self, StatusCode, fetch_history, response};
+use parties_ui::Command;
+use parties_ui::live::{FileRequest, LiveOptions};
+use parties_ui::model::{
+    Attachment, ChannelId, ChatDrawer, ChatItem, Delivery, Message, MessageId, Prompt,
+    ReactionKind, ShellState, ToastKind, Transfer, View,
+};
+
+/// The files a test hands to the hooks of the shell, in place of dialogs.
+#[derive(Default)]
+struct Chosen {
+    /// What "attach a file" returns.
+    attach: Vec<PathBuf>,
+    /// Where "save as" puts a file.
+    save: Option<PathBuf>,
+    /// What "choose a picture" returns.
+    picture: Option<PathBuf>,
+    /// What was put on the clipboard.
+    copied: Vec<String>,
+    /// The names "save as" was asked with.
+    asked_to_save: Vec<String>,
+}
+
+/// A client with the identity of `seed` and the name `name`, whose shell
+/// answers from `chosen`.
+async fn client(seed: u8, name: &'static str) -> (Live, Arc<Mutex<Chosen>>) {
+    let chosen = Arc::new(Mutex::new(Chosen::default()));
+    let live = Live::with(Setup {
+        identity: Some(seed),
+        name,
+        options: LiveOptions {
+            files: Some({
+                let chosen = Arc::clone(&chosen);
+                Arc::new(move |request: &FileRequest| {
+                    let mut chosen = chosen.lock().unwrap();
+                    match request {
+                        FileRequest::Attach => chosen.attach.clone(),
+                        FileRequest::Picture => chosen.picture.iter().cloned().collect(),
+                        FileRequest::Save { name } => {
+                            chosen.asked_to_save.push(name.clone());
+                            chosen.save.iter().cloned().collect()
+                        }
+                    }
+                })
+            }),
+            clipboard: Some({
+                let chosen = Arc::clone(&chosen);
+                Arc::new(move |text: &str| chosen.lock().unwrap().copied.push(text.to_owned()))
+            }),
+            ..LiveOptions::default()
+        },
+        ..Setup::default()
+    })
+    .await;
+    (live, chosen)
+}
+
+/// The claim token of a server as its operator reads it: 64 hexadecimal
+/// digits.
+fn hex(token: &[u8; 32]) -> String {
+    token.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Types the address of `server` and `token` into the join dialog and goes
+/// on.
+fn present_claim(live: &Live, server: &RealServer, token: &str) {
+    live.dispatch(Command::AddPartyByAddress);
+    live.model
+        .join_address_signal()
+        .set(server.link(None).to_uri().as_str().to_owned());
+    live.model.join_code_dialog_signal().set(token.to_owned());
+    live.dispatch(Command::ContinueJoin);
+}
+
+/// Comes into a new server as its owner, with the claim token typed into
+/// the field of the join code.
+async fn claim(live: &Live, server: &RealServer) {
+    present_claim(live, server, &hex(&server.claim.expect("an open claim")));
+    live.until("the party it owns", |state| {
+        matches!(state.switcher.view, View::Party(_)) && state.party.owned
+    })
+    .await;
+}
+
+/// The owner makes a join code through the party menu; this is its link.
+async fn invite(owner: &Live) -> JoinLink {
+    owner.dispatch(Command::CreatePartyJoinCode);
+    let state = owner
+        .until("the new join code", |state| {
+            matches!(state.prompt, Some(Prompt::JoinCode(_)))
+        })
+        .await;
+    let Some(Prompt::JoinCode(code)) = state.prompt else {
+        unreachable!("the dialog shows the code");
+    };
+    owner.dispatch(Command::CancelPrompt);
+    code.link.parse().expect("a join link")
+}
+
+/// Joins through a link pasted into the join dialog.
+async fn join(live: &Live, link: &JoinLink) {
+    live.dispatch(Command::AddPartyByAddress);
+    live.model
+        .join_address_signal()
+        .set(link.to_uri().as_str().to_owned());
+    live.dispatch(Command::ContinueJoin);
+    live.until("the party it joined", |state| {
+        matches!(state.switcher.view, View::Party(_)) && state.me.user.0 != 0
+    })
+    .await;
+}
+
+/// Makes a text channel through its dialog.
+async fn text_channel(owner: &Live, name: &'static str) -> ChannelId {
+    owner.dispatch(Command::AskCreateChannel { voice: false });
+    owner.model.prompt_name_signal().set(name.to_owned());
+    owner.dispatch(Command::AcceptPrompt);
+    let state = owner
+        .until("the new channel", |state| {
+            state
+                .text_channels
+                .iter()
+                .any(|channel| channel.name == name)
+        })
+        .await;
+    state
+        .text_channels
+        .iter()
+        .find(|channel| channel.name == name)
+        .map(|channel| channel.id)
+        .expect("the channel is listed")
+}
+
+/// Opens a channel and waits until the window is on it.
+async fn open(live: &Live, channel: ChannelId) {
+    live.dispatch(Command::SelectChannel(channel));
+    live.until("the channel", |state| state.chat.channel == channel)
+        .await;
+}
+
+/// A server with an owner and a second member, both on the text channel
+/// "kitchen".
+struct Kitchen {
+    server: RealServer,
+    mila: Live,
+    milas: Arc<Mutex<Chosen>>,
+    jonas: Live,
+    jonas_s: Arc<Mutex<Chosen>>,
+    channel: ChannelId,
+}
+
+async fn kitchen() -> Kitchen {
+    let server = RealServer::start(200);
+    let (mila, milas) = client(9, "Mila").await;
+    claim(&mila, &server).await;
+    let channel = text_channel(&mila, "kitchen").await;
+    let link = invite(&mila).await;
+    let (jonas, jonas_s) = client(10, "Jonas").await;
+    join(&jonas, &link).await;
+    jonas
+        .until("the channel of the owner", |state| {
+            state
+                .text_channels
+                .iter()
+                .any(|listed| listed.id == channel)
+        })
+        .await;
+    open(&mila, channel).await;
+    open(&jonas, channel).await;
+    Kitchen {
+        server,
+        mila,
+        milas,
+        jonas,
+        jonas_s,
+        channel,
+    }
+}
+
+fn messages(state: &ShellState) -> Vec<Message> {
+    state
+        .chat
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            ChatItem::Message(message) => Some((**message).clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn texts(state: &ShellState) -> Vec<String> {
+    messages(state)
+        .into_iter()
+        .map(|message| message.text)
+        .collect()
+}
+
+fn message(state: &ShellState, text: &str) -> Message {
+    messages(state)
+        .into_iter()
+        .find(|message| message.text == text)
+        .unwrap_or_else(|| panic!("no message says {text:?}"))
+}
+
+/// Writes `text` into the composer and sends it. A chat that was opened
+/// a moment ago takes nothing until its first page is there: the draft
+/// stays in the composer then, and is sent again.
+async fn say(live: &Live, text: &str) {
+    soon(async {
+        loop {
+            live.model.draft_signal().set(text.to_owned());
+            live.dispatch(Command::SendDraft);
+            if live.state().draft.is_empty() {
+                break;
+            }
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await;
+}
+
+fn notices(state: &ShellState) -> Vec<&str> {
+    state
+        .toasts
+        .iter()
+        .map(|toast| toast.text.as_str())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_claim_token_typed_into_the_join_dialog_makes_the_user_the_owner() {
+    let server = RealServer::start(201);
+    let (live, _) = client(9, "Mila").await;
+
+    // A token that is not the server's is refused as a wrong join code is,
+    // and the dialog says that it was about the token. It is gone from
+    // the field.
+    let wrong = "0".repeat(64);
+    present_claim(&live, &server, &wrong);
+    assert_eq!(
+        live.state().join.map(|dialog| dialog.code),
+        Some(String::new()),
+        "the token leaves the field with the attempt"
+    );
+    let state = live
+        .until("the refusal", |state| {
+            state
+                .join
+                .as_ref()
+                .is_some_and(|dialog| dialog.error.is_some())
+        })
+        .await;
+    let dialog = state.join.expect("the dialog is open");
+    assert_eq!(
+        dialog.error.as_deref(),
+        Some("This claim token was not accepted: it is wrong, used or has expired.")
+    );
+    assert_eq!(dialog.code, "");
+    assert!(
+        state.switcher.parties.is_empty(),
+        "a refused claim leaves no party"
+    );
+    live.dispatch(Command::CancelJoin);
+
+    // The token of the server admits its bearer, as the owner.
+    let token = hex(&server.claim.expect("an open claim"));
+    present_claim(&live, &server, &token);
+    let state = live
+        .until("the party it owns", |state| {
+            matches!(state.switcher.view, View::Party(_)) && state.party.owned
+        })
+        .await;
+    assert_eq!(state.join, None);
+    assert_eq!(state.switcher.parties.len(), 1);
+    // Nothing the window holds repeats the token.
+    assert!(!format!("{state:?}").contains(&token));
+    assert_eq!(live.model.join_code_dialog_signal().get_untracked(), "");
+    // Nor does the client database: the party is there, without a
+    // credential.
+    let stored = live
+        .store(|store| format!("{:?}", store.parties().expect("the parties")))
+        .await;
+    assert!(!stored.contains(&token));
+
+    // Spent: the same token admits nobody else.
+    let (second, _) = client(10, "Jonas").await;
+    present_claim(&second, &server, &token);
+    let state = second
+        .until("the refusal", |state| {
+            state
+                .join
+                .as_ref()
+                .is_some_and(|dialog| dialog.error.is_some())
+        })
+        .await;
+    assert!(state.switcher.parties.is_empty());
+
+    live.core.stop().await;
+    second.core.stop().await;
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_windows_in_one_channel_see_each_others_messages() {
+    let Kitchen {
+        server,
+        mila,
+        milas,
+        jonas,
+        ..
+    } = kitchen().await;
+
+    // A message: a row at once for who wrote it, and the other sees it.
+    say(&mila, "hello").await;
+    assert_eq!(mila.state().draft, "", "the composer is empty at once");
+    let state = jonas
+        .until("the message of Mila", |state| {
+            texts(state).contains(&"hello".to_owned())
+        })
+        .await;
+    let hello = message(&state, "hello");
+    assert_eq!((hello.author.as_str(), hello.mine), ("Mila", false));
+    assert!(matches!(state.chat.items.first(), Some(ChatItem::DayDivider(day)) if day == "Today"));
+    let state = mila
+        .until("that it was delivered", |state| {
+            messages(state)
+                .iter()
+                .any(|row| row.text == "hello" && row.delivery == Delivery::Sent)
+        })
+        .await;
+    let own = message(&state, "hello");
+    assert!(own.mine);
+    assert_eq!(own.id, hello.id, "one message, one id");
+
+    // Jonas types: Mila sees who.
+    jonas.model.draft_signal().set("h".to_owned());
+    mila.until("that Jonas types", |state| state.chat.typing == ["Jonas"])
+        .await;
+    // An answer refers to its message, and ends the typing.
+    jonas.dispatch(Command::ReplyTo(hello.id));
+    assert_eq!(
+        jonas.state().chat.replying.map(|reply| reply.author),
+        Some("Mila".to_owned())
+    );
+    say(&jonas, "hi there").await;
+    let state = mila
+        .until("the answer", |state| {
+            texts(state).contains(&"hi there".to_owned())
+        })
+        .await;
+    let answer = message(&state, "hi there");
+    let above = answer.reply_to.expect("it answers a message");
+    assert_eq!(
+        (above.author.as_str(), above.excerpt.as_str()),
+        ("Mila", "hello")
+    );
+    mila.until("that nobody types", |state| state.chat.typing.is_empty())
+        .await;
+
+    // An edit: the composer holds the text, and what is sent replaces it.
+    mila.dispatch(Command::EditMessage(hello.id));
+    let state = mila.state();
+    assert_eq!(
+        (state.chat.editing, state.draft.as_str()),
+        (Some(hello.id), "hello")
+    );
+    say(&mila, "hello, kitchen").await;
+    let state = jonas
+        .until("the edit", |state| {
+            texts(state).contains(&"hello, kitchen".to_owned())
+        })
+        .await;
+    assert!(message(&state, "hello, kitchen").edited);
+    assert!(!texts(&state).contains(&"hello".to_owned()));
+
+    // A reaction: counted for both, and the one who reacted sees it as
+    // their own. Pressing the chip takes it back.
+    jonas.dispatch(Command::React {
+        message: hello.id,
+        kind: ReactionKind::ThumbsUp,
+    });
+    let state = mila
+        .until("the reaction", |state| {
+            !message(state, "hello, kitchen").reactions.is_empty()
+        })
+        .await;
+    let reaction = &message(&state, "hello, kitchen").reactions[0];
+    assert_eq!(
+        (reaction.kind, reaction.count, reaction.mine),
+        (ReactionKind::ThumbsUp, 1, false)
+    );
+    let state = jonas
+        .until("his own reaction", |state| {
+            !message(state, "hello, kitchen").reactions.is_empty()
+        })
+        .await;
+    assert!(message(&state, "hello, kitchen").reactions[0].mine);
+    jonas.dispatch(Command::ToggleReaction {
+        message: hello.id,
+        index: 0,
+    });
+    mila.until("no reaction", |state| {
+        message(state, "hello, kitchen").reactions.is_empty()
+    })
+    .await;
+
+    // A pin: the owner may, the party says when it is done, and the list
+    // of the header has it for the other.
+    assert!(mila.state().chat.can_moderate);
+    assert!(!jonas.state().chat.can_moderate);
+    mila.dispatch(Command::TogglePin(hello.id));
+    let state = mila
+        .until("the notice of the pin", |state| !state.toasts.is_empty())
+        .await;
+    assert_eq!(notices(&state), ["Message pinned"]);
+    jonas
+        .until("the pin", |state| message(state, "hello, kitchen").pinned)
+        .await;
+    jonas.dispatch(Command::TogglePinned);
+    let state = jonas
+        .until("the list of the pins", |state| {
+            matches!(&state.chat.drawer, Some(ChatDrawer::Pinned(pins)) if !pins.is_empty())
+        })
+        .await;
+    let Some(ChatDrawer::Pinned(pins)) = &state.chat.drawer else {
+        unreachable!()
+    };
+    assert_eq!(
+        (
+            pins[0].message,
+            pins[0].author.as_str(),
+            pins[0].excerpt.as_str()
+        ),
+        (hello.id, "Mila", "hello, kitchen")
+    );
+    // The message of the list is lit in the chat.
+    jonas.dispatch(Command::JumpToMessage(hello.id));
+    let state = jonas.state();
+    assert_eq!(
+        (state.chat.drawer.clone(), state.chat.highlighted),
+        (None, Some(hello.id))
+    );
+
+    // The search asks the party.
+    jonas.dispatch(Command::ToggleSearch);
+    jonas.model.chat_search_signal().set("kitchen".to_owned());
+    jonas.dispatch(Command::RunSearch);
+    let state = jonas
+        .until("what the search found", |state| {
+            matches!(
+                &state.chat.drawer,
+                Some(ChatDrawer::Search(search)) if search.results.is_some()
+            )
+        })
+        .await;
+    let Some(ChatDrawer::Search(search)) = &state.chat.drawer else {
+        unreachable!()
+    };
+    let found: Vec<MessageId> = search
+        .results
+        .iter()
+        .flatten()
+        .map(|row| row.message)
+        .collect();
+    assert_eq!(found, [hello.id]);
+    jonas.dispatch(Command::CloseChatDrawer);
+
+    // Copying a message goes through the clipboard of the shell.
+    mila.dispatch(Command::CopyMessage(answer.id));
+    soon(async {
+        while milas.lock().unwrap().copied.is_empty() {
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await;
+    assert_eq!(milas.lock().unwrap().copied, ["hi there"]);
+
+    // A delete: asked first, then gone for everybody. The owner may delete
+    // the message of somebody else.
+    mila.dispatch(Command::AskDeleteMessage(answer.id));
+    assert!(matches!(mila.state().prompt, Some(Prompt::Confirm(_))));
+    mila.dispatch(Command::AcceptPrompt);
+    for live in [&mila, &jonas] {
+        let state = live
+            .until("that the answer is gone", |state| {
+                !texts(state).contains(&"hi there".to_owned())
+            })
+            .await;
+        assert!(texts(&state).contains(&"hello, kitchen".to_owned()));
+    }
+    // Nothing went wrong on the way.
+    for live in [&mila, &jonas] {
+        assert!(
+            live.state()
+                .toasts
+                .iter()
+                .all(|toast| toast.kind != ToastKind::Failed),
+            "{:?}",
+            live.state().toasts
+        );
+    }
+
+    mila.core.stop().await;
+    jonas.core.stop().await;
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_unread_dot_of_another_channel_appears_and_clears() {
+    let Kitchen {
+        server,
+        mila,
+        jonas,
+        channel: kitchen,
+        ..
+    } = kitchen().await;
+    let lounge = text_channel(&mila, "lounge").await;
+    jonas
+        .until("the second channel", |state| {
+            state.text_channels.iter().any(|listed| listed.id == lounge)
+        })
+        .await;
+    let unread = |state: &ShellState, channel: ChannelId| {
+        state
+            .text_channels
+            .iter()
+            .find(|listed| listed.id == channel)
+            .is_some_and(|listed| listed.unread)
+    };
+    assert!(!unread(&jonas.state(), lounge));
+
+    // Mila writes where Jonas is not looking.
+    open(&mila, lounge).await;
+    say(&mila, "over here").await;
+    let state = jonas.until("the dot", |state| unread(state, lounge)).await;
+    assert_eq!(state.chat.channel, kitchen, "the window stays where it is");
+    assert!(!unread(&state, kitchen));
+    // For who wrote it, nothing is unread.
+    mila.until("her own message", |state| {
+        texts(state).contains(&"over here".to_owned())
+    })
+    .await;
+    assert!(!unread(&mila.state(), lounge));
+
+    // Jonas goes there: the message is on show, and the dot goes.
+    open(&jonas, lounge).await;
+    let state = jonas
+        .until("the message, read", |state| {
+            texts(state).contains(&"over here".to_owned()) && !unread(state, lounge)
+        })
+        .await;
+    assert!(!state.chat.items.contains(&ChatItem::NewMessages));
+
+    // A message that arrives while he looks at the chat is read at once.
+    say(&mila, "still here").await;
+    jonas
+        .until("the next message", |state| {
+            texts(state).contains(&"still here".to_owned())
+        })
+        .await;
+    for _ in 0..20 {
+        tokio::time::sleep(POLL).await;
+        assert!(!unread(&jonas.state(), lounge));
+    }
+
+    // Nobody looks at the window: what arrives stays unread, though the
+    // chat is open. Looking again reads it, under the "new messages" rule.
+    jonas.core.set_attended(false);
+    say(&mila, "anybody?").await;
+    jonas
+        .until("the dot of the open channel", |state| unread(state, lounge))
+        .await;
+    jonas.core.set_attended(true);
+    let state = jonas
+        .until("that it is read", |state| !unread(state, lounge))
+        .await;
+    let rule = state
+        .chat
+        .items
+        .iter()
+        .position(|item| *item == ChatItem::NewMessages)
+        .expect("the rule of the new messages");
+    assert!(
+        matches!(&state.chat.items[rule + 1], ChatItem::Message(row) if row.text == "anybody?"),
+        "{:?}",
+        state.chat.items
+    );
+
+    mila.core.stop().await;
+    jonas.core.stop().await;
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_is_uploaded_by_one_window_and_saved_by_the_other() {
+    let dir = TempDir::new("live-chat-files");
+    let Kitchen {
+        server,
+        mila,
+        milas,
+        jonas,
+        jonas_s,
+        ..
+    } = kitchen().await;
+
+    // Without a file from the shell nothing is attached.
+    mila.dispatch(Command::AttachFile);
+    mila.settled().await;
+    assert!(mila.state().chat.uploads.is_empty());
+
+    // 200 KiB that no two places of the file share.
+    let content: Vec<u8> = (0..200 * 1024_u32)
+        .map(|at| (at.wrapping_mul(2_654_435_761) >> 24) as u8)
+        .collect();
+    let source = dir.file("notes.bin");
+    std::fs::write(&source, &content).expect("the file is written");
+    milas.lock().unwrap().attach = vec![source];
+    mila.dispatch(Command::AttachFile);
+    let state = mila
+        .until("the upload", |state| {
+            state
+                .chat
+                .uploads
+                .first()
+                .is_some_and(|upload| upload.state == Transfer::Done)
+        })
+        .await;
+    assert_eq!(
+        (
+            state.chat.uploads[0].name.as_str(),
+            state.chat.uploads[0].size.as_str()
+        ),
+        ("notes.bin", "200.0 KB")
+    );
+    // The message goes out with its file, and the draft has none left.
+    say(&mila, "the notes").await;
+    let state = jonas
+        .until("the message with the file", |state| {
+            messages(state)
+                .iter()
+                .any(|row| row.text == "the notes" && !row.attachments.is_empty())
+        })
+        .await;
+    mila.until("an empty draft", |state| state.chat.uploads.is_empty())
+        .await;
+    let Attachment::File {
+        id,
+        name,
+        size,
+        download,
+    } = message(&state, "the notes").attachments[0].clone()
+    else {
+        panic!("a file card");
+    };
+    assert_eq!(
+        (name.as_str(), size.as_str(), download),
+        ("notes.bin", "200.0 KB", Transfer::Idle)
+    );
+
+    // Jonas saves it where his shell says. The name of the file is shown
+    // to the shell and names no path.
+    let saved = dir.file("saved by jonas.bin");
+    jonas_s.lock().unwrap().save = Some(saved.clone());
+    jonas.dispatch(Command::DownloadAttachment(id));
+    let state = jonas
+        .until("the saved file", |state| {
+            matches!(
+                message(state, "the notes").attachments.first(),
+                Some(Attachment::File {
+                    download: Transfer::Done,
+                    ..
+                })
+            )
+        })
+        .await;
+    assert_eq!(jonas_s.lock().unwrap().asked_to_save, ["notes.bin"]);
+    assert_eq!(std::fs::read(&saved).expect("the file is there"), content);
+    let state = if state.toasts.is_empty() {
+        jonas
+            .until("the notice", |state| !state.toasts.is_empty())
+            .await
+    } else {
+        state
+    };
+    assert_eq!(notices(&state), ["File saved"]);
+
+    mila.core.stop().await;
+    jonas.core.stop().await;
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_members_picture_appears_after_it_was_set() {
+    let dir = TempDir::new("live-chat-picture");
+    let Kitchen {
+        server,
+        mila,
+        milas,
+        jonas,
+        ..
+    } = kitchen().await;
+    let picture_of = |state: &ShellState, name: &str| {
+        state
+            .members
+            .groups
+            .iter()
+            .flat_map(|group| &group.members)
+            .find(|member| member.name == name)
+            .and_then(|member| member.avatar.picture.clone())
+    };
+    assert_eq!(picture_of(&jonas.state(), "Mila"), None);
+    assert_eq!(mila.state().profile.picture, None);
+
+    // A picture file, wider than high.
+    let file = dir.file("me.png");
+    let mut png = Vec::new();
+    image::DynamicImage::ImageRgba8(image::RgbaImage::from_fn(300, 200, |x, y| {
+        image::Rgba([(x % 256) as u8, (y % 256) as u8, 90, 255])
+    }))
+    .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+    .expect("a PNG");
+    std::fs::write(&file, png).expect("the file is written");
+    milas.lock().unwrap().picture = Some(file);
+
+    // The row of the menu opens the dialog on the file of the shell.
+    mila.dispatch(Command::ChangePicture);
+    let state = mila.until("the dialog", |state| state.crop.is_some()).await;
+    let crop = state.crop.expect("the dialog is open");
+    assert_eq!((crop.width, crop.height), (300, 200));
+    // What is in the frame is stored, and every party is told.
+    mila.dispatch(Command::NudgeCropZoom(40));
+    mila.dispatch(Command::SaveCrop);
+    assert_eq!(mila.state().crop, None, "the dialog closes at once");
+    let state = mila
+        .until("the notice", |state| !state.toasts.is_empty())
+        .await;
+    assert_eq!(notices(&state), ["Picture saved"]);
+    let state = mila
+        .until("her picture on her profile", |state| {
+            state.profile.picture.is_some() && state.me.avatar.picture.is_some()
+        })
+        .await;
+    let said = state.profile.picture.expect("the picture is described");
+    assert!(said.starts_with("256 \u{d7} 256, JPEG, "), "{said}");
+
+    // The other member sees it, without asking for anything.
+    let state = jonas
+        .until("the picture of Mila", |state| {
+            picture_of(state, "Mila").is_some()
+        })
+        .await;
+    let shown = picture_of(&state, "Mila").expect("a picture");
+    let decoded = image::load_from_memory(&shown.bytes).expect("a picture file");
+    assert_eq!((decoded.width(), decoded.height()), (256, 256));
+    assert_eq!(picture_of(&state, "Jonas"), None);
+
+    // Gone again.
+    mila.dispatch(Command::RemovePicture);
+    jonas
+        .until("no picture of Mila", |state| {
+            picture_of(state, "Mila").is_none()
+        })
+        .await;
+    mila.until("no picture on her profile", |state| {
+        state.profile.picture.is_none()
+    })
+    .await;
+
+    mila.core.stop().await;
+    jonas.core.stop().await;
+    server.shutdown().await;
+}
+
+// --- Against the scripted server ---
+
+/// The messages `ids` of #general, written by somebody else.
+fn page(ids: core::ops::RangeInclusive<u64>) -> Vec<v2::Message> {
+    ids.map(|id| v2::Message {
+        id,
+        channel_id: GENERAL,
+        author_id: 8,
+        text: format!("message {id}"),
+        ..v2::Message::default()
+    })
+    .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn history_pages_back() {
+    let mut server = TestServer::start(1, snapshot("Night Shift"));
+    let live = Live::start().await;
+    live.join(&server).await;
+    let mut peer = server.peer().await;
+
+    // The chat of the channel on show opens by itself, with the newest
+    // page.
+    let history = peer.any_bulk().await;
+    let Some(Body::FetchHistory(fetch)) = &history.request.body else {
+        panic!("the history was expected: {:?}", history.request.body);
+    };
+    assert_eq!((fetch.channel_id, fetch.anchor), (GENERAL, None));
+    history.history(page(51..=100), false).await;
+    let state = live
+        .until("the newest page", |state| messages(state).len() == 50)
+        .await;
+    assert!(state.chat.has_older);
+    assert_eq!(
+        texts(&state).first().map(String::as_str),
+        Some("message 51")
+    );
+    assert_eq!(messages(&state)[0].author, "Jonas");
+
+    // The row above the first message asks for the page before it.
+    live.dispatch(Command::LoadOlderMessages);
+    let older = peer.any_bulk().await;
+    let Some(Body::FetchHistory(fetch)) = &older.request.body else {
+        panic!("the history was expected: {:?}", older.request.body);
+    };
+    assert_eq!(
+        fetch.anchor,
+        Some(fetch_history::Anchor::BeforeId(51)),
+        "before the first message on show"
+    );
+    older.history(page(1..=50), true).await;
+    let state = live
+        .until("both pages", |state| messages(state).len() == 100)
+        .await;
+    assert!(!state.chat.has_older, "the start of the channel");
+    let shown = texts(&state);
+    assert_eq!(
+        (shown[0].as_str(), shown[99].as_str()),
+        ("message 1", "message 100")
+    );
+    // Nothing more to ask for.
+    live.dispatch(Command::LoadOlderMessages);
+    live.settled().await;
+    assert!(live.state().toasts.is_empty());
+
+    live.core.stop().await;
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_refused_send_is_a_failed_row_and_one_notice() {
+    let mut server = TestServer::start(1, snapshot("Night Shift"));
+    let live = Live::start().await;
+    live.join(&server).await;
+    let mut peer = server.peer().await;
+    peer.any_bulk().await.history(Vec::new(), true).await;
+    live.until("the open chat", |state| {
+        state.chat.channel == ChannelId(GENERAL)
+    })
+    .await;
+    say(&live, "may I?").await;
+
+    // The message is a row at once, on its way.
+    let state = live
+        .until("the row", |state| !messages(state).is_empty())
+        .await;
+    let row = message(&state, "may I?");
+    assert!(row.mine);
+    assert_eq!(state.draft, "");
+
+    // The party refuses it: the row has failed, and the window says why,
+    // once.
+    let (id, send) = peer
+        .expect(|body| match body {
+            Body::SendMessage(send) => Some(send),
+            _ => None,
+        })
+        .await;
+    assert_eq!((send.channel_id, send.text.as_str()), (GENERAL, "may I?"));
+    peer.status(
+        id,
+        v2::Status {
+            code: StatusCode::PermissionDenied as i32,
+            message: "TEXT OF THE SERVER".to_owned(),
+            missing_permissions: Permissions::SEND_MESSAGES.bits(),
+            ..v2::Status::default()
+        },
+    )
+    .await;
+    let state = live
+        .until("the failed row", |state| {
+            messages(state)
+                .iter()
+                .any(|row| row.delivery == Delivery::Failed)
+                && !state.toasts.is_empty()
+        })
+        .await;
+    assert_eq!(
+        notices(&state),
+        ["Your message was not sent. You need the permission \"Send messages\" for that."]
+    );
+    assert_eq!(texts(&state), ["may I?"], "one row, not two");
+    // Later projections of the same row say nothing more.
+    for _ in 0..10 {
+        live.dispatch(Command::CloseMenus);
+        tokio::time::sleep(POLL).await;
+    }
+    assert_eq!(live.state().toasts.len(), 1);
+
+    // Sent again, and taken this time: the row is the party's message.
+    let failed = message(&live.state(), "may I?");
+    live.dispatch(Command::RetryMessage(failed.id));
+    let (id, send) = peer
+        .expect(|body| match body {
+            Body::SendMessage(send) => Some(send),
+            _ => None,
+        })
+        .await;
+    assert_eq!(send.text, "may I?");
+    peer.ok(
+        id,
+        Some(response::Payload::SendMessage(v2::MessageResult {
+            message: Some(v2::Message {
+                id: 500,
+                channel_id: GENERAL,
+                author_id: ME,
+                text: "may I?".to_owned(),
+                ..v2::Message::default()
+            }),
+        })),
+    )
+    .await;
+    let state = live
+        .until("the delivered row", |state| {
+            messages(state)
+                .iter()
+                .any(|row| row.delivery == Delivery::Sent)
+        })
+        .await;
+    assert_eq!(texts(&state), ["may I?"]);
+    assert_eq!(message(&state, "may I?").id, MessageId(500));
+
+    live.core.stop().await;
+    server.shutdown().await;
+}

@@ -1,6 +1,6 @@
 //! From what the join dialog holds to the server the engine connects to.
 
-use parties_core::ServerRef;
+use parties_core::{OwnerClaimToken, ServerRef};
 use parties_identity::{Host, JoinCode, JoinLink};
 use parties_store::PartyAddress;
 
@@ -67,6 +67,11 @@ pub fn server_ref(target: &JoinTarget) -> Result<ServerRef, String> {
     if let Some(name) = &target.name {
         server = server.with_display_name(name.clone());
     }
+    // The claim of a new server stands in for a join code: the engine
+    // presents it with this one connect and keeps it nowhere.
+    if let Some(claim) = &target.claim {
+        server = server.with_owner_claim(OwnerClaimToken::new(*claim.expose()));
+    }
     Ok(server)
 }
 
@@ -80,6 +85,7 @@ mod tests {
             code: None,
             name: None,
             accepted_key: None,
+            claim: None,
         }
     }
 

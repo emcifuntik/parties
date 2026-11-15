@@ -7,19 +7,22 @@
 //! One part is not the window's own: [`PartyPages`], the rows the bulk
 //! requests of the party settings brought. They are a server's rows, kept
 //! here because nothing but the window's own requests produces them and the
-//! engine keeps no copy.
+//! engine keeps no copy. The same holds for what the lists of a chat's
+//! header show: the pinned messages and what a search found.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use parties_core::ChatMessage;
 use parties_identity::PublicKey;
 use parties_proto::v2;
 
+use super::effect::ChatKey;
 use super::limits::{MAX_PAGE_ROWS, TOAST_LIFETIME};
 use crate::model::{
     AdminChannel, AuditFilter, CenterView, ChatDrawer, CodeFilter, Hotkeys, JoinDialog, KeyDialog,
     ListField, MAX_TOASTS, MemberFilter, NewJoinCode, Onboarding, PartySettingsPage, PictureCrop,
-    Prompt, Role, RoleId, SettingsPage, ShellState, Toast, ToastKind, TrustDialog, View,
-    VoiceBlockMenu,
+    Prompt, ReplyDraft, Role, RoleId, SettingsPage, ShellState, Toast, ToastKind, TrustDialog,
+    View, VoiceBlockMenu,
 };
 
 /// The lists that hang from the header of a chat.
@@ -29,6 +32,24 @@ pub enum Drawer {
     Pinned,
     /// The search.
     Search,
+}
+
+/// What the window remembers of the chat it shows, for as long as it
+/// shows that chat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChatSeen {
+    /// The chat.
+    pub chat: ChatKey,
+    /// The chat has come into view since it was last out of it, with its
+    /// first page there: where the "new messages" rule goes was decided
+    /// then.
+    pub arrived: bool,
+    /// The newest message the user had read when the chat came into view:
+    /// the rule lies under it. `None` when there was nothing new, and once
+    /// the user has written.
+    pub read_line: Option<u64>,
+    /// The newest message the engine was told the user read.
+    pub marked: u64,
 }
 
 /// What only the window knows.
@@ -98,6 +119,28 @@ pub struct ViewState {
     pub chat_drawer: Option<Drawer>,
     /// The text in the search field of the chat.
     pub chat_search: String,
+    /// The message whose menu is open, by the number of its key.
+    pub message_menu: Option<u64>,
+    /// The message the composer answers.
+    pub replying: Option<ReplyDraft>,
+    /// The message the composer edits, by its id. Its text is the draft.
+    pub editing: Option<u64>,
+    /// The message a list of the header led to.
+    pub highlighted: Option<u64>,
+    /// The pinned messages of the chat, newest first, as the party listed
+    /// them when the list was opened; `None` until it answered.
+    pub chat_pins: Option<Vec<ChatMessage>>,
+    /// What the last search found, newest first; `None` before the first.
+    pub chat_found: Option<Vec<ChatMessage>>,
+    /// The chat on show, and what the window remembers of it.
+    pub chat_seen: Option<ChatSeen>,
+    /// Somebody looks at the window: it is shown and has the focus. What
+    /// arrives while nobody looks is not read. The shell says so; without
+    /// a shell that does, somebody always looks.
+    pub attended: bool,
+    /// The join dialog presented an ownership claim token with the connect
+    /// that is under way: a refusal is then about the token.
+    pub claiming: bool,
     pub admin: AdminView,
 }
 
@@ -291,6 +334,15 @@ impl ViewState {
             open_list: None,
             chat_drawer: None,
             chat_search: String::new(),
+            message_menu: None,
+            replying: None,
+            editing: None,
+            highlighted: None,
+            chat_pins: None,
+            chat_found: None,
+            chat_seen: None,
+            attended: true,
+            claiming: false,
             admin: AdminView::default(),
         }
     }
@@ -342,6 +394,22 @@ impl ViewState {
         self.party_menu_open = false;
         self.channel_menu = None;
         self.profile_card = None;
+        self.message_menu = None;
+    }
+
+    /// What is about one chat is put away: the window turns to another
+    /// channel, or to none. A draft belongs to the channel it was typed
+    /// in, and so does what hangs from the header of its chat.
+    pub fn leave_chat(&mut self) {
+        self.draft.clear();
+        self.chat_drawer = None;
+        self.chat_search.clear();
+        self.message_menu = None;
+        self.replying = None;
+        self.editing = None;
+        self.highlighted = None;
+        self.chat_pins = None;
+        self.chat_found = None;
     }
 
     /// The pages of the party in front.
@@ -357,10 +425,8 @@ impl ViewState {
         self.center = CenterView::Chat;
         self.renaming = None;
         self.prompt = None;
-        self.draft.clear();
+        self.leave_chat();
         self.member_search.clear();
-        self.chat_drawer = None;
-        self.chat_search.clear();
         let pages = core::mem::take(&mut self.admin.pages);
         self.admin = AdminView {
             pages,
@@ -430,6 +496,9 @@ impl ViewState {
         }
         if seen.list_open && !now.list_open {
             self.open_list = None;
+        }
+        if seen.message_menu_open && !now.message_menu_open {
+            self.message_menu = None;
         }
         if now.chat_search != seen.chat_search
             && let Some(text) = &now.chat_search
@@ -508,6 +577,7 @@ pub struct Owned {
     pub channel_menu_open: bool,
     pub member_menu_open: bool,
     pub list_open: bool,
+    pub message_menu_open: bool,
     /// The text of the search field of the chat, while the search is open.
     pub chat_search: Option<String>,
     /// The zoom and the middle of the picture being adjusted.
@@ -550,6 +620,7 @@ impl Owned {
             channel_menu_open: state.channel_menu.is_some(),
             member_menu_open: state.party_admin.members.menu.is_some(),
             list_open: state.open_list.is_some(),
+            message_menu_open: state.chat.menu.is_some(),
             chat_search: match &state.chat.drawer {
                 Some(ChatDrawer::Search(search)) => Some(search.query.clone()),
                 _ => None,

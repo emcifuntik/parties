@@ -5,14 +5,25 @@
 //! [`PartyData`] is a copy of the parts the window shows. The copy is cheap:
 //! every collection is a [`Table`] that shares its rows with the session.
 //! A test builds a `PartyData` by hand.
+//!
+//! The same holds for the window of a chat ([`ChatData`]) and for a file on
+//! its way ([`TransferData`]): the engine's own types cannot be made
+//! outside its crate either. A chat is copied without its messages being
+//! copied; the transfers of a session are a handful of small rows.
+//!
+//! Profile pictures are not part of a session's state: the engine hands
+//! them out by hash, at once or later. The driver asks, and what it has is
+//! [`Pictures`]: every session's data carries the same map, so that the
+//! projection finds a picture without asking anybody.
 
 use core::time::Duration;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use parties_core::{
-    AudioSettings, AudioState, ConnectionState, DeviceState, EngineState, SessionState,
-    SessionSummary, Table, UserAudio, VoiceIntent,
+    AudioSettings, AudioState, Chat, ChatMessage, ConnectionState, DeviceState, EngineState,
+    MessageKey, PictureHash, SessionState, SessionSummary, Table, Transfer, TransferKind,
+    TransferStatus, UserAudio, VoiceIntent,
 };
 use parties_identity::{Fingerprint, PublicKey};
 use parties_perm::Permissions;
@@ -21,7 +32,130 @@ use parties_store::{
     KeyHome, PartyAddress, PartyIcon as StoredIcon, Settings, Store, StoreError, Timestamp,
 };
 
-use crate::model::{KeyEntry, KeyKind, KeyStorage, PartyIcon};
+use crate::model::{Avatar, KeyEntry, KeyKind, KeyStorage, PartyIcon, Picture};
+
+/// The profile pictures the engine has handed out, by their hash.
+pub type Pictures = Arc<BTreeMap<PictureHash, Picture>>;
+
+/// The window of an open chat: the part of the engine's `Chat` the window
+/// shows. Text in its rows is text of other members: shown, never
+/// interpreted.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChatData {
+    pub channel_id: u64,
+    /// The messages in the order they were sent, the user's own that were
+    /// not delivered last.
+    pub messages: Table<MessageKey, ChatMessage>,
+    /// The first page arrived.
+    pub loaded: bool,
+    /// A page is being fetched.
+    pub loading: bool,
+    /// The channel has messages before the first row.
+    pub has_older: bool,
+    /// The window does not reach the newest message of the channel.
+    pub has_newer: bool,
+    /// The members who are typing, the user excluded.
+    pub typing: Arc<[u64]>,
+    /// The uploads of the message being written, by the number of their
+    /// transfer, in the order they were added.
+    pub uploads: Vec<u64>,
+}
+
+impl ChatData {
+    /// The parts of a chat the window shows.
+    pub fn of(chat: &Chat) -> Self {
+        Self {
+            channel_id: chat.channel_id,
+            messages: chat.messages.clone(),
+            loaded: chat.loaded,
+            loading: chat.loading.is_some(),
+            has_older: chat.has_older,
+            has_newer: chat.has_newer,
+            typing: Arc::clone(&chat.typing),
+            uploads: chat.uploads.iter().map(|id| id.get()).collect(),
+        }
+    }
+
+    /// A chat whose first page arrived and held nothing.
+    pub fn empty(channel_id: u64) -> Self {
+        Self {
+            channel_id,
+            messages: Table::default(),
+            loaded: true,
+            loading: false,
+            has_older: false,
+            has_newer: false,
+            typing: Arc::from([]),
+            uploads: Vec::new(),
+        }
+    }
+
+    /// The row with this key, as the window numbers it
+    /// (`MessageKey::get`).
+    pub fn message(&self, key: u64) -> Option<&ChatMessage> {
+        // A key of the server is found at once; one this client made is
+        // among the few rows at the end.
+        match MessageKey::of_id(key) {
+            Some(key) => self.messages.get(key).map(|row| &**row),
+            None => self
+                .newest_first()
+                .take_while(|row| row.key.is_local())
+                .find(|row| row.key.get() == key),
+        }
+    }
+
+    /// The rows from the newest to the oldest.
+    pub fn newest_first(&self) -> impl Iterator<Item = &ChatMessage> {
+        self.messages
+            .ids_in(..)
+            .rev()
+            .filter_map(|key| self.messages.get(key))
+            .map(|row| &**row)
+    }
+
+    /// The id of the newest message of the server in the window.
+    pub fn newest_id(&self) -> Option<u64> {
+        self.newest_first().find_map(|row| row.key.server_id())
+    }
+}
+
+/// An upload or a download of a session, as the window shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TransferData {
+    /// The number of the transfer in its session.
+    pub id: u64,
+    pub kind: TransferKind,
+    /// The name of the file. Data, not a path.
+    pub name: String,
+    /// The length of the file in bytes; 0 while an upload has not been
+    /// read.
+    pub size: u64,
+    pub transferred: u64,
+    pub status: TransferStatus,
+}
+
+impl TransferData {
+    /// The parts of a transfer the window shows.
+    pub fn of(transfer: &Transfer) -> Self {
+        Self {
+            id: transfer.id.get(),
+            kind: transfer.kind,
+            name: transfer.name.clone(),
+            size: transfer.size,
+            transferred: transfer.transferred,
+            status: transfer.status.clone(),
+        }
+    }
+
+    /// How far the transfer is, in percent.
+    pub fn percent(&self) -> u8 {
+        if self.size == 0 {
+            return 0;
+        }
+        let done = u128::from(self.transferred.min(self.size)) * 100 / u128::from(self.size);
+        u8::try_from(done).unwrap_or(100)
+    }
+}
 
 /// The id of a session in its engine, as a number: what
 /// `parties_core::SessionId::get` gives.
@@ -162,11 +296,16 @@ pub struct SessionSource {
 
 impl SessionSource {
     /// The session `summary` names, with its state.
-    pub fn of(summary: &SessionSummary, state: &SessionState, rtt: Option<Duration>) -> Self {
+    pub fn of(
+        summary: &SessionSummary,
+        state: &SessionState,
+        rtt: Option<Duration>,
+        pictures: &Pictures,
+    ) -> Self {
         Self {
             key: SessionKey(summary.id.get()),
             party: state.party.or(summary.party).and_then(party_id),
-            data: PartyData::of(state, rtt),
+            data: PartyData::of(state, rtt, pictures),
         }
     }
 }
@@ -181,6 +320,7 @@ pub fn party_id(id: parties_store::PartyId) -> Option<u64> {
 /// round-trip time of its connection.
 pub fn sessions_of(
     engine: &EngineState,
+    pictures: &Pictures,
     mut state_of: impl FnMut(&SessionSummary) -> Option<(Arc<SessionState>, Option<Duration>)>,
 ) -> Vec<SessionSource> {
     engine
@@ -188,7 +328,7 @@ pub fn sessions_of(
         .iter()
         .filter_map(|summary| {
             let (state, rtt) = state_of(summary)?;
-            Some(SessionSource::of(summary, &state, rtt))
+            Some(SessionSource::of(summary, &state, rtt, pictures))
         })
         .collect()
 }
@@ -224,12 +364,20 @@ pub struct PartyData {
     /// The round-trip time of the connection, as the transport estimates
     /// it; `None` while the session is not connected.
     pub rtt: Option<Duration>,
+    /// The chats that are open, by channel id.
+    pub chats: BTreeMap<u64, ChatData>,
+    /// The uploads and downloads of the session, by their number.
+    pub transfers: BTreeMap<u64, TransferData>,
+    /// The profile pictures the engine has handed out: the same map for
+    /// every session.
+    pub pictures: Pictures,
 }
 
 impl PartyData {
     /// The parts of a session's state the window shows, with the
-    /// round-trip time of its voice diagnostics.
-    pub fn of(state: &SessionState, rtt: Option<Duration>) -> Self {
+    /// round-trip time of its voice diagnostics and the pictures the
+    /// engine has handed out.
+    pub fn of(state: &SessionState, rtt: Option<Duration>, pictures: &Pictures) -> Self {
         Self {
             connection: state.connection.clone(),
             server_key: state.server_key,
@@ -253,7 +401,37 @@ impl PartyData {
             voice: state.voice.clone(),
             speaking: Arc::clone(&state.speaking),
             rtt,
+            chats: state
+                .chats
+                .values()
+                .map(|chat| (chat.channel_id, ChatData::of(chat)))
+                .collect(),
+            transfers: state
+                .transfers
+                .values()
+                .map(|transfer| (transfer.id.get(), TransferData::of(transfer)))
+                .collect(),
+            pictures: Arc::clone(pictures),
         }
+    }
+
+    /// The picture of a member, when the engine has handed it out.
+    pub fn picture_of(&self, user_id: u64) -> Option<Picture> {
+        let member = self.member(user_id)?;
+        let hash = PictureHash::from_slice(&member.picture_sha512)?;
+        self.pictures.get(&hash).cloned()
+    }
+
+    /// How a member is drawn: their picture, or the first letter of
+    /// `name`.
+    pub fn avatar(&self, user_id: u64, name: &str) -> Avatar {
+        Avatar::monogram(name).with_picture(self.picture_of(user_id))
+    }
+
+    /// The user's effective permissions in a channel as the server sent
+    /// them; `None` for a channel it has sent none for yet.
+    pub fn sent_permissions(&self, channel_id: u64) -> Option<Permissions> {
+        self.channel_permissions.get(&channel_id).copied()
     }
 
     /// A member of the directory, the user's own record included.
@@ -377,6 +555,16 @@ pub struct ClientData {
     pub parties: Vec<PartyRecord>,
     /// Every setting the database keeps.
     pub settings: Settings,
+    /// The user's own profile picture, as the database keeps it.
+    pub picture: Option<OwnPicture>,
+}
+
+/// The user's own profile picture.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OwnPicture {
+    pub picture: Picture,
+    /// "JPEG, 41 KB": what the Profile page says about the file.
+    pub detail: String,
 }
 
 impl ClientData {
@@ -386,6 +574,7 @@ impl ClientData {
             identity: None,
             parties: Vec::new(),
             settings: Settings::default(),
+            picture: None,
         }
     }
 
@@ -442,10 +631,26 @@ impl ClientData {
                 })
             })
             .collect();
+        // A picture that cannot be read is no picture: the rest of the
+        // window does not wait for it.
+        let picture = store.profile_picture().ok().flatten().map(|stored| {
+            let format = match stored.info.picture_type {
+                parties_store::PictureType::Jpeg => "JPEG",
+                parties_store::PictureType::Png => "PNG",
+            };
+            OwnPicture {
+                detail: format!(
+                    "{format}, {}",
+                    super::text::size(u64::try_from(stored.info.len).unwrap_or(u64::MAX))
+                ),
+                picture: Picture::from_bytes(stored.bytes),
+            }
+        });
         Ok(Self {
             identity,
             parties,
             settings: store.settings()?,
+            picture,
         })
     }
 }

@@ -281,11 +281,11 @@ fn bytes(bytes: u64) -> String {
     format!("{bytes} B")
 }
 
-fn holder(member: &v2::Member) -> RoleHolder {
+fn holder(data: &PartyData, member: &v2::Member) -> RoleHolder {
     let name = PartyData::name_of(member).to_owned();
     RoleHolder {
         user: UserId(member.user_id),
-        avatar: Avatar::monogram(&name),
+        avatar: data.avatar(member.user_id, &name),
         name,
     }
 }
@@ -311,7 +311,11 @@ pub(in crate::live) fn role_list(data: &PartyData) -> Vec<Role> {
             hoisted: false,
             mentionable: false,
             permissions: Permissions::ALL,
-            holders: data.member(data.owner_id).map(holder).into_iter().collect(),
+            holders: data
+                .member(data.owner_id)
+                .map(|member| holder(data, member))
+                .into_iter()
+                .collect(),
         });
     }
     for role in data.roles_by_rank() {
@@ -322,7 +326,7 @@ pub(in crate::live) fn role_list(data: &PartyData) -> Vec<Role> {
             members
                 .iter()
                 .filter(|member| member.role_ids.contains(&role.id))
-                .map(|member| holder(member))
+                .map(|member| holder(data, member))
                 .collect()
         };
         list.push(Role {
@@ -436,7 +440,7 @@ fn member_rows(party: &PartyView<'_>, pages: &PartyPages) -> Vec<MemberRow> {
             };
             MemberRow {
                 user: UserId(member.user_id),
-                avatar: Avatar::monogram(&name),
+                avatar: data.avatar(member.user_id, &name),
                 name,
                 presence: shown,
                 is_self: own,
@@ -492,7 +496,7 @@ fn code_rows(data: &PartyData, pages: &PartyPages, now_ms: i64) -> Vec<JoinCodeR
                 // The server keeps a code hashed: no part of its text comes
                 // back.
                 prefix: String::new(),
-                creator_avatar: Avatar::monogram(&creator),
+                creator_avatar: data.avatar(code.creator_id, &creator),
                 creator,
                 mine: code.creator_id == data.user_id,
                 role: RoleId(
@@ -639,7 +643,7 @@ fn audit_entry(data: &PartyData, entry: &v2::AuditEntry) -> AuditEntry {
         } else {
             let name = actor_name(data, entry.actor_id);
             AuditActor::Member {
-                avatar: Avatar::monogram(&name),
+                avatar: data.avatar(entry.actor_id, &name),
                 name,
             }
         },
@@ -774,7 +778,7 @@ fn channel_settings(party: &PartyView<'_>, view: &ViewState, now_ms: i64) -> Cha
         overrides: list,
         target,
         effective: EffectiveCheck {
-            avatar: Avatar::monogram(&name),
+            avatar: data.avatar(own.user_id, &name),
             permission: copy_of(permission)
                 .map(|copy| copy.label.to_owned())
                 .unwrap_or_default(),

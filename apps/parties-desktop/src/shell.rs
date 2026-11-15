@@ -40,7 +40,8 @@
 //! # Stop
 //!
 //! [`Shell::stop`]: the shortcuts are released and their thread ends, the
-//! follower ends, the place of the window is written, `live` is stopped
+//! follower and the watch on the window's focus end, the place of the
+//! window is written, `live` is stopped
 //! (it saves what the sliders hold, waits for what is under way and gives
 //! the engine up, which closes the sessions and with them the database),
 //! and the output of the cues is closed.
@@ -58,7 +59,7 @@ use parties_core::{
 use parties_store::settings::{HotkeyAction, HotkeyBinding, HotkeySettings, InputMode};
 use parties_store::v1::{self, ImportError, ImportReport, Outcome};
 use parties_store::{Keystore, KeystoreError, Store, StoreError, Timestamp, Window, WindowState};
-use parties_ui::live::{LiveCore, LiveError, LiveOptions};
+use parties_ui::live::{FileRequest, LiveCore, LiveError, LiveOptions};
 use parties_ui::model::{self, AppSwitch, KeyDialog, Onboarding, RestoreMethod, StreamSource};
 use parties_ui::{Command, ShellModel};
 use tokio::runtime::Handle;
@@ -321,6 +322,8 @@ struct Inner {
     place: Mutex<Place>,
     stopping: AtomicBool,
     follower: Mutex<Option<JoinHandle<()>>>,
+    /// The task that tells `live` whether somebody looks at the window.
+    attention: Mutex<Option<JoinHandle<()>>>,
 }
 
 /// The action of the Hotkeys page as the database names it.
@@ -754,6 +757,35 @@ fn read_phrase_file(path: &Path) -> Option<Zeroizing<String>> {
 }
 
 /// Follows the engine: the facts of every session, and what changed.
+/// How often the shell asks the system whether its window is the one the
+/// user works in.
+const ATTENTION_PERIOD: Duration = Duration::from_millis(500);
+
+/// Tells `live` whether somebody looks at the window
+/// ([`LiveCore::set_attended`]): what arrives in the chat on show is read
+/// only then. The window keeps its focus to itself, and one that opened
+/// without the focus believes it has it, so the shell asks the system,
+/// twice a second, and says so when the answer changed.
+async fn attend(inner: Weak<Inner>) {
+    let mut tick = tokio::time::interval(ATTENTION_PERIOD);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // What the core assumes until it is told.
+    let mut attended = true;
+    loop {
+        tick.tick().await;
+        let Some(inner) = inner.upgrade() else {
+            return;
+        };
+        let now = inner.window.is_in_front();
+        if now != attended
+            && let Some(core) = inner.core()
+        {
+            attended = now;
+            core.set_attended(now);
+        }
+    }
+}
+
 async fn follow(inner: Weak<Inner>, mut state: StateReader) {
     let changed = Arc::new(Notify::new());
     // One small task per session wakes this one when the session's state
@@ -910,6 +942,7 @@ impl Shell {
             }),
             stopping: AtomicBool::new(false),
             follower: Mutex::new(None),
+            attention: Mutex::new(None),
         });
 
         // Dates in the user's time.
@@ -942,6 +975,15 @@ impl Shell {
                     if let Some(inner) = inner.upgrade() {
                         inner.turn_ended();
                     }
+                })
+            }),
+            files: Some({
+                // Called on the blocking pool: a dialog may stay open.
+                let dialogs = Arc::clone(&inner.dialogs);
+                Arc::new(move |request: &FileRequest| match request {
+                    FileRequest::Attach => dialogs.open_attachments(),
+                    FileRequest::Picture => dialogs.open_picture().into_iter().collect(),
+                    FileRequest::Save { name } => dialogs.save_download(name).into_iter().collect(),
                 })
             }),
             update: Some(update),
@@ -981,6 +1023,7 @@ impl Shell {
         }
 
         *lock(&inner.follower) = Some(tokio::spawn(follow(Arc::downgrade(&inner), state)));
+        *lock(&inner.attention) = Some(tokio::spawn(attend(Arc::downgrade(&inner))));
         tracing::info!(
             version = env!("CARGO_PKG_VERSION"),
             default_data_dir = setup.data.is_default(),
@@ -1145,6 +1188,11 @@ impl Shell {
         if let Some(follower) = follower {
             follower.abort();
             let _ = follower.await;
+        }
+        let attention = lock(&inner.attention).take();
+        if let Some(attention) = attention {
+            attention.abort();
+            let _ = attention.await;
         }
         if let (Some(core), Some((x, y)), Some((width, height))) =
             (&core, place.position, place.size)

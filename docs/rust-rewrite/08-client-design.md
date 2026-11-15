@@ -672,7 +672,8 @@ has four parts, three of them pure:
   (latest wins) and projects whole lists; the view model compares each slice
   with what it holds and notifies only what changed. The row-level change
   stream of the engine is for a list that is virtualised, which the chat
-  will be.
+  is not yet; the driver reads it only for what is not state, such as the
+  news that a profile picture arrived.
 - **Threads.** A lurq signal may be written from any thread, and a write off
   the event loop's thread wakes the loop by itself, so the driver applies
   the state on a runtime thread. The toolkit writes some signals itself, on
@@ -708,17 +709,56 @@ has four parts, three of them pure:
 - **Words.** One function turns an error of a request, and one an error of a
   connect, into the sentence a notice or a dialog shows. Text of a server is
   shown as a name where it is one and is never part of such a sentence.
+- **One chat is open.** The window shows the text channel selected in the
+  party in front, and that chat is the one the engine has open: a task of
+  the driver closes the chat that was on show and opens the one that is,
+  always the latest wish. A closed chat costs nothing and its unread marker
+  stays current. The rows of the panel are projected whole from the
+  engine's window of the chat, which is bounded; the row-level changes of
+  the engine are not used for it, because the panel is not virtualised.
+- **Read is "on show".** The window is not told how far the list of
+  messages is scrolled, and the panel follows the newest message. So a chat
+  is read up to its newest message while the window is on it, somebody
+  looks at the window (the shell says so) and the engine's window of the
+  chat reaches the newest message. The "new messages" rule lies under the
+  message the user had read when the chat came into view, until they write
+  or leave. A window of a chat that was paged far back, or moved to an old
+  message, returns to the newest messages when the user sends or presses
+  the channel again.
+- **What was not delivered** is a row, and its reason is a notice once,
+  when the row fails. A message the engine did not take at all (slow mode,
+  a text that is too long) goes back to the composer.
+- **Typing** costs no turn: an effect of the toolkit reads the composer's
+  text and wakes the task that keeps the chat open, at most every three
+  seconds.
+- **Files and dialogs.** The paths of files to attach, of the picture to
+  choose and of where to save a download come from a hook the shell gives,
+  called on a thread that may block; without it those commands do nothing.
+  No path is ever made from the name a file has in a party.
+- **Pictures.** The driver asks the engine for the pictures of the members
+  each session mirrors and carries what it got with the sources; the
+  projection never asks and never waits, and a picture that arrives later
+  starts a turn. The user's own picture is cut out of the file they chose,
+  scaled to 256 by 256 and encoded with the image codecs the window draws
+  with already: JPEG, or PNG when the picture has transparency and fits.
+- **The ownership claim** of a new server is typed into the field of the
+  join code: 64 hexadecimal digits are a claim token. It goes with one
+  connect, leaves the field with that attempt, and is kept in no state.
 - **No source yet.** What the window shows that nothing can give yet
-  (streams, the chat, pictures, the server query, cameras, the microphone
-  and output tests, passkeys and hardware keys) is listed in one
-  table in the documentation of the module, with the neutral value it
-  shows. A list with no source does not open.
+  (streams, the server query, cameras, the microphone and output tests,
+  passkeys and hardware keys, reactions beyond the two the model draws,
+  previews of images, mentions) is listed in one table in the
+  documentation of the module, with the neutral value it shows. A list
+  with no source does not open.
 - **The shell's part.** What is the platform shell's to do reaches it
-  through four hooks of the module: an observer that sees every command
-  before it is routed (the file dialogs, the logs folder, the capture of a
-  shortcut, the autostart switch), a notice the shell shows when it has
-  done its part, the words of the updater for the App page, and the user's
-  time zone for dates. The clipboard was the first such hook.
+  through the hooks of the module: an observer that sees every command
+  before it is routed (the key file and the recovery phrase, the logs
+  folder, the capture of a shortcut, the autostart switch), a notice the
+  shell shows when it has done its part, the file dialogs the chat and
+  the profile picture ask for, whether somebody looks at the window
+  (what arrives in the chat is read only then), the words of the updater
+  for the App page, and the user's time zone for dates. The clipboard
+  was the first such hook.
 
 ## 7. Platform shells
 

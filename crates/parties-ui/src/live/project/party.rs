@@ -6,13 +6,12 @@ use parties_proto::v2::{self, ChannelKind, TrackKind, VideoCodec};
 
 use super::super::source::{PartyData, SessionKey, SessionSource, Sources};
 use super::super::text;
-use super::super::view::{Drawer, ViewState};
+use super::super::view::ViewState;
 use super::{capacity, locked, online_count};
 use crate::model::{
-    AdminChannel, Avatar, ChannelId, Chat, ChatDrawer, ChatSearch, Member, MemberGroup, MemberKey,
-    MemberList, PartyHeader, PartyIcon, Presence, ProfileCard, RoleId, RoomActivity, RoomId,
-    RoomMember, RoomRef, RoomStream, SelfState, StreamSource, Streams, TextChannel, UserId,
-    VoiceRoom,
+    AdminChannel, Avatar, ChannelId, Member, MemberGroup, MemberKey, MemberList, PartyHeader,
+    PartyIcon, Presence, ProfileCard, RoleId, RoomActivity, RoomId, RoomMember, RoomRef,
+    RoomStream, SelfState, StreamSource, Streams, TextChannel, UserId, VoiceRoom,
 };
 
 /// The presence a member's record carries. A value this version does not
@@ -177,7 +176,7 @@ impl<'a> PartyView<'a> {
                     });
                     members.push(RoomMember {
                         user: UserId(state.user_id),
-                        avatar: Avatar::monogram(&name),
+                        avatar: data.avatar(state.user_id, &name),
                         name,
                         activity: self.activity(state, sharing),
                     });
@@ -212,25 +211,7 @@ impl<'a> PartyView<'a> {
     /// The text channel that is open: the one the user chose while it is
     /// still there, else the one new members land in, else the first.
     pub fn selected_channel(&self) -> Option<u64> {
-        let data = self.data;
-        let exists = |id: &u64| data.channel(*id, ChannelKind::Text).is_some();
-        self.view
-            .selected_channel
-            .get(&self.party)
-            .copied()
-            .filter(exists)
-            .or_else(|| {
-                self.sources
-                    .party(self.party)
-                    .and_then(|record| record.last_channel)
-                    .filter(exists)
-            })
-            .or_else(|| Some(data.settings.default_channel_id).filter(exists))
-            .or_else(|| {
-                data.channels_of(ChannelKind::Text)
-                    .first()
-                    .map(|channel| channel.id)
-            })
+        super::chat::selected_channel(self.sources, self.view, self.party, self.data)
     }
 
     /// The voice room the user is in.
@@ -248,31 +229,18 @@ impl<'a> PartyView<'a> {
         }
     }
 
-    /// The chat panel: the channel it is on. Its messages have no source
-    /// yet.
-    pub fn chat(&self) -> Chat {
-        let channel = self
-            .selected_channel()
-            .and_then(|id| self.data.channel(id, ChannelKind::Text));
-        let mut chat = Chat::new(
-            ChannelId(channel.map_or(0, |channel| channel.id)),
-            channel.map_or("", |channel| channel.name.as_str()),
-            channel.map_or("", |channel| channel.topic.as_str()),
-            // No message has a source yet: nothing is listed, answered,
-            // edited, pinned, found or attached.
-            Vec::new(),
-        );
-        // The lists of the header open and close; they have nothing to
-        // show, and a search has no result to give.
-        chat.drawer = match self.view.chat_drawer {
-            Some(Drawer::Pinned) => Some(ChatDrawer::Pinned(Vec::new())),
-            Some(Drawer::Search) => Some(ChatDrawer::Search(ChatSearch {
-                query: self.view.chat_search.clone(),
-                results: None,
-            })),
-            None => None,
-        };
-        chat
+    /// How the user is drawn: with the picture the party has of them, or,
+    /// until the engine has handed that out, with the one this device
+    /// keeps.
+    fn own_avatar(&self, name: &str) -> Avatar {
+        let picture = self.data.picture_of(self.data.user_id).or_else(|| {
+            self.sources
+                .client
+                .picture
+                .as_ref()
+                .map(|own| own.picture.clone())
+        });
+        Avatar::monogram(name).with_picture(picture)
     }
 
     /// The room a member is in, and whether they share a screen there.
@@ -344,7 +312,7 @@ impl<'a> PartyView<'a> {
         let name = PartyData::name_of(member).to_owned();
         Member {
             user: UserId(member.user_id),
-            avatar: Avatar::monogram(&name),
+            avatar: self.data.avatar(member.user_id, &name),
             name,
             presence: self.presence_of(member),
             status: self.status(member),
@@ -436,7 +404,7 @@ impl<'a> PartyView<'a> {
         }
         SelfState {
             user: UserId(data.user_id),
-            avatar: Avatar::monogram(&name),
+            avatar: self.own_avatar(&name),
             name,
             presence: self.presence_of(own),
             room: self.own_room().map(|room| RoomRef {
@@ -482,7 +450,7 @@ impl<'a> PartyView<'a> {
         let (volume, muted_for_me) = (super::volume_percent(heard.volume), heard.muted);
         Some(ProfileCard {
             user: UserId(user),
-            avatar: Avatar::monogram(&name),
+            avatar: data.avatar(user, &name),
             name,
             presence: shown,
             is_self: user == data.user_id,

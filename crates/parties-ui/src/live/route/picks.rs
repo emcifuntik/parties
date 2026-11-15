@@ -12,9 +12,7 @@ use super::super::source::{PartyData, SessionSource};
 use super::super::view::ViewState;
 use super::admin::name_of;
 use super::ask;
-use crate::model::{
-    Avatar, PickMark, PickPurpose, PickRow, Picker, Prompt, RoleId, RoleKind, UserId,
-};
+use crate::model::{PickMark, PickPurpose, PickRow, Picker, Prompt, RoleId, RoleKind, UserId};
 
 fn show(view: &mut ViewState, purpose: PickPurpose, rows: Vec<PickRow>) {
     view.prompt = Some(Prompt::Pick(Picker {
@@ -63,7 +61,7 @@ fn member_rows(
                     .top_role(member)
                     .map(|role| role.name.clone())
                     .unwrap_or_default(),
-                mark: PickMark::Person(Avatar::monogram(&name)),
+                mark: PickMark::Person(data.avatar(member.user_id, &name)),
                 name,
                 checked: false,
                 locked: false,

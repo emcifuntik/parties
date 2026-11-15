@@ -28,44 +28,66 @@
 //! | Effects running at once | [`MAX_EFFECTS_IN_FLIGHT`]; the next waits in the queue |
 //! | Watchers of sessions | One per session of the engine, which holds at most `parties_core::limits::MAX_SESSIONS` |
 //! | Commands sent from inside a turn | [`MAX_DEFERRED_COMMANDS`] |
+//! | The chat that is open | One: the newest wish wins, an older one is never queued |
+//! | Pictures held for the window | [`MAX_SHOWN_PICTURES`] |
+//!
+//! # The chat on show
+//!
+//! Which chat is open is not an effect in the queue: a turn says which chat
+//! the window shows, and one task ([`keep_chat`]) closes the chat that was
+//! open and opens that one, always the latest wish. Opening waits for the
+//! party; a wish that changes meanwhile is followed at once. The same task
+//! tells the engine that the user types: a lurq effect that reads the
+//! composer's text wakes it, at most every [`TYPING_NOTICE_INTERVAL`], so
+//! nothing is polled and no turn runs for a keystroke.
 //!
 //! No lock is held across an `await`: the lock of the core guards plain
 //! data and the view model's `apply`, which does not wait.
 
-use std::cell::RefCell;
-use std::collections::{BTreeMap, VecDeque};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use parties_core::{
-    Connect, ConnectError, DeviceChoice, DeviceId, Engine, PlatformServices, RequestError,
-    SessionId, TrustPrompt,
+    Change, ChatError, Connect, ConnectError, DeviceChoice, DeviceId, Engine, MessageKey,
+    NewMessage, NewUpload, PictureHash, PictureLookup, PlatformServices, RequestError, SearchQuery,
+    SessionHandle, SessionId, SessionState, TransferId, TrustPrompt, Update,
 };
 use parties_identity::{PhraseV2, PublicKey, import_phrase};
+use parties_proto::bytes::Bytes;
 use parties_proto::v2;
 use parties_store::{IdentitySecret, NewKey, Store, StoreError};
 use parties_transport::Refusal;
 use tokio::sync::{Notify, Semaphore, mpsc, watch};
 use tokio::task::JoinHandle;
 
-use super::effect::{Answer, Ask, Connected, Effect, Outcome, Page, PageKind, PartyRequest, Rows};
+use super::effect::{
+    Answer, Ask, ChatAsk, ChatCall, ChatDone, ChatKey, Connected, Effect, Outcome, Page, PageKind,
+    PartyRequest, Rows,
+};
 use super::limits::{
     AUDIT_PAGE, BAN_PAGE, CODE_PAGE, EFFECT_QUEUE_CAPACITY, MAX_DEFERRED_COMMANDS,
-    MAX_EFFECTS_IN_FLIGHT, MEMBER_PAGE,
+    MAX_EFFECTS_IN_FLIGHT, MAX_SHOWN_PICTURES, MEMBER_PAGE, PICTURE_ASK_INTERVAL,
+    TYPING_NOTICE_INTERVAL,
 };
+use super::picture;
 use super::project::project;
 use super::route::{
-    audio_changed, meter_effect, route, sessions_changed, settle, slider_settings, write_through,
+    audio_changed, chat_changed, chat_upkeep, meter_effect, route, sessions_changed, settle,
+    slider_settings, wanted_chat, write_through,
 };
 use super::source::{
-    AudioData, ClientData, SessionKey, SessionSource, Sources, party_id, sessions_of,
+    AudioData, ClientData, Pictures, SessionKey, SessionSource, Sources, party_id, sessions_of,
 };
 use super::target::server_ref;
 use super::text;
 use super::view::{Owned, ViewState};
-use super::{ApplyOn, LiveOptions};
+use super::{ApplyOn, FileRequest, LiveOptions};
 use crate::commands::Command;
+use crate::model::Picture;
 use crate::view_model::ShellModel;
 
 /// Takes a lock that guards plain data. A panic while it was held left that
@@ -120,8 +142,20 @@ pub(super) enum Input {
     /// The audio of the engine changed: the turn reads it, under the lock
     /// of the core, as it reads the sessions.
     Audio,
+    /// Somebody looks at the window, or nobody does any more.
+    Attended(bool),
     /// Nothing but a new projection.
     Refresh,
+}
+
+/// The profile pictures the driver has for the window, and the ones it
+/// waits for.
+#[derive(Default)]
+struct PictureBook {
+    /// What the engine handed out, as the window draws it.
+    ready: Pictures,
+    /// When each picture that was not there was last asked for.
+    asked: BTreeMap<PictureHash, Instant>,
 }
 
 /// A trust prompt the engine waits with, and where its answer goes.
@@ -136,6 +170,9 @@ thread_local! {
     /// The commands that arrived on this thread while a turn of it was
     /// still applying its state; `None` outside a turn.
     static DEFERRED: RefCell<Option<VecDeque<Command>>> = const { RefCell::new(None) };
+    /// Whether this thread is giving the view model a state right now:
+    /// what is written to the composer then is not the user typing.
+    static APPLYING: Cell<bool> = const { Cell::new(false) };
 }
 
 /// What the handler of the view model, the driver and its effects share.
@@ -168,6 +205,16 @@ pub(super) struct Shared {
     /// queued and have not run: while there is one, the engine has not
     /// been told everything the window shows as set.
     audio_asked: AtomicU32,
+    /// The chat the window shows: the one that is to be open in the
+    /// engine. The latest wish wins.
+    chat_wanted: watch::Sender<Option<ChatKey>>,
+    /// The user typed, and the engine has not been told for a while.
+    typing: Notify,
+    /// When the engine was last told that the user types, in milliseconds
+    /// since `started`, plus one; 0 when the composer was empty since.
+    typed_at: AtomicU64,
+    started: Instant,
+    pictures: Mutex<PictureBook>,
     stop: watch::Sender<bool>,
 }
 
@@ -201,6 +248,11 @@ impl Shared {
             meter_shown: AtomicBool::new(false),
             level: AtomicU32::new(0.0_f32.to_bits()),
             audio_asked: AtomicU32::new(0),
+            chat_wanted: watch::Sender::new(None),
+            typing: Notify::new(),
+            typed_at: AtomicU64::new(0),
+            started: Instant::now(),
+            pictures: Mutex::default(),
             stop: watch::Sender::new(false),
         }
     }
@@ -310,7 +362,9 @@ impl Shared {
             Input::Sessions => match self.read_sessions() {
                 Some(sessions) => {
                     let before = core::mem::replace(&mut core.sources.sessions, sessions);
-                    sessions_changed(&mut core.view, &before, &core.sources, now_ms)
+                    let effects = sessions_changed(&mut core.view, &before, &core.sources, now_ms);
+                    chat_changed(&mut core.view, &before, &core.sources, now_ms);
+                    effects
                 }
                 None => Vec::new(),
             },
@@ -325,9 +379,11 @@ impl Shared {
                         identity,
                         parties,
                         settings: read,
+                        picture,
                     } = *rows;
                     core.sources.client.identity = identity;
                     core.sources.client.parties = parties;
+                    core.sources.client.picture = picture;
                     if settings {
                         core.sources.client.settings = read;
                     }
@@ -354,10 +410,23 @@ impl Shared {
                 }
                 Vec::new()
             }
+            Input::Attended(attended) => {
+                core.view.attended = attended;
+                Vec::new()
+            }
             Input::Refresh => Vec::new(),
         };
         write_through(&mut core.sources, &asked);
         effects.extend(asked);
+        // The chat on show: what the window remembers of it, how far the
+        // user has read, and which chat the engine is to have open.
+        effects.extend(chat_upkeep(&mut core.view, &core.sources));
+        let wanted = wanted_chat(&core.view, &core.sources);
+        self.chat_wanted.send_if_modified(|open| {
+            let changed = *open != wanted;
+            *open = wanted;
+            changed
+        });
         // The input meter follows its page: on while the page is in view,
         // off when it is left.
         if let Some(effect) = meter_effect(core.meter, &core.view) {
@@ -399,6 +468,7 @@ impl Shared {
             // the signal is not written and may hold something newer: the
             // next turn sees that it differs from this and takes it.
             core.seen = Owned::of(&state);
+            APPLYING.set(true);
             if apply == Apply::OnWindowThread {
                 model.apply(state);
             } else {
@@ -406,6 +476,7 @@ impl Shared {
                 // did not change on purpose is left to them.
                 model.apply_over(&base, state);
             }
+            APPLYING.set(false);
             self.unapplied.store(false, Ordering::Release);
         }
         self.timer.notify_one();
@@ -426,10 +497,347 @@ impl Shared {
     fn read_sessions(&self) -> Option<Vec<SessionSource>> {
         let engine = self.engine()?;
         let state = engine.state().engine();
-        Some(sessions_of(&state, |summary| {
-            let session = engine.session(summary.id)?;
-            Some((session.state(), session.voice_diagnostics().rtt))
+        let read: BTreeMap<u32, (SessionHandle, Arc<SessionState>, Option<Duration>)> = state
+            .sessions
+            .iter()
+            .filter_map(|summary| {
+                let session = engine.session(summary.id)?;
+                let (state, rtt) = (session.state(), session.voice_diagnostics().rtt);
+                Some((summary.id.get(), (session, state, rtt)))
+            })
+            .collect();
+        let pictures = self.pictures(read.values().map(|(session, state, _)| (session, &**state)));
+        Some(sessions_of(&state, &pictures, |summary| {
+            read.get(&summary.id.get())
+                .map(|(_, state, rtt)| (Arc::clone(state), *rtt))
         }))
+    }
+
+    /// The profile pictures of the members the sessions mirror, as far as
+    /// the engine has them. Nothing here waits: a picture the engine does
+    /// not hold yet is asked for, and the engine says when it arrived
+    /// ([`Shared::picture_arrived`]).
+    fn pictures<'a>(
+        &self,
+        sessions: impl Iterator<Item = (&'a SessionHandle, &'a SessionState)>,
+    ) -> Pictures {
+        let now = Instant::now();
+        let mut book = lock(&self.pictures);
+        let book = &mut *book;
+        let mut wanted = BTreeSet::new();
+        for (session, state) in sessions {
+            let members = state
+                .members
+                .values()
+                .map(|member| &**member)
+                .chain(core::iter::once(&*state.me));
+            for member in members {
+                let Some(hash) = PictureHash::from_slice(&member.picture_sha512) else {
+                    continue;
+                };
+                // Beyond the bound a member is drawn with their initials.
+                if wanted.len() >= MAX_SHOWN_PICTURES || !wanted.insert(hash) {
+                    continue;
+                }
+                let asked_lately = book
+                    .asked
+                    .get(&hash)
+                    .is_some_and(|asked| now.duration_since(*asked) < PICTURE_ASK_INTERVAL);
+                if book.ready.contains_key(&hash) || asked_lately {
+                    continue;
+                }
+                match session.picture(hash) {
+                    PictureLookup::Ready(picture) => {
+                        book.asked.remove(&hash);
+                        Arc::make_mut(&mut book.ready)
+                            .insert(hash, Picture::from_bytes(picture.bytes.to_vec()));
+                    }
+                    PictureLookup::Pending | PictureLookup::Unavailable => {
+                        book.asked.insert(hash, now);
+                    }
+                    PictureLookup::None => {}
+                }
+            }
+        }
+        // What no member has any more is not kept.
+        if book.ready.keys().any(|hash| !wanted.contains(hash)) {
+            Arc::make_mut(&mut book.ready).retain(|hash, _| wanted.contains(hash));
+        }
+        book.asked.retain(|hash, _| wanted.contains(hash));
+        Arc::clone(&book.ready)
+    }
+
+    /// The engine ended the fetch of a picture: the next turn asks for it.
+    fn picture_arrived(&self, hash: &PictureHash) {
+        lock(&self.pictures).asked.remove(hash);
+    }
+
+    /// The driver fell behind the changes of a session: every picture it
+    /// waits for is asked for again.
+    fn pictures_missed(&self) {
+        lock(&self.pictures).asked.clear();
+    }
+
+    /// The text of the composer changed. Called by whoever wrote it, on
+    /// their thread, so it only looks at the clock: when the user typed and
+    /// the engine was not told lately, the task that keeps the chat is
+    /// woken to tell it.
+    pub(super) fn typed(&self, empty: bool) {
+        // A state the driver applies is not the user typing.
+        if APPLYING.get() {
+            if empty {
+                self.typed_at.store(0, Ordering::Release);
+            }
+            return;
+        }
+        if empty {
+            self.typed_at.store(0, Ordering::Release);
+            return;
+        }
+        let now = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX - 1) + 1;
+        let last = self.typed_at.load(Ordering::Acquire);
+        let interval = u64::try_from(TYPING_NOTICE_INTERVAL.as_millis()).unwrap_or(u64::MAX);
+        if last != 0 && now.saturating_sub(last) < interval {
+            return;
+        }
+        self.typed_at.store(now, Ordering::Release);
+        self.typing.notify_one();
+    }
+
+    /// Somebody looks at the window, or nobody does any more.
+    pub(super) fn set_attended(self: &Arc<Self>, model: &ShellModel, attended: bool) {
+        self.background(model, Input::Attended(attended));
+    }
+
+    /// The handle of a session.
+    fn handle(engine: &Engine, session: SessionKey) -> Option<SessionHandle> {
+        engine.session(Self::session_id(engine, session)?)
+    }
+
+    /// Asks the shell for files. The shell may show a dialog and block for
+    /// as long as the user takes: it is called on the blocking pool.
+    /// `None` when the shell gave the core no way to ask.
+    async fn ask_files(&self, request: FileRequest) -> Option<Vec<PathBuf>> {
+        let files = self.options.files.clone()?;
+        tokio::task::spawn_blocking(move || files(&request))
+            .await
+            .ok()
+    }
+
+    /// Runs one call of a chat. Returns what it led to, when the window
+    /// has something to do about it: what a call changes in the chat
+    /// arrives as state.
+    async fn chat(self: &Arc<Self>, engine: &Engine, ask: ChatAsk) -> Option<Outcome> {
+        let ChatAsk { chat, call } = ask;
+        let channel = chat.channel;
+        let done = |done: ChatDone| Some(Outcome::Chat { chat, done });
+        let refused = |doing: &str, error: ChatError| {
+            done(ChatDone::Refused {
+                doing: doing.to_owned(),
+                error,
+            })
+        };
+        let Some(session) = Self::handle(engine, chat.session) else {
+            // The session is gone, and its chat with it: only what the
+            // user is waiting for says so.
+            let gone = ChatError::Request(RequestError::NoSuchSession);
+            return match call {
+                ChatCall::Send { text, reply_to, .. } => done(ChatDone::NotSent {
+                    text,
+                    reply_to,
+                    error: gone,
+                }),
+                ChatCall::Edit { message, text, .. } => done(ChatDone::NotEdited {
+                    message,
+                    text,
+                    error: gone,
+                }),
+                _ => None,
+            };
+        };
+        // The engine's key of a row, from the number the window knows it
+        // by.
+        let key_of = |number: u64| -> Option<MessageKey> {
+            let state = session.state();
+            let window = state.chats.get(channel)?;
+            window
+                .messages
+                .ids_in(..)
+                .rev()
+                .find(|key| key.get() == number)
+        };
+        let transfer_of = |number: u64| -> Option<TransferId> {
+            session
+                .state()
+                .transfers
+                .ids()
+                .find(|id| id.get() == number)
+        };
+        match call {
+            ChatCall::LoadOlder => session
+                .load_older(channel)
+                .await
+                .err()
+                .and_then(|error| refused("load older messages", error)),
+            ChatCall::JumpTo(message) => done(ChatDone::Jumped {
+                message,
+                result: session.jump_to_message(channel, message).await,
+            }),
+            ChatCall::JumpToLatest => session
+                .jump_to_latest(channel)
+                .await
+                .err()
+                .and_then(|error| refused("go to the newest messages", error)),
+            ChatCall::MarkRead(message) => {
+                session.mark_read(channel, message).await;
+                None
+            }
+            ChatCall::Send {
+                text,
+                reply_to,
+                uploads,
+                latest_first,
+            } => {
+                if latest_first {
+                    // A window that stays where it was still takes the
+                    // user's message at its end.
+                    let _ = session.jump_to_latest(channel).await;
+                }
+                let message = NewMessage {
+                    text: text.clone(),
+                    reply_to,
+                    attachments: uploads.into_iter().filter_map(transfer_of).collect(),
+                    // The composer has no way to mention somebody.
+                    mentions: v2::Mentions::default(),
+                };
+                match session.send_message(channel, message).await {
+                    Ok(_) => None,
+                    Err(error) => done(ChatDone::NotSent {
+                        text,
+                        reply_to,
+                        error,
+                    }),
+                }
+            }
+            ChatCall::Edit {
+                message,
+                text,
+                mentions,
+            } => match session
+                .edit_message(channel, message, &text, mentions)
+                .await
+            {
+                Ok(()) => None,
+                Err(error) => done(ChatDone::NotEdited {
+                    message,
+                    text,
+                    error,
+                }),
+            },
+            ChatCall::Retry(number) => match key_of(number) {
+                Some(key) => session
+                    .retry_message(channel, key)
+                    .await
+                    .err()
+                    .and_then(|error| refused("send the message again", error)),
+                None => refused("send the message again", ChatError::NoSuchMessage),
+            },
+            ChatCall::Discard(number) => match key_of(number) {
+                Some(key) => session
+                    .discard_message(channel, key)
+                    .await
+                    .err()
+                    .and_then(|error| refused("delete the message", error)),
+                // It is gone already.
+                None => None,
+            },
+            ChatCall::Delete(message) => session
+                .delete_message(message)
+                .await
+                .err()
+                .and_then(|error| refused("delete the message", error)),
+            ChatCall::React {
+                message,
+                emoji,
+                add,
+            } => {
+                let result = if add {
+                    session.add_reaction(message, emoji).await
+                } else {
+                    session.remove_reaction(message, emoji).await
+                };
+                result
+                    .err()
+                    .and_then(|error| refused("react to the message", error))
+            }
+            ChatCall::Pin { message, pinned } => match session.set_pinned(message, pinned).await {
+                Ok(()) => done(ChatDone::PinSet { pinned }),
+                Err(error) => refused(
+                    if pinned {
+                        "pin the message"
+                    } else {
+                        "unpin the message"
+                    },
+                    error,
+                ),
+            },
+            ChatCall::Pinned => done(ChatDone::Pins(session.pinned_messages(channel).await)),
+            ChatCall::Search(query) => {
+                let result = session
+                    .search_messages(SearchQuery {
+                        text: query.clone(),
+                        channel_id: Some(channel),
+                        ..SearchQuery::default()
+                    })
+                    .await
+                    .map(|found| found.messages);
+                done(ChatDone::Found { query, result })
+            }
+            ChatCall::Attach { room } => {
+                // No path is made here: every one is the user's choice.
+                let paths = self.ask_files(FileRequest::Attach).await?;
+                let mut refusal = None;
+                for path in paths.into_iter().take(room) {
+                    if let Err(error) = session.upload(channel, NewUpload::file(path)).await {
+                        refusal = Some(error);
+                    }
+                }
+                refusal.and_then(|error| {
+                    done(ChatDone::FileRefused {
+                        upload: true,
+                        error,
+                    })
+                })
+            }
+            ChatCall::CancelTransfer(number) => {
+                if let Some(id) = transfer_of(number) {
+                    session.cancel_transfer(id).await;
+                }
+                None
+            }
+            ChatCall::Download { attachment, again } => {
+                // The name an attachment has is shown to the shell as a
+                // suggestion and nothing else: where the file goes is what
+                // the user chose there.
+                let request = FileRequest::Save {
+                    name: attachment.name.clone(),
+                };
+                let path = self.ask_files(request).await?.into_iter().next()?;
+                if let Some(id) = again.and_then(transfer_of) {
+                    session.cancel_transfer(id).await;
+                }
+                session
+                    .download(&attachment, path)
+                    .await
+                    .err()
+                    .and_then(|error| {
+                        done(ChatDone::FileRefused {
+                            upload: false,
+                            error,
+                        })
+                    })
+            }
+        }
     }
 
     /// The level of the microphone, on its own path: no turn, no
@@ -1051,6 +1459,52 @@ impl Shared {
                 clipboard(&text);
                 Some(Outcome::Copied { said })
             }
+            Effect::Chat(ask) => self.chat(&engine, *ask).await,
+            Effect::ChoosePicture => {
+                let files = self.options.files.clone()?;
+                // The shell's dialog and the read of the file both block.
+                let chosen = tokio::task::spawn_blocking(move || {
+                    match files(&FileRequest::Picture).into_iter().next() {
+                        Some(path) => picture::read(&path).map(Some),
+                        None => Ok(None),
+                    }
+                })
+                .await
+                .ok()?;
+                Some(Outcome::PictureChosen(chosen))
+            }
+            Effect::SavePicture(crop) => {
+                // Decoding and encoding take a moment: off the runtime.
+                let cut = tokio::task::spawn_blocking(move || picture::cut(&crop))
+                    .await
+                    .ok()?;
+                let saved = match cut {
+                    Ok(bytes) => match engine.set_picture(Bytes::from(bytes)).await {
+                        Ok(update) => Ok(update
+                            .sessions
+                            .iter()
+                            .filter(|(_, taken)| taken.is_err())
+                            .count()),
+                        Err(error) => Err(text::picture_error_text(&error)),
+                    },
+                    Err(text) => Err(text),
+                };
+                if saved.is_ok() {
+                    self.reload_rows(model, false).await;
+                }
+                Some(Outcome::PictureSaved(saved))
+            }
+            Effect::RemovePicture => {
+                let removed = engine
+                    .remove_picture()
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| text::picture_error_text(&error));
+                if removed.is_ok() {
+                    self.reload_rows(model, false).await;
+                }
+                Some(Outcome::PictureRemoved(removed))
+            }
             Effect::ReadRecoveryPhrase => {
                 let platform = Arc::clone(&self.platform);
                 // The keystore asks whatever it asks before it hands the
@@ -1169,6 +1623,70 @@ pub(super) async fn run_effects(
     }
 }
 
+/// Keeps the chat the window shows open in the engine, and no other: it
+/// closes the chat that was open and opens the one that is wanted, always
+/// the latest wish. It also tells the engine that the user types there.
+pub(super) async fn keep_chat(shared: Arc<Shared>, model: ShellModel) {
+    let mut wanted = shared.chat_wanted.subscribe();
+    let mut stopped = shared.stopped();
+    let mut open: Option<ChatKey> = None;
+    let handle = |chat: ChatKey| {
+        shared
+            .engine()
+            .and_then(|engine| Shared::handle(&engine, chat.session))
+    };
+    loop {
+        if *stopped.borrow() {
+            break;
+        }
+        let wish = *wanted.borrow_and_update();
+        if wish != open {
+            if let Some(old) = open.take()
+                && let Some(session) = handle(old)
+            {
+                session.close_chat(old.channel).await;
+            }
+            if let Some(chat) = wish
+                && let Some(session) = handle(chat)
+            {
+                open = Some(chat);
+                // Opening waits for the first page. A wish that changes
+                // meanwhile is not kept waiting: the engine goes on opening
+                // this chat, and the next round closes it.
+                let opened = tokio::select! {
+                    _ = stopped.changed() => break,
+                    _ = wanted.changed() => continue,
+                    opened = session.open_chat(chat.channel) => opened,
+                };
+                shared.background(
+                    &model,
+                    Input::Outcome(Outcome::Chat {
+                        chat,
+                        done: ChatDone::Opened(opened),
+                    }),
+                );
+            }
+            // A chat whose session is not there stays closed until the
+            // wish changes: nothing is tried again in a loop.
+        }
+        tokio::select! {
+            _ = stopped.changed() => break,
+            changed = wanted.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+            }
+            () = shared.typing.notified() => {
+                if let Some(chat) = open
+                    && let Some(session) = handle(chat)
+                {
+                    session.typing(chat.channel).await;
+                }
+            }
+        }
+    }
+}
+
 /// Follows the audio of the engine: its state through a turn, its level
 /// on the level's own path.
 pub(super) async fn follow_audio(shared: Arc<Shared>, model: ShellModel) {
@@ -1231,6 +1749,9 @@ pub(super) async fn follow(shared: Arc<Shared>, model: ShellModel) {
                     // The round-trip time is not part of the state: it
                     // has its own, slower, news.
                     let mut diagnostics = session.clone();
+                    // A picture that arrived is not part of the state
+                    // either: the changes name it.
+                    let mut changes = session.changes();
                     loop {
                         tokio::select! {
                             state = session.changed() => {
@@ -1243,6 +1764,24 @@ pub(super) async fn follow(shared: Arc<Shared>, model: ShellModel) {
                                     break;
                                 }
                             }
+                            update = changes.next() => match update {
+                                Some(Update::Batch(batch)) => {
+                                    let mut arrived = false;
+                                    for change in batch.changes.iter() {
+                                        if let Change::Picture(hash) = change {
+                                            shared.picture_arrived(hash);
+                                            arrived = true;
+                                        }
+                                    }
+                                    // Everything else of a batch is in the
+                                    // state, which has its own news.
+                                    if !arrived {
+                                        continue;
+                                    }
+                                }
+                                Some(Update::Resync) => shared.pictures_missed(),
+                                None => break,
+                            },
                         }
                         shared.changed.notify_one();
                     }

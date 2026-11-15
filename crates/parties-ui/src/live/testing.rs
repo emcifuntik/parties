@@ -3,14 +3,18 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use parties_core::{ConnectionState, Table, VoiceIntent};
+use parties_core::{
+    ChatMessage, ConnectionState, Delivery, MessageKey, Table, TransferKind, TransferStatus,
+    VoiceIntent,
+};
 use parties_identity::{Host, PublicKey, SigningKey};
 use parties_perm::Permissions;
 use parties_proto::v2::{self, ChannelKind};
 use parties_store::{PartyAddress, Settings};
 
 use super::source::{
-    ClientData, IdentityData, PartyData, PartyRecord, SessionKey, SessionSource, Sources,
+    ChatData, ClientData, IdentityData, PartyData, PartyRecord, SessionKey, SessionSource, Sources,
+    TransferData,
 };
 use crate::model::{KeyStorage, PartyIcon};
 
@@ -67,6 +71,47 @@ pub fn voice_state(session_id: u64, user_id: u64, channel_id: u64) -> v2::VoiceS
         user_id,
         channel_id,
         ..v2::VoiceState::default()
+    }
+}
+
+/// A message the party holds, written by `author` a minute per id after
+/// 11:00 of the day of [`NOW`].
+pub fn message(id: u64, author: u64, text: &str) -> ChatMessage {
+    ChatMessage {
+        key: MessageKey::of_id(id).expect("an id a server can assign"),
+        channel_id: GENERAL,
+        author_id: author,
+        sent_at_ms: u64::try_from(NOW - 3_600_000).unwrap() + id * 60_000,
+        text: text.to_owned(),
+        reply_to: None,
+        attachments: Vec::new(),
+        reactions: Vec::new(),
+        mentions: v2::Mentions::default(),
+        mentions_me: false,
+        edited_at_ms: 0,
+        pinned: false,
+        system: None,
+        delivery: Delivery::Sent,
+    }
+}
+
+/// The window of a chat that holds `rows` and reaches the newest message.
+pub fn chat(channel: u64, rows: Vec<ChatMessage>) -> ChatData {
+    ChatData {
+        messages: rows.into_iter().map(|row| (row.key, row)).collect(),
+        ..ChatData::empty(channel)
+    }
+}
+
+/// An upload of the draft of #general, or the download of an attachment.
+pub fn transfer(id: u64, kind: TransferKind, status: TransferStatus) -> TransferData {
+    TransferData {
+        id,
+        kind,
+        name: format!("file-{id}.bin"),
+        size: 2048,
+        transferred: 512,
+        status,
     }
 }
 
@@ -127,6 +172,9 @@ pub fn party_data(name: &str) -> PartyData {
         voice: VoiceIntent::default(),
         speaking: Arc::default(),
         rtt: None,
+        chats: BTreeMap::new(),
+        transfers: BTreeMap::new(),
+        pictures: Arc::default(),
     }
 }
 
@@ -172,6 +220,7 @@ pub fn sources(parties: Vec<(u64, &str, Option<PartyData>)>) -> Sources {
             }),
             parties: records,
             settings,
+            picture: None,
         },
         sessions,
         audio: super::source::AudioData::silent(),

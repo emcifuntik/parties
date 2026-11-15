@@ -10,6 +10,10 @@
 //! | [`MAX_PAGE_ROWS`] | A list of the party settings keeps its newest rows up to this; "load more" stops adding |
 //! | [`ROOM_PREVIEW_AVATARS`] | A room on Home shows this many people and counts the rest |
 //! | [`STOP_POLL`] | How often a stopping core looks again; not a bound of anything that grows |
+//! | [`MAX_SHOWN_PICTURES`] | Members beyond this many different pictures are drawn with their initials |
+//! | [`PICTURE_ASK_INTERVAL`] | A picture the engine does not have yet is not asked for again sooner |
+//! | [`TYPING_NOTICE_INTERVAL`] | The engine is told that the user types at most this often |
+//! | [`MAX_PICTURE_FILE_BYTES`], [`MAX_PICTURE_FILE_SIDE`], [`MAX_DECODE_BYTES`] | A file beyond these is refused as the user's picture before it is read or decoded |
 
 use core::time::Duration;
 
@@ -52,3 +56,26 @@ pub const DEFAULT_PORT: u16 = 7800;
 /// How often a stopping core looks whether the effects still queued have
 /// started.
 pub const STOP_POLL: Duration = Duration::from_millis(5);
+
+/// How many different profile pictures the window holds: as many as the
+/// engine caches. A picture is at most 128 KiB.
+pub const MAX_SHOWN_PICTURES: usize = 1024;
+
+/// How long the driver waits before it asks the engine again for a picture
+/// that was not there. The engine says when one arrives; this is for the
+/// one it could not fetch.
+pub const PICTURE_ASK_INTERVAL: Duration = Duration::from_secs(5);
+
+/// How often the engine is told that the user types. The engine tells the
+/// party less often still.
+pub const TYPING_NOTICE_INTERVAL: Duration = Duration::from_secs(3);
+
+/// The longest file that is read as the user's picture.
+pub const MAX_PICTURE_FILE_BYTES: u64 = 32 * 1024 * 1024;
+
+/// The most pixels a side of that picture may have.
+pub const MAX_PICTURE_FILE_SIDE: u32 = 8192;
+
+/// The most memory decoding that picture may take: one picture of the
+/// largest size, with room for the decoder's own buffers.
+pub const MAX_DECODE_BYTES: u64 = 384 * 1024 * 1024;

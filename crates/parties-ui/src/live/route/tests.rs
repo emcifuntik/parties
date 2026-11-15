@@ -252,6 +252,7 @@ fn the_join_dialog_asks_for_an_address_and_a_whole_code() {
             code: Some("K7QMD4XR2P".to_owned()),
             name: None,
             accepted_key: None,
+            claim: None,
         })]
     );
     let dialog = view.join.as_ref().unwrap();
@@ -2553,12 +2554,6 @@ fn commands_without_a_source_change_nothing() {
         Command::RefreshShareSources,
         Command::StartSharing,
         Command::CancelShare,
-        Command::ToggleReaction {
-            message: crate::model::MessageId(1),
-            index: 0,
-        },
-        Command::SendDraft,
-        Command::RemovePicture,
         Command::CopyMemberFingerprint,
         Command::RemoveKey(1),
         Command::TestMicrophone,
@@ -2569,32 +2564,9 @@ fn commands_without_a_source_change_nothing() {
         Command::ShowWhatsNew,
         Command::OpenLogsFolder,
         Command::RestartToUpdate,
-        Command::OpenMessageMenu(crate::model::MessageId(1)),
-        Command::ReplyTo(crate::model::MessageId(1)),
-        Command::CancelReply,
-        Command::EditMessage(crate::model::MessageId(1)),
-        Command::CancelEdit,
-        Command::React {
-            message: crate::model::MessageId(1),
-            kind: crate::model::ReactionKind::Fire,
-        },
-        Command::TogglePin(crate::model::MessageId(1)),
-        Command::CopyMessage(crate::model::MessageId(1)),
-        Command::AskDeleteMessage(crate::model::MessageId(1)),
-        Command::RetryMessage(crate::model::MessageId(1)),
-        Command::LoadOlderMessages,
-        Command::JumpToMessage(crate::model::MessageId(1)),
-        Command::AttachFile,
-        Command::RemoveUpload(1),
-        Command::DownloadAttachment(1),
-        Command::CancelDownload(1),
-        Command::ChooseAnotherPicture,
         Command::NudgeCropZoom(20),
         Command::ResetCrop,
-        Command::SaveCrop,
         Command::CancelCrop,
-        Command::RunSearch,
-        Command::CloseChatDrawer,
         Command::ChooseListOption(0),
         Command::Pick(8),
         // The lists that have no source do not open.
@@ -3679,9 +3651,13 @@ fn the_recovery_phrase_is_read_shown_and_gone_with_its_dialog() {
 fn the_dialog_of_a_picture_is_the_windows_own() {
     let sources = one_party();
     let mut view = ViewState::new(true, "Mila");
-    // Nothing can choose a file yet: the row of the menu opens no dialog.
+    // The shell chooses the file: the row of the menu closes the menu and
+    // asks for one. The dialog opens once the file was read.
     view.open_menu = Some(VoiceBlockMenu::Presence);
-    go(&mut view, &sources, Command::ChangePicture);
+    assert_eq!(
+        go(&mut view, &sources, Command::ChangePicture),
+        [Effect::ChoosePicture]
+    );
     assert_eq!((view.open_menu, view.crop.as_ref()), (None, None));
 
     // With a picture in it, the dialog zooms, moves and closes.
@@ -3704,13 +3680,19 @@ fn the_dialog_of_a_picture_is_the_windows_own() {
     let crop = view.crop.clone().unwrap();
     assert_eq!((crop.zoom, crop.center), (100, (0.5, 0.5)));
 
-    // Saving closes it and changes nothing else: a picture has nowhere to
-    // go yet.
+    // Saving closes it at once; what is in the frame goes to the engine.
+    let kept = view.crop.clone().unwrap();
     let effects = go(&mut view, &sources, Command::SaveCrop);
-    assert!(effects.is_empty());
+    assert_eq!(effects, [Effect::SavePicture(Box::new(kept))]);
     assert_eq!(view.crop, None);
     assert!(view.toasts.is_empty());
+    // Nothing is the user's picture before the engine has stored it.
     assert_eq!(project(&sources, &view, NOW).profile.picture, None);
+    // Without a dialog there is nothing to save or to replace.
+    assert!(go(&mut view, &sources, Command::SaveCrop).is_empty());
+    assert!(go(&mut view, &sources, Command::ChooseAnotherPicture).is_empty());
+    // And no picture to remove.
+    assert!(go(&mut view, &sources, Command::RemovePicture).is_empty());
 }
 
 #[test]
@@ -3735,7 +3717,7 @@ fn the_lists_of_the_chats_header_open_and_close() {
     let mut now = seen.clone();
     now.chat_search = Some("  camera ".to_owned());
     view.absorb(&mut seen, now);
-    assert!(go(&mut view, &sources, Command::RunSearch).is_empty());
+    assert_eq!(go(&mut view, &sources, Command::RunSearch).len(), 1);
     assert_eq!(view.chat_search, "camera");
     go(&mut view, &sources, Command::ToggleSearch);
     assert_eq!(view.chat_drawer, None);

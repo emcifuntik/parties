@@ -7,6 +7,7 @@
 //! and id, parties as the database lists them.
 
 mod admin;
+mod chat;
 mod party;
 
 use parties_core::ConnectionState;
@@ -16,6 +17,10 @@ use parties_store::settings as stored;
 pub(in crate::live) use self::admin::{
     OWNER_ROW, admin_channel, channel_row, overrides, role_color, role_draft, role_list, wire_color,
 };
+pub(in crate::live) use self::chat::{
+    chat_permissions, download_of, emoji_of, reply_draft, selected_channel, shown_reactions,
+    shown_text,
+};
 use self::party::PartyView;
 use super::limits::ROOM_PREVIEW_AVATARS;
 use super::lists;
@@ -24,9 +29,10 @@ use super::text;
 use super::view::ViewState;
 use crate::model::{
     AppSettings, AppSwitch, Avatar, CenterView, ChannelId, Chat, CodecChoice, Home, IdentityCard,
-    InputMode, KeyStorage, Keys, MemberList, PartyCard, PartyHeader, PartyIcon, PartyId, PartyLink,
-    PartyName, PartyTab, Presence, Profile, Reconnecting, RoomPreview, SelfState, ShellState,
-    Streams, Switcher, UpdateChannel, UserId, VideoSettings, View, VoiceSettings,
+    InputMode, KeyStorage, Keys, MemberList, Onboarding, PartyCard, PartyHeader, PartyIcon,
+    PartyId, PartyLink, PartyName, PartyTab, PictureCrop, Presence, Profile, Reconnecting,
+    RoomPreview, SelfState, ShellState, Streams, Switcher, UpdateChannel, UserId, VideoSettings,
+    View, VoiceSettings,
 };
 use crate::theme::LightId;
 
@@ -58,7 +64,7 @@ pub fn project(sources: &Sources, view: &ViewState, now_ms: i64) -> ShellState {
         },
         // Nothing looks for updates yet.
         update: None,
-        onboarding: view.onboarding.clone(),
+        onboarding: onboarding(sources, view),
         home: home(sources, view, now_ms),
         join: view.join.clone(),
         trust: view.trust.clone(),
@@ -257,7 +263,7 @@ fn room_previews(data: &PartyData) -> Vec<RoomPreview> {
                 avatars: people
                     .iter()
                     .take(ROOM_PREVIEW_AVATARS)
-                    .map(|user| Avatar::monogram(data.member_name(*user)))
+                    .map(|user| data.avatar(*user, data.member_name(*user)))
                     .collect(),
                 people: u32::try_from(people.len()).unwrap_or(u32::MAX),
             })
@@ -265,10 +271,29 @@ fn room_previews(data: &PartyData) -> Vec<RoomPreview> {
         .collect()
 }
 
+/// The first run, with the picture the user has chosen for themselves
+/// already.
+fn onboarding(sources: &Sources, view: &ViewState) -> Option<Onboarding> {
+    let mut onboarding = view.onboarding.clone()?;
+    if let Onboarding::Create(create) = &mut onboarding {
+        create.picture = sources
+            .client
+            .picture
+            .as_ref()
+            .map(|own| own.picture.clone());
+    }
+    Some(onboarding)
+}
+
 fn profile(sources: &Sources, view: &ViewState) -> Profile {
     Profile {
-        // Pictures have no source yet.
-        picture: None,
+        picture: sources.client.picture.as_ref().map(|own| {
+            format!(
+                "{side} \u{d7} {side}, {}",
+                own.detail,
+                side = PictureCrop::SAVED_SIDE
+            )
+        }),
         display_name: view.display_name.clone(),
         party_names: sources
             .client
@@ -363,7 +388,13 @@ fn nobody(sources: &Sources) -> SelfState {
     let name = sources.client.settings.account.display_name.clone();
     SelfState {
         user: UserId(0),
-        avatar: Avatar::monogram(&name),
+        avatar: Avatar::monogram(&name).with_picture(
+            sources
+                .client
+                .picture
+                .as_ref()
+                .map(|own| own.picture.clone()),
+        ),
         name,
         presence: Presence::Online,
         room: None,

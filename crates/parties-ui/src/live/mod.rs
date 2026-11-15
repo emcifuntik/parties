@@ -17,6 +17,7 @@
 //! | [`text`] | The sentences: [`text::request_error_text`], [`text::connect_error_text`], dates and spans |
 //! | [`target`] | From the join dialog's text to a server to connect to |
 //! | [`lists`] | The lists behind the fields: what each offers, and where a choice goes. Pure |
+//! | [`picture`] | From the picture file the user chose to the 256 by 256 picture that is kept: the arithmetic of the square, and the pixels |
 //! | `driver` | [`LiveCore`]: the part that waits. It runs effects and follows the engine |
 //! | [`limits`] | Every bound |
 //!
@@ -108,6 +109,44 @@
 //! written off the window's thread: the number is kept, and the next
 //! [`LiveCore::pump`] applies it with the rest of the state.
 //!
+//! # Chat, files and pictures
+//!
+//! - **One chat is open**: the text channel selected in the party in
+//!   front. The driver opens it in the engine when it comes on show and
+//!   closes the one that was ([`route::wanted_chat`]). The engine would
+//!   keep eight; the window shows one, a closed chat costs nothing, its
+//!   unread marker stays current, and a draft belongs to its channel, so
+//!   leaving a channel drops the uploads of its draft with its text.
+//! - **The rows of the panel** are projected whole from the window the
+//!   engine keeps (at most a few hundred messages): day rules, the "new
+//!   messages" rule, system lines, answers, reactions, files. A message
+//!   that was not delivered is a row; its reason is a notice once, when it
+//!   fails ([`route::chat_changed`]), not with every projection.
+//! - **Read** means on show: the window is not told how far the list is
+//!   scrolled, and the panel follows the newest message, so a chat is read
+//!   up to its newest message while the window is on it, somebody looks at
+//!   the window ([`LiveCore::set_attended`]) and its window reaches the
+//!   newest message ([`route::in_view`]).
+//! - **Back to the newest messages**, after paging far back or after a
+//!   jump to an old message: when the user sends, and when they press the
+//!   channel in the list again.
+//! - **Typing** is told without a turn: a lurq effect reads the composer's
+//!   text, which the toolkit owns, and wakes the task that keeps the chat
+//!   open, at most every [`limits::TYPING_NOTICE_INTERVAL`]. Nothing is
+//!   polled.
+//! - **Files** are the user's choice: the paths come from the shell
+//!   ([`LiveOptions::files`]), which may show a dialog and is called on a
+//!   thread that may block. No path is made from the name a file has in a
+//!   party.
+//! - **Pictures** are asked of the engine by the driver, never by the
+//!   projection: what the engine has handed out travels with the sources
+//!   ([`source::Pictures`]), and a picture that arrives later starts a
+//!   turn. The user's own picture is cut and encoded here
+//!   ([`picture`]).
+//! - **The ownership claim** of a new server is typed where a join code
+//!   is. It goes with one connect ([`effect::ClaimSecret`]), leaves the
+//!   field with that attempt, and is in no state and no `Debug` output.
+//!
 //! # No source yet
 //!
 //! What the window shows or asks for that nothing can give or do yet. The
@@ -119,13 +158,17 @@
 //! | `PartyLink::Reachable`, `JoinServer::Found::online`, `PartyCard::locked` of a party that is not connected | Never; 0; `false` | The server query |
 //! | `stream_view`, `share`, `RoomStream::watching`, `RoomStream::preview`, `SelfState::streams` beyond the session's own tracks | `None`, 0, `None` | The video pipeline, capture sources |
 //! | `WatchStream`, `SetStreamDiagnostics`, `PopOutStream`, `FullscreenStream`, `ToggleStream`, `ChooseShare` (closes the menu), `SetShareKind`, `SelectShareSource`, `SetShareWithAudio`, `RefreshShareSources`, `StartSharing`, `CancelShare`; the lists `PickerResolution`, `PickerFrameRate`, `PickerCodec`, `PickerAudioScope` | Nothing; the lists do not open | The same |
-//! | Chat, the messages: `chat.items`, `chat.has_older`, `chat.highlighted`, `TextChannel::unread` going back to read; `LoadOlderMessages`, `JumpToMessage`, `RetryMessage` | Empty, `false`, `None`; stays unread; nothing | The chat in the engine |
-//! | Chat, writing: `chat.replying`, `chat.editing`, `chat.typing`; `SendDraft` (the draft stays), `ReplyTo`, `CancelReply`, `EditMessage`, `CancelEdit` | `None`, empty; nothing | The same |
-//! | Chat, acting on a message: `chat.menu`, `chat.can_moderate`; `OpenMessageMenu`, `React`, `ToggleReaction`, `TogglePin`, `CopyMessage`, `AskDeleteMessage`, `ConfirmAction::DeleteMessage` | `None`, `false`; nothing: there is no message to act on | The same |
-//! | Chat, the lists of the header: `ChatDrawer::Pinned`, `ChatDrawer::Search::results`; `TogglePinned`, `ToggleSearch`, `RunSearch`, `CloseChatDrawer` | The lists open and close, and the search keeps what was typed: the pinned list is empty, a search has no result (`None`) | The same |
-//! | Chat, files: `chat.uploads`, the attachments of a message; `AttachFile`, `RemoveUpload`, `DownloadAttachment`, `CancelDownload` | Empty; nothing | The same, and a file dialog of the shell |
-//! | Every `Avatar::picture`, `Profile::picture`, `CreateIdentity::picture`; `RemovePicture`, `AdminCommand::ChangePartyPicture` | `None`; nothing | Pictures in the engine |
-//! | `crop`; `ChangePicture` (closes the menu), `ChooseAnotherPicture`, `SaveCrop` | `None`: nothing can choose a file, so the dialog never opens. Were a picture in it, the zoom, the place and `ResetCrop` are the window's own, and `SaveCrop` only closes it | A file dialog of the shell, pictures in the engine |
+//! | Reactions with another emoji than the thumb (U+1F44D) and the fire (U+1F525) | Left out: the model has a symbol for these two and no way to draw a third. Counted by the party all the same | A reaction of the model that carries its emoji |
+//! | `Attachment::Image`, the picture of an image in a message | Every file of a message is a file card (`Attachment::File`), an image too | A preview the engine has without downloading the file |
+//! | Mentions: writing one, and the number of unread mentions of a channel | A mention in a message reads `@name`. The composer cannot make one, so a message of the window notifies nobody by name; `TextChannel` has no place for a count, so the channel list shows the unread dot only | A picker of members in the composer; a count in the model |
+//! | `AttachFile`, `DownloadAttachment`, `ChangePicture`, `ChooseAnotherPicture` without [`LiveOptions::files`] | Nothing (`ChangePicture` closes the menu) | File dialogs in `PlatformServices`; until then the host gives the hook |
+//! | Slow mode, before the party says so | The composer shows nothing; a message sent too soon comes back to the composer, with a notice that says how long to wait | The slow mode of the channel in the model |
+//! | `chat.highlighted` and where the list is scrolled | The message is lit; the window is not told where the list is scrolled and cannot scroll it there | The scroll position between the panel and the core |
+//! | The list of the pins while it is open | As the party listed it when it opened, and again after the user's own pin; a pin somebody else sets meanwhile is not in it | The pins as state in the engine |
+//! | The search of a chat beyond its first page; a search across channels | The newest 25 messages that match, in the channel on show | A "more" in the list of the header |
+//! | `AdminCommand::ChangePartyPicture` | Nothing | A picture of a party in the protocol |
+//! | The pictures of members the session does not mirror (rows of the Members page a bulk request brought), and beyond [`limits::MAX_SHOWN_PICTURES`] different ones | Initials | Nothing: the engine fetches pictures for the directory it mirrors |
+//! | A picture file that says how it is to be turned (EXIF) | Stored as its pixels lie | Reading the orientation where the dialog draws the picture |
 //! | `MemberRow::key`, `MemberRow::fingerprint`, `ProfileCard::key`, `ProfileCard::fingerprint`, `ProfileCard::joined_with`, "how" of `MemberRow::joined`, `Ban::fingerprint`; `CopyMemberFingerprint` | `Software`, empty; nothing | A member's key on the wire |
 //! | `JoinCodeRow::prefix` | Empty | The server keeps a code hashed and sends no part of it |
 //! | `ChannelSettings::bitrate`; the list `ChannelBitrate` | Empty; does not open | A voice bitrate of a channel on the wire |
@@ -143,7 +186,7 @@
 //! | `AppSettings::update_state`, `AppSettings::last_checked` | Empty, unless the host gave [`LiveOptions::update`]: then its words | An updater that tells the window while it runs |
 //! | `CheckForUpdates`, `OpenLogsFolder`, `ChooseKeyFile`, `SaveRecoveryPhrase` | Nothing in the window. A shell sees them ([`LiveOptions::observe`]), carries them out and says what came of it ([`LiveCore::notice`]) | Nothing: they are the shell's |
 //! | `AppSettings::language`; the list `Language` | "English"; the list has that one choice | Translations |
-//! | `CopyFingerprint`, `CopyPartyKey`, `CopyRecoveryPhrase`, `AdminCommand::CopyPartyAddress`, `CopyNewJoinCode`, `CopyJoinLink` | Nothing, unless the host gave [`LiveOptions::clipboard`]: then the text is copied and the notice says so | A clipboard in `PlatformServices` |
+//! | `CopyFingerprint`, `CopyPartyKey`, `CopyRecoveryPhrase`, `CopyMessage`, `AdminCommand::CopyPartyAddress`, `CopyNewJoinCode`, `CopyJoinLink` | Nothing, unless the host gave [`LiveOptions::clipboard`]: then the text is copied and the notice says so | A clipboard in `PlatformServices` |
 //! | `PartyStats::storage_*` without `ManageServer` | Empty | Nothing: only who may ask sees them |
 //! | Dates and times | UTC, unless the shell gave the time zone ([`text::set_local_offset`]) | Nothing |
 
@@ -151,6 +194,7 @@ mod driver;
 pub mod effect;
 pub mod limits;
 pub mod lists;
+pub mod picture;
 pub mod project;
 pub mod route;
 pub mod source;
@@ -160,8 +204,10 @@ mod testing;
 pub mod text;
 pub mod view;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
+use lurq::core::effect::Effect as Watch;
 use parties_core::{Engine, PlatformServices};
 use parties_store::{Store, StoreError};
 use tokio::runtime::Handle;
@@ -213,6 +259,24 @@ pub struct UpdateStatus {
     pub last_checked: String,
 }
 
+/// What the core asks the shell's file dialogs for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FileRequest {
+    /// Files to attach to the message being written: any number.
+    Attach,
+    /// One picture, to become the user's profile picture.
+    Picture,
+    /// Where to save a file of a message. `name` is the name the file has
+    /// in the party: text of another member, a suggestion for the dialog
+    /// to show and nothing to build a path from.
+    Save { name: String },
+}
+
+/// Asks the user for files, as a file dialog does, and returns the paths
+/// they chose: none when they chose nothing. It is called on a thread that
+/// may block for as long as the dialog is open.
+pub type ChooseFiles = Arc<dyn Fn(&FileRequest) -> Vec<PathBuf> + Send + Sync>;
+
 /// How a live core is set up.
 #[derive(Clone, Default)]
 pub struct LiveOptions {
@@ -234,6 +298,10 @@ pub struct LiveOptions {
     /// What the App and notifications page says about updates. Without it
     /// the two lines are empty.
     pub update: Option<UpdateStatus>,
+    /// Asks the user for files. The engine's platform has no file dialogs
+    /// yet; without this nothing can be attached, saved or chosen as a
+    /// picture.
+    pub files: Option<ChooseFiles>,
 }
 
 impl core::fmt::Debug for LiveOptions {
@@ -244,6 +312,7 @@ impl core::fmt::Debug for LiveOptions {
             .field("clipboard", &self.clipboard.is_some())
             .field("observe", &self.observe.is_some())
             .field("update", &self.update)
+            .field("files", &self.files.is_some())
             .finish()
     }
 }
@@ -284,6 +353,8 @@ pub struct LiveCore {
     model: ShellModel,
     permits: Arc<Semaphore>,
     tasks: Vec<JoinHandle<()>>,
+    /// Watches the text of the composer for as long as the core lives.
+    _typing: Watch,
 }
 
 impl core::fmt::Debug for LiveCore {
@@ -351,12 +422,22 @@ impl LiveCore {
             )),
             tokio::spawn(driver::follow(Arc::clone(&shared), model.clone())),
             tokio::spawn(driver::follow_audio(Arc::clone(&shared), model.clone())),
+            tokio::spawn(driver::keep_chat(Arc::clone(&shared), model.clone())),
         ];
+        // The composer's text is the toolkit's: it changes without a
+        // command. lurq runs this whenever it was written, on the thread
+        // that wrote it; all it does is look at the clock.
+        let typing = {
+            let draft = model.draft_signal();
+            let shared = Arc::clone(&shared);
+            Watch::new(move || shared.typed(draft.with(String::is_empty)))
+        };
         Ok(Self {
             shared,
             model,
             permits,
             tasks,
+            _typing: typing,
         })
     }
 
@@ -400,6 +481,14 @@ impl LiveCore {
     /// not open). From any thread.
     pub fn notice(&self, failed: bool, text: &str) {
         self.shared.notice(&self.model, failed, text);
+    }
+
+    /// Whether somebody looks at the window: it is shown and has the
+    /// focus. The shell says so when that changes. While nobody looks,
+    /// what arrives in the chat on show is not marked as read. A core that
+    /// is never told assumes that somebody always looks.
+    pub fn set_attended(&self, attended: bool) {
+        self.shared.set_attended(&self.model, attended);
     }
 
     /// Runs `work` on the client database the engine owns, as

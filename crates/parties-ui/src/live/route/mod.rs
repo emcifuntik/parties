@@ -12,6 +12,7 @@
 //! succeeds) is the engine's here.
 
 mod admin;
+mod chat;
 mod picks;
 mod settle;
 
@@ -20,15 +21,16 @@ use parties_proto::v2::{self, ChannelKind};
 use parties_store::Settings;
 use parties_store::settings as stored;
 
+pub use self::chat::{chat_changed, chat_upkeep, in_view, wanted_chat};
 pub use self::settle::{sessions_changed, settle};
-use super::effect::{Ask, Effect, JoinTarget, Page, PartyRequest, Then};
+use super::effect::{Ask, ClaimSecret, Effect, JoinTarget, Page, PartyRequest, Then};
 use super::lists;
 use super::project::{
     channel_row, mbps, meter_in_view, reconnecting_session, sensitivity_db, stored_light,
     volume_percent,
 };
 use super::source::{AudioData, PartyData, SessionSource, Sources};
-use super::view::{Drawer, Owned, ViewState};
+use super::view::{Owned, ViewState};
 use crate::commands::Command;
 use crate::model::{
     AdminChannel, AppSwitch, CenterView, ChannelId, CodecChoice, Confirm, ConfirmAction,
@@ -323,13 +325,23 @@ fn continue_join(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
         return Vec::new();
     }
     let address = dialog.address.trim().to_owned();
-    let code: String = JoinDialog::code_characters(&dialog.code)
-        .into_iter()
-        .collect();
     if address.is_empty() {
         dialog.error = Some("Enter the address of the party, or paste a join link.".to_owned());
         return Vec::new();
     }
+    // The field of the join code also takes the ownership claim token of a
+    // new server: the 64 hexadecimal digits it printed at its first start.
+    let claim = ClaimSecret::parse(&dialog.code);
+    let code: String = if claim.is_some() {
+        // The token is a secret: it leaves the field with this attempt, is
+        // not kept in the view state, and is never shown back.
+        dialog.code.clear();
+        String::new()
+    } else {
+        JoinDialog::code_characters(&dialog.code)
+            .into_iter()
+            .collect()
+    };
     if !code.is_empty() && code.len() < JoinDialog::CODE_LEN {
         dialog.error = Some("A join code has ten characters.".to_owned());
         return Vec::new();
@@ -337,6 +349,7 @@ fn continue_join(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
     dialog.error = None;
     dialog.server = JoinServer::Looking;
     view.joining = true;
+    view.claiming = claim.is_some();
     let name = dialog.name.trim();
     vec![Effect::Join(JoinTarget {
         address,
@@ -346,6 +359,7 @@ fn continue_join(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
             !name.is_empty() && *name != sources.client.settings.account.display_name
         }),
         accepted_key: view.accepted_key,
+        claim,
     })]
 }
 
@@ -664,8 +678,7 @@ fn accept_prompt(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
                 )],
                 None => Vec::new(),
             },
-            // There is no message to delete: the chat has no source yet.
-            ConfirmAction::DeleteMessage(_) => Vec::new(),
+            ConfirmAction::DeleteMessage(message) => chat::delete(view, sources, message.0),
         },
     }
 }
@@ -918,13 +931,11 @@ pub fn route(
             }
             view.center = CenterView::Chat;
             if view.selected_channel.insert(party, channel) == Some(channel) {
-                return Vec::new();
+                return chat::reselected(view, sources);
             }
             // A draft belongs to the channel it was typed in, and so does
             // what hangs from the header of its chat.
-            view.draft.clear();
-            view.chat_drawer = None;
-            view.chat_search.clear();
+            view.leave_chat();
             vec![Effect::SaveLastChannel { party, channel }]
         }
         Command::JoinRoom(RoomId(room)) => {
@@ -1172,11 +1183,25 @@ pub fn route(
                 })
             })
         }
-        // Nothing can choose a file yet, so there is no picture to adjust:
-        // the row only closes the menu.
+        // The shell chooses the file; the dialog that adjusts it opens once
+        // it was read.
         Command::ChangePicture => {
             view.open_menu = None;
-            Vec::new()
+            vec![Effect::ChoosePicture]
+        }
+        Command::ChooseAnotherPicture => {
+            if view.crop.is_some() {
+                vec![Effect::ChoosePicture]
+            } else {
+                Vec::new()
+            }
+        }
+        Command::RemovePicture => {
+            if sources.client.picture.is_some() {
+                vec![Effect::RemovePicture]
+            } else {
+                Vec::new()
+            }
         }
         // The dialog itself is the window's own while a picture is in it.
         Command::NudgeCropZoom(by) => {
@@ -1192,8 +1217,14 @@ pub fn route(
             }
             Vec::new()
         }
-        // Pictures have no source yet: what is in the frame goes nowhere.
-        Command::SaveCrop | Command::CancelCrop => {
+        // What is in the frame becomes the user's picture. The dialog
+        // closes at once; a picture that cannot be kept is said in a
+        // notice.
+        Command::SaveCrop => match view.crop.take() {
+            Some(crop) => vec![Effect::SavePicture(Box::new(crop))],
+            None => Vec::new(),
+        },
+        Command::CancelCrop => {
             view.crop = None;
             Vec::new()
         }
@@ -1222,39 +1253,29 @@ pub fn route(
             Vec::new()
         }
         Command::ShowRecoveryPhrase => vec![Effect::ReadRecoveryPhrase],
-        // The lists that hang from the header of the chat open and close;
-        // what they would list has no source yet.
-        Command::TogglePinned => {
-            if front(view, sources).is_some() {
-                view.chat_drawer = match view.chat_drawer {
-                    Some(Drawer::Pinned) => None,
-                    _ => Some(Drawer::Pinned),
-                };
-            }
-            Vec::new()
-        }
-        Command::ToggleSearch => {
-            if front(view, sources).is_some() {
-                view.chat_drawer = match view.chat_drawer {
-                    Some(Drawer::Search) => None,
-                    _ => {
-                        view.chat_search.clear();
-                        Some(Drawer::Search)
-                    }
-                };
-            }
-            Vec::new()
-        }
-        Command::RunSearch => {
-            if view.chat_drawer == Some(Drawer::Search) {
-                view.chat_search = view.chat_search.trim().to_owned();
-            }
-            Vec::new()
-        }
-        Command::CloseChatDrawer => {
-            view.chat_drawer = None;
-            Vec::new()
-        }
+        // The chat: its lists, its messages, the draft and its files.
+        Command::TogglePinned
+        | Command::ToggleSearch
+        | Command::RunSearch
+        | Command::CloseChatDrawer
+        | Command::ToggleReaction { .. }
+        | Command::SendDraft
+        | Command::OpenMessageMenu(_)
+        | Command::ReplyTo(_)
+        | Command::CancelReply
+        | Command::EditMessage(_)
+        | Command::CancelEdit
+        | Command::React { .. }
+        | Command::TogglePin(_)
+        | Command::CopyMessage(_)
+        | Command::AskDeleteMessage(_)
+        | Command::RetryMessage(_)
+        | Command::LoadOlderMessages
+        | Command::JumpToMessage(_)
+        | Command::AttachFile
+        | Command::RemoveUpload(_)
+        | Command::DownloadAttachment(_)
+        | Command::CancelDownload(_) => chat::route(view, sources, command, now_ms),
         Command::SetLight(light) => save(sources, |settings| {
             settings.appearance.light = stored_light(light);
         }),
@@ -1514,28 +1535,6 @@ pub fn route(
         | Command::RefreshShareSources
         | Command::StartSharing
         | Command::CancelShare
-        // The chat: there is no message to act on, and none can be sent.
-        | Command::ToggleReaction { .. }
-        | Command::SendDraft
-        | Command::OpenMessageMenu(_)
-        | Command::ReplyTo(_)
-        | Command::CancelReply
-        | Command::EditMessage(_)
-        | Command::CancelEdit
-        | Command::React { .. }
-        | Command::TogglePin(_)
-        | Command::CopyMessage(_)
-        | Command::AskDeleteMessage(_)
-        | Command::RetryMessage(_)
-        | Command::LoadOlderMessages
-        | Command::JumpToMessage(_)
-        | Command::AttachFile
-        | Command::RemoveUpload(_)
-        | Command::DownloadAttachment(_)
-        | Command::CancelDownload(_)
-        // Pictures.
-        | Command::RemovePicture
-        | Command::ChooseAnotherPicture
         // A member's record does not carry their key.
         | Command::CopyMemberFingerprint
         // Passkeys and hardware keys cannot be added, so there is none to
@@ -1555,5 +1554,7 @@ pub fn route(
     }
 }
 
+#[cfg(test)]
+mod chat_tests;
 #[cfg(test)]
 mod tests;

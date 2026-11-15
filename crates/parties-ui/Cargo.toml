@@ -25,6 +25,7 @@ live = [
     "dep:parties-proto",
     "dep:parties-transport",
     "dep:tokio",
+    "dep:image",
 ]
 
 [dependencies]
@@ -59,6 +60,10 @@ parties-transport = { path = "../parties-transport", optional = true }
 # `live`: the runtime the driver runs on (MIT): its task, the bounded queue
 # of effects, the timer of the notices.
 tokio = { version = "1.44", default-features = false, features = ["macros", "rt", "sync", "time"], optional = true }
+# `live`: cuts the picture the user chose down to the square that is kept
+# and encodes it (MIT OR Apache-2.0). lurq decodes pictures with the same
+# crate and the same two codecs, so this adds nothing to the build.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"], optional = true }
 
 [dev-dependencies]
 # The example saves frames (`--capture`), prints frame timings (`--profile`)
@@ -71,6 +76,12 @@ tokio = { version = "1.44", default-features = false, features = ["macros", "net
 # The synthetic audio devices the tests of `live` run on: a microphone a
 # test feeds and speakers nobody hears. No device of the machine is opened.
 parties-audio = { path = "../parties-audio" }
+# The real server, in process: the tests of the chat, of files, of pictures
+# and of the ownership claim run against what it answers.
+parties-server = { path = "../parties-server" }
+# Makes the picture file a test hands to the "choose a picture" hook. The
+# crate is in the build already.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 
 [[example]]
 name = "glass_shell"

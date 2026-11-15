@@ -12,9 +12,13 @@
 use core::time::Duration;
 use std::sync::{Arc, PoisonError, RwLock};
 
-use parties_core::{ConnectError, DisconnectReason, RemovalKind, RequestError};
+use parties_core::{
+    ChatError, ConnectError, DisconnectReason, PictureError, RemovalKind, RequestError,
+    TransferError,
+};
 use parties_identity::{Fingerprint, PhraseError};
 use parties_proto::codes::CloseCode;
+use parties_proto::text::TextError;
 use parties_store::StoreError;
 use parties_transport::Refusal;
 
@@ -199,6 +203,150 @@ pub fn store_error_text(error: &StoreError) -> String {
     }
 }
 
+/// The sentence for a text the protocol does not take, such as a message.
+pub fn text_error_text(error: &TextError) -> String {
+    match error {
+        TextError::Empty => "There is nothing to send.".to_owned(),
+        TextError::TooLong { chars, max } => {
+            format!("That is {chars} characters; this party takes {max} at most.")
+        }
+        TextError::Forbidden { .. } => "It has a character that is not allowed.".to_owned(),
+        TextError::NotAnEmoji => "That is not an emoji.".to_owned(),
+        TextError::NotAMediaType => "The kind of the file is not one a party knows.".to_owned(),
+    }
+}
+
+/// The sentence for a call of the chat that did not succeed, and for a
+/// message that was not delivered. A wait says how long.
+pub fn chat_error_text(error: &ChatError) -> String {
+    match error {
+        ChatError::Text(error) => text_error_text(error),
+        ChatError::TooManyAttachments => "A message takes ten files at most.".to_owned(),
+        ChatError::TooManyMentions => {
+            "A message mentions fifty members and roles at most.".to_owned()
+        }
+        ChatError::NoSuchChannel => "This channel has no chat.".to_owned(),
+        ChatError::NotOpen => "The chat is not open any more.".to_owned(),
+        ChatError::NoSuchMessage => "The message is not there any more.".to_owned(),
+        ChatError::NoSuchUpload => "One of its files is not there any more.".to_owned(),
+        ChatError::Upload(error) => {
+            format!(
+                "One of its files was not uploaded. {}",
+                transfer_error_text(error)
+            )
+        }
+        ChatError::SlowMode { retry_after } => format!(
+            "This channel is in slow mode. You can write again {}.",
+            in_span(*retry_after)
+        ),
+        ChatError::TooManyUnsent => {
+            "Too many of your messages here were not delivered. Send them again or delete them \
+             first."
+                .to_owned()
+        }
+        ChatError::Busy => "The chat is still loading. Try again in a moment.".to_owned(),
+        ChatError::Request(error) => request_error_text(error),
+    }
+}
+
+/// "Could not load older messages. The party did not answer in time."
+pub fn chat_refused(doing: &str, error: &ChatError) -> String {
+    format!("Could not {doing}. {}", chat_error_text(error))
+}
+
+/// The sentence for a file that did not get to the party, or from it.
+pub fn transfer_error_text(error: &TransferError) -> String {
+    match error {
+        TransferError::NotOpen => "The chat is not open any more.".to_owned(),
+        TransferError::NoSuchTransfer => "It is not there any more.".to_owned(),
+        TransferError::TooMany => "Too many files are on their way already.".to_owned(),
+        TransferError::Name(_) => "The name of the file cannot be used.".to_owned(),
+        TransferError::MediaType(_) => "The kind of the file is not one a party knows.".to_owned(),
+        TransferError::TooLarge { size: has, max } => format!(
+            "The file has {}; you may upload {} at most here.",
+            size(*has),
+            size(*max)
+        ),
+        TransferError::Io(_) => "The file could not be read or written on this device.".to_owned(),
+        TransferError::SourceChanged => "The file changed while it was uploaded.".to_owned(),
+        TransferError::PathInUse => {
+            "Another file is being saved to that place right now.".to_owned()
+        }
+        TransferError::BadAttachment => "This file cannot be downloaded.".to_owned(),
+        TransferError::HashMismatch | TransferError::Overrun | TransferError::Malformed => {
+            "What the party sent is not the file. Nothing was kept.".to_owned()
+        }
+        TransferError::Truncated | TransferError::Reset { .. } => {
+            "The party ended the transfer before the file was whole.".to_owned()
+        }
+        TransferError::Refused(error) => request_error_text(error),
+        TransferError::TimedOut => "Nothing moved for too long.".to_owned(),
+        TransferError::Disconnected => "The connection to the party ended.".to_owned(),
+    }
+}
+
+/// The sentence for a picture that cannot be the user's.
+pub fn picture_error_text(error: &PictureError) -> String {
+    match error {
+        PictureError::Empty | PictureError::Format | PictureError::Dimensions { .. } => {
+            "The picture could not be made into a profile picture.".to_owned()
+        }
+        PictureError::TooLarge { .. } => "The picture is too large to be kept.".to_owned(),
+        PictureError::Store => "It could not be saved on this device.".to_owned(),
+        PictureError::Request(error) => request_error_text(error),
+        PictureError::Upload(error) => transfer_error_text(error),
+    }
+}
+
+/// The size of a file: "812 B", "4.2 KB", "1.4 MB", "2.0 GB". A thousand
+/// and twenty-four bytes to the kilobyte, one digit behind the point.
+pub fn size(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    // Tenths of the unit, rounded down: a file is never shown larger than
+    // it is.
+    let mut tenths = u128::from(bytes) * 10 / 1024;
+    let mut unit = 0;
+    while tenths >= 10_240 && unit + 1 < UNITS.len() {
+        tenths /= 1024;
+        unit += 1;
+    }
+    format!("{}.{} {}", tenths / 10, tenths % 10, UNITS[unit])
+}
+
+/// The time of day of an instant: "18:41".
+pub fn clock(unix_ms: i64) -> String {
+    let in_day = unix_ms.rem_euclid(DAY);
+    format!("{:02}:{:02}", in_day / HOUR, in_day % HOUR / MINUTE)
+}
+
+/// The day an instant is in, counted from 1970-01-01.
+pub fn day_of(unix_ms: i64) -> i64 {
+    unix_ms.div_euclid(DAY)
+}
+
+/// The name of the day of an instant, as the rule above its first message
+/// says it: "Today", "Yesterday", or the date.
+pub fn day_label(now_ms: i64, unix_ms: i64) -> String {
+    match day_of(now_ms) - day_of(unix_ms) {
+        0 => "Today".to_owned(),
+        1 => "Yesterday".to_owned(),
+        _ => date(unix_ms),
+    }
+}
+
+/// When a message was sent, as a list of the header says it: the time of
+/// day for one of today, the date for an older one.
+pub fn day_or_clock(now_ms: i64, unix_ms: i64) -> String {
+    if day_of(now_ms) == day_of(unix_ms) {
+        clock(unix_ms)
+    } else {
+        date(unix_ms)
+    }
+}
+
 /// The short form of a fingerprint: its first eight bytes, in upper case:
 /// "5E:7A:91:C2:4D:3F:08:B1".
 pub fn short_fingerprint(fingerprint: &Fingerprint) -> String {
@@ -369,6 +517,55 @@ mod tests {
     use parties_perm::Permissions;
 
     use super::*;
+
+    #[test]
+    fn a_size_is_never_shown_larger_than_it_is() {
+        assert_eq!(size(0), "0 B");
+        assert_eq!(size(1023), "1023 B");
+        assert_eq!(size(1024), "1.0 KB");
+        assert_eq!(size(4_300), "4.1 KB");
+        assert_eq!(size(1024 * 1024 - 1), "1023.9 KB");
+        assert_eq!(size(1024 * 1024), "1.0 MB");
+        assert_eq!(size(1_468_006), "1.3 MB");
+        assert_eq!(size(3 * 1024 * 1024 * 1024), "3.0 GB");
+        assert_eq!(size(u64::MAX), "16777215.9 TB");
+    }
+
+    #[test]
+    fn a_day_has_a_name_and_a_message_a_time() {
+        // 2026-03-14 12:00:00 UTC.
+        let now = 1_773_446_400_000 + 12 * HOUR;
+        assert_eq!(clock(now), "12:00");
+        assert_eq!(clock(now + 41 * MINUTE + 59 * SECOND), "12:41");
+        assert_eq!(clock(-MINUTE), "23:59");
+        assert_eq!(day_label(now, now - 11 * HOUR), "Today");
+        assert_eq!(day_label(now, now - 13 * HOUR), "Yesterday");
+        assert_eq!(day_label(now, now - 2 * DAY), "12 Mar 2026");
+        assert_eq!(day_or_clock(now, now - HOUR), "11:00");
+        assert_eq!(day_or_clock(now, now - DAY), "13 Mar 2026");
+    }
+
+    #[test]
+    fn a_wait_of_slow_mode_is_said() {
+        assert_eq!(
+            chat_error_text(&ChatError::SlowMode {
+                retry_after: Duration::from_millis(11_200)
+            }),
+            "This channel is in slow mode. You can write again in 12 s."
+        );
+        assert_eq!(
+            chat_refused(
+                "load older messages",
+                &ChatError::Request(RequestError::TimedOut)
+            ),
+            "Could not load older messages. The party did not answer in time."
+        );
+        // What a server wrote is never part of the sentence.
+        let refused = ChatError::Request(RequestError::Invalid {
+            message: "TEXT OF A SERVER".to_owned(),
+        });
+        assert!(!chat_error_text(&refused).contains("SERVER"));
+    }
 
     #[test]
     fn dates_are_those_of_the_calendar() {

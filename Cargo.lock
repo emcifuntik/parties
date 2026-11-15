@@ -3286,12 +3286,14 @@ dependencies = [
 name = "parties-ui"
 version = "0.0.0"
 dependencies = [
+ "image",
  "lurq",
  "parties-audio",
  "parties-core",
  "parties-identity",
  "parties-perm",
  "parties-proto",
+ "parties-server",
  "parties-store",
  "parties-transport",
  "phosphor-svgs",

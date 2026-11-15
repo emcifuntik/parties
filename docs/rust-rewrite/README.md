@@ -49,8 +49,9 @@
 > voice room, its chat, its menu and its settings, Home, Settings, the join
 > flow and the first run; on fixture data, or fed by the engine through its
 > module `live`: Home, the join and trust flow, a party with its rooms and
-> members, who is speaking, devices and levels, the party's settings; the
-> chat, pictures and video have no source in the engine yet). A client
+> members, who is speaking, devices and levels, the party's settings, the
+> chat with its files, profile pictures and the ownership claim; video
+> has no source in the engine yet). A client
 > engine joins a real server process in the server's tests.
 > `apps/parties-desktop` is the client executable for Windows (`parties`):
 > it puts the engine, the client database, the audio devices and the

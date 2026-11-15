@@ -9,7 +9,10 @@
 //!
 //! [`room::RoomServer`] is the other server of the engine's tests, copied
 //! as well: it keeps voice rooms, answers by itself and forwards audio.
-//! [`sound`] makes tones for a virtual microphone.
+//! [`sound`] makes tones for a virtual microphone. [`real::RealServer`],
+//! copied too, is the real server in process: its world carries out every
+//! request, which is what the tests of the chat, of files, of pictures and
+//! of the ownership claim run against.
 //!
 //! The client is a [`Live`]: an engine with a database and a keystore in
 //! memory, behind a `LiveCore`. A test drives it through
@@ -22,6 +25,7 @@
 // Every test binary uses a different part of this module.
 #![allow(dead_code)]
 
+pub mod real;
 pub mod room;
 pub mod sound;
 
@@ -360,6 +364,10 @@ impl Peer {
     /// is nobody's script: it is put aside, unanswered, in
     /// [`Peer::microphone_requests`], and the next request is returned. A
     /// session without that track listens and does not send.
+    ///
+    /// The window also says by itself how far the user has read the chat
+    /// on show (`AckRead`) and that they type (`Typing`). Neither is a
+    /// test's script either: both are dropped, unanswered.
     pub async fn request(&mut self) -> ClientFrame {
         loop {
             let frame = soon(self.rx.next())
@@ -372,6 +380,7 @@ impl Peer {
                 {
                     self.microphone_requests.push(frame.request_id);
                 }
+                Some(v2::client_frame::Body::AckRead(_) | v2::client_frame::Body::Typing(_)) => {}
                 _ => return frame,
             }
         }
@@ -453,8 +462,9 @@ impl Peer {
         .await;
     }
 
-    /// The next bulk stream the client opens, with its request read.
-    pub async fn bulk(&mut self) -> BulkStream {
+    /// The next bulk stream the client opens, whatever it asks for, with
+    /// its request read.
+    pub async fn any_bulk(&mut self) -> BulkStream {
         let incoming = soon(self.connection.accept_stream())
             .await
             .expect("the connection is good");
@@ -470,6 +480,28 @@ impl Peer {
         BulkStream {
             request,
             writer: FrameWriter::new(send, FrameCodec::BULK),
+        }
+    }
+
+    /// The next bulk stream the client opens that a test's script is
+    /// about, with its request read.
+    ///
+    /// The window opens the chat of the channel it shows by itself, which
+    /// fetches a page of its history. That request is nobody's script: it
+    /// is answered here with a channel that has no messages, and the next
+    /// stream is returned. A script that never looks at a bulk stream
+    /// leaves the page unanswered, and the chat stays empty. A test about
+    /// the history takes its streams with [`Peer::any_bulk`].
+    pub async fn bulk(&mut self) -> BulkStream {
+        loop {
+            let stream = self.any_bulk().await;
+            if !matches!(
+                stream.request.body,
+                Some(v2::client_frame::Body::FetchHistory(_))
+            ) {
+                return stream;
+            }
+            stream.history(Vec::new(), true).await;
         }
     }
 
@@ -498,6 +530,23 @@ impl BulkStream {
                 .await
                 .expect("the bulk stream takes a frame");
         }
+    }
+
+    /// Answers a fetch of history with a page: `messages`, oldest first,
+    /// which reach the newest message of the channel, and `reached_start`
+    /// when nothing is older.
+    pub async fn history(mut self, messages: Vec<v2::Message>, reached_start: bool) {
+        let page = Response {
+            request_id: self.request.request_id,
+            status: None,
+            payload: Some(response::Payload::FetchHistory(v2::HistoryPage {
+                messages,
+                reached_start,
+                reached_end: true,
+            })),
+        };
+        self.send(&[page]).await;
+        self.finish();
     }
 
     /// Ends the result.
