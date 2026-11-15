@@ -665,7 +665,12 @@ impl Inner {
         model.dispatch(Command::AddPartyByAddress);
         // The address field of the dialog is a text input over this
         // signal: this is the link pasted into it.
-        model.join_address_signal().set(link);
+        model.join_address_signal().set(link.clone());
+        // The link names a host its author chose: the window is told not
+        // to ask that host anything before the user acts.
+        if let Some(core) = self.core() {
+            core.link_from_outside(&link);
+        }
     }
 
     /// The window's core finished a turn. Called inside the turn, from
@@ -769,11 +774,18 @@ const ATTENTION_PERIOD: Duration = Duration::from_millis(500);
 /// only then. The window keeps its focus to itself, and one that opened
 /// without the focus believes it has it, so the shell asks the system,
 /// twice a second, and says so when the answer changed.
+///
+/// It also tells `live` whether the window is on the screen at all
+/// ([`LiveCore::set_shown`]): the saved parties are asked how they are
+/// only while Home is on show in a window somebody can see. A window in
+/// the tray, or a minimised one, asks nobody anything; one that is on a
+/// second monitor without the focus still does.
 async fn attend(inner: Weak<Inner>) {
     let mut tick = tokio::time::interval(ATTENTION_PERIOD);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // What the core assumes until it is told.
     let mut attended = true;
+    let mut shown = true;
     loop {
         tick.tick().await;
         let Some(inner) = inner.upgrade() else {
@@ -785,6 +797,13 @@ async fn attend(inner: Weak<Inner>) {
         {
             attended = now;
             core.set_attended(now);
+        }
+        let visible = inner.window.is_visible();
+        if visible != shown
+            && let Some(core) = inner.core()
+        {
+            shown = visible;
+            core.set_shown(visible);
         }
     }
 }

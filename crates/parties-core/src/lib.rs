@@ -11,7 +11,8 @@
 //! video. With them a client without a window can sit in a voice room,
 //! send its microphone and hear the others, share a screen or a camera
 //! there and watch the streams of the others, read and write the chat of a
-//! channel, search it, send and fetch files, and show profile pictures.
+//! channel, search it, send and fetch files, and show profile pictures. A
+//! fifth, small one asks servers how they are without connecting to them.
 //!
 //! | Module | Document, section | What it holds |
 //! |---|---|---|
@@ -26,6 +27,7 @@
 //! | [`video`] | 08, 2 and 5; 03, 6.3 | [`VideoControl`], which is [`Engine::video`]: what can be shared, sharing and watching, the picture slots ([`VideoFrames`]). [`VideoHost`]: where sources and codecs come from. The pure parts: the state machine of a share, the subscriptions, the routing of frames |
 //! | `voice` (private) | 03, 6; 08, 2 | The decisions of the voice path as pure logic: the owner of the microphone, the gating table, speaking with hysteresis, the datagram backlog gate, loss and order |
 //! | [`request`] | 03, 5.1, 5.4 and 7 | [`Request`] and [`BulkRequest`]: every request of the protocol with its typed result |
+//! | [`query`] | 03, 8; 04, 2 | [`QueryControl`], which is [`Engine::queries`]: how the saved parties are that the engine is not connected to, while somebody looks at them ([`QueryState`], [`Reach`]), and one-off queries for an address the user named ([`Lookups`]). [`QueryPolicy`]: its times |
 //! | [`reconnect`] | 08, 2; 03, 10 | [`Reconnect`]: backoff and flap guard as a pure state machine, keyed off close codes |
 //! | [`platform`] | 08, 2 | [`PlatformServices`]: the seam to the shell, with the audio devices and the video host |
 //! | [`error`] | 02, 7 | [`RequestError`] (the status codes, typed), [`ConnectError`] |
@@ -184,6 +186,40 @@
 //!   ([`VideoStream::viewers`]), and per stream the statistics of its
 //!   diagnostics card ([`SessionReader::video_diagnostics`]).
 //!
+//! # Server query
+//!
+//! A server answers one small signed datagram about itself to anybody who
+//! asks, without a connection: its name, and when its operator allows it
+//! how many are signed in, how many it admits and whether a new identity
+//! needs a join credential
+//! (`docs/rust-rewrite/03-protocol-v2.md` section 8).
+//!
+//! - **Two things are asked, and nothing else.** The saved parties the
+//!   engine has no session with, while the host says that somebody looks
+//!   at them ([`QueryControl::set_watching`]); and an address the user
+//!   named, once ([`Lookups::ask`]). An engine that is not told that
+//!   somebody looks sends nothing.
+//! - **What the saved parties answered is state**
+//!   ([`QueryState::parties`]): online with what the party told, silent,
+//!   or answered with another key. A party the engine has a session with
+//!   has no row: the session knows more.
+//! - **An answer is trusted as far as its signature goes.** A saved party
+//!   is asked with the key pinned for it, and only an answer that key
+//!   signed is the party's ([`Reach::Online`]); anything else that
+//!   answers at its address is [`Reach::WrongKey`], and nothing it said
+//!   is kept. A party without a pin is not asked. An address without a
+//!   key gets an answer nobody vouches for
+//!   ([`ServerAnswer::verified`]): a line of text for a dialog, which
+//!   pins nothing and stores nothing. The name in an answer is handed out
+//!   only when it is a server's name by the rules of the protocol.
+//! - **Bounded and paced** ([`limits`], "Server query"): so many queries
+//!   under way, one a party a period, less and less often for a party
+//!   that does not answer, a timeout, answers that expire, and so many
+//!   lookups a minute for one dialog. The request is the protocol's 512
+//!   bytes, an answer is taken only from the address asked and only with
+//!   the token of its query, and a name is resolved on the blocking pool
+//!   in bounded time.
+//!
 //! # Example
 //!
 //! ```no_run
@@ -303,7 +339,14 @@
 //! - Hardware keys and keys in a passkey that is not unlocked on this
 //!   device: the session signs in with the software key of the identity.
 //! - The identity level: the counter of `Authenticate` is sent as 0.
-//! - The server query and the server browser.
+//! - Of the server query: a browser of servers nobody named (the query
+//!   asks the parties the user saved and the addresses they name; nothing
+//!   lists others); asking a party the engine has a session with that is
+//!   disconnected for good; keeping the name a verified answer carries on
+//!   the party's record, which a connect does; verifying an unverified
+//!   answer afterwards against the key the user accepts when they
+//!   connect, for which the transport would have to hand out the
+//!   signature.
 
 #![warn(missing_docs)]
 
@@ -315,6 +358,7 @@ pub mod error;
 pub mod limits;
 pub mod pictures;
 pub mod platform;
+pub mod query;
 pub mod reconnect;
 pub mod request;
 pub mod session;
@@ -352,6 +396,10 @@ pub use parties_transport::handshake::client::LocalToken;
 pub use parties_transport::handshake::client::OwnerClaimToken;
 pub use pictures::{Picture, PictureError, PictureHash, PictureLookup, PictureUpdate};
 pub use platform::{HeadlessPlatform, PlatformServices};
+pub use query::{
+    Lookups, QueryControl, QueryCounters, QueryFailure, QueryPolicy, QueryState, Reach,
+    ServerAnswer, ServerDetails,
+};
 pub use reconnect::{Reconnect, ReconnectPolicy};
 pub use request::{BulkRequest, Request};
 pub use session::{ChangeStream, SessionHandle, SessionReader, Update};

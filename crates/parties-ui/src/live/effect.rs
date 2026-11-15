@@ -4,12 +4,12 @@
 
 use parties_core::video::{Codec, Scale};
 use parties_core::{
-    AudioSettings, ChatError, ChatMessage, KeyChange, RequestError, ShareEnd,
+    AudioSettings, ChatError, ChatMessage, KeyChange, RequestError, ServerAnswer, ShareEnd,
     ShareKind as VideoKind, ShareSettings, ShareSource, ShareTargets, TransferError, VideoError,
 };
 use parties_identity::{PublicKey, Zeroizing};
 use parties_proto::v2;
-use parties_store::Settings;
+use parties_store::{PartyAddress, Settings};
 
 use super::source::SessionKey;
 use crate::model::{Picture, PictureCrop};
@@ -133,6 +133,10 @@ pub enum Effect {
         session: SessionKey,
         kind: VideoKind,
     },
+    /// Tell the engine whether somebody looks at the saved parties: Home
+    /// came on show, or left it. The engine asks them how they are only
+    /// while somebody does.
+    WatchParties(bool),
 }
 
 impl Effect {
@@ -158,6 +162,7 @@ impl Effect {
                 | Self::SetUserVolume { .. }
                 | Self::SetUserMuted { .. }
                 | Self::UpdateShare { .. }
+                | Self::WatchParties(_)
         ) || matches!(self, Self::Chat(ask) if ask.call.in_order())
     }
 
@@ -251,6 +256,36 @@ impl core::fmt::Debug for JoinTarget {
             .field("accepted_key", &self.accepted_key)
             .finish_non_exhaustive()
     }
+}
+
+/// The party the address field of the join dialog names, to ask how it
+/// is before the user connects.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lookup {
+    /// What the field holds, trimmed: what an answer is matched with.
+    pub text: String,
+    /// Where the party is asked.
+    pub address: PartyAddress,
+    /// The key a join link brought: an answer counts only when it signed
+    /// it. `None` for a typed address: nobody vouches for its answer.
+    pub key: Option<PublicKey>,
+    /// Which time this is that the dialog asks: the same address is asked
+    /// about anew after the line about it was taken away
+    /// ([`ViewState::join_asks`](super::view::ViewState::join_asks)).
+    pub serial: u32,
+}
+
+/// What became of asking the party the join dialog names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Looked {
+    /// It is being asked.
+    Looking,
+    /// It answered. Without a key (a typed address) the answer is whatever
+    /// answers there says about itself: text for one line of the dialog,
+    /// and nothing else.
+    Found(ServerAnswer),
+    /// Nothing answered there, or not the party the link names.
+    Nobody,
 }
 
 /// The chat that is open in the window: the channel, and the session it
@@ -660,6 +695,9 @@ pub enum Outcome {
     /// A stream on show delivers pictures the window cannot draw: they
     /// live on the graphics card.
     Undrawable { own: bool },
+    /// The party the join dialog names was asked how it is: `address` is
+    /// the text of the field it was asked for.
+    Looked { address: String, found: Looked },
     /// The queue of effects is full: nothing of the command was done.
     Busy,
     /// Time passed.

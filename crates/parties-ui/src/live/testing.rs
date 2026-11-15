@@ -314,6 +314,7 @@ pub fn sources(parties: Vec<(u64, &str, Option<PartyData>)>) -> Sources {
         },
         sessions,
         audio: super::source::AudioData::silent(),
+        reach: BTreeMap::new(),
     }
 }
 

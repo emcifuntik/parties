@@ -13,6 +13,7 @@
 
 mod admin;
 mod chat;
+mod lookup;
 mod picks;
 mod settle;
 mod video;
@@ -23,6 +24,7 @@ use parties_store::Settings;
 use parties_store::settings as stored;
 
 pub use self::chat::{chat_changed, chat_upkeep, in_view, wanted_chat};
+pub use self::lookup::{join_upkeep, parties_watched, wanted_lookup, watch_effect};
 pub use self::settle::{sessions_changed, settle};
 pub use self::video::{
     settings_changed, shown_streams, stats_in_view, stream_upkeep, wanted_stream,
@@ -310,6 +312,10 @@ fn connect(view: &mut ViewState, sources: &Sources, party: u64) -> Vec<Effect> {
 fn open_join(view: &mut ViewState, sources: &Sources, code: String) {
     view.join_stash = None;
     view.accepted_key = None;
+    view.join_line = None;
+    // A new dialog asks anew, also about an address the last one held.
+    view.join_asks = view.join_asks.wrapping_add(1);
+    view.join_link = None;
     view.join = Some(JoinDialog {
         address: String::new(),
         server: JoinServer::Unknown,
@@ -321,13 +327,15 @@ fn open_join(view: &mut ViewState, sources: &Sources, code: String) {
 
 /// "Continue" of the join dialog: connect to what it holds.
 fn continue_join(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
+    if view.joining {
+        // One attempt at a time. The line of the dialog does not say so:
+        // it also reads "looking" while the address is only asked about,
+        // which holds nobody up.
+        return Vec::new();
+    }
     let Some(dialog) = &mut view.join else {
         return Vec::new();
     };
-    if dialog.server == JoinServer::Looking {
-        // One attempt at a time.
-        return Vec::new();
-    }
     let address = dialog.address.trim().to_owned();
     if address.is_empty() {
         dialog.error = Some("Enter the address of the party, or paste a join link.".to_owned());
@@ -1567,6 +1575,8 @@ pub fn route(
 
 #[cfg(test)]
 mod chat_tests;
+#[cfg(test)]
+mod lookup_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

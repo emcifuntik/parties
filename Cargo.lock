@@ -3116,6 +3116,7 @@ name = "parties-core"
 version = "0.0.0"
 dependencies = [
  "assert_no_alloc",
+ "getrandom 0.4.3",
  "parties-audio",
  "parties-encdec",
  "parties-identity",

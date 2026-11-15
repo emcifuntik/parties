@@ -45,6 +45,10 @@ tokio = { version = "1.44", default-features = false, features = ["fs", "io-util
 # against its attachment and of a profile picture against the hash it was
 # asked for by.
 sha2 = { version = "0.11", default-features = false }
+# The operating system's random numbers (MIT OR Apache-2.0): the token of a
+# server query, which ties an answer to its request. Nothing here makes a
+# key with it.
+getrandom = { version = "0.4", default-features = false }
 # Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
 thiserror = { version = "2", default-features = false, features = ["std"] }
 # Structured logging (MIT), as section 7 of the same document asks: failures

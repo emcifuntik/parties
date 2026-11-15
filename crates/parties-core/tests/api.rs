@@ -5,9 +5,9 @@
 mod support;
 
 use parties_core::{
-    ChangeStream, Connect, Engine, ServerRef, SessionHandle, SessionReader, SessionState,
-    ShareKind, ShareSettings, ShareSource, StateReader, TrustPrompt, VideoControl,
-    VideoDiagnostics, VideoFrames,
+    ChangeStream, Connect, Engine, Lookups, QueryControl, QueryState, ServerRef, SessionHandle,
+    SessionReader, SessionState, ShareKind, ShareSettings, ShareSource, StateReader, TrustPrompt,
+    VideoControl, VideoDiagnostics, VideoFrames,
 };
 use parties_proto::v2;
 use support::{Client, TestServer, snapshot, soon};
@@ -29,6 +29,11 @@ async fn the_engine_is_shared_between_threads_and_its_futures_are_spawned() {
     is_send_and_sync::<VideoControl>();
     is_send_and_sync::<VideoFrames>();
     is_send_and_sync::<VideoDiagnostics>();
+    // A window follows what the saved parties answered, and its join
+    // dialog asks about an address, from tasks of its own.
+    is_send_and_sync::<QueryControl>();
+    is_send_and_sync::<QueryState>();
+    is_send_and_sync::<Lookups>();
 
     let server = TestServer::start(1, snapshot("Night Shift"));
     let client = Client::new(9);
@@ -72,4 +77,8 @@ async fn the_engine_is_shared_between_threads_and_its_futures_are_spawned() {
     is_send(&video.watch(session, 1));
     is_send(&video.unwatch(session, 1));
     is_send(&reader.video_diagnostics_changed());
+    let mut queries = client.engine.queries();
+    is_send(&queries.changed());
+    let mut lookups = queries.lookups();
+    is_send(&lookups.ask(server.party_address(), None));
 }

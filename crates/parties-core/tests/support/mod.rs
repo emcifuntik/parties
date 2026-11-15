@@ -23,6 +23,7 @@
 #![allow(dead_code)]
 
 pub mod chat;
+pub mod query;
 pub mod real;
 pub mod room;
 pub mod sound;

@@ -223,6 +223,10 @@ pub trait WindowControl: Send + Sync {
     /// Whether the window is the one the user is looking at.
     fn is_in_front(&self) -> bool;
 
+    /// Whether the window is on the screen: shown and not minimised,
+    /// whether or not it is in front. A window in the tray is not.
+    fn is_visible(&self) -> bool;
+
     /// Whether a point of the screen is on a monitor that is plugged in.
     fn on_screen(&self, x: i32, y: i32) -> bool;
 
@@ -637,6 +641,10 @@ pub mod fake {
 
         fn is_in_front(&self) -> bool {
             self.in_front.load(Ordering::Acquire)
+        }
+
+        fn is_visible(&self) -> bool {
+            self.visible.load(Ordering::Acquire)
         }
 
         fn on_screen(&self, x: i32, y: i32) -> bool {

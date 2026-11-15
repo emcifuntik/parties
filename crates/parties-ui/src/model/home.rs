@@ -39,7 +39,10 @@ pub enum PartyLink {
     },
     /// It answers the server query; the client is not connected to it.
     Reachable {
-        online: u32,
+        /// How many are signed in; `None` when the party keeps that to its
+        /// members.
+        online: Option<u32>,
+        /// How many it admits; 0 when it has no limit or does not tell.
         capacity: u32,
         latency_ms: u32,
     },
@@ -172,7 +175,9 @@ pub enum JoinServer {
     /// A party answers there.
     Found {
         name: String,
-        online: u32,
+        /// How many are signed in; `None` when the party keeps that to its
+        /// members.
+        online: Option<u32>,
         /// It only admits new members with a join code.
         needs_code: bool,
     },
@@ -208,7 +213,7 @@ mod tests {
     #[test]
     fn a_party_is_online_when_it_answers() {
         let online = PartyLink::Reachable {
-            online: 7,
+            online: Some(7),
             capacity: 32,
             latency_ms: 41,
         };

@@ -177,6 +177,17 @@ impl WindowControl for SystemWindow {
         }
     }
 
+    fn is_visible(&self) -> bool {
+        #[cfg(windows)]
+        {
+            windows::win32::own_window_visible(parties_ui::window::TITLE)
+        }
+        #[cfg(not(windows))]
+        {
+            true
+        }
+    }
+
     fn on_screen(&self, x: i32, y: i32) -> bool {
         #[cfg(windows)]
         {
@@ -364,5 +375,8 @@ mod tests {
         window.hide();
         window.quit();
         assert!(!window.is_in_front());
+        // Where the system can say, a window that is not there is not on
+        // the screen.
+        assert_eq!(window.is_visible(), !cfg!(windows));
     }
 }

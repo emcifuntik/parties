@@ -4,7 +4,10 @@ use core::time::Duration;
 use std::sync::Arc;
 
 use parties_core::video::Codec;
-use parties_core::{ConnectionState, DisconnectReason, ShareKind as VideoKind, VideoStream};
+use parties_core::{
+    ConnectionState, DisconnectReason, Reach, ServerAnswer, ServerDetails, ShareKind as VideoKind,
+    VideoStream,
+};
 use parties_perm::Permissions;
 use parties_proto::v2::{self, ChannelKind, TrackKind, overwrite::Target};
 
@@ -82,6 +85,150 @@ fn a_party_of_the_database_without_a_session_is_offline_on_home() {
     assert!(state.voice_rooms.is_empty() && state.text_channels.is_empty());
     assert_eq!(state.me.name, "Mila");
     assert_eq!(state.me.user, UserId(0));
+}
+
+/// What a party answered to the server query, signed by its pinned key.
+fn answered(details: Option<ServerDetails>) -> Reach {
+    Reach::Online(ServerAnswer {
+        name: "Night Shift".to_owned(),
+        details,
+        round_trip: Duration::from_millis(41),
+        verified: true,
+        compatible: true,
+    })
+}
+
+#[test]
+fn a_saved_party_that_answers_is_online_on_home_with_what_it_tells() {
+    let mut sources = sources(vec![
+        (1, "Night Shift", None),
+        (2, "Old Guild", None),
+        (3, "Cinema Sunday", None),
+        (4, "Quiet Corner", None),
+    ]);
+    // One tells everything, one keeps its numbers to its members, one has
+    // no limit, and one was not asked.
+    sources.reach.insert(
+        1,
+        answered(Some(ServerDetails {
+            users: 7,
+            capacity: 32,
+            needs_join_credential: true,
+        })),
+    );
+    sources.reach.insert(2, answered(None));
+    sources.reach.insert(
+        3,
+        answered(Some(ServerDetails {
+            users: 2,
+            capacity: 0,
+            needs_join_credential: false,
+        })),
+    );
+
+    let state = project(&sources, &ViewState::new(true, "Mila"), NOW);
+
+    let cards = &state.home.parties;
+    assert_eq!(
+        cards[0].link,
+        PartyLink::Reachable {
+            online: Some(7),
+            capacity: 32,
+            latency_ms: 41
+        }
+    );
+    assert!(cards[0].locked, "the party said that it needs a join code");
+    assert_eq!(
+        cards[1].link,
+        PartyLink::Reachable {
+            online: None,
+            capacity: 0,
+            latency_ms: 41
+        }
+    );
+    assert!(!cards[1].locked, "it did not say");
+    assert_eq!(
+        cards[2].link,
+        PartyLink::Reachable {
+            online: Some(2),
+            capacity: 0,
+            latency_ms: 41
+        }
+    );
+    assert!(matches!(cards[3].link, PartyLink::Offline { .. }));
+    // The name of a card is the one on record: an answer is asked for how
+    // the party is, not for what it is called.
+    assert_eq!(cards[0].name, "Night Shift");
+    assert_eq!(cards[1].name, "Old Guild");
+    assert!(cards.iter().all(|card| card.rooms.is_empty()));
+}
+
+#[test]
+fn a_party_that_is_silent_or_answers_with_another_key_is_not_online() {
+    let mut sources = sources(vec![(1, "Night Shift", None), (2, "Old Guild", None)]);
+    sources.client.parties[0].last_connected_ms = Some(NOW - 3 * 86_400_000);
+    sources.reach.insert(1, Reach::Silent);
+    // Somebody answers at the address of the second party, and not with
+    // its key: nothing of that is the party's state.
+    sources.reach.insert(2, Reach::WrongKey);
+
+    let state = project(&sources, &ViewState::new(true, "Mila"), NOW);
+
+    let cards = &state.home.parties;
+    assert_eq!(
+        cards[0].link,
+        PartyLink::Offline {
+            last_seen: "3 days ago".to_owned()
+        }
+    );
+    assert_eq!(
+        cards[1].link,
+        PartyLink::Offline {
+            last_seen: "never".to_owned()
+        }
+    );
+    assert!(
+        cards
+            .iter()
+            .all(|card| !card.locked && !card.link.is_online())
+    );
+}
+
+#[test]
+fn a_session_says_how_its_party_is_whatever_a_query_answered() {
+    let mut sources = one_party();
+    // An answer from before the client connected, which has not run out
+    // yet.
+    sources.reach.insert(
+        1,
+        answered(Some(ServerDetails {
+            users: 99,
+            capacity: 100,
+            needs_join_credential: true,
+        })),
+    );
+    let view = ViewState::new(true, "Mila");
+    let state = project(&sources, &view, NOW);
+    assert_eq!(
+        state.home.parties[0].link,
+        PartyLink::Connected {
+            online: 2,
+            capacity: 2,
+            latency_ms: 0
+        }
+    );
+    assert!(!state.home.parties[0].locked);
+
+    // A party that is being connected to says so, answer or not.
+    let mut sources = super::super::testing::sources(vec![(1, "Night Shift", None)]);
+    sources.reach.insert(1, answered(None));
+    let mut view = ViewState::new(true, "Mila");
+    view.connecting.insert(1);
+    let state = project(&sources, &view, NOW);
+    assert_eq!(
+        state.home.parties[0].link,
+        PartyLink::Reconnecting { attempt: 1 }
+    );
 }
 
 #[test]

@@ -139,6 +139,18 @@ pub fn own_window_in_front(title: &str) -> bool {
     }
 }
 
+/// Whether the client's window is on the screen: visible and not
+/// minimised, whichever window is in front.
+#[must_use]
+pub fn own_window_visible(title: &str) -> bool {
+    let Some(window) = own_window(title) else {
+        return false;
+    };
+    // SAFETY: both calls take a handle `own_window` just returned and fail
+    // cleanly (they answer "no") when it is no longer a window.
+    unsafe { IsWindowVisible(window) != 0 && IsIconic(window) == 0 }
+}
+
 /// Whether a point of the virtual screen is on a monitor.
 #[must_use]
 pub fn point_on_monitor(x: i32, y: i32) -> bool {

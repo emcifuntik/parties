@@ -266,7 +266,7 @@ fn party_row(tokens: &Tokens, model: &ShellModel, party: &PartyCard) -> Column {
                 .child(name_line)
                 .child(text(TextRole::Detail, tokens.text_muted, &party.address)),
         )
-        .child(link_state(tokens, &party.link))
+        .child(link_state(tokens, party))
         .child(button);
 
     let mut row = Column::new()
@@ -303,20 +303,31 @@ fn party_row(tokens: &Tokens, model: &ShellModel, party: &PartyCard) -> Column {
 }
 
 /// The state column of a party row: a dot, the state and one detail.
-fn link_state(tokens: &Tokens, link: &PartyLink) -> Row {
-    let (dot, state, state_color, detail) = match link {
+fn link_state(tokens: &Tokens, party: &PartyCard) -> Row {
+    let (dot, state, state_color, detail) = match &party.link {
         PartyLink::Connected {
-            online,
-            capacity,
-            latency_ms,
-        }
-        | PartyLink::Reachable {
             online,
             capacity,
             latency_ms,
         } => (
             tokens.online,
             format!("{online} of {capacity} online"),
+            tokens.text,
+            format!("{latency_ms} ms"),
+        ),
+        // What the party answered to the server query: it may keep its
+        // numbers to its members, and it may have no limit.
+        PartyLink::Reachable {
+            online,
+            capacity,
+            latency_ms,
+        } => (
+            tokens.online,
+            match (online, capacity) {
+                (Some(online), 0) => format!("{online} online"),
+                (Some(online), capacity) => format!("{online} of {capacity} online"),
+                (None, _) => "Online".to_owned(),
+            },
             tokens.text,
             format!("{latency_ms} ms"),
         ),
@@ -346,7 +357,10 @@ fn link_state(tokens: &Tokens, link: &PartyLink) -> Row {
         .child(
             Column::new()
                 .spacing(1.0)
-                .child(text(TextRole::Label, state_color, &state))
+                .child(
+                    text(TextRole::Label, state_color, &state)
+                        .id(format!("party-state-{}", party.id.0)),
+                )
                 .child(text(TextRole::Caption, tokens.text_muted, &detail)),
         )
 }

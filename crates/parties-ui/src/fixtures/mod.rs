@@ -173,7 +173,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
                     PartyIcon::Film,
                     "cinema.example.org:7800",
                     PartyLink::Reachable {
-                        online: 7,
+                        online: Some(7),
                         capacity: 32,
                         latency_ms: 41,
                     },
@@ -851,7 +851,7 @@ pub fn glass_join(pictures: &Pictures) -> ShellState {
         address: "night.example.org:7800".to_owned(),
         server: JoinServer::Found {
             name: "Night Shift".to_owned(),
-            online: 12,
+            online: Some(12),
             needs_code: true,
         },
         code: "K7QMD4XR2P".to_owned(),

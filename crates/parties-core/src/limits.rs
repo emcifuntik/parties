@@ -106,6 +106,25 @@
 //! | [`MAX_QUEUED_VIDEO_REQUESTS`] | A track or a subscription that is given back beyond it is not told to the server, which ends both with the room |
 //! | [`MAX_GIVE_BACK_ATTEMPTS`], [`GIVE_BACK_RETRY_MIN`], [`GIVE_BACK_RETRY_MAX`] | A track or a subscription the server said to give back later is given back after the time it named, within these bounds, and at most this often. After that the server keeps it until the session leaves its room |
 //! | [`VIDEO_TICK`], [`VIDEO_DIAGNOSTICS_INTERVAL`] | The pipelines get the connection's statistics this often, and the diagnostics of the video are published at most this often |
+//!
+//! # Server query
+//!
+//! The times are the defaults of [`QueryPolicy`](crate::QueryPolicy), which
+//! an engine may be given others of ([`EngineConfig::queries`](crate::EngineConfig::queries)).
+//!
+//! | Bound | What happens when it is reached |
+//! |---|---|
+//! | [`MAX_POLLED_PARTIES`] | Saved parties beyond it, in the order of the list, are not asked and have no row in [`QueryState::parties`](crate::QueryState::parties) |
+//! | [`MAX_QUERIES_IN_FLIGHT`] | A query that is due, of a saved party or of a lookup, waits until one that is under way has ended. A name the system is still resolving after its query gave up keeps its place until the system answers, so no more than this many names are ever being resolved |
+//! | [`QUERY_PERIOD`] | A saved party is asked at most this often, whatever the host does: one that answered is asked again this long after it was asked |
+//! | [`QUERY_BACKOFF_MAX`] | A party that does not answer is asked again after [`QUERY_PERIOD`], then after twice as long each time, and never later than this |
+//! | [`QUERY_TIMEOUT`] | The query ends without an answer ([`QueryFailure::NoAnswer`](crate::QueryFailure::NoAnswer)) and its socket is closed: an answer that comes later reaches nobody |
+//! | [`QUERY_RESOLVE_TIMEOUT`] | A name that has not resolved by then counts as a party that does not answer |
+//! | [`QUERY_ANSWER_LIFETIME`] | An answer is not held longer. While the party is still asked and stays silent it turns into [`Reach::Silent`](crate::Reach::Silent); otherwise the row is removed and nothing is known |
+//! | [`QUERY_SILENCE_LIFETIME`] | What is known of a party that did not answer, or answered with another key, is forgotten after this long without news: the row is removed |
+//! | [`QUERY_REPLY_BYTES`] | The most of one datagram that is read as an answer. A longer datagram is not an answer: it is cut and does not verify, or the system refuses to hand it out, which ends the query without an answer |
+//! | [`QUERY_NAME_CHARS`] | A name in an answer that is longer, or that breaks another rule of a server's name, is not handed out: the answer has no name |
+//! | [`MAX_LOOKUPS_PER_MINUTE`] | The next query of the same [`Lookups`](crate::Lookups) waits until the oldest of the last ones is a minute old |
 
 use core::time::Duration;
 
@@ -420,3 +439,54 @@ pub const VIDEO_TICK: Duration = Duration::from_millis(100);
 /// How often the diagnostics of a session's video are sampled and
 /// published. The pipelines publish their own statistics every 250 ms.
 pub const VIDEO_DIAGNOSTICS_INTERVAL: Duration = Duration::from_millis(500);
+
+// ---------------------------------------------------------------------
+// Server query
+// ---------------------------------------------------------------------
+
+/// How many saved parties are asked how they are. The client database
+/// holds up to 256; a list that long is not looked at as a whole.
+pub const MAX_POLLED_PARTIES: usize = 64;
+
+/// How many server queries are under way at once, those of the saved
+/// parties and those of the lookups together.
+pub const MAX_QUERIES_IN_FLIGHT: usize = 8;
+
+/// How often a saved party that answers is asked. The 1.x client asked
+/// every 3 s; a server answers one source twice a second
+/// (`docs/rust-rewrite/03-protocol-v2.md` section 8), and several clients
+/// may share one address.
+pub const QUERY_PERIOD: Duration = Duration::from_secs(5);
+
+/// The longest wait between two queries of a party that does not answer.
+pub const QUERY_BACKOFF_MAX: Duration = Duration::from_secs(60);
+
+/// How long a query waits for its answer. The 1.x client waited 800 ms; a
+/// round trip over a bad link takes longer.
+pub const QUERY_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// How long the name of a host may take to resolve before a query.
+pub const QUERY_RESOLVE_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// How long an answer is held: three periods, so that two queries in a row
+/// whose datagrams were lost do not turn a party off.
+pub const QUERY_ANSWER_LIFETIME: Duration = Duration::from_secs(15);
+
+/// How long it is held that a party did not answer: longer than the longest
+/// wait between two queries, so that a party that stays silent stays known
+/// as silent while it is asked.
+pub const QUERY_SILENCE_LIFETIME: Duration = Duration::from_secs(75);
+
+/// The most bytes of a datagram that are read as an answer: twice the
+/// longest reply of this version of the protocol, the room the transport
+/// leaves for fields of a later minor version
+/// (`parties_transport::query_server`).
+pub const QUERY_REPLY_BYTES: usize = 2 * parties_proto::query::MAX_REPLY_LEN;
+
+/// The longest name an answer hands out, in characters: the longest name
+/// of a server (`docs/rust-rewrite/03-protocol-v2.md` section 9, "Text").
+pub const QUERY_NAME_CHARS: usize = parties_proto::limits::MAX_NAME_CHARS;
+
+/// How many queries one [`Lookups`](crate::Lookups) sends in a minute: the
+/// join dialog of a window, whatever is typed into it.
+pub const MAX_LOOKUPS_PER_MINUTE: usize = 20;

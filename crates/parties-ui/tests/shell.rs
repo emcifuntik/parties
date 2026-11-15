@@ -11,8 +11,8 @@ use parties_ui::{
         self, CHANNEL_CLIPS, CHANNEL_OFF_TOPIC, NIGHT_SHIFT, PARTY_OLD_GUILD, Pictures, USER_TUXICK,
     },
     model::{
-        AppSwitch, CenterView, CodecChoice, HotkeyAction, InputMode, JoinDialog, PartyLink,
-        Presence, SettingsPage, StreamSource, UpdateChannel, View, VoiceBlockMenu,
+        AppSwitch, CenterView, CodecChoice, HotkeyAction, InputMode, JoinDialog, JoinServer,
+        PartyLink, Presence, SettingsPage, StreamSource, UpdateChannel, View, VoiceBlockMenu,
     },
     theme::{LightId, Tokens},
 };
@@ -1253,6 +1253,70 @@ fn the_join_dialog_sits_in_the_middle_over_a_scrim() {
     // All ten are typed: the last box is the active one.
     assert_eq!(shell.tree.get_elements_by_class_name("active").len(), 1);
     assert!(!shell.exists("join-error"));
+}
+
+#[test]
+fn the_line_of_the_join_dialog_says_what_the_party_told_and_no_more() {
+    let line = |server: JoinServer| {
+        let mut state = fixtures::glass_join(&Pictures::none());
+        state.join.as_mut().expect("the dialog").server = server;
+        Harness::with(state).text("join-server")
+    };
+    let found = |online: Option<u32>, needs_code: bool| JoinServer::Found {
+        name: "Night Shift".to_owned(),
+        online,
+        needs_code,
+    };
+    // A party may keep how many are there to its members.
+    assert_eq!(line(found(None, false)), "Night Shift");
+    assert_eq!(line(found(None, true)), "Night Shift, needs a join code");
+    assert_eq!(line(found(Some(0), false)), "Night Shift \u{b7} 0 online");
+    assert_eq!(
+        line(found(Some(3), true)),
+        "Night Shift \u{b7} 3 online, needs a join code"
+    );
+    // The name is text of whoever answered: it is drawn as it is.
+    assert_eq!(
+        line(JoinServer::Found {
+            name: "<b>{name}</b> %s".to_owned(),
+            online: None,
+            needs_code: false,
+        }),
+        "<b>{name}</b> %s"
+    );
+    assert_eq!(line(JoinServer::Looking), "Looking for the party\u{2026}");
+    assert_eq!(
+        line(JoinServer::Unreachable),
+        "No party answers at this address."
+    );
+    assert_eq!(line(JoinServer::Unknown), "Type the address of the party.");
+}
+
+#[test]
+fn a_party_that_answers_says_on_home_what_it_told() {
+    let state_of = |link: PartyLink| {
+        let mut state = fixtures::glass_home(&Pictures::none());
+        state.home.parties[1].link = link;
+        let mut shell = Harness::with(state);
+        shell.text("party-state-2")
+    };
+    let answers = |online: Option<u32>, capacity: u32| PartyLink::Reachable {
+        online,
+        capacity,
+        latency_ms: 41,
+    };
+    assert_eq!(state_of(answers(Some(7), 32)), "7 of 32 online");
+    // A party without a limit, and one that keeps its numbers to its
+    // members.
+    assert_eq!(state_of(answers(Some(7), 0)), "7 online");
+    assert_eq!(state_of(answers(None, 0)), "Online");
+    assert_eq!(state_of(answers(None, 32)), "Online");
+    assert_eq!(
+        state_of(PartyLink::Offline {
+            last_seen: "3 days ago".to_owned()
+        }),
+        "Offline"
+    );
 }
 
 #[test]

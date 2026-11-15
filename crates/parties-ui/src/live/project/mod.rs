@@ -11,7 +11,7 @@ mod chat;
 mod party;
 mod video;
 
-use parties_core::ConnectionState;
+use parties_core::{ConnectionState, Reach};
 use parties_proto::v2::ChannelKind;
 use parties_store::settings as stored;
 
@@ -194,7 +194,19 @@ fn locked(data: &PartyData) -> bool {
     )
 }
 
-fn link(session: Option<&SessionSource>, view: &ViewState, party: u64, last: String) -> PartyLink {
+/// How the client stands with a party. A session says so itself; of a
+/// party without one, what it answered to the server query (`reach`) says
+/// whether it is there. Only an answer the party's pinned key signed is
+/// kept as an answer: a party that is silent, one that was not asked, and
+/// one at whose address somebody else answers are all shown as a party
+/// that does not answer.
+fn link(
+    session: Option<&SessionSource>,
+    view: &ViewState,
+    party: u64,
+    reach: Option<&Reach>,
+    last: String,
+) -> PartyLink {
     match session.map(|session| &session.data) {
         Some(data) => match &data.connection {
             ConnectionState::Connected => PartyLink::Connected {
@@ -209,7 +221,14 @@ fn link(session: Option<&SessionSource>, view: &ViewState, party: u64, last: Str
             ConnectionState::Disconnected(_) => PartyLink::Offline { last_seen: last },
         },
         None if view.connecting.contains(&party) => PartyLink::Reconnecting { attempt: 1 },
-        None => PartyLink::Offline { last_seen: last },
+        None => match reach.and_then(Reach::answer) {
+            Some(answer) => PartyLink::Reachable {
+                online: answer.details.map(|told| told.users),
+                capacity: answer.details.map_or(0, |told| told.capacity),
+                latency_ms: u32::try_from(answer.round_trip.as_millis()).unwrap_or(u32::MAX),
+            },
+            None => PartyLink::Offline { last_seen: last },
+        },
     }
 }
 
@@ -224,13 +243,21 @@ fn home(sources: &Sources, view: &ViewState, now_ms: i64) -> Home {
                 .last_connected_ms
                 .map_or_else(|| "never".to_owned(), |then| text::ago(now_ms, then));
             let connected = session.filter(|session| session.data.connection.is_connected());
+            let reach = sources.reach.get(&record.id);
             PartyCard {
                 id: PartyId(record.id),
                 name: sources.party_name(record.id),
                 icon: record.icon,
                 address: record.address.clone(),
-                locked: session.is_some_and(|session| locked(&session.data)),
-                link: link(session, view, record.id, last),
+                locked: match session {
+                    Some(session) => locked(&session.data),
+                    // What the party answered, when it tells.
+                    None => reach
+                        .and_then(Reach::answer)
+                        .and_then(|answer| answer.details)
+                        .is_some_and(|told| told.needs_join_credential),
+                },
+                link: link(session, view, record.id, reach, last),
                 rooms: connected.map_or_else(Vec::new, |session| room_previews(&session.data)),
             }
         })

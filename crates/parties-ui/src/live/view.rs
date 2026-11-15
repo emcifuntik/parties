@@ -177,6 +177,17 @@ impl SharePick {
     }
 }
 
+/// What the line under the address field of the join dialog speaks of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JoinLine {
+    /// The text of the address field the line is about, trimmed. A line
+    /// about another text than the field holds is no line.
+    pub address: String,
+    /// The line is what a connect found out (the party asked for a join
+    /// code), not what a query was answered: it is not asked about again.
+    pub from_connect: bool,
+}
+
 /// What only the window knows.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ViewState {
@@ -215,6 +226,25 @@ pub struct ViewState {
     /// The key the user accepted in the trust dialog for the address the
     /// join dialog holds: a second attempt does not ask about it again.
     pub accepted_key: Option<PublicKey>,
+    /// What the line under the address field of the join dialog is about:
+    /// `None` while it says nothing.
+    pub join_line: Option<JoinLine>,
+    /// How often that line was taken away: by another text in the field,
+    /// by a connect that failed, by a dialog that opened anew. The party
+    /// the dialog asks about carries this number, so that the same address
+    /// is asked about anew after the line about it was taken away.
+    pub join_asks: u32,
+    /// The join link in the address field whose code was put into the
+    /// boxes of the join code: a link fills them once, and what the user
+    /// types there afterwards stays.
+    pub join_link: Option<String>,
+    /// The text the shell put into the address field for a link that was
+    /// opened outside the window (in a browser, in another program). The
+    /// party it names is not asked how it is: a link somebody else wrote
+    /// must not make the client contact a host of that somebody's
+    /// choosing before the user did anything. It ends when the field
+    /// holds another text, and "Continue" connects as always.
+    pub join_unasked: Option<String>,
     pub trust: Option<TrustDialog>,
     pub prompt: Option<Prompt>,
     pub key_dialog: Option<KeyDialog>,
@@ -263,6 +293,11 @@ pub struct ViewState {
     /// arrives while nobody looks is not read. The shell says so; without
     /// a shell that does, somebody always looks.
     pub attended: bool,
+    /// The window is on the screen: not hidden in the tray and not
+    /// minimised, whether or not it has the focus. The saved parties are
+    /// asked how they are only while it is. The shell says so; without a
+    /// shell that does, the window is always on the screen.
+    pub shown: bool,
     /// The join dialog presented an ownership claim token with the connect
     /// that is under way: a refusal is then about the token.
     pub claiming: bool,
@@ -447,6 +482,10 @@ impl ViewState {
             joining: false,
             join_stash: None,
             accepted_key: None,
+            join_line: None,
+            join_asks: 0,
+            join_link: None,
+            join_unasked: None,
             trust: None,
             prompt: None,
             key_dialog: None,
@@ -472,6 +511,7 @@ impl ViewState {
             chat_found: None,
             chat_seen: None,
             attended: true,
+            shown: true,
             claiming: false,
             stream: None,
             share: None,

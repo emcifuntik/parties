@@ -15,7 +15,7 @@
 //! | [`mod@route`] | [`route()`]: from a command to a changed view state and [`Effect`]s; [`settle`]: from the [`Outcome`] of an effect to a changed view state. Pure |
 //! | [`effect`] | [`Effect`] and [`Outcome`] |
 //! | [`text`] | The sentences: [`text::request_error_text`], [`text::connect_error_text`], dates and spans |
-//! | [`target`] | From the join dialog's text to a server to connect to |
+//! | [`target`] | From the join dialog's text to a server to connect to, and to the server it asks how it is before that |
 //! | [`lists`] | The lists behind the fields: what each offers, and where a choice goes. Pure |
 //! | [`picture`] | From the picture file the user chose to the 256 by 256 picture that is kept: the arithmetic of the square, and the pixels |
 //! | [`video`] | The pictures of a stream on their way to the screen ([`video::Surface`]), and how often a stream froze lately. Nothing in it waits |
@@ -206,6 +206,61 @@
 //!   ([`route::stream_upkeep`]). After a reconnect nothing is watched
 //!   until the user opens a stream again, as the engine has it.
 //!
+//! # The server query
+//!
+//! A party answers one signed datagram about itself without a connection;
+//! the engine asks, and says what an answer is worth
+//! (`parties_core::query`). The window uses it in two places.
+//!
+//! - **Home.** While Home is on show in a window that is on the screen
+//!   ([`route::parties_watched`], [`LiveCore::set_shown`]), the engine
+//!   asks the saved parties it is not connected to how they are
+//!   ([`Effect::WatchParties`]), and what they answered travels with the
+//!   sources ([`Sources::reach`]). A card says "online" only for an answer
+//!   the key pinned for the party signed: then with the count the party
+//!   tells, or without one when it keeps its numbers to its members, and
+//!   with "Private" when it says that it needs a join code. A party that
+//!   does not answer, one that was not asked (it has no pin, or the list
+//!   is longer than the engine asks) and one at whose address somebody
+//!   answers with another key are the same card: offline, with when the
+//!   client was last connected. Nothing of an answer another key signed is
+//!   shown as the party's; pressing "Retry" on such a card connects, and
+//!   the connect shows the changed key. On any other view, and in a window
+//!   in the tray or minimised, nothing is asked, and what was known runs
+//!   out.
+//! - **The join dialog.** The line under the address field says what the
+//!   address answered: looking, found with its name (and its count and
+//!   "needs a join code" when it tells), or that no party answers there.
+//!   The field is asked about only once it holds a whole address or a
+//!   whole join link and has been left alone for
+//!   [`limits::LOOKUP_STILL`]: no keystroke sends anything, and the engine
+//!   holds the dialog to a number of queries a minute. Like the chat on
+//!   show, the party asked about is a wish the driver follows
+//!   ([`route::wanted_lookup`]); a query for a text that is gone, or for a
+//!   dialog that closed, is dropped where it stands.
+//! - **What the line may say, and what it is worth.** For a typed address
+//!   nobody vouches for the answer: its name (only what is a server's name
+//!   by the rules of the protocol; anything else is "A party"), its count
+//!   and its join requirement are what whoever answers at that address
+//!   says about itself. They are one line of text. Nothing is stored or
+//!   pinned for them, no command is refused or allowed because of them,
+//!   and "Continue" leads to the check of the party's key as if no answer
+//!   had come: the answer stays unverified until the user has decided
+//!   about the key there. A join link brings the party's key, and the
+//!   address of a saved party has its pin: then only an answer that key
+//!   signed is shown, and anything else is "No party answers at this
+//!   address". What a connect found out (the party asked for a join code,
+//!   said in the handshake) is not asked about again.
+//! - **A join link with a code** fills the boxes of the code as soon as
+//!   the address field holds the whole link, without waiting for the field
+//!   to be still and without "Continue": the link the user pasted, and the
+//!   link the shell puts there for one opened from outside
+//!   ([`route::join_upkeep`]). Once for each link: what the user types
+//!   into the boxes afterwards stays.
+//! - **Failures are lines, not dialogs.** A name that does not resolve, a
+//!   party that is silent, a network that is down: the card is offline,
+//!   the line says that no party answers. No notice, no error.
+//!
 //! # No source yet
 //!
 //! What the window shows or asks for that nothing can give or do yet. The
@@ -214,7 +269,10 @@
 //!
 //! | Field of [`ShellState`], or command | Shown, or done | Waits for |
 //! |---|---|---|
-//! | `PartyLink::Reachable`, `JoinServer::Found::online`, `PartyCard::locked` of a party that is not connected | Never; 0; `false` | The server query |
+//! | That nobody vouches for what `JoinServer::Found` says about a typed address | Not said in the line: the model has one kind of "found" | A mark in the model, and a word for it in the dialog |
+//! | `PartyCard::link` of a saved party at whose address somebody answers with another key than the pinned one | `Offline`, as a party that does not answer. A connect ("Retry") shows the changed key | A state of the model that says so on the card |
+//! | `PartyCard::link` of a saved party without a pin (its key was accepted for one session only), and of a party beyond the 64 the engine asks | `Offline`: it is not asked, since nothing it answered could be verified | Nothing, for the first; a list that asks what is scrolled into view, for the second |
+//! | `PartyCard::name` of a party that is not connected, when it answered with another name | The name on record: a connect brings the new one | The engine writing the name of a verified answer to the record |
 //! | Pictures that live on the graphics card. Today: the user's own preview of a captured screen or window, a Direct3D 11 texture | Not drawn: the stream is shown without a picture, and a notice says so once for the stream. Pictures in memory are drawn: a test pattern, a camera, and what every decoder hands out as long as the engine gives it no render device | lurq taking a texture of another device (`08-client-design.md` section 6.1), or the codec library reading a picture back |
 //! | `RoomStream::preview`; `ShareSource::preview` | `None`. The picture of a stream on show is not in the state: it is a surface of the view model. A stream that is not on show has no picture, and neither has what could be shared | A picture of a stream the engine has without subscribing; thumbnails for the picker |
 //! | The pictures of several streams of others at once | One: the stream that was opened. The tiles of the others have none | A stage that asks for the streams it shows (the engine watches up to sixteen) |
@@ -426,6 +484,9 @@ pub struct LiveCore {
     tasks: Vec<JoinHandle<()>>,
     /// Watches the text of the composer for as long as the core lives.
     _typing: Watch,
+    /// Watches the address field of the join dialog for as long as the
+    /// core lives.
+    _address: Watch,
 }
 
 impl core::fmt::Debug for LiveCore {
@@ -467,6 +528,9 @@ impl LiveCore {
             client,
             sessions: Vec::new(),
             audio,
+            // Nothing was asked yet: the first turn tells the engine
+            // whether Home is on show.
+            reach: std::collections::BTreeMap::new(),
         };
         let first = project(&sources, &view, platform.now().unix_millis());
         let (effects, queue) = mpsc::channel(EFFECT_QUEUE_CAPACITY);
@@ -496,6 +560,8 @@ impl LiveCore {
             tokio::spawn(driver::keep_chat(Arc::clone(&shared), model.clone())),
             tokio::spawn(driver::keep_stream(Arc::clone(&shared), model.clone())),
             tokio::spawn(driver::keep_pictures(Arc::clone(&shared), model.clone())),
+            tokio::spawn(driver::follow_queries(Arc::clone(&shared), model.clone())),
+            tokio::spawn(driver::keep_lookup(Arc::clone(&shared), model.clone())),
         ];
         // The composer's text is the toolkit's: it changes without a
         // command. lurq runs this whenever it was written, on the thread
@@ -505,12 +571,23 @@ impl LiveCore {
             let shared = Arc::clone(&shared);
             Watch::new(move || shared.typed(draft.with(String::is_empty)))
         };
+        // So is the address field of the join dialog, which the user types
+        // into and the shell puts a link from outside into. lurq runs this
+        // whenever the field was written, on the thread that wrote it; it
+        // compares two texts and wakes the task that asks about the
+        // address.
+        let address = {
+            let address = model.join_address_signal();
+            let shared = Arc::clone(&shared);
+            Watch::new(move || address.with(|text: &String| shared.address_typed(text)))
+        };
         Ok(Self {
             shared,
             model,
             permits,
             tasks,
             _typing: typing,
+            _address: address,
         })
     }
 
@@ -562,6 +639,31 @@ impl LiveCore {
     /// is never told assumes that somebody always looks.
     pub fn set_attended(&self, attended: bool) {
         self.shared.set_attended(&self.model, attended);
+    }
+
+    /// Whether the window is on the screen: not hidden in the tray and
+    /// not minimised, whether or not it has the focus. The shell says so
+    /// when that changes. The saved parties are asked how they are only
+    /// while Home is on show in a window that is on the screen: a window
+    /// nobody can see asks nobody anything. A core that is never told
+    /// assumes that the window is always on the screen.
+    pub fn set_shown(&self, shown: bool) {
+        self.shared.set_shown(&self.model, shown);
+    }
+
+    /// Says that the text the shell is putting into the address field of
+    /// the join dialog is a link that was opened outside the window: in a
+    /// browser, in a chat of another program, on the command line. The
+    /// shell calls it with the join dialog open, right after it wrote the
+    /// field.
+    ///
+    /// Such a link names a host its author chose. The window does not ask
+    /// that host how it is, as it does for an address the user typed: no
+    /// name is resolved and nothing is sent until the user presses
+    /// "Continue" or writes something else into the field. Opening a link
+    /// therefore tells nobody that this client exists or where it is.
+    pub fn link_from_outside(&self, link: &str) {
+        self.shared.outside_link(&self.model, link);
     }
 
     /// Runs `work` on the client database the engine owns, as

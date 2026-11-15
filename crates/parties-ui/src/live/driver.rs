@@ -33,6 +33,25 @@
 //! | The stream that is watched | One: the newest wish wins, an older one is never queued |
 //! | Surfaces of the streams on show | `MAX_SHOWN_STREAMS` (in `limits`): one per stream of the list a turn gives, which is that long at most. Each holds one picture of the toolkit and the buffers it recycles |
 //! | Freezes of the watched streams | A window per stream the statistics of a session list, each of `MAX_FREEZE_MARKS` marks at most |
+//! | The party the join dialog asks about | One: the newest wish wins, a query for an older one is dropped. How many queries a minute, and how many at once, is the engine's bound |
+//!
+//! # The address of the join dialog
+//!
+//! Which party the join dialog asks about is a wish as well
+//! ([`keep_lookup`]). The address field is the toolkit's: it changes
+//! without a command, so a lurq effect that reads it tells the task, as
+//! one tells it that the user types in the chat. No turn runs for a
+//! keystroke. The task waits until the field has been left alone for
+//! [`LOOKUP_STILL`], lets one turn take its text, and asks the engine
+//! about the party the turn then wants; a keystroke meanwhile ends the
+//! query. A join link with a code does not wait: its turn runs at once and
+//! fills the boxes of the code. Nothing of a query outlives its wish: the
+//! future of the query is dropped with it, which closes its socket, and an
+//! answer for another text than the field holds is not shown.
+//!
+//! What the saved parties answered is the engine's state: one task
+//! ([`follow_queries`]) starts a turn when it changed, and the engine asks
+//! them only while a turn has told it that Home is on show.
 //!
 //! # The stream on show
 //!
@@ -81,26 +100,26 @@ use tokio::sync::{Notify, Semaphore, mpsc, watch};
 use tokio::task::JoinHandle;
 
 use super::effect::{
-    Answer, Ask, ChatAsk, ChatCall, ChatDone, ChatKey, Connected, Effect, Outcome, Page, PageKind,
-    PartyRequest, Rows, ShownStream, StreamKey,
+    Answer, Ask, ChatAsk, ChatCall, ChatDone, ChatKey, Connected, Effect, Looked, Lookup, Outcome,
+    Page, PageKind, PartyRequest, Rows, ShownStream, StreamKey,
 };
 use super::limits::{
-    AUDIT_PAGE, BAN_PAGE, CODE_PAGE, EFFECT_QUEUE_CAPACITY, MAX_DEFERRED_COMMANDS,
+    AUDIT_PAGE, BAN_PAGE, CODE_PAGE, EFFECT_QUEUE_CAPACITY, LOOKUP_STILL, MAX_DEFERRED_COMMANDS,
     MAX_EFFECTS_IN_FLIGHT, MAX_SHOWN_PICTURES, MAX_UNDRAWN_REMEMBERED, MEMBER_PAGE,
     PICTURE_ASK_INTERVAL, PICTURE_POLL, QUIET_LOOKS, SLOT_POLL, TYPING_NOTICE_INTERVAL,
 };
 use super::picture;
 use super::project::{project, stream_source};
 use super::route::{
-    audio_changed, chat_changed, chat_upkeep, meter_effect, route, sessions_changed,
+    audio_changed, chat_changed, chat_upkeep, join_upkeep, meter_effect, route, sessions_changed,
     settings_changed, settle, shown_streams, slider_settings, stats_in_view, stream_upkeep,
-    wanted_chat, wanted_stream, write_through,
+    wanted_chat, wanted_lookup, wanted_stream, watch_effect, write_through,
 };
 use super::source::{
     AudioData, ClientData, Pictures, SessionKey, SessionRead, SessionSource, Sources, VideoData,
-    party_id, sessions_of,
+    party_id, reach_of, sessions_of,
 };
-use super::target::server_ref;
+use super::target::{link_code, server_ref};
 use super::text;
 use super::video::{FreezeBook, Look, PictureCounters, Surface};
 use super::view::{Owned, ViewState};
@@ -127,6 +146,9 @@ pub(super) struct Core {
     pub rows: u64,
     /// Whether the input meter was in view after the last turn.
     pub meter: bool,
+    /// Whether the engine was told, after the last turn, that somebody
+    /// looks at the saved parties.
+    pub watching: bool,
 }
 
 /// What a turn does with the state it made.
@@ -163,6 +185,15 @@ pub(super) enum Input {
     Audio,
     /// Somebody looks at the window, or nobody does any more.
     Attended(bool),
+    /// The window is on the screen, or it is not any more.
+    Shown(bool),
+    /// The shell put this text into the address field of the join dialog
+    /// for a link that was opened outside the window.
+    OutsideLink(String),
+    /// What the saved parties answered to the server query changed: the
+    /// turn reads it, under the lock of the core, as it reads the
+    /// sessions.
+    Reach,
     /// Nothing but a new projection.
     Refresh,
 }
@@ -251,6 +282,22 @@ pub(super) struct Shared {
     /// drawn.
     pictures_copied: AtomicU64,
     pictures_undrawable: AtomicU64,
+    /// The party the join dialog asks about: the one its address field
+    /// names. The latest wish wins.
+    lookup_wanted: watch::Sender<Option<Lookup>>,
+    /// The address field of the join dialog was written by somebody else
+    /// than the driver: the user, or the shell with a link from outside.
+    address_changed: Notify,
+    /// When that last happened, in milliseconds since `started`, plus one;
+    /// 0 before the first time.
+    address_at: AtomicU64,
+    /// What the address field held when it was last written.
+    address_seen: Mutex<String>,
+    /// The address field was written and no turn has taken its text yet.
+    address_dirty: AtomicBool,
+    /// The address field got a join link that carries a code: a turn puts
+    /// the code into its boxes without waiting for the field to be still.
+    link_arrived: AtomicBool,
     stop: watch::Sender<bool>,
 }
 
@@ -274,6 +321,7 @@ impl Shared {
                 seen,
                 rows: 0,
                 meter: false,
+                watching: false,
             }),
             effects,
             changed: Notify::new(),
@@ -296,6 +344,12 @@ impl Shared {
             surfaces: Mutex::new(None),
             pictures_copied: AtomicU64::new(0),
             pictures_undrawable: AtomicU64::new(0),
+            lookup_wanted: watch::Sender::new(None),
+            address_changed: Notify::new(),
+            address_at: AtomicU64::new(0),
+            address_seen: Mutex::default(),
+            address_dirty: AtomicBool::new(false),
+            link_arrived: AtomicBool::new(false),
             stop: watch::Sender::new(false),
         }
     }
@@ -463,6 +517,26 @@ impl Shared {
                 core.view.attended = attended;
                 Vec::new()
             }
+            Input::Shown(shown) => {
+                core.view.shown = shown;
+                Vec::new()
+            }
+            Input::OutsideLink(link) => {
+                // The field holds the link from this turn on, whichever
+                // of the two the shell did first: the word stands for
+                // as long as the field holds that text.
+                if let Some(dialog) = &mut core.view.join {
+                    link.clone_into(&mut dialog.address);
+                    core.view.join_unasked = Some(link.trim().to_owned());
+                }
+                Vec::new()
+            }
+            Input::Reach => {
+                if let Some(engine) = self.engine() {
+                    core.sources.reach = reach_of(&engine.queries().state());
+                }
+                Vec::new()
+            }
             Input::Refresh => Vec::new(),
         };
         write_through(&mut core.sources, &asked);
@@ -476,6 +550,18 @@ impl Shared {
         self.chat_wanted.send_if_modified(|open| {
             let changed = *open != wanted;
             *open = wanted;
+            changed
+        });
+        // The join dialog: a link fills the boxes of its code, the line
+        // under its address is about the text the field holds, and the
+        // party that text names is the one the engine is asked about.
+        join_upkeep(&mut core.view);
+        let wanted = wanted_lookup(&core.view);
+        self.lookup_wanted.send_if_modified(|asked| {
+            let changed = *asked != wanted;
+            if changed {
+                *asked = wanted;
+            }
             changed
         });
         // The stream on show: it leaves with its room, it is the one
@@ -515,18 +601,32 @@ impl Shared {
             }
             effects.push(effect);
         }
+        // The saved parties are asked how they are while Home is on show,
+        // and at no other time.
+        if let Some(effect) = watch_effect(core.watching, &core.view) {
+            core.watching = !core.watching;
+            effects.push(effect);
+        }
         // A whole projection carries the level its own path last brought,
         // so that the two agree.
         core.sources.audio.level = f32::from_bits(self.level.load(Ordering::Acquire));
-        for effect in effects {
+        let mut effects = effects.into_iter();
+        while let Some(effect) = effects.next() {
             let sets_audio = effect.sets_audio();
             if sets_audio {
                 // Counted before it is queued: the effect may run at once.
                 self.audio_asked.fetch_add(1, Ordering::AcqRel);
             }
-            if self.effects.try_send(effect).is_err() {
+            if let Err(refused) = self.effects.try_send(effect) {
                 if sets_audio {
                     self.audio_asked.fetch_sub(1, Ordering::AcqRel);
+                }
+                // The engine was not told whether somebody looks at the
+                // saved parties: the next turn tells it. It must not go on
+                // asking them because a queue was full.
+                let mut unsent = core::iter::once(refused.into_inner()).chain(effects);
+                if unsent.any(|effect| matches!(effect, Effect::WatchParties(_))) {
+                    core.watching = !core.watching;
                 }
                 // The queue is full, or the driver has stopped: the rest of
                 // what the turn asked for is not done, and the window says
@@ -755,6 +855,56 @@ impl Shared {
     /// Somebody looks at the window, or nobody does any more.
     pub(super) fn set_attended(self: &Arc<Self>, model: &ShellModel, attended: bool) {
         self.background(model, Input::Attended(attended));
+    }
+
+    /// The window is on the screen, or it is not any more.
+    pub(super) fn set_shown(self: &Arc<Self>, model: &ShellModel, shown: bool) {
+        self.background(model, Input::Shown(shown));
+    }
+
+    /// The shell put `link` into the address field of the join dialog for
+    /// a link that was opened outside the window.
+    pub(super) fn outside_link(self: &Arc<Self>, model: &ShellModel, link: &str) {
+        self.background(model, Input::OutsideLink(link.to_owned()));
+    }
+
+    /// The address field of the join dialog was written. Called by whoever
+    /// wrote it, on their thread, so it only compares two texts and looks
+    /// at the clock: the task that asks about the address is woken, and no
+    /// turn runs here.
+    pub(super) fn address_typed(&self, text: &str) {
+        {
+            let mut seen = lock(&self.address_seen);
+            if *seen == text {
+                return;
+            }
+            text.clone_into(&mut seen);
+        }
+        // A state the driver applies is not the user typing.
+        if APPLYING.get() {
+            return;
+        }
+        let now = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX - 1) + 1;
+        self.address_at.store(now, Ordering::Release);
+        self.address_dirty.store(true, Ordering::Release);
+        if link_code(text).is_some() {
+            self.link_arrived.store(true, Ordering::Release);
+        }
+        self.address_changed.notify_one();
+    }
+
+    /// How much longer the address field has to be left alone before the
+    /// party it names is asked about; `None` once it has been still for
+    /// [`LOOKUP_STILL`].
+    fn address_unsettled(&self) -> Option<Duration> {
+        let at = self.address_at.load(Ordering::Acquire);
+        if at == 0 {
+            return None;
+        }
+        let now = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX - 1) + 1;
+        let needed = u64::try_from(LOOKUP_STILL.as_millis()).unwrap_or(u64::MAX);
+        let still = now.saturating_sub(at);
+        (still < needed).then(|| Duration::from_millis(needed - still))
     }
 
     /// The handle of a session.
@@ -1732,6 +1882,12 @@ impl Shared {
                     error,
                 })
             }
+            // The engine takes the word at once: it asks the saved
+            // parties while somebody looks, and stops when nobody does.
+            Effect::WatchParties(watching) => {
+                engine.queries().set_watching(watching);
+                None
+            }
             Effect::StopShare { session, kind } => {
                 let id = Self::session_id(&engine, session)?;
                 let stopped = engine.video().stop_share(id, kind).await;
@@ -1892,6 +2048,121 @@ pub(super) async fn keep_chat(shared: Arc<Shared>, model: ShellModel) {
                     session.typing(chat.channel).await;
                 }
             }
+        }
+    }
+}
+
+/// What the line of the join dialog says about `lookup`, as the outcome a
+/// turn takes.
+fn looked(lookup: &Lookup, found: Looked) -> Input {
+    Input::Outcome(Outcome::Looked {
+        address: lookup.text.clone(),
+        found,
+    })
+}
+
+/// Asks the engine how the party is that the join dialog names, and no
+/// other: always the latest wish, and only once the address field has
+/// been left alone for [`LOOKUP_STILL`].
+///
+/// The field is the toolkit's and changes without a command. Whoever
+/// writes it wakes this task ([`Shared::address_typed`]); the task waits
+/// for the field to be still, lets one turn take its text, and then asks
+/// about what that turn wants. A query that is under way when the field
+/// is written again, when the wish changes or when the dialog closes is
+/// dropped where it stands: its socket closes, and nothing it would have
+/// brought is shown.
+pub(super) async fn keep_lookup(shared: Arc<Shared>, model: ShellModel) {
+    let Some(engine) = shared.engine() else {
+        return;
+    };
+    // The queries of this window's join dialog: the engine holds them to
+    // its budget, whatever is typed.
+    let mut lookups = engine.queries().lookups();
+    drop(engine);
+    let mut wanted = shared.lookup_wanted.subscribe();
+    let mut stopped = shared.stopped();
+    // The wish that was last asked about, answered or not.
+    let mut asked: Option<Lookup> = None;
+    loop {
+        if *stopped.borrow() {
+            break;
+        }
+        // A join link with a code fills the boxes of the code at once: a
+        // turn, and no query.
+        if shared.link_arrived.swap(false, Ordering::AcqRel) {
+            shared.background(&model, Input::Refresh);
+        }
+        // Nothing is asked about a field that is being typed into.
+        if let Some(wait) = shared.address_unsettled() {
+            tokio::select! {
+                _ = stopped.changed() => break,
+                () = shared.address_changed.notified() => {}
+                () = tokio::time::sleep(wait) => {}
+            }
+            continue;
+        }
+        // The field is still: a turn takes its text and says which party
+        // it names.
+        if shared.address_dirty.swap(false, Ordering::AcqRel) {
+            shared.background(&model, Input::Refresh);
+        }
+        let wish = wanted.borrow_and_update().clone();
+        if wish != asked {
+            asked.clone_from(&wish);
+            if let Some(lookup) = wish {
+                shared.background(&model, looked(&lookup, Looked::Looking));
+                let answer = tokio::select! {
+                    _ = stopped.changed() => break,
+                    // Another wish: this one was not asked to its end, and
+                    // is not remembered as asked.
+                    _ = wanted.changed() => {
+                        asked = None;
+                        continue;
+                    }
+                    () = shared.address_changed.notified() => {
+                        // The text is being changed: what the field holds
+                        // once it is still is asked about anew, also when
+                        // it is this text again.
+                        asked = None;
+                        continue;
+                    }
+                    answer = lookups.ask(lookup.address.clone(), lookup.key) => answer,
+                };
+                // Why nothing answered is not the user's concern here: the
+                // line says that nothing did, and they may still connect.
+                let found = answer.map_or(Looked::Nobody, Looked::Found);
+                shared.background(&model, looked(&lookup, found));
+            }
+        }
+        tokio::select! {
+            _ = stopped.changed() => break,
+            changed = wanted.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+            }
+            () = shared.address_changed.notified() => {}
+        }
+    }
+}
+
+/// Follows what the saved parties answered to the server query: the
+/// engine's state, read by a turn when it changed.
+pub(super) async fn follow_queries(shared: Arc<Shared>, model: ShellModel) {
+    let Some(engine) = shared.engine() else {
+        return;
+    };
+    let mut queries = engine.queries();
+    drop(engine);
+    let mut stopped = shared.stopped();
+    loop {
+        if *stopped.borrow() {
+            break;
+        }
+        tokio::select! {
+            _ = stopped.changed() => break,
+            _ = queries.changed() => shared.background(&model, Input::Reach),
         }
     }
 }

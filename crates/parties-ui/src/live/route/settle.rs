@@ -15,8 +15,8 @@ use super::super::lists::lifetime_label;
 use super::super::project::role_color;
 use super::super::source::{PartyData, SessionSource, Sources};
 use super::super::text;
-use super::super::view::{PartyPages, ViewState};
-use super::{ask, chat, show_party, video, wanted_stream};
+use super::super::view::{JoinLine, PartyPages, ViewState};
+use super::{ask, chat, lookup, show_party, video, wanted_stream};
 use crate::model::{
     AdminChannel, ChannelId, JoinDialog, JoinServer, NewJoinCode, Onboarding, PartyId, Prompt,
     Role, RoleId, RoleKind, RoomId, TrustDialog, TrustKind, View,
@@ -374,10 +374,16 @@ fn joined(
             let had_code = !JoinDialog::code_characters(&dialog.code).is_empty();
             dialog.server = JoinServer::Found {
                 name,
-                // Nothing counts the people of a party the user is not in.
-                online: 0,
+                // The party did not say how many are there.
+                online: None,
                 needs_code: true,
             };
+            // The party said so itself, signed in the handshake: it is not
+            // asked about again while the address stays.
+            view.join_line = Some(JoinLine {
+                address: dialog.address.trim().to_owned(),
+                from_connect: true,
+            });
             dialog.error = Some(if claimed {
                 // A wrong, a used and an expired token are one refusal.
                 "This claim token was not accepted: it is wrong, used or has expired.".to_owned()
@@ -397,6 +403,10 @@ fn joined(
         Connected::Failed(text) => {
             let mut dialog = join_dialog(view, sources);
             dialog.server = JoinServer::Unknown;
+            // The line was the connect's, and it is gone: the address is
+            // asked about anew.
+            view.join_line = None;
+            view.join_asks = view.join_asks.wrapping_add(1);
             dialog.error = Some(text);
             view.trust = None;
             view.join = Some(dialog);
@@ -657,6 +667,10 @@ pub fn settle(
                 },
                 now_ms,
             );
+            Vec::new()
+        }
+        Outcome::Looked { address, found } => {
+            lookup::looked(view, address, found);
             Vec::new()
         }
         Outcome::Busy => {

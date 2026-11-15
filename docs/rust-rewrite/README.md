@@ -38,7 +38,10 @@
 > pictures; video: sharing a screen and a camera through `parties-video`
 > with the role limits applied, watching the streams the user chooses,
 > the own preview, verified with synthetic sources and software codecs,
-> the capture of a real screen or camera compiled and never run),
+> the capture of a real screen or camera compiled and never run; the
+> client's side of the server query: how the saved parties are while
+> somebody looks at them, and what an address the user named answers,
+> verified with the pinned key where there is one),
 > `parties-server` (the server: storage and the world, which carries out
 > every request of the schema, the network part around it (connections,
 > voice and video forwarding with the role limits a forwarding server can
@@ -57,13 +60,15 @@
 > import from 1.x) and `parties-ui` (the Glass window: a party with its
 > voice room, its chat, its menu and its settings, Home, Settings, the join
 > flow and the first run; on fixture data, or fed by the engine through its
-> module `live`: Home, the join and trust flow, a party with its rooms and
-> members, who is speaking, devices and levels, the party's settings, the
-> chat with its files, profile pictures and the ownership claim, and
-> video: the streams of the room, the share dialog, one watched stream
-> with live pictures and the own preview; pictures that stay on the
-> graphics card, which the preview of a real screen capture is, are not
-> drawn yet, and nothing of video was seen in a real window). A client
+> module `live`: Home with what the saved parties answer to the server
+> query, the join and trust flow with what the address in the dialog
+> answers, a party with its rooms and members, who is speaking, devices
+> and levels, the party's settings, the chat with its files, profile
+> pictures and the ownership claim, and video: the streams of the room,
+> the share dialog, one watched stream with live pictures and the own
+> preview; pictures that stay on the graphics card, which the preview of a
+> real screen capture is, are not drawn yet, and nothing of video or of
+> the server query was seen in a real window). A client
 > engine joins a real server process in the server's tests.
 > `apps/parties-desktop` is the client executable for Windows (`parties`):
 > it puts the engine, the client database, the audio devices and the

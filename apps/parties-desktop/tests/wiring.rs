@@ -21,7 +21,9 @@
 //!    the window is not in front.
 //! 5. The tray, the close button, the logs folder, the autostart switch.
 //! 6. A clean stop, and a second start that finds the identity, the party
-//!    and the settings again.
+//!    and the settings again. The party is not connected yet: Home says
+//!    that it is online while the window is on the screen, and asks nobody
+//!    while it is in the tray.
 //! 7. The log of all of it holds no secret.
 
 mod support;
@@ -31,13 +33,15 @@ use std::path::Path;
 use parties_audio::sounds::Cue;
 use parties_desktop::instance::{self, Handover};
 use parties_desktop::services::fake::Fakes;
-use parties_desktop::services::{Notification, TrayEvent};
+use parties_desktop::services::{Notification, TrayEvent, WindowControl};
 use parties_desktop::shell::{PHRASE_FILE_NAME, Shell};
 use parties_proto::v2::{self, client_frame::Body};
 use parties_store::settings::{Chord, HotkeyAction, HotkeyBinding, InputMode, Key, Modifiers};
 use parties_ui::Command;
 use parties_ui::model::{self, AppSwitch, Onboarding, View};
-use support::{TestServer, Wire, settled, setup, shows, soon, start, until};
+use support::{
+    QUERY_PERIOD, QUERY_TIMEOUT, TestServer, Wire, settled, setup, shows, soon, start, until,
+};
 
 /// What must never be in a log.
 struct Secrets {
@@ -631,6 +635,8 @@ async fn a_first_run_a_voice_room_and_a_second_run() {
         link,
     };
 
+    // What the server was asked before the second start.
+    let asked_before = server.queries();
     let again = Fakes::new();
     let shell = start(setup(data.path(), true), &again).await;
     let model = shell.model();
@@ -673,6 +679,37 @@ async fn a_first_run_a_voice_room_and_a_second_run() {
     until("talking in the second run", || shell.talking()).await;
     let_go(&again).await;
     until("not talking in the second run", || !shell.talking()).await;
+
+    // The party is saved and not connected, and Home is on show in a
+    // window on the screen: the party is asked how it is, and its card
+    // says that it is there.
+    shows(&model, "the saved party online on Home", |state| {
+        state.home.parties[0].link.is_online() && !state.home.parties[0].link.is_connected()
+    })
+    .await;
+    assert!(server.queries() > asked_before);
+    // In the tray the window shows nothing to anybody, and asks nobody:
+    // the shell tells the core that the window left the screen.
+    WindowControl::hide(&*again.window);
+    // The shell looks twice a second; a query that was under way ends.
+    tokio::time::sleep(core::time::Duration::from_millis(500) + 2 * QUERY_TIMEOUT).await;
+    let quiet = server.queries();
+    shows(&model, "the answer has run out", |state| {
+        !state.home.parties[0].link.is_online()
+    })
+    .await;
+    tokio::time::sleep(2 * QUERY_PERIOD).await;
+    assert_eq!(
+        server.queries(),
+        quiet,
+        "the party was asked while the window was in the tray"
+    );
+    // Back on the screen, in front or not: asked again.
+    again.window.show(false);
+    shows(&model, "the saved party online again", |state| {
+        state.home.parties[0].link.is_online()
+    })
+    .await;
 
     // The party connects again from its record: the key is pinned, and
     // the member needs no code any more.

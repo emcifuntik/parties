@@ -21,6 +21,7 @@ use crate::error::{ConnectError, EngineError, RequestError};
 use crate::limits::{BULK_TIMEOUT, REQUEST_TIMEOUT};
 use crate::pictures::{self, Picture, PictureError, PictureHash, PictureStore, PictureUpdate};
 use crate::platform::PlatformServices;
+use crate::query::{QueryControl, QueryPolicy, QueryService};
 use crate::reconnect::ReconnectPolicy;
 use crate::request::{BulkRequest, Request};
 use crate::session::pictures::OwnPicture;
@@ -56,6 +57,9 @@ pub struct EngineConfig {
     pub request_timeout: Duration,
     /// How long a bulk request may take.
     pub bulk_timeout: Duration,
+    /// The times of the server query: how often the saved parties are
+    /// asked, how long a query waits, how long an answer is held.
+    pub queries: QueryPolicy,
     /// The runtime the sessions run on. `None` takes the runtime
     /// [`Engine::with_config`] is called in.
     pub runtime: Option<Handle>,
@@ -68,6 +72,7 @@ impl Default for EngineConfig {
             reconnect: ReconnectPolicy::DEFAULT,
             request_timeout: REQUEST_TIMEOUT,
             bulk_timeout: BULK_TIMEOUT,
+            queries: QueryPolicy::DEFAULT,
             runtime: None,
         }
     }
@@ -145,6 +150,9 @@ pub(crate) struct Shared {
     /// The video of the engine: where sources and codecs come from, and
     /// where the pictures of each stream are read.
     pub video: VideoService,
+    /// The server queries of the engine: what the saved parties answered,
+    /// and the places of the queries under way.
+    pub queries: QueryService,
 }
 
 /// Takes a lock that only guards plain data. A panic while it was held
@@ -411,6 +419,7 @@ impl Engine {
                 microphone: Mutex::new(Microphone::default()),
                 pictures: Arc::new(PictureStore::new()),
                 video,
+                queries: QueryService::new(),
             }),
         })
     }
@@ -438,6 +447,19 @@ impl Engine {
     #[must_use]
     pub fn video(&self) -> VideoControl {
         VideoControl::new(Arc::clone(&self.shared))
+    }
+
+    /// The server queries of the engine: how the saved parties are that it
+    /// is not connected to, while the host says that somebody looks at
+    /// them, and one-off queries for an address the user named.
+    ///
+    /// Nothing is sent before the host says that somebody looks
+    /// ([`QueryControl::set_watching`]) or asks about an address
+    /// ([`Lookups::ask`](crate::Lookups::ask)), and everything stops with
+    /// the engine.
+    #[must_use]
+    pub fn queries(&self) -> QueryControl {
+        QueryControl::new(Arc::clone(&self.shared))
     }
 
     /// A reader of the engine's state: the list of sessions, and each

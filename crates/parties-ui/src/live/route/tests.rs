@@ -420,7 +420,7 @@ fn a_party_that_wants_a_code_gets_the_join_dialog_back() {
         dialog.server,
         JoinServer::Found {
             name: "Night Shift".to_owned(),
-            online: 0,
+            online: None,
             needs_code: true
         }
     );

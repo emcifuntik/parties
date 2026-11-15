@@ -42,6 +42,7 @@ impl Engine {
     pub async fn fetch<B: BulkRequest>(&self, s: SessionId, b: B) -> Result<B::Page, RequestError>; // bulk streams
     pub fn audio(&self) -> AudioControl;                         // devices, mute, PTT, volumes
     pub fn video(&self) -> VideoControl;                         // publish, subscribe, sources
+    pub fn queries(&self) -> QueryControl;                       // how the saved parties are, what an address answers
 }
 ```
 
@@ -67,12 +68,13 @@ impl Engine {
 hotkeys, power management, file dialogs, deep links, clipboard.
 
 `crates/parties-core` implements the control plane of this section, voice,
-the text side and video: the sessions, the mirror of each server's state, a
-typed request for everything, server trust, reconnect, `Engine::audio()` with
-the voice datagrams of each session, the chat windows, file transfers,
-profile pictures, and `Engine::video()` with the frame streams of each
-session. The diagnostics recorder with its freeze classifier is not in it
-yet. What the documents left open and the crate settles:
+the text side, video and the client's side of the server query: the
+sessions, the mirror of each server's state, a typed request for everything,
+server trust, reconnect, `Engine::audio()` with the voice datagrams of each
+session, the chat windows, file transfers, profile pictures,
+`Engine::video()` with the frame streams of each session, and
+`Engine::queries()`. The diagnostics recorder with its freeze classifier is
+not in it yet. What the documents left open and the crate settles:
 
 - **State out** is two things per session. The whole state is an immutable
   snapshot that shares its rows (latest wins, a `watch` channel); the changes
@@ -286,6 +288,55 @@ yet. What the documents left open and the crate settles:
   frame rate. Per stream the statistics of the pipelines (size, frame rates,
   bitrate, codec and whether hardware, drops, keyframes, delays, freezes) are
   published beside the state, at most every 500 ms.
+
+- **The server query asks two things, and only while somebody asks.**
+  ([03](03-protocol-v2.md) section 8.) The saved parties the engine has no
+  session with are asked how they are while the host says that somebody
+  looks at them (`QueryControl::set_watching`), and what they answered is
+  state like the rest (`QueryState`). An address the user named is asked
+  once, for a join dialog (`Lookups::ask`). An engine that is told nothing
+  sends nothing, and nothing is ever asked that the user did not save,
+  type or open.
+- **An answer is trusted as far as its signature goes.** A saved party is
+  asked with the key pinned for it, and only an answer that key signed is
+  the party's. When something answers at its address with another key, the
+  party is "answered with another key": nothing of that answer is kept or
+  shown as the party's, and it is not "online". A party without a pin (its
+  key was accepted for one session) is not asked: nothing it answered
+  could be verified. A lookup of an address that a saved party has is
+  verified with that party's pin, and one of a join link with the link's
+  key. A lookup of a bare address has no key: its answer is marked
+  unverified, anybody who can answer from that address could have written
+  it, and it is good for one line of text before the user connects, which
+  asks about the server's key as if no answer had come. The reply carries
+  no key, so an unverified answer cannot be checked later against the key
+  the user accepts: the transport would have to hand out the signature.
+- **The name in an answer** is a server's text. It is handed out only when
+  it is a server's name by the text rules of [03](03-protocol-v2.md)
+  section 9 (at most 64 characters, none invisible or changing how the text
+  around it is drawn) and left out otherwise; the answer counts all the
+  same. It is never interpreted and never logged.
+- **Queries are bounded and paced.** At most 8 are under way, those of the
+  saved parties and the lookups together; a place is held until the system
+  has let go of the name it resolves, so no more than 8 names are being
+  resolved either. A saved party is asked at most every 5 s (1.x: every
+  3 s, one server after the other); one that does not answer is asked
+  after 5, 10, 20, 40 and then every 60 s. A query waits 2 s for its
+  answer and a name 3 s to resolve; a name that does not resolve, like
+  every other failure, is a party that does not answer, never an error to
+  show. An answer is held 15 s, so that two lost datagrams in a row do not
+  turn a party off, and then the party is silent if it still is, or not
+  known at all if nobody asks any more; silence is held 75 s. The first 64
+  saved parties are asked. One join dialog sends at most 20 queries a
+  minute. Looking again asks at once, but no party more often than every
+  5 s.
+- **What goes on the wire** is the protocol's request, padded to 512
+  bytes, from a socket of its own that is connected to the address asked:
+  the system drops what any other address sends there, the token ties an
+  answer to its query, and the socket closes with the query, so a late or
+  a second answer reaches nobody. At most 688 bytes of a datagram are read
+  as an answer. An address that names no single host (unspecified,
+  multicast, broadcast), typed or resolved, is never asked.
 
 ## 3. Persistence and secrets
 
@@ -883,22 +934,55 @@ has four parts, three of them pure:
   sharing page names while a share runs. The freezes "of the last five
   minutes" are counted by the driver from every sample; the engine counts
   them from the start of a stream.
+- **The server query: Home.** While Home is on show in a window that is
+  on the screen, the engine asks the saved parties it is not connected to
+  how they are, and a turn takes what they answered. A card says "online"
+  only for an answer the party's pinned key signed, with the count when
+  the party tells one ("7 of 32 online", "7 online" without a limit,
+  "Online" when it keeps its numbers to its members) and with "Private"
+  when it says that it needs a join code. A party that does not answer,
+  one that was not asked and one at whose address another key answers are
+  the same card: offline. On any other view, or in a window in the tray
+  or minimised, nothing is asked and what was known runs out; a window
+  without the focus on a second monitor still asks.
+- **The server query: the join dialog.** The line under the address field
+  says what the address answered: looking, found, or that no party answers
+  there. Like the chat on show it is a wish a task of the driver follows.
+  The field is the toolkit's, so an effect of the toolkit tells that task
+  that it was written; no turn runs for a keystroke. Nothing is asked
+  before the field holds a whole address or a whole join link and has
+  been left alone for 700 ms, a keystroke ends a query that is under way,
+  and the engine holds the dialog to its queries a minute. For a typed
+  address nobody vouches for the answer: its name, its count and its join
+  requirement are one line of text and nothing else. Nothing is stored or
+  pinned for them, and "Continue" leads to the check of the party's key as
+  if no answer had come; the answer is unverified until the user decided
+  there. A join link brings the party's key, and then only an answer that
+  key signed is shown. The model has one kind of "found", so the line does
+  not say which of the two it is: **open**.
+- **A join link with a code fills the boxes of the code** as soon as the
+  address field holds the whole link, pasted by the user or put there by
+  the shell for a link from outside, without "Continue" and without
+  waiting for the field to be still. Once for each link: what the user
+  types into the boxes afterwards stays.
 - **No source yet.** What the window shows that nothing can give yet
   (pictures on the graphics card, the sound of a stream, a second window
-  for one, the server query, a camera chosen ahead of a share, the
-  microphone and output tests, passkeys and hardware keys, reactions
-  beyond the two the model draws, previews of images, mentions) is listed
-  in one table in the documentation of the module, with the neutral value
-  it shows. A list with no source does not open.
+  for one, a camera chosen ahead of a share, the microphone and output
+  tests, passkeys and hardware keys, reactions beyond the two the model
+  draws, previews of images, mentions, that an answer in the join dialog
+  is unverified) is listed in one table in the documentation of the
+  module, with the neutral value it shows. A list with no source does not
+  open.
 - **The shell's part.** What is the platform shell's to do reaches it
   through the hooks of the module: an observer that sees every command
   before it is routed (the key file and the recovery phrase, the logs
   folder, the capture of a shortcut, the autostart switch), a notice the
   shell shows when it has done its part, the file dialogs the chat and
   the profile picture ask for, whether somebody looks at the window
-  (what arrives in the chat is read only then), the words of the updater
-  for the App page, and the user's time zone for dates. The clipboard
-  was the first such hook.
+  (what arrives in the chat is read only then), whether the window is on
+  the screen at all (the saved parties are asked how they are only then),
+  the words of the updater for the App page, and the user's time zone for
+  dates. The clipboard was the first such hook.
 
 ## 7. Platform shells
 

@@ -21,6 +21,11 @@
 //! | [`MAX_SURFACE_SIDE`] | A picture with a longer side is not drawn |
 //! | [`MAX_UNDRAWN_REMEMBERED`] | The streams the window has said it cannot draw are remembered up to this many; beyond it the oldest is forgotten, and would be said again |
 //! | [`FREEZE_WINDOW`], [`MAX_FREEZE_MARKS`] | The freezes of a watched stream are counted over this long; a stream that freezes more often than the marks hold is shown with fewer freezes than it had |
+//! | [`LOOKUP_STILL`] | The address in the join dialog is asked about only once it has been left alone for this long: a keystroke before that starts the wait again, and ends a query that was under way |
+//!
+//! How many queries the join dialog sends in a minute, how long one waits
+//! and how often the saved parties are asked are bounds of the engine
+//! (`parties_core::limits`, "Server query").
 
 use core::time::Duration;
 
@@ -131,3 +136,8 @@ pub const FREEZE_WINDOW: Duration = Duration::from_secs(5 * 60);
 /// How many moments at which the count of freezes of one stream moved are
 /// remembered. The engine publishes the count at most twice a second.
 pub const MAX_FREEZE_MARKS: usize = 128;
+
+/// How long the address field of the join dialog has to be left alone
+/// before the party it names is asked how it is: longer than the pause
+/// between two keystrokes of somebody who types an address.
+pub const LOOKUP_STILL: Duration = Duration::from_millis(700);

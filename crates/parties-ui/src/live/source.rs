@@ -28,8 +28,9 @@ use std::sync::Arc;
 
 use parties_core::{
     AudioSettings, AudioState, Chat, ChatMessage, ConnectionState, DeviceState, EngineState,
-    MessageKey, PictureHash, SessionState, SessionSummary, Share, ShareKind as VideoKind, Table,
-    Transfer, TransferKind, TransferStatus, UserAudio, VideoDiagnostics, VideoStream, VoiceIntent,
+    MessageKey, PictureHash, QueryState, Reach, SessionState, SessionSummary, Share,
+    ShareKind as VideoKind, Table, Transfer, TransferKind, TransferStatus, UserAudio,
+    VideoDiagnostics, VideoStream, VoiceIntent,
 };
 use parties_identity::{Fingerprint, PublicKey};
 use parties_perm::Permissions;
@@ -192,6 +193,22 @@ pub struct Sources {
     /// The audio of the engine: one microphone and one pair of speakers,
     /// whatever the number of sessions.
     pub audio: AudioData,
+    /// What the saved parties the engine is not connected to answered to
+    /// the server query, by the id of their record: asked only while Home
+    /// is on show. A party that was not asked, or of which nothing is
+    /// known any more, has no row. The name in an answer is text of a
+    /// server: shown, never interpreted.
+    pub reach: BTreeMap<u64, Reach>,
+}
+
+/// What the engine's server query knows of the saved parties, by the id
+/// the window holds their record by.
+pub fn reach_of(state: &QueryState) -> BTreeMap<u64, Reach> {
+    state
+        .parties
+        .iter()
+        .filter_map(|(party, reach)| Some((party_id(*party)?, reach.clone())))
+        .collect()
 }
 
 /// The audio of the engine, as the window shows it.
@@ -275,6 +292,7 @@ impl Sources {
             client: ClientData::empty(),
             sessions: Vec::new(),
             audio: AudioData::silent(),
+            reach: BTreeMap::new(),
         }
     }
 

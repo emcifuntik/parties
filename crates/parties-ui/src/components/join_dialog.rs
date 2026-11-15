@@ -109,7 +109,9 @@ fn server_line(tokens: &Tokens, server: &JoinServer) -> Row {
         } => (
             tokens.online,
             format!(
-                "{name} \u{b7} {online} online{}",
+                "{name}{}{}",
+                // A party may keep how many are there to its members.
+                online.map_or_else(String::new, |online| format!(" \u{b7} {online} online")),
                 if *needs_code {
                     ", needs a join code"
                 } else {

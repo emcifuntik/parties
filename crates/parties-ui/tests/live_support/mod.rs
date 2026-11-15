@@ -12,7 +12,9 @@
 //! [`sound`] makes tones for a virtual microphone. [`real::RealServer`],
 //! copied too, is the real server in process: its world carries out every
 //! request, which is what the tests of the chat, of files, of pictures and
-//! of the ownership claim run against.
+//! of the ownership claim run against. [`query::QueryPeer`], copied as
+//! well, is a socket that is asked the server query and answers it the way
+//! a test tells it.
 //!
 //! The client is a [`Live`]: an engine with a database and a keystore in
 //! memory, behind a `LiveCore`. A test drives it through
@@ -25,6 +27,7 @@
 // Every test binary uses a different part of this module.
 #![allow(dead_code)]
 
+pub mod query;
 pub mod real;
 pub mod room;
 pub mod sound;

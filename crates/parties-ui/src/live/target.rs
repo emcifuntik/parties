@@ -1,11 +1,61 @@
-//! From what the join dialog holds to the server the engine connects to.
+//! From what the join dialog holds to the server the engine connects to,
+//! and to the server it asks how it is before that.
 
 use parties_core::{OwnerClaimToken, ServerRef};
 use parties_identity::{Host, JoinCode, JoinLink};
 use parties_store::PartyAddress;
 
-use super::effect::JoinTarget;
+use super::effect::{JoinTarget, Lookup};
 use super::limits::DEFAULT_PORT;
+use crate::model::JoinDialog;
+
+/// The join link a text is, when it is a whole one. Anything else that
+/// starts like a link is a link that is still being typed, or a broken
+/// one: neither names a party.
+fn link(text: &str) -> Option<JoinLink> {
+    let is_link = text
+        .get(..8)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("parties:"));
+    if is_link {
+        JoinLink::parse(text).ok()
+    } else {
+        None
+    }
+}
+
+/// The join code a link in the address field carries, as the ten
+/// characters the boxes of the dialog show. The user put the link there:
+/// its code is theirs to see, as a code they type is.
+pub fn link_code(text: &str) -> Option<String> {
+    let link = link(text.trim())?;
+    let code = link.join_code()?.expose_compact();
+    let characters = JoinDialog::code_characters(&code);
+    (characters.len() == JoinDialog::CODE_LEN).then(|| characters.into_iter().collect())
+}
+
+/// The party the address field names, once it names one: a whole join
+/// link, which brings the party's key along, or a host with or without a
+/// port. `None` while the field holds less than that: nothing is asked
+/// about half an address.
+pub fn lookup(text: &str) -> Option<Lookup> {
+    let text = text.trim();
+    let (host, port, key) = if text
+        .get(..8)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("parties:"))
+    {
+        let link = link(text)?;
+        (link.host().clone(), link.port(), Some(*link.server_key()))
+    } else {
+        let (host, port) = host_and_port(text)?;
+        (host, port, None)
+    };
+    Some(Lookup {
+        text: text.to_owned(),
+        address: PartyAddress::new(host, port).ok()?,
+        key,
+        serial: 0,
+    })
+}
 
 /// A host and a port out of what was typed: "night.example.org",
 /// "night.example.org:7801", "192.0.2.7:7800", `[2001:db8::1]:7800`. The
@@ -137,6 +187,49 @@ mod tests {
             server_ref(&coded).err().as_deref(),
             Some("A join code has ten letters and digits.")
         );
+    }
+
+    #[test]
+    fn a_lookup_needs_a_whole_address_or_a_whole_link() {
+        let named = lookup(" night.example.org ").expect("a host");
+        assert_eq!(named.text, "night.example.org");
+        assert_eq!(named.address.to_string(), "night.example.org:7800");
+        assert_eq!(named.key, None);
+        assert_eq!(
+            lookup("192.0.2.7:7801").map(|asked| asked.address.to_string()),
+            Some("192.0.2.7:7801".to_owned())
+        );
+        // Half an address, and what is no address, name no party.
+        for partial in [
+            "",
+            "   ",
+            "night shift",
+            "night.example.org:",
+            "night.example.org:0",
+            "night.example.org:port",
+            "parties:",
+            "parties://night.example.org",
+            "parties://night.example.org:7800/j/7KQ2M-9X01T",
+            // An address that names no single host is never asked.
+            "0.0.0.0",
+            "255.255.255.255:7800",
+            "224.0.0.1",
+        ] {
+            assert_eq!(lookup(partial), None, "{partial:?}");
+        }
+        // A whole link names the party and brings its key.
+        let key = crate::live::testing::key(1);
+        let with_code = format!("parties://night.example.org:7801/j/7KQ2M-9X01T#k={key}");
+        let linked = lookup(&with_code).expect("a link");
+        assert_eq!(linked.address.to_string(), "night.example.org:7801");
+        assert_eq!(linked.key, Some(key));
+        assert_eq!(link_code(&with_code).as_deref(), Some("7KQ2M9X01T"));
+        // A link without a code has none, and neither has an address.
+        let bare = format!("PARTIES://night.example.org:7801#k={key}");
+        assert!(lookup(&bare).is_some());
+        assert_eq!(link_code(&bare), None);
+        assert_eq!(link_code("night.example.org"), None);
+        assert_eq!(link_code("parties://night.example.org/j/7KQ2M-9X01T"), None);
     }
 
     #[test]

@@ -20,7 +20,7 @@ use core::time::Duration;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use parties_core::{EngineConfig, ReconnectPolicy};
+use parties_core::{EngineConfig, QueryPolicy, ReconnectPolicy};
 use parties_desktop::paths::DataDir;
 use parties_desktop::platform::{AudioChoice, KeystoreChoice, VideoChoice};
 use parties_desktop::policy::Start;
@@ -123,7 +123,18 @@ pub fn log_text() -> Vec<u8> {
     text
 }
 
-/// A reconnect policy with waits short enough for a test.
+/// How often a saved party is asked how it is in these tests. The server
+/// answers one address twice a second, so not more often than that.
+pub const QUERY_PERIOD: Duration = Duration::from_millis(700);
+
+/// How long a server query waits for its answer in these tests.
+pub const QUERY_TIMEOUT: Duration = Duration::from_millis(400);
+
+/// How long the answer to a server query is held in these tests.
+pub const QUERY_LIFETIME: Duration = Duration::from_millis(2100);
+
+/// A reconnect policy and the times of the server query, with waits short
+/// enough for a test.
 fn quick_engine() -> EngineConfig {
     EngineConfig {
         transport: ClientConfig {
@@ -137,6 +148,14 @@ fn quick_engine() -> EngineConfig {
             flap_window: Duration::ZERO,
             max_flaps: 4,
             rate_limited_delay: Duration::from_millis(100),
+        },
+        queries: QueryPolicy {
+            period: QUERY_PERIOD,
+            backoff_max: 4 * QUERY_PERIOD,
+            timeout: QUERY_TIMEOUT,
+            answer_lifetime: QUERY_LIFETIME,
+            silence_lifetime: 4 * QUERY_PERIOD + QUERY_LIFETIME,
+            ..QueryPolicy::DEFAULT
         },
         ..EngineConfig::default()
     }
@@ -221,6 +240,12 @@ impl TestServer {
             .to_uri()
             .as_str()
             .to_owned()
+    }
+
+    /// How many server queries reached the server, answered or not.
+    pub fn queries(&self) -> u64 {
+        let probe = self.server.probe();
+        probe.queries_answered + probe.queries_refused + probe.queries_dropped
     }
 
     pub async fn shutdown(self) {
