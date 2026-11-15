@@ -91,10 +91,19 @@ fn run(options: Options) -> Result<(), String> {
     let (listener, claim_error) = match claimed {
         Ok(Claim::Primary(listener)) => (Some(listener), None),
         Ok(Claim::Running) => {
-            let handover = options.link.map_or(Handover::Activate, Handover::Link);
-            return runtime
-                .block_on(instance::hand_over(&pipe, &handover))
-                .map_err(|error| format!("the running client could not be reached: {error}"));
+            let handover = options
+                .link
+                .clone()
+                .map_or(Handover::Activate, Handover::Link);
+            match runtime.block_on(instance::hand_over(&pipe, &handover)) {
+                Ok(()) => return Ok(()),
+                // Another account holds the pipe: it got nothing, and this
+                // client is the first of its own account.
+                Err(error @ instance::ClaimError::Foreign) => (None, Some(error)),
+                Err(error) => {
+                    return Err(format!("the running client could not be reached: {error}"));
+                }
+            }
         }
         // Without the check the client still runs; the log says why.
         Err(error) => (None, Some(error)),

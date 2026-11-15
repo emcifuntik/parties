@@ -875,13 +875,14 @@ implementations. What the table leaves open and the shell settles:
   whose name is made from its data directory; a second start writes one
   bounded message into it ("come to the front", or a join link, which is
   checked as one) and ends. A client started with another data directory is
-  another client. **Open:** a second start does not check who owns the
-  pipe. The name can be worked out from the path of the data directory,
-  so another account on the same machine that makes the pipe first keeps
-  the client from starting and is handed the join links meant for it.
-  The fix is to compare the user of the pipe's server process with the
-  current one (`GetNamedPipeServerProcessId`) before anything is
-  written, and to start as the first client when they differ.
+  another client. The name of the pipe can be worked out from the path of
+  the data directory, so another account on the same machine could make
+  the pipe first. A second start therefore asks the system which process
+  serves the pipe it opened and whether that process runs as the same
+  user, before it writes anything; a pipe of another account is handed
+  nothing, and the client starts as the first of its own account without
+  the check, which the log says. The refusal itself has not been tried
+  with a second account: the tests run as one user.
 - **Only the installed client registers with the system.** The autostart
   entry (the per-user `Run` key), the `parties://` handler and the name of
   the notifications are written by a client on the default data directory

@@ -76,10 +76,11 @@ tray-icon = { version = "0.21", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 # The Win32 calls of `src/os/windows/win32.rs` (MIT OR Apache-2.0): the
-# state of a key, finding, showing and hiding the client's own window, and
-# whether a point is on a monitor.
+# state of a key, finding, showing and hiding the client's own window,
+# whether a point is on a monitor, and which account owns the other end of
+# the single-instance pipe.
 # The version is one the workspace already resolves to.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_Pipes", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 # The registry through a safe interface (MIT OR Apache-2.0, by Microsoft):
 # the per-user autostart entry and the `parties://` link handler.
 windows-registry = "0.6"

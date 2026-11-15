@@ -15,10 +15,13 @@
 //! pipe refuses remote clients, and Windows gives other users of the
 //! machine no write access to it.
 //!
-//! What is not checked yet is the other direction: a second start writes
-//! to whoever owns the pipe. Another account on the machine that makes
-//! the pipe first is handed the link (see the open point in section 7 of
-//! `docs/rust-rewrite/08-client-design.md`).
+//! The other direction is checked too. The name of the pipe can be worked
+//! out from the path of the data directory, so another account on the
+//! machine can make the pipe first. A second start therefore asks the
+//! system which process serves the pipe it opened and whether that
+//! process runs as the same user, before it writes anything: a pipe of
+//! another account ([`ClaimError::Foreign`]) is handed nothing, and the
+//! client starts as the first of its own account, without the check.
 //!
 //! Only Windows has the pipe; elsewhere [`claim`] says
 //! [`ClaimError::Unsupported`] and the client runs without the check. The
@@ -140,6 +143,11 @@ pub enum ClaimError {
     /// This system has no implementation yet.
     #[error("the single-instance check is not available on this system")]
     Unsupported,
+    /// The pipe is served by a process of another account, or by one the
+    /// system does not let this client ask about. Nothing was written
+    /// into it.
+    #[error("the pipe of the client is held by another account")]
+    Foreign,
     /// The system refused.
     #[error("the pipe of the client could not be used: {0}")]
     Io(#[from] std::io::Error),
@@ -164,6 +172,7 @@ mod platform {
     use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeServer, ServerOptions};
 
     use super::{Claim, ClaimError, HANDOVER_TIMEOUT, Handover, MAX_HANDOVER_LEN, decode, encode};
+    use crate::os::windows::win32::pipe_server_is_this_user;
 
     /// `ERROR_PIPE_BUSY`: every instance of the pipe is taken right now.
     const PIPE_BUSY: i32 = 231;
@@ -181,7 +190,8 @@ mod platform {
     ///
     /// # Errors
     ///
-    /// [`ClaimError::Io`] when the pipe can neither be made nor reached.
+    /// [`ClaimError::Io`] when the pipe can neither be made nor reached,
+    /// [`ClaimError::Foreign`] when another account holds it.
     pub fn claim(name: &str) -> Result<Claim, ClaimError> {
         let first = ServerOptions::new()
             .first_pipe_instance(true)
@@ -193,8 +203,11 @@ mod platform {
                 server,
             })),
             Err(taken) => match ClientOptions::new().open(name) {
-                // Someone answers: another client owns the pipe.
-                Ok(_) => Ok(Claim::Running),
+                // Someone answers: another client owns the pipe. Whether
+                // it is a client of this user, the system says.
+                Ok(client) if pipe_server_is_this_user(&client) => Ok(Claim::Running),
+                Ok(_) => Err(ClaimError::Foreign),
+                // Busy: [`hand_over`] asks before it writes.
                 Err(error) if error.raw_os_error() == Some(PIPE_BUSY) => Ok(Claim::Running),
                 Err(_) => Err(ClaimError::Io(taken)),
             },
@@ -205,7 +218,9 @@ mod platform {
     ///
     /// # Errors
     ///
-    /// [`ClaimError::Io`] when nobody takes it within [`HANDOVER_TIMEOUT`].
+    /// [`ClaimError::Io`] when nobody takes it within [`HANDOVER_TIMEOUT`],
+    /// [`ClaimError::Foreign`] when the pipe is another account's: nothing
+    /// is written then.
     pub async fn hand_over(name: &str, handover: &Handover) -> Result<(), ClaimError> {
         let deliver = async {
             let mut client = loop {
@@ -217,11 +232,19 @@ mod platform {
                     Err(error) => return Err(error),
                 }
             };
+            // A link is a credential: it goes to a client of this user
+            // or nowhere.
+            if !pipe_server_is_this_user(&client) {
+                return Ok(false);
+            }
             client.write_all(&encode(handover)).await?;
-            client.shutdown().await
+            client.shutdown().await?;
+            Ok(true)
         };
         match tokio::time::timeout(HANDOVER_TIMEOUT, deliver).await {
-            Ok(result) => result.map_err(ClaimError::Io),
+            Ok(Ok(true)) => Ok(()),
+            Ok(Ok(false)) => Err(ClaimError::Foreign),
+            Ok(Err(error)) => Err(ClaimError::Io(error)),
             Err(_) => Err(ClaimError::Io(io::ErrorKind::TimedOut.into())),
         }
     }
