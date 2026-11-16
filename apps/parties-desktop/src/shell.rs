@@ -17,7 +17,8 @@
 //! 3. The engine is made on the platform services
 //!    ([`crate::platform::DesktopPlatform`]), and `parties_ui::live` is
 //!    started on it. The shell gives it the clipboard, the time zone, the
-//!    words of the updater, and an observer of the user's commands.
+//!    words of the updater, an observer of the user's commands, and the
+//!    way to make the window fill its screen for a stream.
 //! 4. The shortcuts stored in the database are shown on the Hotkeys page
 //!    and registered; the autostart entry and the link handler are brought
 //!    in line, where this client may touch them.
@@ -323,6 +324,9 @@ struct Inner {
     /// Where the window was when the client last ran.
     stored_place: Option<WindowState>,
     place: Mutex<Place>,
+    /// The window fills its screen for a stream, or is on its way there or
+    /// back: where it is and how large is the screen's, not its own place.
+    full_screen: AtomicBool,
     stopping: AtomicBool,
     follower: Mutex<Option<JoinHandle<()>>>,
     /// The task that tells `live` whether somebody looks at the window.
@@ -634,6 +638,30 @@ impl Inner {
         } else if self.push_muted.swap(false, Ordering::AcqRel) && muted {
             model.dispatch(Command::ToggleMute);
         }
+    }
+
+    // ----- The whole screen -----
+
+    /// The stream on show is to fill the screen, or to go back into the
+    /// window. Called inside a turn of the window's core, from whichever
+    /// thread ran it: the window is told by a job of its own thread.
+    ///
+    /// While the window fills the screen, where it is and how large is not
+    /// its place: what it reports then is not kept
+    /// ([`Shell::window_moved`], [`Shell::window_resized`]). On the way
+    /// back the reports count again once the window was told, so the first
+    /// one kept is of the place the system put it back to.
+    fn set_full_screen(self: &Arc<Self>, on: bool) {
+        if on {
+            self.full_screen.store(true, Ordering::Release);
+        }
+        let inner = Arc::clone(self);
+        self.ui.post(move || {
+            inner.window.set_full_screen(on);
+            if !on {
+                inner.full_screen.store(false, Ordering::Release);
+            }
+        });
     }
 
     // ----- Links -----
@@ -965,6 +993,7 @@ impl Shell {
                 position: stored_place.and_then(|place| place.position),
                 size: stored_place.map(|place| (place.width, place.height)),
             }),
+            full_screen: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
             follower: Mutex::new(None),
             attention: Mutex::new(None),
@@ -1009,6 +1038,14 @@ impl Shell {
                     FileRequest::Attach => dialogs.open_attachments(),
                     FileRequest::Picture => dialogs.open_picture().into_iter().collect(),
                     FileRequest::Save { name } => dialogs.save_download(name).into_iter().collect(),
+                })
+            }),
+            full_screen: Some({
+                let inner = Arc::downgrade(&inner);
+                Arc::new(move |on: bool| {
+                    if let Some(inner) = inner.upgrade() {
+                        inner.set_full_screen(on);
+                    }
                 })
             }),
             update: Some(update),
@@ -1119,14 +1156,20 @@ impl Shell {
             .filter(|(x, y)| self.inner.window.on_screen(*x, *y))
     }
 
-    /// The window moved.
+    /// The window moved. Not kept while it fills the screen for a stream:
+    /// that is the screen's corner, not the window's place.
     pub fn window_moved(&self, x: i32, y: i32) {
-        lock(&self.inner.place).position = Some((x, y));
+        if !self.inner.full_screen.load(Ordering::Acquire) {
+            lock(&self.inner.place).position = Some((x, y));
+        }
     }
 
-    /// The window changed its size.
+    /// The window changed its size. Not kept while it fills the screen
+    /// for a stream.
     pub fn window_resized(&self, width: u32, height: u32) {
-        lock(&self.inner.place).size = Some((width, height));
+        if !self.inner.full_screen.load(Ordering::Acquire) {
+            lock(&self.inner.place).size = Some((width, height));
+        }
     }
 
     /// The window's event loop runs: `wake` makes its thread call

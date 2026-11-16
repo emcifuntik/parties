@@ -386,6 +386,10 @@ async fn frames_nobody_asked_for_cost_a_header_and_a_flood_costs_a_bounded_amoun
     soon(jonas.video().unwatch(jonas.session, screen))
         .await
         .expect("unwatched");
+    // The diagnostics say so at once, though nothing is shared or watched
+    // any more and no tick samples them: the numbers of a stream that was
+    // given back are not left standing as if it were still decoded.
+    assert!(jonas.handle.video_diagnostics().watched.is_empty());
     server.shutdown().await;
 }
 

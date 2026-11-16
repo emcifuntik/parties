@@ -16,7 +16,7 @@ use super::super::project::role_color;
 use super::super::source::{PartyData, SessionSource, Sources};
 use super::super::text;
 use super::super::view::{JoinLine, PartyPages, ViewState};
-use super::{ask, chat, lookup, show_party, video, wanted_stream};
+use super::{ask, chat, lookup, show_party, stream_on_show, video};
 use crate::model::{
     AdminChannel, ChannelId, JoinDialog, JoinServer, NewJoinCode, Onboarding, PartyId, Prompt,
     Role, RoleId, RoleKind, RoomId, TrustDialog, TrustKind, View,
@@ -641,8 +641,10 @@ pub fn settle(
         }
         Outcome::WatchRefused { stream, error } => {
             // The stream that was asked for is the one on show: it leaves,
-            // and the tiles of the room come back.
-            if wanted_stream(view, sources) == Some(stream) {
+            // and the tiles of the room come back. Also when the user
+            // looked away meanwhile: it would be refused again on the way
+            // back.
+            if stream_on_show(view, sources) == Some(stream) {
                 view.stream = None;
                 match error {
                     // The stream ended, or the room did: its tile is gone.
@@ -671,6 +673,10 @@ pub fn settle(
                 },
                 now_ms,
             );
+            Vec::new()
+        }
+        Outcome::Undecodable { codec } => {
+            view.failed(text::still_cannot_decode(codec), now_ms);
             Vec::new()
         }
         Outcome::Looked { address, found } => {

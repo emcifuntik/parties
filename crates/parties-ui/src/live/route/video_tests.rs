@@ -12,10 +12,14 @@ use parties_store::settings as stored;
 use super::super::effect::{Outcome, ShareChange, ShownStream, StreamKey};
 use super::super::project::project;
 use super::super::source::SessionKey;
-use super::super::testing::{JONAS, LOBBY, ME, NOW, data, in_lobby, one_party, stream};
+use super::super::testing::{
+    GENERAL, JONAS, LOBBY, ME, NOW, data, in_lobby, one_party, party_data, sources, stream,
+};
 use super::super::view::StreamOnShow;
 use super::*;
-use crate::model::{ListField, SettingsPage, ShareKind, StreamSource, ToastKind, UserId};
+use crate::model::{
+    ChannelId, ListField, SettingsPage, ShareKind, StreamSource, ToastKind, UserId,
+};
 
 /// The window on the party with the id 1.
 fn on_party() -> ViewState {
@@ -27,6 +31,11 @@ fn on_party() -> ViewState {
 
 fn go(view: &mut ViewState, sources: &Sources, command: Command) -> Vec<Effect> {
     route(view, sources, command, NOW)
+}
+
+/// Opens the screen `owner` shares.
+fn watch(owner: u64) -> Command {
+    Command::WatchStream(UserId(owner), StreamSource::Screen)
 }
 
 fn texts(view: &ViewState) -> Vec<(&str, ToastKind)> {
@@ -661,9 +670,12 @@ fn opening_a_stream_puts_it_on_show_and_makes_it_the_one_that_is_watched() {
     assert_eq!(wanted_stream(&view, &sources), None);
 
     // Nothing is asked of the engine by an effect: the wish is followed.
-    assert!(go(&mut view, &sources, Command::WatchStream(UserId(JONAS))).is_empty());
+    assert!(go(&mut view, &sources, watch(JONAS)).is_empty());
     assert_eq!(view.center, CenterView::Room);
-    assert_eq!(view.stream, Some(StreamOnShow::new(JONAS)));
+    assert_eq!(
+        view.stream,
+        Some(StreamOnShow::new(JONAS, VideoKind::Screen))
+    );
     let wish = StreamKey {
         session: SESSION,
         track: 5,
@@ -672,8 +684,12 @@ fn opening_a_stream_puts_it_on_show_and_makes_it_the_one_that_is_watched() {
     let shown = project(&sources, &view, NOW)
         .stream_view
         .expect("the stream is on show");
-    assert_eq!(shown.owner, UserId(JONAS));
-    assert!(!shown.diagnostics_open);
+    assert_eq!(
+        (shown.owner, shown.source),
+        (UserId(JONAS), StreamSource::Screen)
+    );
+    assert!(!shown.diagnostics_open && !shown.fullscreen);
+    assert_eq!(shown.problem, "");
 
     go(&mut view, &sources, Command::SetStreamDiagnostics(true));
     assert!(
@@ -683,21 +699,25 @@ fn opening_a_stream_puts_it_on_show_and_makes_it_the_one_that_is_watched() {
             .diagnostics_open
     );
     // Opening it again keeps its card.
-    go(&mut view, &sources, Command::WatchStream(UserId(JONAS)));
+    go(&mut view, &sources, watch(JONAS));
     assert!(view.stream.is_some_and(|shown| shown.diagnostics));
 
     // The user's own stream is shown and not watched: its pictures are
     // what was captured.
-    go(&mut view, &sources, Command::WatchStream(UserId(ME)));
+    go(
+        &mut view,
+        &sources,
+        Command::WatchStream(UserId(ME), StreamSource::Camera),
+    );
     assert_eq!(view.stream.map(|shown| shown.owner), Some(ME));
     assert_eq!(wanted_stream(&view, &sources), None);
 
     // Somebody who shares nothing has nothing to open.
-    go(&mut view, &sources, Command::WatchStream(UserId(4242)));
+    go(&mut view, &sources, watch(4242));
     assert_eq!(view.stream.map(|shown| shown.owner), Some(ME));
 
     // The room again: back to its tiles.
-    go(&mut view, &sources, Command::WatchStream(UserId(JONAS)));
+    go(&mut view, &sources, watch(JONAS));
     go(&mut view, &sources, Command::ShowRoom);
     assert_eq!(view.stream, None);
     assert_eq!(view.center, CenterView::Room);
@@ -710,7 +730,7 @@ fn a_stream_leaves_the_show_with_its_room_its_owner_and_its_connection() {
     let sources = room(Vec::new(), vec![stream(5, JONAS, VideoKind::Screen)]);
     let on_show = || {
         let mut view = on_party();
-        go(&mut view, &sources, Command::WatchStream(UserId(JONAS)));
+        go(&mut view, &sources, watch(JONAS));
         go(
             &mut view,
             &sources,
@@ -802,7 +822,7 @@ fn a_stream_that_could_not_be_watched_leaves_the_show_with_one_notice() {
         settle(view, &sources, Outcome::WatchRefused { stream, error }, NOW);
     };
     let mut view = on_party();
-    go(&mut view, &sources, Command::WatchStream(UserId(JONAS)));
+    go(&mut view, &sources, watch(JONAS));
     // A refusal of a stream that is not the one on show is nobody's news.
     refused(
         &mut view,
@@ -826,7 +846,7 @@ fn a_stream_that_could_not_be_watched_leaves_the_show_with_one_notice() {
     );
     // A stream that ended while it was asked for just leaves.
     let mut view = on_party();
-    go(&mut view, &sources, Command::WatchStream(UserId(JONAS)));
+    go(&mut view, &sources, watch(JONAS));
     refused(&mut view, wish, VideoError::NoSuchStream);
     assert!(view.stream.is_none() && view.toasts.is_empty());
 }
@@ -872,7 +892,7 @@ fn pictures_are_drawn_for_what_the_room_shows_and_only_while_it_is_in_view() {
 
     // A stream on show takes the place of the tiles. It has pictures once
     // it is asked for.
-    go(&mut view, &sources, Command::WatchStream(UserId(JONAS)));
+    go(&mut view, &sources, watch(JONAS));
     assert!(shown_streams(&view, &sources).is_empty());
     watched.watch = WatchState::Subscribing;
     let asked = room(vec![(VideoKind::Camera, 6)], vec![watched]);
@@ -881,7 +901,11 @@ fn pictures_are_drawn_for_what_the_room_shows_and_only_while_it_is_in_view() {
         [shown(5, JONAS, VideoKind::Screen, false)]
     );
     // The user's own stream on show is its preview.
-    go(&mut view, &asked, Command::WatchStream(UserId(ME)));
+    go(
+        &mut view,
+        &asked,
+        Command::WatchStream(UserId(ME), StreamSource::Camera),
+    );
     assert_eq!(
         shown_streams(&view, &asked),
         [shown(6, ME, VideoKind::Camera, true)]
@@ -897,10 +921,13 @@ fn pictures_are_drawn_for_what_the_room_shows_and_only_while_it_is_in_view() {
     let mut chat = view.clone();
     go(&mut chat, &asked, Command::ShowChat);
     assert!(shown_streams(&chat, &asked).is_empty());
-    // The stream stays the one that is watched while the chat is in view.
-    go(&mut chat, &asked, Command::WatchStream(UserId(JONAS)));
-    go(&mut chat, &asked, Command::ShowChat);
-    assert!(wanted_stream(&chat, &asked).is_some());
+    // A window that is not on the screen draws nothing either, the user's
+    // own preview included.
+    let mut hidden = view.clone();
+    hidden.shown = false;
+    assert!(shown_streams(&hidden, &asked).is_empty());
+    hidden.stream = None;
+    assert!(shown_streams(&hidden, &asked).is_empty());
 }
 
 #[test]
@@ -911,7 +938,7 @@ fn the_statistics_take_a_turn_only_while_they_are_on_show() {
     );
     let mut view = on_party();
     assert!(!stats_in_view(&view, &sources));
-    go(&mut view, &sources, Command::WatchStream(UserId(JONAS)));
+    go(&mut view, &sources, watch(JONAS));
     assert!(!stats_in_view(&view, &sources), "the card is closed");
     go(&mut view, &sources, Command::SetStreamDiagnostics(true));
     assert!(stats_in_view(&view, &sources));
@@ -938,7 +965,7 @@ fn the_slider_of_the_stream_is_the_windows_own() {
         ],
     );
     let mut view = on_party();
-    go(&mut view, &sources, Command::WatchStream(UserId(JONAS)));
+    go(&mut view, &sources, watch(JONAS));
     let state = project(&sources, &view, NOW);
     assert_eq!(
         state.stream_view.as_ref().map(|shown| shown.volume),
@@ -960,7 +987,7 @@ fn the_slider_of_the_stream_is_the_windows_own() {
     go(&mut view, &sources, Command::SetStreamDiagnostics(true));
     assert_eq!(view.stream.map(|shown| shown.volume), Some(60));
     // Another stream comes on show at full volume.
-    go(&mut view, &sources, Command::WatchStream(UserId(11)));
+    go(&mut view, &sources, watch(11));
     assert_eq!(view.stream.map(|shown| shown.volume), Some(100));
 }
 
@@ -975,4 +1002,503 @@ fn pictures_the_window_cannot_draw_are_said() {
         assert!(view.toasts[0].toast.text.starts_with(start));
         assert_eq!(view.toasts[0].toast.kind, ToastKind::Failed);
     }
+}
+
+// --- A stream that is not in view is not watched ---
+
+/// The screen Jonas shares on track 5, as the engine names it.
+const SCREEN_OF_JONAS: StreamKey = StreamKey {
+    session: SESSION,
+    track: 5,
+};
+
+/// Jonas shares a screen into the Lobby, and the user has opened it.
+fn watching() -> (ViewState, Sources) {
+    let sources = room(Vec::new(), vec![stream(5, JONAS, VideoKind::Screen)]);
+    let mut view = on_party();
+    go(&mut view, &sources, watch(JONAS));
+    assert_eq!(wanted_stream(&view, &sources), Some(SCREEN_OF_JONAS));
+    (view, sources)
+}
+
+#[test]
+fn a_stream_is_watched_only_while_its_room_is_what_the_window_draws() {
+    let (view, sources) = watching();
+    let on_show = view.stream;
+    // What every state below must hold: the stream is not watched, it is
+    // still the one on show, and nothing ends it.
+    let away = |view: &mut ViewState, state: &str| {
+        assert_eq!(wanted_stream(view, &sources), None, "{state}");
+        stream_upkeep(view, &sources);
+        assert_eq!(view.stream, on_show, "{state}");
+        assert_eq!(
+            stream_on_show(view, &sources),
+            Some(SCREEN_OF_JONAS),
+            "{state}"
+        );
+        assert!(shown_streams(view, &sources).is_empty(), "{state}");
+    };
+    let back = |view: &ViewState, state: &str| {
+        assert_eq!(view.stream, on_show, "{state}");
+        assert_eq!(
+            wanted_stream(view, &sources),
+            Some(SCREEN_OF_JONAS),
+            "{state}"
+        );
+    };
+
+    // A text channel of the same party in the middle of the window.
+    let mut chat = view.clone();
+    go(
+        &mut chat,
+        &sources,
+        Command::SelectChannel(ChannelId(GENERAL)),
+    );
+    assert_eq!(chat.center, CenterView::Chat);
+    away(&mut chat, "a text channel");
+    // The room again: the same stream, without being asked for.
+    go(&mut chat, &sources, Command::ShowRoom);
+    back(&chat, "back from a text channel");
+    // So does a press on the room in the channel list.
+    go(&mut chat, &sources, Command::ShowChat);
+    away(&mut chat, "the chat");
+    go(
+        &mut chat,
+        &sources,
+        Command::JoinRoom(crate::model::RoomId(LOBBY)),
+    );
+    back(&chat, "back by the channel list");
+
+    // The settings of the party.
+    let mut settings = view.clone();
+    settings.party_settings = Some(PartySettingsPage::Overview);
+    away(&mut settings, "the settings of the party");
+    go(&mut settings, &sources, Command::ClosePartySettings);
+    back(&settings, "back from the settings of the party");
+
+    // Home, and Settings.
+    for other in [View::Home, View::Settings] {
+        let mut elsewhere = view.clone();
+        go(&mut elsewhere, &sources, Command::ShowView(other));
+        away(&mut elsewhere, "another view");
+        go(
+            &mut elsewhere,
+            &sources,
+            Command::ShowView(View::Party(PartyId(1))),
+        );
+        back(&elsewhere, "back from another view");
+    }
+
+    // A window that is not on the screen: in the tray, or minimised.
+    let mut hidden = view.clone();
+    hidden.shown = false;
+    away(&mut hidden, "a hidden window");
+    hidden.shown = true;
+    back(&hidden, "a window that is shown again");
+    // A window nobody looks at, behind another one, is on the screen.
+    let mut behind = view.clone();
+    behind.attended = false;
+    back(&behind, "a window behind another one");
+
+    // The first run covers the window.
+    let mut first_run = view.clone();
+    first_run.onboarding = Some(first_step());
+    away(&mut first_run, "the first run");
+    first_run.onboarding = None;
+    back(&first_run, "after the first run");
+}
+
+#[test]
+fn another_party_in_front_puts_the_stream_away() {
+    let mut night = party_data("Night Shift");
+    in_lobby(
+        &mut night,
+        Vec::new(),
+        vec![stream(5, JONAS, VideoKind::Screen)],
+    );
+    let sources = sources(vec![
+        (1, "Night Shift", Some(night)),
+        (2, "Day Shift", Some(party_data("Day Shift"))),
+    ]);
+    let mut view = on_party();
+    go(&mut view, &sources, watch(JONAS));
+    assert_eq!(wanted_stream(&view, &sources), Some(SCREEN_OF_JONAS));
+
+    // A stream belongs to the party it was watched in: with another party
+    // in front it is neither watched nor on show.
+    go(
+        &mut view,
+        &sources,
+        Command::ShowView(View::Party(PartyId(2))),
+    );
+    assert_eq!(view.stream, None);
+    assert_eq!(wanted_stream(&view, &sources), None);
+    // Back in the first party the room shows its tiles: nothing is
+    // watched until a stream is opened again.
+    go(
+        &mut view,
+        &sources,
+        Command::ShowView(View::Party(PartyId(1))),
+    );
+    go(&mut view, &sources, Command::ShowRoom);
+    assert_eq!(view.stream, None);
+    assert_eq!(wanted_stream(&view, &sources), None);
+}
+
+#[test]
+fn a_refusal_ends_the_stream_on_show_while_the_user_looks_elsewhere() {
+    let (mut view, sources) = watching();
+    go(&mut view, &sources, Command::ShowChat);
+    assert_eq!(wanted_stream(&view, &sources), None);
+    // The answer to the watch that was under way arrives now: the stream
+    // would be refused again on the way back, so it leaves the show.
+    settle(
+        &mut view,
+        &sources,
+        Outcome::WatchRefused {
+            stream: SCREEN_OF_JONAS,
+            error: VideoError::TooManyWatched,
+        },
+        NOW,
+    );
+    assert_eq!(view.stream, None);
+    assert_eq!(view.toasts.len(), 1);
+}
+
+#[test]
+fn the_driver_gives_a_stream_back_once_and_asks_for_it_once() {
+    let (a, b) = (
+        SCREEN_OF_JONAS,
+        StreamKey {
+            session: SESSION,
+            track: 6,
+        },
+    );
+    assert_eq!(watch_steps(None, None), (None, None));
+    assert_eq!(watch_steps(None, Some(a)), (None, Some(a)));
+    assert_eq!(watch_steps(Some(a), None), (Some(a), None));
+    assert_eq!(watch_steps(Some(a), Some(a)), (None, None));
+    assert_eq!(watch_steps(Some(a), Some(b)), (Some(a), Some(b)));
+
+    // The wish as a turn publishes it and the driver reads it: one value,
+    // the latest.
+    #[derive(Debug, PartialEq)]
+    enum Call {
+        Unwatch(StreamKey),
+        Watch(StreamKey),
+    }
+    let wish = tokio::sync::watch::Sender::new(None::<StreamKey>);
+    let mut seen = wish.subscribe();
+    // What a turn does with the stream it wants.
+    let publish = |wanted: Option<StreamKey>| {
+        wish.send_if_modified(|held| {
+            let changed = *held != wanted;
+            *held = wanted;
+            changed
+        })
+    };
+    // What the driver does when it looks.
+    let mut asked = None;
+    let mut look = |seen: &mut tokio::sync::watch::Receiver<Option<StreamKey>>| {
+        let wanted = *seen.borrow_and_update();
+        let (give_back, ask) = watch_steps(asked, wanted);
+        asked = wanted;
+        give_back
+            .map(Call::Unwatch)
+            .into_iter()
+            .chain(ask.map(Call::Watch))
+            .collect::<Vec<_>>()
+    };
+
+    // The user opens the stream, goes to a text channel, and comes back,
+    // and the driver looks after each: one watch, one unwatch, one watch.
+    assert!(publish(Some(a)));
+    assert_eq!(look(&mut seen), [Call::Watch(a)]);
+    assert!(publish(None));
+    assert_eq!(look(&mut seen), [Call::Unwatch(a)]);
+    assert!(publish(Some(a)));
+    assert_eq!(look(&mut seen), [Call::Watch(a)]);
+
+    // The view changes twice before the driver looks: the wish is where
+    // it was, and nothing is given back or asked for.
+    assert!(publish(None));
+    assert!(publish(Some(a)));
+    assert_eq!(look(&mut seen), []);
+    // Many times over: still nothing, and no queue of wishes anywhere.
+    for _ in 0..100 {
+        publish(None);
+        publish(Some(a));
+    }
+    assert_eq!(look(&mut seen), []);
+    // A turn that wants what is wanted already does not even wake the
+    // driver.
+    assert!(!publish(Some(a)));
+    assert!(!seen.has_changed().expect("the wish is held"));
+
+    // Out, another stream opened, both before the driver looks: the first
+    // is given back and the second asked for, once each.
+    publish(None);
+    publish(Some(b));
+    assert_eq!(look(&mut seen), [Call::Unwatch(a), Call::Watch(b)]);
+}
+
+// --- A stream is named by what it is ---
+
+#[test]
+fn a_member_who_shares_a_screen_and_a_camera_has_two_streams_to_open() {
+    let mut camera = stream(8, JONAS, VideoKind::Camera);
+    let sources = room(
+        vec![(VideoKind::Screen, 7), (VideoKind::Camera, 6)],
+        vec![stream(5, JONAS, VideoKind::Screen), camera.clone()],
+    );
+    let key = |track| StreamKey {
+        session: SESSION,
+        track,
+    };
+    let on_show = |view: &ViewState| {
+        project(&sources, view, NOW)
+            .stream_view
+            .map(|shown| (shown.owner, shown.source))
+    };
+    let mut view = on_party();
+
+    // The screen.
+    go(&mut view, &sources, watch(JONAS));
+    assert_eq!(wanted_stream(&view, &sources), Some(key(5)));
+    assert_eq!(on_show(&view), Some((UserId(JONAS), StreamSource::Screen)));
+
+    // The camera of the same member: another stream, which takes the
+    // place of the first, with its card closed and at full volume.
+    go(&mut view, &sources, Command::SetStreamDiagnostics(true));
+    go(
+        &mut view,
+        &sources,
+        Command::WatchStream(UserId(JONAS), StreamSource::Camera),
+    );
+    assert_eq!(
+        view.stream,
+        Some(StreamOnShow::new(JONAS, VideoKind::Camera))
+    );
+    assert_eq!(wanted_stream(&view, &sources), Some(key(8)));
+    assert_eq!(on_show(&view), Some((UserId(JONAS), StreamSource::Camera)));
+    // Its pictures are the ones the window draws, once it is asked for.
+    camera.watch = WatchState::Subscribing;
+    let asked = room(
+        Vec::new(),
+        vec![stream(5, JONAS, VideoKind::Screen), camera],
+    );
+    assert_eq!(
+        shown_streams(&view, &asked),
+        [ShownStream {
+            stream: key(8),
+            owner: JONAS,
+            kind: VideoKind::Camera,
+            own: false,
+        }]
+    );
+
+    // The camera goes off while it is on show: the stream leaves, though
+    // its owner still shares a screen.
+    let screen_only = room(Vec::new(), vec![stream(5, JONAS, VideoKind::Screen)]);
+    stream_upkeep(&mut view, &screen_only);
+    assert_eq!(view.stream, None);
+
+    // The user's own two: each is shown as it was captured, and neither
+    // is watched.
+    for (source, kind) in [
+        (StreamSource::Screen, VideoKind::Screen),
+        (StreamSource::Camera, VideoKind::Camera),
+    ] {
+        go(
+            &mut view,
+            &sources,
+            Command::WatchStream(UserId(ME), source),
+        );
+        assert_eq!(view.stream, Some(StreamOnShow::new(ME, kind)));
+        assert_eq!(wanted_stream(&view, &sources), None);
+        assert_eq!(on_show(&view), Some((UserId(ME), source)));
+    }
+
+    // Music is sound: it has no picture to open. A stream nobody shares
+    // has none either.
+    let before = view.clone();
+    go(
+        &mut view,
+        &sources,
+        Command::WatchStream(UserId(JONAS), StreamSource::Music),
+    );
+    go(
+        &mut view,
+        &screen_only,
+        Command::WatchStream(UserId(JONAS), StreamSource::Camera),
+    );
+    assert_eq!(view.stream, before.stream);
+}
+
+// --- The whole screen ---
+
+#[test]
+fn the_stream_on_show_fills_the_screen_and_comes_back_by_the_same_command() {
+    let (mut view, sources) = watching();
+    assert!(!full_screen(&view, &sources));
+    let projected = |view: &ViewState| {
+        project(&sources, view, NOW)
+            .stream_view
+            .is_some_and(|shown| shown.fullscreen)
+    };
+
+    // A menu that was open closes: nothing of the window is left to hang
+    // it from.
+    view.open_menu = Some(crate::model::VoiceBlockMenu::Stream);
+    assert!(go(&mut view, &sources, Command::SetStreamFullscreen(true)).is_empty());
+    assert!(view.stream.is_some_and(|shown| shown.fullscreen));
+    assert_eq!(view.open_menu, None);
+    assert!(full_screen(&view, &sources) && projected(&view));
+    // It is watched like before, and asking twice changes nothing.
+    assert_eq!(wanted_stream(&view, &sources), Some(SCREEN_OF_JONAS));
+    go(&mut view, &sources, Command::SetStreamFullscreen(true));
+    assert!(full_screen(&view, &sources));
+    // What the card and the slider hold stays.
+    go(&mut view, &sources, Command::SetStreamDiagnostics(true));
+    assert!(full_screen(&view, &sources));
+
+    // Escape and the button of the bar send the same thing.
+    go(&mut view, &sources, Command::SetStreamFullscreen(false));
+    assert!(!full_screen(&view, &sources) && !projected(&view));
+    // The stream is still on show, in the window, with its card.
+    assert!(view.stream.is_some_and(|shown| shown.diagnostics));
+    assert_eq!(wanted_stream(&view, &sources), Some(SCREEN_OF_JONAS));
+
+    // Without a stream on show there is nothing to fill the screen with.
+    let mut tiles = on_party();
+    tiles.center = CenterView::Room;
+    go(&mut tiles, &sources, Command::SetStreamFullscreen(true));
+    assert_eq!(tiles.stream, None);
+    assert!(!full_screen(&tiles, &sources));
+    // Nor with one the window does not draw.
+    let mut chat = view.clone();
+    go(&mut chat, &sources, Command::ShowChat);
+    go(&mut chat, &sources, Command::SetStreamFullscreen(true));
+    assert!(chat.stream.is_some_and(|shown| !shown.fullscreen));
+    assert!(!full_screen(&chat, &sources));
+}
+
+#[test]
+fn leaving_the_stream_leaves_the_whole_screen() {
+    let (mut view, sources) = watching();
+    go(&mut view, &sources, Command::SetStreamFullscreen(true));
+    let full = view;
+    assert!(full_screen(&full, &sources));
+
+    // The stream ends.
+    let ended = room(Vec::new(), Vec::new());
+    let mut view = full.clone();
+    stream_upkeep(&mut view, &ended);
+    assert_eq!(view.stream, None);
+    assert!(!full_screen(&view, &ended));
+
+    // The user is moved to another room: its mirror holds other streams.
+    let mut moved = sources.clone();
+    let party = data(&mut moved);
+    party.streams = parties_core::Table::default();
+    party.voice_states = super::super::testing::table(
+        vec![super::super::testing::voice_state(
+            super::super::testing::MY_SESSION,
+            ME,
+            60,
+        )],
+        |state| state.session_id,
+    );
+    let mut view = full.clone();
+    stream_upkeep(&mut view, &moved);
+    assert_eq!(view.stream, None);
+    assert!(!full_screen(&view, &moved));
+
+    // The room is left: by the user, or with the connection.
+    let mut view = full.clone();
+    go(&mut view, &sources, Command::LeaveRoom);
+    assert_eq!(view.stream, None);
+    assert!(!full_screen(&view, &sources));
+    let mut lost = sources.clone();
+    data(&mut lost).connection = ConnectionState::Reconnecting {
+        attempt: 1,
+        retry_in: core::time::Duration::from_secs(1),
+    };
+    let mut view = full.clone();
+    stream_upkeep(&mut view, &lost);
+    assert_eq!(view.stream, None);
+    assert!(!full_screen(&view, &lost));
+
+    // Something else takes the middle of the window (a shortcut, a link
+    // opened from outside): the stream stays on show, in the window, and
+    // does not fill the screen by itself when the room is back.
+    for command in [
+        Command::ShowChat,
+        Command::ShowView(View::Home),
+        Command::ShowView(View::Settings),
+    ] {
+        let mut view = full.clone();
+        go(&mut view, &sources, command.clone());
+        assert!(!full_screen(&view, &sources), "{command:?}");
+        stream_upkeep(&mut view, &sources);
+        assert!(
+            view.stream.is_some_and(|shown| !shown.fullscreen),
+            "{command:?}"
+        );
+        go(
+            &mut view,
+            &sources,
+            Command::ShowView(View::Party(PartyId(1))),
+        );
+        go(&mut view, &sources, Command::ShowRoom);
+        stream_upkeep(&mut view, &sources);
+        assert!(!full_screen(&view, &sources), "{command:?}");
+    }
+
+    // A window that was minimised keeps the wish: it comes back as it
+    // was. Its stream is not watched meanwhile.
+    let mut view = full.clone();
+    view.shown = false;
+    stream_upkeep(&mut view, &sources);
+    assert!(full_screen(&view, &sources));
+    assert_eq!(wanted_stream(&view, &sources), None);
+
+    // Another stream that comes on show takes the screen over.
+    let two = room(
+        Vec::new(),
+        vec![
+            stream(5, JONAS, VideoKind::Screen),
+            stream(6, 11, VideoKind::Screen),
+        ],
+    );
+    let mut view = full;
+    go(&mut view, &two, watch(11));
+    assert!(view.stream.is_some_and(|shown| shown.owner == 11));
+    assert!(full_screen(&view, &two));
+}
+
+// --- A stream this device cannot decode ---
+
+#[test]
+fn a_stream_that_stays_without_a_decoder_is_said_once_it_lasts() {
+    let (mut view, sources) = watching();
+    let more = settle(
+        &mut view,
+        &sources,
+        Outcome::Undecodable { codec: Codec::H265 },
+        NOW,
+    );
+    assert!(more.is_empty());
+    assert_eq!(
+        texts(&view),
+        [(
+            "This device still cannot decode H.265, and the stream has not switched yet. It \
+             shows again when it does.",
+            ToastKind::Failed
+        )]
+    );
+    // The stream stays on show: it has a line of its own where its
+    // picture would be, and is watched for the switch.
+    assert!(view.stream.is_some());
+    assert_eq!(wanted_stream(&view, &sources), Some(SCREEN_OF_JONAS));
 }

@@ -86,14 +86,24 @@ impl FixtureCore {
                 }
             }
             Command::ShowChat => state.center = CenterView::Chat,
-            Command::WatchStream(owner) => watch_stream(state, owner),
+            Command::WatchStream(owner, source) => watch_stream(state, owner, source),
             Command::SetStreamDiagnostics(open) => {
                 if let Some(view) = &mut state.stream_view {
                     view.diagnostics_open = open;
                 }
             }
-            // A second window and full screen belong to the shell.
-            Command::PopOutStream | Command::FullscreenStream => {}
+            // The window draws the stream alone; making the window as
+            // large as its screen is the shell's.
+            Command::SetStreamFullscreen(on) => {
+                let in_view = state.center == CenterView::Room
+                    && matches!(state.switcher.view, crate::model::View::Party(_))
+                    && state.party_settings.is_none();
+                if let Some(view) = &mut state.stream_view {
+                    view.fullscreen = on && in_view;
+                }
+            }
+            // A second window belongs to the shell.
+            Command::PopOutStream => {}
             Command::ToggleMute => {
                 state.me.muted = !state.me.muted;
                 if !state.me.muted {
@@ -949,25 +959,39 @@ fn show_own_name(state: &mut ShellState, name: &str) {
     }
 }
 
-/// Starts watching the stream `owner` shares into the user's room.
-fn watch_stream(state: &mut ShellState, owner: crate::model::UserId) {
+/// Starts watching the stream `source` that `owner` shares into the
+/// user's room.
+fn watch_stream(
+    state: &mut ShellState,
+    owner: crate::model::UserId,
+    source: crate::model::StreamSource,
+) {
     let shared = state.me.room.as_ref().is_some_and(|own| {
         state
             .voice_rooms
             .iter()
             .filter(|room| room.id == own.id)
             .flat_map(|room| &room.streams)
-            .any(|stream| stream.owner == owner)
+            .any(|stream| stream.owner == owner && stream.source == source)
     });
     if !shared {
         return;
     }
     state.center = CenterView::Room;
+    // Another stream comes on show as the one before was: in the window,
+    // or on the whole screen.
+    let fullscreen = state
+        .stream_view
+        .as_ref()
+        .is_some_and(|view| view.fullscreen);
     state.stream_view = Some(StreamView {
         owner,
+        source,
         volume: 100,
         quality: "Source".to_owned(),
         diagnostics_open: false,
+        fullscreen,
+        problem: String::new(),
         stats: super::stream_stats(),
     });
 }

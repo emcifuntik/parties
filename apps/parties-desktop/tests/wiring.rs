@@ -16,7 +16,9 @@
 //!    and closes push to talk, another mutes; a third is captured for the
 //!    Hotkeys page and kept. The share dialog lists the test patterns of
 //!    the trial's video and nothing of this machine; one of them goes into
-//!    the room as the user's camera and comes out again.
+//!    the room as the user's camera and comes out again. On show, it
+//!    fills the screen and comes back: the window is told each time, and
+//!    what it reports of itself meanwhile is not kept as its place.
 //! 4. Someone else comes into the room: a cue, and a notification because
 //!    the window is not in front.
 //! 5. The tray, the close button, the logs folder, the autostart switch.
@@ -517,11 +519,58 @@ async fn a_first_run_a_voice_room_and_a_second_run() {
         state.share.is_none() && state.me.streams.camera && camera_of(state)
     })
     .await;
+
+    // The whole screen. The window stands somewhere; the user opens the
+    // camera and has it fill the screen: the shell makes the window as
+    // large as its screen, and only then.
+    shell.window_moved(300, 200);
+    shell.window_resized(1440, 900);
+    let me = model.snapshot().me.user;
+    model.dispatch(Command::WatchStream(me, model::StreamSource::Camera));
+    shows(&model, "the camera on show", |state| {
+        state.stream_view.is_some()
+    })
+    .await;
+    assert!(!fakes.window.full_screen(), "a stream opens in the window");
+    model.dispatch(Command::SetStreamFullscreen(true));
+    until("the window on the whole screen", || {
+        fakes.window.full_screen()
+    })
+    .await;
+    assert!(model.stream_fullscreen());
+    // What the window reports of itself now is the screen's corner and
+    // the screen's size: not where the window is to open the next time.
+    shell.window_moved(0, 0);
+    shell.window_resized(1920, 1080);
+    // Escape, or the button of the bar: back into the window. The stream
+    // stays on show.
+    model.dispatch(Command::SetStreamFullscreen(false));
+    until("the window back from the whole screen", || {
+        !fakes.window.full_screen()
+    })
+    .await;
+    assert!(!model.stream_fullscreen());
+    assert!(model.snapshot().stream_view.is_some());
+    assert_eq!(fakes.window.full_screen_changes(), 2, "told once each way");
+    // Once more, and this time the camera goes off while it fills the
+    // screen: the window comes back without a command about the screen.
+    model.dispatch(Command::SetStreamFullscreen(true));
+    until("the window on the whole screen again", || {
+        fakes.window.full_screen()
+    })
+    .await;
+    shell.window_resized(1920, 1080);
     model.dispatch(Command::ChooseShare(model::StreamSource::Camera));
     shows(&model, "the camera out of the room", |state| {
         !state.me.streams.camera && !camera_of(state)
     })
     .await;
+    until("the window back when the stream ended", || {
+        !fakes.window.full_screen()
+    })
+    .await;
+    assert!(model.snapshot().stream_view.is_none());
+    assert_eq!(fakes.window.full_screen_changes(), 4);
 
     // ----- 4. Someone else comes into the room -----
     model.dispatch(Command::SetAppSwitch(AppSwitch::NotifyRoomJoins, true));
@@ -641,6 +690,9 @@ async fn a_first_run_a_voice_room_and_a_second_run() {
     let shell = start(setup(data.path(), true), &again).await;
     let model = shell.model();
     let state = model.snapshot();
+    // The window opens where it stood, not at the corner of the screen it
+    // filled for a stream.
+    assert_eq!(shell.window_place(), Some((300, 200)));
     assert!(state.onboarding.is_none(), "the identity is there");
     assert_eq!(state.me.name, "Mila");
     assert_eq!(state.home.parties.len(), 1, "the party is there");

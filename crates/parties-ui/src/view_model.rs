@@ -23,7 +23,7 @@ use crate::{
         OpenList, PartyAdmin, PartyCard, PartyHeader, PartySettingsPage, PictureCrop, Profile,
         ProfileCard, Prompt, Reconnecting, ReplyDraft, RestoreIdentity, SelfState, SettingsPage,
         SharePicker, ShellState, StreamSource, StreamView, Switcher, TextChannel, Toast,
-        TrustDialog, UpdateNotice, Upload, UserId, VideoSettings, VoiceBlockMenu, VoiceRoom,
+        TrustDialog, UpdateNotice, Upload, UserId, VideoSettings, View, VoiceBlockMenu, VoiceRoom,
         VoiceSettings,
     },
     theme::LightId,
@@ -925,6 +925,21 @@ impl ShellModel {
             volume: signals.stream_volume.get(),
             ..view
         })
+    }
+
+    /// Whether the window draws the watched stream alone, over all of
+    /// itself: the stream is to fill the screen, and its room is what the
+    /// middle of the window shows. A view that reads it is drawn again
+    /// when any of that changes.
+    pub fn stream_fullscreen(&self) -> bool {
+        let signals = &self.inner.signals;
+        signals
+            .stream_view
+            .with(|view: &Option<StreamView>| view.as_ref().is_some_and(|view| view.fullscreen))
+            && !self.onboarding_shown()
+            && matches!(signals.switcher.get().view, View::Party(_))
+            && signals.party_settings.get().is_none()
+            && signals.center.get() == CenterView::Room
     }
 
     /// The volume of the watched stream in percent. The slider edits it in

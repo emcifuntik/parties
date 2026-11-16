@@ -20,6 +20,7 @@
 //! | [`PICTURE_POLL`], [`SLOT_POLL`], [`QUIET_LOOKS`] | How often the pictures of the streams on show are looked for, and how often the engine is asked where they are; not bounds of anything that grows |
 //! | [`MAX_SURFACE_SIDE`] | A picture with a longer side is not drawn |
 //! | [`MAX_UNDRAWN_REMEMBERED`] | The streams the window has said it cannot draw are remembered up to this many; beyond it the oldest is forgotten, and would be said again |
+//! | [`UNDECODABLE_NOTICE_AFTER`], [`MAX_UNDECODABLE_REMEMBERED`] | A watched stream this device cannot decode says so in place of its picture at once, and in a notice only once it has lasted this long; the streams that were given the notice are remembered up to this many, and beyond it the oldest would be told again |
 //! | [`FREEZE_WINDOW`], [`MAX_FREEZE_MARKS`] | The freezes of a watched stream are counted over this long; a stream that freezes more often than the marks hold is shown with fewer freezes than it had |
 //! | [`LOOKUP_STILL`] | The address in the join dialog is asked about only once it has been left alone for this long: a keystroke before that starts the wait again, and ends a query that was under way |
 //!
@@ -129,6 +130,17 @@ pub const MAX_SURFACE_SIDE: u32 = 8192;
 /// having said so for: a stream is said once, however often it comes on
 /// show.
 pub const MAX_UNDRAWN_REMEMBERED: usize = 64;
+
+/// How long a watched stream may stay without a decoder before a notice
+/// says so. The line in place of its picture is there from the first
+/// sample; the engine withdraws the codec at once and the one who shares
+/// switches within a second or two, so a notice is for a switch that did
+/// not come.
+pub const UNDECODABLE_NOTICE_AFTER: Duration = Duration::from_secs(5);
+
+/// How many streams the driver remembers having given that notice for: a
+/// stream is told once, however often it loses its decoder.
+pub const MAX_UNDECODABLE_REMEMBERED: usize = 64;
 
 /// How far back the freezes of a watched stream are counted.
 pub const FREEZE_WINDOW: Duration = Duration::from_secs(5 * 60);

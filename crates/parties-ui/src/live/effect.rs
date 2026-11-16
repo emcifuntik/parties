@@ -695,6 +695,9 @@ pub enum Outcome {
     /// A stream on show delivers pictures the window cannot draw: they
     /// live on the graphics card.
     Undrawable { own: bool },
+    /// A watched stream has had no decoder on this machine for longer than
+    /// a switch of its codec takes.
+    Undecodable { codec: Codec },
     /// The party the join dialog names was asked how it is: `address` is
     /// the text of the field it was asked for.
     Looked { address: String, found: Looked },

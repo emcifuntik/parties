@@ -105,10 +105,72 @@ fn a_surface_belongs_to_one_stream_of_one_member() {
         assert!(!shell.exists(other), "{other}");
     }
     // The own camera is shown and not opened; a click changes nothing.
-    shell.model.dispatch(Command::WatchStream(UserId(3)));
+    shell
+        .model
+        .dispatch(Command::WatchStream(UserId(3), StreamSource::Screen));
     shell.pass();
     assert!(
         !shell.exists("stream-live-1-camera"),
         "the stream view of another stream"
     );
+}
+
+/// What a stream says while no decoder can be made for it.
+const PROBLEM: &str = "This device cannot decode H.265 right now. The stream will switch.";
+
+#[test]
+fn a_stream_that_cannot_be_decoded_says_so_where_its_picture_would_be() {
+    // The stream frame of the design: ivan's screen on show, with a
+    // surface that holds the last picture from before the decoder was lost.
+    let mut shell = Harness::stream();
+    let image = picture(320, 180);
+    shell
+        .model
+        .set_stream_surfaces(vec![surface(4, StreamSource::Screen, &image)]);
+    shell.pass();
+    assert!(shell.exists("stream-live-4-screen"));
+    assert!(!shell.exists("stream-problem"));
+    let view = shell.bounds("stream-view");
+    let bar = shell.bounds("stream-bar");
+
+    let mut state = shell.model.snapshot();
+    state
+        .stream_view
+        .as_mut()
+        .expect("the stream is on show")
+        .problem = PROBLEM.to_owned();
+    shell.model.apply(state.clone());
+    shell.pass();
+    // One line in the middle of the stream, and no picture under it: the
+    // last one is not shown as if it were live.
+    assert_eq!(shell.text("stream-problem"), PROBLEM);
+    assert!(!shell.exists("stream-live-4-screen"));
+    let line = shell.bounds("stream-problem");
+    assert!(
+        common::close(line.0 + line.2 / 2.0, view.0 + view.2 / 2.0),
+        "in the middle: {line:?} in {view:?}"
+    );
+    assert!(common::close(line.1 + line.3 / 2.0, view.1 + view.3 / 2.0));
+    assert!(line.3 < 24.0, "one line: {} px high", line.3);
+    // The stream and what lies on it stand where they stood.
+    assert_eq!(shell.bounds("stream-view"), view);
+    assert_eq!(shell.bounds("stream-bar"), bar);
+    assert!(line.1 + line.3 < bar.1);
+
+    // A narrow window wraps the line inside the stream.
+    shell.tree.resize(
+        parties_ui::theme::metrics::WINDOW_MIN_WIDTH,
+        parties_ui::theme::metrics::WINDOW_MIN_HEIGHT,
+    );
+    shell.pass();
+    let (view, line) = (shell.bounds("stream-view"), shell.bounds("stream-problem"));
+    assert!(line.0 >= view.0 + 24.0 && line.0 + line.2 <= view.0 + view.2 - 24.0);
+    assert!(line.1 >= view.1 && line.1 + line.3 <= view.1 + view.3);
+
+    // Pictures arrive again: the line is gone and the picture is back.
+    state.stream_view.as_mut().expect("on show").problem.clear();
+    shell.model.apply(state);
+    shell.pass();
+    assert!(!shell.exists("stream-problem"));
+    assert!(shell.exists("stream-live-4-screen"));
 }

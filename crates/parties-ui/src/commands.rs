@@ -75,14 +75,15 @@ pub enum Command {
     ShowRoom,
     /// Show the chat of the selected text channel there.
     ShowChat,
-    /// Watch the stream a member shares.
-    WatchStream(UserId),
+    /// Watch a stream of the user's room: the screen or the camera of the
+    /// member who shares it. A member may share both.
+    WatchStream(UserId, StreamSource),
     /// Open or close the diagnostics card of the watched stream.
     SetStreamDiagnostics(bool),
     /// Move the watched stream to a window of its own.
     PopOutStream,
-    /// Show the watched stream on the whole screen.
-    FullscreenStream,
+    /// Show the watched stream on the whole screen, or back in the window.
+    SetStreamFullscreen(bool),
     ToggleMute,
     ToggleDeafen,
     /// Open the Stream menu, or close it when it is open.

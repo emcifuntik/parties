@@ -4,7 +4,6 @@
 //! The pictures themselves are not here: a frame is not state. They reach
 //! the screen on their own way (`super::super::video`).
 
-use parties_core::video::Codec;
 use parties_core::{ShareKind as VideoKind, SharePhase, VideoDiagnostics, VideoStream};
 use parties_proto::v2::{self, TrackKind, VideoCodec};
 use parties_store::settings as stored;
@@ -45,14 +44,6 @@ fn track_source(kind: i32) -> Option<StreamSource> {
     }
 }
 
-const fn codec_name(codec: Codec) -> &'static str {
-    match codec {
-        Codec::Av1 => "AV1",
-        Codec::H265 => "H.265",
-        Codec::H264 => "H.264",
-    }
-}
-
 /// "1440p, AV1", from what a track says about itself.
 fn track_quality(track: &v2::Track) -> String {
     let codec = match VideoCodec::try_from(track.codec) {
@@ -73,7 +64,7 @@ fn track_quality(track: &v2::Track) -> String {
 fn stream_quality(stream: &VideoStream) -> String {
     match (stream.live, stream.codec) {
         (false, _) => "Starting".to_owned(),
-        (true, Some(codec)) => format!("{}p, {}", stream.height, codec_name(codec)),
+        (true, Some(codec)) => format!("{}p, {}", stream.height, text::codec_name(codec)),
         (true, None) => format!("{}p", stream.height),
     }
 }
@@ -324,16 +315,39 @@ pub(super) fn stream_view(data: &PartyData, view: &ViewState) -> Option<StreamVi
     if !data.in_room() {
         return None;
     }
-    let stream = data.stream_of(shown.owner)?;
+    let stream = data.stream(shown.owner, shown.kind)?;
     Some(StreamView {
         owner: UserId(stream.user_id),
+        source: stream_source(stream.kind),
         // The sound of a stream is not played yet: the slider is the
         // window's own.
         volume: shown.volume,
         quality: QUALITY.to_owned(),
         diagnostics_open: shown.diagnostics,
+        fullscreen: shown.fullscreen,
+        problem: stream_problem(data, stream),
         stats: stream_stats(data, stream),
     })
+}
+
+/// Why a watched stream has no picture right now, in one quiet line that
+/// stands in its place; empty while nothing is wrong.
+///
+/// One thing can be: no decoder of the stream's codec can be made on this
+/// machine (`WatchedStream::cannot_be_shown`: an H.265 stream after the
+/// hardware decoder was lost). The engine then stops telling the room that
+/// it decodes the codec, and the one who shares switches within a second
+/// or two; the first keyframe of the new codec ends it. The user's own
+/// stream is not decoded and has no such line.
+pub(in crate::live) fn stream_problem(data: &PartyData, stream: &VideoStream) -> String {
+    if stream.own {
+        return String::new();
+    }
+    data.video
+        .diagnostics
+        .watched(stream.track_id)
+        .and_then(parties_core::WatchedStream::cannot_be_shown)
+        .map_or_else(String::new, text::cannot_decode)
 }
 
 /// The codec choice as the window names it.
@@ -556,7 +570,7 @@ mod tests {
         let mut view = on_party();
         view.stream = Some(StreamOnShow {
             diagnostics: true,
-            ..StreamOnShow::new(JONAS)
+            ..StreamOnShow::new(JONAS, VideoKind::Screen)
         });
         assert_eq!(project(&sources, &view, NOW).stream_view, None);
     }
@@ -612,7 +626,7 @@ mod tests {
         let mut view = on_party();
         view.stream = Some(StreamOnShow {
             diagnostics: true,
-            ..StreamOnShow::new(JONAS)
+            ..StreamOnShow::new(JONAS, VideoKind::Screen)
         });
         let shown = project(&sources, &view, NOW)
             .stream_view
@@ -683,6 +697,105 @@ mod tests {
         );
     }
 
+    /// The statistics of a session that watches the screen on track 5,
+    /// with the codec no decoder can be made for, or none.
+    fn decoding(undecodable: Option<parties_encdec::Codec>) -> Arc<VideoDiagnostics> {
+        Arc::new(VideoDiagnostics {
+            watched: vec![WatchedStream {
+                track_id: 5,
+                kind: VideoKind::Screen,
+                user_id: JONAS,
+                stats: ReceiveStats {
+                    undecodable,
+                    ..ReceiveStats::default()
+                },
+            }],
+            ..VideoDiagnostics::default()
+        })
+    }
+
+    #[test]
+    fn a_watched_stream_this_device_cannot_decode_says_so_in_place_of_its_picture() {
+        let mut sources = one_party();
+        let mut watched = stream(5, JONAS, VideoKind::Screen);
+        watched.watch = WatchState::Watching;
+        in_lobby(
+            data(&mut sources),
+            vec![(VideoKind::Camera, 6)],
+            vec![watched],
+        );
+        let mut view = on_party();
+        view.stream = Some(StreamOnShow::new(JONAS, VideoKind::Screen));
+        let problem = |sources: &Sources, view: &ViewState| {
+            project(sources, view, NOW)
+                .stream_view
+                .expect("the stream is on show")
+                .problem
+        };
+
+        // Before the first sample, and while the stream decodes: nothing.
+        assert_eq!(problem(&sources, &view), "");
+        data(&mut sources).video.diagnostics = decoding(None);
+        assert_eq!(problem(&sources, &view), "");
+
+        // The hardware decoder of H.265 was lost: the stream says so, and
+        // that it will not last.
+        data(&mut sources).video.diagnostics = decoding(Some(parties_encdec::Codec::H265));
+        assert_eq!(
+            problem(&sources, &view),
+            "This device cannot decode H.265 right now. The stream will switch."
+        );
+        // Whatever the codec is.
+        data(&mut sources).video.diagnostics = decoding(Some(parties_encdec::Codec::Av1));
+        assert_eq!(
+            problem(&sources, &view),
+            "This device cannot decode AV1 right now. The stream will switch."
+        );
+        // It is the stream's own line: the tiles of the room say nothing
+        // of it, and the user's own stream, which nothing decodes, has
+        // none whatever the statistics hold.
+        view.stream = Some(StreamOnShow::new(ME, VideoKind::Camera));
+        assert_eq!(problem(&sources, &view), "");
+
+        // The first keyframe of the codec the stream switched to ends it.
+        view.stream = Some(StreamOnShow::new(JONAS, VideoKind::Screen));
+        data(&mut sources).video.diagnostics = decoding(None);
+        assert_eq!(problem(&sources, &view), "");
+    }
+
+    #[test]
+    fn the_stream_on_show_is_the_one_that_was_named() {
+        let mut sources = one_party();
+        in_lobby(
+            data(&mut sources),
+            Vec::new(),
+            vec![
+                stream(8, JONAS, VideoKind::Camera),
+                stream(5, JONAS, VideoKind::Screen),
+            ],
+        );
+        let mut view = on_party();
+        for (kind, source) in [
+            (VideoKind::Screen, StreamSource::Screen),
+            (VideoKind::Camera, StreamSource::Camera),
+        ] {
+            view.stream = Some(StreamOnShow {
+                fullscreen: kind == VideoKind::Camera,
+                ..StreamOnShow::new(JONAS, kind)
+            });
+            let shown = project(&sources, &view, NOW)
+                .stream_view
+                .expect("the stream is on show");
+            assert_eq!((shown.owner, shown.source), (UserId(JONAS), source));
+            // Whether it fills the screen is carried as the view state
+            // holds it.
+            assert_eq!(shown.fullscreen, kind == VideoKind::Camera);
+        }
+        // A stream its owner does not share is not on show.
+        view.stream = Some(StreamOnShow::new(ME, VideoKind::Screen));
+        assert_eq!(project(&sources, &view, NOW).stream_view, None);
+    }
+
     #[test]
     fn the_users_own_stream_shows_what_is_sent() {
         let mut sources = one_party();
@@ -704,7 +817,7 @@ mod tests {
             ..VideoDiagnostics::default()
         });
         let mut view = on_party();
-        view.stream = Some(StreamOnShow::new(ME));
+        view.stream = Some(StreamOnShow::new(ME, VideoKind::Screen));
         let state = project(&sources, &view, NOW);
         let shown = state.stream_view.expect("the user's own stream");
         assert_eq!(shown.owner.0, ME);
@@ -866,7 +979,7 @@ mod tests {
         let mut view = on_party();
         view.stream = Some(StreamOnShow {
             diagnostics: true,
-            ..StreamOnShow::new(ME)
+            ..StreamOnShow::new(ME, VideoKind::Screen)
         });
         let state = project(&sources, &view, NOW);
         assert!(

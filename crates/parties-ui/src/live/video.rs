@@ -52,9 +52,13 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 use lurq::images::{ImageData, StreamingImage};
+use parties_core::video::Codec;
 use parties_core::{VideoDiagnostics, VideoFrames};
 
-use super::limits::{FREEZE_WINDOW, MAX_FREEZE_MARKS, MAX_SURFACE_SIDE};
+use super::limits::{
+    FREEZE_WINDOW, MAX_FREEZE_MARKS, MAX_SURFACE_SIDE, MAX_UNDECODABLE_REMEMBERED,
+    UNDECODABLE_NOTICE_AFTER,
+};
 
 /// Writes the NV12 picture of three I420 planes into `out`, which keeps its
 /// allocation: the Y plane as it is, then the U and V planes interleaved.
@@ -406,6 +410,85 @@ impl FreezeBook {
     }
 }
 
+/// What a sample of a session's statistics changed about the watched
+/// streams this device cannot decode.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Undecodable {
+    /// A stream lost its decoder, got one again, or is of another codec
+    /// now: the line in place of its picture is another one. Worth a turn
+    /// whether or not the statistics are on show.
+    pub changed: bool,
+    /// The streams that have been without a decoder for
+    /// [`UNDECODABLE_NOTICE_AFTER`] and were not told so yet, by track,
+    /// with the codec nothing decodes: each gets one notice.
+    pub overdue: Vec<(u32, Codec)>,
+}
+
+/// The watched streams no decoder can be made for
+/// (`WatchedStream::cannot_be_shown`), by session and track: which codec,
+/// and since when. Like [`FreezeBook`] it is fed every sample of the
+/// statistics, on show or not, and holds a row only while a session's
+/// statistics list the stream as undecodable.
+#[derive(Clone, Debug, Default)]
+pub struct UndecodableBook {
+    /// The codec that cannot be decoded, and when that was first seen.
+    since: BTreeMap<(u32, u32), (Codec, Duration)>,
+    /// The streams that were given the notice, oldest first: at most
+    /// [`MAX_UNDECODABLE_REMEMBERED`].
+    told: VecDeque<(u32, u32)>,
+}
+
+impl UndecodableBook {
+    /// Takes the statistics a session published at `at`, on a clock that
+    /// only goes forward.
+    pub fn sample(
+        &mut self,
+        session: u32,
+        diagnostics: &VideoDiagnostics,
+        at: Duration,
+    ) -> Undecodable {
+        let mut found = Undecodable::default();
+        let before = self.since.len();
+        // A stream that decodes again, or is not watched any more, leaves.
+        self.since.retain(|(of, track), _| {
+            *of != session
+                || diagnostics
+                    .watched(*track)
+                    .is_some_and(|stream| stream.cannot_be_shown().is_some())
+        });
+        found.changed = self.since.len() != before;
+        for stream in &diagnostics.watched {
+            let Some(codec) = stream.cannot_be_shown() else {
+                continue;
+            };
+            let key = (session, stream.track_id);
+            let since = match self.since.get(&key) {
+                Some((known, since)) if *known == codec => *since,
+                // New, or another codec than before: the wait starts over.
+                _ => {
+                    self.since.insert(key, (codec, at));
+                    found.changed = true;
+                    at
+                }
+            };
+            if at.saturating_sub(since) >= UNDECODABLE_NOTICE_AFTER && !self.told.contains(&key) {
+                self.told.push_back(key);
+                if self.told.len() > MAX_UNDECODABLE_REMEMBERED {
+                    self.told.pop_front();
+                }
+                found.overdue.push((stream.track_id, codec));
+            }
+        }
+        found
+    }
+
+    /// Forgets the sessions that are gone.
+    pub fn keep_sessions(&mut self, alive: impl Fn(u32) -> bool) {
+        self.since.retain(|(session, _), _| alive(*session));
+        self.told.retain(|(session, _)| alive(*session));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -641,5 +724,128 @@ mod tests {
         assert_eq!(book.recent(2, minutes(3)).len(), 1);
         book.keep_sessions(|session| session == 1);
         assert!(book.recent(2, minutes(3)).is_empty());
+    }
+
+    /// A sample of a session that watches the tracks of `streams`, each
+    /// with the codec no decoder can be made for, or none.
+    fn decoding(streams: &[(u32, Option<Codec>)]) -> VideoDiagnostics {
+        use parties_core::video::ReceiveStats;
+        use parties_core::{ShareKind, WatchedStream};
+
+        VideoDiagnostics {
+            watched: streams
+                .iter()
+                .map(|(track_id, undecodable)| WatchedStream {
+                    track_id: *track_id,
+                    kind: ShareKind::Screen,
+                    user_id: 8,
+                    stats: ReceiveStats {
+                        undecodable: *undecodable,
+                        ..ReceiveStats::default()
+                    },
+                })
+                .collect(),
+            ..VideoDiagnostics::default()
+        }
+    }
+
+    const fn seconds(seconds: u64) -> Duration {
+        Duration::from_secs(seconds)
+    }
+
+    #[test]
+    fn a_stream_without_a_decoder_is_a_change_at_once_and_a_notice_only_when_it_lasts() {
+        let mut book = UndecodableBook::default();
+        let lost = decoding(&[(5, Some(Codec::H265))]);
+        let fine = decoding(&[(5, None)]);
+        let nothing = Undecodable::default();
+
+        // A stream that decodes is nothing to follow.
+        assert_eq!(book.sample(1, &fine, seconds(0)), nothing);
+        // The decoder is lost: the line in place of the picture is due,
+        // and no notice.
+        assert_eq!(
+            book.sample(1, &lost, seconds(1)),
+            Undecodable {
+                changed: true,
+                overdue: Vec::new()
+            }
+        );
+        // The samples that follow change nothing while it lasts.
+        assert_eq!(book.sample(1, &lost, seconds(2)), nothing);
+        // The one who shares switched: the line leaves, and nothing was
+        // said.
+        assert_eq!(
+            book.sample(1, &fine, seconds(3)),
+            Undecodable {
+                changed: true,
+                overdue: Vec::new()
+            }
+        );
+
+        // Lost again, and this time no switch comes: one notice, when the
+        // bound is reached, counted from when it was lost this time.
+        assert!(book.sample(1, &lost, seconds(10)).changed);
+        let last_before = seconds(10) + UNDECODABLE_NOTICE_AFTER - Duration::from_millis(1);
+        assert_eq!(book.sample(1, &lost, last_before), nothing);
+        assert_eq!(
+            book.sample(1, &lost, seconds(10) + UNDECODABLE_NOTICE_AFTER),
+            Undecodable {
+                changed: false,
+                overdue: vec![(5, Codec::H265)]
+            }
+        );
+        // Once: not with the next sample, and not when it is lost again.
+        assert_eq!(book.sample(1, &lost, seconds(60)), nothing);
+        assert!(book.sample(1, &fine, seconds(61)).changed);
+        assert!(book.sample(1, &lost, seconds(62)).changed);
+        assert_eq!(book.sample(1, &lost, seconds(120)), nothing);
+    }
+
+    #[test]
+    fn the_undecodable_streams_are_kept_by_session_and_track() {
+        let mut book = UndecodableBook::default();
+        let lost = decoding(&[(5, Some(Codec::H265)), (6, None)]);
+        assert!(book.sample(1, &lost, seconds(0)).changed);
+        // Another session with the same track is another stream.
+        assert!(book.sample(2, &lost, seconds(0)).changed);
+        // A sample of one session leaves the rows of the other alone.
+        assert!(!book.sample(1, &lost, seconds(1)).changed);
+        // A stream that is not watched any more leaves with its row.
+        assert!(book.sample(1, &decoding(&[]), seconds(2)).changed);
+        assert!(!book.sample(2, &lost, seconds(2)).changed);
+        // Another codec than before is a change, and its wait starts over.
+        let other = decoding(&[(5, Some(Codec::Av1))]);
+        assert!(book.sample(2, &other, seconds(4)).changed);
+        assert!(
+            book.sample(2, &other, seconds(6)).overdue.is_empty(),
+            "two seconds of AV1, not six of something"
+        );
+        assert_eq!(
+            book.sample(2, &other, seconds(4) + UNDECODABLE_NOTICE_AFTER)
+                .overdue,
+            [(5, Codec::Av1)]
+        );
+        // A session that is gone is forgotten, with what it was told.
+        book.keep_sessions(|session| session == 1);
+        assert!(book.sample(2, &other, seconds(100)).changed);
+    }
+
+    #[test]
+    fn the_streams_that_were_told_are_bounded() {
+        let mut book = UndecodableBook::default();
+        let count = u32::try_from(MAX_UNDECODABLE_REMEMBERED).expect("a small bound") + 8;
+        for track in 0..count {
+            let lost = decoding(&[(track, Some(Codec::H265))]);
+            book.sample(1, &lost, seconds(0));
+            assert_eq!(
+                book.sample(1, &lost, UNDECODABLE_NOTICE_AFTER)
+                    .overdue
+                    .len(),
+                1
+            );
+        }
+        assert_eq!(book.told.len(), MAX_UNDECODABLE_REMEMBERED);
+        assert_eq!(book.since.len(), 1, "only what the last sample lists");
     }
 }

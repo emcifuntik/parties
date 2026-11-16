@@ -39,7 +39,8 @@ use std::sync::{Arc, Mutex};
 
 use parties_audio::device::virtual_device::VirtualBackend;
 use parties_core::{
-    Engine, EngineConfig, HeadlessPlatform, PlatformServices, ReconnectPolicy, VideoHost,
+    Engine, EngineConfig, HeadlessPlatform, PlatformServices, ReconnectPolicy, StateReader,
+    VideoHost,
 };
 use parties_identity::handshake::PasswordKey;
 use parties_identity::{Host, JoinLink, PhraseV2, PublicKey, SigningKey};
@@ -601,6 +602,9 @@ pub fn phrase_of(seed: u8) -> String {
 pub struct Live {
     pub core: LiveCore,
     pub model: ShellModel,
+    /// The engine's own state, read past the window: what a test compares
+    /// the window against, such as the statistics of the video.
+    pub reader: StateReader,
 }
 
 /// What a [`Live`] starts with.
@@ -683,11 +687,16 @@ impl Live {
         let platform: Arc<dyn PlatformServices> = Arc::new(headless);
         let engine = Engine::with_config(Arc::clone(&platform), store, setup.config)
             .expect("inside a runtime");
+        let reader = engine.state();
         let core = LiveCore::start(engine, platform, setup.options)
             .await
             .expect("the database is readable");
         let model = core.model();
-        Self { core, model }
+        Self {
+            core,
+            model,
+            reader,
+        }
     }
 
     pub fn dispatch(&self, command: Command) {

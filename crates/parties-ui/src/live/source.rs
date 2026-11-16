@@ -577,13 +577,14 @@ impl PartyData {
         streams
     }
 
-    /// The stream of a member that the window opens. Its commands name a
-    /// member, not a stream, so it is the first one they share: the
-    /// screen, when they share a screen and a camera.
-    pub fn stream_of(&self, user_id: u64) -> Option<&VideoStream> {
+    /// The stream of a member that the window names: by who shares it and
+    /// what it is, their screen or their camera. A second connection of
+    /// the member that shares the same kind is the same stream to the
+    /// window: the first by track.
+    pub fn stream(&self, user_id: u64, kind: VideoKind) -> Option<&VideoStream> {
         self.room_streams()
             .into_iter()
-            .find(|stream| stream.user_id == user_id)
+            .find(|stream| stream.user_id == user_id && stream.kind == kind)
     }
 
     /// Whether the session is connected and in a voice room: the only

@@ -14,11 +14,19 @@
 //!
 //! # Watching
 //!
-//! The window watches one stream: the one that is on show full size
-//! ([`wanted_stream`]). Like the chat that is open, it is a wish the driver
-//! follows, not an effect in the queue: the latest wish wins, and a stream
-//! that is no longer on show is given back. The user's own stream is never
-//! watched: its pictures are what was captured.
+//! The window watches one stream: the one that is on show full size, and
+//! only while somebody can see it ([`wanted_stream`]): its room is what
+//! the middle of the window draws, in a window that is on the screen. A
+//! stream nobody sees is not received and not decoded. Like the chat that
+//! is open, it is a wish the driver follows, not an effect in the queue:
+//! the latest wish wins, and a stream that is no longer in view is given
+//! back ([`watch_steps`]). The stream stays the one on show meanwhile
+//! ([`ViewState::stream`]), so it is watched again by itself when the user
+//! comes back; the engine asks for a keyframe then. The user's own stream
+//! is never watched: its pictures are what was captured.
+//!
+//! A stream is named by who shares it and what it is: a member's screen
+//! and their camera are two streams, and either can be opened.
 //!
 //! # Pictures
 //!
@@ -26,6 +34,13 @@
 //! ([`shown_streams`]): the stream on show, or the user's own shares on
 //! their tiles, and only while the room is in view. The driver copies
 //! pictures for those and for no other.
+//!
+//! # The whole screen
+//!
+//! The stream on show can fill the screen ([`full_screen`]): a wish of the
+//! window the shell follows, since the window on the screen is the
+//! shell's. It ends with the stream, and when the room leaves the middle
+//! of the window.
 //!
 //! # What ends by itself
 //!
@@ -402,17 +417,39 @@ pub(super) fn route(
             view.share = None;
             Vec::new()
         }
-        Command::WatchStream(UserId(owner)) => {
+        Command::WatchStream(UserId(owner), source) => {
             let Some((_, session)) = front(view, sources) else {
                 return Vec::new();
             };
+            // Music is sound: there is nothing of it to put on show.
+            let Some(kind) = video_kind(source) else {
+                return Vec::new();
+            };
             // A stream stays in the room it was shared into.
-            if !session.data.in_room() || session.data.stream_of(owner).is_none() {
+            if !session.data.in_room() || session.data.stream(owner, kind).is_none() {
                 return Vec::new();
             }
             view.center = CenterView::Room;
-            if view.stream.map(|shown| shown.owner) != Some(owner) {
-                view.stream = Some(StreamOnShow::new(owner));
+            if view.stream.map(|shown| (shown.owner, shown.kind)) != Some((owner, kind)) {
+                // Another stream comes on show as the one before was: in
+                // the window, or on the whole screen.
+                let fullscreen = view.stream.is_some_and(|shown| shown.fullscreen);
+                view.stream = Some(StreamOnShow {
+                    fullscreen,
+                    ..StreamOnShow::new(owner, kind)
+                });
+            }
+            Vec::new()
+        }
+        Command::SetStreamFullscreen(on) => {
+            let on_show = front(view, sources)
+                .is_some_and(|(party, session)| room_on_show(view, party, &session.data));
+            if let Some(shown) = &mut view.stream {
+                // Only a stream the window draws can fill the screen.
+                shown.fullscreen = on && on_show;
+                if shown.fullscreen {
+                    view.close_menus();
+                }
             }
             Vec::new()
         }
@@ -427,45 +464,116 @@ pub(super) fn route(
 }
 
 /// What ends by itself: the stream on show when its owner no longer shares
-/// into the room the user is in, and the share dialog when there is no
+/// it into the room the user is in, and the share dialog when there is no
 /// room to share into. A session that lost its connection is in no room:
-/// after a reconnect it watches nothing until asked again.
+/// after a reconnect it watches nothing until asked again. The whole
+/// screen is given back when the room is no longer what the middle of the
+/// window draws: the stream stays on show, in the window.
 pub fn stream_upkeep(view: &mut ViewState, sources: &Sources) {
-    let room = front(view, sources)
+    let front = front(view, sources);
+    let room = front
         .map(|(_, session)| &session.data)
         .filter(|data| data.in_room());
+    let on_show = front.is_some_and(|(party, session)| room_on_show(view, party, &session.data));
     if let Some(shown) = view.stream
-        && room.is_none_or(|data| data.stream_of(shown.owner).is_none())
+        && room.is_none_or(|data| data.stream(shown.owner, shown.kind).is_none())
     {
         view.stream = None;
+    }
+    if let Some(shown) = &mut view.stream
+        && !on_show
+    {
+        shown.fullscreen = false;
     }
     if room.is_none() {
         view.share = None;
     }
 }
 
-/// The stream the window watches: the one on show, unless it is the user's
-/// own. It is the one stream the engine is subscribed to for the window.
-pub fn wanted_stream(view: &ViewState, sources: &Sources) -> Option<StreamKey> {
+/// What a kind of stream of the window is to the engine; `None` for
+/// music, which is no video.
+const fn video_kind(source: StreamSource) -> Option<VideoKind> {
+    match source {
+        StreamSource::Screen => Some(VideoKind::Screen),
+        StreamSource::Camera => Some(VideoKind::Camera),
+        StreamSource::Music => None,
+    }
+}
+
+/// The stream on show as the engine names it, unless it is the user's own,
+/// which is never watched: its pictures are what was captured. Whether or
+/// not anybody can see it right now ([`wanted_stream`]).
+pub fn stream_on_show(view: &ViewState, sources: &Sources) -> Option<StreamKey> {
     let shown = view.stream?;
     let (_, session) = front(view, sources)?;
     if !session.data.in_room() {
         return None;
     }
-    let stream = session.data.stream_of(shown.owner)?;
+    let stream = session.data.stream(shown.owner, shown.kind)?;
     (!stream.own).then_some(StreamKey {
         session: session.key,
         track: stream.track_id,
     })
 }
 
-/// Whether the room is what the middle of the window draws.
-fn room_in_view(view: &ViewState, party: u64, data: &PartyData) -> bool {
+/// The stream the window watches: the one on show, while somebody can see
+/// it. It is the one stream the engine is subscribed to for the window.
+///
+/// A stream is watched only while its room is what the middle of the
+/// window draws, in a window that is on the screen: not while the user
+/// reads a text channel, has the settings of the party open, is on Home or
+/// in Settings, while the first run covers the window, or while the window
+/// is in the tray or minimised. A window that is merely behind another one
+/// is on the screen. An unwatched stream is not sent to this client and
+/// not decoded; when the room comes back into view the same stream is
+/// asked for again, and starts with a keyframe.
+pub fn wanted_stream(view: &ViewState, sources: &Sources) -> Option<StreamKey> {
+    let (party, session) = front(view, sources)?;
+    if !room_in_view(view, party, &session.data) {
+        return None;
+    }
+    stream_on_show(view, sources)
+}
+
+/// What the driver does to follow the wish for a stream: `asked` is the
+/// stream it last asked the engine for, `wish` the one that is wanted now.
+/// First the stream to give back, then the stream to ask for; neither when
+/// the wish is what was asked for already, so a wish that left and came
+/// back before the driver looked costs nothing.
+pub fn watch_steps(
+    asked: Option<StreamKey>,
+    wish: Option<StreamKey>,
+) -> (Option<StreamKey>, Option<StreamKey>) {
+    if asked == wish {
+        (None, None)
+    } else {
+        (asked, wish)
+    }
+}
+
+/// Whether the room is what the middle of the window draws, whether or
+/// not the window itself can be seen.
+fn room_on_show(view: &ViewState, party: u64, data: &PartyData) -> bool {
     view.onboarding.is_none()
         && view.view == View::Party(PartyId(party))
         && view.party_settings.is_none()
         && view.center == CenterView::Room
         && data.in_room()
+}
+
+/// Whether somebody can see the room: it is what the middle of the window
+/// draws, and the window is on the screen.
+fn room_in_view(view: &ViewState, party: u64, data: &PartyData) -> bool {
+    view.shown && room_on_show(view, party, data)
+}
+
+/// Whether the window is to fill the screen with the stream on show. The
+/// shell follows it ([`LiveOptions::full_screen`](super::super::LiveOptions::full_screen)).
+/// A window that was minimised keeps the wish: it comes back as it was.
+pub fn full_screen(view: &ViewState, sources: &Sources) -> bool {
+    view.stream.is_some_and(|shown| shown.fullscreen)
+        && front(view, sources)
+            .is_some_and(|(party, session)| room_on_show(view, party, &session.data))
 }
 
 /// The streams the window draws pictures of right now, at most
@@ -491,7 +599,7 @@ pub fn shown_streams(view: &ViewState, sources: &Sources) -> Vec<ShownStream> {
     };
     if let Some(on_show) = view.stream {
         return data
-            .stream_of(on_show.owner)
+            .stream(on_show.owner, on_show.kind)
             // A stream of another member has pictures once it is asked
             // for; the user's own once it is live.
             .filter(|stream| stream.own || stream.watch != WatchState::NotWatching)

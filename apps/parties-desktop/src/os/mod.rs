@@ -188,6 +188,14 @@ impl WindowControl for SystemWindow {
         }
     }
 
+    fn set_full_screen(&self, full_screen: bool) {
+        // lurq's borderless full screen on the monitor the window is on;
+        // leaving it puts the window back where the system remembers it.
+        if let Some(host) = &*self.host.lock().unwrap_or_else(PoisonError::into_inner) {
+            host.set_full_screen(full_screen);
+        }
+    }
+
     fn on_screen(&self, x: i32, y: i32) -> bool {
         #[cfg(windows)]
         {

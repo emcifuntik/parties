@@ -27,7 +27,8 @@ pub use self::chat::{chat_changed, chat_upkeep, in_view, wanted_chat};
 pub use self::lookup::{join_upkeep, parties_watched, wanted_lookup, watch_effect};
 pub use self::settle::{sessions_changed, settle};
 pub use self::video::{
-    settings_changed, shown_streams, stats_in_view, stream_upkeep, wanted_stream,
+    full_screen, settings_changed, shown_streams, stats_in_view, stream_on_show, stream_upkeep,
+    wanted_stream, watch_steps,
 };
 use super::effect::{Ask, ClaimSecret, Effect, JoinTarget, Page, PartyRequest, Then};
 use super::lists;
@@ -1546,14 +1547,14 @@ pub fn route(
         | Command::RefreshShareSources
         | Command::StartSharing
         | Command::CancelShare
-        | Command::WatchStream(_)
-        | Command::SetStreamDiagnostics(_) => video::route(view, sources, command, now_ms),
+        | Command::WatchStream(..)
+        | Command::SetStreamDiagnostics(_)
+        | Command::SetStreamFullscreen(_) => video::route(view, sources, command, now_ms),
 
         // No source yet: see the table in the documentation of `live`.
         //
-        // A second window and the whole screen belong to the shell.
+        // A second window belongs to the shell.
         Command::PopOutStream
-        | Command::FullscreenStream
         // A member's record does not carry their key.
         | Command::CopyMemberFingerprint
         // Passkeys and hardware keys cannot be added, so there is none to

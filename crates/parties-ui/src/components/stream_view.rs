@@ -4,14 +4,29 @@
 //! under it.
 //!
 //! The picture is the live picture of the stream while it has one
-//! ([`stream_picture`]), else the last frame the room has of it.
-//! Picture-in-picture and full screen send their commands and nothing
-//! opens yet.
+//! ([`stream_picture`]), else the last frame the room has of it. A stream
+//! that cannot be shown right now says why in one quiet line where its
+//! picture would be ([`StreamView::problem`]).
+//!
+//! On the whole screen ([`StreamFullscreen`]) the stream is all the window
+//! draws: no title bar, no lists, no strip of people. What lies on the
+//! picture (who shares it, the bar of controls) comes when the pointer
+//! moves and leaves [`FULLSCREEN_BAR_LINGER`] after it stopped; Escape and
+//! the button of the bar go back into the window. Picture-in-picture sends
+//! its command and nothing opens yet.
+
+use core::time::Duration;
 
 use lurq::{
+    app::{
+        component::Component,
+        ctx::{Ctx, Timeout},
+        events::{KeyboardEvent, MouseEvent},
+    },
     components::{Column, Image, Rect, Row, Slider, Spacer, Stack, Video},
+    core::Signal,
     images::{ImageKey, ImageSource},
-    layout::Alignment,
+    layout::{Alignment, layout_kind::Justify},
     node::{CursorIcon, Element},
 };
 
@@ -20,6 +35,7 @@ use super::{
     icon::{Icon, icon},
     icon_button,
     surface::{FILL, surfaced},
+    tokens,
 };
 use crate::{
     commands::Command,
@@ -46,6 +62,14 @@ const DIAGNOSTICS_WIDTH: f32 = 228.0;
 const VOLUME_WIDTH: f32 = 112.0;
 /// Side of a button of the bar.
 const BAR_BUTTON: f32 = 34.0;
+/// The widest the line gets that says why a stream has no picture, and
+/// the room it keeps to the edges of the picture.
+const PROBLEM_WIDTH: f32 = 420.0;
+const PROBLEM_INSET: f32 = 24.0;
+
+/// How long what lies on a stream on the whole screen stays after the
+/// pointer last moved: who shares it, and the bar of controls.
+pub const FULLSCREEN_BAR_LINGER: Duration = Duration::from_secs(3);
 
 /// The picture of a stream, filling its box: the live picture while the
 /// stream has one ([`ShellModel::stream_surface`]), which shows whatever
@@ -123,50 +147,84 @@ pub(crate) fn stream_view(
         .width(FILL)
         .flex(1.0)
         .spacing(GAP)
-        .child(picture(tokens, model, stream, owner, view))
+        .child(
+            picture(tokens, model, stream, owner, view, true)
+                .width(FILL)
+                .flex(1.0),
+        )
         .child(strip)
 }
 
-/// The stream itself with everything that lies on it.
+/// The stream itself with everything that lies on it. Without `overlays`
+/// the chip of who shares it and the bar of controls are left out: on the
+/// whole screen they come and go with the pointer. The diagnostics card
+/// stays while it is open: it was asked for.
 fn picture(
     tokens: &Tokens,
     model: &ShellModel,
     stream: &RoomStream,
     owner: Option<&RoomMember>,
     view: &StreamView,
+    overlays: bool,
 ) -> Stack {
     let mut stack = surfaced!(
-        Stack::new().id("stream-view").width(FILL).flex(1.0).clip(),
+        Stack::new().id("stream-view").clip(),
         Surface {
-            radius: RADIUS_MENU,
+            // On the whole screen the picture reaches the corners.
+            radius: if view.fullscreen { 0.0 } else { RADIUS_MENU },
             ..tokens.well
         }
     );
-    // The whole picture of a stream that is watched: a shared screen is not
-    // cropped.
-    if let Some(picture) = stream_picture(model, stream, true) {
-        stack = stack.child(picture);
+    if view.problem.is_empty() {
+        // The whole picture of a stream that is watched: a shared screen is
+        // not cropped.
+        if let Some(picture) = stream_picture(model, stream, true) {
+            stack = stack.child(picture);
+        }
+    } else {
+        // No picture can be made right now: what the surface holds is the
+        // last one from before, and is not shown as if it were live.
+        stack = stack.child(problem(tokens, &view.problem));
     }
     // One layer over the picture holds everything that lies on it, so that
     // no overlay covers another's buttons: the chip and the diagnostics card
     // along the top, the bar along the bottom.
-    let mut top = Row::new()
-        .width(FILL)
-        .align_items(Alignment::Start)
-        .child(owner_chip(tokens, stream, owner))
-        .child(Spacer::new().flex(1.0));
+    let mut top = Row::new().width(FILL).align_items(Alignment::Start);
+    if overlays {
+        top = top.child(owner_chip(tokens, stream, owner));
+    }
+    top = top.child(Spacer::new().flex(1.0));
     if view.diagnostics_open {
         top = top.child(diagnostics(tokens, model, &view.stats, &stream.note));
     }
-    stack.child(
-        Column::new()
-            .width(FILL)
-            .height(FILL)
-            .padding(INSET)
-            .child(top)
-            .child(Spacer::new().flex(1.0))
-            .child(control_bar(tokens, model, stream, view)),
-    )
+    let layer = Column::new()
+        .width(FILL)
+        .height(FILL)
+        .padding(INSET)
+        .child(top)
+        .child(Spacer::new().flex(1.0));
+    stack.child(if overlays {
+        layer.child(control_bar(tokens, model, stream, view))
+    } else {
+        layer
+    })
+}
+
+/// Why the stream has no picture right now, in the middle of where the
+/// picture would be: one quiet line, wrapped where the picture is narrow.
+fn problem(tokens: &Tokens, said: &str) -> Column {
+    Column::new()
+        .width(FILL)
+        .height(FILL)
+        .padding(PROBLEM_INSET)
+        .align_items(Alignment::Center)
+        .justify(Justify::Center)
+        .pointer_events_none()
+        .child(
+            paragraph(TextRole::Detail, tokens.text_muted, said)
+                .id("stream-problem")
+                .max_width(PROBLEM_WIDTH),
+        )
 }
 
 /// Who shares the stream, that it is live, and its format.
@@ -381,18 +439,104 @@ fn control_bar(tokens: &Tokens, model: &ShellModel, stream: &RoomStream, view: &
             .child(text(TextRole::Caption, tokens.text_secondary, watching).id("stream-watching")),
         None => bar,
     };
-    bar.child(quality)
-        .child(diagnostics)
-        .child(
+    let bar = bar.child(quality).child(diagnostics);
+    // A window of its own is not for a stream that fills the screen.
+    let bar = if view.fullscreen {
+        bar
+    } else {
+        bar.child(
             bar_button(tokens, Icon::PopOut, false)
                 .id("stream-pop-out")
                 .on_click(model.command(Command::PopOutStream)),
         )
-        .child(
-            bar_button(tokens, Icon::Fullscreen, false)
-                .id("stream-fullscreen")
-                .on_click(model.command(Command::FullscreenStream)),
-        )
+    };
+    // The same button leaves the whole screen again.
+    let glyph = if view.fullscreen {
+        Icon::FullscreenExit
+    } else {
+        Icon::Fullscreen
+    };
+    bar.child(
+        bar_button(tokens, glyph, false)
+            .id("stream-fullscreen")
+            .on_click(model.command(Command::SetStreamFullscreen(!view.fullscreen))),
+    )
+}
+
+/// The watched stream on the whole screen: all the window draws.
+///
+/// Mounted by the shell in place of every panel while
+/// [`ShellModel::stream_fullscreen`] holds. Who shares the stream and the
+/// bar of controls are there when it opens, come back whenever the pointer
+/// moves, and leave [`FULLSCREEN_BAR_LINGER`] after it stopped. Escape goes
+/// back into the window, unless a dialog or a list is open over the
+/// stream, which takes the key first.
+pub(crate) struct StreamFullscreen {
+    /// Whether what lies on the picture is shown.
+    overlays: Signal<bool>,
+    /// Hides it again.
+    hide: Timeout,
+}
+
+impl Component for StreamFullscreen {
+    type Props = ShellModel;
+
+    fn create(ctx: &mut Ctx) -> Self {
+        let overlays = ctx.signal(true);
+        let hide = ctx.create_timeout(FULLSCREEN_BAR_LINGER, {
+            let overlays = overlays.clone();
+            move || overlays.set(false)
+        });
+        // They are there when the stream opens, to say how to get back.
+        hide.start();
+        Self { overlays, hide }
+    }
+
+    fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
+        let tokens = tokens(ctx);
+        let model = ctx.props::<ShellModel>().clone();
+        let me = model.me();
+        let rooms = model.voice_rooms();
+        let room = me
+            .room
+            .as_ref()
+            .and_then(|own| rooms.iter().find(|room| room.id == own.id));
+        let watched = model.stream_view().and_then(|view| {
+            room?
+                .streams
+                .iter()
+                .find(|stream| stream.owner == view.owner && stream.source == view.source)
+                .map(|stream| (stream, view))
+        });
+        let stage = match (room, watched) {
+            (Some(room), Some((stream, view))) => {
+                let owner = room
+                    .members
+                    .iter()
+                    .find(|member| member.user == stream.owner);
+                picture(&tokens, &model, stream, owner, &view, self.overlays.get())
+            }
+            // Between two updates of the state there is nothing to draw.
+            _ => Stack::new().id("stream-view").background(tokens.well.fill),
+        };
+        let (overlays, hide) = (self.overlays.clone(), self.hide.clone());
+        let leave = model.clone();
+        stage
+            .width(FILL)
+            .height(FILL)
+            .on_mouse_move(move |_: MouseEvent| {
+                if !overlays.get_untracked() {
+                    overlays.set(true);
+                }
+                hide.restart();
+            })
+            .on_key_down(move |event: KeyboardEvent| {
+                if event.key == "Escape" && !leave.dialog_open() && !leave.list_shown() {
+                    event.prevent_default();
+                    leave.dispatch(Command::SetStreamFullscreen(false));
+                }
+            })
+    }
 }
 
 /// A person of the room in the strip under the stream.

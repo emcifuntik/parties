@@ -258,12 +258,22 @@ pub struct VoiceRoom {
 pub struct StreamView {
     /// Who shares it: the stream is a [`RoomStream`] of the user's room.
     pub owner: UserId,
+    /// What it is: the screen or the camera of its owner, who may share
+    /// both.
+    pub source: StreamSource,
     /// How loud its sound plays, in percent.
     pub volume: i32,
     /// The quality asked for, ready to show: "Source".
     pub quality: String,
     /// The diagnostics card is open.
     pub diagnostics_open: bool,
+    /// The stream fills the whole screen: the window draws nothing but the
+    /// stream, and the shell has made it as large as its monitor.
+    pub fullscreen: bool,
+    /// Why the stream has no picture right now, ready to show in its
+    /// place: "This device cannot decode H.265 right now. The stream will
+    /// switch." Empty while nothing is wrong.
+    pub problem: String,
     pub stats: StreamStats,
 }
 

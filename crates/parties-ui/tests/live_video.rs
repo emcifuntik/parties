@@ -416,7 +416,7 @@ async fn one_window_shares_and_the_other_watches() {
     }));
 
     // ----- It watches, and is shown pictures -----
-    jonas.dispatch(Command::WatchStream(mila_id));
+    jonas.dispatch(Command::WatchStream(mila_id, StreamSource::Screen));
     let state = jonas
         .until("the stream on show", |state| state.stream_view.is_some())
         .await;
@@ -626,7 +626,7 @@ async fn a_share_that_ends_with_its_room_says_nothing() {
                 .is_some_and(|stream| stream.quality == "180p, H.264")
         })
         .await;
-    jonas.dispatch(Command::WatchStream(mila_id));
+    jonas.dispatch(Command::WatchStream(mila_id, StreamSource::Screen));
     let watched = surface(&jonas.model, mila_id, StreamSource::Screen).await;
     assert_moving(&numbers(&watched, 4).await, "the watched stream");
     drop(watched);
@@ -647,7 +647,7 @@ async fn a_share_that_ends_with_its_room_says_nothing() {
             .is_some_and(|stream| stream.watching == Some(0))
     })
     .await;
-    jonas.dispatch(Command::WatchStream(mila_id));
+    jonas.dispatch(Command::WatchStream(mila_id, StreamSource::Screen));
     let watched = surface(&jonas.model, mila_id, StreamSource::Screen).await;
     assert_moving(&numbers(&watched, 4).await, "the stream, watched again");
 
@@ -899,6 +899,249 @@ async fn a_share_higher_than_the_roles_allow_says_so_on_its_tile() {
             own_room(state).is_some_and(|room| room.streams.is_empty())
         })
         .await;
+    mila.core.stop().await;
+    jonas.core.stop().await;
+    server.shutdown().await;
+}
+
+/// How many pictures the engine of `live` has decoded of each stream it
+/// watches, as the statistics of its sessions say right now: empty while
+/// nothing is watched, whatever the window believes.
+fn decoded(live: &Live) -> Vec<u64> {
+    live.reader
+        .engine()
+        .sessions
+        .iter()
+        .filter_map(|session| live.reader.session(session.id))
+        .flat_map(|session| {
+            session
+                .video_diagnostics()
+                .watched
+                .iter()
+                .map(|stream| stream.stats.pictures_decoded)
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// Waits until the engine of `live` decodes one stream and has decoded
+/// more pictures of it than `more_than`.
+async fn decoding(live: &Live, more_than: u64) -> u64 {
+    soon(async {
+        loop {
+            if let [count] = decoded(live)[..]
+                && count > more_than
+            {
+                return count;
+            }
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await
+}
+
+/// Waits until the engine of `live` watches nothing: its statistics list
+/// no stream, and the one who shares is told that nobody watches.
+async fn not_decoding(live: &Live, sharer: &Live, owner: UserId) {
+    soon(async {
+        while !decoded(live).is_empty() {
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await;
+    sharer
+        .until("nobody watches", |state| {
+            stream_of(state, owner, StreamSource::Screen)
+                .is_some_and(|stream| stream.watching == Some(0))
+        })
+        .await;
+    soon(async {
+        while !live.model.stream_surfaces().is_empty() {
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stream_is_watched_only_while_its_room_is_in_view() {
+    let stage = Stage::start(232).await;
+    let (mila, jonas) = (&stage.mila, &stage.jonas);
+    let mila_id = mila.state().me.user;
+
+    share(mila, StreamSource::Screen).await;
+    jonas
+        .until("the stream of Mila", |state| {
+            stream_of(state, mila_id, StreamSource::Screen)
+                .is_some_and(|stream| stream.quality == "180p, H.264")
+        })
+        .await;
+    assert!(decoded(jonas).is_empty(), "nothing is decoded unasked");
+    jonas.dispatch(Command::WatchStream(mila_id, StreamSource::Screen));
+    let watched = surface(&jonas.model, mila_id, StreamSource::Screen).await;
+    assert_moving(&numbers(&watched, 4).await, "the watched stream");
+    drop(watched);
+    // The engine decodes it, and goes on decoding.
+    let first = decoding(jonas, 0).await;
+    decoding(jonas, first).await;
+
+    // ----- A text channel of the same party -----
+    let channel = jonas.state().text_channels[0].id;
+    jonas.dispatch(Command::SelectChannel(channel));
+    not_decoding(jonas, mila, mila_id).await;
+    // Nothing reaches this client any more, and nothing is decoded or
+    // copied: the party forwards no frame, the engine's statistics list no
+    // stream, and the window's counter of copied pictures stands still.
+    let forwarded = stage.server.server.probe().video_forwarded;
+    let copied = jonas.core.picture_counters().copied;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(
+        stage.server.server.probe().video_forwarded,
+        forwarded,
+        "no frame is forwarded to a viewer who reads a text channel"
+    );
+    assert!(decoded(jonas).is_empty(), "and none is decoded");
+    assert_eq!(jonas.core.picture_counters().copied, copied);
+    // The stream is still the one on show, though nothing draws it.
+    let state = jonas.state();
+    assert_eq!(
+        state
+            .stream_view
+            .as_ref()
+            .map(|view| (view.owner, view.source)),
+        Some((mila_id, StreamSource::Screen))
+    );
+    assert_eq!(state.center, parties_ui::model::CenterView::Chat);
+
+    // ----- Back in the room: the same stream, without being asked for -----
+    jonas.dispatch(Command::ShowRoom);
+    let again = surface(&jonas.model, mila_id, StreamSource::Screen).await;
+    assert_moving(&numbers(&again, 4).await, "the stream, in view again");
+    drop(again);
+    // A new subscription, decoded from its own first picture on.
+    let resumed = decoding(jonas, 0).await;
+    decoding(jonas, resumed).await;
+    mila.until("one viewer again", |state| {
+        stream_of(state, mila_id, StreamSource::Screen)
+            .is_some_and(|stream| stream.watching == Some(1))
+    })
+    .await;
+    assert!(stage.server.server.probe().video_forwarded > forwarded);
+
+    // ----- A window that is not on the screen -----
+    jonas.core.set_shown(false);
+    not_decoding(jonas, mila, mila_id).await;
+    assert!(jonas.state().stream_view.is_some());
+    jonas.core.set_shown(true);
+    let shown = surface(&jonas.model, mila_id, StreamSource::Screen).await;
+    assert_moving(&numbers(&shown, 4).await, "the stream, on the screen again");
+    drop(shown);
+    decoding(jonas, 0).await;
+
+    // ----- Out and back at once -----
+    // The view changes twice before anything could follow: the stream is
+    // watched at the end, whichever of the two the driver saw.
+    jonas.dispatch(Command::ShowChat);
+    jonas.dispatch(Command::ShowRoom);
+    let after = surface(&jonas.model, mila_id, StreamSource::Screen).await;
+    assert_moving(&numbers(&after, 4).await, "the stream, after a glance away");
+    drop(after);
+    mila.until("one viewer in the end", |state| {
+        stream_of(state, mila_id, StreamSource::Screen)
+            .is_some_and(|stream| stream.watching == Some(1))
+    })
+    .await;
+    jonas.settled().await;
+    // None of it was news.
+    assert_eq!(failures(&jonas.state()), [""; 0]);
+    assert_eq!(failures(&mila.state()), [""; 0]);
+    stage.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_shell_is_told_when_the_stream_fills_the_screen_and_when_it_leaves_it() {
+    let server = RealServer::start(236);
+    let mila = client(237, "Mila").await;
+    claim(&mila, &server).await;
+    let link = invite(&mila).await;
+    // Jonas's shell writes down what it is told about the whole screen.
+    let told = Arc::new(std::sync::Mutex::new(Vec::<bool>::new()));
+    let jonas = Live::with(Setup {
+        identity: Some(238),
+        name: "Jonas",
+        video: Some(host()),
+        options: LiveOptions {
+            full_screen: Some({
+                let told = Arc::clone(&told);
+                Arc::new(move |on| told.lock().expect("a list").push(on))
+            }),
+            ..LiveOptions::default()
+        },
+        ..Setup::default()
+    })
+    .await;
+    join(&jonas, &link).await;
+    let told = move || told.lock().expect("a list").clone();
+    let room = mila
+        .until("a voice room", |state| !state.voice_rooms.is_empty())
+        .await
+        .voice_rooms[0]
+        .id;
+    for live in [&mila, &jonas] {
+        live.dispatch(Command::JoinRoom(room));
+    }
+    for live in [&mila, &jonas] {
+        live.until("the two of them in the room", |state| {
+            own_room(state).is_some_and(|room| room.members.len() == 2)
+        })
+        .await;
+    }
+    let mila_id = mila.state().me.user;
+    share(&mila, StreamSource::Screen).await;
+    jonas
+        .until("the stream of Mila", |state| {
+            stream_of(state, mila_id, StreamSource::Screen).is_some()
+        })
+        .await;
+
+    // Nothing on show: nothing fills the screen, and the shell hears
+    // nothing.
+    jonas.dispatch(Command::SetStreamFullscreen(true));
+    assert_eq!(told(), [false; 0]);
+
+    jonas.dispatch(Command::WatchStream(mila_id, StreamSource::Screen));
+    surface(&jonas.model, mila_id, StreamSource::Screen).await;
+    assert_eq!(told(), [false; 0], "a stream opens in the window");
+
+    // The button of the bar: once, however many turns follow.
+    jonas.dispatch(Command::SetStreamFullscreen(true));
+    assert!(jonas.model.stream_fullscreen());
+    jonas.dispatch(Command::SetStreamFullscreen(true));
+    jonas.dispatch(Command::SetStreamDiagnostics(true));
+    jonas.settled().await;
+    assert_eq!(told(), [true]);
+    // It is still watched, on the whole screen.
+    let full = surface(&jonas.model, mila_id, StreamSource::Screen).await;
+    assert_moving(&numbers(&full, 4).await, "the stream on the whole screen");
+    drop(full);
+
+    // Escape, or the button again.
+    jonas.dispatch(Command::SetStreamFullscreen(false));
+    assert!(!jonas.model.stream_fullscreen());
+    assert_eq!(told(), [true, false]);
+    assert!(jonas.state().stream_view.is_some(), "still on show");
+
+    // The stream ends while it fills the screen: the shell is told to
+    // bring the window back, without a command of the user.
+    jonas.dispatch(Command::SetStreamFullscreen(true));
+    assert_eq!(told(), [true, false, true]);
+    mila.dispatch(Command::ChooseShare(StreamSource::Screen));
+    jonas
+        .until("no stream any more", |state| state.stream_view.is_none())
+        .await;
+    assert!(!jonas.model.stream_fullscreen());
+    assert_eq!(told(), [true, false, true, false]);
+
     mila.core.stop().await;
     jonas.core.stop().await;
     server.shutdown().await;

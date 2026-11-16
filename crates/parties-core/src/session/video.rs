@@ -1619,6 +1619,11 @@ impl SessionTask {
         self.video.answer_watch(track_id, Err(VideoError::Stopped));
         if let Some(watch) = self.video.pipelines.remove(&track_id) {
             self.video_retire(watch.pipeline);
+            // The diagnostics say nothing of a stream that is not watched
+            // any more, also when it was the last thing the session shared
+            // or watched and no tick samples them any more: a reader must
+            // not take its last numbers for a stream that is still decoded.
+            self.video_report(true);
         }
         self.video.stale = true;
     }

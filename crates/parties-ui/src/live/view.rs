@@ -14,7 +14,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use parties_core::{ChatMessage, ShareSource};
+use parties_core::{ChatMessage, ShareKind as VideoKind, ShareSource};
 use parties_identity::PublicKey;
 use parties_proto::v2;
 use parties_store::settings as stored;
@@ -57,14 +57,26 @@ pub struct ChatSeen {
 
 /// The stream the window shows full size, in place of the tiles of the
 /// room.
+///
+/// It stays the stream on show while the user looks elsewhere (a text
+/// channel, the settings of the party, Home, a window in the tray): it is
+/// watched only while its room is in view
+/// ([`wanted_stream`](super::route::wanted_stream)), and is there again,
+/// and watched again, when the user comes back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StreamOnShow {
-    /// Who shares it. The window's commands name a member, not a stream:
-    /// which of their streams it is follows from the room
-    /// ([`PartyData::stream_of`](super::source::PartyData::stream_of)).
+    /// Who shares it.
     pub owner: u64,
+    /// What it is: their screen or their camera. A member may share both,
+    /// and each is a stream of its own
+    /// ([`PartyData::stream`](super::source::PartyData::stream)).
+    pub kind: VideoKind,
     /// The diagnostics card is open.
     pub diagnostics: bool,
+    /// The stream fills the whole screen: the window is asked to, and
+    /// draws nothing but the stream
+    /// ([`full_screen`](super::route::full_screen)).
+    pub fullscreen: bool,
     /// How loud its sound plays, in percent, as the slider of the stream
     /// holds it. Nothing plays the sound of a stream yet: the number is
     /// the window's own.
@@ -72,12 +84,14 @@ pub struct StreamOnShow {
 }
 
 impl StreamOnShow {
-    /// The stream of `owner` as it comes on show: at full volume, with
-    /// its diagnostics card closed.
-    pub const fn new(owner: u64) -> Self {
+    /// The stream `kind` of `owner` as it comes on show: at full volume,
+    /// in the window, with its diagnostics card closed.
+    pub const fn new(owner: u64, kind: VideoKind) -> Self {
         Self {
             owner,
+            kind,
             diagnostics: false,
+            fullscreen: false,
             volume: 100,
         }
     }
@@ -295,14 +309,15 @@ pub struct ViewState {
     pub attended: bool,
     /// The window is on the screen: not hidden in the tray and not
     /// minimised, whether or not it has the focus. The saved parties are
-    /// asked how they are only while it is. The shell says so; without a
-    /// shell that does, the window is always on the screen.
+    /// asked how they are only while it is, and a stream is watched and
+    /// its pictures are copied only while it is. The shell says so;
+    /// without a shell that does, the window is always on the screen.
     pub shown: bool,
     /// The join dialog presented an ownership claim token with the connect
     /// that is under way: a refusal is then about the token.
     pub claiming: bool,
     /// The stream of the room that is on show full size: the one stream
-    /// the window watches.
+    /// the window watches, while its room is in view.
     pub stream: Option<StreamOnShow>,
     /// The share dialog, while it is open.
     pub share: Option<SharePick>,

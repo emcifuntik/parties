@@ -24,6 +24,7 @@ use super::{
     profile_card::ProfileCardLayer,
     room_stage::RoomStage,
     settings::Settings,
+    stream_view::StreamFullscreen,
     surface::{FILL, glass},
     title_bar::TitleBar,
     voice_block::VoiceBlock,
@@ -69,46 +70,27 @@ impl Component for Shell {
             window.logical_height(),
         );
 
-        // The first run takes the place of every view.
-        let body: Element = if model.onboarding_shown() {
-            ctx.mount::<OnboardingView>(model.clone())
+        // A stream on the whole screen is all the window draws: no title
+        // bar, no panels, nothing to drag or resize the window by. What the
+        // window says or asks still lies over it.
+        let root = if model.stream_fullscreen() {
+            backdrop.child(ctx.mount::<StreamFullscreen>(model.clone()))
         } else {
-            match model.switcher().view {
-                View::Home => ctx.mount::<Home>(model.clone()),
-                View::Settings => ctx.mount::<Settings>(model.clone()),
-                View::Party(_) if model.party_settings().is_some() => {
-                    ctx.mount::<PartySettings>(model.clone())
+            // The first run takes the place of every view.
+            let body: Element = if model.onboarding_shown() {
+                ctx.mount::<OnboardingView>(model.clone())
+            } else {
+                match model.switcher().view {
+                    View::Home => ctx.mount::<Home>(model.clone()),
+                    View::Settings => ctx.mount::<Settings>(model.clone()),
+                    View::Party(_) if model.party_settings().is_some() => {
+                        ctx.mount::<PartySettings>(model.clone())
+                    }
+                    View::Party(_) => party_view(ctx, &tokens, &model).into(),
                 }
-                View::Party(_) => party_view(ctx, &tokens, &model).into(),
-            }
+            };
+            backdrop.child(chrome(ctx, &model, body))
         };
-
-        // lurq's chrome supplies the drag region, the double-click to
-        // maximise and the resize zones. Its own frame is made transparent
-        // so the backdrop shows under the title bar too.
-        let chrome = WindowChrome::new()
-            .props(
-                WindowChromeProps::new()
-                    .mode(WindowChromeMode::AlwaysCustom)
-                    .windows_height(TITLE_BAR_HEIGHT)
-                    .macos_height(TITLE_BAR_HEIGHT)
-                    .resize_handles(ResizeHandlePolicy::Enabled { size: RESIZE_ZONE })
-                    .resize_placement(ResizeHandlePlacement::Overlay)
-                    .border(ChromeBorderPolicy::Hidden),
-            )
-            .frame_background(TRANSPARENT)
-            .title_bar(
-                ChromeTitleBar::new()
-                    .without_controls()
-                    .height(TITLE_BAR_HEIGHT)
-                    .background(TRANSPARENT)
-                    .border_bottom(None)
-                    .center(ctx.mount::<TitleBar>(model.clone())),
-            )
-            .content(body)
-            .mount(ctx);
-
-        let root = backdrop.child(chrome);
         // The card of a member lies over the view, like a menu.
         let root = if model.profile_card_user().is_some() {
             root.child(ctx.mount::<ProfileCardLayer>(model.clone()))
@@ -135,6 +117,34 @@ impl Component for Shell {
             root
         }
     }
+}
+
+/// The window's own frame around `body`: lurq's chrome supplies the drag
+/// region, the double-click to maximise and the resize zones. Its own
+/// frame is made transparent so the backdrop shows under the title bar
+/// too.
+fn chrome(ctx: &mut Ctx, model: &ShellModel, body: Element) -> Element {
+    WindowChrome::new()
+        .props(
+            WindowChromeProps::new()
+                .mode(WindowChromeMode::AlwaysCustom)
+                .windows_height(TITLE_BAR_HEIGHT)
+                .macos_height(TITLE_BAR_HEIGHT)
+                .resize_handles(ResizeHandlePolicy::Enabled { size: RESIZE_ZONE })
+                .resize_placement(ResizeHandlePlacement::Overlay)
+                .border(ChromeBorderPolicy::Hidden),
+        )
+        .frame_background(TRANSPARENT)
+        .title_bar(
+            ChromeTitleBar::new()
+                .without_controls()
+                .height(TITLE_BAR_HEIGHT)
+                .background(TRANSPARENT)
+                .border_bottom(None)
+                .center(ctx.mount::<TitleBar>(model.clone())),
+        )
+        .content(body)
+        .mount(ctx)
 }
 
 /// A party: the channels and the voice block, the chat, and the members.

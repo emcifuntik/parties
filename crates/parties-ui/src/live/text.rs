@@ -12,7 +12,7 @@
 use core::time::Duration;
 use std::sync::{Arc, PoisonError, RwLock};
 
-use parties_core::video::{LimitKind, SourceError};
+use parties_core::video::{Codec, LimitKind, SourceError};
 use parties_core::{
     ChatError, ConnectError, DisconnectReason, PictureError, RemovalKind, RequestError, ShareEnd,
     ShareKind as VideoKind, TransferError, VideoError,
@@ -357,6 +357,36 @@ pub fn video_error_text(error: &VideoError) -> String {
 /// "Could not share your screen. Join a voice room first."
 pub fn video_refused(doing: &str, error: &VideoError) -> String {
     format!("Could not {doing}. {}", video_error_text(error))
+}
+
+/// A codec as the window names it.
+pub const fn codec_name(codec: Codec) -> &'static str {
+    match codec {
+        Codec::Av1 => "AV1",
+        Codec::H265 => "H.265",
+        Codec::H264 => "H.264",
+    }
+}
+
+/// What stands in place of the picture of a watched stream no decoder can
+/// be made for on this machine. The engine has told the room by then, and
+/// the one who shares switches to a codec this client decodes.
+pub fn cannot_decode(codec: Codec) -> String {
+    format!(
+        "This device cannot decode {} right now. The stream will switch.",
+        codec_name(codec)
+    )
+}
+
+/// The notice for a stream that stayed without a decoder for longer than
+/// a switch takes
+/// ([`UNDECODABLE_NOTICE_AFTER`](super::limits::UNDECODABLE_NOTICE_AFTER)).
+pub fn still_cannot_decode(codec: Codec) -> String {
+    format!(
+        "This device still cannot decode {}, and the stream has not switched yet. It shows \
+         again when it does.",
+        codec_name(codec)
+    )
 }
 
 /// The sentences for a share that ended without the user stopping it:

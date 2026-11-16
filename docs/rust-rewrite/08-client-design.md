@@ -1108,8 +1108,27 @@ has four parts, three of them pure:
   stream, the one the user opened, which fills the room in place of its
   tiles; like the chat that is open it is a wish a task of the driver
   follows, and the stream that left the show is given back. The engine
-  would watch sixteen. The window's commands name a member, not a stream:
-  of a member who shares a screen and a camera it opens the screen.
+  would watch sixteen. A stream is named by who shares it and what it
+  is (`Command::WatchStream(UserId, StreamSource)`): a member who shares
+  a screen and a camera has two tiles, and either opens its own stream.
+- **A stream that is not in view is not watched.** The wish follows what
+  the window shows: the stream is watched only while its room is what
+  the middle of the window draws, in a window that is on the screen
+  (`route::video::wanted_stream`). In a text channel, in the settings of
+  the party, on Home or in Settings, during the first run, and in a
+  window that is in the tray or minimised, the stream is given back: the
+  party forwards nothing of it and nothing is decoded ([02](02-target-architecture.md)
+  section 10, rule 5). A window that is merely behind another one is on
+  the screen and goes on watching. The stream stays the one on show
+  meanwhile, so it is asked for again by itself when the user comes
+  back, and starts with the keyframe the engine asks for. In between,
+  the stream has no picture: the surface of a stream that was given back
+  is dropped with it, and a new one is made only from the slot of the
+  new subscription, so the last picture from before is never shown as if
+  it were live. Another party in front still puts the stream away for
+  good. The sound of a watched stream is not played by the window yet;
+  when it is, it will have to go on while the pictures stop, which this
+  does not provide.
 - **Pictures.** A task of the driver copies the pictures of the streams
   on show (the watched one, or else the user's own shares on their tiles,
   which are what was captured) from the picture slots of the engine into
@@ -1140,6 +1159,28 @@ has four parts, three of them pure:
   as the engine gives it no render device, and so do the cameras; once
   decoders output textures, watched streams are in the same place. And a
   picture slot that could be waited on would remove the looking.
+- **A stream this device cannot decode says so.** When no decoder of a
+  watched stream's codec can be made (`WatchedStream::cannot_be_shown`:
+  an H.265 stream after the hardware decoder was lost), the stream view
+  shows one quiet line in place of the picture, "This device cannot
+  decode H.265 right now. The stream will switch.", and no picture under
+  it; it leaves with the first picture of the codec the stream switched
+  to. The state normally lasts a second or two (section 5.3), so there is
+  no notice for it, unless it has lasted five seconds: then one, once
+  for a stream. The state comes with the statistics; a sample that
+  changes it starts a turn whether or not the statistics are on show.
+- **The whole screen.** The stream on show can fill the screen
+  (`Command::SetStreamFullscreen`): the window then draws the stream and
+  nothing else (no title bar, no lists, no strip of people), and the
+  shell is told to make the window as large as its monitor
+  (`LiveOptions::full_screen`, carried out with lurq's borderless full
+  screen; the system puts the window back to the place, the size and the
+  maximised state it had). Who shares the stream and the bar of controls
+  (volume, quality, diagnostics, the way back) come when the pointer
+  moves and leave three seconds after it stopped. Escape and the button
+  of the bar go back into the window; so does the end of the stream, a
+  move to another room and leaving the room. What the window reports of
+  itself while it fills the screen is not kept as its place.
 - **Sharing.** A row of the Stream menu stops a share that runs, and
   otherwise opens the share dialog, for which the engine lists what there
   is: screens, windows, cameras, or the test patterns of a client without
@@ -1386,14 +1427,21 @@ What it says against the targets:
   `parties-video`'s `tests/share_leak.rs` shares a screen in a loop and
   asserts the process's own use; its counter is printed, not asserted.
   Read GPU memory from DXGI or the adapter, not from that counter.
-- **A watched stream is still received and decoded when the room is not
-  in view** (the viewer in a text channel: decode at 2% for a still
-  screen, the pictures not copied). The window keeps the stream it
-  opened as a wish while the user is in the room
-  (`route::video::wanted_stream`), so that it is there on the way back;
-  rule 5 of [02](02-target-architecture.md) section 10 wants nothing
-  decoded that nobody sees. Open: keep the stream's sound and stop its
-  pictures.
+- **A watched stream was still received and decoded when the room was
+  not in view** (the viewer in a text channel: decode at 2% for a still
+  screen, the pictures not copied). The window kept the stream it
+  opened as a wish while the user was in the room; rule 5 of
+  [02](02-target-architecture.md) section 10 wants nothing decoded that
+  nobody sees. Changed since: the wish follows the view
+  (`route::video::wanted_stream`, section 6.4), so the stream is given
+  back while its room is not what the window draws or the window is not
+  on the screen, and asked for again on the way back. Seen in the
+  window (a debug build): the viewer's decode engine went from 5% to
+  idle and its GPU memory from 774 MB to 278 MB in a text channel, and
+  both came back with the room, a picture within a quarter of a
+  second. The sound of a watched stream is not played yet; when it
+  is, it will need to go on when its pictures stop, which this change
+  does not provide.
 
 **Where the memory goes (2026-11-16, second run).** The build above had
 debug checks on in every crate, which also turns on wgpu's validation and

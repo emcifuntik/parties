@@ -9,6 +9,10 @@
 //! From two streams on the stage belongs to them: a grid of two columns of
 //! stream tiles in the shape of a picture, in the middle of the panel. The
 //! people without a stream are in the channel list and the members panel.
+//!
+//! A stream is known by who shares it and what it is: a member who shares
+//! a screen and a camera has two tiles, and either opens its own stream
+//! ([`tile_id`]).
 
 use lurq::{
     app::{component::Component, ctx::Ctx},
@@ -62,6 +66,27 @@ const GRID_FOOTER: f32 = 56.0;
 /// title bar, the header, the padding of the stage and the gap under the
 /// panel.
 const GRID_CHROME: f32 = TITLE_BAR_HEIGHT + HEADER + PADDING * 2.0 + PANEL_GAP;
+
+/// The id of the tile of a stream: `stage-stream-4` for the first stream
+/// a member shares into the room, and with what it is for their second
+/// (`stage-stream-4-camera`), so that the two tiles of one member differ.
+/// What stands on a tile hangs its own name on this.
+pub(crate) fn tile_id(room: &VoiceRoom, stream: &RoomStream) -> String {
+    let first = room
+        .streams
+        .iter()
+        .find(|listed| listed.owner == stream.owner)
+        .is_none_or(|listed| listed.source == stream.source);
+    if first {
+        format!("stage-stream-{}", stream.owner.0)
+    } else {
+        format!(
+            "stage-stream-{}-{}",
+            stream.owner.0,
+            stream.source.label().to_lowercase()
+        )
+    }
+}
 
 /// One tile of the stage.
 enum Tile<'a> {
@@ -147,7 +172,7 @@ impl Component for RoomStage {
         let watched = model.stream_view().and_then(|view| {
             room.streams
                 .iter()
-                .find(|stream| stream.owner == view.owner)
+                .find(|stream| stream.owner == view.owner && stream.source == view.source)
                 .map(|stream| (stream, view))
         });
         let body: Element = match watched {
@@ -170,7 +195,8 @@ impl Component for RoomStage {
                             grid.child(person_tile(&tokens, member, member.user == me.user))
                         }
                         Tile::Stream(stream, owner) => grid.child(
-                            stream_tile(&tokens, &model, stream, owner).column_span(STREAM_SPAN),
+                            stream_tile(&tokens, &model, &tile_id(room, stream), stream, owner)
+                                .column_span(STREAM_SPAN),
                         ),
                     };
                 }
@@ -342,12 +368,18 @@ const fn sharing(source: StreamSource) -> &'static str {
 /// stream is, in `color`. A share of the user that goes out lower than it
 /// was set says what holds it there instead ([`RoomStream::note`]), cut
 /// where the tile ends; the diagnostics card of the stream has it whole.
-fn stream_caption(tokens: &Tokens, stream: &RoomStream, state: &str, color: Color) -> Element {
+fn stream_caption(
+    tokens: &Tokens,
+    id: &str,
+    stream: &RoomStream,
+    state: &str,
+    color: Color,
+) -> Element {
     if stream.note.is_empty() {
         return text(TextRole::Caption, color, state).into();
     }
     text(TextRole::Caption, tokens.text_secondary, &stream.note)
-        .id(format!("stage-stream-{}-note", stream.owner.0))
+        .id(format!("{id}-note"))
         .text_overflow(TextOverflow::Elipsis)
         .width(FILL)
         .into()
@@ -370,13 +402,15 @@ fn badge(surface: Surface, content: impl Into<Element>) -> Row {
 }
 
 /// A stream: its picture with what it is, and under it who shares it, who
-/// watches and the button to watch.
+/// watches and the button to watch. `id` is [`tile_id`].
 fn stream_tile(
     tokens: &Tokens,
     model: &ShellModel,
+    id: &str,
     stream: &RoomStream,
     owner: &RoomMember,
 ) -> Column {
+    let watch = Command::WatchStream(stream.owner, stream.source);
     let mut picture = Stack::new()
         .width(FILL)
         .flex(1.0)
@@ -427,8 +461,8 @@ fn stream_tile(
                         RADIUS_CHIP,
                         tokens.control_hover.fill,
                     )
-                    .id(format!("stage-stream-{}-expand", stream.owner.0))
-                    .on_click(model.command(Command::WatchStream(stream.owner))),
+                    .id(format!("{id}-expand"))
+                    .on_click(model.command(watch.clone())),
                     Surface {
                         radius: RADIUS_CHIP,
                         ..tokens.overlay_chip
@@ -451,6 +485,7 @@ fn stream_tile(
                 .child(text(TextRole::Label, tokens.text, &owner.name))
                 .child(stream_caption(
                     tokens,
+                    id,
                     stream,
                     sharing(stream.source),
                     tokens.text_muted,
@@ -461,14 +496,13 @@ fn stream_tile(
         Some(watching) => footer
             .child(icon(Icon::Watching, 14.0, tokens.text_muted))
             .child(
-                text(TextRole::Caption, tokens.text_muted, watching)
-                    .id(format!("stage-stream-{}-watching", stream.owner.0)),
+                text(TextRole::Caption, tokens.text_muted, watching).id(format!("{id}-watching")),
             ),
         None => footer,
     };
     let footer = footer.child(
         Row::new()
-            .id(format!("stage-stream-{}-watch", stream.owner.0))
+            .id(format!("{id}-watch"))
             .height(32.0)
             .padding_horizontal(12.0)
             .spacing(8.0)
@@ -476,15 +510,13 @@ fn stream_tile(
             .rounded(RADIUS_CONTROL)
             .background(tokens.accent)
             .cursor(CursorIcon::Pointer)
-            .on_click(model.command(Command::WatchStream(stream.owner)))
+            .on_click(model.command(watch))
             .child(icon(Icon::Screen, 14.0, tokens.on_accent))
             .child(text(TextRole::LabelStrong, tokens.on_accent, "Watch")),
     );
 
     surfaced!(
-        Column::new()
-            .id(format!("stage-stream-{}", stream.owner.0))
-            .clip(),
+        Column::new().id(id).clip(),
         Surface {
             radius: RADIUS_MENU,
             ..tokens.block
@@ -539,10 +571,11 @@ fn grid_row(rows: usize, window_height: f32) -> f32 {
 }
 
 /// One stream of the grid. A click watches it full size; the user's own
-/// camera is only shown.
+/// camera is only shown. `id` is [`tile_id`].
 fn grid_tile(
     tokens: &Tokens,
     model: &ShellModel,
+    id: &str,
     stream: &RoomStream,
     owner: &RoomMember,
     is_self: bool,
@@ -617,7 +650,7 @@ fn grid_tile(
                     )
                     .child(
                         text(TextRole::Caption, tokens.text, &audience)
-                            .id(format!("stage-stream-{}-audience", stream.owner.0)),
+                            .id(format!("{id}-audience")),
                     ),
                 ),
         ),
@@ -656,7 +689,7 @@ fn grid_tile(
                 .flex(1.0)
                 .spacing(1.0)
                 .child(name)
-                .child(stream_caption(tokens, stream, state, state_color)),
+                .child(stream_caption(tokens, id, stream, state, state_color)),
         )
         .child(icon(
             mark,
@@ -676,14 +709,9 @@ fn grid_tile(
             tokens.block
         }
     };
-    let tile = surfaced!(
-        Column::new()
-            .id(format!("stage-stream-{}", stream.owner.0))
-            .clip(),
-        surface
-    )
-    .child(picture)
-    .child(footer);
+    let tile = surfaced!(Column::new().id(id).clip(), surface)
+        .child(picture)
+        .child(footer);
     let tile = if speaking {
         tile.class("speaking")
     } else {
@@ -693,7 +721,7 @@ fn grid_tile(
         tile
     } else {
         tile.cursor(CursorIcon::Pointer)
-            .on_click(model.command(Command::WatchStream(stream.owner)))
+            .on_click(model.command(Command::WatchStream(stream.owner, stream.source)))
     }
 }
 
@@ -725,7 +753,14 @@ fn streams_grid(
         .width(FILL)
         .height(height);
     for (stream, owner) in shown {
-        grid = grid.child(grid_tile(tokens, model, stream, owner, owner.user == me));
+        grid = grid.child(grid_tile(
+            tokens,
+            model,
+            &tile_id(room, stream),
+            stream,
+            owner,
+            owner.user == me,
+        ));
     }
     Column::new()
         .width(FILL)

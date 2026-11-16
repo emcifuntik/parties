@@ -18,7 +18,7 @@
 //! | [`CueSink`] | Play an interface sound | An output stream of `parties-audio` |
 //! | [`FileManager`] | Show a folder | Explorer |
 //! | [`TimeZone`] | The user's offset from UTC at an instant | The `time` crate |
-//! | [`WindowControl`] | Show, hide and end the main window | lurq and three Win32 calls |
+//! | [`WindowControl`] | Show, hide and end the main window, and make it fill its screen | lurq and three Win32 calls |
 //! | [`Updater`] | Look for a newer version | Nothing yet: [`NoUpdater`] |
 //!
 //! The tray is not here: its icon lives on the window's thread and is made
@@ -229,6 +229,11 @@ pub trait WindowControl: Send + Sync {
 
     /// Whether a point of the screen is on a monitor that is plugged in.
     fn on_screen(&self, x: i32, y: i32) -> bool;
+
+    /// Makes the window fill the monitor it is on, over the taskbar and
+    /// without a frame, or brings it back to the place, the size and the
+    /// maximised state it had before.
+    fn set_full_screen(&self, full_screen: bool);
 
     /// Closes the window for good, which ends the client.
     fn quit(&self);
@@ -583,13 +588,15 @@ pub mod fake {
         }
     }
 
-    /// A window that is three flags.
+    /// A window that is a few flags.
     #[derive(Debug)]
     pub struct FakeWindow {
         visible: AtomicBool,
         in_front: AtomicBool,
         quit: AtomicBool,
         shown: AtomicU32,
+        full_screen: AtomicBool,
+        full_screen_changes: AtomicU32,
     }
 
     impl Default for FakeWindow {
@@ -599,6 +606,8 @@ pub mod fake {
                 in_front: AtomicBool::new(true),
                 quit: AtomicBool::new(false),
                 shown: AtomicU32::new(0),
+                full_screen: AtomicBool::new(false),
+                full_screen_changes: AtomicU32::new(0),
             }
         }
     }
@@ -622,6 +631,17 @@ pub mod fake {
         /// Plays the user: another program is in front, or this one.
         pub fn set_in_front(&self, in_front: bool) {
             self.in_front.store(in_front, Ordering::Release);
+        }
+
+        /// Whether the window fills its screen.
+        pub fn full_screen(&self) -> bool {
+            self.full_screen.load(Ordering::Acquire)
+        }
+
+        /// How often the window was told to fill its screen or to come
+        /// back from it.
+        pub fn full_screen_changes(&self) -> u32 {
+            self.full_screen_changes.load(Ordering::Acquire)
         }
     }
 
@@ -650,6 +670,11 @@ pub mod fake {
         fn on_screen(&self, x: i32, y: i32) -> bool {
             // One monitor of 1920 by 1080 at the origin.
             (0..1920).contains(&x) && (0..1080).contains(&y)
+        }
+
+        fn set_full_screen(&self, full_screen: bool) {
+            self.full_screen.store(full_screen, Ordering::Release);
+            self.full_screen_changes.fetch_add(1, Ordering::AcqRel);
         }
 
         fn quit(&self) {

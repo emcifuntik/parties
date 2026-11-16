@@ -514,9 +514,12 @@ pub fn glass_stream(pictures: &Pictures) -> ShellState {
     state.members_panel_open = false;
     state.stream_view = Some(StreamView {
         owner: UserId(4),
+        source: StreamSource::Screen,
         volume: 70,
         quality: "Source".to_owned(),
         diagnostics_open: true,
+        fullscreen: false,
+        problem: String::new(),
         stats: stream_stats(),
     });
     state

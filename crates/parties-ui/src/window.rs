@@ -307,6 +307,15 @@ impl Host {
     pub fn set_minimized(&self, minimized: bool) {
         self.window.set_minimized(minimized);
     }
+
+    /// Makes the window fill the monitor it is on, without a frame and
+    /// over the taskbar, or brings it back to the place, the size and the
+    /// maximised state it had (lurq's borderless full screen, which is
+    /// winit's: the system keeps where the window was). A window that is
+    /// as asked already stays as it is.
+    pub fn set_full_screen(&self, full_screen: bool) {
+        self.window.set_full_screen(full_screen);
+    }
 }
 
 impl core::fmt::Debug for Host {

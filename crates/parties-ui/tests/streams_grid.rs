@@ -4,8 +4,9 @@ mod common;
 
 use common::{Harness, close};
 use parties_ui::{
+    Command,
     fixtures::{self, Pictures},
-    model::{ShellState, UserId},
+    model::{RoomStream, ShellState, StreamSource, UserId},
 };
 
 fn streams() -> Harness {
@@ -54,8 +55,61 @@ fn a_click_on_a_stream_watches_it_but_not_on_the_own_camera() {
         .snapshot()
         .stream_view
         .expect("the stream is watched");
-    assert_eq!(view.owner, UserId(3));
+    assert_eq!((view.owner, view.source), (UserId(3), StreamSource::Screen));
     assert!(!shell.exists("streams-grid"));
+}
+
+/// The grid of the fixture with ivan's camera next to his screen.
+fn a_screen_and_a_camera_of_one_member() -> ShellState {
+    let mut state = fixtures::glass_streams(&Pictures::none());
+    for room in &mut state.voice_rooms {
+        let Some(at) = room
+            .streams
+            .iter()
+            .position(|stream| stream.owner == UserId(4))
+        else {
+            continue;
+        };
+        let camera = RoomStream {
+            source: StreamSource::Camera,
+            quality: "720p, 30 fps".to_owned(),
+            ..room.streams[at].clone()
+        };
+        room.streams.insert(at + 1, camera);
+    }
+    state
+}
+
+#[test]
+fn a_member_who_shares_a_screen_and_a_camera_has_two_tiles_and_each_opens_its_own_stream() {
+    let mut shell = Harness::with(a_screen_and_a_camera_of_one_member());
+    assert_eq!(shell.text("room-topic"), "2 screens and 3 cameras live");
+
+    // Two tiles of the same size, side by side: the screen keeps the id a
+    // member's only stream has, the camera says what it is.
+    let screen = shell.bounds("stage-stream-4");
+    let camera = shell.bounds("stage-stream-4-camera");
+    assert!(close(screen.2, camera.2) && close(screen.3, camera.3));
+    assert!(close(screen.1, camera.1), "in one row");
+    assert!(close(camera.0, screen.0 + 422.0), "in the next column");
+    // A member with one stream has one tile, whatever the stream is.
+    assert!(shell.exists("stage-stream-2") && !shell.exists("stage-stream-2-camera"));
+    assert!(shell.exists("stage-stream-3") && !shell.exists("stage-stream-3-screen"));
+
+    // The camera opens the camera.
+    shell.click("stage-stream-4-camera");
+    let view = shell.model.snapshot().stream_view.expect("on show");
+    assert_eq!((view.owner, view.source), (UserId(4), StreamSource::Camera));
+    assert!(!shell.exists("streams-grid"));
+    assert!(shell.exists("stream-view"));
+
+    // Back to the tiles, and the screen opens the screen.
+    shell.model.dispatch(Command::ShowRoom);
+    shell.pass();
+    assert!(shell.exists("streams-grid"));
+    shell.click("stage-stream-4");
+    let view = shell.model.snapshot().stream_view.expect("on show");
+    assert_eq!((view.owner, view.source), (UserId(4), StreamSource::Screen));
 }
 
 #[test]

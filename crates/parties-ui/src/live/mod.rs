@@ -163,7 +163,21 @@
 //!   back. The engine would watch sixteen; the window shows one, and a
 //!   stream nobody looks at costs the party and the decoder nothing. The
 //!   user's own stream is never watched: its pictures are what was
-//!   captured.
+//!   captured. A stream is named by who shares it and what it is
+//!   ([`Command::WatchStream`]): the screen and the camera of one member
+//!   are two streams, each with its tile.
+//! - **A stream that is not in view is not watched.** The wish follows
+//!   what the window shows: the stream is watched while its room is what
+//!   the middle of the window draws, in a window that is on the screen
+//!   ([`LiveCore::set_shown`]), and given back otherwise: in a text
+//!   channel, in the settings of the party, on Home, in Settings, during
+//!   the first run, in the tray, minimised. A window behind another one
+//!   is on the screen. The stream stays the one on show
+//!   ([`ViewState::stream`]), so it is asked for again when the user comes
+//!   back, and starts with a keyframe. Until its first picture the stream
+//!   has none: the pictures of a watched stream are read only from the
+//!   subscription that is asked for now, never from the one that was
+//!   given back.
 //! - **A frame is not state.** A task of the driver copies the pictures of
 //!   the streams on show (the stream that is watched, or else the user's
 //!   own shares on their tiles) from the picture slots of the engine into
@@ -178,6 +192,23 @@
 //!   [`ApplyOn::Pump`] the surfaces are given to the view model in
 //!   [`LiveCore::pump`]; the pixels of a surface the window has are still
 //!   replaced from the driver's thread, which writes no signal.
+//! - **A stream this device cannot decode says so**, in place of its
+//!   picture ([`StreamView::problem`](crate::model::StreamView::problem)):
+//!   "This device cannot decode H.265 right now. The stream will switch."
+//!   The engine says so with the statistics
+//!   (`WatchedStream::cannot_be_shown`); a sample that changes it starts
+//!   a turn whether or not the statistics are on show. The engine has
+//!   told the room by then and the one who shares switches within a
+//!   second or two, so nothing else is said, unless it lasts
+//!   [`limits::UNDECODABLE_NOTICE_AFTER`]: then one notice, once for a
+//!   stream.
+//! - **The whole screen** is a wish of the window the shell carries out
+//!   ([`Command::SetStreamFullscreen`], [`route::full_screen`],
+//!   [`LiveOptions::full_screen`]): the view model draws the stream alone
+//!   ([`ShellModel::stream_fullscreen`]), and the shell makes the window
+//!   as large as its screen and brings it back. It ends with the stream:
+//!   when it ends, when the user is moved, when the room is left, and
+//!   when something else takes the middle of the window.
 //! - **Sharing** asks first: a row of the Stream menu opens the share
 //!   dialog, and the engine lists what there is
 //!   ([`Effect::ListShareTargets`]). The dialog opens on what the row
@@ -300,11 +331,12 @@
 //! | `RoomStream::preview`; `ShareSource::preview` | `None`. The picture of a stream on show is not in the state: it is a surface of the view model. A stream that is not on show has no picture, and neither has what could be shared | A picture of a stream the engine has without subscribing; thumbnails for the picker |
 //! | The pictures of several streams of others at once | One: the stream that was opened. The tiles of the others have none | A stage that asks for the streams it shows (the engine watches up to sixteen) |
 //! | `RoomStream::watching` of somebody else's stream | `None`: no number is shown | Nothing in the window: the party tells only the one who shares how many watch |
-//! | `WatchStream` for a member who shares a screen and a camera | Opens the screen. The camera has its tile and cannot be opened | A command that names the stream: the window's names a member |
-//! | `StreamView::volume`; `SharePicker::share_audio`, `SetShareWithAudio`, `VideoSettings::share_audio`; `SharePicker::audio_scope`; the list `PickerAudioScope` | The slider is kept in the view state and changes nothing that is heard. The switch is passed to the engine, which starts the capture of the sound with the share and sends nothing of it. Empty; does not open | The screen-audio track in the engine |
+//! | `StreamView::volume`; `SharePicker::share_audio`, `SetShareWithAudio`, `VideoSettings::share_audio`; `SharePicker::audio_scope`; the list `PickerAudioScope` | The slider is kept in the view state and changes nothing that is heard. The switch is passed to the engine, which starts the capture of the sound with the share and sends nothing of it. Empty; does not open | The screen-audio track in the engine. A stream is given back whole while its room is not in view: once its sound is played, the sound will need to go on when the pictures stop, which the window does not provide |
 //! | `StreamView::quality` | "Source" | A choice of quality in the protocol: a stream is watched as it is sent |
 //! | `StreamStats::loss` | The session's, not the stream's: of the frames the party began to send since the session connected, the share that did not arrive whole | A count per stream in the engine's statistics |
-//! | `PopOutStream`, `FullscreenStream` | Nothing | A second window, and the whole screen, in the shell |
+//! | `PopOutStream` | Nothing | A second window, in the shell |
+//! | `SetStreamFullscreen` without [`LiveOptions::full_screen`] | The window draws the stream alone, at the size the window has | Nothing in the window: the window on the screen is the shell's |
+//! | The pointer over a stream on the whole screen | Stays visible when the bar has left | A way to hide the pointer over one element in the toolkit |
 //! | `ToggleStream` and `ChooseShare` of `Music`; `Streams::music` beyond the session's own tracks | Nothing | Sending auxiliary audio in the engine |
 //! | Reactions with another emoji than the thumb (U+1F44D) and the fire (U+1F525) | Left out: the model has a symbol for these two and no way to draw a third. Counted by the party all the same | A reaction of the model that carries its emoji |
 //! | `Attachment::Image`, the picture of an image in a message | Every file of a message is a file card (`Attachment::File`), an image too | A preview the engine has without downloading the file |
@@ -397,6 +429,10 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 /// Puts a text on the clipboard.
 pub type Clipboard = Arc<dyn Fn(&str) + Send + Sync>;
 
+/// Makes the window fill the screen it is on (`true`), or brings it back
+/// to the place, the size and the state it had (`false`).
+pub type FullScreen = Arc<dyn Fn(bool) + Send + Sync>;
+
 /// Is shown every command of the user before it is routed, on the thread
 /// it was sent from (the window's). It changes nothing of the command.
 pub type Observer = Arc<dyn Fn(&Command) + Send + Sync>;
@@ -454,6 +490,16 @@ pub struct LiveOptions {
     /// yet; without this nothing can be attached, saved or chosen as a
     /// picture.
     pub files: Option<ChooseFiles>,
+    /// Told when the stream on show is to fill the screen, and when it is
+    /// to go back into the window: by the user (the button of the stream,
+    /// Escape), or because the stream ended, the user was moved, the room
+    /// was left. Only when that changed, never twice the same. The window
+    /// on the screen is the shell's; the view model already draws the
+    /// stream alone ([`ShellModel::stream_fullscreen`]). Called inside a
+    /// turn, from whichever thread ran it: it must not wait, and must not
+    /// send a command. Without it the stream fills the window, at the
+    /// size the window has.
+    pub full_screen: Option<FullScreen>,
 }
 
 impl core::fmt::Debug for LiveOptions {
@@ -465,6 +511,7 @@ impl core::fmt::Debug for LiveOptions {
             .field("observe", &self.observe.is_some())
             .field("update", &self.update)
             .field("files", &self.files.is_some())
+            .field("full_screen", &self.full_screen.is_some())
             .finish()
     }
 }
