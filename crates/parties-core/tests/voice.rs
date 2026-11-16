@@ -182,6 +182,46 @@ impl Voice {
     }
 }
 
+impl Voice {
+    /// A member on loudspeakers, signed in and in the lobby: its virtual
+    /// microphone hears what its virtual speakers play, and nothing else.
+    async fn on_loudspeakers(seed: u8, server: &RoomServer) -> Self {
+        let devices = VirtualBackend::loopback();
+        devices.record_playback(true);
+        let client = Client::with_audio(seed, config(), devices.clone());
+        let audio = client.engine.audio();
+        audio.update_settings(|settings| settings.noise_suppression = false);
+        let session = client.join_link(&server.link()).await;
+        let user_id = client.state(session).user_id;
+        let voice = Self {
+            client,
+            devices,
+            audio,
+            session,
+            user_id,
+        };
+        voice.join(LOBBY).await;
+        voice
+    }
+
+    /// Waits until the speakers have not played a tone of `hz` for a
+    /// while.
+    async fn stops_hearing(&self, hz: f64) {
+        let deadline = tokio::time::Instant::now() + ARRIVES_WITHIN;
+        loop {
+            let played = self.listen(LISTEN).await;
+            let level = amplitude(&played, hz);
+            if level < SILENT {
+                return;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "a tone of {hz} Hz is still played: {level:.4}"
+            );
+        }
+    }
+}
+
 /// Joins a voice room with a session and waits until the server has given
 /// the microphone its track there.
 async fn join(client: &Client, session: SessionId, room: u64) {
@@ -318,6 +358,37 @@ async fn a_tone_reaches_everyone_else_in_the_room() {
     assert_eq!(stopped.input.active, None);
     assert_eq!(alice.client.engine.microphone_owner(), None);
     bob.hears_no(A_HZ).await;
+}
+
+/// Echo, end to end: Bob listens on loudspeakers, so his microphone picks
+/// up what Alice says and sends it back to her. With echo cancellation
+/// on, it does not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn echo_cancellation_keeps_loudspeakers_from_sending_a_voice_back() {
+    let server = RoomServer::start(1, "Night Shift");
+    let alice = Voice::in_lobby(21, &server).await;
+    let bob = Voice::on_loudspeakers(22, &server).await;
+    assert!(!bob.audio.state().settings.echo_cancellation);
+    alice.talk(A_HZ);
+
+    // Without: Bob hears her, and she hears herself coming back from him.
+    bob.hears(A_HZ).await;
+    alice.hears(A_HZ).await;
+    let echoed = server.traffic(bob.user_id).received;
+    assert!(echoed > 0, "Bob sent her voice back");
+
+    // Bob turns echo cancellation on: he still hears her, and she no
+    // longer hears herself.
+    bob.audio
+        .update_settings(|settings| settings.echo_cancellation = true);
+    alice.stops_hearing(A_HZ).await;
+    bob.hears(A_HZ).await;
+    alice.hears_no(A_HZ).await;
+
+    // Off again: the echo is back.
+    bob.audio
+        .update_settings(|settings| settings.echo_cancellation = false);
+    alice.hears(A_HZ).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

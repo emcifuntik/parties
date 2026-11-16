@@ -7,8 +7,9 @@
 //! `docs/rust-rewrite/08-client-design.md` section 4 gives it:
 //!
 //! ```text
-//! capture callback -> ring -> audio worker:  echo hook -> noise suppression -> gate -> Opus -> packets out
+//! capture callback -> ring -> audio worker:  echo cancellation -> noise suppression -> gain -> gate -> Opus -> packets out
 //! packets in -> audio worker:  jitter buffer per track -> Opus decode or conceal -> mixers -> ring -> playback callback
+//!                                                                         mixers -> far end of echo cancellation
 //! ```
 //!
 //! | Module | C++ unit | What it holds |
@@ -18,7 +19,9 @@
 //! | [`codec`] | `common/src/codec.cpp` | The Opus encoder and decoder, set up as the C++ sets them up |
 //! | [`denoise`] | RNNoise in `audio_engine.cpp` | Noise suppression with `nnnoiseless` |
 //! | [`gate`] | the "VAD check" in `audio_engine.cpp` | Voice activity by level, with threshold and hold |
-//! | [`echo`] | `client/echo_canceller.h` | The hook for echo cancellation; it does nothing yet |
+//! | [`echo`] | `client/echo_canceller.h` | Echo cancellation: the seam between the two chains and the trait of a canceller |
+//! | [`aec3`] | speexdsp in `echo_canceller.cpp` | The canceller: AEC3 of WebRTC, through a port to Rust |
+//! | [`gain`] | | Automatic gain control of the microphone, with a limiter |
 //! | [`jitter`] | `VoiceMixer::push_packet`, `decode_frame` | The jitter buffer of one source, as pure sequence logic |
 //! | [`mixer`] | `client/src/voice_mixer.cpp` | One jitter buffer and decoder per source, mixed |
 //! | [`capture`] | `AudioEngine::process_capture` | The capture chain: 10 ms blocks in, packets out |
@@ -66,7 +69,9 @@
 //! where it leaves the C++, and why.
 //!
 //! New are the device layer, the worker, the rings, the sample-rate
-//! converter, and what protocol 2.0 adds to a packet
+//! converter, automatic gain control of the microphone, the echo canceller
+//! (the C++ used the one of speexdsp; this one is AEC3), and what protocol
+//! 2.0 adds to a packet
 //! (`docs/rust-rewrite/03-protocol-v2.md` section 6.1): the capture
 //! timestamp, the end-of-talkspurt flag and the level byte, all written by
 //! [`capture`]. The receive path does not read the timestamp or the flag
@@ -74,9 +79,17 @@
 //!
 //! # Not in this pass
 //!
-//! - **Echo cancellation and automatic gain.** They wait for the listening
-//!   test of decision D-16 (`docs/rust-rewrite/12-decisions.md`). The hook
-//!   is [`echo`].
+//! - **Echo cancellation that follows two clocks.** The canceller finds
+//!   the delay between what is played and its echo and follows it, but a
+//!   microphone and loudspeakers whose clocks differ (a USB microphone
+//!   next to the sound card of the main board) make it let echo through
+//!   in some seconds: `tests/echo.rs` measures how much. Nothing here
+//!   measures the difference and corrects the reference for it.
+//! - **A listening test.** Echo cancellation and automatic gain were
+//!   tested on computed signals only (`tests/echo.rs`, [`gain`]), never
+//!   on a microphone and loudspeakers in a room. Decision D-16
+//!   (`docs/rust-rewrite/12-decisions.md`) is gated on that test, and
+//!   D-32 records what was chosen until then.
 //! - **Voice detection by speech probability**
 //!   (`docs/rust-rewrite/08-client-design.md` section 4). The gate works
 //!   on the level, like the C++; the probability is reported next to it.
@@ -94,6 +107,11 @@
 //! that needs CMake and a C compiler. See [`codec`] for what the choice of
 //! C compiler changes on Windows.
 //!
+//! The feature `aec3`, on by default, brings the echo canceller and its
+//! dependency `sonora` (Rust only, nothing to build but Rust). Without it
+//! the crate has no canceller, and turning echo cancellation on changes
+//! nothing ([`echo::default_factory`]).
+//!
 //! # Example
 //!
 //! One side talks, the other listens, with no device and no network:
@@ -102,7 +120,7 @@
 //! use parties_audio::capture::CaptureChain;
 //! use parties_audio::codec::ChannelLayout;
 //! use parties_audio::constants::FRAME_SIZE;
-//! use parties_audio::echo::NoEchoCanceller;
+//! use parties_audio::echo::EchoStage;
 //! use parties_audio::playback::{MixKind, PlaybackChain};
 //! use parties_proto::ids::TrackId;
 //!
@@ -110,7 +128,8 @@
 //! // A loud tone opens the gate without help.
 //! talker.set_denoise_enabled(false);
 //! let mut listener = PlaybackChain::new(ChannelLayout::Mono);
-//! let mut echo = NoEchoCanceller;
+//! // Echo cancellation is off: the seam between the chains carries nothing.
+//! let mut echo = EchoStage::off();
 //!
 //! let mut heard = 0.0_f32;
 //! let mut speakers = [0.0_f32; FRAME_SIZE * 2];
@@ -135,6 +154,8 @@
 //! # Ok::<(), parties_audio::codec::CodecError>(())
 //! ```
 
+#[cfg(feature = "aec3")]
+pub mod aec3;
 pub mod auxiliary;
 pub mod capture;
 pub mod codec;
@@ -142,6 +163,7 @@ pub mod constants;
 pub mod denoise;
 pub mod device;
 pub mod echo;
+pub mod gain;
 pub mod gate;
 pub mod jitter;
 pub mod level;

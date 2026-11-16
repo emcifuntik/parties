@@ -15,6 +15,14 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = ["aec3"]
+# The echo canceller: AEC3 of the WebRTC audio processing module, through
+# `sonora` (docs/rust-rewrite/12-decisions.md, decision D-32). Without the
+# feature the crate has no canceller and the switch for echo cancellation
+# changes nothing.
+aec3 = ["dep:sonora"]
+
 [dependencies]
 # `TrackId`, the header of the audio datagram and the limits of the media
 # plane.
@@ -26,6 +34,10 @@ opus = "0.4"
 # RNNoise in pure Rust: the noise suppressor and its speech probability. No
 # default features: they pull in a command-line tool.
 nnnoiseless = { version = "0.5", default-features = false }
+# The audio processing module of WebRTC, ported to Rust: its echo canceller
+# (AEC3) is the one of `aec3.rs`. BSD-3-Clause, like the C++ it is a port
+# of; Rust only, so nothing but the Rust toolchain builds it.
+sonora = { version = "0.3", optional = true }
 # Audio devices: WASAPI on Windows, CoreAudio on Apple systems.
 cpal = "0.18"
 # The lock-free single-producer single-consumer ring buffer between a device

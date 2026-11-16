@@ -446,6 +446,9 @@ graph LR
 | Real-time discipline | Device callbacks only copy samples to and from lock-free rings. DSP, encode, decode and mixing run on one real-time-priority worker. Today all of that runs inside the capture callback |
 | Format | 48 kHz, 10 ms blocks, mono voice; resampling only at the device edge |
 | Opus | Unchanged defaults: 40 kbit/s VOIP profile with in-band FEC; music profile for auxiliary audio. DTX becomes an option now that packets carry timestamps |
+| Order of the capture stages | Input volume, echo cancellation, noise suppression, automatic gain, gate. The canceller needs the microphone before anything changes it by its content; the gain is steered by the suppressor's verdict on each block and must not level echo or noise; the gate and the meter see what is sent (`parties_audio::capture`) |
+| Echo cancellation | The far-end reference is what the playback chain hands to the device, after the mix and the limiter: voices, auxiliary audio, cues. Both chains run on the audio worker, so the reference is handed over by a call, with no queue between threads. Anything the client plays must go through that chain (the sound of a watched stream too), or it comes back as echo; the interface sounds the desktop shell plays on a stream of its own, as 1.x did, are not in it yet. The delay between reference and echo is not known and drifts: the canceller finds and follows it; the worker only tells it of silence a starved device played. Off, nothing is built and nothing is copied (`parties_audio::echo`) |
+| Automatic gain | Speech is brought to -23 dB. The gain rises by at most 10 dB a second, and only while the block is speech, and falls by at most 60; a limiter keeps every sample below -1 dB. No added delay. 1.x had no gain on the microphone: its "normalise", which the import maps to this switch, levelled what was received (`parties_audio::gain`) |
 | Voice detection | Push-to-talk, or voice activity using the noise suppressor's speech probability instead of the current RMS threshold |
 | Jitter buffer and mixers | Port of `VoiceMixer`: priming, FEC recovery, concealment, resync, per-user gain and compression; separate auxiliary bus without make-up gain |
 | Devices | Hot-plug, follow-default, per-device sample-rate handling, clear errors when a device disappears |
@@ -455,7 +458,7 @@ Platform specifics:
 
 | Platform | Capture and playback | Echo cancellation and suppression |
 |---|---|---|
-| Windows | WASAPI shared mode | Software chain (decision D-16) |
+| Windows | WASAPI shared mode | Software chain (decision D-16): AEC3 through a port to Rust (decision D-32), RNNoise, the gain above |
 | macOS | CoreAudio | Software chain by default; the system voice-processing unit as an option |
 | iOS | `AVAudioSession` (play-and-record, voice chat mode) owned by the Swift host; the voice-processing I/O unit | The system unit. It is far better than a software canceller on a phone speaker and cheaper on battery |
 
@@ -466,6 +469,15 @@ lock screen; it is isolated in the host so it can be disabled for regions
 where CallKit is not permitted.
 
 Target: mouth-to-ear delay of at most 150 ms on a good connection.
+
+Echo cancellation and automatic gain are built (2026-11-16) and are off
+unless the user turns them on. They were tested on computed signals only:
+a simulated room for the canceller (`crates/parties-audio/tests/echo.rs`),
+level steps for the gain. What that showed is in decision D-32 of
+[12](12-decisions.md); what it cannot show is how either sounds. The
+canceller adds about 9 ms to the way of the microphone, and it does not
+correct for a microphone and loudspeakers whose clocks differ: it follows
+the delay, and lets echo through in some seconds while it does.
 
 ## 5. Video
 

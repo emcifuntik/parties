@@ -34,13 +34,18 @@
 //! - **The audio worker is the one of `parties-audio`**, with its queues
 //!   and its rules for the real-time side
 //!   (`docs/rust-rewrite/02-target-architecture.md` section 6). This
-//!   crate puts two things on that side, and neither allocates or logs.
-//!   One is the hook that scales the microphone: an atomic load and a
-//!   multiplication. The other is the wake-up of the session that sends
+//!   crate puts one thing on that side, and it neither allocates nor
+//!   logs: the wake-up of the session that sends
 //!   (`tokio::sync::Notify::notify_one`), called once after a step that
 //!   encoded packets, as the worker's interface provides for: it takes a
 //!   lock inside the runtime that nobody holds for longer than it takes
 //!   to move a list entry.
+//! - **What is done to the microphone is the worker's**: the input
+//!   volume, echo cancellation, noise suppression, automatic gain and the
+//!   gate are stages of its capture chain (`parties_audio::capture`), in
+//!   that order. This crate tells it which are on. Echo cancellation and
+//!   automatic gain are off unless the user turned them on, and a stage
+//!   that is off costs nothing.
 //! - **Idle costs nothing.** The devices are open and the worker runs
 //!   while the user is in a voice room or the input meter is on
 //!   ([`AudioControl::set_monitoring`]), and at no other time, as in 1.x.
@@ -50,9 +55,17 @@
 //! The client database has a row for the page "Voice and audio"
 //! (`parties_store::settings::VoiceSettings`). The service starts from it
 //! and writes back what a caller changes: the two devices (by name), the
-//! input mode, the sensitivity, noise suppression and the output volume.
+//! input mode, the sensitivity, noise suppression, echo cancellation,
+//! automatic gain and the output volume.
 //! The input volume, the volumes of members and the local mutes have no
 //! row yet: keeping those is the caller's business.
+//!
+//! Echo cancellation and automatic gain have a second way in. The window
+//! writes these two into the row itself
+//! ([`Engine::with_store`](crate::Engine::with_store)), as it did when the
+//! engine had no use for them. So that its switches work, the engine
+//! looks at the two in the row before and after every such call, and
+//! follows them when the call changed either.
 
 pub mod host;
 pub(crate) mod service;
@@ -94,6 +107,12 @@ pub struct AudioSettings {
     pub sensitivity: f32,
     /// Noise suppression on the microphone.
     pub noise_suppression: bool,
+    /// Echo cancellation: what the client plays is taken out of the
+    /// microphone, for a user on loudspeakers. Off by default.
+    pub echo_cancellation: bool,
+    /// Automatic gain control: the user's speech is brought to one level.
+    /// Off by default.
+    pub automatic_gain: bool,
     /// The volume of the microphone.
     pub input_volume: f32,
     /// The volume of everything that is played.
@@ -119,6 +138,8 @@ impl AudioSettings {
             input_mode: voice.input_mode,
             sensitivity: (sensitivity_db as f32 - floor) / -floor,
             noise_suppression: voice.noise_suppression,
+            echo_cancellation: voice.echo_cancellation,
+            automatic_gain: voice.automatic_gain,
             input_volume: 1.0,
             output_volume: f32::from(voice.output_volume.min(*VOLUME_RANGE.end())) / 100.0,
         }
@@ -131,6 +152,8 @@ impl AudioSettings {
         // Within the range by construction; the cast saturates.
         voice.sensitivity_db = (self.sensitivity * -floor + floor).round() as i32;
         voice.noise_suppression = self.noise_suppression;
+        voice.echo_cancellation = self.echo_cancellation;
+        voice.automatic_gain = self.automatic_gain;
         voice.output_volume = (self.output_volume * 100.0).round() as u16;
     }
 
@@ -148,6 +171,8 @@ impl AudioSettings {
             input_mode: self.input_mode,
             sensitivity: within(self.sensitivity, previous.sensitivity, 1.0),
             noise_suppression: self.noise_suppression,
+            echo_cancellation: self.echo_cancellation,
+            automatic_gain: self.automatic_gain,
             input_volume: within(self.input_volume, previous.input_volume, MAX_VOLUME),
             output_volume: within(self.output_volume, previous.output_volume, MAX_VOLUME),
         }
@@ -269,8 +294,9 @@ impl AudioState {
 /// while the devices run.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct AudioLevels {
-    /// The level of the microphone after the input volume and noise
-    /// suppression, as a position between 0 (-60 dB) and 1 (0 dB).
+    /// The level of the microphone as it would be sent: after the input
+    /// volume, echo cancellation, noise suppression and automatic gain, as
+    /// a position between 0 (-60 dB) and 1 (0 dB).
     /// [`AudioSettings::sensitivity`] is a position on the same scale.
     pub input: f32,
     /// Whether the input gate is open: the microphone would be sent now.
@@ -486,9 +512,13 @@ impl AudioControl {
         let engine = Arc::clone(&self.engine);
         self.engine.runtime.spawn(async move {
             tokio::time::sleep(SETTINGS_PERSIST_DELAY).await;
-            let (settings, input, output) = engine.audio.saved();
+            let audio = Arc::clone(&engine);
             let written = engine
                 .with_store(move |store, _| {
+                    // Read while the store is held, as the engine follows
+                    // the row while it is held: whichever of the two comes
+                    // second sees what the first did.
+                    let (settings, input, output) = audio.audio.saved();
                     let mut voice = store.voice_settings()?;
                     settings.to_store(&mut voice);
                     voice.input_device = input;
@@ -513,6 +543,8 @@ mod tests {
             sensitivity_db: -30,
             output_volume: 150,
             noise_suppression: false,
+            echo_cancellation: true,
+            automatic_gain: true,
             input_mode: InputMode::PushToTalk,
             ..VoiceSettings::default()
         };
@@ -520,6 +552,7 @@ mod tests {
         assert_eq!(settings.input_mode, InputMode::PushToTalk);
         assert!((settings.sensitivity - 0.5).abs() < 1e-6);
         assert!(!settings.noise_suppression);
+        assert!(settings.echo_cancellation && settings.automatic_gain);
         assert!((settings.output_volume - 1.5).abs() < 1e-6);
         assert!((settings.input_volume - 1.0).abs() < 1e-6);
 
@@ -528,6 +561,7 @@ mod tests {
             output_volume: 0.8,
             input_mode: InputMode::VoiceActivity,
             noise_suppression: true,
+            echo_cancellation: false,
             ..settings
         };
         changed.to_store(&mut voice);
@@ -535,6 +569,10 @@ mod tests {
         assert_eq!(voice.output_volume, 80);
         assert_eq!(voice.input_mode, InputMode::VoiceActivity);
         assert!(voice.noise_suppression);
+        assert!(!voice.echo_cancellation && voice.automatic_gain);
+        // A new installation has both off.
+        let fresh = AudioSettings::default();
+        assert!(!fresh.echo_cancellation && !fresh.automatic_gain);
         // Every value of the row comes back as it was.
         for db in -60..=0 {
             voice.sensitivity_db = db;

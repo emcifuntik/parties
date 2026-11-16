@@ -33,7 +33,7 @@ use common::Lcg;
 use parties_audio::capture::CaptureChain;
 use parties_audio::codec::ChannelLayout;
 use parties_audio::constants::{FRAME_SIZE, SAMPLE_RATE};
-use parties_audio::echo::NoEchoCanceller;
+use parties_audio::echo::EchoStage;
 use parties_audio::jitter::DecodeStats;
 use parties_audio::level::rms;
 use parties_audio::playback::{MixKind, PlaybackChain};
@@ -119,7 +119,7 @@ fn run(loss: f64, seed: u64) -> Outcome {
     let track = TrackId(42);
     let mut capture = CaptureChain::new(track).expect("the capture chain");
     let mut playback = PlaybackChain::new(ChannelLayout::Mono);
-    let mut echo = NoEchoCanceller;
+    let mut echo = EchoStage::off();
     let mut voice = Voice::new();
     let mut rng = Lcg(seed);
 
@@ -380,7 +380,7 @@ fn a_pause_of_the_speaker_is_a_pause_for_the_listener() {
     let track = TrackId(5);
     let mut capture = CaptureChain::new(track).expect("the capture chain");
     let mut playback = PlaybackChain::new(ChannelLayout::Mono);
-    let mut echo = NoEchoCanceller;
+    let mut echo = EchoStage::off();
     let mut voice = Voice::new();
     let mut heard = Vec::new();
     let mut ends = 0;

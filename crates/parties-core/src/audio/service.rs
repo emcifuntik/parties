@@ -16,7 +16,7 @@
 //!   thread take those locks, for the time of moving a few packets.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -152,9 +152,6 @@ pub(crate) struct Io {
     may_send: AtomicBool,
     /// Counts the changes of the members' volumes and mutes.
     users_generation: AtomicU64,
-    /// The gain of the microphone as the bits of an `f32`: read by the
-    /// capture hook on the audio worker.
-    pub(super) input_gain: Arc<AtomicU32>,
     /// Encoded packets taken off the queue while nobody could send them.
     unsent: AtomicU64,
 }
@@ -167,7 +164,6 @@ impl Io {
             ready: Arc::new(Notify::new()),
             may_send: AtomicBool::new(false),
             users_generation: AtomicU64::new(0),
-            input_gain: Arc::new(AtomicU32::new(1.0_f32.to_bits())),
             unsent: AtomicU64::new(0),
         }
     }
@@ -285,10 +281,6 @@ impl AudioService {
             fault: None,
         };
         let io = Io::new();
-        io.input_gain.store(
-            parties_audio::constants::volume_position_to_gain(settings.input_volume).to_bits(),
-            Ordering::Relaxed,
-        );
         Self {
             inner: Arc::new(Inner {
                 wanted: Mutex::new(wanted),
@@ -391,16 +383,32 @@ impl AudioService {
                 let settings = settings.sanitized(&wanted.settings);
                 let changed = settings != wanted.settings;
                 wanted.settings = settings;
-                // The capture hook reads the gain by itself.
-                self.inner.io.input_gain.store(
-                    parties_audio::constants::volume_position_to_gain(settings.input_volume)
-                        .to_bits(),
-                    Ordering::Relaxed,
-                );
                 changed
             },
             |wanted, state| state.settings = wanted.settings,
         )
+    }
+
+    /// Follows the two switches the window writes into the client
+    /// database itself: echo cancellation and automatic gain as the row
+    /// holds them now. Called with the store held, when a caller of
+    /// [`Engine::with_store`](crate::Engine::with_store) changed either.
+    pub(crate) fn follow_store(&self, echo_cancellation: bool, automatic_gain: bool) {
+        let differs = {
+            let wanted = lock(&self.inner.wanted);
+            wanted.settings.echo_cancellation != echo_cancellation
+                || wanted.settings.automatic_gain != automatic_gain
+        };
+        // What the row says is mostly what the engine wrote there.
+        if differs {
+            self.change(
+                |wanted| {
+                    wanted.settings.echo_cancellation = echo_cancellation;
+                    wanted.settings.automatic_gain = automatic_gain;
+                },
+                |wanted, state| state.settings = wanted.settings,
+            );
+        }
     }
 
     /// Sets the device of a direction. Returns whether the wish changed.
@@ -699,6 +707,7 @@ mod tests {
             input_mode: InputMode::PushToTalk,
             sensitivity_db: -30,
             noise_suppression: false,
+            echo_cancellation: true,
             output_volume: 150,
             ..VoiceSettings::default()
         };
@@ -707,6 +716,8 @@ mod tests {
         assert_eq!(state.settings.input_mode, InputMode::PushToTalk);
         assert!((state.settings.sensitivity - 0.5).abs() < 1e-6);
         assert!(!state.settings.noise_suppression);
+        assert!(state.settings.echo_cancellation);
+        assert!(!state.settings.automatic_gain);
         assert!((state.settings.output_volume - 1.5).abs() < 1e-6);
         // A device is kept by its name, and is a name until the devices
         // are listed: the state shows the default and what is wanted.
@@ -720,6 +731,47 @@ mod tests {
         let (settings, input, output) = service.saved();
         assert_eq!(settings, state.settings);
         assert_eq!((input.as_deref(), output), (Some("Headset"), None));
+    }
+
+    #[test]
+    fn the_two_switches_of_the_row_are_followed() {
+        let service = AudioService::new(
+            &VoiceSettings::default(),
+            Box::new(super::super::AudioHost::silent),
+        );
+        // The thread is never started here: `change` wakes it, so mark it
+        // as stopped first.
+        service.shutdown();
+        let mut state = service.state();
+        let before = state.borrow_and_update().settings;
+        assert!(!before.echo_cancellation && !before.automatic_gain);
+
+        // The row as the engine has it: nothing changes, and nobody is
+        // told.
+        service.follow_store(false, false);
+        assert!(!state.has_changed().expect("the service lives"));
+
+        // The window turned both on.
+        service.follow_store(true, true);
+        assert!(state.has_changed().expect("the service lives"));
+        let after = state.borrow_and_update().settings;
+        assert!(after.echo_cancellation && after.automatic_gain);
+        // Nothing else moved.
+        assert_eq!(
+            AudioSettings {
+                echo_cancellation: false,
+                automatic_gain: false,
+                ..after
+            },
+            before
+        );
+        // What the engine writes back holds them.
+        let (saved, _, _) = service.saved();
+        assert!(saved.echo_cancellation && saved.automatic_gain);
+        // And one of them off again.
+        service.follow_store(true, false);
+        let last = state.borrow_and_update().settings;
+        assert!(last.echo_cancellation && !last.automatic_gain);
     }
 
     #[test]

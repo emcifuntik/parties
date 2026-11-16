@@ -9,8 +9,13 @@
 //!
 //! ```text
 //! capture ring -> [48 kHz] -> 10 ms blocks -> capture chain -> outgoing packets
+//!                                                  ^ far end (echo cancellation)
 //! incoming packets -> playback chain -> 10 ms blocks -> [device rate] -> playback ring
 //! ```
+//!
+//! Both chains run here, so what the playback chain renders reaches echo
+//! cancellation by a call, with no queue between threads
+//! ([`crate::echo`]).
 //!
 //! [`WorkerCore`] is the worker without its thread: [`WorkerCore::step`]
 //! does everything that is due, given the time, and returns. Tests drive
@@ -48,11 +53,13 @@
 //!
 //! # Allocation
 //!
-//! A step does not allocate, except in three cases that are not steady
+//! A step does not allocate, except in four cases that are not steady
 //! state: the first packet of a track creates its decoder and buffers;
 //! taking a new device stream builds a sample-rate converter when the
-//! device does not run at 48 kHz; and dropping a replaced stream end frees
-//! its ring.
+//! device does not run at 48 kHz; dropping a replaced stream end frees
+//! its ring; and echo cancellation builds its canceller when it is turned
+//! on, builds it anew when a device stream is replaced, and frees it when
+//! it is turned off.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -66,7 +73,7 @@ use crate::codec::{ChannelLayout, CodecError};
 use crate::constants::{FRAME_SIZE, SAMPLE_RATE};
 use crate::device::Direction;
 use crate::device::manager::{CaptureEnd, PlaybackEnd};
-use crate::echo::{EchoCanceller, NoEchoCanceller};
+use crate::echo::{EchoFactory, EchoStage, default_factory};
 use crate::playback::{MixKind, PlaybackChain};
 use crate::resample::Resampler;
 use crate::ring::{AudioPacket, QueueConsumer, QueueProducer, RingStats, queue};
@@ -124,8 +131,16 @@ pub enum Command {
     SetMuted(bool),
     /// Turn received sound off or on.
     SetDeafened(bool),
+    /// The input gain, the user's microphone volume, as a factor: 1
+    /// leaves the microphone as it is.
+    SetInputGain(f32),
+    /// Turn echo cancellation on or off. Off, the far end is not copied
+    /// and no canceller exists.
+    SetEchoCancellation(bool),
     /// Turn noise suppression on or off.
     SetDenoise(bool),
+    /// Turn automatic gain control on or off.
+    SetAutomaticGain(bool),
     /// Voice activation: on or off, and its threshold as a meter position.
     SetVoiceActivation {
         /// Whether the gate is used.
@@ -228,6 +243,7 @@ pub enum WorkerEvent {
 pub struct WorkerShared {
     input_level: AtomicU32,
     transmitting: AtomicBool,
+    echo_active: AtomicBool,
     steps: AtomicU64,
     capture_blocks: AtomicU64,
     playback_blocks: AtomicU64,
@@ -235,8 +251,9 @@ pub struct WorkerShared {
 }
 
 impl WorkerShared {
-    /// The level of the microphone after suppression: the root mean square
-    /// of the last 10 ms block. For the meter of the settings page; see
+    /// The level of the microphone after suppression and automatic gain:
+    /// the root mean square of the last 10 ms block. For the meter of the
+    /// settings page; see
     /// [`InputLevel`](crate::level::InputLevel).
     #[must_use]
     pub fn input_level(&self) -> crate::level::InputLevel {
@@ -249,6 +266,14 @@ impl WorkerShared {
     #[must_use]
     pub fn transmitting(&self) -> bool {
         self.transmitting.load(Ordering::Relaxed)
+    }
+
+    /// Whether an echo canceller runs: echo cancellation is on and there
+    /// is a canceller to do it. `false` with the switch on means that the
+    /// crate was built without one.
+    #[must_use]
+    pub fn echo_active(&self) -> bool {
+        self.echo_active.load(Ordering::Relaxed)
     }
 
     /// Steps the worker has made.
@@ -284,8 +309,9 @@ pub struct WorkerConfig {
     pub aux_channels: ChannelLayout,
     /// The cues to play, if any.
     pub cues: Option<Arc<SoundBank>>,
-    /// The echo canceller. [`NoEchoCanceller`] in this pass.
-    pub echo: Box<dyn EchoCanceller>,
+    /// Makes the echo canceller when echo cancellation is turned on
+    /// ([`Command::SetEchoCancellation`]).
+    pub echo: EchoFactory,
     /// Called after a step that queued packets for the network, so that
     /// the network task can wait instead of polling. It runs on the
     /// worker: it must not block.
@@ -294,14 +320,15 @@ pub struct WorkerConfig {
 
 impl WorkerConfig {
     /// A worker for the microphone track `track`: mono auxiliary mix, no
-    /// cues, no echo canceller, nobody to wake.
+    /// cues, the echo canceller of this crate
+    /// ([`default_factory`]), nobody to wake.
     #[must_use]
     pub fn new(track: TrackId) -> Self {
         Self {
             track,
             aux_channels: ChannelLayout::Mono,
             cues: None,
-            echo: Box::new(NoEchoCanceller),
+            echo: default_factory(),
             wake: None,
         }
     }
@@ -335,13 +362,16 @@ struct PlaybackOutput {
     converted: Box<[f32]>,
     /// The fill the worker keeps, in samples of the ring.
     target_samples: usize,
+    /// How much of the ring's underflow count echo cancellation has been
+    /// told of.
+    underflow_seen: u64,
 }
 
 /// The worker without its thread. See the module documentation.
 pub struct WorkerCore {
     capture: CaptureChain,
     playback: PlaybackChain,
-    echo: Box<dyn EchoCanceller>,
+    echo: EchoStage,
     wake: Option<Box<dyn Fn() + Send>>,
     input: Option<CaptureInput>,
     output: Option<PlaybackOutput>,
@@ -385,10 +415,13 @@ impl WorkerCore {
         if let Some(bank) = config.cues {
             playback = playback.with_cues(bank);
         }
+        let mut echo = EchoStage::new(config.echo);
+        // No microphone yet: nothing to cancel anything from.
+        echo.set_capturing(false);
         let core = Self {
             capture: CaptureChain::new(config.track)?,
             playback,
-            echo: config.echo,
+            echo,
             wake: config.wake,
             input: None,
             output: None,
@@ -424,6 +457,13 @@ impl WorkerCore {
     #[must_use]
     pub const fn playback(&self) -> &PlaybackChain {
         &self.playback
+    }
+
+    /// The seam of echo cancellation, for counters and what the canceller
+    /// knows.
+    #[must_use]
+    pub const fn echo(&self) -> &EchoStage {
+        &self.echo
     }
 
     /// The counters of the queue of events: its overflow is the number of
@@ -469,8 +509,9 @@ impl WorkerCore {
         match command {
             Command::SetCapture(end) => {
                 self.block_len = 0;
-                self.echo.reset();
                 self.input = None;
+                // Without a microphone the far end is not looked at.
+                self.echo.set_capturing(false);
                 if let Some(end) = end {
                     let resampler = if end.sample_rate == SAMPLE_RATE {
                         None
@@ -492,6 +533,9 @@ impl WorkerCore {
                         resampler,
                         overflow_seen,
                     });
+                    // Another microphone, another room: the canceller
+                    // starts over.
+                    self.echo.set_capturing(true);
                 }
             }
             Command::SetPlayback(end) => {
@@ -520,11 +564,13 @@ impl WorkerCore {
                     let converted = vec![0.0; (frames_per_block as usize + 64) * 2];
                     let target_samples =
                         (end.sample_rate as usize * PLAYBACK_TARGET_MS as usize / 1_000) * 2;
+                    let underflow_seen = end.samples.stats().underflow();
                     self.output = Some(PlaybackOutput {
                         end,
                         resampler,
                         converted: converted.into_boxed_slice(),
                         target_samples,
+                        underflow_seen,
                     });
                 }
             }
@@ -532,7 +578,13 @@ impl WorkerCore {
             Command::ResetSequence => self.capture.reset_sequence(),
             Command::SetMuted(muted) => self.capture.set_muted(muted),
             Command::SetDeafened(deafened) => self.playback.set_deafened(deafened),
+            Command::SetInputGain(gain) => self.capture.set_input_gain(gain),
+            Command::SetEchoCancellation(enabled) => {
+                let active = self.echo.set_enabled(enabled);
+                self.shared.echo_active.store(active, Ordering::Relaxed);
+            }
             Command::SetDenoise(enabled) => self.capture.set_denoise_enabled(enabled),
+            Command::SetAutomaticGain(enabled) => self.capture.set_automatic_gain(enabled),
             Command::SetVoiceActivation { enabled, threshold } => {
                 let gate = self.capture.gate_mut();
                 gate.set_enabled(enabled);
@@ -584,7 +636,7 @@ impl WorkerCore {
     fn process_block(&mut self) -> bool {
         let outcome = self
             .capture
-            .process(&mut self.block, self.capture_clock, &mut *self.echo);
+            .process(&mut self.block, self.capture_clock, &mut self.echo);
         self.capture_clock = self.capture_clock.wrapping_add(FRAME_SIZE as u32);
         self.shared
             .input_level
@@ -684,12 +736,26 @@ impl WorkerCore {
         let Some(mut output) = self.output.take() else {
             return;
         };
+        // The device ran dry since the last step: it played silence that
+        // was never rendered, and that silence stands in the room before
+        // whatever is rendered now.
+        let underflow = output.end.samples.stats().underflow();
+        let missed = underflow.wrapping_sub(output.underflow_seen);
+        output.underflow_seen = underflow;
+        if missed > 0 && self.echo.active() {
+            // The ring counts samples of two channels at the rate of the
+            // device.
+            let frames = (missed / 2).saturating_mul(u64::from(SAMPLE_RATE))
+                / u64::from(output.end.sample_rate.max(1));
+            self.echo
+                .far_end_gap(usize::try_from(frames).unwrap_or(usize::MAX));
+        }
         for _ in 0..MAX_PLAYBACK_BLOCKS_PER_STEP {
             if output.end.samples.queued() >= output.target_samples {
                 break;
             }
             self.playback
-                .render(&mut self.render, now_us, &mut *self.echo);
+                .render(&mut self.render, now_us, &mut self.echo);
             self.shared.playback_blocks.fetch_add(1, Ordering::Relaxed);
             match &mut output.resampler {
                 None => {

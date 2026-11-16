@@ -13,7 +13,7 @@
 //! |---|---|---|
 //! | Whether anything runs | A session has a voice, or the input meter is on | Starting or parking the worker; opening or closing the streams |
 //! | The devices | The user's choice, the system's default, or what is left when a device goes away | `DeviceManager` of `parties-audio`, polled every second |
-//! | The worker's settings | Mute, deafen, gate, suppression, volumes, the microphone's track | Its command queue; a command the queue has no room for is told again in the next round |
+//! | The worker's settings | Mute, deafen, gate, suppression, echo cancellation, automatic gain, volumes, the microphone's track | Its command queue; a command the queue has no room for is told again in the next round |
 //!
 //! While nothing runs the thread sleeps until it is woken, the worker's
 //! thread does not exist and no device is open.
@@ -22,17 +22,15 @@ use core::sync::atomic::Ordering;
 use core::time::Duration;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::sync::atomic::AtomicU32;
 use std::sync::mpsc::Receiver;
 use std::time::Instant;
 
-use parties_audio::constants::FRAME_SIZE;
+use parties_audio::constants::volume_position_to_gain;
 use parties_audio::device::manager::{DeviceManager, DeviceNotice, Switch};
 use parties_audio::device::{
     AudioBackend, DEVICE_POLL_INTERVAL_MS, DeviceChoice, DeviceError, DeviceEvent, DeviceInfo,
     DeviceList, Direction,
 };
-use parties_audio::echo::{EchoCanceller, NoEchoCanceller};
 use parties_audio::playback::MixKind;
 use parties_audio::ring::{QueueConsumer, QueueProducer};
 use parties_audio::worker::{
@@ -45,41 +43,6 @@ use super::service::{Inner, Route, Wish, lock};
 use super::{AudioFault, AudioLevels, AudioSettings, DeviceProblem, DeviceState, InputMode};
 use crate::engine::SessionId;
 use crate::limits::{AUDIO_TICK, LEVEL_INTERVAL, MAX_LISTED_DEVICES, SYNTHETIC_AUDIO_TICK};
-
-/// What runs first on every block of the microphone, on the audio worker:
-/// the input volume. `parties-audio` has no gain on its capture chain, and
-/// the place it does offer in front of everything else is the hook for
-/// echo cancellation, so the gain sits in that hook, around the canceller
-/// (which is none in this pass, decision D-16).
-///
-/// It runs on the real-time side: one atomic load and a multiplication,
-/// no lock, no allocation.
-struct InputStage {
-    /// The gain as the bits of an `f32`.
-    gain: Arc<AtomicU32>,
-    echo: NoEchoCanceller,
-}
-
-impl EchoCanceller for InputStage {
-    fn process_capture(&mut self, block: &mut [f32; FRAME_SIZE]) -> bool {
-        let gain = f32::from_bits(self.gain.load(Ordering::Relaxed));
-        // Unity is the common case and costs nothing.
-        if gain.to_bits() != 1.0_f32.to_bits() && gain.is_finite() {
-            for sample in block.iter_mut() {
-                *sample = (*sample * gain).clamp(-1.0, 1.0);
-            }
-        }
-        self.echo.process_capture(block)
-    }
-
-    fn push_far_end(&mut self, stereo: &[f32]) {
-        self.echo.push_far_end(stereo);
-    }
-
-    fn reset(&mut self) {
-        self.echo.reset();
-    }
-}
 
 /// The audio worker: not made yet, made and without a thread, or running.
 #[derive(Default)]
@@ -99,6 +62,10 @@ struct Told {
     muted: Option<bool>,
     deafened: Option<bool>,
     denoise: Option<bool>,
+    echo: Option<bool>,
+    automatic_gain: Option<bool>,
+    /// The input volume, as the position of its slider.
+    input_volume: Option<f32>,
     gate: Option<(bool, f32)>,
     volume: Option<f32>,
 }
@@ -372,6 +339,27 @@ impl Control {
         if self.told.denoise != Some(denoise) && self.tell(Command::SetDenoise(denoise)) {
             self.told.denoise = Some(denoise);
         }
+        // Off, the worker has no canceller and copies nothing for one.
+        let echo = view.settings.echo_cancellation;
+        if self.told.echo != Some(echo) && self.tell(Command::SetEchoCancellation(echo)) {
+            self.told.echo = Some(echo);
+        }
+        let automatic_gain = view.settings.automatic_gain;
+        if self.told.automatic_gain != Some(automatic_gain)
+            && self.tell(Command::SetAutomaticGain(automatic_gain))
+        {
+            self.told.automatic_gain = Some(automatic_gain);
+        }
+        // The microphone's volume: the first stage of the capture chain.
+        let input_volume = view.settings.input_volume;
+        if self
+            .told
+            .input_volume
+            .is_none_or(|told| told.to_bits() != input_volume.to_bits())
+            && self.tell(Command::SetInputGain(volume_position_to_gain(input_volume)))
+        {
+            self.told.input_volume = Some(input_volume);
+        }
         // With push-to-talk the key is the gate.
         let gate = (
             matches!(view.settings.input_mode, InputMode::VoiceActivity),
@@ -453,14 +441,11 @@ impl Control {
             WorkerSlot::Absent => {
                 let ready = Arc::clone(&self.inner.io.ready);
                 let config = WorkerConfig {
-                    echo: Box::new(InputStage {
-                        gain: Arc::clone(&self.inner.io.input_gain),
-                        echo: NoEchoCanceller,
-                    }),
                     // Runs on the worker after a step that queued packets:
                     // it wakes the session that sends them.
                     wake: Some(Box::new(move || ready.notify_one())),
-                    // The session stamps the track the server assigned.
+                    // The session stamps the track the server assigned;
+                    // the echo canceller is the one of `parties-audio`.
                     ..WorkerConfig::new(TrackId(0))
                 };
                 let (core, handles) = WorkerCore::new(config)

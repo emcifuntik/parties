@@ -4,14 +4,36 @@
 //! protocol 2.0 adds.
 //!
 //! ```text
-//! block -> echo hook -> [muted: stop] -> noise suppression -> level
-//!       -> gate -> two blocks make a 20 ms frame -> Opus -> packet
+//! block -> input gain -> echo cancellation -> [muted: stop] -> noise suppression
+//!       -> automatic gain -> level -> gate -> two blocks make a 20 ms frame -> Opus -> packet
 //! ```
 //!
 //! The chain owns no device, thread or clock. Whoever drives it gives it
 //! one block of 48 kHz mono at a time, with the capture time of the block,
 //! and gets back what the block did: the level for the meter, whether the
 //! chain is transmitting, and a packet when a frame was completed.
+//!
+//! # The order of the stages
+//!
+//! - **The input gain** (the user's microphone volume) is a fixed factor
+//!   and comes first, so that everything after it sees the microphone as
+//!   the user set it.
+//! - **Echo cancellation** ([`crate::echo`]) works on the raw microphone:
+//!   it models the way from the loudspeakers to the microphone as a
+//!   filter that does not change from one moment to the next, and a stage
+//!   before it that changed the signal by its content (a suppressor, a
+//!   gain that moves) would break that.
+//! - **Noise suppression** ([`crate::denoise`]) comes before the gain: it
+//!   should hear the noise as the room makes it, and its verdict on each
+//!   block (speech or not) is what the gain is steered by.
+//! - **Automatic gain** ([`crate::gain`]) comes after both, so that it
+//!   levels the talker and not the echo or the noise, and before the
+//!   gate, so that the gate and the meter see what is sent.
+//! - **The gate** is last: the level it compares with the threshold is
+//!   the level of what would be sent.
+//!
+//! Echo cancellation and automatic gain are off in a new chain, and a
+//! stage that is off does nothing at all.
 //!
 //! # The packet
 //!
@@ -43,7 +65,8 @@ use parties_proto::media::{AudioFlags, AudioHeader};
 use crate::codec::{CodecError, Encoder, EncoderConfig};
 use crate::constants::{FRAME_SIZE, MAX_OPUS_PACKET, OPUS_FRAME_SIZE};
 use crate::denoise::Denoiser;
-use crate::echo::EchoCanceller;
+use crate::echo::EchoStage;
+use crate::gain::AutomaticGain;
 use crate::gate::{GateDecision, VoiceGate};
 use crate::level::{InputLevel, level_dbov, rms};
 
@@ -60,8 +83,8 @@ pub struct EncodedPacket<'a> {
 /// What one block did.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CaptureOutcome<'a> {
-    /// The level of the block after suppression, for the meter of the
-    /// settings page. Silent while muted.
+    /// The level of the block after suppression and automatic gain, for
+    /// the meter of the settings page. Silent while muted.
     pub level: InputLevel,
     /// Whether the block is being sent: the gate is open and the
     /// microphone is not muted (`is_transmitting`).
@@ -69,6 +92,9 @@ pub struct CaptureOutcome<'a> {
     /// The probability that the block holds speech, when noise
     /// suppression is on.
     pub speech_probability: Option<f32>,
+    /// The gain automatic gain control gave the block, in dB, when it is
+    /// on.
+    pub gain_db: Option<f32>,
     /// The packet this block completed, if any.
     pub packet: Option<EncodedPacket<'a>>,
 }
@@ -90,8 +116,12 @@ pub struct CaptureStats {
 pub struct CaptureChain {
     track: TrackId,
     muted: bool,
+    /// The input gain as a factor; 1 leaves the microphone as it is.
+    input_gain: f32,
     denoise_enabled: bool,
     denoiser: Denoiser,
+    agc_enabled: bool,
+    agc: AutomaticGain,
     gate: VoiceGate,
     encoder: Encoder,
     /// Blocks that passed the gate, until they make a frame
@@ -111,7 +141,9 @@ impl core::fmt::Debug for CaptureChain {
         f.debug_struct("CaptureChain")
             .field("track", &self.track)
             .field("muted", &self.muted)
+            .field("input_gain", &self.input_gain)
             .field("denoise_enabled", &self.denoise_enabled)
+            .field("agc_enabled", &self.agc_enabled)
             .field("gate", &self.gate)
             .field("seq", &self.seq)
             .field("stats", &self.stats)
@@ -121,14 +153,18 @@ impl core::fmt::Debug for CaptureChain {
 
 impl CaptureChain {
     /// A chain for the microphone track `track`, with the settings of a new
-    /// client: not muted, noise suppression on, voice activation on at the
+    /// client: not muted, the microphone at its own level, noise
+    /// suppression on, automatic gain off, voice activation on at the
     /// default threshold.
     pub fn new(track: TrackId) -> Result<Self, CodecError> {
         Ok(Self {
             track,
             muted: false,
+            input_gain: 1.0,
             denoise_enabled: true,
             denoiser: Denoiser::new(),
+            agc_enabled: false,
+            agc: AutomaticGain::new(),
             gate: VoiceGate::new(),
             encoder: Encoder::new(EncoderConfig::VOICE)?,
             frame: [0.0; OPUS_FRAME_SIZE],
@@ -160,6 +196,44 @@ impl CaptureChain {
     #[must_use]
     pub const fn muted(&self) -> bool {
         self.muted
+    }
+
+    /// Sets the input gain, the user's microphone volume, as a factor: 1
+    /// leaves the microphone as it is. The result is kept within full
+    /// scale. A factor that is not a finite number, or is negative, is
+    /// ignored.
+    pub fn set_input_gain(&mut self, gain: f32) {
+        if gain.is_finite() && gain >= 0.0 {
+            self.input_gain = gain;
+        }
+    }
+
+    /// The input gain as a factor.
+    #[must_use]
+    pub const fn input_gain(&self) -> f32 {
+        self.input_gain
+    }
+
+    /// Turns automatic gain control on or off. Turning it on starts it
+    /// from a gain of 0 dB.
+    pub fn set_automatic_gain(&mut self, enabled: bool) {
+        if enabled && !self.agc_enabled {
+            self.agc.reset();
+        }
+        self.agc_enabled = enabled;
+    }
+
+    /// Whether automatic gain control is on.
+    #[must_use]
+    pub const fn automatic_gain(&self) -> bool {
+        self.agc_enabled
+    }
+
+    /// The gain automatic gain control applies right now, in dB; `None`
+    /// while it is off.
+    #[must_use]
+    pub fn automatic_gain_db(&self) -> Option<f32> {
+        self.agc_enabled.then(|| self.agc.gain_db())
     }
 
     /// Turns noise suppression on or off (`set_denoise_enabled`).
@@ -210,13 +284,14 @@ impl CaptureChain {
     /// Takes one 10 ms block of the microphone at 48 kHz, mono.
     /// `capture_time` is the time of its first sample in samples at
     /// 48 kHz, on a clock that keeps running across blocks that are not
-    /// sent; it wraps. The block is processed in place. `echo` is the echo
-    /// canceller; it sees every block, muted or not.
+    /// sent; it wraps. The block is processed in place. `echo` is the seam
+    /// to the playback chain; its canceller, when there is one, sees every
+    /// block, muted or not.
     pub fn process<'a>(
         &'a mut self,
         block: &mut [f32; FRAME_SIZE],
         capture_time: u32,
-        echo: &mut dyn EchoCanceller,
+        echo: &mut EchoStage,
     ) -> CaptureOutcome<'a> {
         self.stats.blocks = self.stats.blocks.wrapping_add(1);
 
@@ -224,6 +299,13 @@ impl CaptureChain {
             if !sample.is_finite() {
                 *sample = 0.0;
                 self.stats.bad_samples = self.stats.bad_samples.wrapping_add(1);
+            }
+        }
+
+        // Unity is the common case and costs nothing.
+        if self.input_gain.to_bits() != 1.0_f32.to_bits() {
+            for sample in block.iter_mut() {
+                *sample = (*sample * self.input_gain).clamp(-1.0, 1.0);
             }
         }
 
@@ -236,12 +318,19 @@ impl CaptureChain {
                 level: InputLevel::SILENT,
                 transmitting: false,
                 speech_probability: None,
+                gain_db: None,
                 packet: None,
             };
         }
 
         let speech_probability = if self.denoise_enabled {
             Some(self.denoiser.process(block))
+        } else {
+            None
+        };
+
+        let gain_db = if self.agc_enabled {
+            Some(self.agc.process(block, speech_probability).gain_db)
         } else {
             None
         };
@@ -256,6 +345,7 @@ impl CaptureChain {
                         level,
                         transmitting: false,
                         speech_probability,
+                        gain_db,
                         packet: None,
                     };
                 }
@@ -299,6 +389,7 @@ impl CaptureChain {
             level,
             transmitting,
             speech_probability,
+            gain_db,
             packet,
         }
     }
@@ -308,7 +399,8 @@ impl CaptureChain {
 mod tests {
     use super::*;
     use crate::codec::{ChannelLayout, Decoder};
-    use crate::echo::NoEchoCanceller;
+    use crate::echo::{EchoCanceller, EchoStage, FAR_END_BLOCK};
+    use crate::gain::AGC_TARGET_DBFS;
     use crate::gate::VAD_HOLD_FRAMES;
 
     const TRACK: TrackId = TrackId(11);
@@ -334,7 +426,7 @@ mod tests {
     /// Runs `blocks` through the chain and returns the headers of the
     /// packets, each with the index of the block that completed it.
     fn run(chain: &mut CaptureChain, blocks: &[(u32, f32)]) -> Vec<(u32, AudioHeader)> {
-        let mut echo = NoEchoCanceller;
+        let mut echo = EchoStage::off();
         let mut packets = Vec::new();
         for &(index, amplitude) in blocks {
             let mut block = tone(index, amplitude);
@@ -373,7 +465,7 @@ mod tests {
         let mut chain = plain_chain();
         let blocks: Vec<(u32, f32)> = (0..50).map(|index| (index, 0.001)).collect();
         assert!(run(&mut chain, &blocks).is_empty());
-        let mut echo = NoEchoCanceller;
+        let mut echo = EchoStage::off();
         let outcome = chain.process(&mut tone(50, 0.001), 0, &mut echo);
         assert!(!outcome.transmitting);
         assert!(outcome.level.rms > 0.0);
@@ -455,7 +547,7 @@ mod tests {
     #[test]
     fn muting_stops_at_once_and_keeps_nothing() {
         let mut chain = plain_chain();
-        let mut echo = NoEchoCanceller;
+        let mut echo = EchoStage::off();
         // One block is waiting for its second half.
         assert!(
             chain
@@ -489,7 +581,7 @@ mod tests {
     fn samples_that_are_not_numbers_become_silence() {
         let mut chain = CaptureChain::new(TRACK).expect("encoder");
         chain.gate_mut().set_enabled(false);
-        let mut echo = NoEchoCanceller;
+        let mut echo = EchoStage::off();
         let mut packets = 0;
         for index in 0..20 {
             let mut block = tone(index, 0.3);
@@ -509,7 +601,7 @@ mod tests {
     fn the_packets_decode_to_the_signal() {
         let mut chain = plain_chain();
         let mut decoder = Decoder::new(ChannelLayout::Mono).expect("decoder");
-        let mut echo = NoEchoCanceller;
+        let mut echo = EchoStage::off();
         let mut pcm = [0.0_f32; OPUS_FRAME_SIZE];
         let mut energy = 0.0_f64;
         for index in 0..100 {
@@ -538,9 +630,125 @@ mod tests {
     #[test]
     fn suppression_reports_a_speech_probability() {
         let mut chain = CaptureChain::new(TRACK).expect("encoder");
-        let mut echo = NoEchoCanceller;
+        let mut echo = EchoStage::off();
         let outcome = chain.process(&mut tone(0, 0.3), 0, &mut echo);
         let probability = outcome.speech_probability.expect("suppression is on");
         assert!((0.0..=1.0).contains(&probability));
+    }
+
+    #[test]
+    fn the_input_gain_scales_the_microphone_and_stays_within_full_scale() {
+        let mut chain = plain_chain();
+        chain.gate_mut().set_enabled(false);
+        let mut echo = EchoStage::off();
+        let plain = chain.process(&mut tone(0, 0.1), 0, &mut echo).level.rms;
+        chain.set_input_gain(2.0);
+        assert_eq!(chain.input_gain(), 2.0);
+        let mut block = tone(1, 0.1);
+        let doubled = chain.process(&mut block, 480, &mut echo).level.rms;
+        assert!(
+            (doubled / plain - 2.0).abs() < 0.01,
+            "{doubled} against {plain}"
+        );
+        // Far too much gain: clipped, not beyond full scale.
+        chain.set_input_gain(100.0);
+        let mut block = tone(2, 0.3);
+        chain.process(&mut block, 960, &mut echo);
+        assert!(block.iter().all(|sample| sample.abs() <= 1.0));
+        // Nonsense is ignored.
+        chain.set_input_gain(f32::NAN);
+        chain.set_input_gain(-1.0);
+        chain.set_input_gain(f32::INFINITY);
+        assert_eq!(chain.input_gain(), 100.0);
+    }
+
+    /// Doubles the microphone and remembers the level it was given.
+    struct Doubler(std::sync::Arc<std::sync::Mutex<Vec<f32>>>);
+
+    impl EchoCanceller for Doubler {
+        fn analyze_far_end(&mut self, _stereo: &[f32; FAR_END_BLOCK]) {}
+
+        fn process_capture(&mut self, block: &mut [f32; FRAME_SIZE]) {
+            self.0.lock().expect("levels").push(rms(block));
+            for sample in block.iter_mut() {
+                *sample *= 2.0;
+            }
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    #[test]
+    fn the_canceller_sits_between_the_input_gain_and_everything_else() {
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut echo = EchoStage::with(Box::new(Doubler(std::sync::Arc::clone(&seen))));
+        let mut chain = plain_chain();
+        chain.gate_mut().set_enabled(false);
+        chain.set_input_gain(0.5);
+        let raw = rms(&tone(0, 0.2));
+        let outcome = chain.process(&mut tone(0, 0.2), 0, &mut echo);
+        // The canceller saw the microphone after the input gain, and the
+        // meter saw what the canceller made of it.
+        let given = seen.lock().expect("levels")[0];
+        assert!((given / raw - 0.5).abs() < 0.001, "{given} against {raw}");
+        assert!((outcome.level.rms / raw - 1.0).abs() < 0.001);
+
+        // Muted: the canceller still sees every block, and nothing else
+        // runs.
+        chain.set_muted(true);
+        for index in 1..5 {
+            let outcome = chain.process(&mut tone(index, 0.2), index * 480, &mut echo);
+            assert_eq!(outcome.level, InputLevel::SILENT);
+        }
+        assert_eq!(seen.lock().expect("levels").len(), 5);
+    }
+
+    #[test]
+    fn automatic_gain_brings_a_quiet_microphone_to_the_target_and_the_gate_sees_it() {
+        let mut chain = plain_chain();
+        let mut echo = EchoStage::off();
+        // Off: a tone at -46 dB stays below the default threshold of
+        // -34 dB, and nothing is sent.
+        let quiet = 0.007;
+        let mut sent = 0;
+        for index in 0..100 {
+            let outcome = chain.process(&mut tone(index, quiet), index * 480, &mut echo);
+            assert_eq!(outcome.gain_db, None);
+            sent += usize::from(outcome.packet.is_some());
+        }
+        assert_eq!(sent, 0);
+        assert_eq!(chain.automatic_gain_db(), None);
+
+        // On, with words and pauses so that the stage (which judges by
+        // level here: suppression is off) knows the voice from the floor.
+        chain.set_automatic_gain(true);
+        assert!(chain.automatic_gain());
+        let mut last_word_level = 0.0;
+        let mut sent = 0;
+        for index in 100..1_100 {
+            let word = index % 50 < 30;
+            let amplitude = if word { quiet } else { 0.000_05 };
+            let outcome = chain.process(&mut tone(index, amplitude), index * 480, &mut echo);
+            assert!(outcome.gain_db.is_some());
+            if word {
+                last_word_level = outcome.level.rms;
+            }
+            sent += usize::from(outcome.packet.is_some());
+        }
+        let level_db = 20.0 * last_word_level.log10();
+        assert!(
+            (level_db - AGC_TARGET_DBFS).abs() < 1.0,
+            "the words are at {level_db} dB"
+        );
+        let gain = chain.automatic_gain_db().expect("it is on");
+        assert!((gain - 23.1).abs() < 1.0, "{gain} dB");
+        // The gate opened for them.
+        assert!(sent > 300, "{sent} packets");
+
+        // Off again: the microphone is as it was.
+        chain.set_automatic_gain(false);
+        let outcome = chain.process(&mut tone(1_100, quiet), 0, &mut echo);
+        let untouched = rms(&tone(1_100, quiet));
+        assert!((outcome.level.rms / untouched - 1.0).abs() < 0.001);
     }
 }

@@ -308,6 +308,9 @@ on the media plane.
 processing for echo cancellation and gain on Windows and macOS; the system
 voice-processing unit on iOS.
 **Alternative:** keep speexdsp (simplest port, weakest canceller).
+**First evidence (2026-11-16):** D-32 compares the candidates on a
+simulated room and records what was built. The listening test is still to
+be done.
 
 ### D-17 — Update mechanism
 **Proposed:** a manifest signed by a dedicated Ed25519 release key that is
@@ -439,6 +442,105 @@ CI, `parties-perm`) and the window shell of the Glass design in lurq on
 fixture data, which also tests lurq against the design (backdrop blur, frame
 time).
 
+### D-32 — Echo canceller and gain control (narrows D-16; listening test still to be done)
+**Proposed (2026-11-16), not decided:** echo cancellation is AEC3, the
+canceller of the WebRTC audio processing module, through `sonora` 0.3, a
+port of that module to Rust (BSD-3-Clause, no C or C++ to build). Gain
+control is the stage `parties-audio` has of its own (`gain`). Both sit
+behind the two switches of the page "Voice and audio" and are off by
+default, as in 1.x (Q18). The canceller is behind the feature `aec3` of
+`parties-audio`: without it the crate builds with no canceller and the
+switch changes nothing, so the dependency can be taken out again in one
+line.
+**What 1.x had:** the C++ client cancels echo with the MDF canceller of
+speexdsp (two reference channels, 200 ms of filter, no residual
+suppression: `client/src/echo_canceller.cpp`). It has no gain control on
+the microphone; its "normalise" levels what is received.
+
+**The options**, for a pipeline of 48 kHz in 10 ms blocks that may not
+allocate per block, with a reference taken where the mix is handed to the
+playback device and a delay to the microphone that is unknown and drifts
+(two devices, two clocks). "Built here" is Windows 11, the pinned Rust
+1.97.1 for `x86_64-pc-windows-msvc`, Visual Studio 2026 and LLVM, in a
+scratch crate that is not in the tree.
+
+| Option | Licence | Needs at build time | Built here | Finds the delay, follows a drifting clock | In the pipeline |
+|---|---|---|---|---|---|
+| `sonora` 0.3.0: the WebRTC module (AEC3, AGC2, noise suppression, high-pass) ported to Rust from M145 with fixes up to M156 | BSD-3-Clause | Rust only | Yes | Finds it itself (64 ms reported for 70) and finds it again after a jump. No correction for drift: see below | 10 ms blocks of `f32` at 48 kHz, mono or stereo reference. No allocation per block (its own test and ours). 9 ms of delay. 37 µs a block here, 42 to 56 with a stereo reference |
+| `aec3` 0.4.0: another port of AEC3 to Rust, with noise suppression and AGC2, behind a graph of nodes | MIT or BSD-3-Clause | Rust only | Yes | As above: the same algorithm, the same numbers within 1 dB | Its API says of itself that it is still moving; every block passes through a packet queue. 89 µs a block |
+| `webrtc-audio-processing` 2.1.0: bindings to the C++ module as the PulseAudio project packages it | BSD-3-Clause | meson, ninja, a C++ compiler, `cp`, `nm`, `objcopy`, libclang; or the library installed and found through pkg-config | **No.** With `bundled`, meson took MinGW's gcc from the path and built a GNU `.a`; then the crate's own C++ shim failed under `cl.exe` (`D8021: invalid numeric argument '/Wno-unused-parameter'`). Its build script assumes Unix tools and library names throughout | As AEC3 (not measured: it did not build) | Would fit, as the ports do |
+| speexdsp (MDF canceller, optional preprocessor) through `aec-rs` 1.0.0 | MIT (wrapper), BSD (speexdsp) | CMake, a C compiler, libclang | With the Ninja generator only; the default Visual Studio generator failed on the length of the paths in the build directory. `speexdsp-sys` 0.1.2, the other wrapper, wants the library through pkg-config and was not tried further | Does neither. The caller must hand it a reference that is already aligned to within its filter (200 ms). No drift tolerance to speak of | 16-bit blocks; `aec-rs` gives it one reference channel. No delay added. 182 µs a block, 240 with the preprocessor |
+| What the system has: on Windows the communications processing mode of a WASAPI capture stream (the vendor's effects, or Windows 11's "Voice Clarity" where the vendor has none; `IAcousticEchoCancellationControl` chooses the reference endpoint from build 22621 on), or the older Voice Capture DSP; on Apple systems the voice-processing I/O unit | Part of the system | Nothing to build, but `cpal` 0.18 reaches none of them: a device backend of our own on each system, with `unsafe` | Not tried: it cannot be tested without devices | The system does both, with the device's own timestamps: the one option that sees the real delay. Its reference is everything the output device plays, from every program | Changes more than the canceller: the capture format and its bandwidth are the system's (the Voice Capture DSP gives 8 to 22.05 kHz, mono, 16 bit), and what it does differs from machine to machine and cannot be tested here. Already planned for iOS (section 4 of [08](08-client-design.md)) |
+| Writing one: a partitioned-block frequency-domain adaptive filter, a double-talk detector, a residual suppressor | Ours | Nothing | Not written | Only what we write | A minimal honest one is speexdsp's MDF again: two to three weeks to reach its numbers below, and no delay estimator yet. Reaching AEC3 is the work of a team for years. No reason for it while two ports of AEC3 exist |
+
+**Measured** in a simulated room (`crates/parties-audio/tests/common/room.rs`:
+a far end like speech at -20 dB, two loudspeakers 10 dB down at the
+microphone, 96 reflections over 120 ms, noise at -66 dB, 70 ms between
+handing the reference over and the echo). Computed signals, the same on
+every run; not a listening test, and one room. "Down" is the echo return
+loss enhancement: how far below the echo at the microphone the output is.
+
+| | AEC3 (`sonora`) | AEC3 (`aec3`) | speexdsp | speexdsp with preprocessor | Nothing |
+|---|---|---|---|---|---|
+| Far end alone, seconds 10 to 20 | 44.7 dB down | 44.9 | 24.6 | 29.2 | 0 |
+| 20 dB down from second | 0 | 0 | 8 | 4 | never |
+| Two loudspeakers that differ, seconds 10 to 20 | 27.2 dB | 25.0 | 19.5 (one reference channel) | 24.0 | 0 |
+| Double talk, talker 1 dB below the echo: gain of the talker against the talker alone | 0.50 (output 3.3 dB lower) | 0.51 | 1.00 | 0.95 | 1.00 |
+| The same: talker against everything else in the output | 0.5 dB | 0.8 dB | 18.9 dB | 16.4 dB | -1.0 dB |
+| Microphone clock 100 ppm fast, seconds 10 to 60 | 17.1 dB; 12 of 50 seconds under 20 dB, the worst at 4 | 16.1 | 6.3 | 11.0 | 0 |
+| Delay jumps from 70 to 110 ms, the room changes: 20 dB again after | 3 s | 1 s | 14 s | 6 s | never |
+
+The times per block in the first table are one run each on this machine:
+the two ports in a release build, speexdsp's C as its own CMake builds it.
+
+What that says:
+
+- **AEC3 removes far more echo, at once, and finds a delay nobody told
+  it.** speexdsp needs seconds, leaves the echo 25 dB down where it is
+  still heard as echo, and depends on the caller for the alignment.
+- **AEC3 pays for it in double talk.** While both ends speak it takes the
+  talker in the room down with the echo: half the amplitude when the echo
+  is as loud as the talker, about an eighth less when the echo is 18 dB
+  quieter. speexdsp does not touch the talker. Which is worse to listen to
+  is what the listening test of D-16 is for.
+- **Neither handles two clocks.** With 100 ppm between microphone and
+  loudspeakers (a USB microphone beside the sound card of the main
+  board), AEC3 lets echo through in about one second in four, mostly
+  hisses; speexdsp barely cancels at all. The remedy is known (measure the
+  difference of the clocks from the two streams, resample the reference)
+  and is not built.
+
+**Gain control.** `parties_audio::gain` against the AGC2 that comes with
+`sonora`: AGC2 runs a second neural voice detector beside RNNoise and
+moves at 6 dB a second; ours takes RNNoise's verdict, which the chain
+already has, rises at 10 dB a second and falls at 60, and has a limiter
+that keeps every sample below -1 dB. Tested on level steps
+(`gain.rs`): a talker 22 dB too quiet is at the target after 2.2 s and
+never above it; one 17 dB too loud after 0.3 s without a clipped sample;
+noise and silence are not raised; the gain does not move between words.
+Without noise suppression it judges by level, which is cruder. AGC2 is
+one line away should ours fall short.
+
+**For the owner to decide:**
+
+- Whether `sonora` may be depended on. It is young (0.3.0), lives in the
+  repository of one author, and its README says the port was made with
+  the help of an AI; against that, the same README says the 2,400 tests
+  of the C++ module run against it in its CI and that the CI builds and
+  tests on Windows, macOS, iOS, Android and Linux (here it was built and
+  run on Windows only), and a second, independent port gives the same
+  numbers on our room. Licence: BSD-3-Clause as the C++. Patents: Google's
+  grant is written for its own code package; whether it reaches a port is
+  the item D-18 already lists as "the WebRTC audio library".
+- The listening test of D-16, now with something to listen to: AEC3 as
+  built, on real loudspeakers, with two people talking over each other.
+- Whether a new installation has echo cancellation on (Q18). On
+  headphones it is not needed, costs 9 ms and passes the microphone
+  through a filter bank.
+- Whether to build the correction for two clocks, or to go to the
+  system's processing on Windows as an option, which needs a WASAPI
+  backend of our own.
+
 ## 2. Questions for the project owner
 
 | # | Question | Why it matters |
@@ -465,6 +567,8 @@ time).
 | Q20 | Windows builds of libopus: require `clang-cl`? | Found the same day. Built with `cl.exe`, the bundled libopus falls back to one scratch buffer for the whole process and is not thread-safe; `parties-audio` therefore takes a process-wide lock around every libopus call, which costs nothing while one worker uses it. With `CC=clang-cl` the library is built thread-safe and the lock is only a precaution |
 | Q21 | May the tree hold a CC0-1.0 crate? | Found while writing `parties-encdec` (2026-11-14). `rav1d`, the BSD-2-Clause Rust port of dav1d that decodes AV1 in software, depends on `to_method`, which is CC0-1.0; the allow-list of [11](11-quality-and-operations.md) section 4 does not name that licence. The other candidates were worse: the C binding of dav1d does not build with cargo alone, and `rav1d-safe` is AGPL or commercial |
 | Q22 | How does the first owner of a new server get in? | Found while writing the second pass of `parties-server` (2026-11-14). `ClaimOwnership` makes a member the owner, but a new server admits only with a join code, and nobody exists yet to create one: the claimer cannot become a member first. It works today with `[owner] key` in the configuration, with the open or password policy, or for someone who is a member already. Proposal: the claim token the server prints at its first start also admits its bearer once (as a join code would), so "start the server, paste the token" is the whole first run. It needs a credential for it in `Authenticate`. Related: decision D-27. Implemented as proposed (2026-11-14), still awaits the owner's word: `owner_claim_token` in `Authenticate`; a wrong, spent or expired token is refused like a wrong join code and counts toward the same lockout |
+| Q23 | May the client depend on `sonora` for echo cancellation, and is AEC3's behaviour in double talk acceptable? | D-32 (2026-11-16). It is what makes the switch "Echo cancellation" do anything; the alternative that keeps the talker untouched (speexdsp) leaves audible echo and needs a C build. Only listening settles it |
+| Q24 | Should the client correct for a microphone and loudspeakers on different clocks? | D-32. Measured on a simulated room: with 100 ppm between them the canceller lets echo through in about one second in four. Not built |
 
 ## 3. How to change a decision
 

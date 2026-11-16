@@ -362,6 +362,134 @@ async fn the_input_meter_follows_the_microphone_at_a_bounded_rate() {
     assert!(!audio.levels().gate_open);
 }
 
+/// Words of 300 ms and pauses of 200 ms: a tone of `amplitude`, and next
+/// to nothing between.
+fn words(amplitude: f32, seconds: usize) -> Vec<f32> {
+    (0..seconds * 48_000)
+        .map(|n| {
+            let word = (n / 4_800) % 5 < 3;
+            let level = if word { amplitude } else { amplitude * 0.01 };
+            level * (n as f32 * core::f32::consts::TAU * 400.0 / 48_000.0).sin()
+        })
+        .collect()
+}
+
+/// The highest reading of the input meter over `time`.
+async fn highest_level(audio: &mut AudioControl, time: Duration) -> f32 {
+    let until = tokio::time::Instant::now() + time;
+    let mut highest = 0.0_f32;
+    while tokio::time::Instant::now() < until {
+        if let Ok(levels) =
+            tokio::time::timeout(Duration::from_millis(50), audio.levels_changed()).await
+        {
+            highest = highest.max(levels.input);
+        }
+    }
+    highest
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn automatic_gain_brings_a_quiet_microphone_up_on_the_meter() {
+    let (_client, devices, mut audio) = engine();
+    // Judged by level: a tone is noise to the suppressor.
+    audio.update_settings(|settings| settings.noise_suppression = false);
+    // A quiet talker: words at -43 dB, where the meter reads 0.28.
+    devices.feed_capture(&words(0.01, 40));
+    audio.set_monitoring(true);
+    soon(audio.wait_for(|state| state.running)).await;
+
+    // Off, as in a new installation: the words stay where they are.
+    let quiet = highest_level(&mut audio, Duration::from_secs(2)).await;
+    assert!((0.2..0.36).contains(&quiet), "the words read {quiet}");
+
+    // On: they rise to the target of the gain, -23 dB, where the meter
+    // reads 0.62. 20 dB at 10 dB a second of speech.
+    audio.update_settings(|settings| settings.automatic_gain = true);
+    soon(async {
+        loop {
+            let levels = audio.levels_changed().await;
+            if levels.input > 0.58 {
+                break;
+            }
+        }
+    })
+    .await;
+    // And they stay there: no higher than the target.
+    let levelled = highest_level(&mut audio, Duration::from_secs(1)).await;
+    assert!(levelled < 0.66, "the words read {levelled}");
+
+    // Off again: back to the level of the microphone.
+    audio.update_settings(|settings| settings.automatic_gain = false);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let back = highest_level(&mut audio, Duration::from_secs(1)).await;
+    assert!((0.2..0.36).contains(&back), "the words read {back}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_two_switches_the_window_writes_into_the_database_are_followed() {
+    let (client, devices, mut audio) = engine();
+    audio.update_settings(|settings| settings.noise_suppression = false);
+    devices.feed_capture(&words(0.01, 40));
+    audio.set_monitoring(true);
+    soon(audio.wait_for(|state| state.running)).await;
+    assert!(!audio.state().settings.automatic_gain);
+
+    // The window's way: it reads the row, sets its two switches and
+    // writes the row, through the engine's store.
+    client
+        .store(|store| {
+            let mut voice = store.voice_settings()?;
+            voice.automatic_gain = true;
+            voice.echo_cancellation = true;
+            store.set_voice_settings(&voice)
+        })
+        .await
+        .expect("the row is written");
+    // The engine's settings say so, and the microphone is levelled.
+    let state = until(&mut audio, |state| state.settings.automatic_gain).await;
+    assert!(state.settings.echo_cancellation);
+    soon(async {
+        loop {
+            let levels = audio.levels_changed().await;
+            if levels.input > 0.58 {
+                break;
+            }
+        }
+    })
+    .await;
+
+    // A setting of the engine's is changed and written a moment later:
+    // the two switches are still in the row, and the other change too.
+    audio.update_settings(|settings| settings.output_volume = 0.5);
+    let stored = soon(async {
+        loop {
+            let voice = client
+                .store(|store| store.voice_settings())
+                .await
+                .expect("the row is read");
+            if voice.output_volume == 50 {
+                break voice;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    assert!(stored.automatic_gain && stored.echo_cancellation);
+
+    // The window turns one off again.
+    client
+        .store(|store| {
+            let mut voice = store.voice_settings()?;
+            voice.automatic_gain = false;
+            store.set_voice_settings(&voice)
+        })
+        .await
+        .expect("the row is written");
+    let state = until(&mut audio, |state| !state.settings.automatic_gain).await;
+    assert!(state.settings.echo_cancellation);
+    assert!((state.settings.output_volume - 0.5).abs() < 1e-6);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn settings_are_reported_and_kept_in_the_client_database() {
     let (client, _devices, mut audio) = engine();
@@ -370,11 +498,14 @@ async fn settings_are_reported_and_kept_in_the_client_database() {
     assert_eq!(defaults, AudioSettings::default());
     assert_eq!(defaults.input_mode, InputMode::VoiceActivity);
     assert!(defaults.noise_suppression);
+    assert!(!defaults.echo_cancellation && !defaults.automatic_gain);
 
     let wanted = AudioSettings {
         input_mode: InputMode::PushToTalk,
         sensitivity: 0.5,
         noise_suppression: false,
+        echo_cancellation: true,
+        automatic_gain: true,
         input_volume: 1.5,
         output_volume: 0.8,
     };
@@ -421,6 +552,7 @@ async fn settings_are_reported_and_kept_in_the_client_database() {
     assert_eq!(stored.input_mode, InputMode::PushToTalk);
     assert_eq!(stored.sensitivity_db, -30);
     assert!(!stored.noise_suppression);
+    assert!(stored.echo_cancellation && stored.automatic_gain);
     // Devices are kept by name.
     assert_eq!(stored.input_device.as_deref(), Some("Headset"));
     assert_eq!(stored.output_device.as_deref(), Some("Headphones"));

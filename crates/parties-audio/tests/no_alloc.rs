@@ -18,6 +18,10 @@
 //! here: its design keeps their temporaries on the stack or in that
 //! scratch buffer.
 //!
+//! The echo canceller is Rust (`sonora`), so all of it is seen. It
+//! allocates when it is built, and once more when the two loudspeakers
+//! first play different things; the tests here warm it up past both.
+//!
 //! The counting needs debug assertions, which `cargo test` has.
 #![cfg(debug_assertions)]
 
@@ -34,7 +38,7 @@ use parties_audio::constants::{FRAME_SIZE, OPUS_FRAME_SIZE};
 use parties_audio::device::manager::{CaptureEnd, PlaybackEnd};
 use parties_audio::device::virtual_device::VirtualBackend;
 use parties_audio::device::{AudioBackend, DeviceChoice};
-use parties_audio::echo::NoEchoCanceller;
+use parties_audio::echo::EchoStage;
 use parties_audio::jitter::JitterBuffer;
 use parties_audio::playback::{MixKind, PlaybackChain};
 use parties_audio::resample::Resampler;
@@ -88,7 +92,7 @@ fn the_capture_chain_does_not_allocate_per_block() {
         })
         .collect();
     let mut chain = CaptureChain::new(TrackId(1)).expect("the capture chain");
-    let mut echo = NoEchoCanceller;
+    let mut echo = EchoStage::off();
     let mut scratch = blocks.clone();
     // Warm up: the first blocks of the suppressor and of the encoder.
     for (index, block) in scratch.iter_mut().take(20).enumerate() {
@@ -118,12 +122,72 @@ fn the_capture_chain_does_not_allocate_per_block() {
     assert_eq!(count, 0, "the capture chain allocated");
 }
 
+/// The two stages that are off in a new chain, switched on: automatic
+/// gain in the capture chain, and the echo canceller between the chains,
+/// fed with a far end whose two sides differ.
+#[test]
+fn automatic_gain_and_echo_cancellation_do_not_allocate_per_block() {
+    let blocks: Vec<[f32; FRAME_SIZE]> = make_reference(700)
+        .iter()
+        .flat_map(|frame| {
+            let (first, second) = frame.split_at(FRAME_SIZE);
+            [
+                <[f32; FRAME_SIZE]>::try_from(first).expect("half a frame"),
+                <[f32; FRAME_SIZE]>::try_from(second).expect("half a frame"),
+            ]
+        })
+        .collect();
+    let mut chain = CaptureChain::new(TrackId(1)).expect("the capture chain");
+    chain.set_automatic_gain(true);
+    chain.set_input_gain(0.8);
+    // Everything is encoded, whatever the canceller leaves of it.
+    chain.gate_mut().set_enabled(false);
+    let mut echo = EchoStage::new(parties_audio::echo::default_factory());
+    // Without the feature `aec3` there is no canceller, and the test
+    // covers the gain alone.
+    let cancelling = echo.set_enabled(true);
+    assert_eq!(cancelling, cfg!(feature = "aec3"));
+
+    let mut far = [0.0_f32; FRAME_SIZE * 2];
+    let mut run = |range: core::ops::Range<usize>, chain: &mut CaptureChain| {
+        let mut packets = 0;
+        for index in range {
+            // The far end: the signal on the left, half of it on the
+            // right. The microphone: the far end of 30 ms ago, and the
+            // talker.
+            for (frame, &sample) in far.chunks_exact_mut(2).zip(&blocks[index]) {
+                frame[0] = sample;
+                frame[1] = 0.5 * sample;
+            }
+            echo.push_far_end(&far);
+            let mut block = blocks[index - 3];
+            for (sample, &talker) in block.iter_mut().zip(&blocks[(index * 7) % 1_000]) {
+                *sample = 0.3 * *sample + 0.2 * talker;
+            }
+            let outcome = chain.process(&mut block, (index * FRAME_SIZE) as u32, &mut echo);
+            packets += usize::from(outcome.packet.is_some());
+        }
+        packets
+    };
+    // Warm up for six seconds: the canceller rebuilds itself for two
+    // channels when it hears that the sides differ, and lets go of a
+    // buffer four seconds after that.
+    run(3..603, &mut chain);
+    let mut packets = 0;
+    let count = allocations_in(|| {
+        packets = run(603..1_400, &mut chain);
+    });
+    assert!(packets > 100, "{packets} packets");
+    assert!(chain.automatic_gain_db().is_some());
+    assert_eq!(count, 0, "automatic gain or the echo canceller allocated");
+}
+
 #[test]
 fn the_playback_chain_does_not_allocate_per_block() {
     let (packets, _) = encode_all(&make_reference(300));
     let mut chain = PlaybackChain::new(ChannelLayout::Stereo);
     chain.set_normalize(true, 0.8);
-    let mut echo = NoEchoCanceller;
+    let mut echo = EchoStage::off();
     let mut output = [0.0_f32; FRAME_SIZE * 2];
     // Warm up: the first packet of each of three voice tracks and one
     // auxiliary track creates its decoder and buffers.
@@ -221,7 +285,7 @@ fn cues_and_the_auxiliary_sender_do_not_allocate() {
     let bank = Arc::new(SoundBank::embedded().expect("the cues"));
     let mut chain = PlaybackChain::new(ChannelLayout::Mono).with_cues(bank);
     let mut aux = AuxSendChain::new(TrackId(3), ChannelLayout::Stereo).expect("the encoder");
-    let mut echo = NoEchoCanceller;
+    let mut echo = EchoStage::off();
     let mut output = [0.0_f32; FRAME_SIZE * 2];
     let music = [0.1_f32; 700];
     let mut sent = 0;
@@ -245,6 +309,16 @@ fn cues_and_the_auxiliary_sender_do_not_allocate() {
 /// not allocate, with packets going out and coming in.
 #[test]
 fn a_step_of_the_worker_does_not_allocate() {
+    steady_steps_of_the_worker(false);
+}
+
+/// The same with echo cancellation and automatic gain switched on.
+#[test]
+fn a_step_of_the_worker_with_every_stage_on_does_not_allocate() {
+    steady_steps_of_the_worker(true);
+}
+
+fn steady_steps_of_the_worker(every_stage: bool) {
     let mut backend = VirtualBackend::null();
     let mut capture = backend
         .open_capture(&DeviceChoice::Default)
@@ -254,10 +328,19 @@ fn a_step_of_the_worker_does_not_allocate() {
         .expect("playback");
     capture.stream.start().expect("start");
     playback.stream.start().expect("start");
-    let speech: Vec<f32> = make_reference(400).concat();
+    let speech: Vec<f32> = make_reference(700).concat();
     assert_eq!(backend.feed_capture(&speech), speech.len());
 
     let (mut core, mut handles) = WorkerCore::new(WorkerConfig::new(TrackId(1))).expect("worker");
+    if every_stage {
+        for command in [
+            Command::SetEchoCancellation(true),
+            Command::SetAutomaticGain(true),
+            Command::SetInputGain(1.5),
+        ] {
+            handles.commands.push(command).expect("room for a command");
+        }
+    }
     handles
         .commands
         .push(Command::SetCapture(Some(CaptureEnd {
@@ -294,9 +377,14 @@ fn a_step_of_the_worker_does_not_allocate() {
         assert_no_alloc(|| core.step(now_us));
         violation_count()
     };
-    for _ in 0..500 {
+    // With the canceller: six seconds, see the test of the chain above.
+    for _ in 0..if every_stage { 3_000 } else { 500 } {
         round(&mut core, &mut handles);
     }
+    assert_eq!(
+        handles.shared.echo_active(),
+        every_stage && cfg!(feature = "aec3")
+    );
     let sent_before = handles.shared.packets_sent();
     let mut count = 0;
     for _ in 0..2_000 {

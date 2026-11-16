@@ -413,6 +413,35 @@ fn commands_reach_the_chains() {
     core.step(now_us);
     assert_eq!(core.playback().voice().source_count(), 0);
     assert_eq!(core.capture().next_seq(), 0);
+
+    // The stages of the microphone that are off in a new worker.
+    assert_eq!(core.capture().input_gain(), 1.0);
+    assert!(!core.capture().automatic_gain());
+    assert!(!core.echo().enabled());
+    for command in [
+        Command::SetInputGain(0.5),
+        Command::SetAutomaticGain(true),
+        Command::SetEchoCancellation(true),
+    ] {
+        handles.commands.push(command).expect("room");
+    }
+    core.step(now_us);
+    assert_eq!(core.capture().input_gain(), 0.5);
+    assert!(core.capture().automatic_gain());
+    assert!(core.echo().enabled());
+    // Whether a canceller runs depends on how the crate was built.
+    assert_eq!(core.echo().active(), cfg!(feature = "aec3"));
+    assert_eq!(handles.shared.echo_active(), cfg!(feature = "aec3"));
+    for command in [
+        Command::SetAutomaticGain(false),
+        Command::SetEchoCancellation(false),
+    ] {
+        handles.commands.push(command).expect("room");
+    }
+    core.step(now_us);
+    assert!(!core.capture().automatic_gain());
+    assert!(!core.echo().active());
+    assert!(!handles.shared.echo_active());
 }
 
 #[test]
@@ -563,6 +592,213 @@ fn the_loopback_device_closes_the_loop() {
         .filter(|packet| packet.header.level < 40)
         .count();
     assert!(loud > 80, "{loud} loud packets");
+}
+
+/// The same loop with echo cancellation: what the loudspeakers play is
+/// taken out of the microphone, and the voice of the other member no
+/// longer comes back to them.
+#[cfg(feature = "aec3")]
+#[test]
+fn echo_cancellation_takes_the_loopback_out() {
+    let backend = VirtualBackend::loopback();
+    let (mut core, mut handles, _manager) = connect(&backend, WorkerConfig::new(MIC));
+    let (packets, _) = encode_all(&make_reference(450));
+    let mut now_us = 0;
+    let mut sent: Vec<AudioPacket> = Vec::new();
+    let mut play = |range: std::ops::Range<usize>,
+                    core: &mut WorkerCore,
+                    handles: &mut WorkerHandles,
+                    sent: &mut Vec<AudioPacket>| {
+        for packet in &packets[range] {
+            handles
+                .incoming
+                .push(incoming(OTHER, packet))
+                .expect("room for a packet");
+            run_for(&backend, core, handles, sent, &mut now_us, 20, 48_000);
+        }
+    };
+    let loud = |sent: &[AudioPacket]| {
+        sent.iter()
+            .filter(|packet| packet.header.level < 40)
+            .count()
+    };
+
+    // Three seconds without: the echo is sent back, loud.
+    play(0..150, &mut core, &mut handles, &mut sent);
+    let without = loud(&sent);
+    assert!(without > 80, "{without} loud packets without cancellation");
+    // Nothing was copied for a canceller that is off.
+    assert_eq!(core.echo().stats().far_end_blocks, 0);
+    assert_eq!(core.echo().stats().capture_blocks, 0);
+
+    // On. The canceller gets a second to find the cable.
+    handles
+        .commands
+        .push(Command::SetEchoCancellation(true))
+        .expect("room");
+    play(150..200, &mut core, &mut handles, &mut sent);
+    assert!(handles.shared.echo_active());
+    sent.clear();
+    // Five seconds with: what is left of the echo stays under the gate.
+    play(200..450, &mut core, &mut handles, &mut sent);
+    let with = loud(&sent);
+    println!(
+        "loud packets in 3 s without: {without}; in 5 s with: {with} of {} sent; {:?}; {:?}",
+        sent.len(),
+        core.echo().metrics(),
+        core.echo().stats()
+    );
+    assert!(with <= 5, "{with} loud packets with cancellation");
+    let stats = core.echo().stats();
+    // Six seconds of both streams went through the canceller.
+    assert!((580..=620).contains(&stats.capture_blocks), "{stats:?}");
+    assert!((580..=620).contains(&stats.far_end_blocks), "{stats:?}");
+
+    // Off again: it comes back.
+    handles
+        .commands
+        .push(Command::SetEchoCancellation(false))
+        .expect("room");
+    sent.clear();
+    let (again, _) = encode_all(&make_reference(100));
+    for packet in &again {
+        let mut echoed = incoming(OTHER, packet);
+        // The sequence goes on where it stopped.
+        echoed.packet.header.seq = 450 + packet.seq;
+        handles.incoming.push(echoed).expect("room for a packet");
+        run_for(
+            &backend,
+            &mut core,
+            &mut handles,
+            &mut sent,
+            &mut now_us,
+            20,
+            48_000,
+        );
+    }
+    assert!(loud(&sent) > 50, "{} loud packets after", loud(&sent));
+    assert!(!handles.shared.echo_active());
+}
+
+/// The far end reaches the canceller only while there is something to
+/// cancel it from, and a playback device that ran dry is silence in it.
+#[test]
+fn the_far_end_is_fed_only_with_a_microphone_and_gaps_are_accounted_for() {
+    use parties_audio::echo::{EchoCanceller, EchoMetrics, FAR_END_BLOCK};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Counts what it is given.
+    struct Counter(std::sync::Arc<[AtomicUsize; 3]>);
+    impl EchoCanceller for Counter {
+        fn analyze_far_end(&mut self, _stereo: &[f32; FAR_END_BLOCK]) {
+            self.0[0].fetch_add(1, Ordering::Relaxed);
+        }
+        fn process_capture(&mut self, _block: &mut [f32; FRAME_SIZE]) {
+            self.0[1].fetch_add(1, Ordering::Relaxed);
+        }
+        fn reset(&mut self) {
+            self.0[2].fetch_add(1, Ordering::Relaxed);
+        }
+        fn metrics(&self) -> EchoMetrics {
+            EchoMetrics::default()
+        }
+    }
+
+    let counts = std::sync::Arc::new([const { AtomicUsize::new(0) }; 3]);
+    let made = std::sync::Arc::clone(&counts);
+    let mut config = WorkerConfig::new(MIC);
+    config.echo = Box::new(move || {
+        Some(Box::new(Counter(std::sync::Arc::clone(&made))) as Box<dyn EchoCanceller>)
+    });
+
+    // Loudspeakers only.
+    let backend = VirtualBackend::null();
+    let mut manager = DeviceManager::new(backend.clone());
+    let Switch::Switched(playback) = manager.switch_playback(DeviceChoice::Default) else {
+        panic!("the playback device opens");
+    };
+    manager.start().expect("the stream starts");
+    let (mut core, mut handles) = WorkerCore::new(config).expect("the worker");
+    handles
+        .commands
+        .push(Command::SetPlayback(Some(playback)))
+        .expect("room");
+    handles
+        .commands
+        .push(Command::SetEchoCancellation(true))
+        .expect("room");
+    let mut now_us = 0;
+    let mut sent = Vec::new();
+    run_for(
+        &backend,
+        &mut core,
+        &mut handles,
+        &mut sent,
+        &mut now_us,
+        500,
+        48_000,
+    );
+    assert!(handles.shared.playback_blocks() >= 45);
+    assert_eq!(core.echo().stats().far_end_blocks, 0, "no microphone");
+
+    // A microphone: the canceller starts over and gets both streams.
+    let Switch::Switched(capture) = manager.switch_capture(DeviceChoice::Default) else {
+        panic!("the capture device opens");
+    };
+    manager.start().expect("the stream starts");
+    handles
+        .commands
+        .push(Command::SetCapture(Some(capture)))
+        .expect("room");
+    run_for(
+        &backend,
+        &mut core,
+        &mut handles,
+        &mut sent,
+        &mut now_us,
+        500,
+        48_000,
+    );
+    assert_eq!(counts[2].load(Ordering::Relaxed), 1, "one reset");
+    let stats = core.echo().stats();
+    assert!((48..=52).contains(&stats.far_end_blocks), "{stats:?}");
+    assert!((48..=52).contains(&stats.capture_blocks), "{stats:?}");
+    assert_eq!(stats.gap_frames, 0);
+
+    // The worker is held up for 100 ms while the devices run on: the
+    // playback device plays what it had (20 ms) and then silence.
+    backend.advance(4_800);
+    run_for(
+        &backend,
+        &mut core,
+        &mut handles,
+        &mut sent,
+        &mut now_us,
+        100,
+        48_000,
+    );
+    let gap = core.echo().stats().gap_frames;
+    assert!(
+        (3_600..=4_000).contains(&gap),
+        "{gap} frames of silence for 80 ms of a dry device"
+    );
+    // That silence reached the canceller as blocks of the far end, on
+    // top of the 100 ms that were rendered since.
+    let far = core.echo().stats().far_end_blocks - stats.far_end_blocks;
+    assert!((16..=20).contains(&far), "{far} blocks");
+
+    // The loudspeakers are replaced: another reset. (Closed first: the
+    // manager opens nothing anew for the device it has.)
+    manager.close(Direction::Playback);
+    let Switch::Switched(playback) = manager.switch_playback(DeviceChoice::Default) else {
+        panic!("the playback device opens again");
+    };
+    handles
+        .commands
+        .push(Command::SetPlayback(Some(playback)))
+        .expect("room");
+    core.step(now_us);
+    assert_eq!(counts[2].load(Ordering::Relaxed), 2);
 }
 
 /// The worker on its own thread, in real time, for half a second. The

@@ -5,9 +5,15 @@
 //! ```text
 //! packets -> jitter buffer and decoder per track -> voice mix (mono, make-up gain)
 //!              -> optional normalisation -> both channels -+
-//! packets -> jitter buffer and decoder per track -> auxiliary mix ---+-> limiter -> echo hook -> out
-//! cues ---------------------------------------------------------------+
+//! packets -> jitter buffer and decoder per track -> auxiliary mix ---+-> limiter -> out
+//! cues ---------------------------------------------------------------+       |
+//!                                                                              +-> far end of echo cancellation
 //! ```
+//!
+//! What leaves the limiter is what the device is given, and it is also the
+//! reference of echo cancellation ([`crate::echo`]): every source of this
+//! chain is in it. A source that played past this chain would come back
+//! from the other side as echo.
 //!
 //! The chain owns no device, thread or clock. Whoever drives it pushes the
 //! packets that arrived and asks for the frames the device will need next;
@@ -33,7 +39,7 @@ use parties_proto::media::{AudioFlags, AudioHeader};
 
 use crate::codec::ChannelLayout;
 use crate::constants::{FRAME_SIZE, SILENCE_RMS, clamp_position};
-use crate::echo::EchoCanceller;
+use crate::echo::EchoStage;
 use crate::level::rms;
 use crate::mixer::{MixerConfig, MixerPush, VoiceMixer};
 use crate::sounds::{CuePlayer, SoundBank};
@@ -209,8 +215,9 @@ impl PlaybackChain {
     /// Renders the next frames for the speakers into `output`: interleaved
     /// stereo at 48 kHz, any whole number of frames. `output` is
     /// overwritten. `now_us` is a reading of a monotonic clock in
-    /// microseconds. `echo` gets what was rendered, as its reference.
-    pub fn render(&mut self, output: &mut [f32], now_us: i64, echo: &mut dyn EchoCanceller) {
+    /// microseconds. `echo` gets what was rendered, as the reference of
+    /// echo cancellation; while that is off it takes nothing.
+    pub fn render(&mut self, output: &mut [f32], now_us: i64, echo: &mut EchoStage) {
         output.fill(0.0);
         for block in output.chunks_mut(FRAME_SIZE * 2) {
             let frames = block.len() / 2;
@@ -283,23 +290,18 @@ mod tests {
     use super::*;
     use crate::codec::{Encoder, EncoderConfig};
     use crate::constants::{MAX_OPUS_PACKET, OPUS_FRAME_SIZE, VOICE_OUTPUT_GAIN_DB, db_to_gain};
-    use crate::echo::NoEchoCanceller;
+    use crate::echo::{EchoCanceller, FAR_END_BLOCK};
     use crate::sounds::Cue;
 
     /// Remembers what it was given as the far end.
-    #[derive(Default)]
-    struct RecordingEcho {
-        far_end: Vec<f32>,
-    }
+    struct RecordingEcho(Arc<std::sync::Mutex<Vec<f32>>>);
 
     impl EchoCanceller for RecordingEcho {
-        fn process_capture(&mut self, _block: &mut [f32; FRAME_SIZE]) -> bool {
-            false
+        fn analyze_far_end(&mut self, stereo: &[f32; FAR_END_BLOCK]) {
+            self.0.lock().expect("far end").extend_from_slice(stereo);
         }
 
-        fn push_far_end(&mut self, stereo: &[f32]) {
-            self.far_end.extend_from_slice(stereo);
-        }
+        fn process_capture(&mut self, _block: &mut [f32; FRAME_SIZE]) {}
 
         fn reset(&mut self) {}
     }
@@ -342,7 +344,7 @@ mod tests {
         packets: &[Vec<u8>],
         skip: usize,
     ) -> (f64, f64) {
-        let mut echo = NoEchoCanceller;
+        let mut echo = EchoStage::off();
         let mut output = [0.0_f32; FRAME_SIZE * 2];
         let (mut left, mut right) = (0.0, 0.0);
         for (seq, packet) in packets.iter().enumerate() {
@@ -410,7 +412,7 @@ mod tests {
         assert_eq!(chain.voice().decode_stats().normal, 0);
         chain.set_deafened(false);
         let mut output = [0.0_f32; FRAME_SIZE * 2];
-        chain.render(&mut output, 0, &mut NoEchoCanceller);
+        chain.render(&mut output, 0, &mut EchoStage::off());
         assert_eq!(chain.voice().decode_stats().normal, 1);
     }
 
@@ -451,7 +453,7 @@ mod tests {
             cues.play(Cue::JoinChannel);
         }
         let mut output = vec![0.0_f32; 48_000 * 2];
-        chain.render(&mut output, 0, &mut NoEchoCanceller);
+        chain.render(&mut output, 0, &mut EchoStage::off());
         assert!(output.iter().all(|sample| (-1.0..=1.0).contains(sample)));
         let peak = output
             .iter()
@@ -466,10 +468,12 @@ mod tests {
     }
 
     #[test]
-    fn the_echo_hook_gets_exactly_what_is_played() {
+    fn the_far_end_is_exactly_what_is_played_voices_and_cues() {
         let packets = encode(EncoderConfig::VOICE, 10, 0.1);
-        let mut chain = PlaybackChain::new(ChannelLayout::Mono);
-        let mut echo = RecordingEcho::default();
+        let bank = Arc::new(SoundBank::embedded().expect("cues"));
+        let mut chain = PlaybackChain::new(ChannelLayout::Mono).with_cues(bank);
+        let far_end = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut echo = EchoStage::with(Box::new(RecordingEcho(Arc::clone(&far_end))));
         let mut played = Vec::new();
         // Lengths that do not line up with the 10 ms blocks.
         let mut output = [0.0_f32; 2 * 777];
@@ -478,7 +482,43 @@ mod tests {
             chain.render(&mut output, 0, &mut echo);
             played.extend_from_slice(&output);
         }
-        assert_eq!(echo.far_end, played);
         assert!(played.iter().any(|&sample| sample != 0.0));
+        // A cue on top of nothing: it is in the reference too.
+        let silent_until = played.len();
+        chain.voice_mut().clear();
+        chain.render(&mut output, 0, &mut echo);
+        played.extend_from_slice(&output);
+        chain.cues_mut().expect("cues").play(Cue::JoinChannel);
+        chain.render(&mut output, 0, &mut echo);
+        played.extend_from_slice(&output);
+        assert!(output.iter().any(|&sample| sample != 0.0), "the cue plays");
+
+        // Whole blocks reached the canceller; less than one waits.
+        let far_end = far_end.lock().expect("far end");
+        assert_eq!(far_end.len(), played.len() / FAR_END_BLOCK * FAR_END_BLOCK);
+        assert_eq!(far_end[..], played[..far_end.len()]);
+        assert!(
+            far_end[silent_until + 2 * 777..]
+                .iter()
+                .any(|&sample| sample != 0.0),
+            "the cue is in the reference"
+        );
+    }
+
+    #[test]
+    fn with_echo_cancellation_off_the_far_end_goes_nowhere() {
+        let packets = encode(EncoderConfig::VOICE, 10, 0.1);
+        let mut chain = PlaybackChain::new(ChannelLayout::Mono);
+        let far_end = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorder = Arc::clone(&far_end);
+        let mut slot = Some(Box::new(RecordingEcho(recorder)) as Box<dyn EchoCanceller>);
+        let mut echo = EchoStage::new(Box::new(move || slot.take()));
+        let mut output = [0.0_f32; FRAME_SIZE * 2];
+        for (seq, packet) in packets.iter().enumerate() {
+            chain.push(MixKind::Voice, &header(1, seq), packet);
+            chain.render(&mut output, 0, &mut echo);
+        }
+        assert_eq!(echo.stats().far_end_blocks, 0);
+        assert!(far_end.lock().expect("far end").is_empty());
     }
 }

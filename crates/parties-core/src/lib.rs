@@ -103,7 +103,7 @@
 //! leaves its room.
 //!
 //! ```text
-//! microphone ─▶ audio worker (parties-audio): suppression, gate, Opus ─▶ session task ─▶ datagrams
+//! microphone ─▶ audio worker (parties-audio): echo cancellation, suppression, gain, gate, Opus ─▶ session task ─▶ datagrams
 //! speakers   ◀─ audio worker (parties-audio): jitter buffers, mixer   ◀─ session task ◀─ datagrams
 //! ```
 //!
@@ -323,10 +323,12 @@
 //!   cause: the statistics say that a stream froze, not why.
 //! - Of audio: sending auxiliary audio (music, a sound board); received
 //!   auxiliary tracks are played, at the output volume. Cues (the sounds
-//!   of joining, leaving, muting). Echo cancellation and automatic gain,
-//!   which wait for decision D-16. Per-member compression. The
+//!   of joining, leaving, muting). Per-member compression. The
 //!   push-to-talk key and its release delay, which are the shell's
-//!   ([`AudioControl::set_talking`] is what it calls).
+//!   ([`AudioControl::set_talking`] is what it calls). Echo cancellation
+//!   and automatic gain are there ([`AudioSettings`]) and were never heard
+//!   on real devices: the listening test of decision D-16 is still to be
+//!   done.
 //! - Of the diagnostics: the depth of the jitter buffers and what they
 //!   concealed. `parties-audio` counts both on its worker's thread and
 //!   does not publish them.

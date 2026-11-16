@@ -588,11 +588,39 @@ impl Engine {
     /// The engine writes a party's pin, its address and its last
     /// connection itself; a pin is replaced only here, by the deliberate
     /// [`Store::repin_party`].
+    ///
+    /// Two settings a caller changes here are followed at once: echo
+    /// cancellation and automatic gain of the row "Voice and audio". When
+    /// `work` left either of them other than it found it, the engine
+    /// brings the audio to what the row says now
+    /// ([`AudioSettings`](crate::AudioSettings)).
     pub async fn with_store<R: Send + 'static>(
         &self,
         work: impl FnOnce(&mut Store) -> R + Send + 'static,
     ) -> Option<R> {
-        self.shared.with_store(move |store, _| work(store)).await
+        let shared = Arc::clone(&self.shared);
+        self.shared
+            .with_store(move |store, _| {
+                let switches = |store: &Store| {
+                    store
+                        .voice_settings()
+                        .ok()
+                        .map(|voice| (voice.echo_cancellation, voice.automatic_gain))
+                };
+                let before = switches(store);
+                let result = work(store);
+                // Still holding the store, so that this and the engine's
+                // own write of the row cannot cross. Only a change is
+                // followed: the row may be behind what the engine was told
+                // and has not written yet.
+                if let Some((echo_cancellation, automatic_gain)) = switches(store)
+                    && before != Some((echo_cancellation, automatic_gain))
+                {
+                    shared.audio.follow_store(echo_cancellation, automatic_gain);
+                }
+                result
+            })
+            .await
     }
 
     /// Makes a file the user's profile picture

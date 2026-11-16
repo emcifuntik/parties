@@ -3,6 +3,8 @@
 
 #![allow(dead_code)]
 
+pub mod room;
+
 use parties_audio::codec::{Encoder, EncoderConfig, packet_has_lbrr};
 use parties_audio::constants::{MAX_OPUS_PACKET, OPUS_FRAME_SIZE, SAMPLE_RATE};
 

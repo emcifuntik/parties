@@ -353,7 +353,7 @@
 //! | `JoinCodeRow::prefix` | Empty | The server keeps a code hashed and sends no part of it |
 //! | `ChannelSettings::bitrate`; the list `ChannelBitrate` | Empty; does not open | A voice bitrate of a channel on the wire |
 //! | The list `CodeDefaultExpiry` | Does not open | A setting of the party: a code nobody chose a lifetime for lives the protocol's seven days |
-//! | `VoiceSettings::echo_cancellation`, `automatic_gain`; `SetEchoCancellation`, `SetAutomaticGain` | Read from and written to the client database; they change nothing that is heard | The audio pipeline of the engine uses neither |
+//! | `VoiceSettings::echo_cancellation`, `automatic_gain`; `SetEchoCancellation`, `SetAutomaticGain` | Read from and written to the client database by the window itself; the engine follows a change of the row at once, so both are heard: what the client plays is taken out of the microphone, and the user's speech is brought to one level | Nothing in the engine. Both were tested on computed signals only, never on a microphone and loudspeakers (decisions D-16 and D-32 of `docs/rust-rewrite/12-decisions.md`); and the window would better set them through the engine's audio settings, as it does noise suppression |
 //! | `ProfileCard::volume`, `ProfileCard::muted_for_me` in the next run | Set of the engine and heard at once; a new session starts from the default | A row in the client database |
 //! | `TestMicrophone`, `TestOutput` | Nothing | A loopback of the microphone and a test sound in the engine |
 //! | The list `NotificationSound` | Does not open | Sounds the engine knows by name |

@@ -143,7 +143,7 @@ policy (see [11](11-quality-and-release.md)).
 | Audio devices | miniaudio | `cpal`; custom VoiceProcessingIO backend on Apple | D-16 |
 | Opus | libopus | libopus through `opus` | The one C dependency that stays for certain. The crate builds libopus 1.5 from bundled sources with CMake and a C compiler. Built with `cl.exe` on Windows, that build was found to fall back to a scratch buffer shared by all threads; with `clang-cl` (`CC=clang-cl`) it does not. `parties-audio` holds a process-wide lock around libopus so that it is right either way: see its `codec` module |
 | Noise suppression | RNNoise | `nnnoiseless` (pure Rust RNNoise port) | DeepFilterNet as a later quality option |
-| Echo cancellation | speexdsp | WebRTC audio processing on desktop, VoiceProcessingIO on Apple | D-16 |
+| Echo cancellation | speexdsp | WebRTC audio processing on desktop, VoiceProcessingIO on Apple | D-16; D-32 proposes the port of it to Rust, `sonora`, which `parties-audio` uses |
 | Screen capture | WGC / ScreenCaptureKit | `windows` crate / `objc2-screen-capture-kit` | |
 | Camera | Media Foundation | `windows` crate / `objc2-av-foundation` | |
 | Video encode/decode | The C++ `encdec` library: NVENC, NVDEC, AMF, MFT, VideoToolbox, dav1d, libhevc, OpenH264 | `parties-encdec` on top of two new wrappers, `parties-amf` and `parties-nvcodec`, plus MFT, VideoToolbox and a software AV1 decoder | D-12: a full port, no C++ bridge |
@@ -253,7 +253,7 @@ CallKit, push registration). See [08](08-client-design.md) section 7.
 | OS frameworks | Win32/WinRT, AppKit/UIKit, AVFoundation, VideoToolbox, ScreenCaptureKit |
 | GPU vendor SDKs | NVENC/NVDEC and AMF are C ABIs loaded at run time |
 | AV1 decoder assembly | `rav1d` is Rust, but release builds turn on the hand-written assembly it inherits from dav1d, which makes it about three times faster |
-| WebRTC audio processing (if chosen in D-16) | C++ library behind a Rust crate |
+| WebRTC audio processing (if chosen in D-16) | C++ library behind a Rust crate. Not a boundary as built: D-32 proposes a port of it to Rust, and the bindings to the C++ did not build on Windows |
 | iOS host shell | A small amount of Swift |
 
 Everything else, including all protocol, state, security and media-transport
