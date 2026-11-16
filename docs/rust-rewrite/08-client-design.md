@@ -650,7 +650,10 @@ Foundation is driven here (system memory, no Direct3D manager), takes every
 access unit of a 2160-line stream and gives no picture; that backend now
 refuses an H.265 stream above 3200 x 1792, so such a stream falls to the
 next decoder or is undecodable instead of freezing. The probe found NVDEC in
-75 to 86 ms.
+75 to 86 ms. In the client (the same day): a share with H.265 chosen in the
+share dialog reached a second member as "1080p, H.265", 60 pictures a
+second, decoded by NVDEC in 1.4 ms; both clients logged the probe when
+they entered the room. The withdrawal was not provoked on hardware.
 
 ### 5.4 The codec library: a Rust port of `encdec`
 
