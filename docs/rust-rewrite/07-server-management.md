@@ -241,14 +241,19 @@ And no more:
   without the token is refused with `SESSION_LIMIT` until the local session
   has ended. A stolen identity key gains nothing from its owner's local
   session. Use a key of its own for `--local` if that is a nuisance.
-  **Open:** a command leaves by closing its connection and does not
-  wait for the server to have ended the session, so a command of the
-  same key without the token, started right after a local one, can in
-  principle arrive while the local session still stands and be
-  refused. This is the suspected cause of one failure of
-  `apps/partiesctl/tests/local.rs` in a full run under load
-  (2026-11-15), which 82 runs of the test alone did not repeat. The
-  cure would be a leave the server answers before the client goes.
+  A command returns only after its session has left the server: it
+  finishes its control stream and waits for the server's end of it,
+  which the server writes once it has ended the session
+  ([03](03-protocol-v2.md) section 10). A command of the same key
+  without the token that follows is therefore not refused for the local
+  one. (Until 2026-11-16 a command closed its connection and went, and
+  the server ended the session when it noticed the close; a command
+  right after could arrive first and be refused with `SESSION_LIMIT`.
+  That is the likely cause of a failure of
+  `apps/partiesctl/tests/local.rs` under load, whose message was not
+  kept: many such pairs at once repeat the refusal, and a delay in the
+  server's handling of a closed connection repeats it every time.) A server from before the answer costs each
+  command up to a second (`LEAVE_TIMEOUT`) and leaves the old race.
 - A local session is a member like any other to everyone else: the owner or
   a moderator can remove it.
 

@@ -10,7 +10,8 @@
 //!
 //! A session exists here from its admission (its outbox is made then, so
 //! that events after the snapshot wait for the connection) until the world
-//! closes it or its connection reports the end through [`SessionGuard`].
+//! closes it, its client leaves ([`Command::Leave`]), or its connection
+//! reports the end through [`SessionGuard`].
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -53,6 +54,11 @@ pub(crate) enum Command {
     },
     /// The handshake of an admitted session finished: its media peer.
     Attach { session: SessionId, peer: Arc<Peer> },
+    /// The client finished its side of the control stream: the session
+    /// leaves (`docs/rust-rewrite/03-protocol-v2.md` section 10). The
+    /// requests it sent before are ahead of this in the queue. Its
+    /// datagrams and other streams are no longer served.
+    Leave { session: SessionId },
     /// A request from the control stream.
     Request {
         session: SessionId,
@@ -234,6 +240,7 @@ impl WorldTask {
                     self.publish_media();
                 }
             }
+            Command::Leave { session } => self.left(session),
             Command::Request {
                 session,
                 frame,
@@ -613,6 +620,24 @@ impl WorldTask {
             self.apply(outcome);
             self.publish_media();
         }
+    }
+
+    /// A session left: it ends in the world now, as when its connection
+    /// closes, and only then is its control stream finished, after what
+    /// was queued for it (the responses to its last requests). That end
+    /// answers the leave: a client that sees it knows the session is over
+    /// here, and a login that follows is not refused for it. A session the
+    /// world closed already has its own close under way.
+    fn left(&mut self, session: SessionId) {
+        let Some(outbox) = self.outboxes.remove(&session) else {
+            return;
+        };
+        tracing::info!(session = session.0, "session left");
+        self.peers.remove(&session);
+        let outcome = self.world.session_ended(session, wall_clock());
+        self.apply(outcome);
+        self.publish_media();
+        outbox.close(CloseCode::Normal);
     }
 
     fn ended(&mut self, session: SessionId) {

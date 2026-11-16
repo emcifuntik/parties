@@ -68,6 +68,8 @@ stateDiagram-v2
     AwaitAuth --> AwaitAuth: join required (max 3 attempts)
     AwaitAuth --> Active: AuthResult ok
     Active --> Closing: close, kick, ban, violation, slow consumer
+    Active --> Left: client finished the control stream
+    Left --> Closing: session ended, server's end acknowledged (3 s at most)
     Handshake --> Closing: deadline
     AwaitHello --> Closing: deadline or violation
     AwaitAuth --> Closing: deadline or failure
@@ -85,6 +87,11 @@ stateDiagram-v2
   large transfers never occupy the world.
 - The outbox is bounded. If it fills, the connection is closed with
   `SLOW_CONSUMER`; the world never blocks on a slow client.
+- A client that finishes its side of the control stream leaves
+  ([03](03-protocol-v2.md) section 10): the task stops serving its
+  datagrams and other streams, the world ends the session behind the
+  requests that came before, and only then is the server's side finished,
+  which tells the client the session is over.
 
 ## 5. World
 

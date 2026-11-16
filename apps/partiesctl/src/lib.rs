@@ -133,7 +133,10 @@ pub const MAX_SECRET_LEN: usize = 4096;
 /// `owner-claim.txt` is a few lines.
 pub const MAX_CLAIM_FILE_LEN: usize = 16 * 1024;
 
-/// How long a finished command waits for its connection to close cleanly.
+/// How long a finished command waits for its session to leave the server.
+/// The leave itself is bounded by
+/// [`LEAVE_TIMEOUT`](parties_core::limits::LEAVE_TIMEOUT); this is that,
+/// with room.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// What the program is given from outside: the environment, the standard
@@ -361,7 +364,11 @@ fn carry_out(invocation: &Invocation, io: &mut Io<'_>) -> Result<(), CtlError> {
             &mut emit,
         )
         .await;
-        // Leave as a client leaves: the connection closes with `NORMAL`.
+        // Leave as a client leaves: the session finishes its control
+        // stream and waits for the server's answer, which comes once the
+        // server has ended the session. So the next command, of a script
+        // say, is not refused for this one (`SESSION_LIMIT` after a
+        // `--local` one). A server that does not answer costs the bound.
         let _ = tokio::time::timeout(
             CLOSE_TIMEOUT,
             session.engine.disconnect(session.handle.id()),

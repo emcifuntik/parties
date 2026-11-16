@@ -724,6 +724,33 @@ the stream and keeps the connection open is at fault.
 The auto-reconnect policy from 1.x keys off these codes instead of matching
 error strings.
 
+A client that leaves (the user disconnects, the program ends) does it the
+other way round, and the end of the control stream is the whole message:
+
+1. The client writes what it still has queued and finishes its side of the
+   control stream. From then on it sends nothing.
+2. The server takes that end as "this session leaves". It stops serving the
+   connection's datagrams, bulk and transfer streams and video, answers the
+   requests that came before the end, and ends the session as it does for a
+   closed connection: voice left, presence, the grant of a local session,
+   the uploads the session carried. Only then does it finish its side of
+   the control stream, and once the client has acknowledged that end it
+   closes the connection with code 0. A client that keeps the connection
+   longer is closed with code 0 after 3 s (`LEAVE_LINGER`).
+3. The client reads to the end of the server's side: when it arrives the
+   session is over on the server, and a login that follows is not refused
+   for it (`SESSION_LIMIT` after a local session). It closes with code 0.
+   It waits at most 1 s (`LEAVE_TIMEOUT`); a server that does not answer in
+   that time, such as a build from before the answer, gets the close all
+   the same.
+
+So the end of the server's side means two things, and the client tells them
+apart by what it did itself: after its own end it is the answer to its
+leave, and the client does not reconnect; without one it is the server's
+stop above, whose close code decides. A client that closes without
+finishing the stream (an older build, a crash) is served as before: the
+server ends the session when it sees the close.
+
 An end that goes away without one of these reasons closes with code 0. Two
 closes carry no code of this table, because the QUIC layer makes them itself:
 a connection that ends before the TLS handshake is done, and a peer that

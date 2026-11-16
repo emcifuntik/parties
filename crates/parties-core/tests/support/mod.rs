@@ -481,6 +481,19 @@ impl Peer {
         }
     }
 
+    /// Reads the client's control stream to its end, and says whether the
+    /// client finished it (a leave) rather than the stream failing.
+    /// Requests on the way are not answered.
+    pub async fn control_ended(&mut self) -> bool {
+        loop {
+            match soon(self.rx.next()).await {
+                Ok(Some(_)) => {}
+                Ok(None) => return true,
+                Err(_) => return false,
+            }
+        }
+    }
+
     /// Closes the connection with a close code.
     pub fn close(&self, code: CloseCode) {
         self.connection.close(code);

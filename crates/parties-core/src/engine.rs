@@ -359,8 +359,9 @@ impl Shared {
 /// sends requests and applies events. It has no user interface and needs
 /// none: a window, a bot and a command-line tool drive it the same way.
 ///
-/// Dropping the engine ends every session; their connections close with
-/// `NORMAL`, and what they shared and watched stops.
+/// Dropping the engine ends every session: each leaves its server (while
+/// the runtime still runs) and its connection closes with `NORMAL`, and
+/// what they shared and watched stops.
 pub struct Engine {
     shared: Arc<Shared>,
 }
@@ -562,8 +563,12 @@ impl Engine {
         }
     }
 
-    /// Disconnects a session and removes it. The connection closes with
-    /// `NORMAL`; readers keep the last state, with
+    /// Disconnects a session and removes it. A connected session leaves:
+    /// it waits for the server to say that the session is over there, at
+    /// most [`LEAVE_TIMEOUT`](crate::limits::LEAVE_TIMEOUT), and then the
+    /// connection closes with `NORMAL`. When this returns, a server that
+    /// answered has ended the session, so a sign-in that follows is not
+    /// refused for it. Readers keep the last state, with
     /// [`ConnectionState::Disconnected`]. Returns whether there was such a
     /// session.
     pub async fn disconnect(&self, id: SessionId) -> bool {
@@ -731,7 +736,9 @@ impl Engine {
 }
 
 /// How long [`Engine::close`] waits for the sessions to end before it
-/// goes on without them.
+/// goes on without them. Each connected session leaves its server first,
+/// which takes at most [`LEAVE_TIMEOUT`](crate::limits::LEAVE_TIMEOUT);
+/// they leave at the same time.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl Engine {

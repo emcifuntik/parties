@@ -29,8 +29,8 @@ use crate::routing::VideoLimits;
 
 use super::files;
 use super::limits::{
-    CLOSE_LINGER, MAX_REQUESTS_IN_FLIGHT, MAX_VIDEO_FRAMES_IN_FLIGHT, STREAM_HEADER_TIMEOUT,
-    VIDEO_FRAME_TIMEOUT,
+    CLOSE_LINGER, LEAVE_LINGER, MAX_REQUESTS_IN_FLIGHT, MAX_VIDEO_FRAMES_IN_FLIGHT,
+    STREAM_HEADER_TIMEOUT, VIDEO_FRAME_TIMEOUT,
 };
 use super::media::{AudioRates, Peer, audio_route};
 use super::outbox::{Next, Outbox};
@@ -144,18 +144,23 @@ async fn run_session(
         return;
     }
     let rates = Arc::new(Mutex::new(RequestRates::new()));
-    let mut tasks = JoinSet::new();
-    tasks.spawn(writer(Arc::clone(&outbox), control_tx, connection.clone()));
-    tasks.spawn(reader(
+    let (left, leaving) = oneshot::channel();
+    // The control stream, which outlives a leave: its writer answers it.
+    let mut control = JoinSet::new();
+    control.spawn(writer(Arc::clone(&outbox), control_tx, connection.clone()));
+    control.spawn(reader(
         Arc::clone(shared),
         id,
         control_rx,
         Arc::clone(&outbox),
         Arc::clone(&peer),
         Arc::clone(&rates),
+        left,
     ));
-    tasks.spawn(datagrams(Arc::clone(shared), Arc::clone(&peer)));
-    tasks.spawn(streams(
+    // What the session does besides, which a leave ends.
+    let mut media = JoinSet::new();
+    media.spawn(datagrams(Arc::clone(shared), Arc::clone(&peer)));
+    media.spawn(streams(
         Arc::clone(shared),
         id,
         connection.clone(),
@@ -163,12 +168,57 @@ async fn run_session(
         rates,
         address,
     ));
-    tasks.spawn(video_ingress(Arc::clone(shared), id, connection.clone()));
-    let lost = connection.closed().await;
+    media.spawn(video_ingress(Arc::clone(shared), id, connection.clone()));
+    let lost = tokio::select! {
+        lost = connection.closed() => lost,
+        Ok(()) = leaving => {
+            leave(shared, id, &connection, &outbox, &mut media).await
+        }
+    };
     tracing::debug!(session = id.0, reason = %lost, "connection closed");
-    tasks.abort_all();
-    while tasks.join_next().await.is_some() {}
+    media.abort_all();
+    control.abort_all();
+    while media.join_next().await.is_some() {}
+    while control.join_next().await.is_some() {}
     drop(guard);
+}
+
+/// The client finished its side of the control stream: the session leaves
+/// (`docs/rust-rewrite/03-protocol-v2.md` section 10). Returns how the
+/// connection ended.
+///
+/// The order is the one of a close: first the datagrams, the bulk and
+/// transfer streams and the video of the session stop being served, so
+/// that nothing of the session reaches the world after it ended. Then the
+/// world is told, behind the requests the client sent before the end, and
+/// it ends the session exactly as for a closed connection (voice, presence,
+/// the local grant, the uploads the session carried). Then the writer
+/// finishes the server's side of the stream, which tells the client so,
+/// and closes the connection once that end is acknowledged. The connection
+/// gets [`LEAVE_LINGER`] in all; a client that keeps it longer is cut off.
+async fn leave(
+    shared: &Shared,
+    session: SessionId,
+    connection: &Connection,
+    outbox: &Outbox,
+    media: &mut JoinSet<()>,
+) -> parties_transport::ConnectionLost {
+    let deadline = tokio::time::Instant::now() + LEAVE_LINGER;
+    media.abort_all();
+    while media.join_next().await.is_some() {}
+    if shared.world.send(Command::Leave { session }).await.is_err() {
+        // The world has stopped: the stream ends without it.
+        outbox.close(CloseCode::Normal);
+    }
+    if let Ok(lost) = tokio::time::timeout_at(deadline, connection.closed()).await {
+        return lost;
+    }
+    tracing::debug!(
+        session = session.0,
+        "a session that left kept its connection"
+    );
+    connection.close(CloseCode::Normal);
+    connection.closed().await
 }
 
 /// Encodes a response for the control stream.
@@ -250,14 +300,17 @@ async fn reader(
     outbox: Arc<Outbox>,
     peer: Arc<Peer>,
     rates: Arc<Mutex<RequestRates>>,
+    left: oneshot::Sender<()>,
 ) {
     let in_flight = Arc::new(Semaphore::new(MAX_REQUESTS_IN_FLIGHT));
     loop {
         let frame = match control.next().await {
             Ok(Some(frame)) => frame,
             Ok(None) => {
-                // The client finished its side: it is leaving.
-                outbox.close(CloseCode::Normal);
+                // The client finished its side: it is leaving. Every
+                // request before the end is in the world's queue already;
+                // the session's task does the rest ([`leave`]).
+                let _ = left.send(());
                 return;
             }
             Err(error) => {

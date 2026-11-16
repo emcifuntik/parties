@@ -14,6 +14,7 @@
 //! | [`MAX_ADDRESSES_PER_NAME`] | Further addresses of a name are neither connected to nor asked |
 //! | [`ADDRESS_STAGGER`] | The next address of a name is tried as well when the attempt before it has neither failed nor succeeded by then |
 //! | [`CONNECT_RESOLVE_TIMEOUT`] | The connect fails with [`ConnectError::Address`](crate::ConnectError::Address); a reconnect tries again later |
+//! | [`LEAVE_TIMEOUT`] | A session that leaves and has not seen the server end the control stream in this time closes the connection with `NORMAL` without the answer |
 //!
 //! # Voice
 //!
@@ -405,6 +406,19 @@ pub const MAX_FRAMES_IN_FLIGHT: usize = 32;
 /// (`docs/rust-rewrite/03-protocol-v2.md` section 10). The close follows the
 /// end of the stream by a round trip; this is that, with room.
 pub const CONTROL_END_GRACE: Duration = Duration::from_secs(2);
+
+/// How long a session that leaves waits for the server to answer.
+///
+/// A session that is disconnected, closed with the engine, or dropped
+/// leaves: it finishes its side of the control stream, and the server ends
+/// the session and then finishes its own side
+/// (`docs/rust-rewrite/03-protocol-v2.md` section 10). When that end
+/// arrives, the session is over on the server too, and the connection is
+/// closed with `NORMAL`. A server that does not answer in this time (a
+/// build from before the answer, a server that is gone) gets the close
+/// anyway; it costs this wait and nothing else. On a working path the
+/// answer takes a round trip.
+pub const LEAVE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// How long a frame may take from the opening of its stream to the peer's
 /// acknowledgement of all of it.

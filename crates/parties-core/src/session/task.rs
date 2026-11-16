@@ -67,9 +67,9 @@ use crate::chat::{ChatDiagnostics, MessageKey};
 use crate::engine::{EngineState, SessionId, Shared};
 use crate::error::RequestError;
 use crate::limits::{
-    CONTROL_END_GRACE, DATAGRAM_READ_BATCH, MAX_BULK_STREAMS, MAX_IN_FLIGHT_REQUESTS,
-    MAX_QUEUED_BULK_REQUESTS, MAX_REQUEST_OUTBOX_BYTES, SPEAKING_TICK, TRANSFER_PROGRESS_INTERVAL,
-    VIDEO_TICK,
+    CONTROL_END_GRACE, DATAGRAM_READ_BATCH, LEAVE_TIMEOUT, MAX_BULK_STREAMS,
+    MAX_IN_FLIGHT_REQUESTS, MAX_QUEUED_BULK_REQUESTS, MAX_REQUEST_OUTBOX_BYTES, SPEAKING_TICK,
+    TRANSFER_PROGRESS_INTERVAL, VIDEO_TICK,
 };
 use crate::reconnect::{Reconnect, Step, Verdict, verdict_of_loss};
 use crate::state::{
@@ -331,6 +331,44 @@ fn push(
         // `send` is cancel-safe: the frame stays queued in the writer.
         Poll::Pending => Ok(()),
     }
+}
+
+/// Leaves the server (`docs/rust-rewrite/03-protocol-v2.md` section 10):
+/// writes what is still queued on the control stream, finishes it, and
+/// waits for the server to end its side, which it does once the session
+/// is over there. Then the connection is closed with `NORMAL`. All of it
+/// takes at most [`LEAVE_TIMEOUT`]; a server that does not answer in that
+/// time is closed on all the same.
+///
+/// This end of the server's side is the answer to the leave, and only
+/// here is it read so: an end of the control stream the session did not
+/// ask for is the server's own stop, which the serve loop waits out
+/// ([`CONTROL_END_GRACE`]).
+async fn leave(live: &mut Live, control_rx: &mut FrameReader<ServerFrame>) {
+    let answered = timeout(LEAVE_TIMEOUT, async {
+        if live.control.flush().await.is_err() || live.control.stream_mut().finish().is_err() {
+            // The stream is gone, and the connection with it.
+            return false;
+        }
+        loop {
+            match control_rx.next().await {
+                // What the server still had queued: the session is
+                // leaving, and its requests fail with `Disconnected`.
+                Ok(Some(_)) => {}
+                Ok(None) => return true,
+                // The server closed the connection right after its end,
+                // before the end was read: the session is over there too.
+                Err(FrameReadError::Stream(StreamError::Connection(lost))) => {
+                    return lost == ConnectionLost::ClosedByPeer(CloseCode::Normal);
+                }
+                Err(_) => return false,
+            }
+        }
+    })
+    .await
+    .unwrap_or(false);
+    tracing::debug!(answered, "the session left the server");
+    live.connection.close(CloseCode::Normal);
 }
 
 /// The longest a timer of the session runs. A configured duration beyond
@@ -786,7 +824,7 @@ impl SessionTask {
             let chat_timer = self.chat.next_timer();
             tokio::select! {
                 () = stopped(&mut self.shutdown) => {
-                    live.connection.close(CloseCode::Normal);
+                    leave(&mut live, &mut control_rx).await;
                     break Ended::Shutdown(None);
                 }
                 frame = control_rx.next() => match frame {
@@ -804,6 +842,8 @@ impl SessionTask {
                     // which it does not). The end of the stream alone says
                     // nothing, so the close is waited for. A server that
                     // ends the stream and keeps the connection is at fault.
+                    // (The session did not ask to leave: the answer to a
+                    // leave is read in `leave`, never here.)
                     Ok(None) => {
                         let closed =
                             tokio::time::timeout(CONTROL_END_GRACE, live.connection.closed());
@@ -824,11 +864,11 @@ impl SessionTask {
                 }
                 command = self.commands.recv() => match command {
                     None => {
-                        live.connection.close(CloseCode::Normal);
+                        leave(&mut live, &mut control_rx).await;
                         break Ended::Shutdown(None);
                     }
                     Some(Command::Close { done }) => {
-                        live.connection.close(CloseCode::Normal);
+                        leave(&mut live, &mut control_rx).await;
                         break Ended::Shutdown(Some(done));
                     }
                     // Connected already.

@@ -31,6 +31,7 @@
 //! | [`VIDEO_FRAME_TIMEOUT`] | 5 s | A frame stream that has not ended is stopped with `CANCELLED` |
 //! | [`TRANSFER_IDLE_TIMEOUT`] | 30 s | A transfer that moves no byte for this long is reset; an upload can be resumed |
 //! | [`CLOSE_LINGER`] | 1 s | A session closed by the server gets this long to receive what was queued for it |
+//! | [`LEAVE_LINGER`] | 3 s | A session that left (its client finished the control stream) is over at once: its datagrams and other streams are no longer served, and a connection still open after this is closed with `NORMAL` |
 //! | [`AUDIO_TRACK_RATE`] | 120 datagrams/s, burst 24 | Excess audio datagrams of a track are dropped and counted |
 
 use core::time::Duration;
@@ -148,6 +149,14 @@ pub const TRANSFER_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a session the server closes keeps its connection to receive
 /// what was queued for it (the `Removed` event of a kick, for example).
 pub const CLOSE_LINGER: Duration = Duration::from_secs(1);
+
+/// How long the connection of a session that left (its client finished the
+/// control stream) may stay open. The server ends the session at once,
+/// finishes its own side of the control stream after what was queued, and
+/// closes the connection with `NORMAL` once the client acknowledged that
+/// end, which takes at most two [`CLOSE_LINGER`]s. This bounds a client
+/// that does not let it: the connection is closed with `NORMAL` then.
+pub const LEAVE_LINGER: Duration = Duration::from_secs(3);
 
 /// The rate cap of one audio track: 120 datagrams a second
 /// (`docs/rust-rewrite/03-protocol-v2.md` section 6.2), with a burst of
