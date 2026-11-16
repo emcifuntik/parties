@@ -50,6 +50,16 @@
 //! | Direct3D 12 | [`Surface::D3d12`](crate::frame::Surface::D3d12): the textures of a [`D3d12Payload`](super::d3d12::D3d12Payload), with the fence value to wait for | One, on the GPU, from the decoder's surface into a texture Direct3D 12 can sample (`DecodeStats::gpu_copies`; the exception R-04 of `docs/rust-rewrite/02-target-architecture.md` section 10). None to host memory |
 //! | System memory | [`Surface::Nv12`](crate::frame::Surface::Nv12) | One from the GPU into pinned host memory (`DecodeStats::host_copies`), then one on the CPU into a buffer of the decoder's [`Nv12Pool`](crate::frame::Nv12Pool) (no allocation per picture; a picture is dropped and counted when every buffer is out) |
 //!
+//! **Memory.** The system-memory path decodes in one CUDA context per
+//! adapter, shared by every decoder of the process and destroyed with the
+//! last of them (`Cuda::shared_context`), made without the stack the driver
+//! reserves for every GPU thread (`ContextOptions::DECODER`), and the
+//! session has the parser's minimum of decode surfaces and one output
+//! surface (`HostOptions`). A watched 1080p AV1 stream held 517 MB of
+//! graphics memory before and 227 MB after (180 MB of it the context), a
+//! second one 45 MB more; `tests/decoder_memory.rs` measures each part and
+//! keeps the bound.
+//!
 //! [`NVDEC_PRESENTATION_SURFACES`] textures exist on the Direct3D 12 path;
 //! a frame holds one until the renderer drops it. When the renderer holds
 //! all of them the decoder decodes and does not deliver (the frame is

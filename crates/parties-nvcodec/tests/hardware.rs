@@ -411,7 +411,7 @@ struct Failing {
 
 impl ParserEvents for Failing {
     fn sequence(&mut self, format: &VideoFormat) -> Result<u32> {
-        use parties_nvcodec::nvdec::{DecoderConfig, SurfaceFormat};
+        use parties_nvcodec::nvdec::{DecoderConfig, Deinterlace, OutputEngine, SurfaceFormat};
         let surfaces = format.min_decode_surfaces + 4;
         self.decoder = None;
         self.decoder = Some(parties_nvcodec::nvdec::Decoder::new(
@@ -429,6 +429,10 @@ impl ParserEvents for Failing {
                 target_width: format.coded_width,
                 target_height: format.coded_height,
                 output_surfaces: 2,
+                max_width: 0,
+                max_height: 0,
+                deinterlace: Deinterlace::Weave,
+                engine: OutputEngine::VideoProcessor,
             },
         )?);
         Ok(surfaces)

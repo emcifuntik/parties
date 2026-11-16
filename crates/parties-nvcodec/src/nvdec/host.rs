@@ -7,7 +7,7 @@
 //! path that keeps it there). [`DecodeStats::host_copies`] counts those
 //! copies, so a test can assert on them.
 
-use super::decoder::{Decoder, DecoderConfig, SurfaceFormat};
+use super::decoder::{Decoder, DecoderConfig, Deinterlace, OutputEngine, SurfaceFormat};
 use super::parser::{
     DisplayInfo, PacketFlags, Parser, ParserEvents, ParserOptions, PictureParams, VideoFormat,
 };
@@ -17,9 +17,54 @@ use crate::codec::Codec;
 use crate::cuda::{Context, PinnedBuffer};
 use crate::error::{Error, Result};
 
-/// How many pictures the decoder keeps mappable at once. One is shown at a
-/// time; the second is what the C++ decoder allocates.
-const OUTPUT_SURFACES: u32 = 2;
+/// How a [`HostDecoder`] sizes what it allocates on the GPU.
+///
+/// The defaults are what `tests/decoder_memory.rs` of `parties-encdec`
+/// measured to cost least without slowing decoding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HostOptions {
+    /// Decode surfaces beyond the minimum the parser announces for the
+    /// sequence (the stream's reference pictures plus the one being
+    /// decoded).
+    pub surface_headroom: u32,
+    /// How many pictures can be mapped at once.
+    pub output_surfaces: u32,
+    /// The largest coded width the decoder is sized for; zero for the
+    /// stream's own.
+    pub max_width: u32,
+    /// The largest coded height, as [`max_width`](Self::max_width).
+    pub max_height: u32,
+    /// What the output stage does with interlaced pictures.
+    pub deinterlace: Deinterlace,
+    /// Which engine runs the output stage.
+    pub engine: OutputEngine,
+}
+
+impl HostOptions {
+    /// What the C++ decoder (and this one, until it was measured) made a
+    /// session with: four surfaces of headroom and two output surfaces.
+    pub const CPP: Self = Self {
+        surface_headroom: super::sequence::MAPPED_SURFACE_HEADROOM,
+        output_surfaces: 2,
+        max_width: 0,
+        max_height: 0,
+        deinterlace: Deinterlace::Weave,
+        engine: OutputEngine::VideoProcessor,
+    };
+}
+
+impl Default for HostOptions {
+    /// No headroom and one output surface: a picture is mapped, copied and
+    /// unmapped inside the display callback, before the parser hands out
+    /// the next, so nothing beyond the parser's minimum is ever in flight.
+    fn default() -> Self {
+        Self {
+            surface_headroom: 0,
+            output_surfaces: 1,
+            ..Self::CPP
+        }
+    }
+}
 
 /// A decoded frame in system memory, NV12.
 ///
@@ -70,7 +115,10 @@ struct State {
     context: Context,
     codec: Codec,
     capabilities: DecodeCapabilities,
+    options: HostOptions,
     sequence: SequenceState,
+    /// The parser's minimum for the current sequence.
+    minimum_surfaces: u32,
     // The frame buffer is declared before the decoder and so dropped
     // first; the two do not depend on each other.
     buffer: Option<PinnedBuffer>,
@@ -93,6 +141,24 @@ impl HostDecoder {
     /// [`Error::Unsupported`] when the GPU does not decode the codec in
     /// 4:2:0 at 8 bits.
     pub fn new(cuvid: &Cuvid, context: &Context, codec: Codec) -> Result<Self> {
+        Self::with_options(cuvid, context, codec, HostOptions::default())
+    }
+
+    /// [`new`](Self::new), with the sizes of what the decoder allocates.
+    ///
+    /// # Errors
+    ///
+    /// As [`new`](Self::new), and [`Error::InvalidArgument`] for no output
+    /// surface.
+    pub fn with_options(
+        cuvid: &Cuvid,
+        context: &Context,
+        codec: Codec,
+        options: HostOptions,
+    ) -> Result<Self> {
+        if options.output_surfaces == 0 {
+            return Err(Error::InvalidArgument("a decoder needs an output surface"));
+        }
         let capabilities = cuvid.decode_capabilities(context, codec, ChromaFormat::Yuv420, 8)?;
         if !capabilities.supported {
             return Err(Error::Unsupported(format!(
@@ -107,7 +173,9 @@ impl HostDecoder {
                 context: context.clone(),
                 codec,
                 capabilities,
+                options,
                 sequence: SequenceState::default(),
+                minimum_surfaces: 0,
                 buffer: None,
                 decoder: None,
                 stats: DecodeStats::default(),
@@ -168,6 +236,17 @@ impl HostDecoder {
     #[must_use]
     pub fn stats(&self) -> DecodeStats {
         self.state.stats
+    }
+
+    /// The decode surfaces of the current sequence: the parser's minimum
+    /// and how many the decoder was made with. `None` before the first
+    /// sequence.
+    #[must_use]
+    pub fn decode_surfaces(&self) -> Option<(u32, u32)> {
+        self.state.sequence.decoder_active.then_some((
+            self.state.minimum_surfaces,
+            self.state.sequence.decode_surfaces,
+        ))
     }
 }
 
@@ -245,7 +324,11 @@ impl ParserEvents for Handler<'_> {
         state.sequence = SequenceState::default();
         check_sequence(format, &sequence, &state.capabilities)?;
 
-        let surfaces = sequence.mapped_surfaces();
+        let options = state.options;
+        let surfaces = sequence
+            .minimum_decode_surfaces
+            .saturating_add(options.surface_headroom)
+            .max(1);
         let config = DecoderConfig {
             codec: state.codec,
             coded_width: sequence.coded_width,
@@ -257,7 +340,11 @@ impl ParserEvents for Handler<'_> {
             display_area: Some(format.display_area),
             target_width: sequence.width,
             target_height: sequence.height,
-            output_surfaces: OUTPUT_SURFACES,
+            output_surfaces: options.output_surfaces,
+            max_width: options.max_width,
+            max_height: options.max_height,
+            deinterlace: options.deinterlace,
+            engine: options.engine,
         };
         let decoder = Decoder::new(&state.cuvid, &state.context, &config)?;
 
@@ -276,6 +363,7 @@ impl ParserEvents for Handler<'_> {
 
         state.decoder = Some(decoder);
         state.sequence = SequenceState::created(&sequence, surfaces);
+        state.minimum_surfaces = sequence.minimum_decode_surfaces;
         state.stats.decoder_creations += 1;
         Ok(surfaces)
     }
@@ -398,6 +486,20 @@ mod tests {
             check_sequence(&eight, &sequence_of(&eight), &small),
             Err(Error::Unsupported(_))
         ));
+    }
+
+    #[test]
+    fn a_session_is_made_with_the_parsers_minimum_and_one_output_surface() {
+        let options = HostOptions::default();
+        assert_eq!(options.surface_headroom, 0);
+        assert_eq!(options.output_surfaces, 1);
+        // Sized for the stream, not for a larger one.
+        assert_eq!((options.max_width, options.max_height), (0, 0));
+        assert_eq!(options.deinterlace, Deinterlace::Weave);
+        assert_eq!(options.engine, OutputEngine::VideoProcessor);
+        // What the C++ made, kept to measure against.
+        assert_eq!(HostOptions::CPP.surface_headroom, 4);
+        assert_eq!(HostOptions::CPP.output_surfaces, 2);
     }
 
     #[test]

@@ -55,6 +55,17 @@
 //! pool is out. A refused access unit is
 //! [`DecodeError::Corrupt`](crate::error::DecodeError::Corrupt).
 //!
+//! Driven so (`MftDecoder::new`, what the registry makes), the system's
+//! transforms decode on the processor: no decode engine of any adapter ran
+//! in `tests/decoder_memory.rs`. `MftDecoder::with_d3d11` gives the
+//! transform a DXGI device manager on a caller's Direct3D 11 device: it
+//! then decodes on that device's adapter (DXVA), takes AV1 as well, and
+//! each picture is copied into a staging texture and read back (one copy
+//! on the GPU, one to memory). Media Foundation's own read-back
+//! (`ConvertToContiguousBuffer` of a texture) cost about 8 ms per 1080p
+//! picture there, the staging copy 1.3 ms. The registry does not make it
+//! yet: see `docs/rust-rewrite/08-client-design.md` section 9.1.
+//!
 //! # What differs from the C++, on purpose
 //!
 //! - **The encoder can be asked to be made anew.** When the transform

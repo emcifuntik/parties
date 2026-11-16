@@ -3,14 +3,20 @@
 
 use std::collections::VecDeque;
 
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_TEXTURE2D_DESC,
+    D3D11_USAGE_STAGING, ID3D11Device, ID3D11DeviceContext, ID3D11Multithread, ID3D11Texture2D,
+};
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_SAMPLE_DESC};
 use windows::Win32::Media::MediaFoundation::{
-    CODECAPI_AVLowLatencyMode, ICodecAPI, IMFSample, IMFTransform, MF_E_NOTACCEPTING,
-    MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE, MF_LOW_LATENCY,
-    MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_SIZE, MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_SUBTYPE,
-    MFCreateMemoryBuffer, MFCreateSample, MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_SORTANDFILTER,
-    MFT_ENUM_FLAG_SYNCMFT, MFT_MESSAGE_COMMAND_DRAIN, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
-    MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES,
-    MFVideoFormat_NV12,
+    CODECAPI_AVLowLatencyMode, ICodecAPI, IMFDXGIBuffer, IMFDXGIDeviceManager, IMFSample,
+    IMFTransform, MF_E_NOTACCEPTING, MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE,
+    MF_LOW_LATENCY, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_SIZE, MF_MT_MINIMUM_DISPLAY_APERTURE,
+    MF_MT_SUBTYPE, MF_SA_D3D11_AWARE, MFCreateDXGIDeviceManager, MFCreateMemoryBuffer,
+    MFCreateSample, MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_SORTANDFILTER, MFT_ENUM_FLAG_SYNCMFT,
+    MFT_MESSAGE_COMMAND_DRAIN, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
+    MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER,
+    MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFVideoFormat_NV12,
 };
 use windows::core::Interface;
 
@@ -59,6 +65,11 @@ pub struct MftDecoder {
     pictures: VecDeque<GpuFrame>,
     /// The buffers of the pictures.
     pool: Nv12Pool,
+    /// The read-back of the Direct3D path.
+    readback: Option<Readback>,
+    /// The device manager the transform decodes through, on the Direct3D
+    /// path ([`MftDecoder::with_d3d11`]); released after the transform.
+    _manager: Option<IMFDXGIDeviceManager>,
     /// Declared last: Media Foundation stops after the transform is
     /// released.
     _runtime: MfRuntime,
@@ -76,14 +87,37 @@ impl MftDecoder {
     /// [`MAX_H265_LUMA_SAMPLES`]; [`CreateError::Backend`] when a Media
     /// Foundation call fails.
     pub fn new(config: &DecoderConfig) -> Result<Self, CreateError> {
-        if !matches!(config.codec, Codec::H264 | Codec::H265) {
+        Self::make(config, None)
+    }
+
+    /// Makes the decoder transform of `config.codec` with a Direct3D 11
+    /// device manager on `device`: the transform decodes on that device's
+    /// adapter (DXVA), into textures of its own pool, and each picture is
+    /// read back into a buffer of the decoder's pool. AV1 is taken here
+    /// too, when the system has its transform.
+    ///
+    /// # Errors
+    ///
+    /// As [`new`](Self::new); [`CreateError::Unavailable`] as well when the
+    /// transform does not take a Direct3D 11 device.
+    pub fn with_d3d11(config: &DecoderConfig, device: &ID3D11Device) -> Result<Self, CreateError> {
+        Self::make(config, Some(device))
+    }
+
+    fn make(config: &DecoderConfig, device: Option<&ID3D11Device>) -> Result<Self, CreateError> {
+        let codecs_here = match device {
+            Some(_) => CodecSet::ALL,
+            None => CodecSet::of(Codec::H264).with(Codec::H265),
+        };
+        if !codecs_here.contains(config.codec) {
             return Err(CreateError::UnsupportedCodec {
                 backend: Backend::MediaFoundation,
                 codec: config.codec,
             });
         }
         config.validate()?;
-        if config.codec == Codec::H265
+        if device.is_none()
+            && config.codec == Codec::H265
             && u64::from(config.width) * u64::from(config.height) > MAX_H265_LUMA_SAMPLES
         {
             return Err(CreateError::Unavailable {
@@ -103,6 +137,12 @@ impl MftDecoder {
                 backend: Backend::MediaFoundation,
                 reason: "no decoder transform of the codec",
             });
+        };
+        // The device manager goes to the transform before any media type,
+        // as Media Foundation asks.
+        let manager = match device {
+            Some(device) => Some(attach_device(&transform, device)?),
+            None => None,
         };
         // Low latency: through the codec properties, else the attribute.
         let low_latency = transform
@@ -133,6 +173,13 @@ impl MftDecoder {
             format: OutputFormat::default(),
             pictures: VecDeque::with_capacity(MAX_PENDING_FRAMES),
             pool: Nv12Pool::new(NV12_POOL_BUFFERS),
+            readback: match device {
+                Some(device) => Some(Readback::new(device).map_err(|error| {
+                    CreateError::Backend(failure("GetImmediateContext", &error))
+                })?),
+                None => None,
+            },
+            _manager: manager,
             _runtime: runtime,
         };
         decoder
@@ -276,31 +323,29 @@ impl MftDecoder {
                 reason: "the picture is larger than the crate's bounds",
             });
         }
-        // SAFETY: plain calls on a live sample.
+        // SAFETY: a plain getter on a live sample.
         #[allow(unsafe_code)]
-        let (buffer, timestamp) = unsafe {
-            (
-                sample
-                    .ConvertToContiguousBuffer()
-                    .map_err(|error| corrupt("ConvertToContiguousBuffer", &error))?,
-                sample.GetSampleTime().unwrap_or(0),
-            )
-        };
+        let timestamp = unsafe { sample.GetSampleTime() }.unwrap_or(0);
         let pool = &self.pool;
-        let picture = com::with_locked(&buffer, |bytes| {
-            let (stride, uv_offset) =
-                nv12_output_layout(format.stride, format.coded.0, format.coded.1, bytes.len())
-                    .ok_or(FrameError::PlaneTooShort { plane: "Y" })?;
-            Nv12Frame::copy_surface(
-                pool,
-                bytes,
-                stride,
-                uv_offset,
-                format.visible.0,
-                format.visible.1,
-            )
-        })
-        .map_err(|error| corrupt("Lock", &error))?;
+        let read_back = match self.readback.as_mut() {
+            Some(readback) => readback
+                .read(sample, |bytes, stride, uv_offset| {
+                    Nv12Frame::copy_surface(
+                        pool,
+                        bytes,
+                        stride,
+                        uv_offset,
+                        format.visible.0,
+                        format.visible.1,
+                    )
+                })
+                .map_err(|error| corrupt("the read-back of a decoded texture", &error))?,
+            None => None,
+        };
+        let picture = match read_back {
+            Some(picture) => picture,
+            None => self.copy_from_memory(sample)?,
+        };
         let picture = match picture {
             Ok(picture) => picture,
             Err(FrameError::PoolExhausted) => return Ok(()),
@@ -318,6 +363,34 @@ impl MftDecoder {
         self.pictures
             .push_back(GpuFrame::from_nv12(picture, timestamp));
         Ok(())
+    }
+
+    /// Copies a picture in system memory (or one Media Foundation reads
+    /// back itself) into a buffer of the pool.
+    fn copy_from_memory(
+        &self,
+        sample: &IMFSample,
+    ) -> Result<Result<Nv12Frame, FrameError>, DecodeError> {
+        let format = self.format;
+        // SAFETY: a plain call on a live sample.
+        #[allow(unsafe_code)]
+        let buffer = unsafe { sample.ConvertToContiguousBuffer() }
+            .map_err(|error| corrupt("ConvertToContiguousBuffer", &error))?;
+        let pool = &self.pool;
+        com::with_locked(&buffer, |bytes| {
+            let (stride, uv_offset) =
+                nv12_output_layout(format.stride, format.coded.0, format.coded.1, bytes.len())
+                    .ok_or(FrameError::PlaneTooShort { plane: "Y" })?;
+            Nv12Frame::copy_surface(
+                pool,
+                bytes,
+                stride,
+                uv_offset,
+                format.visible.0,
+                format.visible.1,
+            )
+        })
+        .map_err(|error| corrupt("Lock", &error))
     }
 
     fn submit(&self, frame: &EncodedFrame) -> windows::core::Result<IMFSample> {
@@ -340,6 +413,185 @@ impl MftDecoder {
             Ok(sample)
         }
     }
+}
+
+/// The read-back of the Direct3D path: a decoded texture is copied into a
+/// staging texture of the same size and format, which is mapped and read.
+/// Media Foundation's own read-back (`ConvertToContiguousBuffer` of a DXGI
+/// buffer) was measured several times slower (`tests/decoder_memory.rs`).
+struct Readback {
+    context: ID3D11DeviceContext,
+    device: ID3D11Device,
+    /// The staging texture, made for the first picture and again when the
+    /// size or format changes.
+    staging: Option<(ID3D11Texture2D, D3D11_TEXTURE2D_DESC)>,
+}
+
+impl Readback {
+    fn new(device: &ID3D11Device) -> windows::core::Result<Self> {
+        // SAFETY: a plain getter on a live device.
+        #[allow(unsafe_code)]
+        let context = unsafe { device.GetImmediateContext() }?;
+        Ok(Self {
+            context,
+            device: device.clone(),
+            staging: None,
+        })
+    }
+
+    /// Runs `body` on the NV12 bytes of the sample's texture, with the row
+    /// pitch and the offset of the chroma plane. `None` when the sample
+    /// holds no texture (the transform gave system memory after all).
+    fn read<T>(
+        &mut self,
+        sample: &IMFSample,
+        body: impl FnOnce(&[u8], usize, usize) -> T,
+    ) -> windows::core::Result<Option<T>> {
+        // SAFETY: plain calls on a live sample and its buffer.
+        #[allow(unsafe_code)]
+        let (texture, subresource) = unsafe {
+            let buffer = sample.GetBufferByIndex(0)?;
+            let Ok(dxgi) = buffer.cast::<IMFDXGIBuffer>() else {
+                return Ok(None);
+            };
+            let mut raw = core::ptr::null_mut();
+            dxgi.GetResource(&ID3D11Texture2D::IID, &raw mut raw)?;
+            // The call returned a counted reference of the asked interface,
+            // which `from_raw` takes over.
+            let texture = ID3D11Texture2D::from_raw(raw);
+            (texture, dxgi.GetSubresourceIndex()?)
+        };
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        // SAFETY: a live texture and a valid out pointer.
+        #[allow(unsafe_code)]
+        unsafe {
+            texture.GetDesc(&raw mut desc);
+        }
+        if desc.Format != DXGI_FORMAT_NV12 {
+            return Ok(None);
+        }
+        let wanted = D3D11_TEXTURE2D_DESC {
+            MipLevels: 1,
+            ArraySize: 1,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_STAGING,
+            BindFlags: 0,
+            CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+            MiscFlags: 0,
+            ..desc
+        };
+        if self.staging.as_ref().is_none_or(|(_, made)| {
+            (made.Width, made.Height, made.Format) != (wanted.Width, wanted.Height, wanted.Format)
+        }) {
+            self.staging = None;
+            let mut staging = None;
+            // SAFETY: a valid description and out pointer.
+            #[allow(unsafe_code)]
+            unsafe {
+                self.device
+                    .CreateTexture2D(&raw const wanted, None, Some(&raw mut staging))
+            }?;
+            self.staging = staging.map(|staging| (staging, wanted));
+        }
+        let Some((staging, _)) = &self.staging else {
+            return Ok(None);
+        };
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        // SAFETY: both textures are live, of the same size and format, and
+        // the subresource is the one the buffer names; the device is
+        // multithread-protected, so the transform's own use of it is
+        // serialised with these calls.
+        #[allow(unsafe_code)]
+        unsafe {
+            self.context
+                .CopySubresourceRegion(staging, 0, 0, 0, 0, &texture, subresource, None);
+            self.context
+                .Map(staging, 0, D3D11_MAP_READ, 0, Some(&raw mut mapped))?;
+        }
+        let pitch = mapped.RowPitch as usize;
+        let rows = desc.Height as usize;
+        // NV12: the luma rows, then half as many chroma rows, at one pitch.
+        let len = pitch * (rows + rows.div_ceil(2));
+        let result = if mapped.pData.is_null() {
+            None
+        } else {
+            // SAFETY: a mapped NV12 staging texture holds `len` readable
+            // bytes at `pData` until `Unmap`, which runs after the last use.
+            #[allow(unsafe_code)]
+            let bytes = unsafe { core::slice::from_raw_parts(mapped.pData.cast::<u8>(), len) };
+            Some(body(bytes, pitch, pitch * rows))
+        };
+        // SAFETY: paired with the successful `Map` above.
+        #[allow(unsafe_code)]
+        unsafe {
+            self.context.Unmap(staging, 0);
+        }
+        Ok(result)
+    }
+}
+
+/// Gives `transform` a DXGI device manager on `device`, so that it decodes
+/// on the device's adapter. The device is made safe for the transform's
+/// own threads first.
+fn attach_device(
+    transform: &IMFTransform,
+    device: &ID3D11Device,
+) -> Result<IMFDXGIDeviceManager, CreateError> {
+    let unavailable = |reason| CreateError::Unavailable {
+        backend: Backend::MediaFoundation,
+        reason,
+    };
+    // SAFETY: plain attribute read on a live transform.
+    #[allow(unsafe_code)]
+    let aware = unsafe { transform.GetAttributes() }
+        .and_then(|attributes| {
+            // SAFETY: as above.
+            #[allow(unsafe_code)]
+            unsafe {
+                attributes.GetUINT32(&MF_SA_D3D11_AWARE)
+            }
+        })
+        .is_ok_and(|aware| aware != 0);
+    if !aware {
+        return Err(unavailable(
+            "the decoder transform takes no Direct3D 11 device",
+        ));
+    }
+    let backend =
+        |operation, error: &windows::core::Error| CreateError::Backend(failure(operation, error));
+    // SAFETY: plain calls on a live device; multithread protection is
+    // what a device shared with a transform needs.
+    #[allow(unsafe_code)]
+    unsafe {
+        let context = device
+            .GetImmediateContext()
+            .map_err(|error| backend("GetImmediateContext", &error))?;
+        let multithread = context
+            .cast::<ID3D11Multithread>()
+            .map_err(|error| backend("ID3D11Multithread", &error))?;
+        let _ = multithread.SetMultithreadProtected(true);
+    }
+    let mut token = 0_u32;
+    let mut manager = None;
+    // SAFETY: both out pointers are valid for the call.
+    #[allow(unsafe_code)]
+    unsafe { MFCreateDXGIDeviceManager(&raw mut token, &raw mut manager) }
+        .map_err(|error| backend("MFCreateDXGIDeviceManager", &error))?;
+    let manager: IMFDXGIDeviceManager =
+        manager.ok_or_else(|| unavailable("Media Foundation made no device manager"))?;
+    // SAFETY: a live manager and device, and the token the manager gave.
+    #[allow(unsafe_code)]
+    unsafe { manager.ResetDevice(device, token) }
+        .map_err(|error| backend("ResetDevice", &error))?;
+    // SAFETY: the message takes the manager's interface pointer, which the
+    // transform keeps a reference to; `manager` outlives the call.
+    #[allow(unsafe_code)]
+    unsafe { transform.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, manager.as_raw() as usize) }
+        .map_err(|error| backend("MFT_MESSAGE_SET_D3D_MANAGER", &error))?;
+    Ok(manager)
 }
 
 /// A failed call as [`DecodeError::Corrupt`] (the C++ reports a refused

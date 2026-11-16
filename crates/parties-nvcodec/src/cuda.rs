@@ -43,8 +43,101 @@ fn_table! {
         memcpy_2d: unsafe extern "system" fn(*const sys::CUDA_MEMCPY2D) -> sys::CUresult = c"cuMemcpy2D_v2",
         get_error_name: unsafe extern "system" fn(sys::CUresult, *mut *const c_char) -> sys::CUresult = c"cuGetErrorName",
         ? device_get_luid: unsafe extern "system" fn(*mut c_char, *mut u32, sys::CUdevice) -> sys::CUresult = c"cuDeviceGetLuid",
+        ? ctx_set_limit: unsafe extern "system" fn(sys::CUlimit, usize) -> sys::CUresult = c"cuCtxSetLimit",
+        ? ctx_get_limit: unsafe extern "system" fn(*mut usize, sys::CUlimit) -> sys::CUresult = c"cuCtxGetLimit",
     }
 }
+
+/// How a thread that waits for the GPU in a context waits (the scheduling
+/// flags of `cuCtxCreate`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Scheduling {
+    /// The driver chooses: it spins when there are fewer contexts than
+    /// processors, and yields otherwise.
+    #[default]
+    Auto,
+    /// Spin on the processor.
+    Spin,
+    /// Yield the thread while waiting.
+    Yield,
+    /// Block on a synchronisation primitive.
+    BlockingSync,
+}
+
+/// How a context is made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct ContextOptions {
+    /// How a waiting thread waits.
+    pub scheduling: Scheduling,
+    /// Keep the local memory a kernel launch grew instead of shrinking it
+    /// again (`CU_CTX_LMEM_RESIZE_TO_MAX`).
+    pub keep_local_memory: bool,
+    /// The stack of each GPU thread, in bytes, set when the context is
+    /// made ([`Limit::StackSize`]); `None` keeps the driver's (1 KiB).
+    ///
+    /// The driver reserves the stack for every thread the device can run
+    /// at once, before any kernel runs: 252 MB of the 449 MB a context
+    /// costs on an RTX 5090 at the default, nothing at zero. A kernel that
+    /// needs more gets it when it is launched (the driver raises the limit
+    /// itself), so a context that runs no kernel of its own, such as a
+    /// decoder's, loses nothing by zero.
+    pub stack_size: Option<usize>,
+}
+
+impl ContextOptions {
+    /// What a decoder's context is made with: the driver's defaults, but no
+    /// stack reserved ([`stack_size`](Self::stack_size)).
+    pub const DECODER: Self = Self {
+        scheduling: Scheduling::Auto,
+        keep_local_memory: false,
+        stack_size: Some(0),
+    };
+
+    const fn flags(self) -> u32 {
+        let scheduling = match self.scheduling {
+            Scheduling::Auto => sys::CU_CTX_SCHED_AUTO,
+            Scheduling::Spin => sys::CU_CTX_SCHED_SPIN,
+            Scheduling::Yield => sys::CU_CTX_SCHED_YIELD,
+            Scheduling::BlockingSync => sys::CU_CTX_SCHED_BLOCKING_SYNC,
+        };
+        if self.keep_local_memory {
+            scheduling | sys::CU_CTX_LMEM_RESIZE_TO_MAX
+        } else {
+            scheduling
+        }
+    }
+}
+
+/// A resource limit of a context (`CUlimit`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Limit {
+    /// Bytes of stack per GPU thread. The driver reserves it for every
+    /// thread the device can run at once.
+    StackSize,
+    /// Bytes of the FIFO kernels print into.
+    PrintfFifoSize,
+    /// Bytes of the heap kernels allocate from.
+    MallocHeapSize,
+}
+
+impl Limit {
+    const fn raw(self) -> sys::CUlimit {
+        match self {
+            Limit::StackSize => sys::CU_LIMIT_STACK_SIZE,
+            Limit::PrintfFifoSize => sys::CU_LIMIT_PRINTF_FIFO_SIZE,
+            Limit::MallocHeapSize => sys::CU_LIMIT_MALLOC_HEAP_SIZE,
+        }
+    }
+}
+
+/// How many devices can have a shared context at once
+/// ([`Cuda::shared_context`]): more than any machine has GPUs.
+pub const MAX_SHARED_CONTEXTS: usize = 16;
+
+/// The shared contexts that exist, one per device at most. Weak: a context
+/// is destroyed with its last user, not kept here.
+static SHARED_CONTEXTS: std::sync::Mutex<Vec<(sys::CUdevice, std::sync::Weak<ContextInner>)>> =
+    std::sync::Mutex::new(Vec::new());
 
 /// The loaded CUDA driver: its entry points and the module they live in.
 pub(crate) struct CudaLib {
@@ -202,13 +295,45 @@ impl Cuda {
         Ok(None)
     }
 
-    /// Creates a context on `device`.
+    /// Creates a context on `device`, with the default options.
     pub fn create_context(&self, device: &Device) -> Result<Context> {
+        self.create_context_with(device, ContextOptions::default())
+    }
+
+    /// The context of `device` that every caller of this function shares:
+    /// the one that exists, or a new one when none does. It is destroyed
+    /// with its last user, like any context, so a process that decodes
+    /// nothing holds none.
+    ///
+    /// Several decoders in one context cost one context's memory instead of
+    /// one each (`tests/decoder_memory.rs` of `parties-encdec` measures
+    /// both). The context is made with `options` when it is made here;
+    /// when it already exists, `options` are ignored.
+    pub fn shared_context(&self, device: &Device, options: ContextOptions) -> Result<Context> {
+        let mut shared = SHARED_CONTEXTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        shared.retain(|(_, context)| context.strong_count() > 0);
+        if let Some(inner) = shared
+            .iter()
+            .find(|(handle, _)| *handle == device.handle)
+            .and_then(|(_, context)| context.upgrade())
+        {
+            return Ok(Context { inner });
+        }
+        let context = self.create_context_with(device, options)?;
+        if shared.len() < MAX_SHARED_CONTEXTS {
+            shared.push((device.handle, Arc::downgrade(&context.inner)));
+        }
+        Ok(context)
+    }
+
+    /// Creates a context on `device`.
+    pub fn create_context_with(&self, device: &Device, options: ContextOptions) -> Result<Context> {
         let mut raw: sys::CUcontext = ptr::null_mut();
         // SAFETY: `raw` is a valid out-pointer and `device.handle` came from
         // `cuDeviceGet` of this driver.
-        let code =
-            unsafe { (self.lib.fns.ctx_create)(&mut raw, sys::CU_CTX_SCHED_AUTO, device.handle) };
+        let code = unsafe { (self.lib.fns.ctx_create)(&mut raw, options.flags(), device.handle) };
         self.lib.check("cuCtxCreate", code)?;
         // From here on the context is owned: an early return destroys it.
         let context = Context {
@@ -224,6 +349,14 @@ impl Cuda {
         // created is on top of this thread's stack.
         let code = unsafe { (self.lib.fns.ctx_pop_current)(&mut popped) };
         self.lib.check("cuCtxPopCurrent", code)?;
+        if let Some(stack) = options.stack_size {
+            // A driver without the call keeps its default: more memory, no
+            // failure.
+            match context.set_limit(Limit::StackSize, stack) {
+                Ok(()) | Err(Error::Unsupported(_)) => {}
+                Err(error) => return Err(error),
+            }
+        }
         Ok(context)
     }
 
@@ -364,6 +497,44 @@ impl Context {
             free: free as u64,
             total: total as u64,
         })
+    }
+
+    /// The value of a resource limit.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Unsupported`] when the driver lacks `cuCtxGetLimit`.
+    pub fn limit(&self, limit: Limit) -> Result<usize> {
+        let get = self
+            .lib()
+            .fns
+            .ctx_get_limit
+            .ok_or_else(|| Error::Unsupported("the driver has no cuCtxGetLimit".into()))?;
+        let _bound = self.bind()?;
+        let mut value = 0usize;
+        // SAFETY: `value` is a valid out-pointer, and the context is current.
+        let code = unsafe { get(&mut value, limit.raw()) };
+        self.lib().check("cuCtxGetLimit", code)?;
+        Ok(value)
+    }
+
+    /// Sets a resource limit. The driver may round the value, and gives
+    /// back memory a lower limit no longer needs.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Unsupported`] when the driver lacks `cuCtxSetLimit`; the
+    /// driver's error for a value it refuses.
+    pub fn set_limit(&self, limit: Limit, value: usize) -> Result<()> {
+        let set = self
+            .lib()
+            .fns
+            .ctx_set_limit
+            .ok_or_else(|| Error::Unsupported("the driver has no cuCtxSetLimit".into()))?;
+        let _bound = self.bind()?;
+        // SAFETY: the context is current; the driver checks the value.
+        let code = unsafe { set(limit.raw(), value) };
+        self.lib().check("cuCtxSetLimit", code)
     }
 
     /// Whether two handles name the same context.
@@ -510,5 +681,40 @@ impl Drop for PinnedBuffer {
             // is freed once.
             unsafe { (self.context.lib().fns.mem_free_host)(self.data.as_ptr().cast()) };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn context_options_become_the_flags_of_cu_ctx_create() {
+        assert_eq!(ContextOptions::default().flags(), sys::CU_CTX_SCHED_AUTO);
+        let blocking = ContextOptions {
+            scheduling: Scheduling::BlockingSync,
+            keep_local_memory: true,
+            stack_size: None,
+        };
+        assert_eq!(blocking.flags(), 0x04 | 0x10);
+        assert_eq!(
+            ContextOptions {
+                scheduling: Scheduling::Yield,
+                ..ContextOptions::default()
+            }
+            .flags(),
+            0x02
+        );
+        assert_eq!(
+            ContextOptions {
+                scheduling: Scheduling::Spin,
+                ..ContextOptions::default()
+            }
+            .flags(),
+            0x01
+        );
+        // A decoder's context reserves no stack, and differs in nothing else.
+        assert_eq!(ContextOptions::DECODER.stack_size, Some(0));
+        assert_eq!(ContextOptions::DECODER.flags(), sys::CU_CTX_SCHED_AUTO);
     }
 }

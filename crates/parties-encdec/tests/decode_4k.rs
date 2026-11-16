@@ -190,7 +190,33 @@ mod gpu {
         });
     }
 
-    /// Media Foundation decodes H.264 and H.265 only: no AV1 case.
+    /// Media Foundation with a Direct3D 11 device (DXVA on the device's
+    /// adapter, the pictures read back), H.264.
+    #[test]
+    #[ignore = "needs a GPU with a Media Foundation H.264 decoder"]
+    fn mf_dxva_decodes_4k_h264_as_the_software_decoder_does() {
+        let units = software_h264_stream(WIDTH, HEIGHT, FRAMES);
+        let device = device();
+        compare("MFT DXVA H.264", Codec::H264, &units, |config| {
+            MftDecoder::with_d3d11(config, &device).map(|d| Box::new(d) as Box<dyn VideoDecoder>)
+        });
+    }
+
+    /// The same, AV1, which Media Foundation decodes only with a device.
+    #[test]
+    #[ignore = "needs an NVIDIA GPU and the system's AV1 decoder"]
+    fn mf_dxva_decodes_4k_av1_as_the_software_decoder_does() {
+        let units = av1_stream("MFT DXVA AV1", |config| {
+            NvencEncoder::new(config, Codec::Av1).map(|e| Box::new(e) as Box<dyn VideoEncoder>)
+        });
+        let device = device();
+        compare("MFT DXVA AV1", Codec::Av1, &units, |config| {
+            MftDecoder::with_d3d11(config, &device).map(|d| Box::new(d) as Box<dyn VideoDecoder>)
+        });
+    }
+
+    /// Media Foundation without a device decodes H.264 and H.265 only: no
+    /// AV1 case.
     #[test]
     #[ignore = "needs a GPU with a Media Foundation H.264 decoder"]
     fn mf_decodes_4k_h264_as_the_software_decoder_does() {

@@ -302,6 +302,18 @@ mod gpu {
         );
     }
 
+    fn mf_dxva(config: &DecoderConfig) -> Result<Box<dyn VideoDecoder>, CreateError> {
+        MftDecoder::with_d3d11(config, &device()).map(|d| Box::new(d) as Box<dyn VideoDecoder>)
+    }
+
+    /// With a Direct3D 11 device the system transform decodes on the GPU,
+    /// and 2160 lines too.
+    #[test]
+    #[ignore = "needs an NVIDIA GPU and a Media Foundation H.265 decoder"]
+    fn mf_dxva_decodes_nvenc_h265_as_nvdec_does() {
+        as_nvdec_does("MFT DXVA H.265", &SIZES, mf_dxva);
+    }
+
     #[test]
     #[ignore = "needs an NVIDIA GPU and an AMD GPU"]
     fn amf_decodes_nvenc_h265_as_nvdec_does() {

@@ -1468,7 +1468,7 @@ window is `crates/parties-ui/examples/memory_baseline.rs`.
 | lurq with an empty tree | 270 MB | 358 MB | 129 MB | |
 | The client on Home (lurq's atlas and buffers: 9 MiB) | 270 MB | 365 MB | 158 MB | 7 MB |
 | Sharing: adds the capture ring (4 textures of the screen's size, 126 MiB at 3840x2160), the scaler's targets (32 MiB), the Direct3D 11 device and NVENC | +335 MB | +386 MB | +64 MB | 15 MB |
-| Watching: adds NVDEC with its CUDA context, the decoder's surfaces, the NV12 pool and the streamed picture | +496 MB | +653 MB | +158 MB | 25 MB |
+| Watching: adds NVDEC with its CUDA context, the decoder's surfaces, the NV12 pool and the streamed picture (before the decoder's cuts below; the decoder alone now 227 MB of GPU memory) | +496 MB | +653 MB | +158 MB | 25 MB |
 
 The same client on lurq's Direct3D 12 renderer (`--renderer dx12`), which
 reserves no large blocks:
@@ -1495,10 +1495,46 @@ the graphics card (32 MB for the 3840x2160 screen, about 11 MB for a
 window of 2160x1350, on both renderers); that is the counter, not memory
 that is held: see the point about it in the list above.
 
+**The decoder's memory (2026-11-16, third run).** Measured headless by
+`parties-encdec`'s `tests/decoder_memory.rs` (ignored; RTX 5090, driver
+617.42), as the process's own use of the adapter through DXGI
+(`QueryVideoMemoryInfo`, local segment). CUDA's allocations do go through
+the system's video memory manager: DXGI, the per-process counter and
+`nvidia-smi` all saw a context and a decoder made and dropped three times
+alike (to 4 MB). A 1080p AV1 stream on NVDEC held 517 MB: the CUDA
+context 449 MB, of which 252 MB was the stack the driver reserves for
+every thread the GPU can run (1 KiB each), and the session 68 MB (13
+decode surfaces where the stream needs 9, two output surfaces). Each
+watched stream made its own context. Now the context is made without a
+stack (the decoder runs no kernel; a kernel that needs one gets it at
+launch), the session has the parser's minimum of surfaces and one output
+surface, and every decoder of the process shares one context, destroyed
+with the last decoder (made again in about 70 ms): one stream holds
+**227 MB** (context 180 MB, session 47 MB), two 272 MB (1033 MB before),
+none 0, and decoding takes as long (1.5 ms per picture). A 2160p session
+is 139 MB (AV1), 151 MB (H.265), 109 MB (H.264) on top of the context;
+the session is made for the stream's size, not for the largest.
+
+The vendor-neutral alternative costs less. Media Foundation, as the
+registry makes it (no device), decodes H.264 and H.265 on the processor
+(no decode engine ran) and holds no GPU memory. Given a Direct3D 11
+device (DXVA, `MftDecoder::with_d3d11`), it decodes on the GPU, AV1 too,
+in 68 MB for a 1080p AV1 stream, device included (45 MB H.265, 49 MB
+H.264, 235 MB AV1 at 2160p), and gives all of it back; but reading the
+picture back costs more than NVDEC's copy: 2.0 ms per 1080p picture
+against 1.2 to 1.5 ms, 6.2 ms against 3.4 ms at 2160p. On the Radeon, AMF
+and Media Foundation with a device cost the same (about 130 MB for 1080p
+AV1, mostly shared memory, 5.5 to 6.3 ms). Proposed, not done: once the
+window draws the decoder's textures (no read-back), make Media Foundation
+with a device on the render adapter the first decoder on Windows, ahead
+of NVDEC; until then NVDEC stays first, being faster.
+
 Against the targets: voice only is met as a private working set (60 MB)
 and over as a working set (125 MB), which a bare window on the same driver
 nearly reaches by itself (93 to 107 MB); watching is over by the decoder,
-not by the window. Proposed, not adopted: count "memory" as the private
-working set and give GPU memory its own rows, voice only at most 150 MB
-of GPU memory, and for watching state the decoder's share separately,
-until NVDEC's memory has been looked at.
+not by the window: 227 MB of GPU memory for the decoder alone, against
+150 MB for the whole client, of which 180 MB is a CUDA context that no
+setting found here makes smaller. Proposed, not adopted: count "memory"
+as the private working set and give GPU memory its own rows, voice only
+at most 150 MB of GPU memory, and for watching state the decoder's share
+separately.

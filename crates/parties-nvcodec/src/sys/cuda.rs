@@ -44,7 +44,16 @@ pub const CUDA_ERROR_NOT_SUPPORTED: CUresult = 801;
 pub const CUDA_ERROR_UNKNOWN: CUresult = 999;
 
 pub const CU_CTX_SCHED_AUTO: c_uint = 0;
+pub const CU_CTX_SCHED_SPIN: c_uint = 0x01;
+pub const CU_CTX_SCHED_YIELD: c_uint = 0x02;
+pub const CU_CTX_SCHED_BLOCKING_SYNC: c_uint = 0x04;
+pub const CU_CTX_LMEM_RESIZE_TO_MAX: c_uint = 0x10;
 pub const CU_STREAM_DEFAULT: c_uint = 0;
+
+pub type CUlimit = c_int;
+pub const CU_LIMIT_STACK_SIZE: CUlimit = 0x00;
+pub const CU_LIMIT_PRINTF_FIFO_SIZE: CUlimit = 0x01;
+pub const CU_LIMIT_MALLOC_HEAP_SIZE: CUlimit = 0x02;
 
 pub type CUmemorytype = c_int;
 pub const CU_MEMORYTYPE_HOST: CUmemorytype = 0x01;

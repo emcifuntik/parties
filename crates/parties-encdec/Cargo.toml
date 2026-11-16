@@ -111,7 +111,9 @@ rav1e = { version = "0.8", default-features = false }
 
 # The GPU tests of the Windows backends (ignored by default) make their own
 # Direct3D devices and textures: the same crate and version as above, with
-# Direct3D 11 on 12 for the device-loss test (ID3D12Device5::RemoveDevice).
+# Direct3D 11 on 12 for the device-loss test (ID3D12Device5::RemoveDevice),
+# and the system's counters (PDH, the process's memory) for the measurements
+# of `tests/decoder_memory.rs`.
 [target.'cfg(windows)'.dev-dependencies.windows]
 version = "0.62"
 default-features = false
@@ -124,4 +126,7 @@ features = [
     "Win32_Graphics_Direct3D12",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
+    "Win32_System_Performance",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
 ]

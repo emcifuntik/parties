@@ -11,7 +11,7 @@
 //! |---|---|
 //! | [`nvenc`] | [`Nvenc`](nvenc::Nvenc), sessions, capabilities, the low-latency configuration, input buffers, registered textures, bitstream buffers |
 //! | [`nvdec`] | [`Cuvid`](nvdec::Cuvid), capabilities, the parser and the decoder, decoding to system memory and into Direct3D 12 textures, the sequence policy |
-//! | [`cuda`] | [`Cuda`](cuda::Cuda), devices and contexts: where a decoder, or an encoder fed from system memory, lives |
+//! | [`cuda`] | [`Cuda`](cuda::Cuda), devices and contexts: where a decoder, or an encoder fed from system memory, lives; the context every decoder of a process can share ([`Cuda::shared_context`](cuda::Cuda::shared_context)), and its options and limits |
 //! | [`sys`] | The C interface: generated bindings of the two SDK headers, and the hand-written CUDA subset |
 //!
 //! # Availability

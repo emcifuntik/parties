@@ -34,7 +34,7 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_R8G8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM,
 };
 
-use super::decoder::{Decoder, DecoderConfig, SurfaceFormat};
+use super::decoder::{Decoder, DecoderConfig, Deinterlace, OutputEngine, SurfaceFormat};
 use super::host::{DecodeStats, check_sequence};
 use super::parser::{
     DisplayInfo, PacketFlags, Parser, ParserEvents, ParserOptions, PictureParams, VideoFormat,
@@ -444,6 +444,10 @@ impl State {
             target_width: sequence.coded_width,
             target_height: sequence.coded_height,
             output_surfaces: 0,
+            max_width: 0,
+            max_height: 0,
+            deinterlace: Deinterlace::Weave,
+            engine: OutputEngine::VideoProcessor,
         };
         let mut decoder = Decoder::new(&self.cuvid, &self.context, &config)?;
         let arrays = (0..surfaces)
@@ -510,6 +514,10 @@ impl State {
             target_width: sequence.width,
             target_height: sequence.height,
             output_surfaces: 2,
+            max_width: 0,
+            max_height: 0,
+            deinterlace: Deinterlace::Weave,
+            engine: OutputEngine::VideoProcessor,
         };
         let decoder = Decoder::new(&self.cuvid, &self.context, &config)?;
         let slots = (0..self.options.presentation_surfaces)

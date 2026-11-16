@@ -3,7 +3,7 @@
 
 use core::fmt;
 
-use parties_nvcodec::cuda::Cuda;
+use parties_nvcodec::cuda::{ContextOptions, Cuda};
 use parties_nvcodec::nvdec::{
     Cuvid, D3d12Decoder, D3d12Frame, D3d12Options, D3d12Planes, DecodeStats, HostDecoder,
     HostFrame, OutputPath,
@@ -121,7 +121,12 @@ impl NvdecDecoder {
                     },
                     None => cuda.device(0).map_err(|e| error(&e))?,
                 };
-                let context = cuda.create_context(&device).map_err(|e| error(&e))?;
+                // One context for every decoder of the process, made without
+                // a reserved stack and gone with the last decoder: see the
+                // parent module.
+                let context = cuda
+                    .shared_context(&device, ContextOptions::DECODER)
+                    .map_err(|e| error(&e))?;
                 Engine::Host(
                     HostDecoder::new(&cuvid, &context, nv_codec(codec)).map_err(|e| error(&e))?,
                 )

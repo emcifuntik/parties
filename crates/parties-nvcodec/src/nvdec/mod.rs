@@ -28,8 +28,8 @@ use std::sync::Arc;
 pub use d3d12::{
     D3d12Decoder, D3d12Frame, D3d12Options, D3d12Planes, MAX_PRESENTATION_SURFACES, OutputPath,
 };
-pub use decoder::{Decoder, DecoderConfig, MappedFrame, SurfaceFormat};
-pub use host::{DecodeStats, HostDecoder, HostFrame};
+pub use decoder::{Decoder, DecoderConfig, Deinterlace, MappedFrame, OutputEngine, SurfaceFormat};
+pub use host::{DecodeStats, HostDecoder, HostFrame, HostOptions};
 pub use parser::{
     DisplayInfo, PacketFlags, Parser, ParserEvents, ParserOptions, PictureParams, VideoFormat,
 };

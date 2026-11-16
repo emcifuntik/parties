@@ -32,6 +32,53 @@ impl SurfaceFormat {
     }
 }
 
+/// How the output stage treats interlaced pictures. Progressive streams
+/// (every stream of Parties) are not touched by any of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Deinterlace {
+    /// Fields are woven into a frame: no deinterlacing, and no memory for
+    /// it.
+    #[default]
+    Weave,
+    /// Each field is shown on its own, line-doubled.
+    Bob,
+    /// Motion-adaptive deinterlacing, which keeps neighbouring fields.
+    Adaptive,
+}
+
+impl Deinterlace {
+    const fn raw(self) -> sys::cudaVideoDeinterlaceMode {
+        match self {
+            Deinterlace::Weave => sys::cudaVideoDeinterlaceMode_Weave,
+            Deinterlace::Bob => sys::cudaVideoDeinterlaceMode_Bob,
+            Deinterlace::Adaptive => sys::cudaVideoDeinterlaceMode_Adaptive,
+        }
+    }
+}
+
+/// Which engine runs the decoder's output stage (`ulCreationFlags`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum OutputEngine {
+    /// The video processor (`cudaVideoCreate_PreferCUVID`): what the SDK
+    /// recommends and the C++ uses.
+    #[default]
+    VideoProcessor,
+    /// The driver chooses (`cudaVideoCreate_Default`).
+    DriverChooses,
+    /// CUDA kernels (`cudaVideoCreate_PreferCUDA`).
+    Cuda,
+}
+
+impl OutputEngine {
+    const fn raw(self) -> u32 {
+        (match self {
+            OutputEngine::VideoProcessor => sys::cudaVideoCreate_PreferCUVID,
+            OutputEngine::DriverChooses => sys::cudaVideoCreate_Default,
+            OutputEngine::Cuda => sys::cudaVideoCreate_PreferCUDA,
+        }) as u32
+    }
+}
+
 /// How a decoder is created.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DecoderConfig {
@@ -59,6 +106,16 @@ pub struct DecoderConfig {
     pub target_height: u32,
     /// How many pictures can be mapped at once. Zero for opaque output.
     pub output_surfaces: u32,
+    /// The largest coded width the decoder may be reconfigured to without
+    /// being made again; zero for the coded width. The decoder's memory is
+    /// sized for it.
+    pub max_width: u32,
+    /// The largest coded height, as [`max_width`](Self::max_width).
+    pub max_height: u32,
+    /// What the output stage does with interlaced pictures.
+    pub deinterlace: Deinterlace,
+    /// Which engine runs the output stage.
+    pub engine: OutputEngine,
 }
 
 /// A cuvid decoder.
@@ -113,14 +170,16 @@ impl Decoder {
             ulNumDecodeSurfaces: config.decode_surfaces,
             CodecType: config.codec.cuvid(),
             ChromaFormat: config.chroma.raw(),
-            ulCreationFlags: sys::cudaVideoCreate_PreferCUVID as u32,
+            ulCreationFlags: config.engine.raw(),
             bitDepthMinus8: config.bit_depth - 8,
             display_area: area,
             OutputFormat: config.output.raw(),
-            DeinterlaceMode: sys::cudaVideoDeinterlaceMode_Weave,
+            DeinterlaceMode: config.deinterlace.raw(),
             ulTargetWidth: config.target_width,
             ulTargetHeight: config.target_height,
             ulNumOutputSurfaces: config.output_surfaces,
+            ulMaxWidth: config.max_width,
+            ulMaxHeight: config.max_height,
             ..Default::default()
         };
         let _bound = context.bind()?;
