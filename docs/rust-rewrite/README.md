@@ -2,7 +2,7 @@
 
 > Status: first draft, 2026-11-10. Decisions are proposals unless
 > [12-decisions.md](12-decisions.md) marks them as decided by the project
-> owner. Implementation started on 2026-11-12; as of 2026-11-14 the Cargo
+> owner. Implementation started on 2026-11-12; as of 2026-11-16 the Cargo
 > workspace holds fifteen crates and the server's executable:
 > `parties-perm` (the permission engine), `parties-identity` (keys, recovery
 > phrases, handshake proofs, server trust), `parties-proto` (the wire schema:
@@ -18,14 +18,16 @@
 > `parties-encdec` (the video codec library: the traits, the choice of back
 > end, rate control, bitstream helpers, software AV1 decoding, software
 > H.264 in both directions through OpenH264, and the hardware back ends:
-> Media Foundation, NVENC and NVDEC, and AMF in both directions, which are
-> written and compiled but have never run: their 38 tests need the GPU and
-> wait for it; there is no software H.265 decoder),
+> Media Foundation, NVENC and NVDEC, and AMF in both directions; of these
+> NVENC and NVDEC have run in the client and in their tests on a real
+> graphics card, the H.264 decoders of Media Foundation and AMF in their
+> tests, and the rest has never run; there is no software H.265 decoder),
 > `parties-video` (the send and receive pipelines of a stream on top of
 > the codec library and the ported flow control, verified end to end on
-> the software codecs with a synthetic source and a lossy test link; screen,
-> window and camera capture and the GPU path are written and compiled but
-> have never run),
+> the software codecs with a synthetic source and a lossy test link; the
+> capture of a screen and of a window, the scaling of captured frames on
+> the graphics card and the small copy read back for the own preview have
+> run on a real machine; cameras have never run),
 > `parties-testkit` (a link that loses, delays and throttles packets, a
 > forwarding test server and synthetic peers, with the network scenarios of
 > the C++ tests), `parties-core` (the client engine: sessions, the mirrored
@@ -38,11 +40,13 @@
 > pictures; video: sharing a screen and a camera through `parties-video`
 > with the role limits applied, watching the streams the user chooses,
 > the own preview, verified with synthetic sources and software codecs;
-> a real 4K screen was shared once through a hardware AV1 encoder and
-> watched in a second client, which showed that a screen above the role
-> limit cannot be shared until frames are scaled on the graphics card and
-> that such a picture needs a hardware decoder (section 5.2.1 of
-> [08-client-design.md](08-client-design.md)); cameras never ran; the
+> real screens of 2160 lines and a window were shared through a hardware
+> AV1 encoder, scaled under the role limit on the graphics card, and
+> watched in a second client through a hardware decoder (what these runs
+> found and what was done about it is section 5.2.1 of
+> [08-client-design.md](08-client-design.md)); cameras never ran; a
+> server's name is tried at every address it resolves to, and a session
+> that leaves waits for the server to have ended it; the
 > client's side of the server query: how the saved parties are while
 > somebody looks at them, and what an address the user named answers,
 > verified with the pinned key where there is one),
@@ -70,17 +74,18 @@
 > and levels, the party's settings, the chat with its files, profile
 > pictures and the ownership claim, and video: the streams of the room,
 > the share dialog, one watched stream with live pictures and the own
-> preview; pictures that stay on the graphics card, which the preview of a
-> real screen capture is, are not drawn yet, and nothing of video or of
-> the server query was seen in a real window). A client
+> preview, all of it seen in a real window with a real server on
+> 2026-11-15 and 2026-11-16; a picture that stays on the graphics card is
+> still not drawn without a copy). A client
 > engine joins a real server process in the server's tests.
 > `apps/parties-desktop` is the client executable for Windows (`parties`):
 > it puts the engine, the client database, the audio devices and the
 > window together and adds the system's part (one client per data
 > directory, `parties://` links, autostart, the tray, notifications,
 > global shortcuts, file dialogs, the log). Its tests run it without a
-> screen against a server in the same process; the window, the tray and
-> the registry entries have not been tried by hand yet. Measured with the
+> screen against a server in the same process; the window was tried by
+> hand with its own data directory, the tray, the notifications, the
+> global shortcuts and the registry entries were not. Measured with the
 > test kit, no
 > stock congestion controller of the QUIC library passes all ten video
 > scenarios. A controller of our own for media is in `parties-transport`
