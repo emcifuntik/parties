@@ -805,6 +805,19 @@ renderer picks the default GPU adapter and offers no choice; and a backdrop
 blur samples up to 1.5 radii outside its box, so bright content next to a
 glass bleeds into its edge.
 
+Asked of lurq on 2026-11-16, from the measurements of section 9.1 and the
+trials of section 6.4: a choice of wgpu's memory hints, which reserve about
+180 MB a window ([issue 131](https://github.com/ivanzaida/lurq/issues/131));
+a choice of its instance flags, so that a debug build can run without the
+debug layer ([issue 132](https://github.com/ivanzaida/lurq/issues/132)); a
+hidden pointer for a stream that fills the screen
+([issue 133](https://github.com/ivanzaida/lurq/issues/133)); and, for the
+first row of the table above, NV12 on the wgpu slot, a fence from the
+producer, a release signal and a choice of adapter
+([issue 134](https://github.com/ivanzaida/lurq/issues/134)). The snap
+layouts of the maximise button are
+[issue 128](https://github.com/ivanzaida/lurq/issues/128).
+
 The last four rows come from building the chat window of the Glass design in
 `crates/parties-ui` on lurq 0.60 (2026-11-12). The same exercise confirmed
 what works: a frameless window with our own title bar (maximise, restore,
