@@ -57,6 +57,16 @@
 //! is asked for as after any decode error. A lost device leaves out every
 //! vendor decoder ([`HardwareDecode::Disabled`]) as before.
 //!
+//! A codec no software decoder takes (H.265) has nothing to fall to: once
+//! its hardware decoders have failed or are left out, a selection makes
+//! nothing. The stream is then **undecodable**
+//! ([`ReceiveStats::undecodable`], [`ReceiveInput::undecodable`]): it
+//! shows nothing, the gate waits for a keyframe, and each keyframe tries
+//! the selection again (with every backend left out that costs nothing).
+//! The engine reads it to stop telling the room it decodes the codec, so
+//! that the publisher switches to one it can; the first keyframe of that
+//! codec makes a decoder and the stream is decodable again.
+//!
 //! The statistics name the decoder ([`ReceiveStats::decoder`]) and count
 //! the pictures a hardware decoder copied into memory
 //! ([`ReceiveStats::host_copies`]), the decode failures and the backends
@@ -75,7 +85,7 @@ pub mod decode_backlog;
 pub mod decode_gate;
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 
@@ -200,11 +210,15 @@ struct DecodePart {
     host_copies: u64,
     decode_failures: u64,
     decoders_excluded: u64,
+    undecodable: Option<Codec>,
     decode_mean_us: i64,
     decode_max_us: i64,
     latency_mean_us: i64,
     freezes: FreezeDetector,
 }
+
+/// [`ReceiveShared::undecodable`] while the stream decodes.
+const DECODABLE: u8 = 0;
 
 #[derive(Debug)]
 struct ReceiveShared {
@@ -223,6 +237,10 @@ struct ReceiveShared {
     pictures: Arc<PictureQueue>,
     /// When the last picture was shown; [`NOTHING_SHOWN`] before the first.
     last_shown_us: AtomicI64,
+    /// The wire number of the stream's codec while no decoder of it can be
+    /// made, [`DECODABLE`] otherwise: what [`ReceiveInput::undecodable`]
+    /// reads without waiting for the statistics.
+    undecodable: AtomicU8,
     router_part: Mutex<RouterPart>,
     decode_part: Mutex<DecodePart>,
 }
@@ -288,6 +306,17 @@ impl ReceiveInput {
         Arc::clone(&self.shared.pictures)
     }
 
+    /// The codec of the stream while no decoder of it can be made on this
+    /// machine ([`ReceiveStats::undecodable`]), at once: the statistics
+    /// follow within [`STATS_INTERVAL_US`]. `None` while it decodes.
+    #[must_use]
+    pub fn undecodable(&self) -> Option<Codec> {
+        match self.shared.undecodable.load(Ordering::Acquire) {
+            DECODABLE => None,
+            wire => Codec::from_wire(wire),
+        }
+    }
+
     /// The statistics: the last published parts of both threads.
     #[must_use]
     pub fn stats(&self) -> ReceiveStats {
@@ -316,6 +345,7 @@ impl ReceiveInput {
             host_copies: decode.host_copies,
             decode_failures: decode.decode_failures,
             decoders_excluded: decode.decoders_excluded,
+            undecodable: decode.undecodable,
             drops,
             router: router.router,
             decode_mean_us: decode.decode_mean_us,
@@ -365,6 +395,7 @@ impl ReceivePipeline {
             latest: Arc::new(LatestFrame::new()),
             pictures: Arc::new(PictureQueue::new(config.picture_queue)),
             last_shown_us: AtomicI64::new(NOTHING_SHOWN),
+            undecodable: AtomicU8::new(DECODABLE),
             router_part: Mutex::new(RouterPart::default()),
             decode_part: Mutex::new(DecodePart {
                 hardware_disabled: config.hardware == HardwareDecode::Disabled,
@@ -402,6 +433,12 @@ impl ReceivePipeline {
     #[must_use]
     pub fn input(&self) -> ReceiveInput {
         self.input.clone()
+    }
+
+    /// [`ReceiveInput::undecodable`].
+    #[must_use]
+    pub fn undecodable(&self) -> Option<Codec> {
+        self.input.undecodable()
     }
 
     /// Stops watching: joins the threads, drops the decoder and what was
@@ -680,6 +717,8 @@ struct DecodeCore {
     failures_in_a_row: u32,
     /// The backend the errors of [`Self::failures_in_a_row`] are of.
     failing: Option<Backend>,
+    /// The stream's codec when the last selection made nothing.
+    undecodable: Option<Codec>,
     decoders_created: u64,
     pictures_decoded: u64,
     payload_copies: u64,
@@ -705,6 +744,7 @@ impl DecodeCore {
             excluded: Vec::with_capacity(Backend::COUNT),
             failures_in_a_row: 0,
             failing: None,
+            undecodable: None,
             decoders_created: 0,
             pictures_decoded: 0,
             payload_copies: 0,
@@ -794,7 +834,13 @@ impl DecodeCore {
             if shared.stop.load(Ordering::Acquire) {
                 return;
             }
-            if !self.ensure_decoder(&work.header) {
+            let made = self.ensure_decoder(&work.header);
+            let undecodable = self.undecodable.map_or(DECODABLE, Codec::wire);
+            if shared.undecodable.swap(undecodable, Ordering::AcqRel) != undecodable {
+                // The engine hears of it before the next statistics.
+                self.publish_stats(shared, now_us(), true);
+            }
+            if !made {
                 self.recover_at_keyframe(shared, ReceiveDrop::NoDecoder, false);
                 return;
             }
@@ -850,6 +896,8 @@ impl DecodeCore {
     /// is for another. `false` when none can be made.
     fn ensure_decoder(&mut self, header: &VideoFrameHeader) -> bool {
         let Ok(codec) = Codec::try_from(header.codec) else {
+            // Not a codec at all: the server lets no such frame through.
+            self.undecodable = None;
             return false;
         };
         if self.decoder.as_ref().is_some_and(|active| {
@@ -908,11 +956,19 @@ impl DecodeCore {
                     height: header.height,
                 });
                 self.decoders_created = self.decoders_created.saturating_add(1);
+                self.undecodable = None;
                 true
             }
             Err(error) => {
                 // Nothing is left out after a selection that made nothing:
-                // the next keyframe tries the same candidates again.
+                // the next keyframe tries the same candidates again. Until
+                // one works the stream cannot be shown, which the engine
+                // hears (`undecodable`): for a codec only hardware decodes
+                // here (H.265) it stops telling the room it decodes it.
+                self.undecodable = match &error {
+                    SelectionError::NoBackend { .. } => Some(codec),
+                    SelectionError::Config(_) => None,
+                };
                 match &error {
                     SelectionError::NoBackend { failed, .. } => {
                         for attempt in failed {
@@ -1053,6 +1109,7 @@ impl DecodeCore {
         part.host_copies = self.host_copies;
         part.decode_failures = self.decode_failures;
         part.decoders_excluded = self.excluded.len() as u64;
+        part.undecodable = self.undecodable;
         part.decode_mean_us = self.decode_time.mean_us();
         part.decode_max_us = self.decode_time.max_us();
         part.latency_mean_us = self.latency.mean_us();

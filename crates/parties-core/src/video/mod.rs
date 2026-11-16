@@ -10,6 +10,7 @@
 //! |---|---|
 //! | this one | [`VideoControl`]: what a caller asks for. The rows of the mirror ([`VideoStream`], [`Share`]), the settings of a share, [`VideoFrames`], [`VideoDiagnostics`] |
 //! | [`host`] | [`VideoHost`]: where sources and codecs come from. The seam to the platform; the default offers test patterns and software codecs only |
+//! | `capability` | Pure: when a codec only hardware decodes (H.265) is told to rooms: probed, withdrawn when a stream of it cannot be decoded, probed again after a growing wait, retired after [`MAX_HARDWARE_CODEC_WITHDRAWALS`] |
 //! | `share` | Pure: the state machine of a share with its generations, what the role limits leave of the settings, the codecs of a room |
 //! | `backoff` | Pure: what a share does when the server refuses its frames for a role limit: what the refusal was for, how far the ceiling comes down, when it rises again, and when the share ends |
 //! | `watch` | Pure: the subscriptions with their bound, and where an incoming frame goes |
@@ -58,6 +59,7 @@
 //!   asked again, as in 1.x.
 
 pub(crate) mod backoff;
+pub(crate) mod capability;
 pub mod host;
 pub(crate) mod preview;
 pub(crate) mod service;
@@ -79,7 +81,10 @@ pub use parties_video::{
     CapturedFrame, DisplayFrame, LatestFrame, PreviewStats, ReceiveStats, SendStats, SourceError,
 };
 
-pub use self::host::{OpenedSource, SyntheticSources, VideoHost, VideoSources};
+pub use self::capability::{HARDWARE_CODEC_RETRY, MAX_HARDWARE_CODEC_WITHDRAWALS};
+pub use self::host::{
+    HardwareDecodeProbe, OpenedSource, SyntheticSources, VideoHost, VideoSources,
+};
 pub use self::preview::PreviewSlot;
 use crate::engine::{SessionId, Shared};
 use crate::error::RequestError;
@@ -630,6 +635,16 @@ impl WatchedStream {
             .decoder
             .is_some_and(|decoder| decoder.backend.kind() != parties_encdec::BackendKind::Software)
     }
+
+    /// The codec of the stream when no decoder of it can be made on this
+    /// machine ([`ReceiveStats::undecodable`]): the stream cannot be shown.
+    /// For a codec only hardware decodes the engine stops telling the room
+    /// it decodes it, and the publisher switches; the first keyframe of
+    /// the new codec ends this.
+    #[must_use]
+    pub const fn cannot_be_shown(&self) -> Option<Codec> {
+        self.stats.undecodable
+    }
 }
 
 /// How far a share of the user is held below its settings because the
@@ -832,10 +847,13 @@ impl VideoControl {
     /// The video codecs this client can decode, best first: what
     /// [`SessionHandle::join_voice`](crate::SessionHandle::join_voice) is
     /// to be given, so that the publishers of the room pick a codec this
-    /// client can show.
+    /// client can show. A codec only hardware decodes is in it while a
+    /// hardware decoder of it can be made
+    /// ([`VideoHost::with_hardware_decode`]); a session in a voice room
+    /// tells the room again when that changes.
     #[must_use]
     pub fn decode_codecs(&self) -> Vec<VideoCodec> {
-        share::codecs_to_wire(self.engine.video.host().decode)
+        share::codecs_to_wire(self.engine.video.host().decode_codecs())
     }
 
     /// Starts to share `source` into the voice room the session is in.

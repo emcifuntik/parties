@@ -31,6 +31,14 @@ use crate::registry::DecoderFactory;
 /// picture a decoder can hold, plus a format change for each.
 const MAX_OUTPUT_CALLS: usize = 2 * MAX_PENDING_FRAMES + 2;
 
+/// The most luma samples of an H.265 picture this backend takes. The
+/// system H.265 transform, driven as here (system memory, no Direct3D
+/// manager), was measured to decode 3200x1792 and to give no picture at all
+/// at 3840x2160 or 3840x2176: it takes every access unit and a drain, and
+/// returns nothing. A larger stream is refused when the decoder is made, so
+/// that the stream is reported as undecodable instead of freezing.
+const MAX_H265_LUMA_SAMPLES: u64 = 3200 * 1792;
+
 /// The negotiated NV12 output.
 #[derive(Clone, Copy, Debug, Default)]
 struct OutputFormat {
@@ -64,7 +72,8 @@ impl MftDecoder {
     ///
     /// [`CreateError::UnsupportedCodec`] for AV1 (the C++ does not decode
     /// it with Media Foundation); [`CreateError::Unavailable`] when no
-    /// transform decodes the codec; [`CreateError::Backend`] when a Media
+    /// transform decodes the codec, or for an H.265 stream of more than
+    /// [`MAX_H265_LUMA_SAMPLES`]; [`CreateError::Backend`] when a Media
     /// Foundation call fails.
     pub fn new(config: &DecoderConfig) -> Result<Self, CreateError> {
         if !matches!(config.codec, Codec::H264 | Codec::H265) {
@@ -74,6 +83,14 @@ impl MftDecoder {
             });
         }
         config.validate()?;
+        if config.codec == Codec::H265
+            && u64::from(config.width) * u64::from(config.height) > MAX_H265_LUMA_SAMPLES
+        {
+            return Err(CreateError::Unavailable {
+                backend: Backend::MediaFoundation,
+                reason: "the system H.265 transform gives no pictures above 3200x1792",
+            });
+        }
         let runtime = MfRuntime::start()?;
         let Some(transform) = com::first_transform(
             MFT_CATEGORY_VIDEO_DECODER,

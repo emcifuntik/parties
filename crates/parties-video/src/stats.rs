@@ -3,7 +3,7 @@
 //! [`STATS_INTERVAL_US`](crate::limits::STATS_INTERVAL_US); reading them
 //! never waits for the pipeline's threads beyond copying the last snapshot.
 
-use parties_encdec::{DecoderInfo, EncoderInfo};
+use parties_encdec::{Codec, DecoderInfo, EncoderInfo};
 use parties_media::{VideoReceiveStats, VideoSendStats};
 
 /// Why the send pipeline dropped a frame.
@@ -282,6 +282,13 @@ pub struct ReceiveStats {
     /// Backends left out for this stream because they could not be made
     /// or kept failing ([`crate::receive`]).
     pub decoders_excluded: u64,
+    /// The codec of the stream when no decoder of it can be made on this
+    /// machine: the last selection for it made nothing (every backend
+    /// failed, or was left out after failing). The stream cannot be shown
+    /// until its publisher switches to another codec, or a decoder can be
+    /// made again at a later keyframe ([`crate::receive`]). `None` while
+    /// it decodes, and before its first keyframe.
+    pub undecodable: Option<Codec>,
     /// Frames and pictures dropped, by reason.
     pub drops: ReceiveDrops,
     /// The router's counters: frames delivered, keyframe requests sent and

@@ -415,6 +415,44 @@ impl Registry {
             factory.create(config)
         })
     }
+
+    /// Whether a decoder of `codec` that is not a software one can be made
+    /// on this machine now: the hardware candidates of
+    /// [`decoder_plan`] in order, the first that is made wins and is
+    /// dropped at once. The software backends are left out
+    /// ([`SkipReason::Excluded`]).
+    ///
+    /// This is how a client finds out that it may tell a room it decodes a
+    /// codec no software decoder of this crate takes (H.265,
+    /// [`crate::backends`]). It touches the GPU as making a decoder does
+    /// (the vendor's library is loaded, a context or a device is made, the
+    /// driver is asked whether it decodes the codec), and nothing is kept:
+    /// call it once, off any thread that must not wait, and keep the
+    /// answer.
+    ///
+    /// # Errors
+    ///
+    /// [`SelectionError::NoBackend`] when no hardware decoder of the codec
+    /// could be made, with why each failed.
+    pub fn probe_hardware_decoder(&self, codec: Codec) -> Result<Candidate, SelectionError> {
+        let config = DecoderConfig::new(codec);
+        let mut plan = decoder_plan(&self.machine(), codec, config.hardware);
+        let software: Vec<Backend> = decoder_order(self.platform)
+            .iter()
+            .copied()
+            .filter(|backend| backend.kind() == crate::codec::BackendKind::Software)
+            .collect();
+        exclude(&mut plan, &software);
+        walk(plan, |candidate| {
+            let factory = self
+                .decoders
+                .iter()
+                .find(|factory| factory.backend() == candidate.backend)
+                .ok_or(not_registered(candidate.backend))?;
+            factory.create(&config)
+        })
+        .map(|created| created.candidate)
+    }
 }
 
 impl fmt::Debug for Registry {

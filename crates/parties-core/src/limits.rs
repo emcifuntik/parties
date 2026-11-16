@@ -109,6 +109,7 @@
 //! | [`MAX_COUNTED_VIEWERS`] | Further viewers of a share are not counted |
 //! | [`MAX_QUEUED_VIDEO_REQUESTS`] | A track or a subscription that is given back beyond it is not told to the server, which ends both with the room |
 //! | [`MAX_GIVE_BACK_ATTEMPTS`], [`GIVE_BACK_RETRY_MIN`], [`GIVE_BACK_RETRY_MAX`] | A track or a subscription the server said to give back later is given back after the time it named, within these bounds, and at most this often. After that the server keeps it until the session leaves its room |
+//! | [`CODEC_ANNOUNCE_RETRY`] | A session whose room refused to be told its video codecs again tells it again after this, as long as they still differ (`video::capability`). A codec comes and goes at most [`MAX_HARDWARE_CODEC_WITHDRAWALS`](crate::video::MAX_HARDWARE_CODEC_WITHDRAWALS) times a run |
 //! | [`VIDEO_TICK`], [`VIDEO_DIAGNOSTICS_INTERVAL`] | The pipelines get the connection's statistics this often, and the diagnostics of the video are published at most this often |
 //! | [`LIMIT_BACKOFF`], [`LIMIT_FLOOR_FPS`], [`LIMIT_FLOOR_STRIKES`] | An episode of frames the server refused for a role limit lowers the share's ceiling to this share of what it was, down to the floor; this many episodes in a row that can lower nothing end the share with [`ShareEnd::Limit`](crate::ShareEnd::Limit) |
 //! | [`LIMIT_RECOVERY`], [`LIMIT_RECOVERY_MAX`], [`LIMIT_RECOVERY_STEPS`] | A lowered ceiling rises by one step after this long without a refusal; a refusal after a rise doubles the wait, up to the longest |
@@ -466,6 +467,11 @@ pub const GIVE_BACK_RETRY_MIN: Duration = Duration::from_millis(200);
 /// The longest wait before a track or a subscription is given back again,
 /// whatever the server named.
 pub const GIVE_BACK_RETRY_MAX: Duration = Duration::from_secs(5);
+
+/// How long a session waits before it tells its room its video codecs
+/// again after the server refused to be told (`JoinVoice` shares a rate
+/// class of one a second with `PublishTrack` and others).
+pub const CODEC_ANNOUNCE_RETRY: Duration = Duration::from_secs(2);
 
 /// How often the pipelines of a session are given the connection's
 /// statistics, and a source that ended is noticed.

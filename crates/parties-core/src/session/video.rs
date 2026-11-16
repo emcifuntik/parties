@@ -125,8 +125,8 @@ use crate::state::{Change, Row, Table};
 use crate::video::backoff::{Evidence, LimitBackoff, ServerReason, Step, StoppedFrame, classify};
 use crate::video::preview::PreviewTee;
 use crate::video::share::{
-    Phase, Published, ShareMachine, Started, Stopped, apply_limits, codec_of_wire, encode_box,
-    preferred_codec, room_codecs,
+    Phase, Published, ShareMachine, Started, Stopped, apply_limits, codec_of_wire, codecs_to_wire,
+    encode_box, preferred_codec, room_codecs,
 };
 use crate::video::watch::{Added, RouteTable, Routed, WatchRefusal, WatchSet, Watching};
 use crate::video::{
@@ -164,6 +164,14 @@ pub(crate) enum VideoCommand {
 /// left that data whole, so the lock is taken regardless.
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The codecs of a list of the wire; numbers that name none are left out.
+pub(super) fn codec_set(codecs: &[i32]) -> CodecSet {
+    codecs
+        .iter()
+        .filter_map(|codec| codec_of_wire(*codec))
+        .collect()
 }
 
 /// The counters of a session's video, written by the tasks and threads
@@ -1629,6 +1637,69 @@ impl SessionTask {
         }
         lock(&self.video.ingress.routes).clear();
         self.video.viewers.clear();
+    }
+
+    // -----------------------------------------------------------------
+    // What the room is told this client decodes
+    // -----------------------------------------------------------------
+
+    /// The codecs a `JoinVoice` of the session itself tells the room:
+    /// those the caller gave, adjusted to the host's hardware decoders
+    /// (`video::capability`). A caller that gave none gets none: the room
+    /// gives such a member H.264.
+    pub(super) fn video_decode_codecs(&self) -> Vec<i32> {
+        let given = codec_set(&self.decode_codecs);
+        if given.is_empty() {
+            return self.decode_codecs.clone();
+        }
+        let told = self.shared.video.host().offer.adjust(given);
+        codecs_to_wire(told)
+            .into_iter()
+            .map(|codec| codec as i32)
+            .collect()
+    }
+
+    /// Once a round, in a voice room of a host with codecs only hardware
+    /// decodes: starts the probes that are due, withdraws a codec a
+    /// watched stream of which cannot be decoded, and tells the room again
+    /// when what it was told differs from what is decoded now. Nothing of
+    /// this runs outside a voice room: an idle client probes nothing.
+    pub(super) fn video_codecs(&mut self, live: &mut Live) {
+        let host = self.shared.video.host();
+        let offer = &host.offer;
+        let Some(channel_id) = self.video.channel else {
+            return;
+        };
+        if !offer.governs() {
+            return;
+        }
+        offer.probe_due();
+        for watch in self.video.pipelines.values() {
+            if let Some(codec) = watch.pipeline.undecodable() {
+                offer.withdraw(codec);
+            }
+        }
+        // A join or a leave under way says what it says; an announcement
+        // under way is waited for; a refused one waits a little.
+        if self.video.moving
+            || self.codecs_announcing
+            || self.codecs_retry_at.is_some_and(|at| Instant::now() < at)
+        {
+            return;
+        }
+        self.codecs_retry_at = None;
+        let codecs = self.video_decode_codecs();
+        if codec_set(&codecs).is_empty() || self.codecs_told == Some(codec_set(&codecs)) {
+            return;
+        }
+        let join = Body::JoinVoice(v2::JoinVoice {
+            channel_id,
+            decode_codecs: codecs,
+            self_muted: self.state.voice.muted,
+            self_deafened: self.state.voice.deafened,
+        });
+        self.codecs_announcing = true;
+        self.send(live, join, String::new(), Answer::Announce);
     }
 
     // -----------------------------------------------------------------

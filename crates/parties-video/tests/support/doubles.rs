@@ -2,6 +2,8 @@
 //! that the selection tries them first:
 //!
 //! - [`FailingEncoderFactory`] (as NVENC): OpenH264 that fails mid-stream;
+//! - [`RelabelledEncoderFactory`] (as NVENC): OpenH264 that says it makes
+//!   whatever codec it is asked for, for an "H.265" stream;
 //! - [`FailingDecoderFactory`] (as NVDEC): OpenH264 that fails mid-stream;
 //! - [`ScriptedDecoderFactory`] (as any backend): a decoder that cannot be
 //!   made, one that fails on every frame, or one that hands out NV12 from a
@@ -132,6 +134,64 @@ impl VideoEncoder for FailingEncoder {
     fn info(&self) -> EncoderInfo {
         EncoderInfo {
             backend: Backend::Nvenc,
+            ..self.inner.info()
+        }
+    }
+}
+
+/// OpenH264 under the label of the codec it is asked for (as NVENC): an
+/// "H.265" stream without a GPU. Its frames are H.264 inside; a receiver
+/// sees the codec of the label.
+pub struct RelabelledEncoderFactory {
+    pub counters: Arc<DoubleCounters>,
+}
+
+impl EncoderFactory for RelabelledEncoderFactory {
+    fn backend(&self) -> Backend {
+        Backend::Nvenc
+    }
+
+    fn codecs(&self) -> Option<CodecSet> {
+        Some(CodecSet::of(Codec::H264).with(Codec::H265))
+    }
+
+    fn create(
+        &self,
+        config: &EncoderConfig,
+        codec: Codec,
+    ) -> Result<Box<dyn VideoEncoder>, CreateError> {
+        let inner = OpenH264EncoderFactory.create(config, Codec::H264)?;
+        self.counters.created.fetch_add(1, Ordering::AcqRel);
+        Ok(Box::new(RelabelledEncoder { inner, codec }))
+    }
+}
+
+struct RelabelledEncoder {
+    inner: Box<dyn VideoEncoder>,
+    codec: Codec,
+}
+
+impl VideoEncoder for RelabelledEncoder {
+    fn encode(
+        &mut self,
+        frame: &GpuFrame,
+        force_keyframe: bool,
+    ) -> Result<Option<EncodedFrame>, EncodeError> {
+        let mut encoded = self.inner.encode(frame, force_keyframe)?;
+        if let Some(encoded) = &mut encoded {
+            encoded.codec = self.codec;
+        }
+        Ok(encoded)
+    }
+
+    fn set_bitrate(&mut self, bits_per_second: u32) {
+        self.inner.set_bitrate(bits_per_second);
+    }
+
+    fn info(&self) -> EncoderInfo {
+        EncoderInfo {
+            backend: Backend::Nvenc,
+            codec: self.codec,
             ..self.inner.info()
         }
     }

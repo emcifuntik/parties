@@ -455,6 +455,56 @@ fn create_decoder_falls_back_when_the_hardware_decoder_fails() {
     assert_eq!(created.candidate.backend, Backend::MediaFoundation);
 }
 
+/// `probe_hardware_decoder`: the hardware decoders in order, the software
+/// ones never asked.
+#[test]
+fn the_probe_asks_only_the_hardware_decoders() {
+    let log = Log::default();
+    let registry = windows_decoders(&log, true);
+    assert_eq!(
+        registry.probe_hardware_decoder(Codec::H265).ok(),
+        Some(Candidate {
+            backend: Backend::Nvdec,
+            codec: Codec::H265
+        })
+    );
+    assert_eq!(logged(&log), [(Backend::Nvdec, Codec::H265)]);
+
+    // NVDEC cannot be made: Media Foundation is the next in the order.
+    let log = Log::default();
+    let registry = windows_decoders(&log, false);
+    assert_eq!(
+        registry
+            .probe_hardware_decoder(Codec::H265)
+            .ok()
+            .map(|found| found.backend),
+        Some(Backend::MediaFoundation)
+    );
+
+    // AV1 has a software decoder, which the probe leaves out: no hardware
+    // decoder of it here.
+    let log = Log::default();
+    let registry = windows_decoders(&log, false);
+    let Err(SelectionError::NoBackend {
+        failed, skipped, ..
+    }) = registry.probe_hardware_decoder(Codec::Av1)
+    else {
+        panic!("no hardware AV1 decoder");
+    };
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0].candidate.backend, Backend::Nvdec);
+    assert!(skipped.iter().any(|skip| skip.backend == Backend::SoftwareAv1
+        && skip.reason == SkipReason::Excluded));
+    assert_eq!(logged(&log), [(Backend::Nvdec, Codec::Av1)]);
+
+    // The software registry has nothing to find.
+    assert!(
+        Registry::with_software()
+            .probe_hardware_decoder(Codec::H265)
+            .is_err()
+    );
+}
+
 /// `create_software_decoder`: the vendor decoders are not even asked.
 #[test]
 fn create_decoder_without_hardware_does_not_ask_the_vendor_decoders() {

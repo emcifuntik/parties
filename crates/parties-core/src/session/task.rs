@@ -38,6 +38,7 @@ use core::time::Duration;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
+use parties_encdec::CodecSet;
 use parties_proto::bulk::BulkCollector;
 use parties_proto::codes::CloseCode;
 use parties_proto::frame::FrameCodec;
@@ -61,13 +62,13 @@ use super::link::{self, Credentials};
 use super::media::Media;
 use super::pictures::{OwnPicture, PictureJobs, PictureReply};
 use super::transfers::Transfers;
-use super::video::SessionVideo;
+use super::video::{SessionVideo, codec_set};
 use super::{Command, Reply};
 use crate::chat::{ChatDiagnostics, MessageKey};
 use crate::engine::{EngineState, SessionId, Shared};
 use crate::error::RequestError;
 use crate::limits::{
-    CONTROL_END_GRACE, DATAGRAM_READ_BATCH, LEAVE_TIMEOUT, MAX_BULK_STREAMS,
+    CODEC_ANNOUNCE_RETRY, CONTROL_END_GRACE, DATAGRAM_READ_BATCH, LEAVE_TIMEOUT, MAX_BULK_STREAMS,
     MAX_IN_FLIGHT_REQUESTS, MAX_QUEUED_BULK_REQUESTS, MAX_REQUEST_OUTBOX_BYTES, SPEAKING_TICK,
     TRANSFER_PROGRESS_INTERVAL, VIDEO_TICK,
 };
@@ -117,6 +118,12 @@ enum Effect {
         codecs: Vec<i32>,
     },
     Left,
+    /// The room was told again which video codecs this client decodes: a
+    /// `JoinVoice` of the room the session is in, which keeps its seat,
+    /// tracks and subscriptions.
+    Announced {
+        codecs: Vec<i32>,
+    },
     Flags {
         muted: Option<bool>,
         deafened: Option<bool>,
@@ -126,8 +133,11 @@ enum Effect {
 }
 
 impl Effect {
-    fn of(body: &Body) -> Self {
+    fn of(body: &Body, answer: &Answer) -> Self {
         match body {
+            Body::JoinVoice(join) if matches!(answer, Answer::Announce) => Self::Announced {
+                codecs: join.decode_codecs.clone(),
+            },
             Body::JoinVoice(join) => Self::Joined {
                 channel_id: join.channel_id,
                 muted: join.self_muted,
@@ -165,6 +175,10 @@ pub(super) enum Answer {
     /// The session itself: the track of the microphone, asked for once
     /// the session is in a voice room.
     Publish,
+    /// The session itself: the room told again which video codecs this
+    /// client decodes, after a codec only hardware decodes was found or
+    /// withdrawn (`video::capability`).
+    Announce,
     /// The session itself: leaving the voice channel because the
     /// microphone went to another session.
     Yield,
@@ -401,8 +415,19 @@ pub(crate) struct SessionTask {
     signed_in_once: bool,
     /// The origin of the clock the reconnect machine is given.
     origin: Instant,
-    /// The video codecs of the last `JoinVoice`, for the rejoin.
-    decode_codecs: Vec<i32>,
+    /// The video codecs the caller gave with the last `JoinVoice`, for the
+    /// rejoin. What the room is told is adjusted to the host's hardware
+    /// decoders (`video_decode_codecs`).
+    pub(super) decode_codecs: Vec<i32>,
+    /// The video codecs the room was last told, by an answered
+    /// `JoinVoice` of this connection.
+    pub(super) codecs_told: Option<CodecSet>,
+    /// A `JoinVoice` that tells the room the codecs again is unanswered.
+    pub(super) codecs_announcing: bool,
+    /// One was refused: the next waits until then.
+    pub(super) codecs_retry_at: Option<Instant>,
+    /// Told when the host's hardware decoders change.
+    offered: watch::Receiver<CodecSet>,
     /// The voice of the session on the media plane.
     media: Media,
     /// Something the voice depends on changed since it was last brought
@@ -464,6 +489,7 @@ impl SessionTask {
         let reconnect = Reconnect::new(shared.config.reconnect, Duration::ZERO);
         let media = Media::new(id, shared.config.transport.profile.datagram_send_buffer);
         let engine = shared.engine_state();
+        let offered = shared.video.host().offer.subscribe();
         Self {
             id,
             shared,
@@ -477,6 +503,10 @@ impl SessionTask {
             signed_in_once: false,
             origin: Instant::now(),
             decode_codecs: Vec::new(),
+            codecs_told: None,
+            codecs_announcing: false,
+            codecs_retry_at: None,
+            offered,
             media,
             media_stale: true,
             engine,
@@ -990,9 +1020,13 @@ impl SessionTask {
                 _ = video_ticker.tick(), if self.video.active() => {
                     self.video_tick(&mut live);
                 }
+                // A probe found a hardware decoder, or one was withdrawn:
+                // the room is told below.
+                Ok(()) = self.offered.changed() => {}
             }
             self.sync_media(&mut live);
             self.video_sync(true);
+            self.video_codecs(&mut live);
             self.pump(Some(&mut live));
             if let Some(error) = live.broken.take() {
                 break Ended::Lost(write_failed(
@@ -1035,6 +1069,10 @@ impl SessionTask {
         }
         // Nothing is shared or watched without a connection.
         self.video_disconnected();
+        // The rejoin tells the next connection's room the codecs anew.
+        self.codecs_told = None;
+        self.codecs_announcing = false;
+        self.codecs_retry_at = None;
         // Nobody speaks in a room the session is not connected to, and
         // nothing is sent or played.
         let shared = Arc::clone(&self.shared);
@@ -1182,7 +1220,7 @@ impl SessionTask {
         let result = match refused {
             Some(error) => Err(error),
             None => {
-                self.apply_effect(pending.effect);
+                self.apply_effect(pending.effect, &pending.answer);
                 // A request of the chat a caller sent by itself: the
                 // message it returns is the newest version of its row.
                 if matches!(pending.answer, Answer::Caller(_)) {
@@ -1236,6 +1274,14 @@ impl SessionTask {
             // Left, or not: either way the microphone is elsewhere and
             // this session neither sends nor plays.
             Answer::Yield => self.yielding = false,
+            Answer::Announce => {
+                self.codecs_announcing = false;
+                // Refused (the rate limit, most likely): tried again a
+                // little later, from the round's check.
+                if result.is_err() {
+                    self.codecs_retry_at = Some(after(Instant::now(), CODEC_ANNOUNCE_RETRY));
+                }
+            }
             Answer::ChatSend { channel_id, key } => self.chat_sent(channel_id, key, result),
             Answer::ChatAck { channel_id } => self.chat_acked(channel_id, &result),
             Answer::UploadBegin { id, attempt } => self.upload_announced(id, attempt, result),
@@ -1270,7 +1316,7 @@ impl SessionTask {
     }
 
     /// What a request the server carried out means for the voice intent.
-    fn apply_effect(&mut self, effect: Effect) {
+    fn apply_effect(&mut self, effect: Effect, answer: &Answer) {
         match effect {
             Effect::None => {}
             Effect::Joined {
@@ -1279,10 +1325,16 @@ impl SessionTask {
                 deafened,
                 codecs,
             } => {
-                self.decode_codecs = codecs;
+                self.codecs_told = Some(codec_set(&codecs));
+                // What the session itself adjusted (a rejoin) keeps what
+                // the caller gave.
+                if !matches!(answer, Answer::Rejoin(_)) {
+                    self.decode_codecs = codecs;
+                }
                 self.set_flags(Some(muted), Some(deafened));
                 self.set_voice_channel(Some(channel_id));
             }
+            Effect::Announced { codecs } => self.codecs_told = Some(codec_set(&codecs)),
             Effect::Left => self.set_voice_channel(None),
             Effect::Flags { muted, deafened } => self.set_flags(muted, deafened),
             Effect::Chat(effect) => self.chat_effect(effect),
@@ -1302,7 +1354,7 @@ impl SessionTask {
             return;
         }
         let kind = RequestKind::of(&body);
-        let effect = Effect::of(&body);
+        let effect = Effect::of(&body, &answer);
         if matches!(effect, Effect::Joined { .. } | Effect::Left) {
             // The session is on its way to another room, or out of its
             // room: what it shares there ends with that.
@@ -1422,7 +1474,7 @@ impl SessionTask {
         }
         let join = Body::JoinVoice(v2::JoinVoice {
             channel_id,
-            decode_codecs: self.decode_codecs.clone(),
+            decode_codecs: self.video_decode_codecs(),
             self_muted: self.state.voice.muted,
             self_deafened: self.state.voice.deafened,
         });

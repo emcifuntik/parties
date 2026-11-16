@@ -9,12 +9,17 @@
 //! | Host | Sources | Codecs | State |
 //! |---|---|---|---|
 //! | [`VideoHost::synthetic`] | Test patterns | Software | The default: what a headless client and every test run on. It opens no device and no GPU |
-//! | [`VideoHost::system`] (Windows) | Windows Graphics Capture, Media Foundation cameras, test patterns | Hardware first | Shared a real monitor and decoded it with NVDEC (2026-11-15); windows and cameras have not run. Its tests need the screen, a camera and the GPU |
+//! | [`VideoHost::system`] (Windows) | Windows Graphics Capture, Media Foundation cameras, test patterns | Hardware first; H.265 decoded while a hardware decoder of it can be made | Shared a real monitor and decoded it with NVDEC (2026-11-15); windows and cameras have not run. Its tests need the screen, a camera and the GPU; its H.265 probe ran in `parties-encdec`'s hardware tests |
 //!
 //! Making a host touches nothing: no device is listed, opened or asked for
-//! before a caller lists the targets or starts a share.
+//! before a caller lists the targets or starts a share, and a codec only
+//! hardware decodes ([`VideoHost::with_hardware_decode`]) is probed when a
+//! session is first in a voice room.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
+
+use tokio::sync::watch;
 
 use parties_encdec::limits::MAX_FRAME_DIMENSION;
 use parties_encdec::{Codec, CodecSet, NativeHandle};
@@ -23,6 +28,7 @@ use parties_video::source::synthetic::SyntheticSource;
 use parties_video::stream_audio::StreamAudioProvider;
 use parties_video::{Codecs, PreviewReaderFactory, ScalerFactory, SourceError, VideoSource};
 
+use super::capability::{HardwareCodecs, adjusted};
 use super::{ShareKind, ShareSource, ShareTargets, SyntheticPattern, SyntheticTarget};
 
 /// A source that was opened for a share.
@@ -159,6 +165,98 @@ impl VideoSources for SyntheticSources {
     }
 }
 
+/// Whether a hardware decoder of a codec can be made on this machine. It
+/// runs on the blocking pool of the engine's runtime, once per run and
+/// codec, and again after a withdrawal (`video::capability`): it may load
+/// a driver and take a moment.
+pub type HardwareDecodeProbe = Arc<dyn Fn(Codec) -> bool + Send + Sync>;
+
+/// The codecs a host tells rooms it decodes only while a hardware decoder
+/// of them can be made, and where each stands. Shared by the clones of a
+/// host and by every session of an engine.
+pub(crate) struct DecodeOffer {
+    hardware: Mutex<HardwareCodecs>,
+    probe: Option<HardwareDecodeProbe>,
+    /// The governed codecs that are available now.
+    offered: watch::Sender<CodecSet>,
+}
+
+impl DecodeOffer {
+    fn new(governed: CodecSet, probe: Option<HardwareDecodeProbe>) -> Self {
+        Self {
+            hardware: Mutex::new(HardwareCodecs::new(governed)),
+            probe,
+            offered: watch::Sender::new(CodecSet::EMPTY),
+        }
+    }
+
+    fn hardware(&self) -> MutexGuard<'_, HardwareCodecs> {
+        self.hardware.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether any codec is governed: a host without one probes nothing.
+    pub(crate) fn governs(&self) -> bool {
+        self.probe.is_some() && !self.hardware().governed().is_empty()
+    }
+
+    /// What a session tells its room it decodes, of `given` (what its
+    /// caller gave): every governed codec in it exactly when it is offered.
+    pub(crate) fn adjust(&self, given: CodecSet) -> CodecSet {
+        let governed = self.hardware().governed();
+        adjusted(given, governed, *self.offered.borrow())
+    }
+
+    /// Told when the offered codecs change.
+    pub(crate) fn subscribe(&self) -> watch::Receiver<CodecSet> {
+        self.offered.subscribe()
+    }
+
+    /// Starts the probes that are due, each on the blocking pool of the
+    /// current runtime. A probe that panics leaves its codec probing: it
+    /// is not offered for the rest of the run.
+    pub(crate) fn probe_due(self: &Arc<Self>) {
+        let Some(probe) = &self.probe else {
+            return;
+        };
+        let due = self.hardware().due(Instant::now());
+        for codec in due.iter() {
+            let offer = Arc::clone(self);
+            let probe = Arc::clone(probe);
+            drop(tokio::task::spawn_blocking(move || {
+                let found = probe(codec);
+                offer.probed(codec, found);
+            }));
+        }
+    }
+
+    fn probed(&self, codec: Codec, found: bool) {
+        let mut hardware = self.hardware();
+        hardware.probed(codec, found, Instant::now());
+        self.publish(&hardware);
+    }
+
+    /// A watched stream of `codec` cannot be decoded. Returns whether the
+    /// codec was withdrawn: only an offered one is.
+    pub(crate) fn withdraw(&self, codec: Codec) -> bool {
+        let mut hardware = self.hardware();
+        let withdrawn = hardware.withdraw(codec, Instant::now());
+        if withdrawn {
+            tracing::warn!(%codec, "a watched stream cannot be decoded: the codec is withdrawn");
+            self.publish(&hardware);
+        }
+        withdrawn
+    }
+
+    fn publish(&self, hardware: &HardwareCodecs) {
+        let offered = hardware.offered();
+        self.offered.send_if_modified(|current| {
+            let changed = *current != offered;
+            *current = offered;
+            changed
+        });
+    }
+}
+
 /// The video an engine runs on: the sources, the codecs, what this client
 /// can decode, and the capture of a share's sound. Cloning it is cheap:
 /// the clones share all of it.
@@ -166,6 +264,7 @@ impl VideoSources for SyntheticSources {
 pub struct VideoHost {
     pub(crate) codecs: Codecs,
     pub(crate) decode: CodecSet,
+    pub(crate) offer: Arc<DecodeOffer>,
     pub(crate) sources: Arc<dyn VideoSources>,
     pub(crate) stream_audio: Option<Arc<dyn StreamAudioProvider>>,
 }
@@ -174,6 +273,7 @@ impl core::fmt::Debug for VideoHost {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("VideoHost")
             .field("decode", &self.decode)
+            .field("hardware_decode", &self.offer.hardware().governed())
             .field("stream_audio", &self.stream_audio.is_some())
             .finish_non_exhaustive()
     }
@@ -188,9 +288,55 @@ impl VideoHost {
         Self {
             codecs,
             decode,
+            offer: Arc::new(DecodeOffer::new(CodecSet::EMPTY, None)),
             sources: Arc::new(sources),
             stream_audio: None,
         }
+    }
+
+    /// The same host, telling rooms it decodes each of `governed` only
+    /// while a hardware decoder of it can be made: found by a probe of the
+    /// primary registry
+    /// ([`Registry::probe_hardware_decoder`](parties_encdec::Registry::probe_hardware_decoder)),
+    /// and withdrawn when a watched stream of it cannot be decoded
+    /// (`docs/rust-rewrite/08-client-design.md` section 5.3). Nothing is
+    /// probed here: the first probe runs when a session is first in a
+    /// voice room. A codec in both `decode` and `governed` is governed.
+    #[must_use]
+    pub fn with_hardware_decode(self, governed: CodecSet) -> Self {
+        let codecs = self.codecs.clone();
+        self.with_hardware_decode_probe(
+            governed,
+            Arc::new(move |codec| match codecs.primary().probe_hardware_decoder(codec) {
+                Ok(found) => {
+                    tracing::info!(%codec, backend = %found.backend, "a hardware video decoder can be made");
+                    true
+                }
+                Err(error) => {
+                    tracing::info!(%codec, %error, "no hardware video decoder can be made");
+                    false
+                }
+            }),
+        )
+    }
+
+    /// [`with_hardware_decode`](Self::with_hardware_decode) with the probe
+    /// given: what a test runs without a GPU.
+    #[must_use]
+    pub fn with_hardware_decode_probe(
+        mut self,
+        governed: CodecSet,
+        probe: HardwareDecodeProbe,
+    ) -> Self {
+        self.offer = Arc::new(DecodeOffer::new(governed, Some(probe)));
+        self
+    }
+
+    /// The codecs this client tells a room it decodes now: those it was
+    /// made with, and the governed ones while they are offered.
+    #[must_use]
+    pub fn decode_codecs(&self) -> CodecSet {
+        self.offer.adjust(self.decode)
     }
 
     /// Test patterns and the software codecs: the video of a client
@@ -232,8 +378,8 @@ mod system {
     use parties_video::source::windows::screen::{CaptureTarget, ScreenSource};
 
     use super::{
-        Codecs, OpenedSource, ShareSource, ShareTargets, SourceError, SyntheticSources, VideoHost,
-        VideoSources,
+        Codec, CodecSet, Codecs, OpenedSource, ShareSource, ShareTargets, SourceError,
+        SyntheticSources, VideoHost, VideoSources,
     };
 
     /// The screens, windows and cameras of Windows: Windows Graphics
@@ -292,14 +438,19 @@ mod system {
         /// and the built-in codecs, hardware first.
         ///
         /// It tells a room that it decodes H.264 and AV1, which the
-        /// software decoders guarantee on every machine; a shell that
-        /// knows its GPU decodes H.265 says so with [`VideoHost::new`].
+        /// software decoders guarantee on every machine, and H.265 while a
+        /// hardware decoder of it can be made
+        /// ([`VideoHost::with_hardware_decode`]): probed when a session is
+        /// first in a voice room, withdrawn when a stream of it cannot be
+        /// decoded.
         ///
-        /// **Never run**: a share through it captures the screen or a
-        /// camera and opens the GPU's encoder.
+        /// **Never run** as a whole: a share through it captures the
+        /// screen or a camera and opens the GPU's encoder. Its probe ran
+        /// in `parties-encdec`'s hardware tests.
         #[must_use]
         pub fn system() -> Self {
             Self::new(Codecs::builtin(), Self::software_decode(), SystemSources)
+                .with_hardware_decode(CodecSet::of(Codec::H265))
         }
     }
 }

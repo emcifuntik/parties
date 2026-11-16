@@ -13,7 +13,9 @@
 //!   the world at that moment.
 //! - **Voice.** `JoinVoice`, `LeaveVoice`, `SetVoiceState` and
 //!   `PublishTrack` change the world; every session is told with the
-//!   events of the protocol. Every other request is acknowledged.
+//!   events of the protocol. A `JoinVoice` of the room a session is in
+//!   keeps its seat and replaces its flags and video codecs, as on the
+//!   real server. Every other request is acknowledged.
 //! - **Audio.** A datagram of a session is forwarded, as the same bytes,
 //!   to every other session in its room that is not deafened, when its
 //!   track is the sender's and the sender is neither muted nor
@@ -108,6 +110,8 @@ struct Session {
     channel: Option<u64>,
     self_muted: bool,
     self_deafened: bool,
+    /// The video codecs of the last `JoinVoice`.
+    decode_codecs: Vec<i32>,
     track: Option<u32>,
 }
 
@@ -123,6 +127,8 @@ struct World {
     /// Who watches each video track, by session.
     subscribers: BTreeMap<u32, BTreeSet<u64>>,
     video_requests: BTreeMap<u64, VideoRequests>,
+    /// The video codecs of each `JoinVoice`, by member, in order.
+    joins: BTreeMap<u64, Vec<Vec<i32>>>,
     next_session: u64,
     next_track: u32,
     /// The sequence number of the last event.
@@ -209,6 +215,7 @@ impl World {
             channel_id: session.channel?,
             self_muted: session.self_muted,
             self_deafened: session.self_deafened,
+            decode_codecs: session.decode_codecs.clone(),
             ..VoiceState::default()
         })
     }
@@ -358,11 +365,26 @@ impl World {
                     self.refuse(session_id, id, StatusCode::NotFound);
                     return;
                 }
-                self.leave(session_id);
+                // A join of the room the session is in keeps its seat, its
+                // tracks and its subscriptions, and replaces its flags and
+                // codecs, as the real server does.
+                let here = self
+                    .sessions
+                    .get(&session_id)
+                    .is_some_and(|session| session.channel == Some(join.channel_id));
+                if !here {
+                    self.leave(session_id);
+                }
                 if let Some(session) = self.sessions.get_mut(&session_id) {
                     session.channel = Some(join.channel_id);
                     session.self_muted = join.self_muted;
                     session.self_deafened = join.self_deafened;
+                    session.decode_codecs.clone_from(&join.decode_codecs);
+                    let user_id = session.user_id;
+                    self.joins
+                        .entry(user_id)
+                        .or_default()
+                        .push(join.decode_codecs);
                 }
                 self.respond(session_id, id, None);
                 self.say_voice_state(session_id);
@@ -602,6 +624,7 @@ impl RoomServer {
             video: BTreeMap::new(),
             subscribers: BTreeMap::new(),
             video_requests: BTreeMap::new(),
+            joins: BTreeMap::new(),
             next_session: 70,
             next_track: 0,
             seq: 10,
@@ -758,6 +781,15 @@ impl RoomServer {
             .unwrap_or_default()
     }
 
+    /// The video codecs of each `JoinVoice` a member sent, in order.
+    pub fn joins(&self, user_id: u64) -> Vec<Vec<i32>> {
+        lock(&self.world)
+            .joins
+            .get(&user_id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
     /// The video tracks of a member, in the order they were published.
     pub fn video_tracks(&self, user_id: u64) -> Vec<Track> {
         lock(&self.world)
@@ -876,6 +908,7 @@ async fn accept(endpoint: Arc<ServerEndpoint>, world: Arc<Mutex<World>>, info: S
                                 channel: None,
                                 self_muted: false,
                                 self_deafened: false,
+                                decode_codecs: Vec::new(),
                                 track: None,
                             },
                         );

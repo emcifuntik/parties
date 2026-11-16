@@ -459,7 +459,12 @@ and temporal scalability. 2.0 sends single-layer video.
 Codec choice: `JoinVoice` lists the codecs the participant can decode, and
 the room's voice states carry them. A publisher picks a codec every current
 participant can decode, falling back to H.264, and may switch at a keyframe
-when the room's membership changes.
+when the room's membership changes. A participant whose codecs change while
+it is in a room (a hardware decoder found or lost) sends `JoinVoice` for the
+room it is in with the new list: the server keeps its seat, its tracks and
+its subscriptions, replaces its flags and codecs, and says so with
+`VoiceStateUpdated`. Such a `JoinVoice` counts against the same rate limit
+as any other.
 
 ### 6.4 Flow control rules carried over from 1.4
 

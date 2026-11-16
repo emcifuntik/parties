@@ -8,11 +8,11 @@ mod support;
 use std::sync::Arc;
 use std::time::Duration;
 
-use parties_encdec::{Backend, Platform, Registry};
+use parties_encdec::{Backend, Codec, CodecSet, Platform, Registry};
 use parties_proto::ids::TrackId;
 use parties_video::receive::DECODE_FAILURES_BEFORE_FALLBACK;
 use parties_video::{Codecs, ReceiveDrop, ReceiveStats};
-use support::doubles::{DoubleCounters, Script, ScriptedDecoderFactory};
+use support::doubles::{DoubleCounters, RelabelledEncoderFactory, Script, ScriptedDecoderFactory};
 use support::{
     LinkConfig, Session, Shown, codecs_with, collecting_receive, h264_send, software_codecs,
 };
@@ -139,6 +139,60 @@ fn a_software_decoder_is_never_left_out() {
     assert_eq!(receive.decoders_excluded, 0);
     assert_eq!(receive.decode_failures, counters.failures());
     assert!(shown.is_empty());
+}
+
+#[test]
+fn an_h265_stream_no_decoder_takes_is_undecodable_until_the_codec_changes() {
+    // The sender's "H.265" is OpenH264 relabelled; the receiver has the
+    // software decoders only, and none of them takes H.265: the machine
+    // whose hardware decoder went away.
+    let made = Arc::new(DoubleCounters::default());
+    let send_codecs = codecs_with(|registry| {
+        registry
+            .register_encoder(Box::new(RelabelledEncoderFactory {
+                counters: Arc::clone(&made),
+            }))
+            .expect("the backend is in the chain");
+    });
+    let mut send = h264_send(TrackId(35), 30, 1_500_000);
+    send.preferred_codec = Codec::H265;
+    send.allowed_codecs = CodecSet::of(Codec::H265).with(Codec::H264);
+    let mut session = Session::start(
+        send,
+        send_codecs,
+        collecting_receive(TrackId(35)),
+        software_codecs(),
+        LinkConfig::clean(35, 10_000),
+        SIZE,
+        60,
+    );
+    session.run_for(Duration::from_secs(2));
+    let receive = session.receive.stats();
+    println!("H.265: {receive:?}");
+    assert_eq!(session.receive.undecodable(), Some(Codec::H265));
+    assert_eq!(session.receive.input().undecodable(), Some(Codec::H265));
+    assert_eq!(receive.undecodable, Some(Codec::H265));
+    assert_eq!(receive.decoders_created, 0);
+    assert_eq!(receive.decoder, None);
+    assert!(receive.frames_received > 0, "{receive:?}");
+    assert!(receive.drops.get(ReceiveDrop::NoDecoder) > 0, "{receive:?}");
+    // Nothing is left out: there was nothing to leave out.
+    assert_eq!(receive.decoders_excluded, 0);
+    assert!(session.shown().is_empty(), "nothing is shown");
+
+    // The publisher goes on in H.264, as it does once the room is told
+    // that H.265 is withdrawn: a new encoder, which starts with a
+    // keyframe, and the stream decodes again.
+    session
+        .send
+        .set_codecs(Codec::H264, CodecSet::of(Codec::H264));
+    session.run_for(Duration::from_secs(3));
+    let (receive, shown) = finish(session, "H.265, then H.264");
+    assert_eq!(receive.undecodable, None);
+    assert_eq!(receive.decoder.map(|d| d.codec), Some(Codec::H264));
+    assert_eq!(made.created(), 2, "an encoder for each codec");
+    assert!(shown.len() >= 30, "{} shown", shown.len());
+    assert_shown_well(&shown, "after the switch");
 }
 
 #[test]

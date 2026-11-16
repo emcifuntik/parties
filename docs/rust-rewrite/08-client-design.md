@@ -545,11 +545,10 @@ Three things did not, and they decide what comes next for video:
   Foundation (H.264) and 13 ms with AMF on the machine's integrated
   Radeon (H.264), each picture equal to the software decoder's. AMF
   AV1 did not run: its test makes the stream with the AMF encoder on
-  the first adapter, which is the NVIDIA card here. Still open:
-  `VideoHost::system()` does not announce H.265
-  (there is no software H.265 decoder to fall back to); and the copies
-  go away only once the window can draw the decoder's textures
-  (section 6.4).
+  the first adapter, which is the NVIDIA card here. Since then
+  `VideoHost::system()` announces H.265 where a hardware decoder of it
+  can be made (section 5.3). Still open: the copies go away only once
+  the window can draw the decoder's textures (section 6.4).
 - **The sharer sees no preview** of a real capture: its frames are
   textures of another device than the window draws with (section 6.1).
   The tile is empty and a notice says so. Since then the screen source
@@ -617,6 +616,41 @@ lists what it can decode when it joins voice; the publisher chooses the best
 codec every current participant can decode in hardware, falls back to H.264,
 and may switch at a keyframe when the room changes. That removes the need for
 a software H.265 decoder.
+
+As built (2026-11-16, `parties_core::video::capability`): AV1 and H.264 are
+always announced (the software decoders take them); H.265 only once a probe
+has made a hardware decoder of it (`Registry::probe_hardware_decoder`, the
+software backends left out, the decoder dropped at once). Making a host
+probes nothing: the first probe runs on the blocking pool when a session is
+first in a voice room, and the answer holds for the run (no cache in the
+database: a probe costs about 80 ms, and a driver or a card may change
+between runs). When it finds one, the session tells its room again with a
+`JoinVoice` of the room it is in, which keeps its seat
+([03](03-protocol-v2.md) section 6.3), and `VideoControl::decode_codecs` lists
+H.265 for the next join. A watched H.265 stream for which no decoder can be
+made any more (the device was lost, the decoder's sessions are used up, the
+driver refuses it) is shown as "cannot be shown"
+(`WatchedStream::cannot_be_shown`) and withdraws H.265: the room is told
+without it, the publisher's pipeline makes a new encoder of the next codec,
+which starts with a keyframe, and the viewer decodes that. A withdrawn codec
+is probed again after 60 s, doubled after each withdrawal, and after three
+withdrawals it stays out for the run (`HARDWARE_CODEC_RETRY`,
+`MAX_HARDWARE_CODEC_WITHDRAWALS`), so it comes back at most twice. A refused
+announcement is sent again after `CODEC_ANNOUNCE_RETRY`. A publisher still
+prefers AV1 > H.265 > H.264 among what every viewer decodes, and a forced
+codec the room does not decode falls to the best one it does.
+
+The hardware tests of `parties-encdec` (`tests/decode_h265.rs`, 2026-11-16)
+decode an NVENC H.265 stream with NVDEC at 2160 lines (about 9 to 13 ms an
+access unit in a debug build, 46.8 dB from the source) and 1080 lines (2 to
+3 ms, 48.3 dB), with AMF on the integrated Radeon at both (13 ms and 5 ms,
+equal to NVDEC's pictures), and with Media Foundation at 1792 and 1080 lines
+(12 ms and 6 ms, equal to NVDEC's). The system H.265 transform, as Media
+Foundation is driven here (system memory, no Direct3D manager), takes every
+access unit of a 2160-line stream and gives no picture; that backend now
+refuses an H.265 stream above 3200 x 1792, so such a stream falls to the
+next decoder or is undecodable instead of freezing. The probe found NVDEC in
+75 to 86 ms.
 
 ### 5.4 The codec library: a Rust port of `encdec`
 
