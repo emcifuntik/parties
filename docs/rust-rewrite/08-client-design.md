@@ -1180,7 +1180,12 @@ has four parts, three of them pure:
   moves and leave three seconds after it stopped. Escape and the button
   of the bar go back into the window; so does the end of the stream, a
   move to another room and leaving the room. What the window reports of
-  itself while it fills the screen is not kept as its place.
+  itself while it fills the screen is not kept as its place. Seen in
+  the window on 2026-11-16: the button, the end of the share and Escape
+  each brought the window back to its place and size. Open: the
+  pointer stays visible (lurq has no hidden cursor), and a window that
+  did not have the focus when it went full screen stays behind the
+  windows above it.
 - **Sharing.** A row of the Stream menu stops a share that runs, and
   otherwise opens the share dialog, for which the engine lists what there
   is: screens, windows, cameras, or the test patterns of a client without
