@@ -1298,3 +1298,42 @@ passkey.
 
 These are targets to measure against the C++ client on the same hardware
 during Phases 2 and 3.
+
+### 9.1 First measurement (2026-11-16)
+
+One machine (32 logical processors, an NVIDIA RTX 5090), the server and
+two clients on it, a build with optimisation and with debug checks still
+on, windows of 1800 by 1125 pixels, `--audio none`. Processor time is in
+percent of one core over 15 to 25 seconds; the graphics card by kind of
+engine, from the system's counters. The shared screen showed the two
+windows, one of them the stream itself, so its picture kept changing.
+
+| What ran | Processor | Memory | GPU memory | Graphics card |
+|---|---|---|---|---|
+| Server, idle | 0.0% | 17 MB | 0 | idle |
+| Server, forwarding one stream to one viewer | 1.2% (1080 lines), 2.2% (1600 lines) | 18 MB | 0 | idle |
+| Client on Home, idle | 0.1% | 289 MB | 271 MB | idle |
+| Sharing a 2560x1600 screen at 1080 lines, 60 a second, own tile on show | 12.6% | 381 MB | 518 MB | 3D 6%, encode 21% |
+| The same at its own 1600 lines | 15.2% | 403 MB | 558 MB | 3D 4%, encode 34% |
+| Watching it at 1080 lines (NVDEC, 60 shown, decode 0.9 ms) | 17.7% | 453 MB | 767 MB | 3D 4%, decode 7% |
+| Watching it at 1600 lines (NVDEC, 59 shown, decode 2.3 ms) | 20.7% | 492 MB | 799 MB | 3D 3%, decode 11% |
+| Sharing with nobody watching and the own tile off screen, a still screen | 1.1% | 401 MB | 558 MB | encode 6% |
+
+What it says against the targets:
+
+- **Processor time is fine.** An idle client costs nothing to speak of,
+  and a stream of 60 pictures a second costs a fifth of one core on
+  either side, most of it the copies the window still needs (section
+  6.4).
+- **Memory is far over.** The target for watching one 1080p stream is
+  220 MB and 150 MB on the graphics card; measured are 453 MB and
+  767 MB. An idle window alone holds 289 MB and 271 MB, against 100 MB
+  for voice only. Nothing here has looked for where it goes yet.
+- **A watched stream is still received and decoded when the room is not
+  in view** (the viewer in a text channel: decode at 2% for a still
+  screen, the pictures not copied). The window keeps the stream it
+  opened as a wish while the user is in the room
+  (`route::video::wanted_stream`), so that it is there on the way back;
+  rule 5 of [02](02-target-architecture.md) section 10 wants nothing
+  decoded that nobody sees. Open: keep the stream's sound and stop its
+  pictures.
