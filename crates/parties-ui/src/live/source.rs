@@ -252,6 +252,10 @@ pub struct AudioData {
     /// How the user hears single members, by session and user id. Only
     /// what differs from the default is held.
     pub users: BTreeMap<(SessionKey, u64), UserAudio>,
+    /// How the user hears the sound of the stream a member shares, by
+    /// session and user id of that member: apart from their voice. Only
+    /// what differs from the default is held.
+    pub streams: BTreeMap<(SessionKey, u64), UserAudio>,
     /// The level of the microphone, between 0 (the bottom of the meter)
     /// and 1. It has its own path into the window; here it is what a whole
     /// projection carries so that it agrees with that path.
@@ -266,6 +270,7 @@ impl AudioData {
             input: DeviceState::default(),
             output: DeviceState::default(),
             users: BTreeMap::new(),
+            streams: BTreeMap::new(),
             level: 0.0,
         }
     }
@@ -278,6 +283,11 @@ impl AudioData {
             output: state.output.clone(),
             users: state
                 .users
+                .iter()
+                .map(|((session, user), audio)| ((SessionKey(session.get()), *user), *audio))
+                .collect(),
+            streams: state
+                .streams
                 .iter()
                 .map(|((session, user), audio)| ((SessionKey(session.get()), *user), *audio))
                 .collect(),
@@ -301,12 +311,22 @@ impl AudioData {
             state.wanted_name.clone_from(&set.wanted_name);
         }
         self.users.clone_from(&set.users);
+        self.streams.clone_from(&set.streams);
         self
     }
 
     /// How the user hears a member: what was set, or the default.
     pub fn user(&self, session: SessionKey, user: u64) -> UserAudio {
         self.users
+            .get(&(session, user))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// How the user hears the sound of the stream a member shares: what
+    /// was set, or the default.
+    pub fn stream(&self, session: SessionKey, user: u64) -> UserAudio {
+        self.streams
             .get(&(session, user))
             .copied()
             .unwrap_or_default()

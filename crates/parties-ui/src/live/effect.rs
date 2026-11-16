@@ -105,6 +105,20 @@ pub enum Effect {
         user: u64,
         muted: bool,
     },
+    /// How loud the sound of the stream one member shares is for the
+    /// user, between 0 and 2. It is apart from the member's voice.
+    SetStreamVolume {
+        session: SessionKey,
+        user: u64,
+        volume: f32,
+    },
+    /// Do not hear the sound of the stream one member shares, or hear it
+    /// again.
+    SetStreamMuted {
+        session: SessionKey,
+        user: u64,
+        muted: bool,
+    },
     /// Something of the chat of a channel. Boxed: a call of the chat is
     /// several times the size of the other effects.
     Chat(Box<ChatAsk>),
@@ -163,6 +177,8 @@ impl Effect {
                 | Self::SetMonitoring(_)
                 | Self::SetUserVolume { .. }
                 | Self::SetUserMuted { .. }
+                | Self::SetStreamVolume { .. }
+                | Self::SetStreamMuted { .. }
                 | Self::UpdateShare { .. }
                 | Self::WatchParties(_)
         ) || matches!(self, Self::Chat(ask) if ask.call.in_order())
@@ -179,6 +195,8 @@ impl Effect {
                 | Self::SetDevice { .. }
                 | Self::SetUserVolume { .. }
                 | Self::SetUserMuted { .. }
+                | Self::SetStreamVolume { .. }
+                | Self::SetStreamMuted { .. }
         )
     }
 }
@@ -310,6 +328,9 @@ pub struct ShareChange {
     pub fps: Option<u32>,
     pub bitrate_bps: Option<u32>,
     pub codec: Option<Codec>,
+    /// Whether the sound of what is shared goes with it: the engine starts
+    /// or stops its capture while the share runs.
+    pub audio: Option<bool>,
 }
 
 impl ShareChange {
@@ -335,6 +356,9 @@ impl ShareChange {
         }
         if let Some(codec) = self.codec {
             settings.codec = codec;
+        }
+        if let Some(audio) = self.audio {
+            settings.audio = audio;
         }
         settings
     }

@@ -269,8 +269,15 @@ pub struct StreamView {
     /// What it is: the screen or the camera of its owner, who may share
     /// both.
     pub source: StreamSource,
-    /// How loud its sound plays, in percent.
+    /// How loud its sound plays, in percent: 0 to
+    /// [`StreamView::VOLUME_MAX`], 100 as it was sent.
     pub volume: i32,
+    /// Whether the stream has sound the user can hear: a screen or a
+    /// window somebody else shares with its sound. Without it the volume
+    /// and the mute have nothing to act on.
+    pub has_sound: bool,
+    /// The user muted the sound of this stream for themselves.
+    pub muted: bool,
     /// The quality asked for, ready to show: "Source".
     pub quality: String,
     /// The diagnostics card is open.
@@ -283,6 +290,12 @@ pub struct StreamView {
     /// switch." Empty while nothing is wrong.
     pub problem: String,
     pub stats: StreamStats,
+}
+
+impl StreamView {
+    /// The loudest the sound of a stream plays, in percent: twice as it
+    /// was sent, as for a member's voice.
+    pub const VOLUME_MAX: i32 = 200;
 }
 
 /// The numbers of a stream as it arrives, ready to show.
@@ -315,7 +328,11 @@ pub struct RoomStream {
     /// What holds the stream below what its owner set, ready to show:
     /// "Sent at 1080p: the limit of your roles". Empty when nothing does,
     /// and for a stream of somebody else: only the one who shares is told.
+    /// A share whose sound could not be had says so here too: "Shared
+    /// without sound: it cannot be captured here".
     pub note: String,
+    /// The stream has sound: a screen or a window shared with it.
+    pub sound: bool,
     /// A recent frame, for the tile of the stream.
     pub preview: Option<Picture>,
 }

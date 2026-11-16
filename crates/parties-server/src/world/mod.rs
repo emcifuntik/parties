@@ -139,6 +139,10 @@ struct Track {
     width: u32,
     height: u32,
     subscribers: BTreeSet<SessionId>,
+    /// The subscribers that take the linked audio only
+    /// (`Subscribe::audio_only`): no frame of the track goes to them. A
+    /// subset of `subscribers`.
+    audio_only: BTreeSet<SessionId>,
 }
 
 /// A member who is connected, or was a moment ago.

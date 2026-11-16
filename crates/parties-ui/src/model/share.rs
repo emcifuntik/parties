@@ -22,6 +22,9 @@ pub struct SharePicker {
     pub share_audio: bool,
     /// Whose sound: "This window only".
     pub audio_scope: String,
+    /// The scope follows from what is shared and cannot be chosen: the
+    /// line says whose sound goes out, and is no list.
+    pub audio_scope_fixed: bool,
 }
 
 impl SharePicker {
@@ -127,6 +130,7 @@ mod tests {
             codec: String::new(),
             share_audio: true,
             audio_scope: String::new(),
+            audio_scope_fixed: false,
         };
         assert_eq!(picker.count_line(), "2 windows open");
         assert_eq!(picker.chosen().map(|source| source.id), Some(3));

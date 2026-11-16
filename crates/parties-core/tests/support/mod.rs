@@ -588,6 +588,13 @@ impl Client {
         Self::build(seed, config(), Some(audio), Some(saved), None)
     }
 
+    /// A client with synthetic audio devices and a video host of the
+    /// test's: one that shares a screen with its sound, or plays the
+    /// sound of a stream it watches.
+    pub fn with_audio_and_video(seed: u8, audio: VirtualBackend, video: VideoHost) -> Self {
+        Self::build(seed, config(), Some(audio), None, Some(video))
+    }
+
     fn build(
         seed: u8,
         config: EngineConfig,

@@ -59,10 +59,13 @@ pub struct ChatSeen {
 /// room.
 ///
 /// It stays the stream on show while the user looks elsewhere (a text
-/// channel, the settings of the party, Home, a window in the tray): it is
-/// watched only while its room is in view
-/// ([`wanted_stream`](super::route::wanted_stream)), and is there again,
-/// and watched again, when the user comes back.
+/// channel, the settings of the party, Home, a window in the tray), and
+/// it stays watched: its sound goes on. Its pictures are received only
+/// while its room is in view
+/// ([`wanted_stream`](super::route::wanted_stream)), and are there again
+/// when the user comes back. How loud its sound is, and whether the user
+/// muted it, is the engine's
+/// ([`AudioData::streams`](super::source::AudioData::streams)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StreamOnShow {
     /// Who shares it.
@@ -77,22 +80,17 @@ pub struct StreamOnShow {
     /// draws nothing but the stream
     /// ([`full_screen`](super::route::full_screen)).
     pub fullscreen: bool,
-    /// How loud its sound plays, in percent, as the slider of the stream
-    /// holds it. Nothing plays the sound of a stream yet: the number is
-    /// the window's own.
-    pub volume: i32,
 }
 
 impl StreamOnShow {
-    /// The stream `kind` of `owner` as it comes on show: at full volume,
-    /// in the window, with its diagnostics card closed.
+    /// The stream `kind` of `owner` as it comes on show: in the window,
+    /// with its diagnostics card closed.
     pub const fn new(owner: u64, kind: VideoKind) -> Self {
         Self {
             owner,
             kind,
             diagnostics: false,
             fullscreen: false,
-            volume: 100,
         }
     }
 }
@@ -746,12 +744,9 @@ impl ViewState {
         {
             self.crop = Some(crop.at(zoom, center));
         }
-        // The slider of the stream on show.
-        if now.stream_volume != seen.stream_volume
-            && let (Some(shown), Some(volume)) = (&mut self.stream, now.stream_volume)
-        {
-            shown.volume = volume;
-        }
+        // The slider of the stream on show holds what the engine has: a
+        // slider that moved is set of the engine
+        // (`route::slider_settings`), not kept here.
         if now.renaming != seen.renaming
             && let (Some(text), Some(shown)) = (&mut self.renaming, &now.renaming)
         {

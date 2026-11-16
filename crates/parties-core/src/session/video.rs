@@ -86,11 +86,39 @@
 //! its backoff, leaves as a datagram, at most as many of a session as the
 //! protocol allows (4 a second): one over that is not sent, and the
 //! pipeline asks again.
+//!
+//! # The sound of a share
+//!
+//! A screen or a window is shared with its sound when its settings say so
+//! ([`ShareSettings::audio`]). Once the share is live, the capture of the
+//! platform is started on the blocking pool
+//! (`parties_video::stream_audio`); once that runs, the server is asked
+//! for a `ScreenAudio` track linked to the share's; once that is there, a
+//! thread encodes what the capture delivers ([`crate::video::sound`]) and
+//! this task sends each packet as an audio datagram, through the gate the
+//! voice goes through. The sound ends with the share, with the setting
+//! (which may change while the share runs), and when the server refuses
+//! or ends its track. A share goes on without sound it cannot have, and
+//! its row says why ([`ShareSound::Unavailable`]). Each attempt has a
+//! number, so that the answer to one that was given up changes nothing.
+//!
+//! # What a subscription carries
+//!
+//! Watching a stream is the user's choice; whether its pictures are wanted
+//! is the caller's ([`VideoCommand::Pictures`]). A watched stream whose
+//! pictures are off has no receive pipeline, and the server is asked for
+//! its sound alone (`Subscribe::audio_only`), or for nothing when it has
+//! no sound to play ([`crate::video::watch::carried`]): the sound of a
+//! stream goes on while nobody sees it, and a stream nobody sees or hears
+//! costs nothing. The requests that change this are not waited for; one
+//! the server says to send later is sent later only while it is still
+//! what the stream is to carry.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use parties_audio::ring::AudioPacket;
 use parties_encdec::CodecSet;
 use parties_media::{ConnectionStatsSample, TokenBucket, VIDEO_ADAPT_MIN_BITRATE};
 use parties_perm::LimitKind;
@@ -103,7 +131,9 @@ use parties_proto::v2::{self, Response, TrackKind, client_frame::Body, event, re
 use parties_transport::{Connection, IncomingStreamError, IncomingVideoFrame, StreamError};
 use parties_video::clock::now_us;
 use parties_video::send::CAMERA_MIN_BITRATE_BPS;
-use parties_video::stream_audio::{StreamAudioCapture, StreamAudioScope};
+use parties_video::stream_audio::{
+    StreamAudioCapture, StreamAudioError, StreamAudioScope, StreamAudioSource, stream_audio_queue,
+};
 use parties_video::{
     FrameTransport, KeyframeRequestSink, OutgoingFrame, ReceiveConfig, ReceiveInput,
     ReceivePipeline, SendConfig, SendPipeline, StartError,
@@ -118,8 +148,9 @@ use crate::limits::{
     ANNOUNCE_RETRY, GIVE_BACK_RETRY_MAX, GIVE_BACK_RETRY_MIN, LIMIT_EVIDENCE_KEPT,
     LIMIT_EVIDENCE_WINDOW, LIMIT_REASON_WAIT, MAX_COUNTED_FRAMES, MAX_COUNTED_VIEWERS,
     MAX_FRAMES_IN_FLIGHT, MAX_GIVE_BACK_ATTEMPTS, MAX_INCOMING_FRAMES, MAX_QUEUED_VIDEO_REQUESTS,
-    MAX_STREAM_ROWS, MAX_WATCHED_STREAMS, VIDEO_DIAGNOSTICS_INTERVAL, VIDEO_EGRESS_QUEUE,
-    VIDEO_FRAME_TIMEOUT, VIDEO_HEADER_TIMEOUT, VIDEO_INGRESS_BYTES, VIDEO_SEND_TIMEOUT,
+    MAX_STREAM_ROWS, MAX_WATCHED_STREAMS, STREAM_AUDIO_SEND_BATCH, STREAM_AUDIO_SEND_QUEUE,
+    VIDEO_DIAGNOSTICS_INTERVAL, VIDEO_EGRESS_QUEUE, VIDEO_FRAME_TIMEOUT, VIDEO_HEADER_TIMEOUT,
+    VIDEO_INGRESS_BYTES, VIDEO_SEND_TIMEOUT,
 };
 use crate::state::{Change, Row, Table};
 use crate::video::backoff::{Evidence, LimitBackoff, ServerReason, Step, StoppedFrame, classify};
@@ -128,11 +159,14 @@ use crate::video::share::{
     Phase, Published, ShareMachine, Started, Stopped, apply_limits, codec_of_wire, codecs_to_wire,
     encode_box, preferred_codec, room_codecs,
 };
-use crate::video::watch::{Added, RouteTable, Routed, WatchRefusal, WatchSet, Watching};
+use crate::video::sound::{SoundCounters, SoundSender};
+use crate::video::watch::{
+    Added, Carried, RouteTable, Routed, WatchRefusal, WatchSet, Watching, carried,
+};
 use crate::video::{
     AppliedSettings, PreviewSlot, SentStream, Share, ShareCeiling, ShareEnd, ShareKind, SharePhase,
-    SharePreview, ShareSettings, ShareSource, VideoCounters, VideoDiagnostics, VideoError,
-    VideoFrames, VideoHost, VideoStream, WatchState, WatchedStream,
+    SharePreview, ShareSettings, ShareSound, ShareSource, SoundProblem, VideoCounters,
+    VideoDiagnostics, VideoError, VideoFrames, VideoHost, VideoStream, WatchState, WatchedStream,
 };
 
 /// Where the answer to a video command goes.
@@ -158,6 +192,12 @@ pub(crate) enum VideoCommand {
     Watch { track_id: u32, reply: VideoReply },
     /// Stop watching a stream.
     Unwatch { track_id: u32, reply: VideoReply },
+    /// Turn the pictures of a watched stream off or on.
+    Pictures {
+        track_id: u32,
+        pictures: bool,
+        reply: VideoReply,
+    },
 }
 
 /// Takes a lock that only guards plain data. A panic while it was held
@@ -197,6 +237,11 @@ struct Counters {
     keyframe_requests_unknown: AtomicU64,
     keyframe_requests_sent: AtomicU64,
     keyframe_requests_limited: AtomicU64,
+    sound_packets_sent: AtomicU64,
+    /// Packets of a share's sound this task took and did not send. What
+    /// the encoding thread could not hand over is in [`SoundCounters`].
+    sound_packets_withheld: AtomicU64,
+    sound: Arc<SoundCounters>,
 }
 
 fn bump(counter: &AtomicU64) {
@@ -226,6 +271,10 @@ impl Counters {
             keyframe_requests_unknown: read(&self.keyframe_requests_unknown),
             keyframe_requests_sent: read(&self.keyframe_requests_sent),
             keyframe_requests_limited: read(&self.keyframe_requests_limited),
+            sound_packets_sent: read(&self.sound_packets_sent),
+            sound_packets_unsent: read(&self.sound_packets_withheld)
+                .saturating_add(read(&self.sound.shed)),
+            sound_frames_dropped: read(&self.sound.dropped_frames),
         }
     }
 }
@@ -664,14 +713,50 @@ struct Link {
 pub(crate) struct Running {
     pipeline: SendPipeline,
     preview: Arc<PreviewSlot>,
-    audio: Option<Box<dyn StreamAudioCapture>>,
 }
 
-/// How a start job ended.
-pub(crate) struct JobDone {
-    kind: ShareKind,
-    generation: u64,
-    result: Result<Running, VideoError>,
+/// A capture of a share's sound that runs, and the end of its queue the
+/// encoder reads.
+pub(crate) struct Captured {
+    capture: Box<dyn StreamAudioCapture>,
+    source: StreamAudioSource,
+}
+
+/// How a job of the blocking pool ended.
+pub(crate) enum JobDone {
+    /// The start of a share: its source is open and its pipeline runs, or
+    /// not.
+    Share {
+        kind: ShareKind,
+        generation: u64,
+        result: Result<Running, VideoError>,
+    },
+    /// The start of the capture of a share's sound.
+    Sound {
+        kind: ShareKind,
+        attempt: u64,
+        result: Result<Captured, StreamAudioError>,
+    },
+}
+
+/// The sound of a share. See the module documentation.
+enum Sound {
+    /// None: not asked for, given up, or it could not be had
+    /// ([`ShareSlot::sound_problem`]).
+    Off,
+    /// The capture is being started on the blocking pool.
+    Starting { attempt: u64 },
+    /// The capture runs and the server is asked for the track.
+    Publishing { attempt: u64, captured: Captured },
+    /// Packets flow.
+    Live {
+        track: u32,
+        /// Whether the mirror has listed the track: one that is listed
+        /// and then is not was ended by the server.
+        listed: bool,
+        capture: Box<dyn StreamAudioCapture>,
+        sender: SoundSender,
+    },
 }
 
 /// What a send pipeline was last told, so that it is told only what
@@ -719,6 +804,10 @@ struct ShareSlot {
     /// then is not was ended by the server.
     listed: bool,
     told: Option<Told>,
+    /// The sound of the share.
+    sound: Sound,
+    /// Why the share goes without the sound its settings ask for.
+    sound_problem: Option<SoundProblem>,
 }
 
 /// An answer to a caller, held until the state it is about is published.
@@ -746,6 +835,18 @@ impl ShareSlot {
             retry_at: None,
             listed: false,
             told: None,
+            sound: Sound::Off,
+            sound_problem: None,
+        }
+    }
+
+    /// Where the sound of the share stands, for its row.
+    fn sound_state(&self) -> ShareSound {
+        match (&self.sound, &self.sound_problem) {
+            (Sound::Live { .. }, _) => ShareSound::On,
+            (Sound::Starting { .. } | Sound::Publishing { .. }, _) => ShareSound::Starting,
+            (Sound::Off, Some(problem)) => ShareSound::Unavailable(problem.clone()),
+            (Sound::Off, None) => ShareSound::Off,
         }
     }
 }
@@ -763,7 +864,10 @@ struct Seen {
 
 /// A stream the session watches.
 struct Watch {
-    pipeline: ReceivePipeline,
+    /// The receive pipeline, while the pictures are wanted.
+    pipeline: Option<ReceivePipeline>,
+    /// What the server was last asked to send of the stream.
+    asked: Carried,
     /// The caller that waits for the subscription.
     reply: Option<VideoReply>,
 }
@@ -772,13 +876,34 @@ struct Watch {
 pub(crate) struct SessionVideo {
     slots: [ShareSlot; 2],
     watches: WatchSet,
-    /// The receive pipelines by track: one per entry of `watches`.
+    /// What runs for each watched stream, by track: one per entry of
+    /// `watches`.
     pipelines: BTreeMap<u32, Watch>,
+    /// Counts the changes of the set of watched streams: the voice routes
+    /// the sound of the watched streams, and builds its routes again when
+    /// this moves.
+    watched_generation: u64,
     ingress: Arc<Ingress>,
     counters: Arc<Counters>,
-    /// The start jobs under way: at most one per share that is starting,
+    /// The jobs under way on the blocking pool: at most one per share
+    /// that is starting and one per capture of a share's sound that is,
     /// and those of shares that ended meanwhile.
     pub(super) jobs: JoinSet<JobDone>,
+    /// The attempts to give a share its sound, counted.
+    sound_attempts: u64,
+    /// Where the threads that encode the sound of the shares put their
+    /// packets, and where this task takes them: at most
+    /// [`STREAM_AUDIO_SEND_QUEUE`].
+    sound_tx: mpsc::Sender<AudioPacket>,
+    pub(super) sound_rx: mpsc::Receiver<AudioPacket>,
+    /// The requests for the tracks of the shares' sound that leave at the
+    /// end of the round, with the share and the attempt each is of: at
+    /// most one per share.
+    sound_requests: Vec<(ShareKind, u64, Body)>,
+    /// The volumes and mutes of the engine's audio the video was last
+    /// brought in line with (a number that changes when they do): a
+    /// stream whose sound is muted is not asked for its sound.
+    pub(super) users_seen: u64,
     /// Told when a share's encoder makes frames of a format that is not
     /// announced.
     pub(super) wake: Arc<Notify>,
@@ -809,13 +934,20 @@ pub(crate) struct SessionVideo {
 
 impl SessionVideo {
     pub(crate) fn new() -> Self {
+        let (sound_tx, sound_rx) = mpsc::channel(STREAM_AUDIO_SEND_QUEUE);
         Self {
             slots: [ShareSlot::new(), ShareSlot::new()],
             watches: WatchSet::new(MAX_WATCHED_STREAMS),
             pipelines: BTreeMap::new(),
+            watched_generation: 0,
             ingress: Arc::default(),
             counters: Arc::default(),
             jobs: JoinSet::new(),
+            sound_attempts: 0,
+            sound_tx,
+            sound_rx,
+            sound_requests: Vec::new(),
+            users_seen: 0,
             wake: Arc::new(Notify::new()),
             link: None,
             channel: None,
@@ -866,6 +998,68 @@ impl SessionVideo {
             self.requests.push((body, 0));
         }
     }
+
+    /// The streams the session watches, by the track of their pictures,
+    /// and a number that changes whenever that set does: what the voice
+    /// routes the sound of.
+    pub(super) fn watched(&self) -> (u64, impl Iterator<Item = u32> + '_) {
+        (self.watched_generation, self.watches.tracks())
+    }
+
+    /// Asks the server for what a watched stream is to carry now, when
+    /// that is not what it was last asked for. A request for the stream
+    /// that still waits to be sent is overtaken: it leaves the queue.
+    fn carry(&mut self, track_id: u32, wanted: Carried) {
+        let Some(watch) = self.pipelines.get_mut(&track_id) else {
+            return;
+        };
+        if watch.asked == wanted {
+            return;
+        }
+        watch.asked = wanted;
+        self.forget_carry(track_id);
+        self.tell(match wanted {
+            Carried::Pictures | Carried::Sound => Body::Subscribe(v2::Subscribe {
+                track_id,
+                audio_only: wanted == Carried::Sound,
+            }),
+            Carried::Nothing => Body::Unsubscribe(v2::Unsubscribe { track_id }),
+        });
+    }
+
+    /// Takes the requests about the subscription of a stream out of the
+    /// queues: something newer is to be said.
+    fn forget_carry(&mut self, track_id: u32) {
+        let about = |body: &Body| match body {
+            Body::Subscribe(subscribe) => subscribe.track_id == track_id,
+            Body::Unsubscribe(unsubscribe) => unsubscribe.track_id == track_id,
+            _ => false,
+        };
+        self.requests.retain(|(body, _)| !about(body));
+        self.retries.retain(|(_, body, _)| !about(body));
+    }
+
+    /// Whether a request about a subscription is no longer what its
+    /// stream is to carry: sent again it would undo what was asked since.
+    fn carry_overtaken(&self, body: &Body) -> bool {
+        match body {
+            Body::Subscribe(subscribe) => {
+                let asked = if subscribe.audio_only {
+                    Carried::Sound
+                } else {
+                    Carried::Pictures
+                };
+                self.pipelines
+                    .get(&subscribe.track_id)
+                    .is_none_or(|watch| watch.asked != asked)
+            }
+            Body::Unsubscribe(unsubscribe) => self
+                .pipelines
+                .get(&unsubscribe.track_id)
+                .is_some_and(|watch| watch.asked != Carried::Nothing),
+            _ => false,
+        }
+    }
 }
 
 /// The kind of track a share is published as.
@@ -904,7 +1098,6 @@ const fn audio_scope(source: &ShareSource) -> Option<StreamAudioScope> {
 struct StartJob {
     host: Arc<VideoHost>,
     source: ShareSource,
-    settings: ShareSettings,
     config: SendConfig,
     egress: Egress,
 }
@@ -930,17 +1123,20 @@ impl StartJob {
             StartError::Source(error) => VideoError::Source(error),
             StartError::Thread(error) => VideoError::Pipeline(error.to_string()),
         })?;
-        // A share goes on without its sound when that cannot be captured.
-        let audio = match (&self.host.stream_audio, audio_scope(&self.source)) {
-            (Some(provider), Some(scope)) if self.settings.audio => provider.start(scope).ok(),
-            _ => None,
-        };
-        Ok(Running {
-            pipeline,
-            preview,
-            audio,
-        })
+        Ok(Running { pipeline, preview })
     }
+}
+
+/// Starts the capture of a share's sound. Runs on the blocking pool: a
+/// platform may take its time to activate a capture.
+fn start_capture(host: &VideoHost, scope: StreamAudioScope) -> Result<Captured, StreamAudioError> {
+    let provider = host
+        .stream_audio
+        .as_ref()
+        .ok_or(StreamAudioError::Unsupported)?;
+    let (sink, source) = stream_audio_queue();
+    let capture = provider.start(scope, sink)?;
+    Ok(Captured { capture, source })
 }
 
 impl SessionTask {
@@ -973,6 +1169,7 @@ impl SessionTask {
         self.video.channel = None;
         self.video.requests.clear();
         self.video.retries.clear();
+        self.video.sound_requests.clear();
         self.video.moving = false;
         self.video_rows(None);
         self.video_report(true);
@@ -1002,7 +1199,8 @@ impl SessionTask {
             | VideoCommand::Update { reply, .. }
             | VideoCommand::Stop { reply, .. }
             | VideoCommand::Watch { reply, .. }
-            | VideoCommand::Unwatch { reply, .. }) = command;
+            | VideoCommand::Unwatch { reply, .. }
+            | VideoCommand::Pictures { reply, .. }) = command;
             self.video
                 .answers
                 .push((reply, Err(VideoError::NotConnected)));
@@ -1033,8 +1231,18 @@ impl SessionTask {
                 let unwatched = self.video_unwatch(track_id);
                 self.video.answers.push((reply, unwatched));
             }
+            VideoCommand::Pictures {
+                track_id,
+                pictures,
+                reply,
+            } => {
+                let set = self.video_pictures(track_id, pictures);
+                self.video.answers.push((reply, set));
+            }
         }
         self.video.stale = true;
+        // The voice routes the sound of what is watched.
+        self.media_stale = true;
     }
 
     /// The limits the server applies to the member in the room.
@@ -1075,6 +1283,7 @@ impl SessionTask {
         slot.server_reason = None;
         slot.reply = Some(reply);
         slot.listed = false;
+        slot.sound_problem = None;
         // No codec and no size yet: the encoder does not exist. The
         // announcement follows with its first frame.
         let publish = Body::PublishTrack(v2::PublishTrack {
@@ -1097,16 +1306,21 @@ impl SessionTask {
             return Err(VideoError::NotSharing);
         }
         let applied = apply_limits(&settings, &limits).map_err(VideoError::Limit)?;
+        let mut sound_changed = false;
         if let Some((_, current)) = &mut slot.wanted {
-            // Whether the sound goes with the share was decided when it
-            // started.
-            *current = ShareSettings {
-                audio: current.audio,
-                ..settings
-            };
+            sound_changed = current.audio != settings.audio;
+            *current = settings;
         }
         slot.applied = applied;
         self.video_tell_pipeline(kind);
+        if sound_changed {
+            if settings.audio {
+                self.video_sound_begin(kind);
+            } else {
+                self.video_sound_end(kind, true);
+                self.video.slots[kind.index()].sound_problem = None;
+            }
+        }
         Ok(())
     }
 
@@ -1150,29 +1364,17 @@ impl SessionTask {
                 budget: Arc::clone(&link.keyframe_budget),
                 counters: Arc::clone(&self.video.counters),
             };
-            let host = self.shared.video.host();
-            // Two threads; neither a device nor a decoder yet.
-            let pipeline = ReceivePipeline::start(
-                ReceiveConfig::new(TrackId(track_id)),
-                host.codecs.clone(),
-                Box::new(sink),
-            )
-            .map_err(|error| {
-                self.video.watches.remove(track_id);
-                VideoError::Pipeline(error.to_string())
-            })?;
             // The route is there before the server is asked: its first
             // frame may come before its answer.
-            lock(&self.video.ingress.routes).watch(track_id, pipeline.input());
-            self.shared.video.set_frames(
-                self.id,
-                track_id,
-                VideoFrames::received_from(pipeline.latest()),
-            );
+            let pipeline = self.video_receive(track_id, sink).inspect_err(|_| {
+                self.video.watches.remove(track_id);
+            })?;
+            self.video.watched_generation = self.video.watched_generation.wrapping_add(1);
             self.video.pipelines.insert(
                 track_id,
                 Watch {
-                    pipeline,
+                    pipeline: Some(pipeline),
+                    asked: Carried::Pictures,
                     reply: None,
                 },
             );
@@ -1186,7 +1388,10 @@ impl SessionTask {
                 if let Some(watch) = self.video.pipelines.get_mut(&track_id) {
                     watch.reply = Some(reply);
                 }
-                let subscribe = Body::Subscribe(v2::Subscribe { track_id });
+                let subscribe = Body::Subscribe(v2::Subscribe {
+                    track_id,
+                    audio_only: false,
+                });
                 self.send(
                     live,
                     subscribe,
@@ -1197,14 +1402,117 @@ impl SessionTask {
         }
     }
 
+    /// Starts the receive pipeline of a watched stream, routes the frames
+    /// of its track to it and hands its picture slot out.
+    fn video_receive(
+        &self,
+        track_id: u32,
+        sink: KeyframeSink,
+    ) -> Result<ReceivePipeline, VideoError> {
+        let host = self.shared.video.host();
+        // Two threads; neither a device nor a decoder yet.
+        let pipeline = ReceivePipeline::start(
+            ReceiveConfig::new(TrackId(track_id)),
+            host.codecs.clone(),
+            Box::new(sink),
+        )
+        .map_err(|error| VideoError::Pipeline(error.to_string()))?;
+        lock(&self.video.ingress.routes).watch(track_id, pipeline.input());
+        self.shared.video.set_frames(
+            self.id,
+            track_id,
+            VideoFrames::received_from(pipeline.latest()),
+        );
+        Ok(pipeline)
+    }
+
     fn video_unwatch(&mut self, track_id: u32) -> Result<(), VideoError> {
         if !self.video.watches.remove(track_id) {
             return Err(VideoError::NoSuchStream);
         }
+        let subscribed = self
+            .video
+            .pipelines
+            .get(&track_id)
+            .is_some_and(|watch| watch.asked != Carried::Nothing);
         self.video_drop_watch(track_id);
-        self.video
-            .tell(Body::Unsubscribe(v2::Unsubscribe { track_id }));
+        self.video.forget_carry(track_id);
+        // A stream that was held without a subscription has none to end.
+        if subscribed {
+            self.video
+                .tell(Body::Unsubscribe(v2::Unsubscribe { track_id }));
+        }
         Ok(())
+    }
+
+    /// Turns the pictures of a watched stream off or on. The watching, and
+    /// with it the sound, stays as it is.
+    fn video_pictures(&mut self, track_id: u32, pictures: bool) -> Result<(), VideoError> {
+        let has = self
+            .video
+            .pipelines
+            .get(&track_id)
+            .ok_or(VideoError::NoSuchStream)?
+            .pipeline
+            .is_some();
+        if has == pictures {
+            return Ok(());
+        }
+        if pictures {
+            let link = self.video.link.as_ref().ok_or(VideoError::NotConnected)?;
+            let sink = KeyframeSink {
+                connection: link.connection.clone(),
+                budget: Arc::clone(&link.keyframe_budget),
+                counters: Arc::clone(&self.video.counters),
+            };
+            // A new pipeline and a new slot: what was shown before the
+            // pictures went is never shown as if it were live, and the
+            // pipeline asks for the keyframe it starts from.
+            let pipeline = self.video_receive(track_id, sink)?;
+            if let Some(watch) = self.video.pipelines.get_mut(&track_id) {
+                watch.pipeline = Some(pipeline);
+            }
+        } else {
+            lock(&self.video.ingress.routes).unwatch(track_id);
+            self.shared.video.clear_frames(self.id, track_id);
+            let pipeline = self
+                .video
+                .pipelines
+                .get_mut(&track_id)
+                .and_then(|watch| watch.pipeline.take());
+            if let Some(pipeline) = pipeline {
+                self.video_retire(pipeline);
+                // The diagnostics say nothing of a stream that is not
+                // decoded any more.
+                self.video_report(true);
+            }
+        }
+        self.video_carry();
+        Ok(())
+    }
+
+    /// Asks the server for what each watched stream is to carry now: its
+    /// frames, its sound alone, or nothing
+    /// ([`crate::video::watch::carried`]).
+    fn video_carry(&mut self) {
+        let muted = self.shared.audio.muted_streams(self.id);
+        let wanted: Vec<(u32, Carried)> = self
+            .video
+            .pipelines
+            .iter()
+            .map(|(track_id, watch)| {
+                let stream = self.state.streams.get(*track_id);
+                let has_sound = stream.is_some_and(|stream| stream.audio_track.is_some());
+                let sound_muted = stream.is_some_and(|stream| muted.contains(&stream.user_id));
+                (
+                    *track_id,
+                    carried(watch.pipeline.is_some(), has_sound, sound_muted),
+                )
+            })
+            .collect();
+        for (track_id, wanted) in wanted {
+            self.video.carry(track_id, wanted);
+        }
     }
 
     // -----------------------------------------------------------------
@@ -1304,7 +1612,6 @@ impl SessionTask {
                 ..SendConfig::new(TrackId(track))
             },
             source,
-            settings,
             egress: Egress {
                 frames,
                 announcement,
@@ -1312,7 +1619,7 @@ impl SessionTask {
             },
         };
         self.video.jobs.spawn_blocking_on(
-            move || JobDone {
+            move || JobDone::Share {
                 kind,
                 generation,
                 result: job.run(),
@@ -1342,14 +1649,33 @@ impl SessionTask {
                         .tell(Body::UnpublishTrack(v2::UnpublishTrack { track_id: track }));
                     self.video_end_slot(kind, Some(track), None);
                 }
+                // A share that waits for the capture of its sound goes on
+                // without it.
+                let slot = &mut self.video.slots[kind.index()];
+                if matches!(slot.sound, Sound::Starting { .. }) && self.video.jobs.is_empty() {
+                    slot.sound = Sound::Off;
+                    slot.sound_problem = Some(SoundProblem::Capture(StreamAudioError::Failed(
+                        "the capture did not start".into(),
+                    )));
+                }
             }
             return;
         };
-        let JobDone {
-            kind,
-            generation,
-            result,
-        } = done;
+        let (kind, generation, result) = match done {
+            JobDone::Share {
+                kind,
+                generation,
+                result,
+            } => (kind, generation, result),
+            JobDone::Sound {
+                kind,
+                attempt,
+                result,
+            } => {
+                self.video_sound_captured(kind, attempt, result);
+                return;
+            }
+        };
         let slot = &mut self.video.slots[kind.index()];
         match (slot.machine.started(generation, result.is_ok()), result) {
             (Started::Live { track }, Ok(running)) => {
@@ -1362,6 +1688,8 @@ impl SessionTask {
                 self.video.answer_share(kind, Ok(()));
                 // What changed while the source opened.
                 self.video_tell_pipeline(kind);
+                // The share is live: its sound may start.
+                self.video_sound_begin(kind);
             }
             (Started::Failed { track }, Err(error)) => {
                 self.video.answer_share(kind, Err(error));
@@ -1373,6 +1701,221 @@ impl SessionTask {
             // started is nobody's.
             (_, Ok(running)) => self.video_retire(running),
             (_, Err(_)) => {}
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // The sound of a share
+    // -----------------------------------------------------------------
+
+    /// Starts to give a live share its sound, when its settings ask for
+    /// it and it has none: the capture is started on the blocking pool.
+    fn video_sound_begin(&mut self, kind: ShareKind) {
+        let host = self.shared.video.host();
+        let slot = &mut self.video.slots[kind.index()];
+        let Some((source, settings)) = &slot.wanted else {
+            return;
+        };
+        if !settings.audio
+            || !matches!(slot.sound, Sound::Off)
+            || !matches!(slot.machine.phase(), Phase::Live { .. })
+        {
+            return;
+        }
+        // A camera has no sound to capture: nothing is missing.
+        let Some(scope) = audio_scope(source) else {
+            return;
+        };
+        if host.stream_audio.is_none() {
+            slot.sound_problem = Some(SoundProblem::NoCapture);
+            return;
+        }
+        slot.sound_problem = None;
+        self.video.sound_attempts = self.video.sound_attempts.wrapping_add(1);
+        let attempt = self.video.sound_attempts;
+        slot.sound = Sound::Starting { attempt };
+        self.video.jobs.spawn_blocking_on(
+            move || JobDone::Sound {
+                kind,
+                attempt,
+                result: start_capture(&host, scope),
+            },
+            &self.shared.runtime,
+        );
+    }
+
+    /// The capture of a share's sound started, or did not. With a capture
+    /// the server is asked for the track of the sound.
+    fn video_sound_captured(
+        &mut self,
+        kind: ShareKind,
+        attempt: u64,
+        result: Result<Captured, StreamAudioError>,
+    ) {
+        let connected = self.video.link.is_some();
+        let slot = &mut self.video.slots[kind.index()];
+        let current = matches!(slot.sound, Sound::Starting { attempt: at } if at == attempt);
+        let (true, true, Some(track)) = (current, connected, slot.machine.track()) else {
+            // The share ended, or its sound was turned off, while the
+            // capture started: what started is nobody's.
+            if let Ok(captured) = result {
+                self.video_retire(captured);
+            }
+            return;
+        };
+        match result {
+            Ok(captured) => {
+                slot.sound = Sound::Publishing { attempt, captured };
+                let publish = Body::PublishTrack(v2::PublishTrack {
+                    kind: TrackKind::ScreenAudio as i32,
+                    linked_track_id: track,
+                    ..v2::PublishTrack::default()
+                });
+                // A job ends where the wire is not at hand: the request
+                // leaves at the end of the round. At most one per share
+                // waits here.
+                self.video.sound_requests.push((kind, attempt, publish));
+            }
+            Err(error) => {
+                tracing::warn!(session = self.id.get(), %error, "the sound of a share cannot be captured");
+                slot.sound = Sound::Off;
+                slot.sound_problem = Some(SoundProblem::Capture(error));
+            }
+        }
+    }
+
+    /// The server answered the `PublishTrack` of a share's sound.
+    pub(super) fn video_sound_published(
+        &mut self,
+        kind: ShareKind,
+        attempt: u64,
+        result: Result<Response, RequestError>,
+    ) {
+        self.video.stale = true;
+        let track = match &result {
+            Ok(Response {
+                payload: Some(Payload::PublishTrack(published)),
+                ..
+            }) => published.track.as_ref().map(|track| track.id),
+            Ok(_) | Err(_) => None,
+        };
+        let slot = &mut self.video.slots[kind.index()];
+        let captured = match core::mem::replace(&mut slot.sound, Sound::Off) {
+            Sound::Publishing {
+                attempt: at,
+                captured,
+            } if at == attempt => captured,
+            other => {
+                // The answer to an attempt that was given up: its track,
+                // if it got one, goes back.
+                slot.sound = other;
+                if let Some(track_id) = track {
+                    self.video
+                        .tell(Body::UnpublishTrack(v2::UnpublishTrack { track_id }));
+                }
+                return;
+            }
+        };
+        let Some(track) = track else {
+            tracing::warn!(
+                session = self.id.get(),
+                error = ?result.err(),
+                "the server refused the sound of a share"
+            );
+            slot.sound_problem = Some(SoundProblem::Refused);
+            self.video_retire(captured);
+            return;
+        };
+        let Captured { capture, source } = captured;
+        match SoundSender::start(
+            track,
+            source,
+            self.video.sound_tx.clone(),
+            Arc::clone(&self.video.counters.sound),
+        ) {
+            Ok(sender) => {
+                slot.sound = Sound::Live {
+                    track,
+                    listed: false,
+                    capture,
+                    sender,
+                };
+            }
+            Err(error) => {
+                tracing::warn!(session = self.id.get(), %error, "the sound of a share cannot be encoded");
+                slot.sound_problem = Some(SoundProblem::Encoder(error));
+                self.video_retire(capture);
+                self.video
+                    .tell(Body::UnpublishTrack(v2::UnpublishTrack { track_id: track }));
+            }
+        }
+    }
+
+    /// Ends the sound of a share: its capture and its encoder stop. With
+    /// `give_back` its track is given back too; a share that ends takes
+    /// the track of its sound with it at the server.
+    fn video_sound_end(&mut self, kind: ShareKind, give_back: bool) {
+        let slot = &mut self.video.slots[kind.index()];
+        match core::mem::replace(&mut slot.sound, Sound::Off) {
+            Sound::Off | Sound::Starting { .. } => {}
+            // The answer finds the attempt gone and gives the track back.
+            Sound::Publishing { captured, .. } => self.video_retire(captured),
+            Sound::Live {
+                track,
+                mut capture,
+                sender,
+                ..
+            } => {
+                capture.stop();
+                // Both join a thread when dropped.
+                self.video_retire((capture, sender));
+                if give_back {
+                    self.video
+                        .tell(Body::UnpublishTrack(v2::UnpublishTrack { track_id: track }));
+                }
+            }
+        }
+        self.video.stale = true;
+    }
+
+    /// Sends the packets of a share's sound that the encoder handed over:
+    /// `first`, and what else waits, up to [`STREAM_AUDIO_SEND_BATCH`].
+    pub(super) fn video_sound_send(&mut self, live: &Live, first: AudioPacket) {
+        let mut packet = first;
+        for taken in 1..=STREAM_AUDIO_SEND_BATCH {
+            // Only what belongs to the track the sound has now: a packet
+            // of a share that ended waited in the queue.
+            let current = self.video.slots.iter().any(|slot| {
+                matches!(slot.sound, Sound::Live { track, .. } if track == packet.header.track.0)
+            });
+            // A member the server muted is not forwarded: nothing leaves.
+            let sent = current
+                && !self.state.me.server_muted
+                && self.media.send_stream_audio(&live.connection, &packet);
+            bump(if sent {
+                &self.video.counters.sound_packets_sent
+            } else {
+                &self.video.counters.sound_packets_withheld
+            });
+            if taken == STREAM_AUDIO_SEND_BATCH {
+                break;
+            }
+            match self.video.sound_rx.try_recv() {
+                Ok(next) => packet = next,
+                Err(_) => break,
+            }
+        }
+    }
+
+    /// Sends the requests for the tracks of the shares' sound.
+    fn video_sound_pump(&mut self, live: &mut Live) {
+        for (kind, attempt, body) in core::mem::take(&mut self.video.sound_requests) {
+            self.send(
+                live,
+                body,
+                String::new(),
+                Answer::VideoSound { kind, attempt },
+            );
         }
     }
 
@@ -1572,14 +2115,14 @@ impl SessionTask {
         slot.retry_at = None;
         slot.listed = false;
         slot.told = None;
+        slot.sound_problem = None;
         let ran = slot.running.take();
         let was_running = ran.is_some();
-        if let Some(mut running) = ran {
-            if let Some(audio) = &mut running.audio {
-                audio.stop();
-            }
+        if let Some(running) = ran {
             self.video_retire(running);
         }
+        // The track of the sound ends with the share's at the server.
+        self.video_sound_end(kind, false);
         if let Some(track) = track {
             self.shared.video.clear_frames(self.id, track);
             self.video.viewers.remove(&track);
@@ -1618,13 +2161,18 @@ impl SessionTask {
         self.shared.video.clear_frames(self.id, track_id);
         self.video.answer_watch(track_id, Err(VideoError::Stopped));
         if let Some(watch) = self.video.pipelines.remove(&track_id) {
-            self.video_retire(watch.pipeline);
+            if let Some(pipeline) = watch.pipeline {
+                self.video_retire(pipeline);
+            }
             // The diagnostics say nothing of a stream that is not watched
             // any more, also when it was the last thing the session shared
             // or watched and no tick samples them any more: a reader must
             // not take its last numbers for a stream that is still decoded.
             self.video_report(true);
         }
+        // The voice stops routing its sound.
+        self.video.watched_generation = self.video.watched_generation.wrapping_add(1);
+        self.media_stale = true;
         self.video.stale = true;
     }
 
@@ -1680,7 +2228,11 @@ impl SessionTask {
         }
         offer.probe_due();
         for watch in self.video.pipelines.values() {
-            if let Some(codec) = watch.pipeline.undecodable() {
+            if let Some(codec) = watch
+                .pipeline
+                .as_ref()
+                .and_then(ReceivePipeline::undecodable)
+            {
                 offer.withdraw(codec);
             }
         }
@@ -1821,6 +2373,21 @@ impl SessionTask {
             }
         }
 
+        // The sound of a share whose track the server ended: the share
+        // goes on without it.
+        for kind in ShareKind::ALL {
+            let slot = &mut self.video.slots[kind.index()];
+            let Sound::Live { track, listed, .. } = &mut slot.sound else {
+                continue;
+            };
+            if self.state.tracks.contains(*track) {
+                *listed = true;
+            } else if *listed {
+                slot.sound_problem = Some(SoundProblem::Refused);
+                self.video_sound_end(kind, false);
+            }
+        }
+
         // Streams that ended: their publisher stopped or left.
         let tracks = &self.state.tracks;
         let gone = self.video.watches.retain(|track_id| {
@@ -1851,6 +2418,8 @@ impl SessionTask {
         }
 
         self.video_rows(channel);
+        // A watched stream got its sound, lost it, or was muted.
+        self.video_carry();
     }
 
     /// Builds the rows of the streams and of the shares, and names the
@@ -1889,6 +2458,11 @@ impl SessionTask {
                         height: track.height,
                         live: codec.is_some() && track.width > 0 && track.height > 0,
                         audio_track: None,
+                        pictures: self
+                            .video
+                            .pipelines
+                            .get(&track_id)
+                            .is_some_and(|watch| watch.pipeline.is_some()),
                         viewers: own.then(|| {
                             let viewers = self.video.viewers.get(&track_id);
                             u32::try_from(viewers.map_or(0, BTreeSet::len)).unwrap_or(u32::MAX)
@@ -1945,10 +2519,7 @@ impl SessionTask {
                         _ => SharePhase::Starting,
                     },
                     track_id: slot.machine.track(),
-                    audio: slot
-                        .running
-                        .as_ref()
-                        .is_some_and(|running| running.audio.is_some()),
+                    sound: slot.sound_state(),
                 }),
                 _ => None,
             };
@@ -1992,6 +2563,7 @@ impl SessionTask {
                 Answer::VideoGiveBack { again, attempt },
             );
         }
+        self.video_sound_pump(live);
     }
 
     /// The server answered a request that gives a track or a subscription
@@ -2015,6 +2587,9 @@ impl SessionTask {
         };
         if attempt >= MAX_GIVE_BACK_ATTEMPTS
             || self.video.retries.len() >= MAX_QUEUED_VIDEO_REQUESTS
+            // What a watched stream is to carry changed since: sent again,
+            // this would undo it.
+            || self.video.carry_overtaken(&again)
         {
             return;
         }
@@ -2065,8 +2640,13 @@ impl SessionTask {
             }
             self.video_hold_back(kind);
         }
-        for watch in self.video.pipelines.values() {
-            watch.pipeline.set_rtt(rtt_us);
+        for pipeline in self
+            .video
+            .pipelines
+            .values()
+            .filter_map(|watch| watch.pipeline.as_ref())
+        {
+            pipeline.set_rtt(rtt_us);
         }
         self.video_report(false);
     }
@@ -2178,11 +2758,13 @@ impl SessionTask {
             .iter()
             .filter_map(|(track_id, watch)| {
                 let stream = self.state.streams.get(*track_id)?;
+                // A stream whose pictures are off has no statistics: it
+                // is not decoded.
                 Some(WatchedStream {
                     track_id: *track_id,
                     kind: stream.kind,
                     user_id: stream.user_id,
-                    stats: watch.pipeline.stats(),
+                    stats: watch.pipeline.as_ref()?.stats(),
                 })
             })
             .collect();

@@ -2498,10 +2498,18 @@ pub struct UnpublishTrack {
 }
 /// Asks for the frames of a video track, and for the audio of the screen
 /// audio track linked to it. Voice and auxiliary audio need no subscription.
+/// Sent for a track the session subscribes to already, it changes what the
+/// subscription carries: nothing else about it changes, and nobody is told.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Subscribe {
     #[prost(uint32, tag = "1")]
     pub track_id: u32,
+    /// The session takes the linked audio only: no frame of the track is
+    /// forwarded to it until it subscribes again without this (section 6.2).
+    /// For a viewer whose window does not show the stream right now and who
+    /// goes on hearing it. The publisher counts it as a subscriber either way.
+    #[prost(bool, tag = "2")]
+    pub audio_only: bool,
 }
 /// Ends a subscription.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]

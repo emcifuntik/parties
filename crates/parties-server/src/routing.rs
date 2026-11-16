@@ -14,8 +14,8 @@
 //! |---|---|---|
 //! | Voice | The owner holds `Speak` in the channel, is not self-muted and not server-muted | Every other session in the channel that is not deafened |
 //! | Auxiliary audio | The owner holds `UseAuxAudio` and is not server-muted | As for voice |
-//! | Screen, camera | The owner holds `StreamScreen` or `StreamCamera` | The sessions subscribed to the track |
-//! | Screen audio | The owner holds `StreamScreen` and is not server-muted | The subscribers of the screen track it belongs to that are not deafened |
+//! | Screen, camera | The owner holds `StreamScreen` or `StreamCamera` | The sessions subscribed to the track, except those that take its audio only |
+//! | Screen audio | The owner holds `StreamScreen` and is not server-muted | The subscribers of the screen track it belongs to that are not deafened, whether or not they take its frames |
 //!
 //! A timed-out member holds none of these permissions, so nothing of theirs
 //! is forwarded. "Deafened" is self-deafened or server-deafened. The owner

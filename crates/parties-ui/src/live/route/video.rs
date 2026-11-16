@@ -145,6 +145,11 @@ pub fn settings_changed(before: &stored::VideoSettings, sources: &Sources) -> Ve
                     if before.share_bitrate_kbps != after.share_bitrate_kbps {
                         change.bitrate_bps = Some(share_bitrate(after));
                     }
+                    // The sound of a screen follows its switch while the
+                    // share runs: the engine starts or stops the capture.
+                    if before.share_audio != after.share_audio {
+                        change.audio = Some(after.share_audio);
+                    }
                 }
                 VideoKind::Camera => {
                     if before.camera_resolution != after.camera_resolution {
@@ -459,8 +464,57 @@ pub(super) fn route(
             }
             Vec::new()
         }
+        Command::SetStreamMuted(muted) => {
+            // The sound of the stream on show, for this user alone. Only
+            // a stream that has sound the user hears can be muted: not a
+            // camera, and not the user's own share.
+            let Some((shown, (_, session))) = view.stream.zip(front(view, sources)) else {
+                return Vec::new();
+            };
+            if !session
+                .data
+                .stream(shown.owner, shown.kind)
+                .is_some_and(heard)
+            {
+                return Vec::new();
+            }
+            vec![Effect::SetStreamMuted {
+                session: session.key,
+                user: shown.owner,
+                muted,
+            }]
+        }
         _ => Vec::new(),
     }
+}
+
+/// Whether a stream has sound the user hears: somebody else's, with a
+/// track for its sound. The user's own share is not played back to them.
+pub(in crate::live) const fn heard(stream: &parties_core::VideoStream) -> bool {
+    !stream.own && stream.audio_track.is_some()
+}
+
+/// The volume the slider of the stream on show stands at, as the effect
+/// that sets it of the engine, when the slider says something else than
+/// the engine has. The slider writes its value itself, without a command.
+pub(super) fn stream_volume(
+    sources: &Sources,
+    view: &ViewState,
+    slider: Option<i32>,
+) -> Option<Effect> {
+    let (shown, volume, (_, session)) = match (view.stream, slider, front(view, sources)) {
+        (Some(shown), Some(volume), Some(front)) => (shown, volume, front),
+        _ => return None,
+    };
+    let now = sources.audio.stream(session.key, shown.owner).volume;
+    if volume == super::volume_percent(now) {
+        return None;
+    }
+    Some(Effect::SetStreamVolume {
+        session: session.key,
+        user: shown.owner,
+        volume: volume.clamp(0, crate::model::StreamView::VOLUME_MAX) as f32 / 100.0,
+    })
 }
 
 /// What ends by itself: the stream on show when its owner no longer shares
@@ -516,23 +570,50 @@ pub fn stream_on_show(view: &ViewState, sources: &Sources) -> Option<StreamKey> 
     })
 }
 
-/// The stream the window watches: the one on show, while somebody can see
-/// it. It is the one stream the engine is subscribed to for the window.
+/// The stream whose pictures the window wants: the one on show, while
+/// somebody can see it.
 ///
-/// A stream is watched only while its room is what the middle of the
-/// window draws, in a window that is on the screen: not while the user
-/// reads a text channel, has the settings of the party open, is on Home or
-/// in Settings, while the first run covers the window, or while the window
-/// is in the tray or minimised. A window that is merely behind another one
-/// is on the screen. An unwatched stream is not sent to this client and
-/// not decoded; when the room comes back into view the same stream is
-/// asked for again, and starts with a keyframe.
+/// The pictures of a stream are received only while its room is what the
+/// middle of the window draws, in a window that is on the screen: not
+/// while the user reads a text channel, has the settings of the party
+/// open, is on Home or in Settings, while the first run covers the window,
+/// or while the window is in the tray or minimised. A window that is
+/// merely behind another one is on the screen. Without its pictures a
+/// stream is not sent to this client as frames and not decoded; when the
+/// room comes back into view the pictures are asked for again, and start
+/// with a keyframe. The watching itself, and with it the sound, is not
+/// touched by any of this ([`stream_wish`]).
 pub fn wanted_stream(view: &ViewState, sources: &Sources) -> Option<StreamKey> {
     let (party, session) = front(view, sources)?;
     if !room_in_view(view, party, &session.data) {
         return None;
     }
     stream_on_show(view, sources)
+}
+
+/// What the window wants of the engine for the stream on show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StreamWish {
+    /// The stream the user watches: the one on show
+    /// ([`stream_on_show`]). It is watched for as long as it is on show,
+    /// whatever the window draws: its sound goes on while the user reads a
+    /// text channel or has the window in the tray, and ends when the user
+    /// closes the stream, leaves the room, or the stream ends.
+    pub stream: StreamKey,
+    /// Whether its pictures are wanted: somebody can see them
+    /// ([`wanted_stream`]).
+    pub pictures: bool,
+}
+
+/// The wish for the stream on show: watched while it is on show, with its
+/// pictures only while they can be seen. The watch is the user's choice;
+/// the view only decides whether pictures are received and decoded.
+pub fn stream_wish(view: &ViewState, sources: &Sources) -> Option<StreamWish> {
+    let stream = stream_on_show(view, sources)?;
+    Some(StreamWish {
+        stream,
+        pictures: wanted_stream(view, sources) == Some(stream),
+    })
 }
 
 /// What the driver does to follow the wish for a stream: `asked` is the

@@ -70,4 +70,5 @@ pub mod paths;
 pub mod platform;
 pub mod policy;
 pub mod services;
+pub mod share_sound;
 pub mod shell;

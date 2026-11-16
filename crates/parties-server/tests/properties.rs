@@ -126,6 +126,7 @@ enum Request {
     },
     Subscribe {
         track: u8,
+        audio_only: bool,
     },
     Unsubscribe {
         track: u8,
@@ -407,7 +408,8 @@ fn request() -> impl Strategy<Value = Request> {
         1 => (any::<u8>(), prop_oneof![Just(480u16), Just(1080), Just(4320)])
             .prop_map(|(track, height)| Request::UpdateTrack { track, height }),
         1 => any::<u8>().prop_map(|track| Request::UnpublishTrack { track }),
-        2 => any::<u8>().prop_map(|track| Request::Subscribe { track }),
+        2 => (any::<u8>(), any::<bool>())
+            .prop_map(|(track, audio_only)| Request::Subscribe { track, audio_only }),
         1 => any::<u8>().prop_map(|track| Request::Unsubscribe { track }),
     ];
     let structure = prop_oneof![
@@ -948,8 +950,9 @@ impl Run {
             Request::UnpublishTrack { track } => Body::UnpublishTrack(v2::UnpublishTrack {
                 track_id: self.own_track(client, *track, false),
             }),
-            Request::Subscribe { track } => Body::Subscribe(v2::Subscribe {
+            Request::Subscribe { track, audio_only } => Body::Subscribe(v2::Subscribe {
                 track_id: self.watchable_track(client, *track),
+                audio_only: *audio_only,
             }),
             Request::Unsubscribe { track } => Body::Unsubscribe(v2::Unsubscribe {
                 track_id: self.track(*track),

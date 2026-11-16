@@ -74,6 +74,25 @@
 //!
 //! Both can be fixed with the timestamp protocol 2.0 carries; this pass
 //! does not read it.
+//!
+//! # Depth
+//!
+//! How many packets a buffer waits for and how many it holds is its
+//! [`JitterDepth`]. A voice has the depth of the C++
+//! ([`JitterDepth::VOICE`]). The sound of a watched stream
+//! ([`JitterDepth::STREAM`]) holds more, and because a film has no pauses
+//! to catch up in, its buffer follows the path in both directions by
+//! itself:
+//!
+//! - **Too far behind.** While more stays queued than it aims for, it
+//!   leaves out a frame now and then ([`JitterDepth::trim_above`]): the
+//!   second weakness above.
+//! - **Not far enough behind.** When the path got slower, packets arrive
+//!   after their frame was concealed, one after the other, and a voice
+//!   would be at that until its next pause. Here a few of them in a
+//!   second make the buffer prime again
+//!   ([`JitterDepth::recenter_after_late`]): one short gap, and it plays
+//!   as far behind as the path now needs.
 
 use parties_proto::limits::MAX_AUDIO_PAYLOAD_LEN;
 
@@ -106,9 +125,125 @@ pub const MAX_PACKET_LEN: usize = MAX_AUDIO_PAYLOAD_LEN;
 pub const MAX_RESIDENCE_FRAMES: u32 =
     PRIME_TIMEOUT_FRAMES + (MAX_JITTER_PACKETS as u32) * (PLC_MAX_FRAMES + 2);
 
-/// One slot more than the bound: a packet is inserted before the oldest is
-/// evicted.
-const SLOTS: usize = MAX_JITTER_PACKETS + 1;
+/// The most packets any depth may hold: the positions of a buffer are kept
+/// in bytes.
+pub const MAX_DEPTH_PACKETS: usize = 64;
+
+/// The most packets the sound of a watched stream keeps queued: 320 ms,
+/// a little over what the playout clock of its pictures delays a frame by
+/// at most (`parties_media::PLAYOUT_MAX_DELAY_MS`), so that a burst the
+/// pictures ride out does not cost the sound a packet.
+pub const STREAM_MAX_JITTER_PACKETS: usize = 16;
+
+/// How many packets of a watched stream's sound are queued before it
+/// starts to play: 60 ms (`StreamAudioPlayer::kPreBuffer`), one packet
+/// less than a voice. A voice waits for the successor of a lost packet,
+/// which carries its copy; the music modes of Opus carry none, so that
+/// packet buys nothing here. What the depth costs is the distance to the
+/// pictures, which are shown as they arrive on a quiet path: measured on
+/// loopback (`parties-core`, `tests/stream_sound.rs`), the sound reaches
+/// the speakers 92 ms after its pictures reach the decoder with this
+/// depth, and 113 ms with a packet more. What it buys on a slow path it
+/// does not have to buy ahead: the buffer primes again when the path got
+/// slower ([`STREAM_RECENTER_AFTER_LATE`]), and behind a path that delays
+/// by 20 to 60 ms and loses a twentieth both depths held a tone equally
+/// well in the same test.
+pub const STREAM_JITTER_PRE_BUFFER: usize = 3;
+
+/// The sound of a watched stream is brought back towards its pre-buffer
+/// while more than this many packets are queued: 100 ms.
+pub const STREAM_TRIM_ABOVE: usize = STREAM_JITTER_PRE_BUFFER + 2;
+
+/// How many frames in a row a buffer must be over its
+/// [`JitterDepth::trim_above`] before it leaves one out: half a second.
+/// A burst that drains by itself costs nothing; a queue that stays long
+/// loses 20 ms of every 500 until it is back.
+pub const TRIM_AFTER_FRAMES: u32 = 25;
+
+/// How many packets of a watched stream's sound may arrive after their
+/// frame was concealed, within [`RECENTER_WINDOW_FRAMES`], before the
+/// buffer primes again: the third one does it. One or two are a path
+/// that hiccuped; more are a path that got slower.
+pub const STREAM_RECENTER_AFTER_LATE: u32 = 3;
+
+/// The frames within which late packets are counted for
+/// [`JitterDepth::recenter_after_late`]: one second.
+pub const RECENTER_WINDOW_FRAMES: u32 = 50;
+
+/// How deep a jitter buffer is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct JitterDepth {
+    /// How many packets are queued before a source starts to play.
+    pub pre_buffer: usize,
+    /// The most packets kept queued; beyond it the oldest is evicted. At
+    /// most [`MAX_DEPTH_PACKETS`] and at least `pre_buffer`:
+    /// [`JitterBuffer::with_depth`] brings a depth into that range.
+    pub max_packets: usize,
+    /// While more packets than this stay queued for
+    /// [`TRIM_AFTER_FRAMES`] frames, one frame is left out, so that the
+    /// delay a stall left behind goes away without a pause of the sender.
+    /// `None`: the delay stays until the next pause, as in the C++.
+    pub trim_above: Option<usize>,
+    /// When this many packets arrived after their frame was concealed
+    /// within [`RECENTER_WINDOW_FRAMES`] frames, the buffer primes again:
+    /// it plays nothing until its pre-buffer is there, and then as far
+    /// behind as the path needs now. `None`: late packets are dropped one
+    /// by one until the next pause, as in the C++.
+    pub recenter_after_late: Option<u32>,
+}
+
+impl JitterDepth {
+    /// The depth of a voice, as in the C++: [`JITTER_PRE_BUFFER`] and
+    /// [`MAX_JITTER_PACKETS`], never trimmed and never primed again while
+    /// it plays.
+    pub const VOICE: Self = Self {
+        pre_buffer: JITTER_PRE_BUFFER,
+        max_packets: MAX_JITTER_PACKETS,
+        trim_above: None,
+        recenter_after_late: None,
+    };
+
+    /// The depth of the sound of a watched stream:
+    /// [`STREAM_JITTER_PRE_BUFFER`], [`STREAM_MAX_JITTER_PACKETS`], trimmed
+    /// above [`STREAM_TRIM_ABOVE`], primed again after
+    /// [`STREAM_RECENTER_AFTER_LATE`] late packets.
+    pub const STREAM: Self = Self {
+        pre_buffer: STREAM_JITTER_PRE_BUFFER,
+        max_packets: STREAM_MAX_JITTER_PACKETS,
+        trim_above: Some(STREAM_TRIM_ABOVE),
+        recenter_after_late: Some(STREAM_RECENTER_AFTER_LATE),
+    };
+
+    /// The depth with its numbers inside their ranges.
+    const fn bounded(self) -> Self {
+        let max_packets = if self.max_packets > MAX_DEPTH_PACKETS {
+            MAX_DEPTH_PACKETS
+        } else if self.max_packets == 0 {
+            1
+        } else {
+            self.max_packets
+        };
+        let pre_buffer = if self.pre_buffer > max_packets {
+            max_packets
+        } else if self.pre_buffer == 0 {
+            1
+        } else {
+            self.pre_buffer
+        };
+        Self {
+            pre_buffer,
+            max_packets,
+            trim_above: self.trim_above,
+            recenter_after_late: self.recenter_after_late,
+        }
+    }
+}
+
+impl Default for JitterDepth {
+    fn default() -> Self {
+        Self::VOICE
+    }
+}
 
 /// The signed distance from `a` to `b` in sequence space: positive when
 /// `b` is ahead of `a` (`seq_diff`).
@@ -130,6 +265,9 @@ pub struct DecodeStats {
     /// Times the clock jumped forward: after an overrun, a large gap, or a
     /// concealment run that ended.
     pub resync: u64,
+    /// Times a buffer that played primed again because packets kept
+    /// arriving late ([`JitterDepth::recenter_after_late`]).
+    pub recentered: u64,
 }
 
 impl DecodeStats {
@@ -139,6 +277,7 @@ impl DecodeStats {
         self.fec = self.fec.wrapping_add(other.fec);
         self.plc = self.plc.wrapping_add(other.plc);
         self.resync = self.resync.wrapping_add(other.resync);
+        self.recentered = self.recentered.wrapping_add(other.recentered);
     }
 }
 
@@ -153,6 +292,9 @@ pub struct DropStats {
     pub oversized: u64,
     /// Evicted from a full queue, or found stale at the front.
     pub evicted: u64,
+    /// Left out to shorten a queue that stayed long
+    /// ([`JitterDepth::trim_above`]).
+    pub trimmed: u64,
 }
 
 impl DropStats {
@@ -162,6 +304,7 @@ impl DropStats {
         self.duplicate = self.duplicate.wrapping_add(other.duplicate);
         self.oversized = self.oversized.wrapping_add(other.oversized);
         self.evicted = self.evicted.wrapping_add(other.evicted);
+        self.trimmed = self.trimmed.wrapping_add(other.trimmed);
     }
 }
 
@@ -245,13 +388,17 @@ impl Slot {
 
 /// The jitter buffer of one source. See the module documentation.
 ///
-/// Creating one allocates its slots, about 11 KiB; nothing else does.
+/// Creating one allocates its slots, about 11 KiB for a voice; nothing
+/// else does.
 #[derive(Clone)]
 pub struct JitterBuffer {
+    depth: JitterDepth,
+    /// One slot more than the bound: a packet is inserted before the
+    /// oldest is evicted.
     slots: Box<[Slot]>,
     /// A permutation of the slot indices. The first `len` entries are the
     /// queued packets, oldest first; the rest are free slots.
-    order: [u8; SLOTS],
+    order: Box<[u8]>,
     len: usize,
     /// Enough packets were buffered and the clock is running (`primed`).
     primed: bool,
@@ -263,6 +410,13 @@ pub struct JitterBuffer {
     consecutive_empty: u32,
     /// Frames a non-empty queue has waited to reach the pre-buffer depth.
     prime_wait: u32,
+    /// Frames in a row the queue was longer than the depth aims for.
+    over_target: u32,
+    /// Packets that arrived after their frame was concealed, within the
+    /// window that is running.
+    late_count: u32,
+    /// Frames of that window that have passed.
+    late_window: u32,
     /// One past the last packet that was decoded, if any.
     played_until: Option<u16>,
     stats: DecodeStats,
@@ -289,30 +443,46 @@ impl Default for JitterBuffer {
 }
 
 impl JitterBuffer {
-    /// An empty buffer.
+    /// An empty buffer of the depth of a voice ([`JitterDepth::VOICE`]).
     #[must_use]
     pub fn new() -> Self {
-        let mut order = [0u8; SLOTS];
-        for (index, entry) in order.iter_mut().enumerate() {
-            // SLOTS is 11.
-            *entry = index as u8;
-        }
+        Self::with_depth(JitterDepth::VOICE)
+    }
+
+    /// An empty buffer of the given depth, brought into its ranges.
+    #[must_use]
+    pub fn with_depth(depth: JitterDepth) -> Self {
+        let depth = depth.bounded();
+        let slots = depth.max_packets + 1;
+        // At most `MAX_DEPTH_PACKETS` + 1: an index fits a byte.
+        let order: Vec<u8> = (0..slots).map(|index| index as u8).collect();
         Self {
-            slots: vec![Slot::EMPTY; SLOTS].into_boxed_slice(),
-            order,
+            depth,
+            slots: vec![Slot::EMPTY; slots].into_boxed_slice(),
+            order: order.into_boxed_slice(),
             len: 0,
             primed: false,
             has_seq: false,
             next_seq: 0,
             consecutive_empty: 0,
             prime_wait: 0,
+            over_target: 0,
+            late_count: 0,
+            late_window: 0,
             played_until: None,
             stats: DecodeStats::default(),
             drops: DropStats::default(),
         }
     }
 
-    /// How many packets are queued: at most [`MAX_JITTER_PACKETS`].
+    /// The depth of the buffer.
+    #[must_use]
+    pub const fn depth(&self) -> JitterDepth {
+        self.depth
+    }
+
+    /// How many packets are queued: at most [`JitterDepth::max_packets`],
+    /// which is [`MAX_JITTER_PACKETS`] for a voice.
     #[must_use]
     pub const fn len(&self) -> usize {
         self.len
@@ -350,10 +520,11 @@ impl JitterBuffer {
         self.drops
     }
 
-    /// The bytes a buffer holds for packets, queued or not: a constant.
+    /// The bytes a buffer of the depth of a voice holds for packets,
+    /// queued or not: a constant.
     #[must_use]
     pub const fn capacity_bytes() -> usize {
-        SLOTS * MAX_PACKET_LEN
+        (MAX_JITTER_PACKETS + 1) * MAX_PACKET_LEN
     }
 
     fn slot_at(&self, position: usize) -> &Slot {
@@ -403,6 +574,7 @@ impl JitterBuffer {
         // Too old: its frame has been played or skipped.
         if seq_diff(self.next_seq, seq) < 0 {
             self.drops.late += 1;
+            self.note_late(seq);
             return PushOutcome::Late;
         }
 
@@ -434,7 +606,7 @@ impl JitterBuffer {
         // Keep the newest window. An eviction is catching up, not loss:
         // concealing the evicted frame would leave the queue full, and every
         // later arrival would evict the next packet owed.
-        if self.len > MAX_JITTER_PACKETS {
+        if self.len > self.depth.max_packets {
             let evicted = self.pop_front();
             let evicted_seq = self.slots[evicted].seq;
             self.drops.evicted += 1;
@@ -454,14 +626,54 @@ impl JitterBuffer {
         PushOutcome::Queued
     }
 
+    /// A packet arrived too late. Not in the C++: when it would have been
+    /// played had the buffer been further behind, it counts towards
+    /// priming again ([`JitterDepth::recenter_after_late`]). A second copy
+    /// of a packet counts like any late packet: the transport delivers a
+    /// datagram once, and a sender that repeats old numbers only makes
+    /// its own sound stand for a moment.
+    fn note_late(&mut self, seq: u16) {
+        let Some(limit) = self.depth.recenter_after_late else {
+            return;
+        };
+        // Only while playing, and only a packet a deeper buffer would have
+        // played: one that is further behind than the buffer can hold says
+        // nothing a longer wait could answer.
+        let behind = -i32::from(seq_diff(self.next_seq, seq));
+        if !self.primed || behind > self.depth.max_packets as i32 {
+            return;
+        }
+        self.late_count += 1;
+        if self.late_count >= limit {
+            // The clock stands until the pre-buffer is there again, and
+            // goes on from the oldest packet that is queued then: the
+            // buffer is as far behind as the path needs now.
+            self.late_count = 0;
+            self.late_window = 0;
+            self.primed = false;
+            self.prime_wait = 0;
+            self.consecutive_empty = 0;
+            self.stats.recentered += 1;
+        }
+    }
+
     /// Says what to play for the next 20 ms frame and advances the clock
     /// (`VoiceMixer::decode_frame`). The payload it returns is borrowed
     /// from the buffer until the next call.
     pub fn next_frame(&mut self) -> Playout<'_> {
+        // The window late packets are counted in.
+        if self.depth.recenter_after_late.is_some() {
+            self.late_window += 1;
+            if self.late_window >= RECENTER_WINDOW_FRAMES {
+                self.late_window = 0;
+                self.late_count = 0;
+            }
+        }
+
         // 1. Prime: buffer packets before the first frame, then start the
         //    clock at the oldest of them.
         if !self.primed {
-            if self.len < JITTER_PRE_BUFFER {
+            if self.len < self.depth.pre_buffer {
                 if self.len == 0 {
                     self.prime_wait = 0;
                     return Playout::Silence;
@@ -474,7 +686,30 @@ impl JitterBuffer {
             }
             self.primed = true;
             self.prime_wait = 0;
+            self.over_target = 0;
             self.next_seq = self.front_seq();
+        }
+
+        // Not in the C++: a queue that stays longer than the depth aims
+        // for loses its oldest packet, unplayed. A stall of the path left
+        // that delay behind, and a source without pauses would keep it.
+        if let Some(target) = self.depth.trim_above {
+            // At least one packet stays: the one the clock goes on from.
+            if self.len > target.max(1) {
+                self.over_target += 1;
+                if self.over_target >= TRIM_AFTER_FRAMES {
+                    self.over_target = 0;
+                    self.pop_front();
+                    self.drops.trimmed += 1;
+                    // The frame owed is the new front: nothing is
+                    // concealed for what was left out.
+                    if seq_diff(self.next_seq, self.front_seq()) > 0 {
+                        self.next_seq = self.front_seq();
+                    }
+                }
+            } else {
+                self.over_target = 0;
+            }
         }
 
         // 2. Underrun: nothing to rebuild from. Conceal for a while, then
@@ -881,6 +1116,174 @@ mod tests {
         assert_eq!(buffer.push(1, &huge), PushOutcome::TooLong);
         assert_eq!(buffer.drops().oversized, 2);
         assert_eq!(JitterBuffer::capacity_bytes(), 11_000);
+    }
+
+    #[test]
+    fn a_depth_is_brought_into_its_ranges() {
+        let wild = JitterBuffer::with_depth(JitterDepth {
+            pre_buffer: 500,
+            max_packets: 500,
+            ..JitterDepth::VOICE
+        });
+        assert_eq!(wild.depth().max_packets, MAX_DEPTH_PACKETS);
+        assert_eq!(wild.depth().pre_buffer, MAX_DEPTH_PACKETS);
+        let none = JitterBuffer::with_depth(JitterDepth {
+            pre_buffer: 0,
+            max_packets: 0,
+            trim_above: Some(0),
+            recenter_after_late: Some(0),
+        });
+        assert_eq!((none.depth().pre_buffer, none.depth().max_packets), (1, 1));
+        assert_eq!(JitterBuffer::new().depth(), JitterDepth::VOICE);
+        assert_eq!(JitterDepth::default(), JitterDepth::VOICE);
+    }
+
+    #[test]
+    fn the_sound_of_a_stream_holds_more_and_never_more_than_its_bound() {
+        let mut buffer = JitterBuffer::with_depth(JitterDepth::STREAM);
+        // It plays once its pre-buffer is there.
+        for seq in 0..STREAM_JITTER_PRE_BUFFER as u16 - 1 {
+            push(&mut buffer, seq);
+            assert_eq!(buffer.next_frame(), Playout::Silence);
+        }
+        push(&mut buffer, STREAM_JITTER_PRE_BUFFER as u16 - 1);
+        expect_normal(&mut buffer, 0);
+        // A burst after a stall: more than a voice would keep, all kept.
+        let queued = STREAM_JITTER_PRE_BUFFER as u16 - 1;
+        let room = STREAM_MAX_JITTER_PACKETS as u16 - queued;
+        for seq in queued + 1..queued + 1 + room {
+            assert_eq!(push(&mut buffer, seq), PushOutcome::Queued);
+        }
+        assert_eq!(buffer.len(), STREAM_MAX_JITTER_PACKETS);
+        assert!(buffer.len() > MAX_JITTER_PACKETS);
+        // One more evicts the oldest.
+        assert!(matches!(
+            push(&mut buffer, 100),
+            PushOutcome::QueuedEvicting { evicted_seq: 1, .. }
+        ));
+        assert_eq!(buffer.len(), STREAM_MAX_JITTER_PACKETS);
+    }
+
+    #[test]
+    fn a_path_that_got_slower_is_followed_by_priming_again_and_a_voice_is_not() {
+        // A hundred frames arrive as they are sent. Then the path delays
+        // every other packet by five frames and the rest by two: more
+        // than the buffer plays behind, for half of them, with no pause
+        // to start over in.
+        let run = |depth: JitterDepth| {
+            let mut buffer = JitterBuffer::with_depth(depth);
+            let mut in_flight: Vec<(u16, u16)> = Vec::new();
+            let mut concealed_late = 0u64;
+            for tick in 0..600u16 {
+                let delay = match tick {
+                    0..100 => 0,
+                    _ if tick % 2 == 0 => 5,
+                    _ => 2,
+                };
+                in_flight.push((tick + delay, tick));
+                let mut arrived: Vec<u16> = in_flight
+                    .iter()
+                    .filter(|(at, _)| *at == tick)
+                    .map(|(_, seq)| *seq)
+                    .collect();
+                in_flight.retain(|(at, _)| *at != tick);
+                arrived.sort_unstable();
+                for seq in arrived {
+                    push(&mut buffer, seq);
+                }
+                let concealed = !matches!(
+                    buffer.next_frame(),
+                    Playout::Normal { .. } | Playout::Silence
+                );
+                // The last four seconds: what the buffer settled at.
+                if tick >= 400 && concealed {
+                    concealed_late += 1;
+                }
+            }
+            (buffer, concealed_late)
+        };
+
+        // The sound of a stream primes again once, and from then on plays
+        // far enough behind: nothing is late, nothing is concealed.
+        let (stream, concealed) = run(JitterDepth::STREAM);
+        assert_eq!(stream.stats().recentered, 1, "{:?}", stream.stats());
+        assert_eq!(concealed, 0, "{:?}", stream.stats());
+        assert!(
+            stream.drops().late <= u64::from(STREAM_RECENTER_AFTER_LATE) + 2,
+            "{:?}",
+            stream.drops()
+        );
+        assert_eq!(stream.drops().trimmed, 0);
+        assert!(stream.len() <= STREAM_TRIM_ABOVE);
+
+        // A voice drops every late packet until its next pause, as in the
+        // C++: half of the frames stay concealed.
+        let (voice, concealed) = run(JitterDepth::VOICE);
+        assert_eq!(voice.stats().recentered, 0);
+        assert!(concealed >= 90, "{concealed} of 200 concealed");
+        assert!(voice.drops().late > 200, "{:?}", voice.drops());
+    }
+
+    #[test]
+    fn packets_from_long_ago_do_not_prime_a_stream_again() {
+        let mut buffer = JitterBuffer::with_depth(JitterDepth::STREAM);
+        for seq in 0..200u16 {
+            push(&mut buffer, seq);
+            let _ = buffer.next_frame();
+            // Something sends a number from further back than the buffer
+            // could ever hold.
+            if seq >= 40 {
+                assert_eq!(push(&mut buffer, seq - 30), PushOutcome::Late);
+            }
+        }
+        assert_eq!(buffer.stats().recentered, 0);
+        assert_eq!(buffer.stats().plc, 0);
+        assert_eq!(buffer.drops().late, 160);
+    }
+
+    #[test]
+    fn a_queue_that_stays_long_is_trimmed_back_and_a_voice_is_not() {
+        // A stall delivered a burst, and then the packets come as evenly
+        // as they are played: the queue would stay as long as it is.
+        let run = |depth: JitterDepth| {
+            let mut buffer = JitterBuffer::with_depth(depth);
+            let burst = depth.max_packets as u16;
+            for seq in 0..burst {
+                push(&mut buffer, seq);
+            }
+            let mut played = Vec::new();
+            let mut longest = 0;
+            for frame in 0..500u16 {
+                if let Playout::Normal { seq, .. } = buffer.next_frame() {
+                    played.push(seq);
+                }
+                push(&mut buffer, burst + frame);
+                longest = longest.max(buffer.len());
+            }
+            (buffer, played, longest)
+        };
+
+        let (stream, played, longest) = run(JitterDepth::STREAM);
+        assert!(longest <= STREAM_MAX_JITTER_PACKETS);
+        // Every packet over what it aims for was left out, one every half
+        // second.
+        assert_eq!(
+            stream.drops().trimmed,
+            (STREAM_MAX_JITTER_PACKETS - STREAM_TRIM_ABOVE) as u64
+        );
+        assert_eq!(stream.len(), STREAM_TRIM_ABOVE);
+        // Nothing was concealed for what was left out, and nothing played
+        // twice or out of order.
+        assert_eq!(stream.stats().plc, 0);
+        assert!(played.windows(2).all(|pair| pair[1] > pair[0]));
+        // Every gap is one frame: 20 ms.
+        assert!(played.windows(2).all(|pair| pair[1] - pair[0] <= 2));
+        assert_eq!(played.len(), 500);
+
+        // A voice keeps the delay until its next pause, as in the C++.
+        let (voice, _, _) = run(JitterDepth::VOICE);
+        assert_eq!(voice.drops().trimmed, 0);
+        assert_eq!(voice.len(), MAX_JITTER_PACKETS);
     }
 
     #[test]

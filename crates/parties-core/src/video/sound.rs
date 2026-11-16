@@ -1,0 +1,304 @@
+//! The sound of a share on its way out: the thread that encodes what the
+//! capture hands over (`docs/rust-rewrite/03-protocol-v2.md` section 6.2,
+//! `docs/rust-rewrite/08-client-design.md` section 5.1).
+//!
+//! ```text
+//! capture thread ─ queue of parties-video, 200 ms ─▶ this thread: 20 ms frames ▶ Opus ─ [STREAM_AUDIO_SEND_QUEUE] ─▶ session task ▶ datagrams
+//! ```
+//!
+//! The capture is the platform's and pushes blocks of whatever size it
+//! gets (`parties_video::stream_audio`). This thread cuts them into frames
+//! and encodes them with the chain of `parties-audio` that sends programme
+//! audio (`parties_audio::auxiliary`), set up for a film rather than a
+//! voice ([`STREAM_FRAME_MS`], [`STREAM_BITRATE_BPS`]). The session's task
+//! sends each packet as an audio datagram of the share's screen-audio
+//! track, through the gate the voice goes through.
+//!
+//! It is a thread of its own, not the audio worker: the worker runs only
+//! while the devices are open, and what it encodes is gated by the
+//! microphone's mute, which says nothing about the sound of a screen.
+//! libopus is entered under the lock of `parties_audio::codec`, so the two
+//! never encode at once.
+//!
+//! # What leaves
+//!
+//! | Field | Value |
+//! |---|---|
+//! | `track` | The screen-audio track the server gave the share |
+//! | `seq` | Starts at 0 with the track and grows by one with every frame encoded. A packet that is dropped afterwards (the queue to the session full, the backlog gate) keeps its number: the receiver sees the gap that loss is |
+//! | `timestamp` | The first sample of the frame, in samples at 48 kHz from the start of the capture. Frames the queue behind the capture dropped pass in it |
+//! | `level` | The level of the frame in -dBov |
+//!
+//! Every frame the capture delivers is sent, silent ones too: the pictures
+//! of a still screen are held back, its sound is not, so that it starts
+//! without the wait of a jitter buffer that primes again.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::thread::JoinHandle;
+
+use parties_audio::auxiliary::AuxSendChain;
+use parties_audio::codec::EncoderConfig;
+use parties_audio::constants::{OPUS_FRAME_SIZE, SAMPLE_RATE, STREAM_OPUS_BITRATE};
+use parties_audio::ring::AudioPacket;
+use parties_proto::ids::TrackId;
+use parties_video::clock::now_us;
+use parties_video::stream_audio::{STREAM_AUDIO_CHANNELS, StreamAudioSource};
+use tokio::sync::mpsc;
+
+use crate::limits::STREAM_AUDIO_POLL;
+
+/// The length of one frame of a share's sound, in milliseconds: 20, as
+/// for a voice and as the C++ sent it. That is 50 datagrams a second, well
+/// under the 120 a track may send
+/// (`docs/rust-rewrite/03-protocol-v2.md` section 6.2), and the frame the
+/// jitter buffers and the mixer of `parties-audio` count in. A longer
+/// frame would save headers and cost its length in delay against the
+/// pictures.
+pub const STREAM_FRAME_MS: u32 = (OPUS_FRAME_SIZE as u32 * 1000) / SAMPLE_RATE;
+
+/// The bitrate of a share's sound, in bits a second: 96 kbit/s for two
+/// channels (`parties_audio::constants::STREAM_OPUS_BITRATE`).
+pub const STREAM_BITRATE_BPS: u32 = STREAM_OPUS_BITRATE as u32;
+
+// The numbers of a frame fit the protocol, or this does not build: a frame
+// is 20 ms, a track sends fewer datagrams a second than it may, and a
+// frame at the bitrate (240 bytes) leaves the encoder room for twice as
+// much within the longest packet it makes.
+const _: () = {
+    assert!(STREAM_FRAME_MS == 20);
+    assert!(1000 / STREAM_FRAME_MS < parties_proto::limits::MAX_AUDIO_DATAGRAMS_PER_SECOND);
+    let frame_bytes = (STREAM_BITRATE_BPS / 8 * STREAM_FRAME_MS / 1000) as usize;
+    assert!(frame_bytes == 240);
+    assert!(2 * frame_bytes <= parties_audio::constants::MAX_OPUS_PACKET);
+};
+
+/// What became of the sound of a session's shares, counted where it is
+/// encoded.
+#[derive(Debug, Default)]
+pub(crate) struct SoundCounters {
+    /// Packets that did not fit the queue to the session's task.
+    pub shed: AtomicU64,
+    /// Frames the queue behind the capture dropped.
+    pub dropped_frames: AtomicU64,
+}
+
+/// The thread that encodes the sound of one share. Dropping it stops and
+/// joins the thread, which takes at most one poll and one frame.
+pub(crate) struct SoundSender {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl core::fmt::Debug for SoundSender {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("SoundSender").finish_non_exhaustive()
+    }
+}
+
+impl SoundSender {
+    /// Starts to encode what `source` delivers as packets of `track`, and
+    /// to hand them to `packets`.
+    ///
+    /// # Errors
+    ///
+    /// Why not: libopus gave no encoder, or the thread did not start.
+    pub(crate) fn start(
+        track: u32,
+        source: StreamAudioSource,
+        packets: mpsc::Sender<AudioPacket>,
+        counters: Arc<SoundCounters>,
+    ) -> Result<Self, String> {
+        let chain = AuxSendChain::with_encoder(TrackId(track), EncoderConfig::STREAM)
+            .map_err(|error| error.to_string())?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&stop);
+        let thread = std::thread::Builder::new()
+            .name("parties-stream-audio".into())
+            .spawn(move || encode(chain, source, &packets, &counters, &flag))
+            .map_err(|error| error.to_string())?;
+        Ok(Self {
+            stop,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for SoundSender {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// The body of the thread.
+fn encode(
+    mut chain: AuxSendChain,
+    mut source: StreamAudioSource,
+    packets: &mpsc::Sender<AudioPacket>,
+    counters: &SoundCounters,
+    stop: &AtomicBool,
+) {
+    // One frame at a time: a frame is encoded as soon as it is whole.
+    let mut block = [0.0_f32; OPUS_FRAME_SIZE * STREAM_AUDIO_CHANNELS];
+    let mut dropped_seen = 0u64;
+    while !stop.load(Ordering::Acquire) {
+        let count = source.read(&mut block);
+        if count == 0 {
+            // The capture is gone and its queue is empty: nothing more
+            // comes. The session ends the share's sound; this thread only
+            // has to stop spinning.
+            if source.is_ended() {
+                break;
+            }
+            std::thread::sleep(STREAM_AUDIO_POLL);
+            continue;
+        }
+        // What the queue dropped was captured after what it holds: the
+        // clock moves on once that has been read.
+        let dropped = source.stats().dropped_frames;
+        chain.push(&block[..count], now_us(), |packet| {
+            // An encoder of this crate makes no packet the queue's value
+            // cannot hold.
+            let Some(queued) = AudioPacket::new(packet.header, packet.payload) else {
+                return;
+            };
+            if packets.try_send(queued).is_err() {
+                counters.shed.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+        if dropped > dropped_seen {
+            let lost = dropped - dropped_seen;
+            dropped_seen = dropped;
+            chain.skip(lost);
+            counters.dropped_frames.fetch_add(lost, Ordering::Relaxed);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::time::Duration;
+
+    use parties_audio::codec::{ChannelLayout, Decoder};
+    use parties_video::stream_audio::stream_audio_queue;
+
+    use super::*;
+    use crate::limits::STREAM_AUDIO_SEND_QUEUE;
+
+    fn tone(frames: usize, left_hz: f32, right_hz: f32) -> Vec<f32> {
+        let mut pcm = Vec::with_capacity(frames * 2);
+        for n in 0..frames {
+            let t = n as f32 / SAMPLE_RATE as f32;
+            pcm.push(0.25 * (t * core::f32::consts::TAU * left_hz).sin());
+            pcm.push(0.25 * (t * core::f32::consts::TAU * right_hz).sin());
+        }
+        pcm
+    }
+
+    #[test]
+    fn blocks_of_any_size_leave_as_numbered_frames_of_stereo() {
+        let (mut sink, source) = stream_audio_queue();
+        let (packets, mut received) = mpsc::channel(64);
+        let counters = Arc::new(SoundCounters::default());
+        let sender = SoundSender::start(9, source, packets, Arc::clone(&counters))
+            .expect("the encoder starts");
+        // A second of sound in blocks that do not line up with frames,
+        // paced as a capture would: the queue holds 200 ms.
+        let pcm = tone(48_000, 440.0, 1_000.0);
+        for piece in pcm.chunks(441 * 2) {
+            assert_eq!(sink.push(piece), piece.len() / 2);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let mut decoder = Decoder::new(ChannelLayout::Stereo).expect("decoder");
+        let mut decoded = vec![0.0_f32; OPUS_FRAME_SIZE * 2];
+        let mut played = Vec::new();
+        let mut seqs = Vec::new();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while seqs.len() < 49 && std::time::Instant::now() < deadline {
+            match received.try_recv() {
+                Ok(packet) => {
+                    assert_eq!(packet.header.track, TrackId(9));
+                    assert_eq!(
+                        packet.header.timestamp as usize,
+                        seqs.len() * OPUS_FRAME_SIZE
+                    );
+                    seqs.push(packet.header.seq);
+                    decoder
+                        .decode(packet.payload(), &mut decoded)
+                        .expect("decode");
+                    played.extend_from_slice(&decoded);
+                }
+                Err(_) => std::thread::sleep(Duration::from_millis(2)),
+            }
+        }
+        drop(sender);
+        assert!(seqs.len() >= 49, "{} packets", seqs.len());
+        assert!(seqs.iter().copied().eq(0..seqs.len() as u16));
+        assert_eq!(counters.shed.load(Ordering::Relaxed), 0);
+        assert_eq!(counters.dropped_frames.load(Ordering::Relaxed), 0);
+        // Each side kept its tone: after the encoder's start, the left is
+        // 440 Hz and holds next to nothing of the right's 1 kHz.
+        let share = |channel: usize, hz: f32| {
+            let step = core::f64::consts::TAU * f64::from(hz) / f64::from(SAMPLE_RATE);
+            let (mut sine, mut cosine, mut energy, mut count) = (0.0, 0.0, 0.0, 0usize);
+            for (index, frame) in played.chunks_exact(2).enumerate().skip(4_800) {
+                let sample = f64::from(frame[channel]);
+                sine += sample * (index as f64 * step).sin();
+                cosine += sample * (index as f64 * step).cos();
+                energy += sample * sample;
+                count += 1;
+            }
+            2.0 * (sine * sine + cosine * cosine) / (count as f64 * energy)
+        };
+        assert!(share(0, 440.0) > 0.9, "left: {}", share(0, 440.0));
+        assert!(share(1, 1_000.0) > 0.9, "right: {}", share(1, 1_000.0));
+        assert!(share(0, 1_000.0) < 0.02, "left: {}", share(0, 1_000.0));
+        assert!(share(1, 440.0) < 0.02, "right: {}", share(1, 440.0));
+    }
+
+    #[test]
+    fn a_session_that_does_not_take_the_packets_costs_them_and_nothing_else() {
+        let (mut sink, source) = stream_audio_queue();
+        let (packets, mut received) = mpsc::channel(STREAM_AUDIO_SEND_QUEUE);
+        let counters = Arc::new(SoundCounters::default());
+        let sender = SoundSender::start(9, source, packets, Arc::clone(&counters))
+            .expect("the encoder starts");
+        // Half a second, and nobody takes a packet.
+        let pcm = tone(24_000, 440.0, 440.0);
+        for piece in pcm.chunks(960) {
+            sink.push(piece);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while counters.shed.load(Ordering::Relaxed) < 10 && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        drop(sender);
+        // The queue holds its bound, the rest was dropped where it was
+        // encoded, and the numbers of what is left say so.
+        let mut seqs = Vec::new();
+        while let Ok(packet) = received.try_recv() {
+            seqs.push(packet.header.seq);
+        }
+        assert_eq!(seqs.len(), STREAM_AUDIO_SEND_QUEUE);
+        assert!(seqs.iter().copied().eq(0..STREAM_AUDIO_SEND_QUEUE as u16));
+        assert!(counters.shed.load(Ordering::Relaxed) >= 10);
+    }
+
+    #[test]
+    fn the_thread_ends_with_its_capture() {
+        let (sink, source) = stream_audio_queue();
+        let (packets, _received) = mpsc::channel(4);
+        let sender = SoundSender::start(1, source, packets, Arc::default()).expect("starts");
+        drop(sink);
+        let thread = &sender.thread.as_ref().expect("a thread");
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !thread.is_finished() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(thread.is_finished());
+    }
+}

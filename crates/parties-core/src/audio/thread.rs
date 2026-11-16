@@ -14,6 +14,7 @@
 //! | Whether anything runs | A session has a voice, or the input meter is on | Starting or parking the worker; opening or closing the streams |
 //! | The devices | The user's choice, the system's default, or what is left when a device goes away | `DeviceManager` of `parties-audio`, polled every second |
 //! | The worker's settings | Mute, deafen, gate, suppression, echo cancellation, automatic gain, volumes, the microphone's track | Its command queue; a command the queue has no room for is told again in the next round |
+//! | The sources of the mixes | The voices of the room, and the sound of the streams the session watches, each at the volume the user set | The same queue: a source whose track is no longer routed is removed, one a round |
 //!
 //! While nothing runs the thread sleeps until it is woken, the worker's
 //! thread does not exist and no device is open.
@@ -70,6 +71,28 @@ struct Told {
     volume: Option<f32>,
 }
 
+/// The sources of one mix of the worker: the voices of the room, or the
+/// sound of the streams the user watches.
+#[derive(Default)]
+struct Sources {
+    /// The tracks the mixer has a source for: at most what the mixer
+    /// holds (`MAX_MIXER_STREAMS`).
+    present: BTreeSet<u32>,
+    /// The volume each of them was given.
+    told: BTreeMap<u32, f32>,
+    /// The volumes of the route's tracks, from what the user set; a track
+    /// that is not here plays unchanged.
+    wanted: BTreeMap<u32, f32>,
+}
+
+impl Sources {
+    /// The mixer was emptied: it has no source, and none has a volume.
+    fn forget(&mut self) {
+        self.present.clear();
+        self.told.clear();
+    }
+}
+
 /// One direction of the devices.
 #[derive(Default)]
 struct Dir {
@@ -104,18 +127,15 @@ struct Control {
     meter: Option<Arc<WorkerShared>>,
     running: bool,
     told: Told,
-    /// The voice tracks the mixer has a source for: at most what the mixer
-    /// holds (`MAX_MIXER_STREAMS`).
-    sources: BTreeSet<u32>,
-    /// The volume each of them was given.
-    volumes: BTreeMap<u32, f32>,
+    /// The voices of the room in the voice mix.
+    voices: Sources,
+    /// The sound of the watched streams in the stream mix.
+    streams: Sources,
     capture: Dir,
     playback: Dir,
     input: Wish,
     output: Wish,
-    /// The volumes of the route's tracks, from the members' settings, and
-    /// what they were computed from.
-    track_volumes: BTreeMap<u32, f32>,
+    /// What the wanted volumes of the two were computed from.
     seen_route: Option<Route>,
     seen_users: Option<u64>,
     paced_at: Instant,
@@ -194,13 +214,12 @@ impl Control {
             meter: None,
             running: false,
             told: Told::default(),
-            sources: BTreeSet::new(),
-            volumes: BTreeMap::new(),
+            voices: Sources::default(),
+            streams: Sources::default(),
             capture: Dir::default(),
             playback: Dir::default(),
             input: Wish::Default,
             output: Wish::Default,
-            track_volumes: BTreeMap::new(),
             seen_route: None,
             seen_users: None,
             paced_at: now,
@@ -257,11 +276,19 @@ impl Control {
         if self.seen_users != Some(users) || self.seen_route != wanted.route {
             self.seen_users = Some(users);
             self.seen_route.clone_from(&wanted.route);
-            self.track_volumes.clear();
+            self.voices.wanted.clear();
+            self.streams.wanted.clear();
             if let Some(route) = &wanted.route {
                 for (&track, &user) in route.tracks.iter() {
                     if let Some(audio) = wanted.users.get(&(route.session, user)) {
-                        self.track_volumes.insert(track, audio.volume);
+                        self.voices.wanted.insert(track, audio.volume);
+                    }
+                }
+                // The sound of a stream has the volume the user gave the
+                // stream of the member who shares it.
+                for (&track, &user) in route.streams.iter() {
+                    if let Some(audio) = wanted.streams.get(&(route.session, user)) {
+                        self.streams.wanted.insert(track, audio.volume);
                     }
                 }
             }
@@ -314,8 +341,8 @@ impl Control {
         let session = route.map(|route| route.session);
         if self.told.session != session && self.tell(Command::ClearTracks) {
             self.told.session = session;
-            self.sources.clear();
-            self.volumes.clear();
+            self.voices.forget();
+            self.streams.forget();
         }
 
         if let Some(track) = route.and_then(|route| route.track)
@@ -383,47 +410,63 @@ impl Control {
                 kind: MixKind::Aux,
                 position: volume,
             })
+            && self.tell(Command::SetMasterVolume {
+                kind: MixKind::Stream,
+                position: volume,
+            })
         {
             self.told.volume = Some(volume);
         }
 
-        self.configure_sources(route);
+        self.configure_sources(MixKind::Voice, route.map(|route| &*route.tracks));
+        self.configure_sources(MixKind::Stream, route.map(|route| &*route.streams));
     }
 
-    /// The sources of the voice mix: one that left the room is removed,
-    /// and each gets the volume the user set for its member.
-    fn configure_sources(&mut self, route: Option<&Route>) {
-        let gone = self
-            .sources
+    /// The sources of the voice mix or of the stream mix: one whose track
+    /// is no longer routed (the member left the room; the user stopped
+    /// watching the stream, or it ended) is removed, and each gets the
+    /// volume the user set for it.
+    fn configure_sources(&mut self, kind: MixKind, routed: Option<&BTreeMap<u32, u64>>) {
+        let mut sources = core::mem::take(match kind {
+            MixKind::Stream => &mut self.streams,
+            MixKind::Voice | MixKind::Aux => &mut self.voices,
+        });
+        let gone = sources
+            .present
             .iter()
             .copied()
-            .find(|track| !route.is_some_and(|route| route.tracks.contains_key(track)));
+            .find(|track| !routed.is_some_and(|routed| routed.contains_key(track)));
         // One a round is enough: members leave one by one.
         if let Some(track) = gone
             && self.tell(Command::RemoveTrack {
-                kind: MixKind::Voice,
+                kind,
                 track: TrackId(track),
             })
         {
-            self.sources.remove(&track);
-            self.volumes.remove(&track);
+            sources.present.remove(&track);
+            sources.told.remove(&track);
         }
-        let stale = self.sources.iter().copied().find(|track| {
-            let wanted = self.track_volumes.get(track).copied().unwrap_or(1.0);
-            self.volumes
+        let stale = sources.present.iter().copied().find(|track| {
+            let wanted = sources.wanted.get(track).copied().unwrap_or(1.0);
+            sources
+                .told
                 .get(track)
                 .is_none_or(|told| told.to_bits() != wanted.to_bits())
         });
         if let Some(track) = stale {
-            let position = self.track_volumes.get(&track).copied().unwrap_or(1.0);
+            let position = sources.wanted.get(&track).copied().unwrap_or(1.0);
             if self.tell(Command::SetTrackVolume {
-                kind: MixKind::Voice,
+                kind,
                 track: TrackId(track),
                 position,
             }) {
-                self.volumes.insert(track, position);
+                sources.told.insert(track, position);
             }
         }
+        *match kind {
+            MixKind::Stream => &mut self.streams,
+            MixKind::Voice | MixKind::Aux => &mut self.voices,
+        } = sources;
     }
 
     // -----------------------------------------------------------------
@@ -532,8 +575,8 @@ impl Control {
         if lost {
             self.forget_worker();
         }
-        self.sources.clear();
-        self.volumes.clear();
+        self.voices.forget();
+        self.streams.forget();
         self.told = Told::default();
         self.capture.applied = None;
         self.playback.applied = None;
@@ -733,7 +776,13 @@ impl Control {
                         kind: MixKind::Voice,
                         track,
                     } => {
-                        self.sources.insert(track.0);
+                        self.voices.present.insert(track.0);
+                    }
+                    WorkerEvent::TrackCreated {
+                        kind: MixKind::Stream,
+                        track,
+                    } => {
+                        self.streams.present.insert(track.0);
                     }
                     WorkerEvent::StreamRefused {
                         direction,

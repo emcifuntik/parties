@@ -8,6 +8,7 @@
 //! |---|---|---|
 //! | Voice | [`EncoderConfig::VOICE`] | 48 kHz, mono, VoIP application, voice signal, 40 kbit/s, in-band FEC for 15% expected loss, DTX off, constrained VBR, complexity 10 |
 //! | Auxiliary (music) | [`EncoderConfig::AUX_MONO`], [`EncoderConfig::AUX_STEREO`] | 48 kHz, audio application, music signal, 64 kbit/s, the same loss settings |
+//! | The sound of a shared screen | [`EncoderConfig::STREAM`] | As the auxiliary one, in stereo at 96 kbit/s |
 //!
 //! A frame is always 20 ms ([`OPUS_FRAME_SIZE`] samples per channel).
 //!
@@ -32,8 +33,12 @@
 //!   the crate is right with either, every call into libopus made here
 //!   holds one process-wide lock. The audio worker is the only thread
 //!   that uses Opus in steady state, so the lock is not contended there;
-//!   it costs two atomic operations per call. Everything in the process
-//!   that uses Opus must go through this module.
+//!   it costs two atomic operations per call. While the user shares a
+//!   screen with its sound a second thread encodes
+//!   ([`crate::auxiliary`]), fifty frames a second: the worker then waits
+//!   for at most one such frame, far less than the sound it keeps ahead
+//!   of the device. Everything in the process that uses Opus must go
+//!   through this module.
 //! - **It ends the process on input that is not a number.** The build
 //!   turns on libopus' hardening, whose assertions abort, and the encoder
 //!   asserts that its input is finite. [`Encoder::encode`] therefore
@@ -45,6 +50,7 @@ use thiserror::Error;
 
 use crate::constants::{
     OPUS_BITRATE, OPUS_EXPECTED_LOSS_PCT, OPUS_FRAME_SIZE, SAMPLE_RATE, SECONDARY_OPUS_BITRATE,
+    STREAM_OPUS_BITRATE,
 };
 
 /// Held around every call into libopus. See the module documentation.
@@ -194,6 +200,17 @@ impl EncoderConfig {
     /// auxiliary stream; the settings are those of the mono one.
     pub const AUX_STEREO: Self = Self {
         channels: ChannelLayout::Stereo,
+        ..Self::AUX_MONO
+    };
+
+    /// The encoder of the sound of a shared screen or window: stereo,
+    /// music profile, [`STREAM_OPUS_BITRATE`]. The loss settings are those
+    /// of the auxiliary encoder: the music modes of Opus carry no in-band
+    /// copy, but an encoder that expects loss leans less on the frame
+    /// before, so a lost packet costs one frame and not several.
+    pub const STREAM: Self = Self {
+        channels: ChannelLayout::Stereo,
+        bitrate: STREAM_OPUS_BITRATE,
         ..Self::AUX_MONO
     };
 }

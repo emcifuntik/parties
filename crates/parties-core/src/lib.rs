@@ -191,6 +191,19 @@
 //!   shown as it was captured, without the encoder and the network; a
 //!   capture on the GPU as a small copy read back to memory, at most
 //!   1280 x 720 and 15 pictures a second (`parties_video::preview`).
+//! - **A screen is shared with its sound, and watching is hearing.** The
+//!   sound of a shared screen or window is a track of its own, linked to
+//!   the share's: captured by the platform
+//!   ([`VideoHost::with_stream_audio`]), encoded as stereo Opus and sent
+//!   as audio datagrams; a share goes on without it when it cannot be had
+//!   ([`Share::sound`]). A viewer plays it through the playback chain of
+//!   the engine's audio as a mix of its own (no gain control, a jitter
+//!   buffer of 60 ms, in the reference of echo cancellation, silent while
+//!   deafened), at the volume set for that stream
+//!   ([`AudioControl::set_stream_volume`]). The pictures of a watched
+//!   stream can be turned off while the sound goes on
+//!   ([`VideoControl::set_pictures`]): the server then sends the sound
+//!   alone, and nothing of a stream that has none.
 //! - **Frames do not pass through the session task.** Two tasks per
 //!   connection move them, each frame on a stream of its own, and report
 //!   what became of every frame sent to its pipeline exactly once.
@@ -316,11 +329,10 @@
 //!
 //! # Not in these passes
 //!
-//! - Of video: the sound of a shared screen or window. Its seam is here
-//!   (a capture of the platform starts and stops with the share,
-//!   [`VideoHost::with_stream_audio`]); nothing publishes or sends a
-//!   screen-audio track, and the screen-audio tracks of others are not
-//!   played. A picture on the GPU is scaled on its device by the scaler
+//! - Of video: the sound of a share and its pictures on one clock (they
+//!   are played each by its own buffer; the offset was measured on
+//!   loopback only), and that sound heard by a person on a real device.
+//!   A picture on the GPU is scaled on its device by the scaler
 //!   its source gives ([`OpenedSource::scaler`](video::OpenedSource));
 //!   one of a source without a scaler goes at its captured size, and a
 //!   capture higher than the roles allow then ends when the server
@@ -445,7 +457,7 @@ pub use transfer::{
 };
 pub use video::{
     AppliedSettings, FramePicture, SentStream, Share, ShareCeiling, ShareEnd, ShareKind,
-    SharePhase, SharePreview, ShareSettings, ShareSource, ShareTargets, SyntheticPattern,
-    SyntheticTarget, VideoControl, VideoCounters, VideoDiagnostics, VideoError, VideoFrames,
-    VideoHost, VideoSources, VideoStream, WatchState, WatchedStream,
+    SharePhase, SharePreview, ShareSettings, ShareSound, ShareSource, ShareTargets, SoundProblem,
+    SyntheticPattern, SyntheticTarget, VideoControl, VideoCounters, VideoDiagnostics, VideoError,
+    VideoFrames, VideoHost, VideoSources, VideoStream, WatchState, WatchedStream,
 };

@@ -1270,6 +1270,77 @@ fn the_diagnostics_card_and_the_volume_follow_their_controls() {
         shell.model.snapshot().stream_view.map(|view| view.volume),
         Some(30)
     );
+    // The slider goes up to twice the sound as it was sent, as a voice's.
+    shell.model.stream_volume_signal().set(180);
+    shell.pass();
+    assert_eq!(shell.text("stream-volume-value"), "180%");
+}
+
+#[test]
+fn the_speaker_of_the_stream_bar_mutes_the_stream_and_a_silent_stream_has_it_dimmed() {
+    let mut shell = Harness::stream();
+    // The stream has sound: its speaker is a button, its slider is live.
+    assert!(shell.exists("stream-mute") && shell.exists("stream-volume"));
+    assert!(!shell.has_class("stream-sound", "inert"));
+    assert!(!shell.has_class("stream-mute", "on"));
+
+    shell.click("stream-mute");
+    assert!(shell.has_class("stream-mute", "on"));
+    assert_eq!(
+        shell.model.snapshot().stream_view.map(|view| view.muted),
+        Some(true)
+    );
+    // Muted, the slider keeps what it stands at.
+    assert_eq!(shell.text("stream-volume-value"), "70%");
+    shell.click("stream-mute");
+    assert!(!shell.has_class("stream-mute", "on"));
+    assert_eq!(
+        shell.model.snapshot().stream_view.map(|view| view.muted),
+        Some(false)
+    );
+
+    // A stream without sound the user hears: the three are dimmed, and a
+    // click on the speaker changes nothing.
+    let mut state = fixtures::glass_stream(&Pictures::none());
+    if let Some(view) = &mut state.stream_view {
+        view.has_sound = false;
+    }
+    let mut silent = Harness::with(state);
+    assert!(silent.has_class("stream-sound", "inert"));
+    silent.click("stream-mute");
+    assert_eq!(
+        silent.model.snapshot().stream_view.map(|view| view.muted),
+        Some(false)
+    );
+    assert!(!silent.has_class("stream-mute", "on"));
+}
+
+#[test]
+fn the_tile_of_a_stream_with_sound_says_so() {
+    // The room of the fixture has ivan's screen; with sound it carries a
+    // speaker next to its format, without it none.
+    let mut shell = Harness::room();
+    assert!(shell.exists("stage-stream-4"));
+    assert!(!shell.exists("stage-stream-4-sound"));
+
+    let mut state = fixtures::glass_room(&Pictures::none());
+    for room in &mut state.voice_rooms {
+        for stream in &mut room.streams {
+            stream.sound = true;
+        }
+    }
+    let mut shell = Harness::with(state);
+    assert!(shell.exists("stage-stream-4-sound"));
+    // The same in the grid of several streams.
+    let mut state = fixtures::glass_streams(&Pictures::none());
+    for room in &mut state.voice_rooms {
+        for stream in &mut room.streams {
+            stream.sound = stream.owner.0 == 4;
+        }
+    }
+    let mut shell = Harness::with(state);
+    assert!(shell.exists("stage-stream-4-sound"));
+    assert!(!shell.exists("stage-stream-2-sound"));
 }
 
 // --- The join dialog ---

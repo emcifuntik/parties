@@ -98,10 +98,11 @@
 //! - **Voice detection by speech probability**
 //!   (`docs/rust-rewrite/08-client-design.md` section 4). The gate works
 //!   on the level, like the C++; the probability is reported next to it.
-//! - **The sound of a shared window or screen**, beyond capturing it:
-//!   [`system_capture`] delivers the samples; encoding and sending them,
-//!   and playing what is received (`stream_audio_*` in the C++), come with
-//!   the video work.
+//! - **A share's sound on a real device.** [`system_capture`] captures it
+//!   (`stream_audio_capture` in the C++), [`auxiliary`] with
+//!   [`codec::EncoderConfig::STREAM`] sends it and the stream mix of
+//!   [`playback`] ([`playback::MixKind::Stream`]) plays it; no person has
+//!   heard any of it yet.
 //! - **iOS and macOS specifics**: the system voice-processing unit, the
 //!   audio session, interruptions and routes. `cpal` builds for both, but
 //!   only Windows was run.

@@ -384,13 +384,15 @@ fn connect_authenticate_join_voice_and_exchange_media() {
             reason: String::new(),
             body: Some(client_frame::Body::Subscribe(Subscribe {
                 track_id: screen.id,
+                audio_only: false,
             })),
         },
     );
     let subscribe: ClientFrame = to_server.receive(server_reads);
     assert!(matches!(
         subscribe.body,
-        Some(client_frame::Body::Subscribe(Subscribe { track_id })) if track_id == screen.id
+        Some(client_frame::Body::Subscribe(Subscribe { track_id, audio_only: false }))
+            if track_id == screen.id
     ));
 
     // The viewer asks for a first keyframe; the request is a datagram.

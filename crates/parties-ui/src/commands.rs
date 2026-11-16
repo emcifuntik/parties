@@ -99,6 +99,8 @@ pub enum Command {
     WatchStream(UserId, StreamSource),
     /// Open or close the diagnostics card of the watched stream.
     SetStreamDiagnostics(bool),
+    /// Do not hear the sound of the watched stream, or hear it again.
+    SetStreamMuted(bool),
     /// Move the watched stream to a window of its own.
     PopOutStream,
     /// Show the watched stream on the whole screen, or back in the window.

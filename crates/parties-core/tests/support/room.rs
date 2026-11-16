@@ -124,6 +124,9 @@ struct World {
     traffic: BTreeMap<u64, Traffic>,
     /// The video tracks, by id.
     video: BTreeMap<u32, Track>,
+    /// The tracks of the sound of screens, by id: each is linked to a
+    /// screen track of `video` and ends with it.
+    sound: BTreeMap<u32, Track>,
     /// Who watches each video track, by session.
     subscribers: BTreeMap<u32, BTreeSet<u64>>,
     video_requests: BTreeMap<u64, VideoRequests>,
@@ -324,9 +327,25 @@ impl World {
         }));
     }
 
-    /// Ends a video track and says so.
+    /// Ends a video track, and the sound that belongs to it, and says so.
+    /// The track of a screen's sound ends alone.
     fn unpublish(&mut self, track_id: u32) {
+        if self.sound.remove(&track_id).is_some() {
+            self.broadcast(event::Body::TrackUnpublished(v2::TrackUnpublished {
+                track_id,
+            }));
+            return;
+        }
         if self.video.remove(&track_id).is_some() {
+            let linked: Vec<u32> = self
+                .sound
+                .values()
+                .filter(|sound| sound.linked_track_id == track_id)
+                .map(|sound| sound.id)
+                .collect();
+            for sound in linked {
+                self.unpublish(sound);
+            }
             self.subscribers.remove(&track_id);
             self.broadcast(event::Body::TrackUnpublished(v2::TrackUnpublished {
                 track_id,
@@ -456,6 +475,47 @@ impl World {
                     );
                     return;
                 }
+                if publish.kind == TrackKind::ScreenAudio as i32 {
+                    // The sound of a screen the session shares, once.
+                    let screen = self
+                        .own_video(session_id, publish.linked_track_id)
+                        .filter(|track| track.kind == TrackKind::Screen as i32)
+                        .map(|track| track.id);
+                    let (Some(screen), Some((user_id, channel_id))) = (screen, seat) else {
+                        self.refuse(session_id, id, StatusCode::Invalid);
+                        return;
+                    };
+                    if self
+                        .sound
+                        .values()
+                        .any(|sound| sound.linked_track_id == screen)
+                    {
+                        self.refuse(session_id, id, StatusCode::Conflict);
+                        return;
+                    }
+                    self.next_track += 1;
+                    let track = Track {
+                        id: self.next_track,
+                        kind: publish.kind,
+                        session_id,
+                        user_id,
+                        channel_id,
+                        linked_track_id: screen,
+                        ..Track::default()
+                    };
+                    self.sound.insert(track.id, track);
+                    self.broadcast(event::Body::TrackPublished(v2::TrackPublished {
+                        track: Some(track),
+                    }));
+                    self.respond(
+                        session_id,
+                        id,
+                        Some(response::Payload::PublishTrack(PublishTrackResult {
+                            track: Some(track),
+                        })),
+                    );
+                    return;
+                }
                 if seat.is_none() || publish.kind != TrackKind::Voice as i32 {
                     self.refuse(session_id, id, StatusCode::FailedPrecondition);
                     return;
@@ -499,6 +559,15 @@ impl World {
                 self.respond(session_id, id, None);
             }
             Some(Body::UnpublishTrack(unpublish)) => {
+                let own_sound = self
+                    .sound
+                    .get(&unpublish.track_id)
+                    .is_some_and(|sound| sound.session_id == session_id);
+                if own_sound {
+                    self.unpublish(unpublish.track_id);
+                    self.respond(session_id, id, None);
+                    return;
+                }
                 self.count_video(session_id, |counted| counted.unpublished += 1);
                 if self.own_video(session_id, unpublish.track_id).is_none() {
                     self.refuse(session_id, id, StatusCode::NotFound);
@@ -622,6 +691,7 @@ impl RoomServer {
             sessions: BTreeMap::new(),
             traffic: BTreeMap::new(),
             video: BTreeMap::new(),
+            sound: BTreeMap::new(),
             subscribers: BTreeMap::new(),
             video_requests: BTreeMap::new(),
             joins: BTreeMap::new(),
@@ -794,6 +864,17 @@ impl RoomServer {
     pub fn video_tracks(&self, user_id: u64) -> Vec<Track> {
         lock(&self.world)
             .video
+            .values()
+            .filter(|track| track.user_id == user_id)
+            .cloned()
+            .collect()
+    }
+
+    /// The tracks of the sound of a member's screens, in the order they
+    /// were published.
+    pub fn sound_tracks(&self, user_id: u64) -> Vec<Track> {
+        lock(&self.world)
+            .sound
             .values()
             .filter(|track| track.user_id == user_id)
             .cloned()

@@ -286,6 +286,8 @@ fn a_row_of_the_stream_menu_asks_what_to_share() {
         Some("Test pattern")
     );
     // The formats of the Video and sharing page, as the dialog starts.
+    // Whose sound goes out follows from what is shared: a screen carries
+    // everything the computer plays, and the line is no list.
     assert_eq!(
         (
             dialog.resolution.as_str(),
@@ -293,8 +295,27 @@ fn a_row_of_the_stream_menu_asks_what_to_share() {
             dialog.codec.as_str(),
             dialog.share_audio,
             dialog.audio_scope.as_str(),
+            dialog.audio_scope_fixed,
         ),
-        ("Source", "60 fps", "Automatic", true, "")
+        (
+            "Source",
+            "60 fps",
+            "Automatic",
+            true,
+            "Everything on this PC",
+            true
+        )
+    );
+    // A window carries the sound of its application.
+    go(
+        &mut view,
+        &sources,
+        Command::SetShareKind(ShareKind::Window),
+    );
+    let windows = project(&sources, &view, NOW).share.expect("the dialog");
+    assert_eq!(
+        (windows.audio_scope.as_str(), windows.audio_scope_fixed),
+        ("This window only", true)
     );
 
     // The camera has its own tab, its own formats and no sound.
@@ -498,14 +519,16 @@ fn a_change_of_the_page_changes_the_share_that_runs() {
         ]
     );
 
-    // The codec is both shares'; a change that is not about video is
-    // nobody's.
+    // The codec is both shares'. The switch of the sound is the screen's:
+    // the engine starts or stops the capture while the share runs, and a
+    // camera has no sound.
     let before = sources.client.settings.video.clone();
     let video = &mut sources.client.settings.video;
     video.codec = stored::CodecChoice::H265;
     video.share_scale = stored::ShareScale::Quarter;
     video.camera_resolution = stored::CameraResolution::P480;
-    video.share_audio = !video.share_audio;
+    assert!(video.share_audio, "a new installation shares with sound");
+    video.share_audio = false;
     let changes: Vec<ShareChange> = settings_changed(&before, &sources)
         .into_iter()
         .map(|effect| match effect {
@@ -519,6 +542,7 @@ fn a_change_of_the_page_changes_the_share_that_runs() {
             ShareChange {
                 scale: Some(Scale::Quarter),
                 codec: Some(Codec::H265),
+                audio: Some(false),
                 ..ShareChange::default()
             },
             ShareChange {
@@ -535,6 +559,7 @@ fn a_change_of_the_page_changes_the_share_that_runs() {
         ShareSettings {
             scale: Scale::Quarter,
             codec: Codec::H265,
+            audio: false,
             ..screen
         }
     );
@@ -955,40 +980,150 @@ fn the_statistics_take_a_turn_only_while_they_are_on_show() {
     assert!(!stats_in_view(&page, &sources));
 }
 
+/// A screen somebody else shares with its sound on track `track + 10`.
+fn with_sound(track: u32, owner: u64) -> parties_core::VideoStream {
+    let mut stream = stream(track, owner, VideoKind::Screen);
+    stream.audio_track = Some(track + 10);
+    stream
+}
+
+/// How the stream on show sounds, as the window shows it: its volume,
+/// whether it has sound the user hears, and whether it is muted.
+fn sound_of(sources: &Sources, view: &ViewState) -> (i32, bool, bool) {
+    let shown = project(sources, view, NOW)
+        .stream_view
+        .expect("a stream is on show");
+    (shown.volume, shown.has_sound, shown.muted)
+}
+
 #[test]
-fn the_slider_of_the_stream_is_the_windows_own() {
-    let sources = room(
-        Vec::new(),
-        vec![
-            stream(5, JONAS, VideoKind::Screen),
-            stream(6, 11, VideoKind::Screen),
-        ],
+fn the_sound_of_the_stream_on_show_is_set_of_the_engine() {
+    let mut sources = room(
+        vec![(VideoKind::Screen, 7)],
+        vec![with_sound(5, JONAS), stream(6, 11, VideoKind::Camera)],
     );
     let mut view = on_party();
     go(&mut view, &sources, watch(JONAS));
-    let state = project(&sources, &view, NOW);
+    assert_eq!(sound_of(&sources, &view), (100, true, false));
+
+    // The slider writes its value without a command: the next turn finds
+    // that it says something else than the engine has, and sets it.
+    let mut owned = Owned::of(&project(&sources, &view, NOW));
+    assert!(slider_settings(&sources, &view, &owned).is_empty());
+    owned.stream_volume = Some(160);
+    let effects = slider_settings(&sources, &view, &owned);
     assert_eq!(
-        state.stream_view.as_ref().map(|shown| shown.volume),
-        Some(100)
+        effects,
+        [Effect::SetStreamVolume {
+            session: SESSION,
+            user: JONAS,
+            volume: 1.6,
+        }]
+    );
+    assert!(effects[0].in_order() && effects[0].sets_audio());
+    // The window shows it as set at once, and asks nothing twice.
+    write_through(&mut sources, &effects);
+    assert_eq!(sound_of(&sources, &view), (160, true, false));
+    assert!(slider_settings(&sources, &view, &owned).is_empty());
+    // Twice as loud is the most there is.
+    owned.stream_volume = Some(500);
+    assert_eq!(
+        slider_settings(&sources, &view, &owned),
+        [Effect::SetStreamVolume {
+            session: SESSION,
+            user: JONAS,
+            volume: 2.0,
+        }]
     );
 
-    // The slider writes its value without a command: the next turn takes
-    // it, and a projection carries it.
-    let mut seen = Owned::of(&state);
-    let mut now = seen.clone();
-    now.stream_volume = Some(60);
-    view.absorb(&mut seen, now);
-    let state = project(&sources, &view, NOW);
+    // The speaker of the bar mutes the stream for this user.
+    let effects = go(&mut view, &sources, Command::SetStreamMuted(true));
     assert_eq!(
-        state.stream_view.as_ref().map(|shown| shown.volume),
-        Some(60)
+        effects,
+        [Effect::SetStreamMuted {
+            session: SESSION,
+            user: JONAS,
+            muted: true,
+        }]
     );
-    // A command about the stream keeps it.
+    write_through(&mut sources, &effects);
+    assert_eq!(sound_of(&sources, &view), (160, true, true));
+    // It is the stream that is muted and turned up, not what Jonas says.
+    assert_eq!(
+        sources.audio.user(SESSION, JONAS),
+        parties_core::UserAudio::default()
+    );
+    // A command about the stream leaves both as they are.
     go(&mut view, &sources, Command::SetStreamDiagnostics(true));
-    assert_eq!(view.stream.map(|shown| shown.volume), Some(60));
-    // Another stream comes on show at full volume.
-    go(&mut view, &sources, watch(11));
-    assert_eq!(view.stream.map(|shown| shown.volume), Some(100));
+    assert_eq!(sound_of(&sources, &view), (160, true, true));
+
+    // A camera has no sound: its slider and its speaker have nothing to
+    // act on, and the speaker asks nothing.
+    go(
+        &mut view,
+        &sources,
+        Command::WatchStream(UserId(11), StreamSource::Camera),
+    );
+    assert_eq!(sound_of(&sources, &view), (100, false, false));
+    assert!(go(&mut view, &sources, Command::SetStreamMuted(true)).is_empty());
+    // Nor has the user's own share any they would hear.
+    go(&mut view, &sources, watch(ME));
+    assert_eq!(sound_of(&sources, &view), (100, false, false));
+    assert!(go(&mut view, &sources, Command::SetStreamMuted(true)).is_empty());
+    // Back on Jonas's screen, it sounds as it was left.
+    go(&mut view, &sources, watch(JONAS));
+    assert_eq!(sound_of(&sources, &view), (160, true, true));
+}
+
+#[test]
+fn a_stream_stays_watched_when_it_leaves_the_view_and_only_its_pictures_go() {
+    let sources = room(Vec::new(), vec![with_sound(5, JONAS)]);
+    let stream = StreamKey {
+        session: SESSION,
+        track: 5,
+    };
+    let mut view = on_party();
+    assert_eq!(stream_wish(&view, &sources), None);
+    go(&mut view, &sources, watch(JONAS));
+    let seen = Some(StreamWish {
+        stream,
+        pictures: true,
+    });
+    let heard = Some(StreamWish {
+        stream,
+        pictures: false,
+    });
+    assert_eq!(stream_wish(&view, &sources), seen);
+
+    // The user reads a text channel: the stream is watched as before,
+    // and heard; its pictures are not wanted.
+    go(&mut view, &sources, Command::ShowChat);
+    assert_eq!(stream_wish(&view, &sources), heard);
+    assert_eq!(wanted_stream(&view, &sources), None);
+    go(&mut view, &sources, Command::ShowRoom);
+    assert_eq!(stream_wish(&view, &sources), seen);
+    // The window is in the tray, or minimised.
+    view.shown = false;
+    assert_eq!(stream_wish(&view, &sources), heard);
+    view.shown = true;
+    // Settings are open over the party.
+    let party = view.view;
+    view.view = View::Settings;
+    assert_eq!(stream_wish(&view, &sources), heard);
+    view.view = party;
+    assert_eq!(stream_wish(&view, &sources), seen);
+
+    // What ends the watching is the user's doing, or the stream's end:
+    // the stream leaves the room, and with it the show.
+    let empty = room(Vec::new(), Vec::new());
+    stream_upkeep(&mut view, &empty);
+    assert_eq!(stream_wish(&view, &empty), None);
+    // The user's own share is never watched, in view or not.
+    let own = room(vec![(VideoKind::Screen, 7)], Vec::new());
+    let mut view = on_party();
+    go(&mut view, &own, watch(ME));
+    assert!(view.stream.is_some());
+    assert_eq!(stream_wish(&view, &own), None);
 }
 
 #[test]

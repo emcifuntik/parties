@@ -13,7 +13,8 @@
 //! | `capability` | Pure: when a codec only hardware decodes (H.265) is told to rooms: probed, withdrawn when a stream of it cannot be decoded, probed again after a growing wait, retired after [`MAX_HARDWARE_CODEC_WITHDRAWALS`] |
 //! | `share` | Pure: the state machine of a share with its generations, what the role limits leave of the settings, the codecs of a room |
 //! | `backoff` | Pure: what a share does when the server refuses its frames for a role limit: what the refusal was for, how far the ceiling comes down, when it rises again, and when the share ends |
-//! | `watch` | Pure: the subscriptions with their bound, and where an incoming frame goes |
+//! | `watch` | Pure: the subscriptions with their bound, what each carries, and where an incoming frame goes |
+//! | `sound` | The sound of a share on its way out: the thread that encodes what the capture hands over |
 //! | `preview` | The user's own stream, as captured |
 //! | `service` | What the sessions and the callers share: the host and the picture slots |
 //!
@@ -52,6 +53,25 @@
 //!   keyframe, and lowers its ceiling ([`ShareCeiling`]), which rises
 //!   again when the refusals stop. One that cannot get under the limit
 //!   ends with [`ShareEnd::Limit`].
+//! - **A screen or a window is shared with its sound.** The sound is a
+//!   track of its own, linked to the share's
+//!   (`docs/rust-rewrite/03-protocol-v2.md` section 6.2): captured by the
+//!   platform ([`VideoHost::with_stream_audio`]), encoded here (stereo
+//!   Opus, [`STREAM_FRAME_MS`], [`STREAM_BITRATE_BPS`]) and sent as audio
+//!   datagrams. It starts and stops with the share and with
+//!   [`ShareSettings::audio`], which may change while the share runs. A
+//!   share goes on without it when it cannot be had ([`Share::sound`]).
+//!   The one who shares never hears it from the client: the server sends
+//!   nobody their own track, and the capture leaves this process out.
+//! - **Watching is hearing.** A viewer plays the sound of the streams it
+//!   watches through the playback chain of the engine's audio, as a mix
+//!   of its own: stereo, no gain control, a jitter buffer of
+//!   60 ms, in the reference of echo cancellation, silent while deafened
+//!   ([`AudioControl::set_stream_volume`](crate::AudioControl::set_stream_volume)).
+//!   Whether its pictures are received is a second thing
+//!   ([`VideoControl::set_pictures`]): a caller that shows nothing of a
+//!   stream turns them off, and the sound goes on. A stream without
+//!   sound whose pictures are off is not subscribed to at all.
 //! - **Nothing survives its room or its connection.** Leaving the room,
 //!   losing the connection or dropping the engine stops every share and
 //!   every subscription. After a reconnect the session is back in its
@@ -64,6 +84,7 @@ pub mod host;
 pub(crate) mod preview;
 pub(crate) mod service;
 pub(crate) mod share;
+pub(crate) mod sound;
 pub(crate) mod watch;
 
 use std::sync::Arc;
@@ -86,9 +107,11 @@ pub use self::host::{
     HardwareDecodeProbe, OpenedSource, SyntheticSources, VideoHost, VideoSources,
 };
 pub use self::preview::PreviewSlot;
+pub use self::sound::{STREAM_BITRATE_BPS, STREAM_FRAME_MS};
 use crate::engine::{SessionId, Shared};
 use crate::error::RequestError;
 use crate::session::video::VideoCommand;
+pub use parties_video::stream_audio::StreamAudioError;
 
 /// What a share carries: the two kinds of video track of the protocol
 /// (`docs/rust-rewrite/03-protocol-v2.md` section 5.2). A session has at
@@ -210,10 +233,11 @@ pub struct ShareSettings {
     /// The codec to try first. The share uses it when the encoders of
     /// this machine have it and every member of the room can decode it.
     pub codec: Codec,
-    /// Whether the sound of what is shared goes with it. Only its seam is
-    /// here: the capture of the platform is started and stopped with the
-    /// share ([`VideoHost::with_stream_audio`]), and nothing sends it
-    /// yet.
+    /// Whether the sound of what is shared goes with it: the system mix
+    /// for a screen, the sound of its process for a window. A camera has
+    /// none. It may be changed while the share runs
+    /// ([`VideoControl::update_share`]); what became of it is
+    /// [`Share::sound`].
     pub audio: bool,
 }
 
@@ -281,6 +305,36 @@ pub enum SharePhase {
     Live,
 }
 
+/// Why a share goes without the sound its settings ask for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SoundProblem {
+    /// This client cannot capture the sound of what is shared: its host
+    /// has no capture ([`VideoHost::with_stream_audio`]).
+    NoCapture,
+    /// The capture did not start.
+    Capture(StreamAudioError),
+    /// The server refused the track of the sound, or ended it.
+    Refused,
+    /// The encoder of the sound, or its thread, did not start.
+    Encoder(String),
+}
+
+/// Where the sound of a share stands ([`Share::sound`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ShareSound {
+    /// The share has no sound: its settings ask for none, or it is a
+    /// camera.
+    Off,
+    /// The capture is being started, or the server is asked for the
+    /// track.
+    Starting,
+    /// The sound is captured and sent.
+    On,
+    /// The settings ask for the sound and it cannot be had. The share
+    /// goes on without it; a caller says so once.
+    Unavailable(SoundProblem),
+}
+
 /// A share of the user: a row of
 /// [`SessionState::shares`](crate::SessionState::shares), from the moment
 /// [`VideoControl::share`] is taken until the share ends.
@@ -300,11 +354,17 @@ pub struct Share {
     /// The track the server gave it: the id of its row in
     /// [`SessionState::streams`](crate::SessionState::streams).
     pub track_id: Option<u32>,
-    /// Whether a capture of the share's sound runs.
-    pub audio: bool,
+    /// Where the sound of the share stands.
+    pub sound: ShareSound,
 }
 
 impl Share {
+    /// Whether the sound of the share is captured and sent.
+    #[must_use]
+    pub const fn audio(&self) -> bool {
+        matches!(self.sound, ShareSound::On)
+    }
+
     /// The height the share goes out at, in pixels, when the height the
     /// member's roles allow is why that is less than its settings ask
     /// for; `None` when nothing of the kind holds it.
@@ -393,8 +453,15 @@ pub struct VideoStream {
     /// encoder exists and frames flow. The wire announces no frame rate;
     /// the rate of a watched stream is in its statistics.
     pub live: bool,
-    /// The track of the stream's sound, when it has one.
+    /// The track of the stream's sound, when it has one. The sound of a
+    /// stream the user watches is played; how loud, and whether at all,
+    /// is set for the member who shares it
+    /// ([`AudioControl::set_stream_volume`](crate::AudioControl::set_stream_volume)).
     pub audio_track: Option<u32>,
+    /// Whether the pictures of the stream are received: `false` for a
+    /// stream that is not watched, and for a watched one whose pictures
+    /// the caller turned off ([`VideoControl::set_pictures`]).
+    pub pictures: bool,
     /// How many sessions watch it. The server says so to the publisher
     /// only: `None` for the streams of others.
     pub viewers: Option<u32>,
@@ -754,6 +821,19 @@ pub struct VideoCounters {
     /// Keyframe requests held back because the session had sent as many
     /// as the protocol allows; the pipeline asks again.
     pub keyframe_requests_limited: u64,
+    /// Packets of the sound of the user's shares that were handed to the
+    /// transport.
+    pub sound_packets_sent: u64,
+    /// Packets of that sound that were encoded and not sent: the queue to
+    /// the session's task was full
+    /// ([`STREAM_AUDIO_SEND_QUEUE`](crate::limits::STREAM_AUDIO_SEND_QUEUE)),
+    /// the datagram backlog gate or the transport refused them, the member
+    /// is muted by the server, or the track was gone by then. Each keeps
+    /// its sequence number: a viewer sees a gap.
+    pub sound_packets_unsent: u64,
+    /// Frames of that sound (48,000 a second) the queue behind the
+    /// capture dropped because the encoder did not keep up.
+    pub sound_frames_dropped: u64,
 }
 
 /// The diagnostics of a session's video
@@ -892,8 +972,11 @@ impl VideoControl {
     /// Changes the settings of a share that runs: the bitrate, the frame
     /// rate, the scale, the height and the preferred codec follow without
     /// a new share; a new size or codec makes a new encoder, and the next
-    /// frame is a keyframe. Whether the sound goes with the share is
-    /// decided when it starts and does not change here.
+    /// frame is a keyframe. The sound follows too
+    /// ([`ShareSettings::audio`]): turned off, its capture stops and its
+    /// track is given back; turned on, the capture is started and the
+    /// server is asked for the track, and [`Share::sound`] says what
+    /// became of it.
     ///
     /// # Errors
     ///
@@ -926,7 +1009,9 @@ impl VideoControl {
 
     /// Starts to watch a stream of the room. Returns once the server has
     /// confirmed the subscription; its pictures are read from
-    /// [`VideoControl::frames`].
+    /// [`VideoControl::frames`], and its sound, when it has one, is played
+    /// with the voices of the room (while this session has the
+    /// microphone, like them).
     ///
     /// # Errors
     ///
@@ -938,7 +1023,8 @@ impl VideoControl {
             .await
     }
 
-    /// Stops watching a stream. Its picture slot empties.
+    /// Stops watching a stream. Its picture slot empties and its sound
+    /// stops.
     ///
     /// # Errors
     ///
@@ -946,6 +1032,40 @@ impl VideoControl {
     pub async fn unwatch(&self, session: SessionId, track_id: u32) -> Result<(), VideoError> {
         self.ask(session, |reply| VideoCommand::Unwatch { track_id, reply })
             .await
+    }
+
+    /// Turns the pictures of a watched stream off or on, and leaves the
+    /// watching as it is: for a caller that shows nothing of the stream
+    /// right now (its window is minimised, or shows something else).
+    ///
+    /// Off, no frame of the stream is received or decoded: its picture
+    /// slot empties ([`VideoControl::frames`] gives `None`) and its
+    /// decoder goes. Its sound goes on. The server is told to send the
+    /// sound alone (`Subscribe::audio_only`); a stream without sound, or
+    /// whose sound the user muted, is not subscribed to at all meanwhile,
+    /// and is again as soon as it has sound to play. On, the pictures
+    /// come back in a new slot, from a keyframe.
+    ///
+    /// Returns once it is decided; the server is told in the same round
+    /// and not waited for.
+    ///
+    /// # Errors
+    ///
+    /// [`VideoError::NoSuchStream`] when the stream is not watched;
+    /// [`VideoError::Pipeline`] when the pictures cannot come back, and
+    /// they stay off.
+    pub async fn set_pictures(
+        &self,
+        session: SessionId,
+        track_id: u32,
+        pictures: bool,
+    ) -> Result<(), VideoError> {
+        self.ask(session, |reply| VideoCommand::Pictures {
+            track_id,
+            pictures,
+            reply,
+        })
+        .await
     }
 
     /// Where the pictures of a stream are read: of a stream the user

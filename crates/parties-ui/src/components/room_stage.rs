@@ -385,6 +385,32 @@ fn stream_caption(
         .into()
 }
 
+/// The chips at the top left of the picture of a stream: what it is
+/// (`kind`), its format, and a speaker when it has sound
+/// ([`RoomStream::sound`]).
+fn stream_chips(tokens: &Tokens, id: &str, stream: &RoomStream, kind: Row) -> Row {
+    let chips = Row::new()
+        .absolute(12.0, 12.0, FILL, 22.0)
+        .spacing(8.0)
+        .pointer_events_none()
+        .child(kind)
+        .child(badge(
+            tokens.overlay_chip,
+            text(TextRole::Code, tokens.text, &stream.quality),
+        ));
+    if stream.sound {
+        chips.child(
+            badge(
+                tokens.overlay_chip,
+                icon(Icon::Speaker, 13.0, tokens.text_secondary),
+            )
+            .id(format!("{id}-sound")),
+        )
+    } else {
+        chips
+    }
+}
+
 /// A chip over the picture of a stream.
 fn badge(surface: Surface, content: impl Into<Element>) -> Row {
     surfaced!(
@@ -424,29 +450,18 @@ fn stream_tile(
         radius: RADIUS_CHIP,
     };
     let picture = picture
-        .child(
-            Row::new()
-                .absolute(12.0, 12.0, FILL, 22.0)
-                .spacing(8.0)
-                .pointer_events_none()
-                .child(
-                    badge(
-                        live,
-                        Rect::new(6.0, 6.0)
-                            .rounded(3.0)
-                            .background(tokens.on_accent),
-                    )
-                    .child(text(
-                        TextRole::CaptionStrong,
-                        tokens.on_accent,
-                        "Live",
-                    )),
-                )
-                .child(badge(
-                    tokens.overlay_chip,
-                    text(TextRole::Code, tokens.text, &stream.quality),
-                )),
-        )
+        .child(stream_chips(
+            tokens,
+            id,
+            stream,
+            badge(
+                live,
+                Rect::new(6.0, 6.0)
+                    .rounded(3.0)
+                    .background(tokens.on_accent),
+            )
+            .child(text(TextRole::CaptionStrong, tokens.on_accent, "Live")),
+        ))
         .child(
             Row::new()
                 .absolute(0.0, 12.0, FILL, 28.0)
@@ -625,17 +640,7 @@ fn grid_tile(
         // for a stream of somebody else.
         watching_label(stream).map(|label| (Icon::Watching, label))
     };
-    let picture = picture.child(
-        Row::new()
-            .absolute(12.0, 12.0, FILL, 22.0)
-            .spacing(8.0)
-            .pointer_events_none()
-            .child(kind)
-            .child(badge(
-                tokens.overlay_chip,
-                text(TextRole::Code, tokens.text, &stream.quality),
-            )),
-    );
+    let picture = picture.child(stream_chips(tokens, id, stream, kind));
     let picture = match audience {
         Some((glyph, audience)) => picture.child(
             Row::new()

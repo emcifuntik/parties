@@ -266,11 +266,15 @@ pub(crate) fn content(tokens: &Tokens, model: &ShellModel, picker: &SharePicker)
                 Some(Icon::Speaker),
                 &picker.audio_scope,
             );
-            // Without the sound there is nothing to choose.
-            if picker.share_audio {
-                opens_list(model, ListField::PickerAudioScope, scope)
-            } else {
+            // Without the sound there is nothing to choose. And where the
+            // scope follows from what is shared, the line only says whose
+            // sound goes out: it opens nothing.
+            if !picker.share_audio {
                 scope.opacity(0.45).class("inert")
+            } else if picker.audio_scope_fixed {
+                scope.class("fixed").cursor(CursorIcon::Default)
+            } else {
+                opens_list(model, ListField::PickerAudioScope, scope)
             }
         }));
     let can_start = picker.chosen().is_some();

@@ -6,6 +6,7 @@
 //! packets -> jitter buffer and decoder per track -> voice mix (mono, make-up gain)
 //!              -> optional normalisation -> both channels -+
 //! packets -> jitter buffer and decoder per track -> auxiliary mix ---+-> limiter -> out
+//! packets -> deeper jitter buffer and decoder per track -> stream mix +       |
 //! cues ---------------------------------------------------------------+       |
 //!                                                                              +-> far end of echo cancellation
 //! ```
@@ -25,8 +26,12 @@
 //! - The auxiliary mix may be stereo.
 //! - The cues are a source of this chain; the C++ played them on a device
 //!   of their own. They are heard while deafened.
-//! - Screen-share audio (`StreamAudioPlayer`) is not here: it comes with
-//!   the video work.
+//! - The sound of watched streams (`StreamAudioPlayer`, which played it
+//!   past the mixers) is a third mix of this chain ([`MixKind::Stream`]):
+//!   stereo, with no make-up gain, no normalisation and a deeper jitter
+//!   buffer, one source per stream where the C++ had one for all. It is
+//!   in the reference of echo cancellation like everything else here, and
+//!   silent while deafened.
 //! - Normalisation works on blocks of at most 10 ms; the C++ worked on
 //!   whatever the device callback asked for.
 //! - A packet marked as end-to-end encrypted is dropped, as
@@ -63,6 +68,13 @@ pub enum MixKind {
     Voice,
     /// Music, a sound board, a plugin: the auxiliary mix.
     Aux,
+    /// The sound of a screen or window somebody shares: the stream mix.
+    Stream,
+}
+
+impl MixKind {
+    /// Every mix.
+    pub const ALL: [Self; 3] = [Self::Voice, Self::Aux, Self::Stream];
 }
 
 /// What became of a packet given to [`PlaybackChain::push`].
@@ -94,6 +106,7 @@ impl PlaybackPush {
 pub struct PlaybackChain {
     voice: VoiceMixer,
     aux: VoiceMixer,
+    streams: VoiceMixer,
     cues: Option<CuePlayer>,
     deafened: bool,
     normalize_enabled: bool,
@@ -106,16 +119,17 @@ pub struct PlaybackChain {
 }
 
 impl PlaybackChain {
-    /// A chain with an empty voice mix and an empty auxiliary mix of the
-    /// given layout, without cues.
+    /// A chain with an empty voice mix, an empty auxiliary mix of the
+    /// given layout and an empty stream mix, without cues.
     #[must_use]
     pub fn new(aux_channels: ChannelLayout) -> Self {
         Self {
             voice: VoiceMixer::new(MixerConfig::VOICE),
             aux: VoiceMixer::new(MixerConfig {
-                apply_makeup: false,
                 channels: aux_channels,
+                ..MixerConfig::AUX
             }),
+            streams: VoiceMixer::new(MixerConfig::STREAM),
             cues: None,
             deafened: false,
             normalize_enabled: false,
@@ -156,11 +170,33 @@ impl PlaybackChain {
         &mut self.aux
     }
 
+    /// The stream mix: the sound of watched streams.
+    #[must_use]
+    pub const fn streams(&self) -> &VoiceMixer {
+        &self.streams
+    }
+
+    /// The stream mix.
+    pub fn streams_mut(&mut self) -> &mut VoiceMixer {
+        &mut self.streams
+    }
+
+    /// The mix of a kind.
+    #[must_use]
+    pub const fn mixer(&self, kind: MixKind) -> &VoiceMixer {
+        match kind {
+            MixKind::Voice => &self.voice,
+            MixKind::Aux => &self.aux,
+            MixKind::Stream => &self.streams,
+        }
+    }
+
     /// The mix of a kind.
     pub fn mixer_mut(&mut self, kind: MixKind) -> &mut VoiceMixer {
         match kind {
             MixKind::Voice => &mut self.voice,
             MixKind::Aux => &mut self.aux,
+            MixKind::Stream => &mut self.streams,
         }
     }
 
@@ -224,6 +260,7 @@ impl PlaybackChain {
             if !self.deafened {
                 self.render_voice(block, frames, now_us);
                 self.render_aux(block, frames, now_us);
+                self.render_streams(block, frames, now_us);
             }
             if let Some(cues) = &mut self.cues {
                 cues.mix_into(&mut block[..frames * 2], 2);
@@ -279,6 +316,20 @@ impl PlaybackChain {
                     *mixed += sample;
                 }
             }
+        }
+    }
+
+    /// The stream mix, added on top with its sides kept: the sound of a
+    /// film as it was captured, at the volume the user gave it.
+    fn render_streams(&mut self, block: &mut [f32], frames: usize, now_us: i64) {
+        // Nobody watches a stream with sound: nothing to mix.
+        if self.streams.source_count() == 0 {
+            return;
+        }
+        let stereo = &mut self.aux_block[..frames * 2];
+        self.streams.mix_output(stereo, now_us);
+        for (mixed, &sample) in block.iter_mut().zip(stereo.iter()) {
+            *mixed += sample;
         }
     }
 }
@@ -390,6 +441,79 @@ mod tests {
             "{left} against {expected}"
         );
         assert!(right < left * 0.01);
+    }
+
+    #[test]
+    fn the_sound_of_a_stream_keeps_its_sides_and_gets_no_make_up_gain() {
+        let packets = encode(EncoderConfig::STREAM, 60, 0.1);
+        // The auxiliary mix is mono here: the stream mix is stereo
+        // whatever that one is.
+        let mut chain = PlaybackChain::new(ChannelLayout::Mono);
+        let (left, right) = play(&mut chain, MixKind::Stream, &packets, 10);
+        let expected = 50.0 * 960.0 * 0.005;
+        assert!(
+            (left / expected - 1.0).abs() < 0.3,
+            "{left} against {expected}"
+        );
+        assert!(right < left * 0.01, "{right} against {left}");
+        assert_eq!(chain.streams().source_count(), 1);
+        assert_eq!(chain.voice().source_count(), 0);
+        assert_eq!(chain.aux().source_count(), 0);
+        assert_eq!(chain.mixer(MixKind::Stream).config(), MixerConfig::STREAM);
+    }
+
+    #[test]
+    fn the_volume_of_a_stream_scales_it_and_deafening_silences_it() {
+        let packets = encode(EncoderConfig::STREAM, 60, 0.1);
+        let mut plain = PlaybackChain::new(ChannelLayout::Mono);
+        let (unity, _) = play(&mut plain, MixKind::Stream, &packets, 10);
+
+        // The volume is that of the track, set once its source exists.
+        let mut quiet = PlaybackChain::new(ChannelLayout::Mono);
+        quiet.push(MixKind::Stream, &header(1, 0), &packets[0]);
+        quiet.streams_mut().set_track_volume(TrackId(1), 0.5);
+        let (half, _) = play(&mut quiet, MixKind::Stream, &packets[1..], 9);
+        let gain = f64::from(crate::constants::volume_position_to_gain(0.5));
+        assert!(gain < 0.5, "the slider is a curve in decibels: {gain}");
+        // `play` numbers its packets from 0 again: the first is a
+        // duplicate of the one pushed above, and one frame is concealed.
+        assert!(
+            (half / (unity * gain * gain) - 1.0).abs() < 0.2,
+            "{half} against {unity} at {gain}"
+        );
+
+        let mut silent = PlaybackChain::new(ChannelLayout::Mono);
+        silent.push(MixKind::Stream, &header(1, 0), &packets[0]);
+        silent.streams_mut().set_track_volume(TrackId(1), 0.0);
+        let (none, _) = play(&mut silent, MixKind::Stream, &packets[1..], 0);
+        assert_eq!(none, 0.0);
+
+        let mut deafened = PlaybackChain::new(ChannelLayout::Mono);
+        deafened.set_deafened(true);
+        let (left, right) = play(&mut deafened, MixKind::Stream, &packets, 0);
+        assert_eq!((left, right), (0.0, 0.0));
+        assert_eq!(deafened.streams().decode_stats().normal, 0);
+    }
+
+    #[test]
+    fn the_sound_of_a_stream_is_in_the_reference_of_echo_cancellation() {
+        let packets = encode(EncoderConfig::STREAM, 20, 0.1);
+        let mut chain = PlaybackChain::new(ChannelLayout::Mono);
+        let far_end = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut echo = EchoStage::with(Box::new(RecordingEcho(Arc::clone(&far_end))));
+        let mut played = Vec::new();
+        let mut output = [0.0_f32; FRAME_SIZE * 2];
+        for (seq, packet) in packets.iter().enumerate() {
+            chain.push(MixKind::Stream, &header(1, seq), packet);
+            for _ in 0..2 {
+                chain.render(&mut output, 0, &mut echo);
+                played.extend_from_slice(&output);
+            }
+        }
+        assert!(played.iter().any(|&sample| sample != 0.0));
+        let far_end = far_end.lock().expect("far end");
+        assert_eq!(far_end[..], played[..far_end.len()]);
+        assert_eq!(far_end.len(), played.len());
     }
 
     #[test]

@@ -95,6 +95,11 @@ impl FixtureCore {
                     view.diagnostics_open = open;
                 }
             }
+            Command::SetStreamMuted(muted) => {
+                if let Some(view) = &mut state.stream_view {
+                    view.muted = muted && view.has_sound;
+                }
+            }
             // The window draws the stream alone; making the window as
             // large as its screen is the shell's.
             Command::SetStreamFullscreen(on) => {
@@ -1008,6 +1013,8 @@ fn watch_stream(
         owner,
         source,
         volume: 100,
+        has_sound: true,
+        muted: false,
         quality: "Source".to_owned(),
         diagnostics_open: false,
         fullscreen,

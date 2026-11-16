@@ -132,6 +132,7 @@ pub fn stream(track_id: u32, user_id: u64, kind: VideoKind) -> VideoStream {
         height: 720,
         live: true,
         audio_track: None,
+        pictures: false,
         viewers: None,
         watch: WatchState::NotWatching,
     }
@@ -164,7 +165,7 @@ pub fn share(kind: VideoKind, track: u32) -> (Share, VideoStream) {
             },
             phase: SharePhase::Live,
             track_id: Some(track),
-            audio: false,
+            sound: parties_core::ShareSound::Off,
         },
         VideoStream {
             own: true,

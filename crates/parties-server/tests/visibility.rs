@@ -151,7 +151,10 @@ fn nothing_that_happens_in_a_hidden_channel_reaches_a_member_who_may_not_view_it
     p.h.join_voice(p.owner, p.secret);
     p.h.ok(
         p.owner,
-        Body::Subscribe(v2::Subscribe { track_id: screen.0 }),
+        Body::Subscribe(v2::Subscribe {
+            track_id: screen.0,
+            audio_only: false,
+        }),
     );
     p.h.ok(
         p.insider,
@@ -344,6 +347,7 @@ fn a_member_inside_a_channel_that_becomes_hidden_for_them_is_removed_from_it() {
         guest,
         Body::Subscribe(v2::Subscribe {
             track_id: insider_camera.0,
+            audio_only: false,
         }),
     );
 

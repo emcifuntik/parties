@@ -223,8 +223,14 @@ not in it yet. What the documents left open and the crate settles:
   of [03](03-protocol-v2.md) have it. A share goes into the voice room the
   user is in. Its settings are those of the share dialog: scale, a highest
   height, frame rate, bitrate, the preferred codec, and whether its sound
-  goes with it. The bitrate, the frame rate, the scale, the height and the
-  codec of a running share change without a new share.
+  goes with it. The bitrate, the frame rate, the scale, the height, the
+  codec and the sound of a running share change without a new share.
+- **The sound of a share is a track of its own** (section 5.1): it starts
+  once the share is live and ends with it, with its setting, or when the
+  party refuses its track; a share goes on without sound it cannot have,
+  and its row says why. **Watching is hearing**: the sound of a watched
+  stream is played with the voices, and whether its pictures are taken is
+  a second thing a caller sets (section 5.2).
 - **A share starts in steps, and every start has a generation.** The server
   gives the track (`PublishTrack`), then the source and the pipeline start
   off the session's task, because a capture may take seconds to open. A step
@@ -462,7 +468,7 @@ graph LR
 | Echo cancellation | The far-end reference is what the playback chain hands to the device, after the mix and the limiter: voices, auxiliary audio, cues. Both chains run on the audio worker, so the reference is handed over by a call, with no queue between threads. Anything the client plays must go through that chain (the sound of a watched stream too), or it comes back as echo; the interface sounds the desktop shell plays on a stream of its own, as 1.x did, are not in it yet. The delay between reference and echo is not known and drifts: the canceller finds and follows it; the worker only tells it of silence a starved device played. Off, nothing is built and nothing is copied (`parties_audio::echo`) |
 | Automatic gain | Speech is brought to -23 dB. The gain rises by at most 10 dB a second, and only while the block is speech, and falls by at most 60; a limiter keeps every sample below -1 dB. No added delay. 1.x had no gain on the microphone: its "normalise", which the import maps to this switch, levelled what was received (`parties_audio::gain`) |
 | Voice detection | Push-to-talk, or voice activity using the noise suppressor's speech probability instead of the current RMS threshold |
-| Jitter buffer and mixers | Port of `VoiceMixer`: priming, FEC recovery, concealment, resync, per-user gain and compression; separate auxiliary bus without make-up gain |
+| Jitter buffer and mixers | Port of `VoiceMixer`: priming, FEC recovery, concealment, resync, per-user gain and compression; separate auxiliary bus without make-up gain. A third mix plays the sound of watched streams: stereo, no make-up gain, no normalisation, a jitter buffer of its own depth that follows the path in both directions because a film has no pauses to start over in (`parties_audio::jitter`, `JitterDepth::STREAM`) |
 | Devices | Hot-plug, follow-default, per-device sample-rate handling, clear errors when a device disappears |
 | Level byte | The encoder path computes the per-frame level sent in the audio header |
 
@@ -507,6 +513,31 @@ The encoder thread asks the ported `VideoSendController` before encoding each
 frame (admission) and follows its bitrate decisions. Self-preview shows the
 captured frame directly instead of decoding the encoder's output.
 
+**Stream audio.** The sound of a shared screen or window is a second track
+of the share (`ScreenAudio`, linked to the screen's; [03](03-protocol-v2.md)
+section 6.2). The platform's capture hands interleaved stereo at 48 kHz to
+a bounded lock-free queue it never waits on (200 ms; what does not fit is
+dropped and counted: `parties_video::stream_audio`). A thread of the engine
+cuts it into frames and encodes them; the session sends each as an audio
+datagram through the gate the voice goes through. The capture leaves the
+client's own process out, so what the client plays does not go round.
+
+| What | Value | Why |
+|---|---|---|
+| Frame | 20 ms | As a voice and as 1.x: 50 datagrams a second, under the 120 a track may send; the frame the jitter buffers count in. Longer frames would cost their length against the pictures |
+| Codec | Opus, stereo, music profile, 96 kbit/s | 1.x sent it at 64 kbit/s; a film is denser than a voice and nobody talks over it. A frame is 240 bytes on average |
+| Queue behind the capture | 200 ms | Nearly empty in steady state; room for a stall of the encoding thread |
+| Queue to the session | 8 packets (160 ms) | Sound later than that is not worth sending |
+
+Every frame the capture hands over is sent; the capture of Windows hands
+nothing over while there is nothing to hear (below). The sound starts when the share is
+live and its capture has started, and stops with the share, with its
+setting, and when the party refuses or ends its track; a share whose
+sound cannot be had goes on without it and says so on its tile. The
+capture of Windows is a module of `parties-audio` (below) that the desktop
+shell joins to this seam; through the engine only a synthetic capture has
+run.
+
 The capture of a share's sound exists on Windows (2026-11-16):
 `parties_audio::system_capture` reads WASAPI process loopback, the system
 mix without the client's own process tree for a screen and the tree of the
@@ -519,8 +550,11 @@ Windows 11 build 26200. It was not compared with a tone that is played,
 and not run on any Windows 10: Microsoft documents process loopback from
 build 20348, the module tries it from build 19041 (Windows 10 2004), and
 whether the excluding mode keeps the client's own sound out there is not
-known. Encoding and sending the sound, and the adapter to the seam in
-`parties_video::stream_audio`, are not part of it.
+known. The desktop shell joins it to the seam above
+(`apps/parties-desktop`): when the capture says that silence began, the
+shell hands one frame of silence on, so that what was left of the last
+frame is sent and not joined to the next sound; when the capture ends by
+itself, the share goes on without its sound. That joint was not run.
 
 ### 5.2 Receiving
 
@@ -528,6 +562,39 @@ Frame streams → ported receive router and reorder buffer → one decoder per
 subscribed track → GPU frame → shared `wgpu` device → colour conversion →
 UI texture. The multi-stream grid works on every platform, with the number
 of simultaneous hardware decoders capped per device class.
+
+**Stream audio.** A viewer plays the sound of the streams it watches
+through the playback chain of section 4, as a mix of its own: stereo, no
+make-up gain and no gain control, inside what is handed to the device and
+to the echo canceller, silent while deafened. Each watched stream has a
+volume (0 to 200 %, the curve of a voice) and a mute of its own, apart
+from the voice of the member who shares it. Its jitter buffer waits for
+three packets (60 ms; a voice waits for four, the fourth being the one
+that carries the copy of a lost packet, and the music modes of Opus carry
+none), holds sixteen (320 ms), leaves out a frame every half second while
+more than five stay queued, and primes again when three packets in a
+second arrived too late: a film has no pauses in which a buffer could
+start over, so the buffer follows the path by itself.
+
+Sound and pictures are not tied to one clock: the pictures are shown as
+they arrive, behind the delay the playout clock adds for jitter, and the
+sound waits in its jitter buffer. Measured on loopback with the software
+codecs (`parties-core`, `tests/stream_sound.rs`): the sound reaches the
+speakers 96 ms after it was captured and a picture reaches its decoder
+4 ms after it was, so the sound is about 92 ms behind its pictures; with
+a pre-buffer of four packets it was 113 ms. That is on the late side of
+what goes unnoticed and not lip sync; on a path with jitter the pictures
+are delayed too and the distance shrinks. Nothing measures the two
+against each other while a stream plays.
+
+**Watching and seeing are two things.** Watching a stream is the user's
+choice and lasts until they end it, leave the room, or the stream ends.
+Whether its pictures are taken is the caller's
+(`VideoControl::set_pictures`): a window that shows nothing of the stream
+turns them off, the decoder goes, and the party is asked for the sound
+alone (`Subscribe` with `audio_only`). A stream that has no sound, or
+whose sound the user muted, is not subscribed to at all meanwhile: what
+is neither seen nor heard costs nothing.
 
 | Decoder | Windows | Apple |
 |---|---|---|
@@ -1234,24 +1301,42 @@ has four parts, three of them pure:
   would watch sixteen. A stream is named by who shares it and what it
   is (`Command::WatchStream(UserId, StreamSource)`): a member who shares
   a screen and a camera has two tiles, and either opens its own stream.
-- **A stream that is not in view is not watched.** The wish follows what
-  the window shows: the stream is watched only while its room is what
-  the middle of the window draws, in a window that is on the screen
-  (`route::video::wanted_stream`). In a text channel, in the settings of
-  the party, on Home or in Settings, during the first run, and in a
-  window that is in the tray or minimised, the stream is given back: the
-  party forwards nothing of it and nothing is decoded ([02](02-target-architecture.md)
-  section 10, rule 5). A window that is merely behind another one is on
-  the screen and goes on watching. The stream stays the one on show
-  meanwhile, so it is asked for again by itself when the user comes
-  back, and starts with the keyframe the engine asks for. In between,
-  the stream has no picture: the surface of a stream that was given back
-  is dropped with it, and a new one is made only from the slot of the
-  new subscription, so the last picture from before is never shown as if
-  it were live. Another party in front still puts the stream away for
-  good. The sound of a watched stream is not played by the window yet;
-  when it is, it will have to go on while the pictures stop, which this
-  does not provide.
+- **The pictures of a stream that is not in view are not taken; the
+  stream stays watched.** The wish has two parts
+  (`route::video::stream_wish`). The stream on show is watched for as
+  long as it is on show: that is the user's choice, and it ends when
+  they close the stream, leave the room, or the stream ends. Its
+  pictures follow what the window shows: they are taken only while its
+  room is what the middle of the window draws, in a window that is on
+  the screen (`route::video::wanted_stream`). In a text channel, in the
+  settings of the party, on Home or in Settings, during the first run,
+  and in a window that is in the tray or minimised, the engine is told
+  to take none (`VideoControl::set_pictures`): no frame is forwarded
+  and nothing is decoded ([02](02-target-architecture.md) section 10,
+  rule 5), and **the sound goes on**, because the engine then asks the
+  party for the sound alone. A stream without sound, or one the user
+  muted, costs nothing meanwhile: it is not subscribed to. A window that
+  is merely behind another one is on the screen and goes on taking
+  pictures. When the user comes back the pictures are asked for again
+  and start with a keyframe. In between, the stream has no picture: the
+  surface of a stream whose pictures went is dropped with them, and a
+  new one is made only from the new slot, so the last picture from
+  before is never shown as if it were live. Another party in front
+  still puts the stream away for good, sound and all.
+- **The sound of the stream on show** has a slider (0 to 200 %) and a
+  speaker that mutes it, in the bar of the stream view and of the whole
+  screen. Both are the engine's, for the member who shares, apart from
+  that member's voice, and last as long as the session
+  (`AudioControl::set_stream_volume`, `set_stream_muted`). A stream
+  without sound the user hears (a camera, a share without sound, the
+  user's own) has them dimmed. The tile of a stream with sound carries a
+  speaker next to its format. A share of the user that was to have sound
+  and has none says so on its tile ("Shared without sound: ...") for as
+  long as it runs. The switch "Share audio" of the share dialog and of
+  the Video and sharing page is the share's setting, also while it runs;
+  whose sound goes out follows from what is shared (everything the
+  computer plays for a screen, its application for a window), so the
+  dialog says which and offers no choice.
 - **Pictures.** A task of the driver copies the pictures of the streams
   on show (the watched one, or else the user's own shares on their tiles,
   which are what was captured) from the picture slots of the engine into
@@ -1388,8 +1473,8 @@ has four parts, three of them pure:
   waiting for the field to be still. Once for each link: what the user
   types into the boxes afterwards stays.
 - **No source yet.** What the window shows that nothing can give yet
-  (pictures on the graphics card, the sound of a stream, a second window
-  for one, a camera chosen ahead of a share, the microphone and output
+  (pictures on the graphics card, a second window for a stream, a
+  choice of the quality of one, a camera chosen ahead of a share, the microphone and output
   tests, passkeys and hardware keys, reactions beyond the two the model
   draws, the pictures of images beyond the bounds) is listed in one table
   in the documentation of the
@@ -1572,9 +1657,10 @@ What it says against the targets:
   window (a debug build): the viewer's decode engine went from 5% to
   idle and its GPU memory from 774 MB to 278 MB in a text channel, and
   both came back with the room, a picture within a quarter of a
-  second. The sound of a watched stream is not played yet; when it
-  is, it will need to go on when its pictures stop, which this change
-  does not provide.
+  second. Changed again since the sound of a stream is played: the
+  stream stays watched and only its pictures are turned off, so that
+  its sound goes on (section 5.2); what the decoder and the memory do
+  is the same, and was not looked at again in the window.
 
 **Where the memory goes (2026-11-16, second run).** The build above had
 debug checks on in every crate, which also turns on wgpu's validation and

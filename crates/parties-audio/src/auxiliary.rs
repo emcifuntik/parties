@@ -11,8 +11,12 @@
 //! The C++ stream was mono; this one may be stereo
 //! (`docs/rust-rewrite/03-protocol-v2.md` section 6.2).
 //!
-//! Nothing feeds this chain yet (the C++ client had no source for it
-//! either), so the audio worker does not drive it.
+//! The sound of a shared screen or window is sent through the same chain
+//! with its own encoder settings ([`AuxSendChain::with_encoder`],
+//! [`EncoderConfig::STREAM`]): it is programme audio in every respect.
+//! Whoever captures it drives the chain on a thread of its own; the audio
+//! worker does not, and nothing feeds an auxiliary track yet (the C++
+//! client had no source for it either).
 
 use parties_proto::ids::TrackId;
 use parties_proto::media::{AudioFlags, AudioHeader};
@@ -63,6 +67,14 @@ impl AuxSendChain {
             ChannelLayout::Mono => EncoderConfig::AUX_MONO,
             ChannelLayout::Stereo => EncoderConfig::AUX_STEREO,
         };
+        Self::with_encoder(track, config)
+    }
+
+    /// A chain for `track` with an encoder of its own settings, at unity
+    /// send volume: [`EncoderConfig::STREAM`] for the sound of a shared
+    /// screen.
+    pub fn with_encoder(track: TrackId, config: EncoderConfig) -> Result<Self, CodecError> {
+        let channels = config.channels;
         Ok(Self {
             track,
             channels,
@@ -110,6 +122,21 @@ impl AuxSendChain {
     pub fn reset(&mut self) {
         self.frame_len = 0;
         self.activity.reset();
+    }
+
+    /// The layout the chain takes its samples in.
+    #[must_use]
+    pub const fn channels(&self) -> ChannelLayout {
+        self.channels
+    }
+
+    /// Lets time pass that no sample stands for: `frames` frames of the
+    /// source were lost before they got here (a full queue between the
+    /// capture and this chain). The timestamps of the packets that follow
+    /// say so; the sequence numbers have no gap, as for any pause.
+    pub fn skip(&mut self, frames: u64) {
+        // The clock of the datagram wraps.
+        self.timestamp = self.timestamp.wrapping_add(frames as u32);
     }
 
     /// Takes samples of the source at 48 kHz, interleaved when stereo, in

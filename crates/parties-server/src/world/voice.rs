@@ -19,6 +19,12 @@
 //! | | `CONFLICT` | A second voice or auxiliary track, or a second audio for one screen |
 //! | `Subscribe` | `NOT_FOUND` | The track is not in the session's channel |
 //! | | `INVALID` | The track is not video, or is the session's own |
+//!
+//! A subscription carries the frames of its track and the audio linked to
+//! it, or the audio alone (`Subscribe::audio_only`): a viewer whose window
+//! does not show the stream goes on hearing it and is sent no frame. A
+//! `Subscribe` for a track the session subscribes to already changes
+//! that, and nothing else.
 
 use std::collections::BTreeSet;
 
@@ -170,10 +176,10 @@ impl World {
 
     /// Ends a subscription and tells the publisher.
     fn drop_subscription(&mut self, subscriber: SessionId, track: TrackId) {
-        let was_subscribed = self
-            .tracks
-            .get_mut(&track)
-            .is_some_and(|track| track.subscribers.remove(&subscriber));
+        let was_subscribed = self.tracks.get_mut(&track).is_some_and(|track| {
+            track.audio_only.remove(&subscriber);
+            track.subscribers.remove(&subscriber)
+        });
         if let Some(session) = self.sessions.get_mut(&subscriber) {
             session.subscriptions.remove(&track);
         }
@@ -305,6 +311,7 @@ impl World {
                 width,
                 height,
                 subscribers: BTreeSet::new(),
+                audio_only: BTreeSet::new(),
             },
         );
         if let Some(session) = self.sessions.get_mut(&id) {
@@ -382,7 +389,11 @@ impl World {
     }
 
     /// `Subscribe`: asks for the frames of a video track in the session's
-    /// channel, and for the audio of the screen audio linked to it.
+    /// channel, and for the audio of the screen audio linked to it; with
+    /// `audio_only`, for that audio alone. For a track the session
+    /// subscribes to already it changes which of the two the subscription
+    /// is: the publisher is not told, the session was and stays a
+    /// subscriber.
     pub(super) fn subscribe(
         &mut self,
         auth: &Authorized,
@@ -402,7 +413,21 @@ impl World {
         if track.session == id {
             return Err(Reject::invalid("track_id: the session's own track"));
         }
+        let audio_only = request.audio_only;
         if track.subscribers.contains(&id) {
+            if track.audio_only.contains(&id) != audio_only {
+                let track = track.id;
+                if let Some(track) = self.tracks.get_mut(&track) {
+                    if audio_only {
+                        track.audio_only.insert(id);
+                    } else {
+                        track.audio_only.remove(&id);
+                    }
+                }
+                // The forwarders start or stop sending the frames; a
+                // viewer that is sent them again begins at a keyframe.
+                self.routing_dirty = true;
+            }
             return Ok(None);
         }
         let held = self
@@ -417,6 +442,9 @@ impl World {
         let track = track.id;
         if let Some(track) = self.tracks.get_mut(&track) {
             track.subscribers.insert(id);
+            if audio_only {
+                track.audio_only.insert(id);
+            }
         }
         if let Some(session) = self.sessions.get_mut(&id) {
             session.subscriptions.insert(track);

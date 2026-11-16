@@ -28,9 +28,10 @@ pub use self::chat::{
 };
 pub use self::lookup::{join_upkeep, parties_watched, wanted_lookup, watch_effect};
 pub use self::settle::{sessions_changed, settle};
+pub(super) use self::video::heard;
 pub use self::video::{
-    full_screen, settings_changed, shown_streams, stats_in_view, stream_on_show, stream_upkeep,
-    wanted_stream, watch_steps,
+    StreamWish, full_screen, settings_changed, shown_streams, stats_in_view, stream_on_show,
+    stream_upkeep, stream_wish, wanted_stream, watch_steps,
 };
 use super::effect::{Ask, ClaimSecret, Effect, JoinTarget, Page, PartyRequest, Then};
 use super::lists;
@@ -156,6 +157,30 @@ pub fn write_through(sources: &mut Sources, effects: &[Effect]) {
                     .or_default()
                     .muted = *muted;
             }
+            Effect::SetStreamVolume {
+                session,
+                user,
+                volume,
+            } => {
+                sources
+                    .audio
+                    .streams
+                    .entry((*session, *user))
+                    .or_default()
+                    .volume = *volume;
+            }
+            Effect::SetStreamMuted {
+                session,
+                user,
+                muted,
+            } => {
+                sources
+                    .audio
+                    .streams
+                    .entry((*session, *user))
+                    .or_default()
+                    .muted = *muted;
+            }
             Effect::SaveNickname { party, nickname } => {
                 if let Some(record) = sources
                     .client
@@ -233,6 +258,8 @@ pub fn slider_settings(sources: &Sources, view: &ViewState, owned: &Owned) -> Ve
             volume: volume.clamp(0, crate::model::ProfileCard::VOLUME_MAX) as f32 / 100.0,
         });
     }
+    // The slider of the stream on show: how loud its sound is.
+    effects.extend(video::stream_volume(sources, view, owned.stream_volume));
     effects.extend(save(sources, |settings| {
         // The slider holds whole Mbps; the bitrate on record changes only
         // when the slider says something else than it shows.
@@ -1561,6 +1588,7 @@ pub fn route(
         | Command::CancelShare
         | Command::WatchStream(..)
         | Command::SetStreamDiagnostics(_)
+        | Command::SetStreamMuted(_)
         | Command::SetStreamFullscreen(_) => video::route(view, sources, command, now_ms),
 
         // No source yet: see the table in the documentation of `live`.

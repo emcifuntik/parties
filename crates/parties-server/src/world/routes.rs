@@ -57,9 +57,12 @@ impl World {
                     .filter(|id| **id != track.session && hears(id))
                     .copied()
                     .collect(),
-                TrackKind::Screen | TrackKind::Camera => {
-                    track.subscribers.iter().copied().collect()
-                }
+                // A subscriber that takes the audio only is sent no frame.
+                TrackKind::Screen | TrackKind::Camera => track
+                    .subscribers
+                    .difference(&track.audio_only)
+                    .copied()
+                    .collect(),
                 TrackKind::ScreenAudio => track
                     .linked
                     .and_then(|screen| self.tracks.get(&screen))

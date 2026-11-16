@@ -36,6 +36,15 @@ pub const MAX_OPUS_PACKET: usize = 512;
 /// (`SECONDARY_OPUS_BITRATE`).
 pub const SECONDARY_OPUS_BITRATE: i32 = 64_000;
 
+/// The bitrate of the encoder of a shared screen's sound in bits per
+/// second: 96 kbit/s for two channels. The C++ sent it at 64 kbit/s
+/// (`StreamAudioCapture::init`), which is where stereo music stops being
+/// plainly coded; a film or a game is denser than a voice and nobody
+/// talks over it, so it gets half as much again. A 20 ms packet is then
+/// 240 bytes on average and stays under [`MAX_OPUS_PACKET`], and with
+/// its header under the 1200 bytes a datagram may have.
+pub const STREAM_OPUS_BITRATE: i32 = 96_000;
+
 /// The level at which meters and the gate threshold bottom out, in dB
 /// (`DB_FLOOR`).
 pub const DB_FLOOR: f32 = -60.0;

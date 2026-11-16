@@ -40,7 +40,7 @@ use crate::constants::{
     OPUS_FRAME_SIZE, SILENCE_RMS, VOICE_OUTPUT_GAIN_DB, VOLUME_MAX_POSITION, clamp_position,
     db_to_gain, volume_position_to_gain,
 };
-use crate::jitter::{DecodeStats, DropStats, JitterBuffer, Playout, PushOutcome};
+use crate::jitter::{DecodeStats, DropStats, JitterBuffer, JitterDepth, Playout, PushOutcome};
 use crate::level::{AudioActivity, rms};
 
 /// The most sources a mixer holds. A packet of a further source is
@@ -69,6 +69,8 @@ pub struct MixerConfig {
     pub apply_makeup: bool,
     /// Mono or stereo output.
     pub channels: ChannelLayout,
+    /// The depth of the jitter buffer of each source.
+    pub jitter: JitterDepth,
 }
 
 impl MixerConfig {
@@ -76,18 +78,30 @@ impl MixerConfig {
     pub const VOICE: Self = Self {
         apply_makeup: true,
         channels: ChannelLayout::Mono,
+        jitter: JitterDepth::VOICE,
     };
 
     /// The auxiliary mix of the C++ client: mono, without make-up gain.
     pub const AUX: Self = Self {
         apply_makeup: false,
         channels: ChannelLayout::Mono,
+        jitter: JitterDepth::VOICE,
     };
 
     /// The auxiliary mix in stereo.
     pub const AUX_STEREO: Self = Self {
         apply_makeup: false,
         channels: ChannelLayout::Stereo,
+        jitter: JitterDepth::VOICE,
+    };
+
+    /// The mix of the sound of watched streams (`StreamAudioPlayer` of the
+    /// C++ client, which held one stream): stereo, without make-up gain,
+    /// with the deeper jitter buffer of [`JitterDepth::STREAM`].
+    pub const STREAM: Self = Self {
+        apply_makeup: false,
+        channels: ChannelLayout::Stereo,
+        jitter: JitterDepth::STREAM,
     };
 }
 
@@ -144,11 +158,12 @@ struct Stream {
 }
 
 impl Stream {
-    fn new(track: TrackId, channels: ChannelLayout) -> Result<Self, CodecError> {
+    fn new(track: TrackId, config: MixerConfig) -> Result<Self, CodecError> {
+        let channels = config.channels;
         Ok(Self {
             track,
             decoder: Decoder::new(channels)?,
-            jitter: JitterBuffer::new(),
+            jitter: JitterBuffer::with_depth(config.jitter),
             volume: 1.0,
             pcm: vec![0.0; channels.frame_len()].into_boxed_slice(),
             // Empty: the first read decodes.
@@ -255,7 +270,7 @@ impl VoiceMixer {
                     self.refused_sources = self.refused_sources.wrapping_add(1);
                     return MixerPush::TooManySources;
                 }
-                match Stream::new(track, self.config.channels) {
+                match Stream::new(track, self.config) {
                     Ok(stream) => self.streams.push(stream),
                     Err(error) => return MixerPush::NoDecoder(error),
                 }
@@ -483,6 +498,17 @@ impl VoiceMixer {
             total.add(&stream.jitter.drops());
         }
         total
+    }
+
+    /// The most packets any source has queued right now: how far behind
+    /// its sender the slowest source plays, in 20 ms frames.
+    #[must_use]
+    pub fn longest_queue(&self) -> usize {
+        self.streams
+            .iter()
+            .map(|stream| stream.jitter.len())
+            .max()
+            .unwrap_or(0)
     }
 
     /// Frames libopus refused to decode; they played as silence.

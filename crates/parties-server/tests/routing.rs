@@ -204,7 +204,13 @@ fn a_server_mute_stops_all_audio_of_the_member_and_a_server_deafen_all_they_hear
     let aux = r.h.publish(r.a, v2::TrackKind::AuxAudio, None);
     let screen = r.h.publish(r.a, v2::TrackKind::Screen, None);
     let screen_audio = r.h.publish(r.a, v2::TrackKind::ScreenAudio, Some(screen));
-    r.h.ok(r.b, Body::Subscribe(v2::Subscribe { track_id: screen.0 }));
+    r.h.ok(
+        r.b,
+        Body::Subscribe(v2::Subscribe {
+            track_id: screen.0,
+            audio_only: false,
+        }),
+    );
 
     let mark = r.h.mark(r.b);
     let (result, outcome) = r.h.world.set_server_mute(r.a.user, true, "loud", r.h.now);
@@ -245,6 +251,7 @@ fn a_server_mute_stops_all_audio_of_the_member_and_a_server_deafen_all_they_hear
         r.c,
         Body::Subscribe(v2::Subscribe {
             track_id: b_screen.0,
+            audio_only: false,
         }),
     );
     assert_eq!(recipients(&r.h.world.routing(), b_voice), [r.c.session]);
@@ -291,9 +298,27 @@ fn video_goes_to_subscribers_and_screen_audio_follows_the_screen() {
     assert!(table.track(screen).expect("routed").kind.is_video());
 
     let mark = r.h.mark(r.a);
-    r.h.ok(r.b, Body::Subscribe(v2::Subscribe { track_id: screen.0 }));
-    r.h.ok(r.c, Body::Subscribe(v2::Subscribe { track_id: screen.0 }));
-    r.h.ok(r.c, Body::Subscribe(v2::Subscribe { track_id: camera.0 }));
+    r.h.ok(
+        r.b,
+        Body::Subscribe(v2::Subscribe {
+            track_id: screen.0,
+            audio_only: false,
+        }),
+    );
+    r.h.ok(
+        r.c,
+        Body::Subscribe(v2::Subscribe {
+            track_id: screen.0,
+            audio_only: false,
+        }),
+    );
+    r.h.ok(
+        r.c,
+        Body::Subscribe(v2::Subscribe {
+            track_id: camera.0,
+            audio_only: false,
+        }),
+    );
     // The publisher is told who watches.
     assert_eq!(
         r.h.mirror(r.a).kinds_since(mark),
@@ -311,7 +336,13 @@ fn video_goes_to_subscribers_and_screen_audio_follows_the_screen() {
     // Subscribing twice changes nothing; a deafened subscriber still gets
     // the picture.
     let before = r.h.world.routing();
-    r.h.ok(r.b, Body::Subscribe(v2::Subscribe { track_id: screen.0 }));
+    r.h.ok(
+        r.b,
+        Body::Subscribe(v2::Subscribe {
+            track_id: screen.0,
+            audio_only: false,
+        }),
+    );
     assert!(Arc::ptr_eq(&before, &r.h.world.routing()));
     mute(&mut r.h, r.b, None, Some(true));
     let table = r.h.world.routing();
@@ -331,17 +362,26 @@ fn video_goes_to_subscribers_and_screen_audio_follows_the_screen() {
     let voice = r.h.publish(r.a, v2::TrackKind::Voice, None);
     r.h.refused(
         r.c,
-        Body::Subscribe(v2::Subscribe { track_id: voice.0 }),
+        Body::Subscribe(v2::Subscribe {
+            track_id: voice.0,
+            audio_only: false,
+        }),
         StatusCode::Invalid,
     );
     r.h.refused(
         r.a,
-        Body::Subscribe(v2::Subscribe { track_id: screen.0 }),
+        Body::Subscribe(v2::Subscribe {
+            track_id: screen.0,
+            audio_only: false,
+        }),
         StatusCode::Invalid,
     );
     r.h.refused(
         r.b,
-        Body::Subscribe(v2::Subscribe { track_id: screen.0 }),
+        Body::Subscribe(v2::Subscribe {
+            track_id: screen.0,
+            audio_only: false,
+        }),
         StatusCode::FailedPrecondition,
     );
     let other =
@@ -349,9 +389,86 @@ fn video_goes_to_subscribers_and_screen_audio_follows_the_screen() {
     r.h.join_voice(r.b, other);
     r.h.refused(
         r.b,
-        Body::Subscribe(v2::Subscribe { track_id: screen.0 }),
+        Body::Subscribe(v2::Subscribe {
+            track_id: screen.0,
+            audio_only: false,
+        }),
         StatusCode::NotFound,
     );
+    r.h.check();
+}
+
+#[test]
+fn a_subscriber_that_takes_the_audio_only_is_sent_no_frame() {
+    let mut r = room();
+    let screen = r.h.publish(r.a, v2::TrackKind::Screen, None);
+    let audio = r.h.publish(r.a, v2::TrackKind::ScreenAudio, Some(screen));
+    let subscribe = |audio_only: bool| {
+        Body::Subscribe(v2::Subscribe {
+            track_id: screen.0,
+            audio_only,
+        })
+    };
+
+    // B watches the stream; C only listens to it from the start.
+    let mark = r.h.mark(r.a);
+    r.h.ok(r.b, subscribe(false));
+    r.h.ok(r.c, subscribe(true));
+    assert_eq!(
+        r.h.mirror(r.a).kinds_since(mark),
+        ["SubscriberChanged", "SubscriberChanged"],
+        "the publisher counts both"
+    );
+    let table = r.h.world.routing();
+    assert_eq!(recipients(&table, screen), [r.b.session]);
+    assert_eq!(recipients(&table, audio), [r.b.session, r.c.session]);
+
+    // B's window shows something else: the frames stop, the sound goes
+    // on, and the publisher is told nothing.
+    let mark = r.h.mark(r.a);
+    r.h.ok(r.b, subscribe(true));
+    let table = r.h.world.routing();
+    assert!(recipients(&table, screen).is_empty());
+    assert_eq!(recipients(&table, audio), [r.b.session, r.c.session]);
+    // Asked for again as it is, nothing changes.
+    r.h.ok(r.b, subscribe(true));
+    assert!(Arc::ptr_eq(&table, &r.h.world.routing()));
+    // And back.
+    r.h.ok(r.b, subscribe(false));
+    let table = r.h.world.routing();
+    assert_eq!(recipients(&table, screen), [r.b.session]);
+    assert_eq!(recipients(&table, audio), [r.b.session, r.c.session]);
+    assert!(r.h.mirror(r.a).kinds_since(mark).is_empty());
+
+    // A listener that is deafened gets neither.
+    mute(&mut r.h, r.c, None, Some(true));
+    assert_eq!(recipients(&r.h.world.routing(), audio), [r.b.session]);
+    mute(&mut r.h, r.c, None, Some(false));
+
+    // The end of a subscription ends the listening with it: a new one
+    // takes the frames again unless it says otherwise.
+    r.h.ok(
+        r.c,
+        Body::Unsubscribe(v2::Unsubscribe { track_id: screen.0 }),
+    );
+    let table = r.h.world.routing();
+    assert_eq!(recipients(&table, audio), [r.b.session]);
+    r.h.ok(r.c, subscribe(false));
+    assert_eq!(
+        recipients(&r.h.world.routing(), screen),
+        [r.b.session, r.c.session]
+    );
+
+    // A track without sound can be held the same way: nothing is sent.
+    let camera = r.h.publish(r.a, v2::TrackKind::Camera, None);
+    r.h.ok(
+        r.b,
+        Body::Subscribe(v2::Subscribe {
+            track_id: camera.0,
+            audio_only: true,
+        }),
+    );
+    assert!(recipients(&r.h.world.routing(), camera).is_empty());
     r.h.check();
 }
 
@@ -666,7 +783,13 @@ fn track_identifiers_are_small_and_not_reused_at_once() {
 fn refused_frames_are_told_to_the_publisher_and_nobody_else() {
     let mut r = room();
     let screen = r.h.publish(r.a, v2::TrackKind::Screen, None);
-    r.h.ok(r.b, Body::Subscribe(v2::Subscribe { track_id: screen.0 }));
+    r.h.ok(
+        r.b,
+        Body::Subscribe(v2::Subscribe {
+            track_id: screen.0,
+            audio_only: false,
+        }),
+    );
     let everyone = [r.a, r.b, r.c, r.owner];
     let marks = everyone.map(|client| r.h.mark(client));
     let refused = |h: &mut Harness, publisher: SessionId, track: TrackId| {

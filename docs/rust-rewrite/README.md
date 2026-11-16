@@ -44,7 +44,13 @@
 > AV1 encoder, scaled under the role limit on the graphics card, and
 > watched in a second client through a hardware decoder (what these runs
 > found and what was done about it is section 5.2.1 of
-> [08-client-design.md](08-client-design.md)); cameras never ran; a
+> [08-client-design.md](08-client-design.md)); cameras never ran; the
+> sound of a shared screen or window as a track of its own, sent as
+> stereo Opus and played by whoever watches the stream, also while its
+> pictures are off, verified with a synthetic capture and the virtual
+> audio devices: the capture of a real machine's sound is a module of
+> `parties-audio` that is not joined to it yet, and nobody has listened
+> to it; a
 > server's name is tried at every address it resolves to, and a session
 > that leaves waits for the server to have ended it; the
 > client's side of the server query: how the saved parties are while

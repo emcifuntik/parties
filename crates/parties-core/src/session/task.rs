@@ -202,6 +202,8 @@ pub(super) enum Answer {
         generation: u64,
         format: u64,
     },
+    /// The session itself: the track of a share's sound.
+    VideoSound { kind: ShareKind, attempt: u64 },
     /// The session itself: the subscription to a stream.
     VideoSubscribe { track_id: u32 },
     /// The session itself: a track or a subscription that is given back.
@@ -430,10 +432,11 @@ pub(crate) struct SessionTask {
     /// Told when the host's hardware decoders change.
     offered: watch::Receiver<CodecSet>,
     /// The voice of the session on the media plane.
-    media: Media,
+    pub(super) media: Media,
     /// Something the voice depends on changed since it was last brought
-    /// in line: the microphone moved, a track was answered, a tick passed.
-    media_stale: bool,
+    /// in line: the microphone moved, a track was answered, a tick passed,
+    /// a stream is watched or no longer watched.
+    pub(super) media_stale: bool,
     /// The state of the engine: it says which session has the microphone.
     engine: watch::Receiver<Arc<EngineState>>,
     diagnostics: watch::Sender<VoiceDiagnostics>,
@@ -1029,6 +1032,11 @@ impl SessionTask {
                 () = self.video.wake.notified() => {
                     self.video_announce(&mut live);
                 }
+                // The sound of a share: packets its encoder handed over.
+                // The task holds a sender itself, so the queue never ends.
+                Some(packet) = self.video.sound_rx.recv() => {
+                    self.video_sound_send(&live, packet);
+                }
                 _ = video_ticker.tick(), if self.video.active() => {
                     self.video_tick(&mut live);
                 }
@@ -1109,7 +1117,19 @@ impl SessionTask {
         self.media_stale = false;
         let owner = self.engine.borrow().microphone == Some(self.id);
         let shared = Arc::clone(&self.shared);
-        let publish = self.media.sync(&self.state, &shared.audio, owner, true);
+        // The sound of the streams the session watches is routed with the
+        // voices.
+        let (generation, watched) = self.video.watched();
+        let publish = self
+            .media
+            .sync(&self.state, &shared.audio, owner, true, generation, watched);
+        // A stream was muted or unmuted: what its subscription carries
+        // may change with it.
+        let users = shared.audio.users_generation();
+        if self.video.users_seen != users {
+            self.video.users_seen = users;
+            self.video.stale = true;
+        }
         self.apply_spoken();
         if publish {
             self.media.publish_requested();
@@ -1306,6 +1326,9 @@ impl SessionTask {
                 generation,
                 format,
             } => self.video_announced(kind, generation, format, result),
+            Answer::VideoSound { kind, attempt } => {
+                self.video_sound_published(kind, attempt, result);
+            }
             Answer::VideoSubscribe { track_id } => self.video_subscribed(track_id, result),
             Answer::VideoGiveBack { again, attempt } => {
                 self.video_gave_back(again, attempt, &result);

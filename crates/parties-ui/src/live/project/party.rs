@@ -369,7 +369,10 @@ impl<'a> PartyView<'a> {
 
     /// The stream on show, while its owner shares into the user's room.
     pub fn stream_view(&self) -> Option<StreamView> {
-        video::stream_view(self.data, self.view)
+        let shown = self.view.stream?;
+        // How the user hears the stream of the member who shares it.
+        let heard = self.sources.audio.stream(self.session, shown.owner);
+        video::stream_view(self.data, self.view, heard)
     }
 
     /// The share dialog, while it is open.

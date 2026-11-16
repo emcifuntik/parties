@@ -224,11 +224,17 @@ fn prepare(f: &mut Fixture, kind: RequestKind) -> Body {
             f.h.join_voice(f.target, f.voice);
             let track = f.h.publish(f.target, v2::TrackKind::Camera, None);
             if kind == RequestKind::Subscribe {
-                Body::Subscribe(v2::Subscribe { track_id: track.0 })
+                Body::Subscribe(v2::Subscribe {
+                    track_id: track.0,
+                    audio_only: false,
+                })
             } else {
                 f.h.ok(
                     f.actor,
-                    Body::Subscribe(v2::Subscribe { track_id: track.0 }),
+                    Body::Subscribe(v2::Subscribe {
+                        track_id: track.0,
+                        audio_only: false,
+                    }),
                 );
                 Body::Unsubscribe(v2::Unsubscribe { track_id: track.0 })
             }

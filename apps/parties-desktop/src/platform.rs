@@ -16,6 +16,7 @@ use parties_store::{KEYSTORE_SERVICE, Keystore, KeystoreError, OsKeystore};
 use parties_transport::handshake::client::ClientInfo;
 
 use crate::keystore_file::FileKeystore;
+use crate::share_sound::SystemStreamAudio;
 
 /// The name the client gives itself in the handshake.
 pub const CLIENT_NAME: &str = "Parties";
@@ -195,7 +196,16 @@ impl PlatformServices for DesktopPlatform {
     }
 
     fn video_host(&self) -> VideoHost {
-        self.video.host()
+        let host = self.video.host();
+        // The sound of a share is the sound of the machine: only a client
+        // that runs on the machine's screens and on its audio devices
+        // captures it. With `--audio none` or `--video none` nothing of
+        // the system's sound is read.
+        if matches!(self.video, VideoChoice::System) && matches!(self.audio, AudioChoice::System) {
+            host.with_stream_audio(Arc::new(SystemStreamAudio))
+        } else {
+            host
+        }
     }
 }
 

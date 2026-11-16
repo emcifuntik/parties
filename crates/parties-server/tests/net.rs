@@ -296,7 +296,10 @@ async fn a_video_frame_is_forwarded_and_keyframe_requests_reach_the_publisher() 
     viewer.join_voice(room).await;
     let track = owner.publish(v2::TrackKind::Screen).await;
     viewer
-        .ok(Body::Subscribe(v2::Subscribe { track_id: track }))
+        .ok(Body::Subscribe(v2::Subscribe {
+            track_id: track,
+            audio_only: false,
+        }))
         .await;
 
     // A new viewer: the publisher is asked for a keyframe.

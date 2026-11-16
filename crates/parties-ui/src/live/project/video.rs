@@ -4,7 +4,9 @@
 //! The pictures themselves are not here: a frame is not state. They reach
 //! the screen on their own way (`super::super::video`).
 
-use parties_core::{ShareKind as VideoKind, SharePhase, VideoDiagnostics, VideoStream};
+use parties_core::{
+    ShareKind as VideoKind, SharePhase, ShareSound, SoundProblem, VideoDiagnostics, VideoStream,
+};
 use parties_proto::v2::{self, TrackKind, VideoCodec};
 use parties_store::settings as stored;
 
@@ -69,17 +71,20 @@ fn stream_quality(stream: &VideoStream) -> String {
     }
 }
 
-/// What a share of the user says about going out lower than it was set,
+/// What a share of the user says about going out less than it was set,
 /// in one line; empty when nothing holds it.
 ///
-/// Two things can. The server refused frames of the share for a limit of
-/// the member's roles, and the share lowered the ceiling of its bitrate
-/// or of its frame rate until the refusals stop
+/// Three things can. The server refused frames of the share for a limit
+/// of the member's roles, and the share lowered the ceiling of its
+/// bitrate or of its frame rate until the refusals stop
 /// (`parties_core::ShareCeiling`): the line names the ceiling that is
-/// lower now, and leaves when the ceiling is back where it was set. Or
-/// the picture is higher than the roles allow and is scaled down to
-/// their height before it is sent (`Share::height_held_by_roles`). A
-/// refusal is the news of the two, and passes: it is said first.
+/// lower now, and leaves when the ceiling is back where it was set. The
+/// share was to have its sound and has none
+/// (`parties_core::ShareSound::Unavailable`): it goes on without. Or the
+/// picture is higher than the roles allow and is scaled down to their
+/// height before it is sent (`Share::height_held_by_roles`). A refusal
+/// is the news of the three, and passes: it is said first. Sound that is
+/// missing is what a viewer misses most: it is said before the height.
 pub(in crate::live) fn share_note(data: &PartyData, kind: VideoKind) -> String {
     let diagnostics = &data.video.diagnostics;
     if let Some(ceiling) = diagnostics
@@ -103,6 +108,12 @@ pub(in crate::live) fn share_note(data: &PartyData, kind: VideoKind) -> String {
             ),
         };
     }
+    // A share that was to have sound and has none says so, for as long as
+    // it runs: it is told once, and stands where it can be read.
+    if let Some(ShareSound::Unavailable(problem)) = data.shares.get(kind).map(|share| &share.sound)
+    {
+        return sound_note(problem).to_owned();
+    }
     let held = data
         .shares
         .get(kind)
@@ -111,6 +122,17 @@ pub(in crate::live) fn share_note(data: &PartyData, kind: VideoKind) -> String {
     match held {
         Some(height) => format!("Sent at {height}p: the limit of your roles"),
         None => String::new(),
+    }
+}
+
+/// Why a share goes without its sound, in the window's words.
+const fn sound_note(problem: &SoundProblem) -> &'static str {
+    match problem {
+        SoundProblem::NoCapture => "Shared without sound: it cannot be captured here",
+        SoundProblem::Capture(_) | SoundProblem::Encoder(_) => {
+            "Shared without sound: its capture did not start"
+        }
+        SoundProblem::Refused => "Shared without sound: the party did not take it",
     }
 }
 
@@ -172,6 +194,8 @@ pub(super) fn room_streams(data: &PartyData, room: u64) -> Vec<RoomStream> {
                 } else {
                     String::new()
                 },
+                // A screen or a window that is shared with its sound.
+                sound: stream.audio_track.is_some(),
                 // The picture of a stream is not state.
                 preview: None,
             });
@@ -195,6 +219,10 @@ pub(super) fn room_streams(data: &PartyData, room: u64) -> Vec<RoomStream> {
             quality: track_quality(track),
             watching: None,
             note: String::new(),
+            // The sound of a screen is a track linked to the screen's.
+            sound: data.tracks.values().any(|sound| {
+                sound.kind == TrackKind::ScreenAudio as i32 && sound.linked_track_id == track.id
+            }),
             preview: None,
         });
     }
@@ -309,8 +337,13 @@ fn whole(rate: f64) -> u32 {
 }
 
 /// The stream on show: the one the user opened, while its owner still
-/// shares into the room the user is in.
-pub(super) fn stream_view(data: &PartyData, view: &ViewState) -> Option<StreamView> {
+/// shares into the room the user is in. `heard` is how the user hears the
+/// stream of that member: its volume and its mute.
+pub(super) fn stream_view(
+    data: &PartyData,
+    view: &ViewState,
+    heard: parties_core::UserAudio,
+) -> Option<StreamView> {
     let shown = view.stream?;
     if !data.in_room() {
         return None;
@@ -319,9 +352,11 @@ pub(super) fn stream_view(data: &PartyData, view: &ViewState) -> Option<StreamVi
     Some(StreamView {
         owner: UserId(stream.user_id),
         source: stream_source(stream.kind),
-        // The sound of a stream is not played yet: the slider is the
-        // window's own.
-        volume: shown.volume,
+        // How loud the sound of this member's stream is, and whether it
+        // is muted, is the engine's: it is heard as it is shown.
+        volume: super::volume_percent(heard.volume),
+        has_sound: super::super::route::heard(stream),
+        muted: heard.muted,
         quality: QUALITY.to_owned(),
         diagnostics_open: shown.diagnostics,
         fullscreen: shown.fullscreen,
@@ -405,8 +440,17 @@ pub(super) fn share_picker(data: &PartyData, room: &str, view: &ViewState) -> Op
         codec: codec_choice(pick.codec).label().to_owned(),
         // A camera is shared without sound.
         share_audio: pick.audio && pick.tab != ShareKind::Camera,
-        // The engine has one scope: the sound of what is shared.
-        audio_scope: String::new(),
+        // The engine has one scope for each kind of source, the sound of
+        // what is shared: of everything the computer plays but this
+        // client for a screen, of its application for a window. There is
+        // nothing to choose, so the line says which and is no list.
+        audio_scope: match pick.tab {
+            ShareKind::Screen => "Everything on this PC",
+            ShareKind::Window => "This window only",
+            ShareKind::Camera => "",
+        }
+        .to_owned(),
+        audio_scope_fixed: true,
     })
 }
 

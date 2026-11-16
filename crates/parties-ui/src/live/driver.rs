@@ -58,13 +58,15 @@
 //!
 //! Which stream is watched is a wish too ([`keep_stream`]), for the reason
 //! the chat is one: asking and giving back are two calls that must not
-//! overtake each other. The wish follows what the window shows: a stream
-//! whose room left the middle of the window, or whose window left the
-//! screen, is given back, and asked for again when it is back. The task
-//! says which stream it has asked for; the pictures of a watched stream
-//! are read only while that is the stream, so the last picture of a
-//! stream that was given back is never drawn as the first one of the
-//! stream that was asked for again.
+//! overtake each other. The wish has two parts. The stream on show is
+//! watched for as long as it is on show, and its sound is played all that
+//! time. Its pictures follow what the window shows: for a stream whose
+//! room left the middle of the window, or whose window left the screen,
+//! the engine is told to take no pictures (it then asks the party for
+//! the sound alone), and to take them again when the room is back. The
+//! task says which stream it reads pictures of; they are read only while
+//! that is the stream, so the last picture from before a pause is never
+//! drawn as the first one after it.
 //!
 //! The pictures of the streams on show have a task of their own
 //! ([`keep_pictures`]): it copies each new picture of the engine's slots
@@ -138,10 +140,10 @@ use super::picture;
 use super::preview;
 use super::project::{NoteBasis, note_basis, project, stream_source};
 use super::route::{
-    audio_changed, chat_changed, chat_upkeep, full_screen, join_upkeep, meter_effect, route,
-    sessions_changed, settings_changed, settle, shown_streams, slider_settings, stats_in_view,
-    stream_upkeep, wanted_chat, wanted_lookup, wanted_previews, wanted_stream, watch_effect,
-    watch_steps, write_through,
+    StreamWish, audio_changed, chat_changed, chat_upkeep, full_screen, join_upkeep, meter_effect,
+    route, sessions_changed, settings_changed, settle, shown_streams, slider_settings,
+    stats_in_view, stream_upkeep, stream_wish, wanted_chat, wanted_lookup, wanted_previews,
+    watch_effect, watch_steps, write_through,
 };
 use super::source::{
     AudioData, ClientData, Pictures, Previews, SessionKey, SessionRead, SessionSource, Sources,
@@ -419,13 +421,15 @@ pub(super) struct Shared {
     /// file is decoded at a time, however many were attached.
     upload_decoding: Semaphore,
     /// The stream the window shows full size: the one that is to be
-    /// watched in the engine. The latest wish wins.
-    stream_wanted: watch::Sender<Option<StreamKey>>,
-    /// The stream the engine is asked for right now: set by the task that
-    /// follows the wish, once the stream that was watched before has been
-    /// given back. The pictures of a watched stream are read only while
-    /// it is the one named here, and only from the subscription named
-    /// here.
+    /// watched in the engine, and whether its pictures are wanted. The
+    /// latest wish wins.
+    stream_wanted: watch::Sender<Option<StreamWish>>,
+    /// The stream whose pictures the engine is asked for right now: set
+    /// by the task that follows the wish, once the stream that was
+    /// watched before has been given back. The pictures of a watched
+    /// stream are read only while it is the one named here, and only
+    /// from the picture slot of the round named here: a stream whose
+    /// pictures were off and are on again has a new slot.
     stream_asked: watch::Sender<Asked>,
     /// The streams the window draws pictures of right now.
     streams_shown: watch::Sender<Vec<ShownStream>>,
@@ -757,10 +761,11 @@ impl Shared {
             changed
         });
         // The stream on show: it leaves with its room, it is the one
-        // stream the engine watches for the window while somebody can see
-        // it, and its pictures are copied while the room is in view.
+        // stream the engine watches for the window, and its pictures are
+        // received and copied only while the room is in view. Its sound
+        // goes on meanwhile.
         stream_upkeep(&mut core.view, &core.sources);
-        let wanted = wanted_stream(&core.view, &core.sources);
+        let wanted = stream_wish(&core.view, &core.sources);
         self.stream_wanted.send_if_modified(|watched| {
             let changed = *watched != wanted;
             *watched = wanted;
@@ -1056,6 +1061,21 @@ impl Shared {
         };
         if let Some(session) = Self::session_id(&engine, stream.session) {
             let _ = engine.video().unwatch(session, stream.track).await;
+        }
+    }
+
+    /// Turns the pictures of a watched stream off or on. The stream stays
+    /// watched, and heard. A stream that ended meanwhile has none to turn:
+    /// that is no news.
+    async fn set_pictures(&self, stream: StreamKey, pictures: bool) {
+        let Some(engine) = self.engine() else {
+            return;
+        };
+        if let Some(session) = Self::session_id(&engine, stream.session) {
+            let _ = engine
+                .video()
+                .set_pictures(session, stream.track, pictures)
+                .await;
         }
     }
 
@@ -2031,6 +2051,36 @@ impl Shared {
                         Outcome::NotSaved("This member could not be muted for you.".to_owned())
                     })
             }
+            Effect::SetStreamVolume {
+                session,
+                user,
+                volume,
+            } => {
+                let id = Self::session_id(&engine, session)?;
+                engine
+                    .audio()
+                    .set_stream_volume(id, user, volume)
+                    .err()
+                    .map(|_| {
+                        Outcome::NotSaved(
+                            "The volume of this stream could not be changed.".to_owned(),
+                        )
+                    })
+            }
+            Effect::SetStreamMuted {
+                session,
+                user,
+                muted,
+            } => {
+                let id = Self::session_id(&engine, session)?;
+                engine
+                    .audio()
+                    .set_stream_muted(id, user, muted)
+                    .err()
+                    .map(|_| {
+                        Outcome::NotSaved("This stream could not be muted for you.".to_owned())
+                    })
+            }
             Effect::SaveNickname { party, nickname } => {
                 let id = self.stored_party(party).await?;
                 // The name is the party's already; what may fail here is
@@ -2602,15 +2652,19 @@ pub(super) async fn follow_queries(shared: Arc<Shared>, model: ShellModel) {
     }
 }
 
-/// Keeps the stream the window shows full size watched in the engine while
-/// somebody can see it, and no other: it gives back the stream that was
-/// watched and asks for the one that is wanted, always the latest wish
-/// ([`watch_steps`]).
+/// Keeps the stream the window shows full size watched in the engine, and
+/// no other: it gives back the stream that was watched and asks for the
+/// one that is wanted, always the latest wish ([`watch_steps`]). And it
+/// keeps the pictures of that stream on only while somebody can see them:
+/// off, the stream stays watched and its sound goes on.
 pub(super) async fn keep_stream(shared: Arc<Shared>, model: ShellModel) {
     let mut wanted = shared.stream_wanted.subscribe();
     let mut stopped = shared.stopped();
     // The stream that was last asked for, watched or not.
     let mut asked: Option<StreamKey> = None;
+    // Whether the engine takes its pictures: it does from the moment a
+    // stream is asked for, until it is told otherwise.
+    let mut pictures = false;
     'follow: loop {
         if *stopped.borrow() {
             break;
@@ -2619,16 +2673,37 @@ pub(super) async fn keep_stream(shared: Arc<Shared>, model: ShellModel) {
         // A wish that left and came back before this looked is the stream
         // that is asked for already: nothing is given back and asked for
         // again.
-        let (give_back, ask) = watch_steps(asked, wish);
+        let (give_back, ask) = watch_steps(asked, wish.map(|wish| wish.stream));
         if let Some(old) = give_back {
             asked = None;
+            pictures = false;
             // No picture of it is read from here on: what its slot holds
             // is the last picture of a stream nobody watches.
             shared.stream_asked.send_modify(|asked| asked.stream = None);
             shared.unwatch(old).await;
         }
+        // The stream that stays: its pictures go when nobody can see
+        // them, and come back in a new slot when somebody can.
+        if let (None, Some(stream), Some(wish)) = (ask, asked, wish)
+            && wish.pictures != pictures
+        {
+            pictures = wish.pictures;
+            if pictures {
+                shared.set_pictures(stream, true).await;
+                shared.stream_asked.send_modify(|asked| {
+                    asked.stream = Some(stream);
+                    asked.round += 1;
+                });
+            } else {
+                // No picture is read from here on: what the slot holds is
+                // the last picture from before, and the slot goes.
+                shared.stream_asked.send_modify(|asked| asked.stream = None);
+                shared.set_pictures(stream, false).await;
+            }
+        }
         if let Some(stream) = ask {
             asked = Some(stream);
+            pictures = true;
             // Given back, the stream that was watched has no slot any
             // more: the pictures read from now on are of this
             // subscription.
@@ -2649,7 +2724,7 @@ pub(super) async fn keep_stream(shared: Arc<Shared>, model: ShellModel) {
                         if changed.is_err() {
                             break 'follow;
                         }
-                        if *wanted.borrow() != Some(stream) {
+                        if wanted.borrow().map(|wish| wish.stream) != Some(stream) {
                             continue 'follow;
                         }
                     }
@@ -2664,6 +2739,13 @@ pub(super) async fn keep_stream(shared: Arc<Shared>, model: ShellModel) {
             }
             // A stream that was refused stays asked for until the wish
             // changes: nothing is tried again in a loop.
+        }
+        // What the wish became while this worked is looked at now: the
+        // room may have left the view while the party confirmed.
+        let now = *wanted.borrow();
+        if now.map(|wish| wish.stream) != asked || now.is_some_and(|wish| wish.pictures != pictures)
+        {
+            continue;
         }
         tokio::select! {
             _ = stopped.changed() => break,

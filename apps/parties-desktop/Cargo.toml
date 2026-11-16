@@ -54,8 +54,12 @@ parties-core = { path = "../../crates/parties-core" }
 # The client database, the keystore trait and its operating-system
 # implementation, the import from 1.x.
 parties-store = { path = "../../crates/parties-store" }
-# The audio devices of the machine (cpal), the synthetic ones, and the cues.
+# The audio devices of the machine (cpal), the synthetic ones, the cues, and
+# the capture of the system's sound for a share.
 parties-audio = { path = "../../crates/parties-audio" }
+# The seam between a share and its sound, which `share_sound` joins that
+# capture to. The engine brings the crate already.
+parties-video = { path = "../../crates/parties-video" }
 # The window, and `live`, which feeds it from the engine.
 parties-ui = { path = "../../crates/parties-ui" }
 # Join links: a `parties://` link from the command line or from a second

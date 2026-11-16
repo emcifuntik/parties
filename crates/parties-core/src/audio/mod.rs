@@ -274,6 +274,12 @@ pub struct AudioState {
     /// How the user hears single members, by session and user id. Only
     /// what differs from [`UserAudio::default`] is held.
     pub users: Arc<BTreeMap<(SessionId, u64), UserAudio>>,
+    /// How the user hears the sound of the stream a member shares, by
+    /// session and user id of that member. Only what differs from
+    /// [`UserAudio::default`] is held. It is apart from
+    /// [`Self::users`]: muting what a member says leaves the film they
+    /// show.
+    pub streams: Arc<BTreeMap<(SessionId, u64), UserAudio>>,
     /// Why nothing runs, if so.
     pub fault: Option<AudioFault>,
 }
@@ -283,6 +289,16 @@ impl AudioState {
     #[must_use]
     pub fn user(&self, session: SessionId, user_id: u64) -> UserAudio {
         self.users
+            .get(&(session, user_id))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// How the user hears the sound of the stream a member shares: what
+    /// was set, or the default.
+    #[must_use]
+    pub fn stream(&self, session: SessionId, user_id: u64) -> UserAudio {
+        self.streams
             .get(&(session, user_id))
             .copied()
             .unwrap_or_default()
@@ -499,6 +515,61 @@ impl AudioControl {
             return Err(AudioError::NoSuchSession);
         }
         self.engine.audio.set_user(session, user_id, change)
+    }
+
+    /// Sets the volume of the sound of the stream one member of one
+    /// server shares, between 0 and [`MAX_VOLUME`]: the sound of a shared
+    /// screen or window, which is played while the user watches the
+    /// stream ([`VideoControl::watch`](crate::VideoControl::watch)). It
+    /// multiplies with the output volume, and is apart from the volume of
+    /// the member's voice. It is kept for as long as the session lasts,
+    /// whether or not the member shares anything right now.
+    ///
+    /// # Errors
+    ///
+    /// An [`AudioError`]; nothing changed.
+    pub fn set_stream_volume(
+        &self,
+        session: SessionId,
+        user_id: u64,
+        volume: f32,
+    ) -> Result<(), AudioError> {
+        if volume.is_nan() {
+            return Err(AudioError::NotANumber);
+        }
+        self.set_stream(session, user_id, |stream| {
+            stream.volume = volume.clamp(0.0, MAX_VOLUME);
+        })
+    }
+
+    /// Mutes the sound of the stream one member shares for this user
+    /// only, or ends that. The sound of a muted stream is not decoded;
+    /// while the pictures of the stream are off as well
+    /// ([`VideoControl::set_pictures`](crate::VideoControl::set_pictures))
+    /// the server is not asked for it at all.
+    ///
+    /// # Errors
+    ///
+    /// An [`AudioError`]; nothing changed.
+    pub fn set_stream_muted(
+        &self,
+        session: SessionId,
+        user_id: u64,
+        muted: bool,
+    ) -> Result<(), AudioError> {
+        self.set_stream(session, user_id, |stream| stream.muted = muted)
+    }
+
+    fn set_stream(
+        &self,
+        session: SessionId,
+        user_id: u64,
+        change: impl FnOnce(&mut UserAudio),
+    ) -> Result<(), AudioError> {
+        if !self.engine.has_session(session) {
+            return Err(AudioError::NoSuchSession);
+        }
+        self.engine.audio.set_stream(session, user_id, change)
     }
 
     /// Writes the settings to the client database, once for all the

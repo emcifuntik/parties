@@ -41,6 +41,7 @@
 //! | The audio worker's command queue (64: `parties_audio::worker::COMMAND_QUEUE_LEN`) | The audio thread keeps what it could not tell and tells it in its next round, [`AUDIO_TICK`] later |
 //! | The audio worker's event queue (256: `parties_audio::worker::EVENT_QUEUE_LEN`) | The worker drops the event. The one event the engine needs (a new source in the mix, for its volume) is then missed: that member plays at the unchanged volume until they leave the room |
 //! | [`MAX_USER_AUDIO_ENTRIES`] | A volume or a local mute for one more member is refused with [`AudioError::TooManyUsers`](crate::AudioError::TooManyUsers) |
+//! | [`MAX_STREAM_AUDIO_ENTRIES`] | The same for the sound of one more member's stream |
 //! | [`MAX_LISTED_DEVICES`] | Devices beyond it are not listed in the state. They can still be the default |
 //! | [`LEVEL_INTERVAL`] | The input meter is published at most this often |
 //! | [`SETTINGS_PERSIST_DELAY`] | Every change of the settings within it is one write to the client database |
@@ -121,6 +122,9 @@
 //! | [`MAX_GIVE_BACK_ATTEMPTS`], [`GIVE_BACK_RETRY_MIN`], [`GIVE_BACK_RETRY_MAX`] | A track or a subscription the server said to give back later is given back after the time it named, within these bounds, and at most this often. After that the server keeps it until the session leaves its room |
 //! | [`CODEC_ANNOUNCE_RETRY`] | A session whose room refused to be told its video codecs again tells it again after this, as long as they still differ (`video::capability`). A codec comes and goes at most [`MAX_HARDWARE_CODEC_WITHDRAWALS`](crate::video::MAX_HARDWARE_CODEC_WITHDRAWALS) times a run |
 //! | [`VIDEO_TICK`], [`VIDEO_DIAGNOSTICS_INTERVAL`] | The pipelines get the connection's statistics this often, and the diagnostics of the video are published at most this often |
+//! | The queue behind the capture of a share's sound (200 ms: `parties_video::stream_audio::STREAM_AUDIO_QUEUE_FRAMES`) | The capture never waits: frames that do not fit are dropped and counted ([`VideoCounters::sound_frames_dropped`](crate::VideoCounters::sound_frames_dropped)) |
+//! | [`STREAM_AUDIO_SEND_QUEUE`], [`STREAM_AUDIO_SEND_BATCH`], [`STREAM_AUDIO_POLL`] | A packet of a share's sound that finds the queue to the session's task full is dropped where it was encoded ([`VideoCounters::sound_packets_unsent`](crate::VideoCounters::sound_packets_unsent)); the task sends this many in one go; the encoding thread looks for sound this often while there is none |
+//! | The jitter buffer of a watched stream's sound (16 packets, 320 ms: `parties_audio::jitter::STREAM_MAX_JITTER_PACKETS`) | The oldest packet is evicted; a queue that stays over 100 ms loses a frame every half second until it is back |
 //! | [`LIMIT_BACKOFF`], [`LIMIT_FLOOR_FPS`], [`LIMIT_FLOOR_STRIKES`] | An episode of frames the server refused for a role limit lowers the share's ceiling to this share of what it was, down to the floor; this many episodes in a row that can lower nothing end the share with [`ShareEnd::Limit`](crate::ShareEnd::Limit) |
 //! | [`LIMIT_RECOVERY`], [`LIMIT_RECOVERY_MAX`], [`LIMIT_RECOVERY_STEPS`] | A lowered ceiling rises by one step after this long without a refusal; a refusal after a rise doubles the wait, up to the longest |
 //! | [`LIMIT_EVIDENCE_WINDOW`], [`LIMIT_EVIDENCE_KEPT`], [`MAX_COUNTED_FRAMES`] | What a share counts of the frames it sent, to tell what a refusal was for. A frame beyond the bound pushes the oldest out of the count |
@@ -523,6 +527,30 @@ pub const VIDEO_TICK: Duration = Duration::from_millis(100);
 /// How often the diagnostics of a session's video are sampled and
 /// published. The pipelines publish their own statistics every 250 ms.
 pub const VIDEO_DIAGNOSTICS_INTERVAL: Duration = Duration::from_millis(500);
+
+/// How long the thread that encodes the sound of a share sleeps when its
+/// capture has delivered nothing: a quarter of a frame of 20 ms, so that a
+/// frame waits for its encoder far less than it took to capture. The
+/// capture itself is never held up: between the two is the queue of
+/// `parties_video::stream_audio` (200 ms; what does not fit is dropped and
+/// counted in [`VideoCounters::sound_frames_dropped`](crate::VideoCounters::sound_frames_dropped)).
+pub const STREAM_AUDIO_POLL: Duration = Duration::from_millis(5);
+
+/// How many encoded packets of a share's sound wait for the session's
+/// task: 160 ms. The task takes them as they come; beyond this a packet is
+/// dropped where it was encoded and counted
+/// ([`VideoCounters::sound_packets_unsent`](crate::VideoCounters::sound_packets_unsent)),
+/// because sound that late is not worth sending.
+pub const STREAM_AUDIO_SEND_QUEUE: usize = 8;
+
+/// How many packets of a share's sound the session's task sends in one
+/// go before it turns to its other inputs.
+pub const STREAM_AUDIO_SEND_BATCH: usize = 4;
+
+/// How many streams may have a volume or a mute of their own, over all
+/// sessions: one more is refused with
+/// [`AudioError::TooManyUsers`](crate::AudioError::TooManyUsers).
+pub const MAX_STREAM_AUDIO_ENTRIES: usize = 1_024;
 
 /// What is left of a share's ceiling (its bitrate, or its frame rate)
 /// after an episode of frames the server refused for a limit of the

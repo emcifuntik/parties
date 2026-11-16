@@ -313,6 +313,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
                     quality: "1440p, 60 fps, AV1".to_owned(),
                     watching: Some(3),
                     note: String::new(),
+                    sound: false,
                     preview: pictures.load("graphite-scoreboard.png"),
                 }],
                 members: vec![
@@ -478,6 +479,7 @@ pub fn glass_streams(pictures: &Pictures) -> ShellState {
         quality: quality.to_owned(),
         watching: Some(watching),
         note: String::new(),
+        sound: false,
         preview: None,
     };
     if let Some(room) = state
@@ -520,6 +522,8 @@ pub fn glass_stream(pictures: &Pictures) -> ShellState {
         owner: UserId(4),
         source: StreamSource::Screen,
         volume: 70,
+        has_sound: true,
+        muted: false,
         quality: "Source".to_owned(),
         diagnostics_open: true,
         fullscreen: false,
@@ -778,6 +782,7 @@ pub(crate) fn share_picker(pictures: &Pictures, room: &str, tab: ShareKind) -> S
         codec: "Automatic (AV1)".to_owned(),
         share_audio: true,
         audio_scope: "This window only".to_owned(),
+        audio_scope_fixed: false,
     }
 }
 

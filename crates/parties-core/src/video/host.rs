@@ -357,10 +357,13 @@ impl VideoHost {
         CodecSet::of(Codec::Av1).with(Codec::H264)
     }
 
-    /// The same host with a capture of the sound of what is shared: it is
-    /// started with a share that asks for sound and stopped with it
-    /// (`parties_video::stream_audio`). Nothing sends what it captures
-    /// yet.
+    /// The same host with a capture of the sound of what is shared
+    /// (`parties_video::stream_audio`): it is started once a share that
+    /// asks for sound is live, on the blocking pool, and stopped with the
+    /// share or with the setting. What it captures is encoded and sent as
+    /// the share's screen-audio track. A host without one shares without
+    /// sound and says so
+    /// ([`SoundProblem::NoCapture`](super::SoundProblem::NoCapture)).
     #[must_use]
     pub fn with_stream_audio(mut self, provider: Arc<dyn StreamAudioProvider>) -> Self {
         self.stream_audio = Some(provider);

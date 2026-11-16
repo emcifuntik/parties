@@ -47,6 +47,11 @@ thiserror = { version = "2", default-features = false, features = ["std"] }
 # video decoder a stream got, what could not be made before it, and a
 # decoder left out after failing.
 tracing = { version = "0.1", default-features = false, features = ["std"] }
+# The lock-free single-producer single-consumer ring buffer (MIT OR
+# Apache-2.0) between the thread that captures the sound of a share and the
+# one that encodes it (`stream_audio`): the capturing thread never waits.
+# The crate `parties-audio` builds its rings on.
+rtrb = "0.4"
 
 # Capture on Windows (MIT OR Apache-2.0): Windows Graphics Capture for screens
 # and windows, Media Foundation for cameras, the window list for the picker.

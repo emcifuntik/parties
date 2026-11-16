@@ -384,7 +384,7 @@ ignored, so that a later minor version can append to it.
 |---|---|
 | Codec | Opus, 48 kHz. Voice: mono, 20 ms frames, in-band FEC. Auxiliary and screen audio: stereo allowed |
 | Sequence and time | `seq` starts at 0 with each track and grows by one per packet the sender means to send. A pause in speech leaves no gap in it; `timestamp` jumps instead. A packet the sender's own send queue rule drops keeps its number, so the receiver sees the gap that loss is |
-| Who receives | Voice and auxiliary tracks: every member in the channel who is not deafened. Screen audio: only subscribers of the linked video track |
+| Who receives | Voice and auxiliary tracks: every member in the channel who is not deafened. Screen audio: only subscribers of the linked video track who are not deafened, whether they take its frames or its audio only (`Subscribe.audio_only`) |
 | Server drops audio when | The sender lacks `Speak` (or `UseAuxAudio` for auxiliary tracks), is self-muted, server-muted, or timed out; or the recipient's datagram queue is stale |
 | Send queue | Bounded in bytes per peer; when full the oldest datagrams are dropped. This takes the place of the 1.3 "datagram backlog" rule, which bounds the queue by count (32 datagrams on the client, 64 per peer on the server) and by the wait of its oldest datagram (200 ms), refuses **new** media datagrams while either is reached, and holds media off for 100 ms after such an episode has drained the queue (`DatagramSendBacklog`, ported in `parties-media`). Enforced by the transport's send buffer plus an age check. The client (`parties-core`) keeps the ported rule in front of the transport's buffer: the transport does not say when a datagram leaves its queue, so the client reads that from the buffer's free space |
 | Rate cap | At most 120 audio datagrams per second per track; excess is dropped |
@@ -414,6 +414,16 @@ streams only for tracks the session is currently publishing, caps the bytes
 buffered across a session's unfinished streams at 16 MiB, and aborts anything
 else. The server forwards a frame to each subscribed viewer on a new stream
 with identical bytes.
+
+A subscription carries the frames of its track and the audio of the screen
+audio track linked to it, or that audio alone: `Subscribe` has a flag
+`audio_only`. A viewer whose window does not show the stream right now sets
+it, goes on hearing the stream, and is sent no frame. `Subscribe` for a
+track the session subscribes to already changes the flag and nothing else:
+the publisher is not told (it counts a subscriber either way), and a viewer
+that takes the frames again is sent a keyframe first, like a new one. A
+track without linked audio can be held the same way; nothing is sent for it
+then, so a client gives such a subscription back instead.
 
 The server holds the frames of a track to the limits of its publisher's
 roles in the channel ([05](05-permissions-and-roles.md) section 6) and to

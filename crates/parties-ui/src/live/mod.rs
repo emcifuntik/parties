@@ -70,9 +70,9 @@
 //!
 //! A slider has no command: what it holds is kept by the next turn,
 //! whatever starts it, and by [`LiveCore::stop`]. The sensitivity, the
-//! output volume and the volume of a member go to the engine; the bitrate
-//! of a share goes to the client database, and to the share that runs. The
-//! volume of the stream on show stays in the view state.
+//! output volume, the volume of a member and the volume of the stream on
+//! show go to the engine; the bitrate of a share goes to the client
+//! database, and to the share that runs.
 //!
 //! A host that wants every write of a signal on the window's thread starts
 //! the core with [`ApplyOn::Pump`] and calls [`LiveCore::pump`] there
@@ -233,27 +233,40 @@
 //!   has), and for the user's own streams how many watch. Every other room
 //!   lists who shares what, from the tracks of the party.
 //! - **One stream is watched**: the one the user opened, which fills the
-//!   room in place of its tiles ([`route::wanted_stream`]). Like the chat
+//!   room in place of its tiles ([`route::stream_wish`]). Like the chat
 //!   that is open it is a wish the driver follows, not an effect in the
 //!   queue: the latest wish wins, and a stream that left the show is given
-//!   back. The engine would watch sixteen; the window shows one, and a
-//!   stream nobody looks at costs the party and the decoder nothing. The
+//!   back. The engine would watch sixteen; the window shows one. The
 //!   user's own stream is never watched: its pictures are what was
 //!   captured. A stream is named by who shares it and what it is
 //!   ([`Command::WatchStream`]): the screen and the camera of one member
 //!   are two streams, each with its tile.
-//! - **A stream that is not in view is not watched.** The wish follows
-//!   what the window shows: the stream is watched while its room is what
-//!   the middle of the window draws, in a window that is on the screen
-//!   ([`LiveCore::set_shown`]), and given back otherwise: in a text
-//!   channel, in the settings of the party, on Home, in Settings, during
-//!   the first run, in the tray, minimised. A window behind another one
-//!   is on the screen. The stream stays the one on show
-//!   ([`ViewState::stream`]), so it is asked for again when the user comes
-//!   back, and starts with a keyframe. Until its first picture the stream
-//!   has none: the pictures of a watched stream are read only from the
-//!   subscription that is asked for now, never from the one that was
-//!   given back.
+//! - **Watching is the user's choice; the view decides only about the
+//!   pictures.** The stream on show is watched until the user closes it,
+//!   leaves the room, or the stream ends, and its sound is played all
+//!   that time. Its pictures are taken while its room is what the middle
+//!   of the window draws, in a window that is on the screen
+//!   ([`LiveCore::set_shown`], [`route::wanted_stream`]), and not
+//!   otherwise: in a text channel, in the settings of the party, on Home,
+//!   in Settings, during the first run, in the tray, minimised. A window
+//!   behind another one is on the screen. Without its pictures a stream
+//!   is not decoded and the party sends no frame of it, only its sound;
+//!   one that has no sound, or that the user muted, costs the party
+//!   nothing either. The stream stays the one on show
+//!   ([`ViewState::stream`]), so its pictures are asked for again when
+//!   the user comes back, and start with a keyframe. Until its first
+//!   picture the stream has none: the pictures of a watched stream are
+//!   read only from the slot that is asked for now, never from the one
+//!   from before they went.
+//! - **The sound of the stream on show** is set of the engine, for the
+//!   member who shares it and apart from that member's voice: the slider
+//!   of the bar (0 to 200 %) and its speaker, which mutes the stream for
+//!   the user ([`Command::SetStreamMuted`]). Both are heard at once and
+//!   last as long as the session. A stream without sound the user hears
+//!   has them dimmed ([`StreamView::has_sound`](crate::model::StreamView::has_sound)),
+//!   a tile says whether its stream has sound
+//!   ([`RoomStream::sound`](crate::model::RoomStream::sound)), and a share
+//!   of the user that was to have sound and has none says so on its tile.
 //! - **A frame is not state.** A task of the driver copies the pictures of
 //!   the streams on show (the stream that is watched, or else the user's
 //!   own shares on their tiles) from the picture slots of the engine into
@@ -407,7 +420,8 @@
 //! | `RoomStream::preview`; `ShareSource::preview` | `None`. The picture of a stream on show is not in the state: it is a surface of the view model. A stream that is not on show has no picture, and neither has what could be shared | A picture of a stream the engine has without subscribing; thumbnails for the picker |
 //! | The pictures of several streams of others at once | One: the stream that was opened. The tiles of the others have none | A stage that asks for the streams it shows (the engine watches up to sixteen) |
 //! | `RoomStream::watching` of somebody else's stream | `None`: no number is shown | Nothing in the window: the party tells only the one who shares how many watch |
-//! | `StreamView::volume`; `SharePicker::share_audio`, `SetShareWithAudio`, `VideoSettings::share_audio`; `SharePicker::audio_scope`; the list `PickerAudioScope` | The slider is kept in the view state and changes nothing that is heard. The switch is passed to the engine, which starts the capture of the sound with the share and sends nothing of it. Empty; does not open | The screen-audio track in the engine. A stream is given back whole while its room is not in view: once its sound is played, the sound will need to go on when the pictures stop, which the window does not provide |
+//! | `SharePicker::audio_scope`; the list `PickerAudioScope` | Says whose sound a share carries, "Everything on this PC" for a screen and "This window only" for a window, and is no list (`SharePicker::audio_scope_fixed`): it does not open | A choice of the scope in the engine: the sound follows from what is shared |
+//! | `StreamView::volume`, `muted` in the next run | Set of the engine and heard at once; a new session starts from the default | A row in the client database |
 //! | `StreamView::quality` | "Source" | A choice of quality in the protocol: a stream is watched as it is sent |
 //! | `StreamStats::loss` | The session's, not the stream's: of the frames the party began to send since the session connected, the share that did not arrive whole | A count per stream in the engine's statistics |
 //! | `PopOutStream` | Nothing | A second window, in the shell |

@@ -1,0 +1,1028 @@
+//! The sound of a shared screen, end to end against the real server, in
+//! process: one engine shares a test pattern with a synthetic sound (a
+//! tone of its own on each channel), others are in the room, and what
+//! their virtual speakers were handed is checked for those tones.
+//!
+//! No device of the machine is opened: every engine runs on the virtual
+//! devices of `parties-audio`, the test patterns and the software codecs,
+//! and the sound of the share comes from
+//! `parties_video::stream_audio::SyntheticStreamAudio`.
+//!
+//! No test compares samples: between the capture and the speakers lie a
+//! lossy codec, a jitter buffer and two clocks. What survives them is the
+//! energy at the frequency that was sent, on the channel it was sent on.
+//!
+//! These run in real time, in debug builds and next to each other: the
+//! bounds are generous.
+
+mod support;
+
+use core::f64::consts::TAU;
+use core::time::Duration;
+use std::sync::Arc;
+
+use parties_audio::device::virtual_device::VirtualBackend;
+use parties_core::video::{Codec, Scale};
+use parties_core::{
+    AudioControl, Connect, ServerRef, SessionHandle, SessionId, SessionReader, SessionState,
+    ShareKind, SharePhase, ShareSettings, ShareSound, ShareSource, SoundProblem, SyntheticPattern,
+    VideoControl, VideoCounters, VideoHost, VoiceDiagnostics, WatchState,
+};
+use parties_identity::JoinLink;
+use parties_proto::v2::{self, ChannelKind};
+use parties_testkit::relay::{ImpairedRelay, LinkImpairment};
+use parties_video::clock::{now_us, wire_ms};
+use parties_video::stream_audio::{
+    StreamAudioError, StreamAudioScope, SyntheticStreamAudio, SyntheticTone, TonePulse,
+};
+use support::real::RealServer;
+use support::{Client, soon, wait_for};
+
+/// The tone of the left channel of the shared sound.
+const LEFT_HZ: f64 = 440.0;
+/// The tone of the right channel.
+const RIGHT_HZ: f64 = 1_000.0;
+/// The amplitude both are captured at.
+const TONE: f32 = 0.25;
+/// An amplitude at a tone's frequency above which the tone is played: a
+/// good third of what was captured, so that gaps of a lossy path fit.
+const HEARD: f64 = 0.09;
+/// An amplitude below which there is nothing at a frequency.
+const SILENT: f64 = 0.01;
+/// How soon after a viewer stops watching the speakers are silent: the
+/// rounds of the session's task and of the audio thread, and what the
+/// worker had rendered ahead of the device.
+const STOPS_WITHIN: Duration = Duration::from_millis(300);
+/// How soon after a share ends the speakers of its viewers are silent:
+/// the same, after the server has said that the tracks ended.
+const ENDS_WITHIN: Duration = Duration::from_millis(500);
+
+/// The amplitude of the component of `hz` on one channel (0 left, 1
+/// right) of what was played: interleaved stereo at 48 kHz.
+fn level(stereo: &[f32], channel: usize, hz: f64) -> f64 {
+    let frames = stereo.len() / 2;
+    if frames == 0 {
+        return 0.0;
+    }
+    let (mut sine, mut cosine) = (0.0_f64, 0.0_f64);
+    for (n, frame) in stereo.chunks_exact(2).enumerate() {
+        let phase = TAU * hz * n as f64 / 48_000.0;
+        let sample = f64::from(frame[channel]);
+        sine += sample * phase.sin();
+        cosine += sample * phase.cos();
+    }
+    2.0 * sine.hypot(cosine) / frames as f64
+}
+
+/// The amplitude of the component of `hz` on one channel, as the mean
+/// over pieces of 50 ms: unlike [`level`] it does not mind a tone whose
+/// phase moved between two pieces (a frame was concealed or left out),
+/// and it falls with every piece that does not hold the tone.
+fn presence(stereo: &[f32], channel: usize, hz: f64) -> f64 {
+    let pieces: Vec<f64> = stereo
+        .chunks_exact(2 * 2_400)
+        .map(|piece| level(piece, channel, hz))
+        .collect();
+    if pieces.is_empty() {
+        return 0.0;
+    }
+    pieces.iter().sum::<f64>() / pieces.len() as f64
+}
+
+/// The largest sample of what was played.
+fn peak(stereo: &[f32]) -> f32 {
+    stereo
+        .iter()
+        .fold(0.0, |peak, sample| peak.max(sample.abs()))
+}
+
+fn pattern() -> ShareSource {
+    ShareSource::Synthetic(SyntheticPattern {
+        kind: ShareKind::Screen,
+        width: 320,
+        height: 180,
+        fps: 30,
+        detail: 0,
+    })
+}
+
+fn settings(audio: bool) -> ShareSettings {
+    ShareSettings {
+        scale: Scale::Full,
+        max_height: None,
+        fps: 30,
+        bitrate_bps: 1_000_000,
+        codec: Codec::Av1,
+        audio,
+    }
+}
+
+/// A member with virtual speakers, and a capture of the sound of what it
+/// shares when it has one.
+struct Seat {
+    client: Client,
+    devices: VirtualBackend,
+    session: SessionId,
+    handle: SessionHandle,
+    reader: SessionReader,
+    user_id: u64,
+}
+
+impl Seat {
+    async fn connect(seed: u8, reference: ServerRef, sound: Option<SyntheticStreamAudio>) -> Self {
+        let devices = VirtualBackend::null();
+        devices.record_playback(true);
+        let mut video = VideoHost::synthetic();
+        if let Some(sound) = sound {
+            video = video.with_stream_audio(Arc::new(sound));
+        }
+        let client = Client::with_audio_and_video(seed, devices.clone(), video);
+        let session = match soon(client.engine.connect(reference))
+            .await
+            .expect("the server admits the session")
+        {
+            Connect::Connected(session) => session,
+            Connect::TrustNeeded(_) => panic!("a link vouches for the key"),
+        };
+        let handle = client.engine.session(session).expect("the session");
+        let reader = client.reader(session);
+        let user_id = handle.state().user_id;
+        Self {
+            client,
+            devices,
+            session,
+            handle,
+            reader,
+            user_id,
+        }
+    }
+
+    fn video(&self) -> VideoControl {
+        self.client.engine.video()
+    }
+
+    fn audio(&self) -> AudioControl {
+        self.client.engine.audio()
+    }
+
+    /// Joins a voice room and waits until the devices run: this session
+    /// has the microphone, and what it receives is played.
+    async fn join(&mut self, room: u64) {
+        let codecs = self.video().decode_codecs();
+        soon(self.handle.join_voice(room, &codecs))
+            .await
+            .expect("joined");
+        let own = self.handle.state().server_session_id;
+        self.wait(|state| {
+            state
+                .voice_states
+                .get(own)
+                .is_some_and(|voice| voice.channel_id == room)
+        })
+        .await;
+        let mut audio = self.audio();
+        soon(audio.wait_for(|state| state.running && state.output.active.is_some())).await;
+    }
+
+    async fn wait(&mut self, wanted: impl FnMut(&SessionState) -> bool) -> Arc<SessionState> {
+        wait_for(&mut self.reader, wanted).await
+    }
+
+    /// Shares the pattern and returns its track. With `audio` the share
+    /// has the sound of its capture.
+    async fn share(&mut self, audio: bool) -> u32 {
+        soon(self.video().share(self.session, pattern(), settings(audio)))
+            .await
+            .expect("the share goes live");
+        let state = self.handle.state();
+        let share = state.shares.get(ShareKind::Screen).expect("the share");
+        assert_eq!(share.phase, SharePhase::Live);
+        share.track_id.expect("a live share has its track")
+    }
+
+    /// Waits until the sound of the share is sent, and returns its track.
+    async fn sound_is_on(&mut self, screen: u32) -> u32 {
+        let state = self
+            .wait(|state| {
+                state
+                    .shares
+                    .get(ShareKind::Screen)
+                    .is_some_and(|share| share.sound == ShareSound::On)
+                    && state
+                        .streams
+                        .get(screen)
+                        .is_some_and(|stream| stream.audio_track.is_some())
+            })
+            .await;
+        state
+            .streams
+            .get(screen)
+            .and_then(|stream| stream.audio_track)
+            .expect("the stream has its sound")
+    }
+
+    /// Watches a stream, once it lists its sound.
+    async fn watch(&mut self, screen: u32) {
+        self.wait(|state| {
+            state
+                .streams
+                .get(screen)
+                .is_some_and(|stream| stream.audio_track.is_some())
+        })
+        .await;
+        soon(self.video().watch(self.session, screen))
+            .await
+            .expect("the server confirms the subscription");
+        self.wait(|state| {
+            state
+                .streams
+                .get(screen)
+                .is_some_and(|stream| stream.watch == WatchState::Watching)
+        })
+        .await;
+    }
+
+    /// What the virtual speakers are handed during `time`, from now.
+    async fn listen(&self, time: Duration) -> Vec<f32> {
+        let _ = self.devices.take_played();
+        tokio::time::sleep(time).await;
+        self.devices.take_played()
+    }
+
+    /// Waits until the speakers play both tones of the shared sound.
+    async fn hears(&self) {
+        soon(async {
+            loop {
+                let played = self.listen(Duration::from_millis(300)).await;
+                if level(&played, 0, LEFT_HZ) > HEARD && level(&played, 1, RIGHT_HZ) > HEARD {
+                    return;
+                }
+            }
+        })
+        .await;
+    }
+
+    /// Checks that nothing of the shared sound is played for `time`.
+    async fn hears_nothing(&self, time: Duration) {
+        let played = self.listen(time).await;
+        assert!(!played.is_empty(), "the speakers run");
+        for (channel, hz) in [(0, LEFT_HZ), (1, RIGHT_HZ), (0, RIGHT_HZ), (1, LEFT_HZ)] {
+            let level = level(&played, channel, hz);
+            assert!(level < SILENT, "{hz} Hz on channel {channel}: {level:.4}");
+        }
+        assert!(peak(&played) < 0.02, "a peak of {}", peak(&played));
+    }
+
+    fn voice(&self) -> VoiceDiagnostics {
+        self.client.reader(self.session).voice_diagnostics()
+    }
+
+    /// Waits for a sample of the voice diagnostics that satisfies
+    /// `wanted`.
+    async fn voice_when(&self, wanted: impl Fn(&VoiceDiagnostics) -> bool) -> VoiceDiagnostics {
+        let mut reader = self.client.reader(self.session);
+        soon(async {
+            loop {
+                let sample = reader.voice_diagnostics();
+                if wanted(&sample) {
+                    return sample;
+                }
+                reader
+                    .voice_diagnostics_changed()
+                    .await
+                    .expect("the session is alive");
+            }
+        })
+        .await
+    }
+
+    /// Waits for counters of the video that satisfy `wanted`.
+    async fn counters(&self, wanted: impl Fn(&VideoCounters) -> bool) -> VideoCounters {
+        soon(async {
+            loop {
+                let counters = self.handle.video_diagnostics().counters;
+                if wanted(&counters) {
+                    return counters;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+    }
+
+    /// How many sessions watch the user's share, as the server says.
+    async fn viewers(&mut self, screen: u32, wanted: u32) {
+        self.wait(|state| {
+            state
+                .streams
+                .get(screen)
+                .is_some_and(|stream| stream.viewers == Some(wanted))
+        })
+        .await;
+    }
+}
+
+/// A server with an owner who shares, and a voice room.
+struct Party {
+    server: RealServer,
+    room: u64,
+    code: String,
+}
+
+impl Party {
+    /// Starts a server; the owner comes in with the claim, makes a voice
+    /// room and a join code for the others. The owner's host captures
+    /// `sound` for what it shares.
+    async fn start(seed: u8, owner_seed: u8, sound: Option<SyntheticStreamAudio>) -> (Self, Seat) {
+        let server = RealServer::start(seed);
+        let link = ServerRef::link(&server.link(None)).expect("a link");
+        let owner = Seat::connect(
+            owner_seed,
+            link.with_display_name("Mila")
+                .with_owner_claim(server.claim_token()),
+            sound,
+        )
+        .await;
+        let room = soon(owner.handle.request(v2::CreateChannel {
+            kind: ChannelKind::Voice as i32,
+            name: "stage".to_owned(),
+            ..v2::CreateChannel::default()
+        }))
+        .await
+        .expect("a voice room")
+        .id;
+        let code = soon(owner.handle.request(v2::CreateJoinCode {
+            max_uses: 8,
+            ..v2::CreateJoinCode::default()
+        }))
+        .await
+        .expect("a join code")
+        .code;
+        (Self { server, room, code }, owner)
+    }
+
+    /// A member who comes in with the join code, through `link`.
+    async fn member_through(&self, seed: u8, name: &str, link: &JoinLink) -> Seat {
+        let mut seat = Seat::connect(
+            seed,
+            ServerRef::link(link)
+                .expect("a link")
+                .with_display_name(name)
+                .with_join_code(self.code.parse().expect("a join code")),
+            None,
+        )
+        .await;
+        seat.wait(|state| state.channels.contains(self.room)).await;
+        seat
+    }
+
+    async fn member(&self, seed: u8, name: &str) -> Seat {
+        self.member_through(seed, name, &self.server.link(None))
+            .await
+    }
+
+    /// A link to the server by way of a relay in front of it.
+    fn link_through(&self, relay: &ImpairedRelay) -> JoinLink {
+        format!(
+            "parties://{}#k={}",
+            relay.front_addr(),
+            self.server.key.public_key()
+        )
+        .parse()
+        .expect("a join link")
+    }
+}
+
+/// A share with sound, a viewer of it, and a member of the room who does
+/// not watch.
+async fn shared(seed: u8) -> (Party, Seat, Seat, Seat, u32, SyntheticStreamAudio) {
+    let sound = SyntheticStreamAudio::default();
+    let (party, mut mila) = Party::start(seed, 41, Some(sound.clone())).await;
+    let mut jonas = party.member(42, "Jonas").await;
+    let mut ada = party.member(43, "Ada").await;
+    for seat in [&mut mila, &mut jonas, &mut ada] {
+        seat.join(party.room).await;
+    }
+    let screen = mila.share(true).await;
+    mila.sound_is_on(screen).await;
+    (party, mila, jonas, ada, screen, sound)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_sound_of_a_share_reaches_who_watches_it_each_side_on_its_own() {
+    let (party, mila, mut jonas, ada, screen, sound) = shared(220).await;
+    // The capture is that of the screen: the system mix.
+    assert_eq!(sound.last_scope(), Some(StreamAudioScope::System));
+    assert_eq!((sound.started(), sound.running()), (1, 1));
+
+    // The sound is a track of its own, linked to the share's, and the
+    // stream says so to everybody in the room.
+    let state = jonas
+        .wait(|state| {
+            state
+                .streams
+                .get(screen)
+                .is_some_and(|stream| stream.audio_track.is_some())
+        })
+        .await;
+    let audio_track = state
+        .streams
+        .get(screen)
+        .and_then(|stream| stream.audio_track)
+        .expect("the sound");
+    let track = state.tracks.get(audio_track).expect("the track is listed");
+    assert_eq!(track.kind, v2::TrackKind::ScreenAudio as i32);
+    assert_eq!(track.linked_track_id, screen);
+
+    // Nobody watches: the sound is sent and reaches nobody.
+    mila.counters(|counters| counters.sound_packets_sent > 25)
+        .await;
+    jonas.hears_nothing(Duration::from_millis(500)).await;
+    assert_eq!(jonas.voice().received, 0);
+
+    // Jonas watches: his speakers get each tone on its own side.
+    jonas.watch(screen).await;
+    jonas.hears().await;
+    let played = jonas.listen(Duration::from_secs(1)).await;
+    let (left, right) = (level(&played, 0, LEFT_HZ), level(&played, 1, RIGHT_HZ));
+    // No make-up gain and no gain control: what was captured, give or
+    // take the codec.
+    for side in [left, right] {
+        assert!(
+            (side / f64::from(TONE) - 1.0).abs() < 0.25,
+            "{left:.3} left, {right:.3} right, captured at {TONE}"
+        );
+    }
+    // Stereo stays stereo: next to nothing of the other side's tone.
+    let (left_leak, right_leak) = (level(&played, 0, RIGHT_HZ), level(&played, 1, LEFT_HZ));
+    assert!(
+        left_leak < 0.02 && right_leak < 0.02,
+        "{left_leak:.4} of the right tone on the left, {right_leak:.4} of the left on the right"
+    );
+    let heard = jonas.voice_when(|sample| sample.played > 50).await;
+    assert_eq!(heard.unknown_sender, 0);
+
+    // Ada is in the room and does not watch: the server sends her no
+    // datagram of the sound, and her speakers stay silent.
+    ada.hears_nothing(Duration::from_millis(500)).await;
+    let unheard = ada.voice();
+    assert_eq!(
+        (unheard.received, unheard.unknown_sender, unheard.played),
+        (0, 0, 0),
+        "{unheard:?}"
+    );
+
+    // Mila shares it and does not hear it from the client.
+    mila.hears_nothing(Duration::from_millis(500)).await;
+    let own = mila.voice();
+    assert_eq!((own.received, own.unknown_sender), (0, 0), "{own:?}");
+    let sent = mila.handle.video_diagnostics().counters;
+    assert!(sent.sound_packets_sent > 100, "{sent:?}");
+    assert_eq!(sent.sound_frames_dropped, 0, "{sent:?}");
+    party.server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_sound_goes_on_while_the_pictures_are_off_and_stops_with_the_watching() {
+    let (party, mut mila, mut jonas, _ada, screen, sound) = shared(221).await;
+    jonas.watch(screen).await;
+    jonas.hears().await;
+    mila.viewers(screen, 1).await;
+    let frames = jonas
+        .video()
+        .frames(jonas.session, screen)
+        .expect("a watched stream has a picture slot");
+    soon(async {
+        while frames.latest().is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+
+    // The window shows something else: the pictures go, the sound stays.
+    soon(jonas.video().set_pictures(jonas.session, screen, false))
+        .await
+        .expect("the pictures are off");
+    assert!(jonas.video().frames(jonas.session, screen).is_none());
+    let state = jonas
+        .wait(|state| {
+            state
+                .streams
+                .get(screen)
+                .is_some_and(|stream| !stream.pictures)
+        })
+        .await;
+    assert_eq!(
+        state.streams.get(screen).map(|stream| stream.watch),
+        Some(WatchState::Watching),
+        "the stream is watched as before"
+    );
+    // What was on its way is let through; then no frame arrives, whole or
+    // turned away, while the sound is played on.
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    let before = jonas.handle.video_diagnostics().counters;
+    let played_before = jonas.voice().played;
+    let played = jonas.listen(Duration::from_millis(1_200)).await;
+    assert!(level(&played, 0, LEFT_HZ) > HEARD && level(&played, 1, RIGHT_HZ) > HEARD);
+    let after = jonas.handle.video_diagnostics().counters;
+    assert_eq!(
+        (after.frames_received, after.frames_unsubscribed),
+        (before.frames_received, before.frames_unsubscribed),
+        "no frame is sent to a viewer that only listens"
+    );
+    jonas
+        .voice_when(|sample| sample.played > played_before + 30)
+        .await;
+    // The one who shares still counts the viewer.
+    assert_eq!(
+        mila.handle
+            .state()
+            .streams
+            .get(screen)
+            .and_then(|stream| stream.viewers),
+        Some(1)
+    );
+
+    // Back in view: the pictures come back in a new slot, from a
+    // keyframe, and the sound never stopped.
+    soon(jonas.video().set_pictures(jonas.session, screen, true))
+        .await
+        .expect("the pictures are on");
+    let frames = jonas
+        .video()
+        .frames(jonas.session, screen)
+        .expect("the picture slot is back");
+    soon(async {
+        while frames.latest().is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    let received = jonas.handle.video_diagnostics().counters.frames_received;
+    jonas
+        .counters(|counters| counters.frames_received > received + 10)
+        .await;
+    let played = jonas.listen(Duration::from_millis(600)).await;
+    assert!(level(&played, 0, LEFT_HZ) > HEARD);
+
+    // Jonas stops watching: the sound stops within a bound.
+    soon(jonas.video().unwatch(jonas.session, screen))
+        .await
+        .expect("unwatched");
+    tokio::time::sleep(STOPS_WITHIN).await;
+    jonas.hears_nothing(Duration::from_millis(600)).await;
+    mila.viewers(screen, 0).await;
+
+    // He watches again, and the share ends: the sound ends with it.
+    jonas.watch(screen).await;
+    jonas.hears().await;
+    soon(mila.video().stop_share(mila.session, ShareKind::Screen))
+        .await
+        .expect("stopped");
+    tokio::time::sleep(ENDS_WITHIN).await;
+    jonas.hears_nothing(Duration::from_millis(600)).await;
+    jonas.wait(|state| state.streams.is_empty()).await;
+    // The capture ended with the share.
+    soon(async {
+        while sound.running() != 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    party.server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_volume_scales_the_sound_and_mute_and_deafen_silence_it() {
+    let (party, mila, mut jonas, _ada, screen, _sound) = shared(222).await;
+    jonas.watch(screen).await;
+    jonas.hears().await;
+    let unity = level(&jonas.listen(Duration::from_secs(1)).await, 0, LEFT_HZ);
+
+    // Half the slider: the curve of the volume, in decibels.
+    jonas
+        .audio()
+        .set_stream_volume(jonas.session, mila.user_id, 0.5)
+        .expect("a volume");
+    assert!(
+        (jonas
+            .audio()
+            .state()
+            .stream(jonas.session, mila.user_id)
+            .volume
+            - 0.5)
+            .abs()
+            < 1e-6
+    );
+    let gain = f64::from(parties_audio::constants::volume_position_to_gain(0.5));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let half = level(&jonas.listen(Duration::from_secs(1)).await, 0, LEFT_HZ);
+    assert!(
+        (half / (unity * gain) - 1.0).abs() < 0.2,
+        "{half:.4} at half, {unity:.4} at unity, a gain of {gain:.3}"
+    );
+    // The voice of the member is another matter: its volume is untouched.
+    assert!(
+        (jonas
+            .audio()
+            .state()
+            .user(jonas.session, mila.user_id)
+            .volume
+            - 1.0)
+            .abs()
+            < 1e-6
+    );
+    // And twice as loud as unity allows.
+    jonas
+        .audio()
+        .set_stream_volume(jonas.session, mila.user_id, 2.0)
+        .expect("a volume");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let loud = level(&jonas.listen(Duration::from_secs(1)).await, 0, LEFT_HZ);
+    assert!(loud > unity * 1.6, "{loud:.4} against {unity:.4}");
+    jonas
+        .audio()
+        .set_stream_volume(jonas.session, mila.user_id, 1.0)
+        .expect("a volume");
+
+    // Muted for this user: silent, and the datagrams are not decoded.
+    jonas
+        .audio()
+        .set_stream_muted(jonas.session, mila.user_id, true)
+        .expect("muted");
+    let muted_before = jonas.voice().muted;
+    jonas
+        .voice_when(|sample| sample.muted > muted_before + 20)
+        .await;
+    jonas.hears_nothing(Duration::from_millis(500)).await;
+    jonas
+        .audio()
+        .set_stream_muted(jonas.session, mila.user_id, false)
+        .expect("unmuted");
+    jonas.hears().await;
+
+    // Deafened: no stream either. The server stops sending the sound.
+    assert_eq!(soon(jonas.handle.set_deafened(true)).await, Ok(()));
+    tokio::time::sleep(STOPS_WITHIN).await;
+    jonas.hears_nothing(Duration::from_millis(600)).await;
+    let deafened = jonas.voice();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        jonas.voice().received,
+        deafened.received,
+        "a deafened viewer is sent no sound"
+    );
+    assert_eq!(soon(jonas.handle.set_deafened(false)).await, Ok(()));
+    jonas.hears().await;
+    party.server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stream_that_is_neither_seen_nor_heard_costs_nothing() {
+    let sound = SyntheticStreamAudio::default();
+    let (party, mut mila) = Party::start(223, 41, Some(sound.clone())).await;
+    let mut jonas = party.member(42, "Jonas").await;
+    for seat in [&mut mila, &mut jonas] {
+        seat.join(party.room).await;
+    }
+
+    // A share without sound: no capture, and no track of it.
+    let screen = mila.share(false).await;
+    assert_eq!(sound.started(), 0);
+    let state = jonas.wait(|state| state.streams.contains(screen)).await;
+    assert_eq!(
+        state
+            .streams
+            .get(screen)
+            .and_then(|stream| stream.audio_track),
+        None
+    );
+    soon(jonas.video().watch(jonas.session, screen))
+        .await
+        .expect("watched");
+    mila.viewers(screen, 1).await;
+
+    // Its pictures go off: there is nothing left to send, and the
+    // subscription is given back. The stream is watched all the same.
+    soon(jonas.video().set_pictures(jonas.session, screen, false))
+        .await
+        .expect("the pictures are off");
+    mila.viewers(screen, 0).await;
+    let state = jonas.handle.state();
+    assert_eq!(
+        state.streams.get(screen).map(|stream| stream.watch),
+        Some(WatchState::Watching)
+    );
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    let before = jonas.handle.video_diagnostics().counters;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let after = jonas.handle.video_diagnostics().counters;
+    assert_eq!(
+        (after.frames_received, after.frames_unsubscribed),
+        (before.frames_received, before.frames_unsubscribed)
+    );
+    assert_eq!(jonas.voice().received, 0);
+
+    // The share gets its sound while it runs: the viewer who watches is
+    // subscribed again, for the sound alone, and hears it.
+    soon(
+        mila.video()
+            .update_share(mila.session, ShareKind::Screen, settings(true)),
+    )
+    .await
+    .expect("updated");
+    mila.sound_is_on(screen).await;
+    assert_eq!((sound.started(), sound.running()), (1, 1));
+    mila.viewers(screen, 1).await;
+    jonas.hears().await;
+    let listening = jonas.handle.video_diagnostics().counters;
+    assert_eq!(
+        (listening.frames_received, listening.frames_unsubscribed),
+        (after.frames_received, after.frames_unsubscribed),
+        "the sound alone"
+    );
+
+    // Muted, with the pictures off: again nothing is asked for.
+    jonas
+        .audio()
+        .set_stream_muted(jonas.session, mila.user_id, true)
+        .expect("muted");
+    mila.viewers(screen, 0).await;
+    jonas
+        .audio()
+        .set_stream_muted(jonas.session, mila.user_id, false)
+        .expect("unmuted");
+    mila.viewers(screen, 1).await;
+    jonas.hears().await;
+
+    // The sound is turned off again while the share runs: its capture
+    // stops, its track goes, and the listener is not subscribed any more.
+    soon(
+        mila.video()
+            .update_share(mila.session, ShareKind::Screen, settings(false)),
+    )
+    .await
+    .expect("updated");
+    mila.viewers(screen, 0).await;
+    tokio::time::sleep(ENDS_WITHIN).await;
+    jonas.hears_nothing(Duration::from_millis(500)).await;
+    soon(async {
+        while sound.running() != 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    let state = mila.handle.state();
+    let share = state.shares.get(ShareKind::Screen).expect("the share");
+    assert_eq!(
+        (share.phase, &share.sound),
+        (SharePhase::Live, &ShareSound::Off)
+    );
+    party.server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_share_goes_on_without_the_sound_it_cannot_have() {
+    // A capture that does not start.
+    let broken = SyntheticStreamAudio::failing(StreamAudioError::Failed("no device".into()));
+    let (party, mut mila) = Party::start(224, 41, Some(broken.clone())).await;
+    let mut jonas = party.member(42, "Jonas").await;
+    for seat in [&mut mila, &mut jonas] {
+        seat.join(party.room).await;
+    }
+    let screen = mila.share(true).await;
+    let state = mila
+        .wait(|state| {
+            state
+                .shares
+                .get(ShareKind::Screen)
+                .is_some_and(|share| matches!(share.sound, ShareSound::Unavailable(_)))
+        })
+        .await;
+    let share = state.shares.get(ShareKind::Screen).expect("the share");
+    assert_eq!(
+        share.sound,
+        ShareSound::Unavailable(SoundProblem::Capture(StreamAudioError::Failed(
+            "no device".into()
+        )))
+    );
+    assert_eq!(share.phase, SharePhase::Live);
+    assert!(!share.audio());
+    // The pictures flow, and the room has no track of a sound.
+    soon(jonas.video().watch(jonas.session, screen))
+        .await
+        .expect("watched");
+    jonas
+        .counters(|counters| counters.frames_received > 10)
+        .await;
+    let state = jonas.handle.state();
+    assert_eq!(
+        state
+            .streams
+            .get(screen)
+            .and_then(|stream| stream.audio_track),
+        None
+    );
+    assert!(
+        state
+            .tracks
+            .iter()
+            .all(|(_, track)| track.kind != v2::TrackKind::ScreenAudio as i32)
+    );
+
+    // The capture works again: turning the sound off and on gets it.
+    broken.set_failing(None);
+    for audio in [false, true] {
+        soon(
+            mila.video()
+                .update_share(mila.session, ShareKind::Screen, settings(audio)),
+        )
+        .await
+        .expect("updated");
+    }
+    mila.sound_is_on(screen).await;
+    jonas.hears().await;
+    soon(mila.video().stop_share(mila.session, ShareKind::Screen))
+        .await
+        .expect("stopped");
+
+    // A client without a capture at all says so, and shares.
+    let mut ada = party.member(43, "Ada").await;
+    ada.join(party.room).await;
+    let screen = ada.share(true).await;
+    let state = ada
+        .wait(|state| {
+            state
+                .shares
+                .get(ShareKind::Screen)
+                .is_some_and(|share| matches!(share.sound, ShareSound::Unavailable(_)))
+        })
+        .await;
+    assert_eq!(
+        state
+            .shares
+            .get(ShareKind::Screen)
+            .map(|share| share.sound.clone()),
+        Some(ShareSound::Unavailable(SoundProblem::NoCapture))
+    );
+    assert!(state.streams.contains(screen));
+    party.server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn loss_and_reordering_leave_the_sound_of_a_stream_flowing() {
+    let sound = SyntheticStreamAudio::default();
+    let (party, mut mila) = Party::start(225, 41, Some(sound.clone())).await;
+    // Jonas reaches the server through a relay that loses a twentieth of
+    // the packets in each direction and delays the rest by 20 to 60 ms,
+    // which puts packets that are 20 ms apart out of order.
+    let relay = ImpairedRelay::start(party.server.address, 9).expect("a relay on loopback");
+    let mut jonas = party
+        .member_through(42, "Jonas", &party.link_through(&relay))
+        .await;
+    for seat in [&mut mila, &mut jonas] {
+        seat.join(party.room).await;
+    }
+    let screen = mila.share(true).await;
+    mila.sound_is_on(screen).await;
+    jonas.watch(screen).await;
+    jonas.hears().await;
+    relay.set_both(LinkImpairment::impair(0.05, 20, 40, 0.0));
+
+    // For a while, not for a moment: every second holds the tones, each
+    // on its side. Frames that were lost or came too late are concealed,
+    // which moves the phase of a tone: so the tone is looked for in
+    // pieces of 50 ms, and most of them hold it at its level.
+    let mut held = Vec::new();
+    for _ in 0..5 {
+        let played = jonas.listen(Duration::from_secs(1)).await;
+        let (left, right) = (
+            presence(&played, 0, LEFT_HZ),
+            presence(&played, 1, RIGHT_HZ),
+        );
+        assert!(
+            left > 0.6 * f64::from(TONE) && right > 0.6 * f64::from(TONE),
+            "the tones faded to {left:.4} and {right:.4}"
+        );
+        assert!(
+            presence(&played, 0, RIGHT_HZ) < 0.03 && presence(&played, 1, LEFT_HZ) < 0.03,
+            "the sides mixed"
+        );
+        held.push((left, right));
+    }
+    println!("under loss and reordering the tones were held at {held:.3?} of {TONE}");
+    // The network did what it was told, and the receiver saw it.
+    assert!(relay.downlink_stats().dropped() > 0);
+    let seen = jonas
+        .voice_when(|sample| sample.lost > 0 && sample.late > 0 && sample.played > 200)
+        .await;
+    assert!(seen.lost < seen.received / 4, "{seen:?}");
+    assert!(jonas.handle.state().connection.is_connected());
+
+    // The buffer did not grow: when the share ends, what is left to play
+    // is the delay of the path and of a jitter buffer that is at most
+    // 320 ms deep, not seconds of sound that piled up.
+    soon(mila.video().stop_share(mila.session, ShareKind::Screen))
+        .await
+        .expect("stopped");
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    jonas.hears_nothing(Duration::from_millis(600)).await;
+    party.server.shutdown().await;
+}
+
+/// The middle value of `values`.
+fn median(mut values: Vec<i64>) -> i64 {
+    values.sort_unstable();
+    values[values.len() / 2]
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_sound_of_a_stream_is_measured_against_its_pictures() {
+    // A tone that sounds for the first 100 ms of every second of the
+    // clock the capture time of a picture is read from: the start of a
+    // burst in what the viewer played says when it was captured.
+    const PERIOD_US: i64 = 1_000_000;
+    let sound = SyntheticStreamAudio::new(SyntheticTone {
+        pulse: Some(TonePulse {
+            period_us: PERIOD_US,
+            on_us: 100_000,
+        }),
+        ..SyntheticTone::DEFAULT
+    });
+    let (party, mut mila) = Party::start(226, 41, Some(sound)).await;
+    let mut jonas = party.member(42, "Jonas").await;
+    for seat in [&mut mila, &mut jonas] {
+        seat.join(party.room).await;
+    }
+    let screen = mila.share(true).await;
+    mila.sound_is_on(screen).await;
+    jonas.watch(screen).await;
+    let frames = jonas
+        .video()
+        .frames(jonas.session, screen)
+        .expect("a picture slot");
+    let slot = Arc::clone(frames.received().expect("a watched stream"));
+    jonas.voice_when(|sample| sample.played > 50).await;
+
+    // Seven seconds of what the speakers were handed, with the time each
+    // piece was handed over, and of the pictures as they were decoded.
+    let _ = jonas.devices.take_played();
+    let mut pieces: Vec<(i64, Vec<f32>)> = Vec::new();
+    let mut picture_delays = Vec::new();
+    let mut seen = slot.generation();
+    let until = now_us() + 7 * PERIOD_US;
+    while now_us() < until {
+        tokio::time::sleep(Duration::from_millis(2)).await;
+        let played = jonas.devices.take_played();
+        if !played.is_empty() {
+            pieces.push((now_us(), played));
+        }
+        if let Some((generation, frame)) = slot.newer_than(seen) {
+            seen = generation;
+            let delay = wire_ms(frame.decoded_at_us).wrapping_sub(frame.capture_ts_ms);
+            picture_delays.push(i64::from(delay));
+        }
+    }
+
+    // The start of each burst: the first loud frame after 300 ms of
+    // silence. A frame of a piece was handed over that much before the
+    // end of the piece as frames follow it.
+    let mut sound_delays = Vec::new();
+    let mut quiet_frames = 0usize;
+    for (handed_at, piece) in &pieces {
+        let frames = piece.len() / 2;
+        for (index, frame) in piece.chunks_exact(2).enumerate() {
+            if frame[0].abs().max(frame[1].abs()) < 0.03 {
+                quiet_frames += 1;
+                continue;
+            }
+            if quiet_frames > 14_400 {
+                let behind = ((frames - index) * 1_000_000 / 48_000) as i64;
+                let played_at = handed_at - behind;
+                // It was captured at the start of the second it is in,
+                // or of the one before when it is played that late.
+                sound_delays.push(played_at.rem_euclid(PERIOD_US) / 1_000);
+            }
+            quiet_frames = 0;
+        }
+    }
+    assert!(sound_delays.len() >= 4, "{sound_delays:?}");
+    assert!(
+        picture_delays.len() >= 60,
+        "{} pictures",
+        picture_delays.len()
+    );
+    let (sound_ms, picture_ms) = (median(sound_delays.clone()), median(picture_delays));
+    let offset_ms = sound_ms - picture_ms;
+    println!(
+        "sound: {sound_ms} ms from capture to the speakers ({sound_delays:?}); \
+         pictures: {picture_ms} ms from capture to the decoder; \
+         the sound is {offset_ms} ms behind its pictures"
+    );
+    // On loopback the pictures are shown as they arrive, and the sound
+    // waits in its jitter buffer: it is behind, by no more than a viewer
+    // takes for one event.
+    assert!((0..400).contains(&sound_ms), "{sound_ms} ms");
+    assert!((-50..300).contains(&offset_ms), "{offset_ms} ms");
+    party.server.shutdown().await;
+}

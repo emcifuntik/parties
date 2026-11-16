@@ -718,8 +718,13 @@ fn request_body() -> BoxedStrategy<client_frame::Body> {
             })
         })
         .boxed();
-    let subscribe = any::<u32>()
-        .prop_map(|track_id| client_frame::Body::Subscribe(Subscribe { track_id }))
+    let subscribe = (any::<u32>(), any::<bool>())
+        .prop_map(|(track_id, audio_only)| {
+            client_frame::Body::Subscribe(Subscribe {
+                track_id,
+                audio_only,
+            })
+        })
         .boxed();
     let update_channel = (
         (id(), id(), option::of(text(64)), option::of(text(80))),

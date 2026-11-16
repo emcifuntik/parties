@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use live_support::real::RealServer;
 use live_support::{Live, POLL, Setup, soon};
+use parties_audio::device::virtual_device::VirtualBackend;
 use parties_core::video::{OpenedSource, SourceError, SyntheticSources, VideoSources};
 use parties_core::{
     ShareKind as VideoKind, ShareSource as EngineSource, ShareTargets, SyntheticPattern,
@@ -42,6 +43,7 @@ use parties_ui::view_model::StreamSurface;
 use parties_ui::{Command, ShellModel};
 use parties_video::Codecs;
 use parties_video::source::synthetic::read_index;
+use parties_video::stream_audio::SyntheticStreamAudio;
 
 /// The size of the pattern a test shares as a screen, and as a camera.
 const SCREEN: (u32, u32) = (320, 180);
@@ -168,11 +170,16 @@ struct Stage {
 
 impl Stage {
     async fn start(seed: u8) -> Self {
-        let server = RealServer::start(seed);
         let mila = client(seed.wrapping_add(1), "Mila").await;
+        let jonas = client(seed.wrapping_add(2), "Jonas").await;
+        Self::with(seed, mila, jonas).await
+    }
+
+    /// The same with clients the test made: other hosts, other devices.
+    async fn with(seed: u8, mila: Live, jonas: Live) -> Self {
+        let server = RealServer::start(seed);
         claim(&mila, &server).await;
         let link = invite(&mila).await;
-        let jonas = client(seed.wrapping_add(2), "Jonas").await;
         join(&jonas, &link).await;
         let room = mila
             .until("a voice room", |state| !state.voice_rooms.is_empty())
@@ -829,11 +836,16 @@ async fn a_share_higher_than_the_roles_allow_says_so_on_its_tile() {
     let jonas = Live::with(Setup {
         identity: Some(238),
         name: "Jonas",
-        video: Some(VideoHost::new(
-            Codecs::software(),
-            CodecSet::of(Codec::Av1).with(Codec::H264),
-            TallPattern,
-        )),
+        // With a capture of its sound: a share that was to have sound and
+        // has none says that on its tile before anything else.
+        video: Some(
+            VideoHost::new(
+                Codecs::software(),
+                CodecSet::of(Codec::Av1).with(Codec::H264),
+                TallPattern,
+            )
+            .with_stream_audio(Arc::new(SyntheticStreamAudio::default())),
+        ),
         ..Setup::default()
     })
     .await;
@@ -875,6 +887,12 @@ async fn a_share_higher_than_the_roles_allow_says_so_on_its_tile() {
     assert_eq!(state.stream_view, None);
     let stream = stream_of(&state, me, StreamSource::Screen).expect("the share");
     assert_eq!(stream.note, "Sent at 1080p: the limit of your roles");
+    // The share has its sound, and its tile says so to both.
+    jonas
+        .until("the sound of the share", |state| {
+            stream_of(state, me, StreamSource::Screen).is_some_and(|stream| stream.sound)
+        })
+        .await;
     assert!(
         stream.quality.starts_with("1080p"),
         "announced as {}",
@@ -1053,6 +1071,204 @@ async fn a_stream_is_watched_only_while_its_room_is_in_view() {
     .await;
     jonas.settled().await;
     // None of it was news.
+    assert_eq!(failures(&jonas.state()), [""; 0]);
+    assert_eq!(failures(&mila.state()), [""; 0]);
+    stage.stop().await;
+}
+
+/// The amplitude of the component of `hz` on one channel (0 left, 1 right)
+/// of what virtual speakers were handed: interleaved stereo at 48 kHz.
+fn level(stereo: &[f32], channel: usize, hz: f64) -> f64 {
+    let frames = stereo.len() / 2;
+    if frames == 0 {
+        return 0.0;
+    }
+    let (mut sine, mut cosine) = (0.0_f64, 0.0_f64);
+    for (n, frame) in stereo.chunks_exact(2).enumerate() {
+        let phase = core::f64::consts::TAU * hz * n as f64 / 48_000.0;
+        let sample = f64::from(frame[channel]);
+        sine += sample * phase.sin();
+        cosine += sample * phase.cos();
+    }
+    2.0 * sine.hypot(cosine) / frames as f64
+}
+
+/// How loud the two tones of the synthetic sound of a share are in what
+/// the speakers are handed during `time`, from now: 440 Hz on the left,
+/// 1 kHz on the right, captured at a quarter of full scale.
+async fn tones(speakers: &VirtualBackend, time: Duration) -> (f64, f64) {
+    let _ = speakers.take_played();
+    tokio::time::sleep(time).await;
+    let played = speakers.take_played();
+    (level(&played, 0, 440.0), level(&played, 1, 1_000.0))
+}
+
+/// Waits until the speakers play both tones at least `floor` loud.
+async fn hears(speakers: &VirtualBackend, floor: f64) -> (f64, f64) {
+    soon(async {
+        loop {
+            let heard = tones(speakers, Duration::from_millis(300)).await;
+            if heard.0 > floor && heard.1 > floor {
+                return heard;
+            }
+        }
+    })
+    .await
+}
+
+/// Waits until the speakers play neither tone.
+async fn hears_nothing(speakers: &VirtualBackend) {
+    soon(async {
+        loop {
+            let heard = tones(speakers, Duration::from_millis(300)).await;
+            if heard.0 < 0.01 && heard.1 < 0.01 {
+                return;
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_sound_of_a_watched_stream_goes_on_while_its_pictures_stop() {
+    // Mila's client captures the sound of what it shares; Jonas listens
+    // on virtual speakers.
+    let speakers = VirtualBackend::null();
+    speakers.record_playback(true);
+    let mila = Live::with(Setup {
+        identity: Some(241),
+        name: "Mila",
+        video: Some(host().with_stream_audio(Arc::new(SyntheticStreamAudio::default()))),
+        ..Setup::default()
+    })
+    .await;
+    let jonas = Live::with(Setup {
+        identity: Some(242),
+        name: "Jonas",
+        video: Some(host()),
+        audio: Some(speakers.clone()),
+        ..Setup::default()
+    })
+    .await;
+    let stage = Stage::with(240, mila, jonas).await;
+    let (mila, jonas) = (&stage.mila, &stage.jonas);
+    let mila_id = mila.state().me.user;
+
+    share(mila, StreamSource::Screen).await;
+    // The tile of the stream says that it has sound, and nothing of it is
+    // heard unasked.
+    jonas
+        .until("the stream of Mila, with its sound", |state| {
+            stream_of(state, mila_id, StreamSource::Screen).is_some_and(|stream| stream.sound)
+        })
+        .await;
+    hears_nothing(&speakers).await;
+    // Mila's own tile has no note: the sound could be had.
+    assert_eq!(
+        stream_of(&mila.state(), mila_id, StreamSource::Screen).map(|stream| stream.note.clone()),
+        Some(String::new())
+    );
+
+    jonas.dispatch(Command::WatchStream(mila_id, StreamSource::Screen));
+    let watched = surface(&jonas.model, mila_id, StreamSource::Screen).await;
+    assert_moving(&numbers(&watched, 4).await, "the watched stream");
+    drop(watched);
+    let unity = hears(&speakers, 0.15).await;
+    let shown = jonas.state().stream_view.expect("the stream is on show");
+    assert_eq!(
+        (shown.volume, shown.has_sound, shown.muted),
+        (100, true, false)
+    );
+
+    // ----- A text channel: the pictures stop, the sound goes on -----
+    let channel = jonas.state().text_channels[0].id;
+    jonas.dispatch(Command::SelectChannel(channel));
+    soon(async {
+        while !decoded(jonas).is_empty() || !jonas.model.stream_surfaces().is_empty() {
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await;
+    // What was on its way is let through first.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let forwarded = stage.server.server.probe().video_forwarded;
+    let heard = tones(&speakers, Duration::from_millis(800)).await;
+    assert!(
+        heard.0 > 0.15 && heard.1 > 0.15,
+        "the sound stopped with the pictures: {heard:?}"
+    );
+    assert_eq!(
+        stage.server.server.probe().video_forwarded,
+        forwarded,
+        "no frame is forwarded to a viewer who reads a text channel"
+    );
+    assert!(decoded(jonas).is_empty(), "and none is decoded");
+    // The one who shares still counts the viewer.
+    assert_eq!(
+        stream_of(&mila.state(), mila_id, StreamSource::Screen).and_then(|stream| stream.watching),
+        Some(1)
+    );
+
+    // ----- A window that is not on the screen: the same -----
+    jonas.dispatch(Command::ShowRoom);
+    let again = surface(&jonas.model, mila_id, StreamSource::Screen).await;
+    assert_moving(&numbers(&again, 4).await, "the stream, in view again");
+    drop(again);
+    jonas.core.set_shown(false);
+    soon(async {
+        while !decoded(jonas).is_empty() {
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await;
+    hears(&speakers, 0.15).await;
+    jonas.core.set_shown(true);
+    let shown = surface(&jonas.model, mila_id, StreamSource::Screen).await;
+    assert_moving(&numbers(&shown, 4).await, "the stream, on the screen again");
+    drop(shown);
+
+    // ----- The slider and the speaker of the bar -----
+    jonas.model.stream_volume_signal().set(50);
+    jonas.dispatch(Command::SetStreamDiagnostics(false));
+    jonas
+        .until("the volume the slider stands at", |state| {
+            state
+                .stream_view
+                .as_ref()
+                .is_some_and(|view| view.volume == 50)
+        })
+        .await;
+    jonas.settled().await;
+    let half = hears(&speakers, 0.01).await;
+    let quiet = tones(&speakers, Duration::from_millis(600)).await;
+    assert!(
+        quiet.0 < unity.0 * 0.5 && quiet.0 > 0.01,
+        "half the slider: {quiet:?} after {half:?}, {unity:?} at full"
+    );
+    jonas.dispatch(Command::SetStreamMuted(true));
+    jonas
+        .until("the stream is muted", |state| {
+            state.stream_view.as_ref().is_some_and(|view| view.muted)
+        })
+        .await;
+    hears_nothing(&speakers).await;
+    jonas.dispatch(Command::SetStreamMuted(false));
+    hears(&speakers, 0.01).await;
+
+    // ----- The user closes the stream: its sound ends with it -----
+    jonas.dispatch(Command::ShowRoom);
+    jonas
+        .until("the tiles of the room again", |state| {
+            state.stream_view.is_none()
+        })
+        .await;
+    hears_nothing(&speakers).await;
+    mila.until("nobody watches", |state| {
+        stream_of(state, mila_id, StreamSource::Screen)
+            .is_some_and(|stream| stream.watching == Some(0))
+    })
+    .await;
+    jonas.settled().await;
     assert_eq!(failures(&jonas.state()), [""; 0]);
     assert_eq!(failures(&mila.state()), [""; 0]);
     stage.stop().await;

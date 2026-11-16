@@ -27,7 +27,7 @@ use lurq::{
     core::Signal,
     images::{ImageKey, ImageSource},
     layout::{Alignment, layout_kind::Justify},
-    node::{CursorIcon, Element},
+    node::{CursorIcon, Element, color::Color},
 };
 
 use super::{
@@ -366,6 +366,74 @@ fn bar_button(tokens: &Tokens, glyph: Icon, lit: bool) -> Row {
     )
 }
 
+/// The sound of the stream on show: the speaker that mutes it for the
+/// user, the slider of its volume and the number the slider stands at.
+///
+/// A stream without sound the user can hear (a camera, a share without
+/// sound, the user's own share) has the three dimmed and inert: there is
+/// nothing for them to act on. A muted stream keeps its slider, which
+/// then says how loud the stream is once it is heard again.
+fn sound_controls(
+    tokens: &Tokens,
+    model: &ShellModel,
+    view: &StreamView,
+    (track, fill, thumb): (Color, Color, Color),
+) -> Row {
+    let silent = view.muted || !view.has_sound;
+    let glyph = if silent {
+        Icon::SpeakerOff
+    } else {
+        Icon::Speaker
+    };
+    let mute = Row::new()
+        .id("stream-mute")
+        .height(BAR_BUTTON)
+        .align_items(Alignment::Center)
+        .child(icon(glyph, 16.0, tokens.text_secondary));
+    let mute = if view.has_sound {
+        let mute = mute
+            .cursor(CursorIcon::Pointer)
+            .on_click(model.command(Command::SetStreamMuted(!view.muted)));
+        if view.muted { mute.class("on") } else { mute }
+    } else {
+        mute
+    };
+    let controls = Row::new()
+        .id("stream-sound")
+        .spacing(10.0)
+        .align_items(Alignment::Center)
+        .child(mute)
+        .child(
+            Row::new()
+                .id("stream-volume")
+                .width(VOLUME_WIDTH)
+                .height(16.0)
+                .align_items(Alignment::Center)
+                .child(
+                    Slider::new(model.stream_volume_signal())
+                        .range(0, StreamView::VOLUME_MAX)
+                        .track(move |part| part.height(3.0).rounded(1.5).background(track))
+                        .fill(move |part| part.height(3.0).rounded(1.5).background(fill))
+                        .thumb(move |part| part.size(16.0, 16.0).rounded(8.0).background(thumb))
+                        .width(FILL)
+                        .height(16.0),
+                ),
+        )
+        .child(
+            text(
+                TextRole::Code,
+                tokens.text_secondary,
+                &format!("{}%", view.volume),
+            )
+            .id("stream-volume-value"),
+        );
+    if view.has_sound {
+        controls
+    } else {
+        controls.opacity(0.45).class("inert").pointer_events_none()
+    }
+}
+
 /// The bar along the bottom: volume, who watches, quality and the buttons.
 fn control_bar(tokens: &Tokens, model: &ShellModel, stream: &RoomStream, view: &StreamView) -> Row {
     let (track, fill, thumb) = (tokens.switch_track, tokens.accent, tokens.slider_thumb);
@@ -406,31 +474,7 @@ fn control_bar(tokens: &Tokens, model: &ShellModel, stream: &RoomStream, view: &
             ..tokens.overlay_panel
         }
     )
-    .child(icon(Icon::Speaker, 16.0, tokens.text_secondary))
-    .child(
-        Row::new()
-            .id("stream-volume")
-            .width(VOLUME_WIDTH)
-            .height(16.0)
-            .align_items(Alignment::Center)
-            .child(
-                Slider::new(model.stream_volume_signal())
-                    .range(0, 100)
-                    .track(move |part| part.height(3.0).rounded(1.5).background(track))
-                    .fill(move |part| part.height(3.0).rounded(1.5).background(fill))
-                    .thumb(move |part| part.size(16.0, 16.0).rounded(8.0).background(thumb))
-                    .width(FILL)
-                    .height(16.0),
-            ),
-    )
-    .child(
-        text(
-            TextRole::Code,
-            tokens.text_secondary,
-            &format!("{}%", view.volume),
-        )
-        .id("stream-volume-value"),
-    )
+    .child(sound_controls(tokens, model, view, (track, fill, thumb)))
     .child(Spacer::new().flex(1.0));
     // How many watch, where the party told: it tells the one who shares.
     let bar = match &watching {

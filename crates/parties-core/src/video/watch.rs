@@ -2,6 +2,11 @@
 //! logic, without a pipeline or a connection.
 //!
 //! - [`WatchSet`]: the subscriptions of a session, with their bound.
+//! - [`Carried`]: what the server is asked to send of a watched stream.
+//!   Watching is the user's choice; whether the pictures are wanted is the
+//!   caller's, which knows whether anything of the stream is on show. A
+//!   stream whose pictures are off is still heard, so the server goes on
+//!   sending its sound; one that has no sound to play then costs nothing.
 //! - [`RouteTable`]: what the receive side looks a frame's track up in.
 //!   A frame belongs to a stream the user watches, to a stream of the
 //!   room the user does not watch (a frame that was on its way when the
@@ -19,6 +24,31 @@ pub(crate) enum Watching {
     Subscribing,
     /// The server confirmed the subscription.
     Confirmed,
+}
+
+/// What the server is asked to send of a watched stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Carried {
+    /// Nothing: the stream is watched and not subscribed to. Its pictures
+    /// are off and it has no sound to play.
+    Nothing,
+    /// The sound only (`Subscribe::audio_only`): no frame is sent.
+    Sound,
+    /// The frames, and the sound with them.
+    Pictures,
+}
+
+/// What a watched stream is asked of the server for: its frames while the
+/// pictures are wanted; else its sound, while it has one and the user has
+/// not muted it; else nothing.
+pub(crate) const fn carried(pictures: bool, has_sound: bool, sound_muted: bool) -> Carried {
+    if pictures {
+        Carried::Pictures
+    } else if has_sound && !sound_muted {
+        Carried::Sound
+    } else {
+        Carried::Nothing
+    }
 }
 
 /// Why a stream cannot be watched.
@@ -66,7 +96,7 @@ impl WatchSet {
         self.watched.get(&track).copied()
     }
 
-    #[cfg(test)]
+    /// The watched streams, by track.
     pub(crate) fn tracks(&self) -> impl Iterator<Item = u32> + '_ {
         self.watched.keys().copied()
     }
@@ -232,6 +262,20 @@ mod tests {
         set.remove(6);
         assert!(!set.confirm(6));
         assert_eq!(set.get(6), None);
+    }
+
+    #[test]
+    fn a_watched_stream_is_asked_for_what_can_be_seen_or_heard_of_it() {
+        // Pictures on: the frames, whatever the sound.
+        for (has_sound, muted) in [(false, false), (true, false), (true, true)] {
+            assert_eq!(carried(true, has_sound, muted), Carried::Pictures);
+        }
+        // Pictures off: the sound goes on while there is some to play.
+        assert_eq!(carried(false, true, false), Carried::Sound);
+        // And a stream nothing is seen or heard of costs nothing.
+        assert_eq!(carried(false, false, false), Carried::Nothing);
+        assert_eq!(carried(false, true, true), Carried::Nothing);
+        assert_eq!(carried(false, false, true), Carried::Nothing);
     }
 
     #[test]

@@ -1000,6 +1000,7 @@ message parties.v2.Status
 
 message parties.v2.Subscribe
   1 track_id: uint32
+  2 audio_only: bool
 
 message parties.v2.SubscriberChanged
   1 track_id: uint32

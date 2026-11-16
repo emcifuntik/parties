@@ -17,8 +17,9 @@ use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 use parties_core::video::{Codec, OpenedSource, Scale, SourceError, SyntheticSources};
 use parties_core::{
     Change, ChangeStream, ConnectionState, SessionHandle, SessionId, SessionReader, SessionState,
-    ShareEnd, ShareKind, SharePhase, ShareSettings, ShareSource, ShareTargets, SyntheticPattern,
-    Update, VideoControl, VideoCounters, VideoError, VideoHost, VideoSources, WatchState,
+    ShareEnd, ShareKind, SharePhase, ShareSettings, ShareSound, ShareSource, ShareTargets,
+    SyntheticPattern, Update, VideoControl, VideoCounters, VideoError, VideoHost, VideoSources,
+    WatchState,
 };
 use parties_encdec::CodecSet;
 use parties_identity::JoinLink;
@@ -34,7 +35,7 @@ use parties_testkit::relay::{ImpairedRelay, LinkImpairment};
 use parties_transport::Connection;
 use parties_video::Codecs;
 use parties_video::stream_audio::{
-    StreamAudioCapture, StreamAudioError, StreamAudioProvider, StreamAudioScope,
+    StreamAudioCapture, StreamAudioError, StreamAudioProvider, StreamAudioScope, StreamAudioSink,
 };
 use support::greedy::{Appetite, greedy_host};
 use support::room::RoomServer;
@@ -419,17 +420,21 @@ struct CountingAudio {
 struct CountedCapture {
     scope: StreamAudioScope,
     running: Option<Arc<AtomicI32>>,
+    /// Held and never written: a capture that hears nothing.
+    _sink: StreamAudioSink,
 }
 
 impl StreamAudioProvider for CountingAudio {
     fn start(
         &self,
         scope: StreamAudioScope,
+        sink: StreamAudioSink,
     ) -> Result<Box<dyn StreamAudioCapture>, StreamAudioError> {
         self.running.fetch_add(1, Ordering::SeqCst);
         Ok(Box::new(CountedCapture {
             scope,
             running: Some(Arc::clone(&self.running)),
+            _sink: sink,
         }))
     }
 }
@@ -492,7 +497,9 @@ async fn a_share_that_is_stopped_while_its_source_opens_never_goes_live() {
         .await;
     let share = state.shares.get(ShareKind::Screen).expect("the share");
     assert_eq!(share.phase, SharePhase::Starting);
-    assert!(!share.audio);
+    // The sound waits for the share: nothing of it has started.
+    assert_eq!(share.sound, ShareSound::Off);
+    assert_eq!(sound.load(Ordering::SeqCst), 0);
     // One share of a kind at a time, also while it starts.
     assert_eq!(
         soon(
@@ -530,7 +537,8 @@ async fn a_share_that_is_stopped_while_its_source_opens_never_goes_live() {
     assert_eq!((requests.published, requests.unpublished), (1, 1));
 
     // The next share goes live, with the sound of what is shared: its
-    // capture runs as long as the share.
+    // capture runs as long as the share, and the sound has a track of
+    // its own, linked to the share's.
     soon(
         mila.video()
             .share(session, pattern(ShareKind::Screen), with_sound),
@@ -542,14 +550,69 @@ async fn a_share_that_is_stopped_while_its_source_opens_never_goes_live() {
             state
                 .shares
                 .get(ShareKind::Screen)
-                .is_some_and(|share| share.audio)
+                .is_some_and(|share| share.audio())
         })
         .await;
-    assert_eq!(
-        state.shares.get(ShareKind::Screen).map(|share| share.phase),
-        Some(SharePhase::Live)
-    );
+    let share = state.shares.get(ShareKind::Screen).expect("the share");
+    assert_eq!(share.phase, SharePhase::Live);
+    assert_eq!(share.sound, ShareSound::On);
     assert_eq!(sound.load(Ordering::SeqCst), 1);
+    let screen = share.track_id.expect("a live share has its track");
+    let sound_tracks = server.sound_tracks(mila.user_id);
+    assert_eq!(sound_tracks.len(), 1);
+    assert_eq!(sound_tracks[0].linked_track_id, screen);
+    assert_eq!(
+        state
+            .streams
+            .get(screen)
+            .and_then(|stream| stream.audio_track),
+        Some(sound_tracks[0].id)
+    );
+
+    // The sound is turned off while the share runs: its capture stops and
+    // its track goes back; the share goes on.
+    soon(
+        mila.video()
+            .update_share(session, ShareKind::Screen, settings()),
+    )
+    .await
+    .expect("updated");
+    let state = mila
+        .wait(|state| {
+            state
+                .streams
+                .get(screen)
+                .is_some_and(|stream| stream.audio_track.is_none())
+        })
+        .await;
+    let share = state.shares.get(ShareKind::Screen).expect("the share");
+    assert_eq!(
+        (share.phase, &share.sound),
+        (SharePhase::Live, &ShareSound::Off)
+    );
+    soon(async {
+        while sound.load(Ordering::SeqCst) != 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(server.sound_tracks(mila.user_id).is_empty());
+    // And on again: a new capture, a new track.
+    soon(
+        mila.video()
+            .update_share(session, ShareKind::Screen, with_sound),
+    )
+    .await
+    .expect("updated");
+    mila.wait(|state| {
+        state
+            .shares
+            .get(ShareKind::Screen)
+            .is_some_and(|share| share.audio())
+    })
+    .await;
+    assert_eq!(sound.load(Ordering::SeqCst), 1);
+    assert_eq!(server.sound_tracks(mila.user_id).len(), 1);
     // A camera has no sound to capture.
     soon(mila.video().share(
         session,
@@ -574,6 +637,22 @@ async fn a_share_that_is_stopped_while_its_source_opens_never_goes_live() {
     assert_eq!(
         mila.handle.state().shares.ids().collect::<Vec<_>>(),
         [ShareKind::Camera]
+    );
+    // The track of the sound ends with the share's, at the server.
+    soon(async {
+        while !server.sound_tracks(mila.user_id).is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    // A camera that was asked for sound has none, and misses none.
+    assert_eq!(
+        mila.handle
+            .state()
+            .shares
+            .get(ShareKind::Camera)
+            .map(|share| share.sound.clone()),
+        Some(ShareSound::Off)
     );
     server.shutdown().await;
 }

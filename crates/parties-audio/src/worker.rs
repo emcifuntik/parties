@@ -615,8 +615,9 @@ impl WorkerCore {
             }
             Command::RemoveTrack { kind, track } => self.playback.mixer_mut(kind).remove(track),
             Command::ClearTracks => {
-                self.playback.voice_mut().clear();
-                self.playback.aux_mut().clear();
+                for kind in MixKind::ALL {
+                    self.playback.mixer_mut(kind).clear();
+                }
             }
             Command::PlayCue(cue) => {
                 if let Some(cues) = self.playback.cues_mut() {
@@ -783,7 +784,7 @@ impl WorkerCore {
 
     fn report_speaking(&mut self, now_us: i64) {
         let events = &mut self.events;
-        for kind in [MixKind::Voice, MixKind::Aux] {
+        for kind in MixKind::ALL {
             self.playback
                 .mixer_mut(kind)
                 .activity_changes(now_us, |track, speaking| {

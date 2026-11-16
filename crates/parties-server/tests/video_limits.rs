@@ -88,7 +88,10 @@ async fn publishing(server: &wire::TestServer) -> (Raw, Raw, u32) {
     publisher.join_voice(room).await;
     let track = publisher.publish(v2::TrackKind::Screen).await;
     owner
-        .ok(Body::Subscribe(v2::Subscribe { track_id: track }))
+        .ok(Body::Subscribe(v2::Subscribe {
+            track_id: track,
+            audio_only: false,
+        }))
         .await;
     (owner, publisher, track)
 }

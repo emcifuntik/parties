@@ -905,6 +905,7 @@ impl Viewer {
         self.control
             .request(client_frame::Body::Subscribe(Subscribe {
                 track_id: track.0,
+                audio_only: false,
             }))
             .await?;
         Ok(())

@@ -40,6 +40,25 @@
 //! track that delivers more than the protocol allows, what a locally muted
 //! member sends, and everything while the user is deafened. A keyframe
 //! request is handed on to the session's video ([`super::video`]).
+//!
+//! # The sound of streams
+//!
+//! The sound of a shared screen is a track like a voice
+//! (`TrackKind::ScreenAudio`, linked to the screen's track) and takes the
+//! same two paths:
+//!
+//! - **Received**, it is routed while the session watches the stream it
+//!   belongs to, and only then: the server forwards it to nobody else, and
+//!   a datagram of a stream that is not watched is dropped as of an
+//!   unknown sender. It goes to the stream mix of the audio worker
+//!   (`parties_audio::playback::MixKind::Stream`): stereo, no gain
+//!   control, a jitter buffer of its own, in the reference of echo
+//!   cancellation. Deafened, nothing of it is played; a stream the user
+//!   muted is dropped here and never decoded.
+//! - **Sent**, its packets come from the thread that encodes the share's
+//!   sound ([`crate::video::sound`]) and pass the same datagram backlog
+//!   gate ([`Media::send_stream_audio`]). The microphone's mute does not
+//!   hold them.
 
 use core::time::Duration;
 use std::collections::BTreeMap;
@@ -118,6 +137,9 @@ struct RouteSource {
     tracks: Table<u32, Track>,
     voice_states: Table<u64, VoiceState>,
     users: u64,
+    /// The number of the set of watched streams
+    /// (`SessionVideo::watched`).
+    watched: u64,
 }
 
 /// The voice of one session. See the module documentation.
@@ -142,6 +164,9 @@ pub(crate) struct Media {
     source: Option<RouteSource>,
     /// The voice tracks of the room with their members, for the volumes.
     voice_tracks: Arc<BTreeMap<u32, u64>>,
+    /// The tracks of the sound of the streams the session watches, with
+    /// the members who share them, for the volumes.
+    stream_tracks: Arc<BTreeMap<u32, u64>>,
     paths: Paths,
     /// Whether the session is signed in and listed in a voice room.
     in_room: bool,
@@ -177,6 +202,7 @@ impl Media {
             routes: BTreeMap::new(),
             source: None,
             voice_tracks: Arc::default(),
+            stream_tracks: Arc::default(),
             paths: Paths::default(),
             in_room: false,
             owner: false,
@@ -219,12 +245,19 @@ impl Media {
     /// and what the user set. Returns whether the microphone's track is
     /// to be asked for now; the caller then calls
     /// [`Media::publish_requested`].
+    ///
+    /// `watched` are the streams the session watches, by the track of
+    /// their pictures, and `watched_generation` a number that changes
+    /// whenever that set does: the sound of those streams is routed, and
+    /// of no other.
     pub(crate) fn sync(
         &mut self,
         state: &SessionState,
         audio: &AudioService,
         owner: bool,
         connected: bool,
+        watched_generation: u64,
+        watched: impl Iterator<Item = u32>,
     ) -> bool {
         let own = if connected {
             state.own_voice_state()
@@ -262,7 +295,7 @@ impl Media {
             }
         }
 
-        self.route(state, audio, channel);
+        self.route(state, audio, channel, watched_generation, watched);
 
         self.paths = paths(Conditions {
             owner,
@@ -285,6 +318,7 @@ impl Media {
                 send: self.paths.send,
                 play: self.paths.play,
                 tracks: Arc::clone(&self.voice_tracks),
+                streams: Arc::clone(&self.stream_tracks),
             };
             if self.routed.as_ref() != Some(&route) {
                 audio.set_route(route.clone());
@@ -298,13 +332,22 @@ impl Media {
     }
 
     /// Builds the routes of the room again when what they were built from
-    /// changed: the room, the tracks, the voice states, the local mutes.
-    fn route(&mut self, state: &SessionState, audio: &AudioService, channel: Option<u64>) {
+    /// changed: the room, the tracks, the voice states, the local mutes,
+    /// the streams the session watches.
+    fn route(
+        &mut self,
+        state: &SessionState,
+        audio: &AudioService,
+        channel: Option<u64>,
+        watched_generation: u64,
+        watched: impl Iterator<Item = u32>,
+    ) {
         let users = audio.users_generation();
         let current = self.source.as_ref().is_some_and(|source| {
             source.channel == channel
                 && source.own_session == state.server_session_id
                 && source.users == users
+                && source.watched == watched_generation
                 && source.tracks.same(&state.tracks)
                 && source.voice_states.same(&state.voice_states)
         });
@@ -317,12 +360,17 @@ impl Media {
             tracks: state.tracks.clone(),
             voice_states: state.voice_states.clone(),
             users,
+            watched: watched_generation,
         });
 
         let mut routes = BTreeMap::new();
         let mut voice_tracks = BTreeMap::new();
+        let mut stream_tracks = BTreeMap::new();
         if let Some(channel) = channel {
             let muted = audio.muted_users(self.session);
+            let muted_streams = audio.muted_streams(self.session);
+            // At most `MAX_WATCHED_STREAMS`.
+            let watched: Vec<u32> = watched.collect();
             for (id, track) in state.tracks.iter() {
                 if routes.len() >= MAX_ROUTED_TRACKS {
                     break;
@@ -334,8 +382,13 @@ impl Media {
                 let kind = match TrackKind::try_from(track.kind) {
                     Ok(TrackKind::Voice) => MixKind::Voice,
                     Ok(TrackKind::AuxAudio) => MixKind::Aux,
-                    // Video, and the sound of a screen, come with the
-                    // video pass.
+                    // The sound of a stream the session watches. That of
+                    // any other stream is nobody's here: the server does
+                    // not forward it, and a datagram of it is dropped.
+                    Ok(TrackKind::ScreenAudio) if watched.contains(&track.linked_track_id) => {
+                        MixKind::Stream
+                    }
+                    // Video goes its own way (`session::video`).
                     _ => continue,
                 };
                 // Whoever publishes it must be in the room too.
@@ -351,15 +404,27 @@ impl Media {
                     .remove(&id)
                     .map(|entry| (entry.bucket, entry.sequence))
                     .unwrap_or_default();
-                if kind == MixKind::Voice {
-                    voice_tracks.insert(id, track.user_id);
+                match kind {
+                    MixKind::Voice => {
+                        voice_tracks.insert(id, track.user_id);
+                    }
+                    MixKind::Stream => {
+                        stream_tracks.insert(id, track.user_id);
+                    }
+                    MixKind::Aux => {}
                 }
                 routes.insert(
                     id,
                     RouteEntry {
                         session_id: track.session_id,
                         kind,
-                        muted: muted.contains(&track.user_id),
+                        // A stream is muted by itself: muting what a
+                        // member says leaves what they share.
+                        muted: if kind == MixKind::Stream {
+                            muted_streams.contains(&track.user_id)
+                        } else {
+                            muted.contains(&track.user_id)
+                        },
                         bucket,
                         sequence,
                     },
@@ -369,6 +434,9 @@ impl Media {
         self.routes = routes;
         if *self.voice_tracks != voice_tracks {
             self.voice_tracks = Arc::new(voice_tracks);
+        }
+        if *self.stream_tracks != stream_tracks {
+            self.stream_tracks = Arc::new(stream_tracks);
         }
 
         // Whoever left the room is not speaking in it.
@@ -422,6 +490,7 @@ impl Media {
         self.routes.clear();
         self.source = None;
         self.voice_tracks = Arc::default();
+        self.stream_tracks = Arc::default();
         self.paths = Paths::default();
         self.in_room = false;
         if self.routed.take().is_some() {
@@ -550,6 +619,33 @@ impl Media {
                 }
             }
         });
+    }
+
+    /// Sends one packet of the sound of a share: its header is whole as
+    /// its encoder wrote it (`video::sound`), with the track of the sound
+    /// and a sequence number that counts every frame encoded. It passes
+    /// the datagram backlog gate the voice passes; the microphone's mute
+    /// and the input gate are not asked. Returns whether the transport
+    /// took it: one that it did not take leaves a gap in the numbers,
+    /// which is what loss is.
+    pub(crate) fn send_stream_audio(
+        &mut self,
+        connection: &impl DatagramSink,
+        packet: &AudioPacket,
+    ) -> bool {
+        let now_us = self.now_us();
+        if !self.gate.admit(connection.free_space(), now_us) {
+            return false;
+        }
+        let payload = packet.payload();
+        if connection.send(&packet.header, payload) {
+            self.gate
+                .sent(packet.header.encoded_len() + payload.len(), now_us);
+            true
+        } else {
+            self.gate.failed();
+            false
+        }
     }
 
     // -----------------------------------------------------------------
@@ -739,9 +835,12 @@ mod tests {
             let mut media = Media::new(SESSION, SEND_BUFFER);
             let state = state();
             // In a room without a track: the track is to be asked for.
-            assert!(media.sync(&state, &audio, true, true));
+            assert!(media.sync(&state, &audio, true, true, 0, core::iter::empty()));
             media.publish_requested();
-            assert!(!media.sync(&state, &audio, true, true), "asked once");
+            assert!(
+                !media.sync(&state, &audio, true, true, 0, core::iter::empty()),
+                "asked once"
+            );
             media.published(Some(MY_TRACK));
             let mut fixture = Self {
                 media,
@@ -756,7 +855,8 @@ mod tests {
         }
 
         fn sync(&mut self) -> bool {
-            self.media.sync(&self.state, &self.audio, true, true)
+            self.media
+                .sync(&self.state, &self.audio, true, true, 0, core::iter::empty())
         }
 
         fn stats(&mut self) -> VoiceDiagnostics {
@@ -934,9 +1034,14 @@ mod tests {
         // The microphone goes to another session: this one does not take
         // packets off the queue any more, and may not send.
         assert!(fixture.audio.may_send());
-        fixture
-            .media
-            .sync(&fixture.state, &fixture.audio, false, true);
+        fixture.media.sync(
+            &fixture.state,
+            &fixture.audio,
+            false,
+            true,
+            0,
+            core::iter::empty(),
+        );
         assert!(!fixture.media.drains());
         assert!(!fixture.audio.may_send());
 
