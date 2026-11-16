@@ -9,11 +9,25 @@ publish.workspace = true
 
 # A platform crate may declare its own lint table to allow `unsafe`
 # (docs/rust-rewrite/02-target-architecture.md section 2, principle 5). This
-# one needs none: every device, codec and thread call goes through a safe
-# API of a dependency, so it keeps the workspace table and `unsafe` stays
-# forbidden.
-[lints]
-workspace = true
+# one does, for one module: the capture of the system's sound calls WASAPI
+# directly (`src/system_capture/windows.rs`), and no dependency wraps process
+# loopback. The table is the workspace table with `unsafe_code` lowered from
+# `forbid` to `deny`, because a `forbid` cannot be lifted for one module.
+# That module alone carries `#![allow(unsafe_code)]`; every block in it has a
+# `SAFETY:` comment that states the invariant, and
+# `undocumented_unsafe_blocks` keeps the comment mandatory. Everywhere else
+# in the crate `unsafe` is an error, as before: devices, the codec, thread
+# priority and the rings go through safe APIs of dependencies.
+[lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+undocumented_unsafe_blocks = "deny"
 
 [features]
 default = ["aec3"]
@@ -48,6 +62,45 @@ rtrb = "0.4"
 thread-priority = "3"
 # Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
 thiserror = { version = "2", default-features = false, features = ["std"] }
+
+# WASAPI process loopback for the sound of a shared screen or window
+# (`src/system_capture`), which `cpal` does not offer (MIT OR Apache-2.0).
+# The version is the one `cpal` and `parties-video` already bring, so that
+# nothing is built twice.
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.62"
+default-features = false
+features = [
+    "std",
+    # Handles and wait results.
+    "Win32_Foundation",
+    # `IAudioClient`, `IAudioCaptureClient`, `ActivateAudioInterfaceAsync`.
+    "Win32_Media_Audio",
+    # `CreateEventW` takes security attributes.
+    "Win32_Security",
+    # The apartment of the capture thread, and `BLOB`.
+    "Win32_System_Com",
+    # `PROPVARIANT`, which carries the activation parameters.
+    "Win32_System_Com_StructuredStorage",
+    # `OSVERSIONINFOW`, for the build of Windows.
+    "Win32_System_SystemInformation",
+    # Events, waiting, the handle of the target process.
+    "Win32_System_Threading",
+    # `VT_BLOB`.
+    "Win32_System_Variant",
+    # `RtlGetVersion`: the build of Windows, whatever the manifest of the
+    # executable says.
+    "Wdk_System_SystemServices",
+]
+
+# The part of `windows` that its `implement` macro names by its own crate
+# name in the code it generates (`::windows_core`), for the completion
+# handler of the activation. Already built as a dependency of `windows`;
+# `cpal` declares it for the same reason.
+[target.'cfg(windows)'.dependencies.windows-core]
+version = "0.62"
+default-features = false
+features = ["std"]
 
 [dev-dependencies]
 # Property tests of the jitter buffer.

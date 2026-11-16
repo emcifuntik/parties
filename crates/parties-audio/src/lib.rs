@@ -32,6 +32,7 @@
 //! | [`resample`] | (miniaudio did it) | Sample-rate conversion at the device edge |
 //! | [`device`] | device handling in `audio_engine.cpp` | Devices behind a trait: `cpal`, a null and a loopback device, selection, switching |
 //! | [`worker`] | (the device callbacks did it) | The audio worker that drives the chains from the devices |
+//! | [`system_capture`] | `client/src/windows/stream_audio_capture.cpp` | The sound of the system, or of one process tree, for a shared screen or window: WASAPI process loopback |
 //!
 //! # Shape
 //!
@@ -53,8 +54,12 @@
 //! - **Everything is bounded**: the packets a source queues, the sources a
 //!   mixer holds, every ring and queue, the cues that play at once. Each
 //!   bound is a named constant next to what it bounds.
-//! - **No `unsafe`.** Devices, the codec, thread priority and the rings
-//!   come through safe interfaces of dependencies.
+//! - **`unsafe` in one place.** Devices, the codec, thread priority and
+//!   the rings come through safe interfaces of dependencies, and `unsafe`
+//!   is an error everywhere but in the Windows part of [`system_capture`]
+//!   (`src/system_capture/windows.rs`), which calls WASAPI process
+//!   loopback directly because no dependency wraps it. Every block there
+//!   states the invariant it relies on.
 //! - **Nothing from a peer, a file or the user panics.** Packets go
 //!   through libopus, which may refuse them; sound files are parsed with
 //!   every length checked; settings that are not numbers are ignored.
@@ -93,8 +98,10 @@
 //! - **Voice detection by speech probability**
 //!   (`docs/rust-rewrite/08-client-design.md` section 4). The gate works
 //!   on the level, like the C++; the probability is reported next to it.
-//! - **The sound of a shared window or screen**: capturing it and playing
-//!   it (`stream_audio_*` in the C++) come with the video work.
+//! - **The sound of a shared window or screen**, beyond capturing it:
+//!   [`system_capture`] delivers the samples; encoding and sending them,
+//!   and playing what is received (`stream_audio_*` in the C++), come with
+//!   the video work.
 //! - **iOS and macOS specifics**: the system voice-processing unit, the
 //!   audio session, interruptions and routes. `cpal` builds for both, but
 //!   only Windows was run.
@@ -172,4 +179,5 @@ pub mod playback;
 pub mod resample;
 pub mod ring;
 pub mod sounds;
+pub mod system_capture;
 pub mod worker;

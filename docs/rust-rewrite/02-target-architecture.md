@@ -83,7 +83,7 @@ xtask/                     packaging, signing, iOS archive, schema checks
 | `parties-identity` | ed25519-dalek, sha2, hkdf, hmac, pbkdf2, argon2, zeroize | Forbidden | Secrets are `Zeroize` types that do not implement `Debug`. Holds the handshake labels and proofs; depends on no workspace crate |
 | `parties-transport` | quinn, rustls, rcgen, tokio, `parties-proto`, `parties-identity` | Forbidden | The only crate of the product that names the QUIC library |
 | `parties-media` | `parties-proto` | Forbidden | Ports of `common/src/video_*`, `datagram_backlog.h` |
-| `parties-audio` | cpal, opus, DSP crates, `parties-proto` | Allowed, not used | Real-time rules in section 6. Holds the port of the voice mixer and of its jitter buffers, next to the decoders they drive. Everything it needs has a safe interface, so it keeps `unsafe` forbidden |
+| `parties-audio` | cpal, opus, DSP crates, `parties-proto` | Allowed, used in one module (`system_capture/windows.rs`: WASAPI process loopback, which no dependency wraps); denied elsewhere | Real-time rules in section 6. Holds the port of the voice mixer and of its jitter buffers, next to the decoders they drive, and the capture of the system's sound for a share |
 | `parties-amf`, `parties-nvcodec` | Vendor headers, loaded at run time | Allowed | Thin, complete, reusable outside Parties; each owns its handles through RAII types. Decision D-12 |
 | `parties-encdec` | `parties-proto`, the two wrappers, windows, objc2-*, software decoders | Allowed | Port of `encdec/`: same factory order, fallbacks and rate control |
 | `parties-video` | `parties-encdec`, wgpu, windows, objc2-* | Allowed | Capture and pipelines; see [08](08-client-design.md) |

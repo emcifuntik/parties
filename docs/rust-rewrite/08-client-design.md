@@ -507,6 +507,21 @@ The encoder thread asks the ported `VideoSendController` before encoding each
 frame (admission) and follows its bitrate decisions. Self-preview shows the
 captured frame directly instead of decoding the encoder's output.
 
+The capture of a share's sound exists on Windows (2026-11-16):
+`parties_audio::system_capture` reads WASAPI process loopback, the system
+mix without the client's own process tree for a screen and the tree of the
+window's process for a window, and hands 48 kHz stereo to a callback on its
+own thread. The device delivers quiet packets while nothing plays, so the
+module calls nothing while there is nothing to hear, says when that
+begins, and says when the capture ended by itself (the target exited, the
+audio service took the stream away). It ran for a second per scope on
+Windows 11 build 26200. It was not compared with a tone that is played,
+and not run on any Windows 10: Microsoft documents process loopback from
+build 20348, the module tries it from build 19041 (Windows 10 2004), and
+whether the excluding mode keeps the client's own sound out there is not
+known. Encoding and sending the sound, and the adapter to the seam in
+`parties_video::stream_audio`, are not part of it.
+
 ### 5.2 Receiving
 
 Frame streams → ported receive router and reorder buffer → one decoder per
