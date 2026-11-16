@@ -331,7 +331,7 @@
 //!
 //! - Of video: the sound of a share and its pictures on one clock (they
 //!   are played each by its own buffer; the offset was measured on
-//!   loopback only), and that sound heard by a person on a real device.
+//!   loopback only).
 //!   A picture on the GPU is scaled on its device by the scaler
 //!   its source gives ([`OpenedSource::scaler`](video::OpenedSource));
 //!   one of a source without a scaler goes at its captured size, and a

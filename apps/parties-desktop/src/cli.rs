@@ -34,9 +34,12 @@ Options:
                           directory, so that a trial leaves the real
                           keystore alone; it needs --data-dir and is
                           refused by release builds.
-  --audio <system|none>   `none` runs on a silent microphone and speakers
+  --audio <system|speakers|none>
+                          `none` runs on a silent microphone and speakers
                           nobody hears: no device of the machine is opened
-                          and no sound is played.
+                          and no sound is played. `speakers` plays on the
+                          machine's speakers and opens no microphone: the
+                          client is heard and never listens.
   --video <system|none>   `none` shares test patterns and runs on the
                           software codecs: no screen, no window and no
                           camera is captured, and the graphics card is not
@@ -83,6 +86,8 @@ pub enum AudioArg {
     /// The devices of the machine.
     #[default]
     System,
+    /// The speakers of the machine and no microphone.
+    Speakers,
     /// Synthetic, silent ones.
     None,
 }
@@ -272,11 +277,12 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Invocation, CliEr
             "--audio" => {
                 options.audio = match value("--audio")?.as_str() {
                     "system" => AudioArg::System,
+                    "speakers" => AudioArg::Speakers,
                     "none" => AudioArg::None,
                     _ => {
                         return Err(CliError::BadValue {
                             option: "--audio",
-                            expected: "system or none",
+                            expected: "system, speakers or none",
                         });
                     }
                 };
@@ -411,6 +417,19 @@ mod tests {
         assert_eq!(options.audio, AudioArg::None);
         assert_eq!(options.video, VideoArg::None);
         assert_eq!(options.renderer, RendererArg::Dx12);
+    }
+
+    #[test]
+    fn the_speakers_can_be_asked_for_without_a_microphone() {
+        assert_eq!(options(&[]).audio, AudioArg::System);
+        assert_eq!(options(&["--audio", "speakers"]).audio, AudioArg::Speakers);
+        assert_eq!(
+            run(&["--audio", "microphone"]),
+            Err(CliError::BadValue {
+                option: "--audio",
+                expected: "system, speakers or none",
+            })
+        );
     }
 
     #[test]

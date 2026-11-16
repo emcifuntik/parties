@@ -513,6 +513,15 @@ The encoder thread asks the ported `VideoSendController` before encoding each
 frame (admission) and follows its bitrate decisions. Self-preview shows the
 captured frame directly instead of decoding the encoder's output.
 
+A window nothing moves in gives no frame, and a keyframe has nothing to be
+made of. The capture thread therefore keeps the newest frame while it is a
+texture (a counted handle; a frame in memory would be copied for every
+frame captured, and the sources that stand still hand out textures) and
+sends it again, with the time of now, when the source has given nothing
+for 100 ms and a keyframe is owed (a viewer came, a frame was lost, a hold
+ended) or the pacer had dropped it: viewers are left with the last picture
+captured. One request gives one frame.
+
 **Stream audio.** The sound of a shared screen or window is a second track
 of the share (`ScreenAudio`, linked to the screen's; [03](03-protocol-v2.md)
 section 6.2). The platform's capture hands interleaved stereo at 48 kHz to
@@ -535,8 +544,8 @@ live and its capture has started, and stops with the share, with its
 setting, and when the party refuses or ends its track; a share whose
 sound cannot be had goes on without it and says so on its tile. The
 capture of Windows is a module of `parties-audio` (below) that the desktop
-shell joins to this seam; through the engine only a synthetic capture has
-run.
+shell joins to this seam; the tests run a synthetic capture, and the real
+one ran through the engine on 2026-11-16 (section 5.2.1).
 
 The capture of a share's sound exists on Windows (2026-11-16):
 `parties_audio::system_capture` reads WASAPI process loopback, the system
@@ -554,7 +563,11 @@ known. The desktop shell joins it to the seam above
 (`apps/parties-desktop`): when the capture says that silence began, the
 shell hands one frame of silence on, so that what was left of the last
 frame is sent and not joined to the next sound; when the capture ends by
-itself, the share goes on without its sound. That joint was not run.
+itself, the share goes on without its sound. The joint ran with a shared
+window on 2026-11-16 (section 5.2.1). It is made only for a client that
+runs on the machine's screens and on its audio (`--audio system` or
+`--audio speakers`): with `--audio none` nothing of the system's sound is
+read.
 
 ### 5.2 Receiving
 
@@ -713,6 +726,59 @@ and the "Different server" card on Home. It also showed:
   the address of the party", because nothing is sent to a link from
   outside before the user acts. Fixed: the line says "Nothing was sent
   to this address yet."
+A third run on 2026-11-16 was the first with sound (three monitors, the
+clients on the left one, `--audio speakers`: the machine's speakers and no
+microphone). A process with a window of its own played 440 Hz on the left
+channel and 1000 Hz on the right at an amplitude of 0.08; its window was
+shared with its sound, and what the viewer's process handed to the
+speakers was measured by capturing that process's own sound
+(`parties-audio`'s example `capture_probe`), not by ear:
+
+| What | Left: 440 Hz, 1000 Hz | Right: 440 Hz, 1000 Hz |
+|---|---|---|
+| The source | 0.0800, 0.0000 | 0.0000, 0.0800 |
+| The viewer before watching, and the sharer all along | silent | silent |
+| The viewer watching | 0.0798, 0.0002 | 0.0000, 0.0798 |
+| The viewer in a text channel, the stream still on show | 0.0798, 0.0002 | 0.0001, 0.0798 |
+| The viewer with the stream muted | silent | silent |
+| The viewer with the slider at a quarter of its way | 0.0055, 0.0000 | 0.0000, 0.0055 |
+
+So the sound of a shared window is captured (the process tree alone: the
+sharer played nothing back), sent, and played on a real device at the
+level it had, each channel on its own, and it goes on while the pictures
+are off. The ignored tests of the capture ran too: a tone the test's own
+process plays comes back from its process tree at its frequency and level,
+and a capture ends when its target exits. A shared screen with sound
+started as well (the system scope, with the mark of sound on the tile);
+nobody watched it, because two clients on one machine would send what the
+viewer plays round again: the sharer leaves out its own process, not the
+viewer's. It also showed:
+
+- **A viewer who came to a shared window that did not change saw no
+  picture**, only the sound: frame rate 0, no decoder made. The encode
+  thread took a frame only when the capture gave one, and a window
+  nothing moves in gives none, so the keyframe the viewer asked for was
+  never made. Fixed in the send pipeline (section 5.1): the newest frame
+  is sent again when the source stands still and a keyframe is owed.
+  Screens were not hit before only because something on a screen moves.
+  Seen in the window afterwards: a viewer who came six seconds after a
+  window that never changes was shared got its picture at once.
+- **A share whose window closes** ends with "Your screen share ended.
+  What was shared is not there any more." on the sharer's side and
+  leaves the room's tiles as they were: as meant.
+- **A client without a microphone** joins a room, says "The microphone
+  cannot be used." once, and hears and watches like any other. The
+  settings still name an input device "System default" there.
+- The sharer's own tile of a shared window that is wider than high
+  crops it to the tile; the viewer's view shows it whole.
+- Seen in the window for the first time: a message that is only a
+  picture without the empty line; "Show images in chat" off turning the
+  picture into a file card with "Show image", and a press bringing the
+  picture back (section 6.4).
+- Not seen: the picture of an attached image in the composer (it needs
+  the system's file dialog, which takes the focus), the sound over a real
+  network, and the sound together with a voice.
+
 
 ### 5.3 Codec choice
 
@@ -1550,6 +1616,14 @@ implementations. What the table leaves open and the shell settles:
   nothing for a mention to override.
 - **A key file** is, for now, the text file the backup step saves: the
   recovery phrase. Choosing it puts the words into the boxes of the phrase.
+- **Audio.** The shell gives the engine the audio devices of the machine,
+  or with `--audio none` silent ones (no device is opened, nothing is
+  played), or with `--audio speakers` the speakers alone: no input device
+  is listed or opened, as on a machine without a microphone, and the
+  client says once that the microphone cannot be used. The last is for a
+  trial that is to be heard and must not listen. The sound of a share
+  (section 5.1) is captured only with the machine's video and with
+  `--audio system` or `--audio speakers`.
 - **Video.** The shell gives the engine the video of the machine (Windows
   Graphics Capture, the cameras of Media Foundation, the built-in codecs,
   hardware first), which first ran for a sharer on 2026-11-15 (section

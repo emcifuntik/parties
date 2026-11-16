@@ -10,6 +10,9 @@ use std::sync::Arc;
 
 use parties_audio::device::cpal_backend::CpalBackend;
 use parties_audio::device::virtual_device::VirtualBackend;
+use parties_audio::device::{
+    AudioBackend, CaptureStream, DeviceChoice, DeviceError, DeviceList, Direction, PlaybackStream,
+};
 use parties_core::audio::{AudioHost, AudioHostFactory};
 use parties_core::{PlatformServices, VideoHost};
 use parties_store::{KEYSTORE_SERVICE, Keystore, KeystoreError, OsKeystore};
@@ -63,6 +66,10 @@ impl KeystoreChoice {
 pub enum AudioChoice {
     /// The devices of the machine, through cpal.
     System,
+    /// The speakers of the machine and no microphone (`--audio speakers`):
+    /// what others say and share is played, and no input device is listed
+    /// or opened.
+    Speakers,
     /// A microphone that hears nothing and speakers nobody hears
     /// (`--audio none`): no device of the machine is opened.
     Silent,
@@ -74,9 +81,35 @@ impl core::fmt::Debug for AudioChoice {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(match self {
             Self::System => "System",
+            Self::Speakers => "Speakers",
             Self::Silent => "Silent",
             Self::Synthetic(_) => "Synthetic",
         })
+    }
+}
+
+/// The audio of the machine without its microphones: playback goes to the
+/// devices cpal lists, and there is no capture device to list or to open,
+/// as on a machine that has none.
+struct SpeakersOnly(CpalBackend);
+
+impl AudioBackend for SpeakersOnly {
+    fn devices(&self, direction: Direction) -> Result<DeviceList, DeviceError> {
+        match direction {
+            Direction::Capture => Ok(DeviceList {
+                devices: Vec::new(),
+                default: None,
+            }),
+            Direction::Playback => self.0.devices(direction),
+        }
+    }
+
+    fn open_capture(&mut self, _choice: &DeviceChoice) -> Result<CaptureStream, DeviceError> {
+        Err(DeviceError::NoDevice(Direction::Capture))
+    }
+
+    fn open_playback(&mut self, choice: &DeviceChoice) -> Result<PlaybackStream, DeviceError> {
+        self.0.open_playback(choice)
     }
 }
 
@@ -187,6 +220,9 @@ impl PlatformServices for DesktopPlatform {
             // Made on the engine's audio thread, which owns it from then
             // on. Making it opens no device.
             AudioChoice::System => Box::new(|| AudioHost::devices(CpalBackend::new())),
+            AudioChoice::Speakers => {
+                Box::new(|| AudioHost::devices(SpeakersOnly(CpalBackend::new())))
+            }
             AudioChoice::Silent => Box::new(AudioHost::silent),
             AudioChoice::Synthetic(backend) => {
                 let backend = backend.clone();
@@ -201,7 +237,9 @@ impl PlatformServices for DesktopPlatform {
         // that runs on the machine's screens and on its audio devices
         // captures it. With `--audio none` or `--video none` nothing of
         // the system's sound is read.
-        if matches!(self.video, VideoChoice::System) && matches!(self.audio, AudioChoice::System) {
+        if matches!(self.video, VideoChoice::System)
+            && matches!(self.audio, AudioChoice::System | AudioChoice::Speakers)
+        {
             host.with_stream_audio(Arc::new(SystemStreamAudio))
         } else {
             host

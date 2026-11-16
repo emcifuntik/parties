@@ -196,6 +196,7 @@ fn run(options: Options) -> Result<(), String> {
         },
         audio: match options.audio {
             AudioArg::System => AudioChoice::System,
+            AudioArg::Speakers => AudioChoice::Speakers,
             AudioArg::None => AudioChoice::Silent,
         },
         video: match options.video {

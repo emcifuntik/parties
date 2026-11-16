@@ -1,0 +1,355 @@
+//! A source that stands still: a window nothing moves in gives no frame,
+//! and a viewer who comes then asks for a keyframe that has nothing to be
+//! made of. The send pipeline sends the newest frame again
+//! ([`parties_video::SendPipeline`], "A source that stands still"). All
+//! fakes, as in `scaling.rs`: handles that hold no texture, an encoder that
+//! takes them, a transport that delivers at once.
+//!
+//! Found on a real machine on 2026-11-16: a viewer of a shared window that
+//! did not change saw no picture at all.
+
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use parties_encdec::{
+    Backend, Codec, CodecSet, CreateError, D3d11Texture, EncodeError, EncodedFrame, EncoderConfig,
+    EncoderFactory, EncoderInfo, GpuFrame, I420Frame, NativeHandle, PixelFormat, Platform,
+    Registry, Surface, SurfaceLayout, VideoEncoder,
+};
+use parties_proto::ids::TrackId;
+use parties_proto::media::VideoFlags;
+use parties_video::clock::now_us;
+use parties_video::keyframe::KeyframeDecision;
+use parties_video::{
+    CapturedFrame, Codecs, FrameTransport, OutgoingFrame, SendConfig, SendPipeline, SourceError,
+    SourceKind, SourceRequest, VideoSource,
+};
+
+const SIZE: (u32, u32) = (640, 360);
+
+/// What the transport was handed: for each frame, whether it is a
+/// keyframe, and its capture time on the wire.
+#[derive(Default)]
+struct Sent {
+    frames: Mutex<Vec<(bool, u32)>>,
+}
+
+impl Sent {
+    fn frames(&self) -> Vec<(bool, u32)> {
+        self.frames
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+/// Where the frames of a source live.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lives {
+    OnTheGraphicsCard,
+    InMemory,
+}
+
+/// A black picture in memory.
+fn black() -> I420Frame {
+    let (width, height) = (SIZE.0 as usize, SIZE.1 as usize);
+    let luma = vec![16_u8; width * height];
+    let chroma = vec![128_u8; (width / 2) * (height / 2)];
+    I420Frame::from_planes(SIZE.0, SIZE.1, &luma, width, &chroma, &chroma, width / 2)
+        .expect("a frame")
+}
+
+/// Gives frames while `moving` holds, as often as it is asked, and nothing
+/// while it does not: a window that stops changing.
+struct Window {
+    moving: Arc<AtomicBool>,
+    /// Frames handed out.
+    given: Arc<AtomicU64>,
+    lives: Lives,
+    ring: Vec<NativeHandle>,
+}
+
+impl VideoSource for Window {
+    fn kind(&self) -> SourceKind {
+        SourceKind::Window
+    }
+
+    fn start(&mut self, _request: &SourceRequest) -> Result<(), SourceError> {
+        Ok(())
+    }
+
+    fn next_frame(&mut self, timeout: Duration) -> Result<Option<CapturedFrame>, SourceError> {
+        if !self.moving.load(Ordering::Acquire) {
+            std::thread::sleep(timeout);
+            return Ok(None);
+        }
+        // Faster than the pipeline's 30 frames a second, so that the pacer
+        // drops some.
+        std::thread::sleep(Duration::from_millis(5));
+        let given = self.given.fetch_add(1, Ordering::AcqRel);
+        let capture_us = now_us();
+        let surface = match self.lives {
+            Lives::OnTheGraphicsCard => Surface::D3d11(D3d11Texture {
+                texture: self.ring[given as usize % self.ring.len()].clone(),
+                layout: SurfaceLayout::uncropped(SIZE.0, SIZE.1, PixelFormat::Bgra8),
+            }),
+            Lives::InMemory => Surface::I420(black()),
+        };
+        Ok(Some(CapturedFrame {
+            frame: GpuFrame {
+                timestamp: capture_us * 10,
+                width: SIZE.0,
+                height: SIZE.1,
+                surface,
+            },
+            capture_us,
+        }))
+    }
+}
+
+struct Encoders {
+    /// The timestamps the encoder was given, to see that they only go up.
+    timestamps: Arc<Mutex<Vec<i64>>>,
+}
+
+impl EncoderFactory for Encoders {
+    fn backend(&self) -> Backend {
+        Backend::Nvenc
+    }
+
+    fn codecs(&self) -> Option<CodecSet> {
+        Some(CodecSet::of(Codec::H264))
+    }
+
+    fn create(
+        &self,
+        config: &EncoderConfig,
+        codec: Codec,
+    ) -> Result<Box<dyn VideoEncoder>, CreateError> {
+        Ok(Box::new(Encoder {
+            timestamps: Arc::clone(&self.timestamps),
+            info: EncoderInfo {
+                backend: Backend::Nvenc,
+                codec,
+                width: config.width,
+                height: config.height,
+            },
+        }))
+    }
+}
+
+struct Encoder {
+    timestamps: Arc<Mutex<Vec<i64>>>,
+    info: EncoderInfo,
+}
+
+impl VideoEncoder for Encoder {
+    fn encode(
+        &mut self,
+        frame: &GpuFrame,
+        force_keyframe: bool,
+    ) -> Result<Option<EncodedFrame>, EncodeError> {
+        self.timestamps
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(frame.timestamp);
+        Ok(Some(EncodedFrame {
+            codec: self.info.codec,
+            keyframe: force_keyframe,
+            timestamp: frame.timestamp,
+            data: vec![0; 64],
+        }))
+    }
+
+    fn set_bitrate(&mut self, _bits_per_second: u32) {}
+
+    fn info(&self) -> EncoderInfo {
+        self.info
+    }
+}
+
+struct Delivering {
+    sent: Arc<Sent>,
+}
+
+impl FrameTransport for Delivering {
+    fn send_frame(&mut self, frame: OutgoingFrame) {
+        self.sent
+            .frames
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((
+                frame.header.flags.contains(VideoFlags::KEYFRAME),
+                frame.header.capture_ts_ms,
+            ));
+        frame.completion.delivered();
+    }
+}
+
+struct Run {
+    pipeline: SendPipeline,
+    moving: Arc<AtomicBool>,
+    given: Arc<AtomicU64>,
+    sent: Arc<Sent>,
+    timestamps: Arc<Mutex<Vec<i64>>>,
+}
+
+impl Run {
+    fn start(lives: Lives) -> Self {
+        let sent = Arc::new(Sent::default());
+        let timestamps = Arc::new(Mutex::new(Vec::new()));
+        let mut registry = Registry::new(Platform::Windows);
+        registry
+            .register_encoder(Box::new(Encoders {
+                timestamps: Arc::clone(&timestamps),
+            }))
+            .expect("NVENC is in the chain");
+        let registry = Arc::new(registry);
+        let codecs = Codecs::new(Arc::clone(&registry), registry);
+        let mut config = SendConfig::new(TrackId(1));
+        config.fps = 30;
+        config.preferred_codec = Codec::H264;
+        config.device = Some(NativeHandle::new("device"));
+        let moving = Arc::new(AtomicBool::new(true));
+        let given = Arc::new(AtomicU64::new(0));
+        let pipeline = SendPipeline::start(
+            config,
+            Box::new(Window {
+                moving: Arc::clone(&moving),
+                given: Arc::clone(&given),
+                lives,
+                ring: (0..4_u64).map(NativeHandle::new).collect(),
+            }),
+            codecs,
+            Box::new(Delivering {
+                sent: Arc::clone(&sent),
+            }),
+        )
+        .expect("starts");
+        Self {
+            pipeline,
+            moving,
+            given,
+            sent,
+            timestamps,
+        }
+    }
+
+    /// Waits until `done` holds, at most five seconds.
+    fn until(&self, what: &str, done: impl Fn(&Self) -> bool) {
+        let end = Instant::now() + Duration::from_secs(5);
+        while !done(self) {
+            assert!(
+                Instant::now() < end,
+                "{what}: sent {:?}",
+                self.sent.frames()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Lets the window move until some frames went out, then stops it and
+    /// waits until nothing more is sent. Returns how many frames went out.
+    fn stand_still(&self) -> usize {
+        self.until("the first frames", |run| run.sent.frames().len() >= 10);
+        self.moving.store(false, Ordering::Release);
+        // What was captured last goes out; then nothing does.
+        let mut sent = self.sent.frames().len();
+        let mut quiet_since = Instant::now();
+        let end = Instant::now() + Duration::from_secs(5);
+        while quiet_since.elapsed() < Duration::from_millis(400) {
+            assert!(Instant::now() < end, "the pipeline never comes to rest");
+            std::thread::sleep(Duration::from_millis(20));
+            let now = self.sent.frames().len();
+            if now != sent {
+                sent = now;
+                quiet_since = Instant::now();
+            }
+        }
+        sent
+    }
+}
+
+#[test]
+fn a_viewer_who_comes_to_a_still_window_gets_a_keyframe() {
+    let run = Run::start(Lives::OnTheGraphicsCard);
+    let before = run.stand_still();
+    let given = run.given.load(Ordering::Acquire);
+    // The first keyframe was the first frame; more than a second later a
+    // viewer's request is not coalesced with it.
+    std::thread::sleep(Duration::from_millis(1100));
+    assert_eq!(
+        run.sent.frames().len(),
+        before,
+        "a still window sends nothing"
+    );
+
+    let handle = run.pipeline.handle();
+    assert_eq!(handle.request_keyframe(), KeyframeDecision::Accepted);
+    run.until("the keyframe a viewer asked for", |run| {
+        run.sent.frames().len() > before
+    });
+    let sent = run.sent.frames();
+    let (keyframe, capture_ms) = sent[before];
+    assert!(keyframe, "the frame sent again is a keyframe: {sent:?}");
+    // It is a picture of now, not of when the window last moved.
+    let (_, last_moving_ms) = sent[before - 1];
+    assert!(
+        capture_ms.wrapping_sub(last_moving_ms) >= 1000,
+        "its time moved on: {last_moving_ms} then {capture_ms}"
+    );
+    // The source was not asked for it and gave nothing new.
+    assert_eq!(run.given.load(Ordering::Acquire), given);
+    assert!(handle.frames_repeated() >= 1);
+
+    // One request, one frame: it is not sent again and again.
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(run.sent.frames().len(), before + 1);
+
+    // The encoder saw times that only go up.
+    let timestamps = run
+        .timestamps
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    assert!(
+        timestamps.windows(2).all(|pair| pair[0] < pair[1]),
+        "{timestamps:?}"
+    );
+}
+
+#[test]
+fn the_last_picture_of_a_window_goes_out_though_the_pacer_dropped_it() {
+    // The window gives 200 frames a second and the share takes 30: most are
+    // dropped by the pacer, and the one before the window stood still is
+    // most likely one of them. Viewers must be left with that one.
+    let run = Run::start(Lives::OnTheGraphicsCard);
+    run.stand_still();
+    let handle = run.pipeline.handle();
+    let stats = run.pipeline.stats();
+    let dropped = stats.drops.get(parties_video::SendDrop::Pacing);
+    assert!(dropped > 0, "the pacer dropped frames: {stats:?}");
+    // Either the last frame captured was admitted, or it was sent again
+    // within the wait of the capture thread: in both cases the newest frame
+    // the transport got was captured no earlier than 100 ms before the
+    // window stood still, and nothing is repeated more than once.
+    assert!(handle.frames_repeated() <= 1);
+    let repeated = handle.frames_repeated();
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(handle.frames_repeated(), repeated, "it is sent once");
+}
+
+#[test]
+fn frames_in_memory_are_not_kept_to_be_sent_again() {
+    // A copy of every frame would be the price; the sources that stand
+    // still (screens and windows) hand out textures.
+    let run = Run::start(Lives::InMemory);
+    let before = run.stand_still();
+    std::thread::sleep(Duration::from_millis(1100));
+    let handle = run.pipeline.handle();
+    assert_eq!(handle.request_keyframe(), KeyframeDecision::Accepted);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(run.sent.frames().len(), before);
+    assert_eq!(handle.frames_repeated(), 0);
+}

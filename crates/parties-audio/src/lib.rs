@@ -101,8 +101,9 @@
 //! - **A share's sound on a real device.** [`system_capture`] captures it
 //!   (`stream_audio_capture` in the C++), [`auxiliary`] with
 //!   [`codec::EncoderConfig::STREAM`] sends it and the stream mix of
-//!   [`playback`] ([`playback::MixKind::Stream`]) plays it; no person has
-//!   heard any of it yet.
+//!   [`playback`] ([`playback::MixKind::Stream`]) plays it. What a viewer's
+//!   client hands to the speakers was measured on a real machine
+//!   (`examples/capture_probe.rs`); how it sounds was judged by nobody.
 //! - **iOS and macOS specifics**: the system voice-processing unit, the
 //!   audio session, interruptions and routes. `cpal` builds for both, but
 //!   only Windows was run.

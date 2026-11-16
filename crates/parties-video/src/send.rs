@@ -34,6 +34,15 @@
 //!   controller's request), and for viewers' requests, at most one per
 //!   second ([`crate::keyframe`]). The encoders send no periodic keyframes
 //!   beyond the long safety interval.
+//! - **A source that stands still** gives no frame (a window nothing moves
+//!   in), and a keyframe has nothing to be made of: a viewer who came then
+//!   would see nothing until something moved. So the capture thread keeps
+//!   the newest frame the source gave while it lives on the graphics card
+//!   (a counted handle; a frame in memory would be copied every time, and
+//!   the sources that stand still hand out textures), and sends it again
+//!   when the source has been still for [`MAX_SOURCE_WAIT`] and a keyframe
+//!   is owed, or when the pacer had dropped it: the picture viewers are
+//!   left with is the last one captured.
 //! - **A frame the server refused** for a limit of the publisher's roles
 //!   is not a lost frame (this is new in 2.0: the C++ server enforced no
 //!   limits). The pipeline holds, sends nothing for a second or more, and
@@ -219,6 +228,12 @@ struct SendShared {
     keyframe_wanted: AtomicBool,
     keyframe_requests: AtomicU64,
     keyframe_requests_coalesced: AtomicU64,
+    /// The encode thread owes a keyframe and has no frame to make it of:
+    /// the capture thread sends the newest frame again when the source
+    /// stands still.
+    repeat_wanted: AtomicBool,
+    /// How often the capture thread sent a frame again.
+    frames_repeated: AtomicU64,
     /// How often the pipeline began to hold after a refusal.
     refusal_episodes: AtomicU64,
     /// When it last began to ([`now_us`]).
@@ -341,6 +356,14 @@ impl SendHandle {
         self.shared.refusal_episodes.load(Ordering::Acquire)
     }
 
+    /// How often a frame was sent a second time because the source stood
+    /// still and a keyframe was owed, or because the pacer had dropped the
+    /// last frame before the source stood still.
+    #[must_use]
+    pub fn frames_repeated(&self) -> u64 {
+        self.shared.frames_repeated.load(Ordering::Acquire)
+    }
+
     /// When the pipeline last began to hold, on [`now_us`]: what the
     /// owner had sent by then is what the refusal was about.
     #[must_use]
@@ -415,6 +438,8 @@ impl SendPipeline {
             keyframe_wanted: AtomicBool::new(false),
             keyframe_requests: AtomicU64::new(0),
             keyframe_requests_coalesced: AtomicU64::new(0),
+            repeat_wanted: AtomicBool::new(false),
+            frames_repeated: AtomicU64::new(0),
             refusal_episodes: AtomicU64::new(0),
             refusal_episode_us: AtomicI64::new(0),
             reported_refused: NewestSeq::default(),
@@ -494,6 +519,10 @@ impl Drop for SendPipeline {
 fn capture_loop(shared: &SendShared, mut source: Box<dyn VideoSource>) {
     let mut fps = shared.fps.load(Ordering::Acquire);
     let mut pacer = FramePacer::new(fps);
+    // The newest frame the source gave, while it can be sent again, and
+    // whether it went on to the encoder.
+    let mut newest: Option<CapturedFrame> = None;
+    let mut newest_went_on = true;
     while !shared.stop.load(Ordering::Acquire) {
         let wanted = shared.fps.load(Ordering::Acquire);
         if wanted != fps {
@@ -509,7 +538,10 @@ fn capture_loop(shared: &SendShared, mut source: Box<dyn VideoSource>) {
                     shared.drops_too_small.fetch_add(1, Ordering::AcqRel);
                     continue;
                 }
-                if !pacer.admit(frame.capture_us) {
+                let admitted = pacer.admit(frame.capture_us);
+                newest = can_repeat(&frame).then(|| frame.clone());
+                newest_went_on = admitted;
+                if !admitted {
                     shared.drops_pacing.fetch_add(1, Ordering::AcqRel);
                     continue;
                 }
@@ -518,7 +550,34 @@ fn capture_loop(shared: &SendShared, mut source: Box<dyn VideoSource>) {
                     shared.drops_superseded.fetch_add(1, Ordering::AcqRel);
                 }
             }
-            Ok(None) => {}
+            // The source stands still. Its newest frame goes again when
+            // the pacer had dropped it, or when a keyframe is owed that
+            // nothing else would be made of.
+            Ok(None) => {
+                let owed = shared.repeat_wanted.swap(false, Ordering::AcqRel)
+                    || shared.keyframe_wanted.load(Ordering::Acquire);
+                if (owed || !newest_went_on)
+                    && let Some(frame) = &newest
+                {
+                    // A picture of now: its times move on by as long as
+                    // the source stood still, in the units of each (the
+                    // timestamp of a frame counts 100 ns).
+                    let mut again = frame.clone();
+                    let now = now_us();
+                    let stood = now.saturating_sub(again.capture_us);
+                    again.capture_us = now;
+                    again.frame.timestamp = again
+                        .frame
+                        .timestamp
+                        .saturating_add(stood.saturating_mul(10));
+                    newest_went_on = true;
+                    shared.frames_repeated.fetch_add(1, Ordering::AcqRel);
+                    shared.frames_paced.fetch_add(1, Ordering::AcqRel);
+                    if shared.slot.put(again).is_some() {
+                        shared.drops_superseded.fetch_add(1, Ordering::AcqRel);
+                    }
+                }
+            }
             Err(error) => {
                 *lock(&shared.source_error) = Some(error);
                 break;
@@ -526,6 +585,13 @@ fn capture_loop(shared: &SendShared, mut source: Box<dyn VideoSource>) {
         }
     }
     source.stop();
+}
+
+/// Whether a captured frame can be kept to be sent again: one on the
+/// graphics card is a counted handle, one in memory would be copied whole
+/// for every frame captured.
+const fn can_repeat(frame: &CapturedFrame) -> bool {
+    !matches!(frame.frame.surface, Surface::I420(_) | Surface::Nv12(_))
 }
 
 // ---------------------------------------------------------------------------
@@ -542,6 +608,10 @@ fn encode_loop(shared: &SendShared, mut core: SendCore) {
         core.feedback(shared, now);
         if let Some(frame) = frame {
             core.process(shared, frame, now);
+        } else if core.owes_keyframe() {
+            // Nothing to make it of: the capture thread sends its newest
+            // frame again if the source stands still.
+            shared.repeat_wanted.store(true, Ordering::Release);
         }
         core.publish_stats(shared, now_us(), false);
     }
@@ -730,6 +800,15 @@ impl SendCore {
     }
 
     /// One captured frame, from admission to the transport.
+    /// Whether a keyframe is owed that the next frame is to be: for a new
+    /// encoder, after a loss on this side, after a hold.
+    fn owes_keyframe(&mut self) -> bool {
+        if self.controller.take_keyframe_request() {
+            self.force_keyframe = true;
+        }
+        self.force_keyframe
+    }
+
     fn process(&mut self, shared: &SendShared, captured: CapturedFrame, now: i64) {
         // After a refusal nothing is encoded until the hold is over: the
         // server would refuse it, and the first frame after the hold is a
@@ -821,7 +900,10 @@ impl SendCore {
             Ok(None) => {
                 self.consecutive_failures = 0;
                 // Rate control skipped it (a forced keyframe stays pending
-                // in the encoder), or the encoder holds it.
+                // in the encoder), or the encoder holds it. A keyframe that
+                // was asked for is still owed: asked for again, it is made
+                // of the next frame, also one that is sent a second time.
+                self.force_keyframe |= force;
                 self.drops.add(SendDrop::EncoderSkipped);
             }
             Err(error) => self.on_encode_error(&error),
