@@ -4,8 +4,9 @@
 use super::toast;
 use crate::model::{
     Attachment, Avatar, Chat, ChatDrawer, ChatItem, ChatSearch, Confirm, ConfirmAction, Delivery,
-    Message, MessageId, MessageSummary, Prompt, Reaction, ReactionKind, ReplyDraft, ReplyReference,
-    ShellState, ToastKind, Transfer, Upload,
+    MentionPicker, MentionQuery, MentionRow, MentionTarget, Message, MessageId, MessageSummary,
+    Prompt, Reaction, ReactionKind, ReplyDraft, ReplyReference, ShellState, ToastKind, Transfer,
+    Upload, mention_order, name_matches,
 };
 
 /// Opens the menu of a message that is in the chat.
@@ -55,6 +56,7 @@ pub(super) fn send(state: &mut ShellState, id: MessageId) -> bool {
         return false;
     }
     state.draft.clear();
+    state.mention = None;
     if let Some(edited) = state.chat.editing.take() {
         if let Some(entry) = state.chat.message_mut(edited)
             && entry.text != text
@@ -95,6 +97,7 @@ pub(super) fn send(state: &mut ShellState, id: MessageId) -> bool {
         edited: false,
         pinned: false,
         delivery: Delivery::Sent,
+        mentions_me: false,
     }));
     true
 }
@@ -216,6 +219,7 @@ pub(super) fn load_older(state: &mut ShellState) {
             edited: false,
             pinned: false,
             delivery: Delivery::Sent,
+            mentions_me: false,
         })
     };
     chat.items.splice(
@@ -277,9 +281,89 @@ fn file_mut(state: &mut ShellState, attachment: u64) -> Option<&mut Transfer> {
         })
         .flat_map(|entry| entry.attachments.iter_mut())
         .find_map(|entry| match entry {
-            Attachment::File { id, download, .. } if *id == attachment => Some(download),
+            Attachment::File { id, download, .. } | Attachment::Image { id, download, .. }
+                if *id == attachment =>
+            {
+                Some(download)
+            }
             _ => None,
         })
+}
+
+/// Who the mention picker of a fixture offers for what was typed: the
+/// members the panel lists, the user aside, and everyone. Best first, as
+/// many as the list shows.
+fn mention_rows(state: &ShellState, typed: &str) -> Vec<MentionRow> {
+    let typed = typed.to_lowercase();
+    let mut rows: Vec<MentionRow> = state
+        .members
+        .groups
+        .iter()
+        .flat_map(|group| &group.members)
+        .filter(|member| member.user != state.me.user && name_matches(&member.name, &typed))
+        .map(|member| MentionRow {
+            target: MentionTarget::Member(member.user),
+            name: member.name.clone(),
+            detail: String::new(),
+            avatar: Some(member.avatar.clone()),
+        })
+        .collect();
+    rows.sort_by_key(|row| mention_order(&row.name, &typed));
+    // A member is listed once, whichever groups hold them.
+    rows.dedup_by_key(|row| row.target);
+    if state.chat.can_moderate && name_matches("everyone", &typed) {
+        rows.push(MentionRow {
+            target: MentionTarget::Everyone,
+            name: "everyone".to_owned(),
+            detail: "Everyone in this channel".to_owned(),
+            avatar: None,
+        });
+    }
+    rows.truncate(MentionPicker::MAX_ROWS);
+    rows
+}
+
+/// The composer writes a mention, or stopped writing one.
+pub(super) fn set_mention(state: &mut ShellState, query: Option<MentionQuery>) {
+    state.mention = query.map(|query| MentionPicker {
+        rows: mention_rows(state, &query.text),
+        query,
+        selected: 0,
+    });
+}
+
+/// Moves the choice of the mention list.
+pub(super) fn move_mention(state: &mut ShellState, by: i32) {
+    if let Some(picker) = &mut state.mention {
+        picker.selected = picker.stepped(by);
+    }
+}
+
+/// Takes a row of the mention list: its name takes the place of what was
+/// typed, and the list closes. What the state holds afterwards is the
+/// mention as it is written, which finds nobody.
+pub(super) fn pick_mention(state: &mut ShellState, place: Option<usize>) {
+    let Some(picker) = state.mention.take() else {
+        return;
+    };
+    if let Some(row) = picker.rows.get(place.unwrap_or(picker.selected)) {
+        let (draft, caret) = picker.query.complete(&state.draft, &row.name);
+        state.draft = draft;
+        state.mention = Some(MentionPicker {
+            query: MentionQuery::written(&row.name, caret),
+            rows: Vec::new(),
+            selected: 0,
+        });
+    }
+}
+
+/// Closes the mention list for the mention it is open for: the text
+/// stays, and the list finds nobody until another mention is written.
+pub(super) fn close_mentions(state: &mut ShellState) {
+    if let Some(picker) = &mut state.mention {
+        picker.rows.clear();
+        picker.selected = 0;
+    }
 }
 
 /// Saves a file of a message to this device. A fixture's party answers at

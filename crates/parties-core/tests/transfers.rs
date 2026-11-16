@@ -3,7 +3,9 @@
 //! megabytes goes up with the right hash, shows its progress, survives a
 //! reconnect by resuming, and leaves nothing when it is cancelled; a
 //! download has the right bytes, is refused when it is not the attachment,
-//! and continues behind what an earlier attempt left.
+//! and continues behind what an earlier attempt left. An attachment that
+//! is shown in place is fetched into memory once, checked the same way,
+//! and never takes a file stream a transfer of the user waits for.
 //!
 //! Every file of these tests lives in a directory of its own under the
 //! build's directory for test files, removed when the test ends.
@@ -14,14 +16,15 @@ use core::time::Duration;
 use std::path::Path;
 use std::sync::Arc;
 
-use parties_core::limits::MAX_ACTIVE_UPLOADS;
+use parties_core::limits::{MAX_ACTIVE_UPLOADS, MAX_INLINE_LEN};
 use parties_core::{
-    ChatError, Delivery, NewMessage, NewUpload, RequestError, SessionHandle, SessionReader,
-    SessionState, Transfer, TransferError, TransferId, TransferKind, TransferStatus,
+    Change, ChatError, Delivery, InlineLookup, NewMessage, NewUpload, PictureHash, RequestError,
+    SessionHandle, SessionReader, SessionState, Transfer, TransferError, TransferId, TransferKind,
+    TransferStatus, Update,
 };
 use parties_proto::bytes::Bytes;
 use parties_proto::codes::CloseCode;
-use parties_proto::v2::StatusCode;
+use parties_proto::v2::{self, StatusCode};
 use sha2::{Digest, Sha512};
 use support::chat::{ChatServer, RANDOM};
 use support::real::TempDir;
@@ -656,5 +659,213 @@ async fn a_download_continues_behind_a_partial_file() {
     assert!(soon(mila.handle.cancel_transfer(id)).await);
     wait_for(&mut mila.reader, |state| transfer(state, id).is_none()).await;
     assert!(!exists(&never) && !exists(&part_of(&never)));
+    server.shutdown().await;
+}
+
+/// Asks for an attachment in memory until the engine has an answer that
+/// is not "not yet".
+async fn inline(handle: &SessionHandle, attachment: &v2::Attachment) -> InlineLookup {
+    soon(async {
+        loop {
+            match handle.inline_attachment(attachment) {
+                InlineLookup::Pending => tokio::time::sleep(Duration::from_millis(5)).await,
+                answer => return answer,
+            }
+        }
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_attachment_is_fetched_into_memory_once_and_checked() {
+    let server = ChatServer::start(1, "Night Shift");
+    let mila = seat(&server, 9).await;
+    let bytes = content(300 * 1024 + 5, 11);
+    let attachment = server.add_file("capture.png", Bytes::from(bytes.clone()));
+    assert_eq!(mila.client.engine.inline_cache_usage(), (0, 0));
+
+    // The first question starts the fetch; the session says when it ended.
+    let mut changes = mila.handle.reader().changes();
+    assert_eq!(
+        mila.handle.inline_attachment(&attachment),
+        InlineLookup::Pending
+    );
+    let hash = PictureHash::from_slice(&attachment.sha512).expect("a hash");
+    soon(async {
+        loop {
+            match changes.next().await {
+                Some(Update::Batch(batch)) => {
+                    if batch.changes.contains(&Change::Inline(hash)) {
+                        return;
+                    }
+                }
+                other => panic!("a batch of changes was expected, not {other:?}"),
+            }
+        }
+    })
+    .await;
+    assert_eq!(
+        mila.handle.inline_attachment(&attachment),
+        InlineLookup::Ready(Bytes::from(bytes.clone()))
+    );
+    assert_eq!(mila.client.engine.inline_cache_usage(), (1, bytes.len()));
+    // No row: nobody asked for a file.
+    assert_eq!(mila.handle.state().transfers.len(), 0);
+
+    // Asked again, and under another record with the same content: the
+    // engine holds the bytes, and the server is not asked.
+    let twin = server.add_file("the same again.png", Bytes::from(bytes.clone()));
+    assert_ne!(twin.id, attachment.id);
+    for record in [&attachment, &twin] {
+        assert_eq!(
+            mila.handle.inline_attachment(record),
+            InlineLookup::Ready(Bytes::from(bytes.clone()))
+        );
+    }
+    assert_eq!(server.asked().download_offsets, [0]);
+
+    // What cannot be had is said at once, and nothing is asked: a file
+    // longer than the engine holds in memory, an empty one, a record
+    // without an id or a hash.
+    let mut long = attachment.clone();
+    long.size = MAX_INLINE_LEN + 1;
+    let mut empty = attachment.clone();
+    empty.size = 0;
+    let mut nameless = attachment.clone();
+    nameless.id = 0;
+    let mut hashless = attachment.clone();
+    hashless.sha512 = Bytes::new();
+    for record in [&long, &empty, &nameless, &hashless] {
+        assert_eq!(
+            mila.handle.inline_attachment(record),
+            InlineLookup::Unavailable
+        );
+    }
+    assert_eq!(server.asked().download_offsets, [0]);
+
+    // A server that sends other bytes, and one that sends more than it
+    // announced: nothing is handed out, it is counted, and the file is
+    // not asked for again at once.
+    server.knobs(|knobs| knobs.corrupt_download = true);
+    let other = server.add_file("other.png", Bytes::from(content(64 * 1024, 12)));
+    assert_eq!(
+        inline(&mila.handle, &other).await,
+        InlineLookup::Unavailable
+    );
+    server.knobs(|knobs| {
+        knobs.corrupt_download = false;
+        knobs.download_extra = 1_000;
+    });
+    let longer = server.add_file("longer.png", Bytes::from(content(64 * 1024, 13)));
+    assert_eq!(
+        inline(&mila.handle, &longer).await,
+        InlineLookup::Unavailable
+    );
+    server.knobs(|knobs| knobs.download_extra = 0);
+    // The cache says so as soon as the fetch ended; the counters are
+    // published with the change that announces it, a moment later.
+    until(|| mila.handle.chat_diagnostics().transfers_refused == 2).await;
+    for record in [&other, &longer] {
+        assert_eq!(
+            mila.handle.inline_attachment(record),
+            InlineLookup::Unavailable
+        );
+    }
+    assert_eq!(server.asked().download_offsets, [0, 0, 0]);
+    assert_eq!(mila.client.engine.inline_cache_usage(), (1, bytes.len()));
+    assert!(mila.handle.state().connection.is_connected());
+    drop(mila.client);
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn fetches_into_memory_leave_the_file_streams_to_the_transfers() {
+    let dir = TempDir::new("inline");
+    let server = ChatServer::start(1, "Night Shift");
+    let mut mila = seat(&server, 9).await;
+    let big = server.add_file("big.bin", Bytes::from(content(MIB, 21)));
+    let pictures: Vec<_> = (0..4)
+        .map(|n| server.add_file("picture.png", Bytes::from(content(40 * 1024, 30 + n))))
+        .collect();
+
+    // Two downloads and two fetches into memory stand still on the four
+    // file streams of the connection.
+    server.knobs(|knobs| knobs.hold_download_at = Some(16 * 1024));
+    let mut downloads = Vec::new();
+    for name in ["one.bin", "two.bin"] {
+        let id = soon(mila.handle.download(&big, dir.file(name)))
+            .await
+            .expect("the download starts");
+        downloads.push(id);
+    }
+    for id in &downloads {
+        wait_for(&mut mila.reader, |state| {
+            transfer(state, *id).is_some_and(|row| row.status == TransferStatus::Active)
+        })
+        .await;
+    }
+    for picture in &pictures {
+        assert_eq!(
+            mila.handle.inline_attachment(picture),
+            InlineLookup::Pending
+        );
+    }
+    until(|| server.asked().download_offsets.len() == 4).await;
+    // The other two wait: no fifth stream is opened, however long.
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(server.asked().download_offsets.len(), 4);
+
+    // A third download waits as well, behind the two that run.
+    let third = soon(mila.handle.download(&big, dir.file("three.bin")))
+        .await
+        .expect("the download is queued");
+    assert_eq!(
+        transfer(&mila.handle.state(), third)
+            .expect("the row")
+            .status,
+        TransferStatus::Queued
+    );
+
+    // Everything arrives once the streams move again.
+    server.knobs(|knobs| knobs.hold_download_at = None);
+    for picture in &pictures {
+        assert!(matches!(
+            inline(&mila.handle, picture).await,
+            InlineLookup::Ready(_)
+        ));
+    }
+    for id in downloads.into_iter().chain([third]) {
+        assert_eq!(
+            done(&mut mila.reader, id).await.status,
+            TransferStatus::Done
+        );
+    }
+    assert_eq!(server.asked().download_offsets.len(), 7);
+    drop(mila.client);
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_fetch_into_memory_goes_on_after_a_reconnect() {
+    let server = ChatServer::start(1, "Night Shift");
+    let mila = seat(&server, 9).await;
+    let bytes = content(200 * 1024, 41);
+    let attachment = server.add_file("capture.png", Bytes::from(bytes.clone()));
+
+    server.knobs(|knobs| knobs.hold_download_at = Some(32 * 1024));
+    assert_eq!(
+        mila.handle.inline_attachment(&attachment),
+        InlineLookup::Pending
+    );
+    until(|| server.asked().download_offsets.len() == 1).await;
+    server.close_all(CloseCode::ServerShutdown);
+    server.knobs(|knobs| knobs.hold_download_at = None);
+    // Nothing was said about the file: it is fetched again, whole.
+    assert_eq!(
+        inline(&mila.handle, &attachment).await,
+        InlineLookup::Ready(Bytes::from(bytes))
+    );
+    assert_eq!(server.asked().download_offsets, [0, 0]);
+    drop(mila.client);
     server.shutdown().await;
 }

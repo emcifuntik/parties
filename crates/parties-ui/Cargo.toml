@@ -62,9 +62,10 @@ parties-transport = { path = "../parties-transport", optional = true }
 # of effects, the timer of the notices.
 tokio = { version = "1.44", default-features = false, features = ["macros", "rt", "sync", "time"], optional = true }
 # `live`: cuts the picture the user chose down to the square that is kept
-# and encodes it (MIT OR Apache-2.0). lurq decodes pictures with the same
-# crate and the same two codecs, so this adds nothing to the build.
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"], optional = true }
+# and encodes it, and makes the small copy of an image of a message that
+# the chat draws (MIT OR Apache-2.0). lurq decodes pictures with the same
+# crate and the same four codecs, so this adds nothing to the build.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"], optional = true }
 
 [dev-dependencies]
 # The example saves frames (`--capture`), prints frame timings (`--profile`)
@@ -82,7 +83,7 @@ parties-audio = { path = "../parties-audio" }
 parties-server = { path = "../parties-server" }
 # Makes the picture file a test hands to the "choose a picture" hook. The
 # crate is in the build already.
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 # The video the tests of `live` run on: small test patterns that carry
 # their number in every picture, and the software codecs. No screen, no
 # camera and no graphics card is opened. Both crates are in the build

@@ -4,14 +4,16 @@
 
 use parties_core::video::{Codec, Scale};
 use parties_core::{
-    AudioSettings, ChatError, ChatMessage, KeyChange, RequestError, ServerAnswer, ShareEnd,
-    ShareKind as VideoKind, ShareSettings, ShareSource, ShareTargets, TransferError, VideoError,
+    AudioSettings, ChatError, ChatMessage, KeyChange, PictureHash, RequestError, ServerAnswer,
+    ShareEnd, ShareKind as VideoKind, ShareSettings, ShareSource, ShareTargets, TransferError,
+    VideoError,
 };
 use parties_identity::{PublicKey, Zeroizing};
 use parties_proto::v2;
 use parties_store::{PartyAddress, Settings};
 
 use super::source::SessionKey;
+use super::view::Picked;
 use crate::model::{Picture, PictureCrop};
 
 /// Something outside the view state that a command asks for.
@@ -379,20 +381,28 @@ pub enum ChatCall {
     JumpToLatest,
     /// The user read the channel up to this message.
     MarkRead(u64),
-    /// Send a message. `latest_first` moves the window back to the newest
-    /// messages before it: the user sent while reading older ones.
+    /// Send a message. `text` is what goes out, with the place of each
+    /// mention as the protocol writes it; `mentions` lists who it names.
+    /// `latest_first` moves the window back to the newest messages before
+    /// it: the user sent while reading older ones.
     Send {
         text: String,
+        mentions: v2::Mentions,
+        /// What the composer held, for when the party does not take it.
+        draft: Draft,
         reply_to: Option<u64>,
         uploads: Vec<u64>,
         latest_first: bool,
     },
     /// Replace the text of one of the user's messages. The mentions are
-    /// those the message had whose place is still in the text.
+    /// those that were taken from the list, and those the message had
+    /// whose place is still in the text.
     Edit {
         message: u64,
         text: String,
         mentions: v2::Mentions,
+        /// What the composer held, for when the party does not take it.
+        draft: Draft,
     },
     /// Send a failed message again, by its key.
     Retry(u64),
@@ -444,6 +454,23 @@ impl ChatCall {
     }
 }
 
+/// What the composer held when a message went out: its text as the user
+/// saw it, and the mentions that were taken from the list for it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Draft {
+    pub text: String,
+    pub picked: Vec<Picked>,
+}
+
+/// An image of the chat on show whose picture the window wants: the
+/// session to ask, the hash its file is known by, and its record.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WantedPreview {
+    pub session: SessionKey,
+    pub hash: PictureHash,
+    pub attachment: v2::Attachment,
+}
+
 /// What a call of the chat led to, where the window has something to do
 /// about it. What a call changes in the chat itself arrives as state.
 #[derive(Clone, Debug, PartialEq)]
@@ -454,16 +481,16 @@ pub enum ChatDone {
     /// A call was refused: "load older messages", and why.
     Refused { doing: String, error: ChatError },
     /// A message was not taken: nothing was queued, and no row was made.
-    /// The text goes back to the composer.
+    /// What the composer held goes back to it.
     NotSent {
-        text: String,
+        draft: Draft,
         reply_to: Option<u64>,
         error: ChatError,
     },
     /// The new text of a message was not taken.
     NotEdited {
         message: u64,
-        text: String,
+        draft: Draft,
         error: ChatError,
     },
     /// The window was moved to a message, or could not be.

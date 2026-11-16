@@ -26,23 +26,46 @@
 //! The "new messages" rule lies under the message the user had read when
 //! the chat came into view, until they write or leave: reading on does not
 //! move it away from under their eyes.
+//!
+//! # Mentions
+//!
+//! The composer tells which mention is being written
+//! ([`Command::SetMentionQuery`]); the projection lists who it finds. A
+//! row that is taken puts `@name` into the text and is remembered
+//! ([`ViewState::picked`]): the text shows a name, and what goes out names
+//! a member. [`written`] makes the second from the first when the message
+//! is sent: each remembered name that still stands in the text becomes the
+//! place the protocol writes, and its member is listed as mentioned. A
+//! name the user typed by hand is text and notifies nobody.
+//!
+//! # The pictures of images
+//!
+//! Which images the window wants pictures of is a wish the driver follows
+//! ([`wanted_previews`]): the newest images of the chat on show, and none
+//! while the chat is not what the window draws or the window is not on the
+//! screen. Asking for a picture makes the engine fetch the file, so
+//! nothing is fetched for a channel nobody looks at.
 
 use parties_core::limits::MAX_UNSENT_MESSAGES;
-use parties_core::{ChatError, Delivery, RequestError, TransferKind, TransferStatus};
+use parties_core::{ChatError, ChatMessage, Delivery, RequestError, TransferKind, TransferStatus};
 use parties_perm::Permissions;
 use parties_proto::v2;
 
-use super::super::effect::{ChatAsk, ChatCall, ChatDone, ChatKey, Effect};
+use super::super::effect::{ChatAsk, ChatCall, ChatDone, ChatKey, Draft, Effect, WantedPreview};
+use super::super::limits::MAX_PICKED_MENTIONS;
 use super::super::project::{
-    chat_permissions, download_of, emoji_of, reply_draft, selected_channel, shown_reactions,
-    shown_text,
+    EVERYONE_TEXT, chat_permissions, composed, download_of, emoji_of, mention_rows, preview_files,
+    reply_draft, selected_channel, shown_reactions, shown_text,
 };
 use super::super::source::{ChatData, PartyData, SessionSource, Sources};
 use super::super::text;
-use super::super::view::{ChatSeen, Drawer, ViewState};
+use super::super::view::{ChatSeen, Drawer, MentionAsk, Picked, ViewState};
 use super::{confirm, copy, front};
 use crate::commands::Command;
-use crate::model::{CenterView, Chat, ConfirmAction, MessageId, PartyId, ReactionKind, View};
+use crate::model::{
+    CenterView, Chat, ConfirmAction, MentionPicker, MentionQuery, MentionTarget, MessageId,
+    PartyId, ReactionKind, RoleId, UserId, View,
+};
 
 /// The chat the window shows: the text channel selected in the party in
 /// front. It is the one chat the engine has open.
@@ -76,14 +99,42 @@ fn call(chat: ChatKey, call: ChatCall) -> Effect {
 /// and somebody looks at the window. See "Chat, files and pictures" in the
 /// documentation of [`crate::live`].
 pub fn in_view(view: &ViewState, data: &PartyData) -> bool {
-    view.attended
-        && view.onboarding.is_none()
+    view.attended && drawn(view, data)
+}
+
+/// Whether the chat of the party in front is what the middle of the
+/// window draws: the window is on the party, on its chat and not on its
+/// settings or a room. Whether anybody looks is another question.
+fn drawn(view: &ViewState, data: &PartyData) -> bool {
+    view.onboarding.is_none()
         && view.party_settings.is_none()
         // A room is in the middle only while the user is in one.
         && (view.center == CenterView::Chat || data.own_room().is_none())
         && view
             .front
             .is_some_and(|party| view.view == View::Party(PartyId(party)))
+}
+
+/// The images whose pictures the window wants: the newest images of the
+/// chat on show, newest first, each file once. None while the chat is not
+/// what the window draws, or the window is not on the screen: nothing is
+/// fetched for what nobody can see. A window behind another one is on the
+/// screen.
+pub fn wanted_previews(view: &ViewState, sources: &Sources) -> Vec<WantedPreview> {
+    let Some((_, session, Some(window))) = shown(view, sources) else {
+        return Vec::new();
+    };
+    if !view.shown || !drawn(view, &session.data) {
+        return Vec::new();
+    }
+    preview_files(window)
+        .into_iter()
+        .map(|(hash, file)| WantedPreview {
+            session: session.key,
+            hash,
+            attachment: file.clone(),
+        })
+        .collect()
 }
 
 /// Follows the chat on show after every turn: forgets what belonged to the
@@ -193,10 +244,13 @@ pub fn chat_changed(view: &mut ViewState, before: &[SessionSource], after: &Sour
     }
 }
 
-/// The mentions an edited message keeps: those it had whose place is still
-/// in the text. The composer cannot write a new mention, so none is added;
-/// one whose `<@id>` the user took out no longer notifies.
-pub fn kept_mentions(text: &str, had: &v2::Mentions) -> v2::Mentions {
+/// The mentions an edited message keeps of those it had: the ones whose
+/// place is still in `text`, which is the text as it goes out. One whose
+/// place the user took out no longer notifies. "Everyone" has no place of
+/// its own: it is kept while the word the composer wrote for it is still
+/// there, and for a message that never had the word.
+pub fn kept_mentions(text: &str, row: &ChatMessage) -> v2::Mentions {
+    let had = &row.mentions;
     v2::Mentions {
         user_ids: had
             .user_ids
@@ -210,7 +264,168 @@ pub fn kept_mentions(text: &str, had: &v2::Mentions) -> v2::Mentions {
             .copied()
             .filter(|id| text.contains(&format!("<@&{id}>")))
             .collect(),
-        everyone: had.everyone,
+        everyone: had.everyone
+            && (text.contains(EVERYONE_TEXT) || !row.text.contains(EVERYONE_TEXT)),
+    }
+}
+
+/// What goes out for the text of the composer: each mention that was
+/// taken from the list and still stands in the text, as a whole word,
+/// becomes the place the protocol writes (`<@id>` for a member, `<@&id>`
+/// for a role), and who it names is listed. "Everyone" stays the word it
+/// is, and sets the flag.
+///
+/// Where two names could stand, the longer one does; of two members who
+/// go by the same name, each takes a place in the order they were taken
+/// from the list. A name that is in the text and was not taken from the
+/// list is text.
+pub fn written(draft: &str, picked: &[Picked]) -> (String, v2::Mentions) {
+    let mut text = String::with_capacity(draft.len());
+    let mut mentions = v2::Mentions::default();
+    let mut placed = vec![false; picked.len()];
+    let mut rest = draft;
+    while let Some(at) = rest.find('@') {
+        text.push_str(&rest[..at]);
+        let here = &rest[at..];
+        let stands = |pick: &Picked| {
+            here.strip_prefix(pick.text.as_str())
+                .is_some_and(|after| !after.starts_with(char::is_alphanumeric))
+        };
+        let longest = picked
+            .iter()
+            .filter(|pick| stands(pick))
+            .map(|pick| pick.text.len())
+            .max();
+        let same = || {
+            picked
+                .iter()
+                .enumerate()
+                .filter(|(_, pick)| Some(pick.text.len()) == longest && stands(pick))
+        };
+        let chosen = same()
+            .find(|(index, _)| !placed[*index])
+            .or_else(|| same().next_back());
+        let Some((index, pick)) = chosen else {
+            text.push('@');
+            rest = &here[1..];
+            continue;
+        };
+        placed[index] = true;
+        match pick.target {
+            MentionTarget::Member(UserId(id)) => {
+                text.push_str(&format!("<@{id}>"));
+                if pick.notify && !mentions.user_ids.contains(&id) {
+                    mentions.user_ids.push(id);
+                }
+            }
+            MentionTarget::Role(RoleId(id)) => {
+                text.push_str(&format!("<@&{id}>"));
+                if pick.notify && !mentions.role_ids.contains(&id) {
+                    mentions.role_ids.push(id);
+                }
+            }
+            MentionTarget::Everyone => {
+                text.push_str(&pick.text);
+                mentions.everyone |= pick.notify;
+            }
+        }
+        rest = &here[pick.text.len()..];
+    }
+    text.push_str(rest);
+    (text, mentions)
+}
+
+/// The mentions of `more` added to `kept`, each member and role once.
+fn with_mentions(mut kept: v2::Mentions, more: v2::Mentions) -> v2::Mentions {
+    for id in more.user_ids {
+        if !kept.user_ids.contains(&id) {
+            kept.user_ids.push(id);
+        }
+    }
+    for id in more.role_ids {
+        if !kept.role_ids.contains(&id) {
+            kept.role_ids.push(id);
+        }
+    }
+    kept.everyone |= more.everyone;
+    kept
+}
+
+/// The mention list of the composer: which mention is being written,
+/// moving its choice, taking a row, closing it. They need the chat and
+/// not its window.
+fn mention(view: &mut ViewState, chat: ChatKey, data: &PartyData, command: Command, now_ms: i64) {
+    match command {
+        Command::SetMentionQuery(query) => {
+            // The composer sends what stands before the caret: more than a
+            // name is long is no mention, whoever sends it.
+            view.mention = query
+                .filter(|query| query.text.chars().count() <= MentionQuery::MAX_CHARS)
+                .map(|query| MentionAsk {
+                    query,
+                    selected: 0,
+                    closed: false,
+                });
+        }
+        Command::MoveMention(by) => {
+            if let Some(ask) = view.mention.as_mut().filter(|ask| !ask.closed) {
+                let rows = mention_rows(data, chat.channel, &ask.query.text, now_ms);
+                ask.selected = MentionPicker {
+                    query: ask.query.clone(),
+                    rows,
+                    selected: ask.selected,
+                }
+                .stepped(by);
+            }
+        }
+        Command::PickMention(place) => {
+            let Some(ask) = view.mention.take().filter(|ask| !ask.closed) else {
+                return;
+            };
+            let rows = mention_rows(data, chat.channel, &ask.query.text, now_ms);
+            let place = place.unwrap_or_else(|| ask.selected.min(rows.len().saturating_sub(1)));
+            let Some(row) = rows.get(place) else {
+                return;
+            };
+            let pick = Picked {
+                text: format!("@{}", row.name),
+                target: row.target,
+                notify: true,
+            };
+            // What is no longer in the text is not remembered either.
+            let draft = &view.draft;
+            view.picked.retain(|held| draft.contains(&held.text));
+            let held = view
+                .picked
+                .iter()
+                .position(|held| held.text == pick.text && held.target == pick.target);
+            match held {
+                Some(place) => view.picked[place].notify = true,
+                None if view.picked.len() >= MAX_PICKED_MENTIONS => {
+                    view.failed(
+                        "A message mentions fifty members and roles at most.",
+                        now_ms,
+                    );
+                    return;
+                }
+                None => view.picked.push(pick),
+            }
+            let (draft, caret) = ask.query.complete(&view.draft, &row.name);
+            view.draft = draft;
+            // The mention is written: what stands there now is the name,
+            // and its list is closed.
+            view.mention = Some(MentionAsk {
+                query: MentionQuery::written(&row.name, caret),
+                selected: 0,
+                closed: true,
+            });
+        }
+        Command::CloseMentions => {
+            if let Some(ask) = &mut view.mention {
+                ask.closed = true;
+            }
+        }
+        _ => {}
     }
 }
 
@@ -218,30 +433,54 @@ pub fn kept_mentions(text: &str, had: &v2::Mentions) -> v2::Mentions {
 /// edited, or as a new message, which answers another when the composer
 /// says so.
 fn send(view: &mut ViewState, chat: ChatKey, data: &PartyData, window: &ChatData) -> Vec<Effect> {
-    let text = view.draft.trim().to_owned();
+    let shown = view.draft.trim().to_owned();
+    // What goes out names members where the composer shows names.
+    let (text, mentions) = written(&shown, &view.picked);
     if let Some(message) = view.editing {
         if text.is_empty() {
             // A message cannot be edited into nothing: deleting it is
             // another command.
             return Vec::new();
         }
+        let draft = Draft {
+            text: shown,
+            picked: core::mem::take(&mut view.picked),
+        };
         view.editing = None;
         view.draft.clear();
-        return match window.message(message) {
-            Some(row) if row.text == text => Vec::new(),
-            row => {
-                let mentions = row.map_or_else(v2::Mentions::default, |row| {
-                    kept_mentions(&text, &row.mentions)
-                });
-                vec![call(
-                    chat,
-                    ChatCall::Edit {
-                        message,
-                        text,
-                        mentions,
-                    },
-                )]
-            }
+        view.mention = None;
+        let row = window.message(message);
+        // The same text, and nobody named who was not named before:
+        // nothing to change.
+        let same = row.is_some_and(|row| {
+            row.text == text
+                && mentions
+                    .user_ids
+                    .iter()
+                    .all(|id| row.mentions.user_ids.contains(id))
+                && mentions
+                    .role_ids
+                    .iter()
+                    .all(|id| row.mentions.role_ids.contains(id))
+                && (row.mentions.everyone || !mentions.everyone)
+        });
+        // What the message mentioned and still has the place of, and what
+        // was taken from the list for it now.
+        let mentions = match row {
+            Some(row) => with_mentions(kept_mentions(&text, row), mentions),
+            None => mentions,
+        };
+        return match row {
+            Some(_) if same => Vec::new(),
+            _ => vec![call(
+                chat,
+                ChatCall::Edit {
+                    message,
+                    text,
+                    mentions,
+                    draft,
+                },
+            )],
         };
     }
     // Files alone are a message; a file still on its way holds it back.
@@ -255,6 +494,11 @@ fn send(view: &mut ViewState, chat: ChatKey, data: &PartyData, window: &ChatData
         return Vec::new();
     }
     view.draft.clear();
+    view.mention = None;
+    let draft = Draft {
+        text: shown,
+        picked: core::mem::take(&mut view.picked),
+    };
     let reply_to = view.replying.take().map(|reply| reply.message.0);
     view.highlighted = None;
     if let Some(seen) = &mut view.chat_seen {
@@ -265,6 +509,8 @@ fn send(view: &mut ViewState, chat: ChatKey, data: &PartyData, window: &ChatData
         chat,
         ChatCall::Send {
             text,
+            mentions,
+            draft,
             reply_to,
             uploads: window.uploads.clone(),
             // The user's message belongs at the end of the chat: a window
@@ -364,12 +610,22 @@ pub(super) fn route(
     ) {
         return drawer(view, chat, &command);
     }
+    let data = &session.data;
+    if matches!(
+        command,
+        Command::SetMentionQuery(_)
+            | Command::MoveMention(_)
+            | Command::PickMention(_)
+            | Command::CloseMentions
+    ) {
+        mention(view, chat, data, command, now_ms);
+        return Vec::new();
+    }
     // Everything else is about a message or about the draft: it needs the
     // window.
     let Some(window) = window else {
         return Vec::new();
     };
-    let data = &session.data;
     let may = |permission| chat_permissions(data, chat.channel, now_ms).contains(permission);
     match command {
         Command::OpenMessageMenu(MessageId(message)) => {
@@ -391,6 +647,8 @@ pub(super) fn route(
                 // time.
                 if view.editing.take().is_some() {
                     view.draft.clear();
+                    view.picked.clear();
+                    view.mention = None;
                 }
                 view.replying = Some(reply_draft(data, row));
             }
@@ -407,8 +665,12 @@ pub(super) fn route(
                     && row.key.server_id().is_some()
                     && row.system.is_none()
             }) {
-                // The text as it was written: it is what goes back.
-                view.draft.clone_from(&row.text);
+                // The text with names where it mentions somebody, as the
+                // chat shows it; what goes back names the same members.
+                let draft = composed(row, data);
+                view.draft = draft.text;
+                view.picked = draft.picked;
+                view.mention = None;
                 view.editing = Some(message);
                 view.replying = None;
             }
@@ -417,6 +679,8 @@ pub(super) fn route(
         Command::CancelEdit => {
             if view.editing.take().is_some() {
                 view.draft.clear();
+                view.picked.clear();
+                view.mention = None;
             }
             Vec::new()
         }
@@ -569,6 +833,8 @@ pub(super) fn delete(view: &mut ViewState, sources: &Sources, message: u64) -> V
     if view.editing == Some(message) {
         view.editing = None;
         view.draft.clear();
+        view.picked.clear();
+        view.mention = None;
     }
     match row.key.server_id() {
         Some(id) => vec![call(chat, ChatCall::Delete(id))],
@@ -616,7 +882,7 @@ pub(super) fn settle(
             view.failed(text::chat_refused(&doing, &error), now_ms);
         }
         ChatDone::NotSent {
-            text: written,
+            draft,
             reply_to,
             error,
         } => {
@@ -630,7 +896,8 @@ pub(super) fn settle(
             // What was written is not lost: it goes back to the composer,
             // unless the user has written something else meanwhile.
             if idle {
-                view.draft = written;
+                view.draft = draft.text;
+                view.picked = draft.picked;
                 if view.replying.is_none()
                     && let Some((_, session, Some(window))) = shown(view, sources)
                     && let Some(row) = reply_to.and_then(|id| window.message(id))
@@ -641,12 +908,13 @@ pub(super) fn settle(
         }
         ChatDone::NotEdited {
             message,
-            text: written,
+            draft,
             error,
         } => {
             view.failed(text::chat_refused("change the message", &error), now_ms);
             if idle {
-                view.draft = written;
+                view.draft = draft.text;
+                view.picked = draft.picked;
                 view.editing = Some(message);
                 view.replying = None;
             }

@@ -19,12 +19,12 @@ use crate::{
     fixtures::FixtureCore,
     model::{
         AdminChannel, AppSettings, CenterView, ChannelId, Chat, ChatDrawer, CreateIdentity, Home,
-        Hotkeys, IdentityCard, JoinDialog, KeyDialog, Keys, ListField, MemberList, Onboarding,
-        OpenList, PartyAdmin, PartyCard, PartyHeader, PartySettingsPage, PictureCrop, Profile,
-        ProfileCard, Prompt, Reconnecting, ReplyDraft, RestoreIdentity, SelfState, SettingsPage,
-        SharePicker, ShellState, StreamSource, StreamView, Switcher, TextChannel, Toast,
-        TrustDialog, UpdateNotice, Upload, UserId, VideoSettings, View, VoiceBlockMenu, VoiceRoom,
-        VoiceSettings,
+        Hotkeys, IdentityCard, JoinDialog, KeyDialog, Keys, ListField, MemberList, MentionPicker,
+        Onboarding, OpenList, PartyAdmin, PartyCard, PartyHeader, PartySettingsPage, PictureCrop,
+        Profile, ProfileCard, Prompt, Reconnecting, ReplyDraft, RestoreIdentity, SelfState,
+        SettingsPage, SharePicker, ShellState, StreamSource, StreamView, Switcher, TextChannel,
+        Toast, TrustDialog, UpdateNotice, Upload, UserId, VideoSettings, View, VoiceBlockMenu,
+        VoiceRoom, VoiceSettings,
     },
     theme::LightId,
 };
@@ -95,6 +95,10 @@ struct Signals {
     /// The text of the search field of the chat, which its input owns.
     chat_search: Signal<String>,
     draft: Signal<String>,
+    /// The mention the composer is writing and who it finds: a slice of
+    /// its own, so that a key in a mention redraws the list of names and
+    /// not the messages.
+    mention: Signal<Option<MentionPicker>>,
     members: Signal<MemberList>,
     member_search: Signal<String>,
     members_panel_open: Signal<bool>,
@@ -479,6 +483,7 @@ impl ShellModel {
             chat_search: Signal::new(search_text(&state.chat).unwrap_or_default()),
             chat: Signal::new(state.chat),
             draft: Signal::new(state.draft),
+            mention: Signal::new(state.mention),
             members: Signal::new(state.members),
             member_search: Signal::new(state.member_search),
             members_panel_open: Signal::new(state.members_panel_open),
@@ -620,6 +625,7 @@ impl ShellModel {
                 signals.chat_search.get_untracked(),
             ),
             draft: signals.draft.get_untracked(),
+            mention: signals.mention.get_untracked(),
             members: signals.members.get_untracked(),
             member_search: signals.member_search.get_untracked(),
             members_panel_open: signals.members_panel_open.get_untracked(),
@@ -740,6 +746,7 @@ impl ShellModel {
         set_if_changed(&signals.chat, state.chat);
         set_if_changed(&signals.message_menu_open, message_menu_open);
         set_if_changed(&signals.draft, state.draft);
+        set_if_changed(&signals.mention, state.mention);
         set_if_changed(&signals.members, state.members);
         set_if_changed(&signals.member_search, state.member_search);
         set_if_changed(&signals.members_panel_open, state.members_panel_open);
@@ -978,6 +985,17 @@ impl ShellModel {
     /// The files attached to the message being written.
     pub fn uploads(&self) -> Vec<Upload> {
         self.inner.signals.uploads.get()
+    }
+
+    /// The mention the composer is writing, and who it finds.
+    pub fn mention(&self) -> Option<MentionPicker> {
+        self.inner.signals.mention.get()
+    }
+
+    /// [`Self::mention`] for a handler of a key or of an edit: it reads
+    /// what is there now and follows nothing.
+    pub fn mention_now(&self) -> Option<MentionPicker> {
+        self.inner.signals.mention.get_untracked()
     }
 
     pub fn members(&self) -> MemberList {
@@ -1570,6 +1588,7 @@ impl ShellModel {
         set_if_changed(&signals.composer_mode, ComposerMode::of(&state.chat));
         set_if_changed(&signals.uploads, state.chat.uploads.clone());
         set_if_changed(&signals.chat, state.chat);
+        set_if_changed(&signals.mention, state.mention);
         set_if_changed(&signals.members, state.members);
         set_if_changed(&signals.members_panel_open, state.members_panel_open);
         set_if_changed(&signals.me, state.me);

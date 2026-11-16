@@ -18,6 +18,7 @@
 //! | [`target`] | From the join dialog's text to a server to connect to, and to the server it asks how it is before that |
 //! | [`lists`] | The lists behind the fields: what each offers, and where a choice goes. Pure |
 //! | [`picture`] | From the picture file the user chose to the 256 by 256 picture that is kept: the arithmetic of the square, and the pixels |
+//! | [`preview`] | From the file of an image in a message to the small copy the chat draws: what the bytes are, the bounds of decoding, the cut and the scale |
 //! | [`video`] | The pictures of a stream on their way to the screen ([`video::Surface`]), and how often a stream froze lately. Nothing in it waits |
 //! | `driver` | [`LiveCore`]: the part that waits. It runs effects and follows the engine |
 //! | [`limits`] | Every bound |
@@ -148,6 +149,64 @@
 //! - **The ownership claim** of a new server is typed where a join code
 //!   is. It goes with one connect ([`effect::ClaimSecret`]), leaves the
 //!   field with that attempt, and is in no state and no `Debug` output.
+//! - **A mention is written with the list of the composer.** A mention is
+//!   what the lists of a message say; in the text the protocol writes its
+//!   place `<@id>` for a member and `<@&id>` for a role
+//!   (`03-protocol-v2.md` section 5.6), and "everyone" is a flag with no
+//!   place. The composer shows names: typing `@` opens a list of who can
+//!   be named in the channel, what is typed behind the sign narrows it,
+//!   and a row that is taken stands in the text as `@name`
+//!   ([`Command::SetMentionQuery`], [`Command::PickMention`]). The window
+//!   remembers who each such name is ([`ViewState::picked`]), and when
+//!   the message goes out each name that still stands in the text becomes
+//!   its place and is listed ([`route::written`]). A name typed by hand
+//!   is text and notifies nobody. The list offers the members who can
+//!   read the channel (resolved here from the roles and overrides the
+//!   session mirrors, the user aside), found by the name they go by in the
+//!   party and by the one they gave themselves, whatever the case, as the
+//!   member search finds them ([`crate::model::name_matches`]: a letter
+//!   with a mark is not the letter without it); then the roles anybody may
+//!   mention; and, for who holds `MentionEveryone` in the channel, every
+//!   role and "everyone". At most eight rows
+//!   ([`MentionPicker::MAX_ROWS`](crate::model::MentionPicker::MAX_ROWS)),
+//!   fifty names a message ([`limits::MAX_PICKED_MENTIONS`]). No key is
+//!   held up for the list: the text is the toolkit's, and a turn runs only
+//!   when the mention being written changed, not for other typing. A
+//!   message of the user that is being changed shows names too, and what
+//!   goes back names the same members.
+//! - **A mention of the user is marked and counted.** A message whose
+//!   lists name the user (by name, through a role, or as everyone) is
+//!   marked in the chat (`Message::mentions_me`), and a channel shows how
+//!   many unread messages mention the user in place of its dot
+//!   (`TextChannel::mentions`). Both are the engine's: it keeps the count
+//!   of every channel current from the events of the party, open or not.
+//! - **An image of a message is drawn as a picture, by itself.** A file
+//!   that the party says is a PNG, a JPEG, a GIF or a WebP, of at most
+//!   [`limits::MAX_PREVIEW_FILE_BYTES`], among the newest
+//!   [`limits::MAX_SHOWN_PREVIEWS`] images of the chat on show, is fetched
+//!   without being asked for ([`route::wanted_previews`]). The engine
+//!   fetches the file into memory, once, and checks it against its hash;
+//!   the driver then reads from its bytes what it is (never from its name
+//!   or from what the party called it), decodes it within bounds on the
+//!   blocking pool, one file at a time, and keeps a small copy
+//!   ([`preview`]), which is what the window is given
+//!   ([`source::Previews`]). Until the copy is there the frame of the
+//!   picture is empty; a file that is no picture after all, one beyond the
+//!   bounds, one that is too long and an image that is not among the
+//!   newest is a file card, as every file was. A press on the picture
+//!   saves the file, like the button of a file card. An animation is its
+//!   first picture, and a photograph that says how it is to be turned is
+//!   turned.
+//! - **Fetching by itself tells the party something, and costs
+//!   something.** The party sees a download of each image a member's
+//!   window showed. It knows already that the member receives the
+//!   messages of the channel; what it learns besides is that the chat was
+//!   on show, and when. So nothing is fetched for a chat that is not what
+//!   the window draws, or while the window is in the tray or minimised; a
+//!   file is fetched once, whichever messages and parties carry it; two
+//!   fetches run at once, and never on a file stream an upload or a
+//!   download of the user waits for. There is no switch that turns it
+//!   off yet (see "No source yet").
 //!
 //! # Video
 //!
@@ -339,8 +398,13 @@
 //! | The pointer over a stream on the whole screen | Stays visible when the bar has left | A way to hide the pointer over one element in the toolkit |
 //! | `ToggleStream` and `ChooseShare` of `Music`; `Streams::music` beyond the session's own tracks | Nothing | Sending auxiliary audio in the engine |
 //! | Reactions with another emoji than the thumb (U+1F44D) and the fire (U+1F525) | Left out: the model has a symbol for these two and no way to draw a third. Counted by the party all the same | A reaction of the model that carries its emoji |
-//! | `Attachment::Image`, the picture of an image in a message | Every file of a message is a file card (`Attachment::File`), an image too | A preview the engine has without downloading the file |
-//! | Mentions: writing one, and the number of unread mentions of a channel | A mention in a message reads `@name`. The composer cannot make one, so a message of the window notifies nobody by name; `TextChannel` has no place for a count, so the channel list shows the unread dot only | A picker of members in the composer; a count in the model |
+//! | The picture of an image that is longer than [`limits::MAX_PREVIEW_FILE_BYTES`], that states more than [`limits::MAX_PREVIEW_SIDE`] pixels a side, that is older than the newest [`limits::MAX_SHOWN_PREVIEWS`] images of the chat, or of another kind than PNG, JPEG, GIF and WebP | A file card (`Attachment::File`): the picture of an image is made from the whole file, which is fetched for it | A small picture the party makes of an image and sends on request (the protocol has none: `03-protocol-v2.md` section 7); for the older ones, the scroll position between the panel and the core |
+//! | A switch that turns the fetching of pictures off | None: the images of the chat on show are fetched | A row of the client database and a switch on a page of Settings: neither the settings model nor the database has a place for one |
+//! | Looking at an image at its full size | A press saves the file, like any file | A viewer in the window |
+//! | The frames of an animation after the first | The first picture | A picture of the toolkit that plays, and a rule for when it may |
+//! | A mention that is typed by hand, `@name` without the list | Text: it notifies nobody. Only a row taken from the list is a mention | Nothing in the window: the protocol never reads a mention out of the text |
+//! | A mention of a member the session does not mirror (a party that sends only a part of its directory) | Not offered by the list; in a message it reads as the party wrote its place, `<@id>` | A request that finds members by name (`ListMembers` with a query) behind the list |
+//! | Who mentioned the user, in the notification of the shell | The shell names the channel: the unread marker says how many, not who | The author of the newest mention beside the count, in the engine |
 //! | `AttachFile`, `DownloadAttachment`, `ChangePicture`, `ChooseAnotherPicture` without [`LiveOptions::files`] | Nothing (`ChangePicture` closes the menu) | File dialogs in `PlatformServices`; until then the host gives the hook |
 //! | Slow mode, before the party says so | The composer shows nothing; a message sent too soon comes back to the composer, with a notice that says how long to wait | The slow mode of the channel in the model |
 //! | `chat.highlighted` and where the list is scrolled | The message is lit; the window is not told where the list is scrolled and cannot scroll it there | The scroll position between the panel and the core |
@@ -348,7 +412,7 @@
 //! | The search of a chat beyond its first page; a search across channels | The newest 25 messages that match, in the channel on show | A "more" in the list of the header |
 //! | `AdminCommand::ChangePartyPicture` | Nothing | A picture of a party in the protocol |
 //! | The pictures of members the session does not mirror (rows of the Members page a bulk request brought), and beyond [`limits::MAX_SHOWN_PICTURES`] different ones | Initials | Nothing: the engine fetches pictures for the directory it mirrors |
-//! | A picture file that says how it is to be turned (EXIF) | Stored as its pixels lie | Reading the orientation where the dialog draws the picture |
+//! | A file chosen as the user's own picture that says how it is to be turned (EXIF) | Stored as its pixels lie. The picture of an image in a message is turned ([`preview`]) | Reading the orientation where the dialog draws the picture |
 //! | `MemberRow::key`, `MemberRow::fingerprint`, `ProfileCard::key`, `ProfileCard::fingerprint`, `ProfileCard::joined_with`, "how" of `MemberRow::joined`, `Ban::fingerprint`; `CopyMemberFingerprint` | `Software`, empty; nothing | A member's key on the wire |
 //! | `JoinCodeRow::prefix` | Empty | The server keeps a code hashed and sends no part of it |
 //! | `ChannelSettings::bitrate`; the list `ChannelBitrate` | Empty; does not open | A voice bitrate of a channel on the wire |
@@ -376,6 +440,7 @@ pub mod effect;
 pub mod limits;
 pub mod lists;
 pub mod picture;
+pub mod preview;
 pub mod project;
 pub mod route;
 pub mod source;
@@ -630,6 +695,7 @@ impl LiveCore {
             tokio::spawn(driver::keep_chat(Arc::clone(&shared), model.clone())),
             tokio::spawn(driver::keep_stream(Arc::clone(&shared), model.clone())),
             tokio::spawn(driver::keep_pictures(Arc::clone(&shared), model.clone())),
+            tokio::spawn(driver::keep_previews(Arc::clone(&shared))),
             tokio::spawn(driver::follow_queries(Arc::clone(&shared), model.clone())),
             tokio::spawn(driver::keep_lookup(Arc::clone(&shared), model.clone())),
         ];

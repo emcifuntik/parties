@@ -24,8 +24,8 @@ use parties_proto::v2::{self, StatusCode, fetch_history, response};
 use parties_ui::Command;
 use parties_ui::live::{FileRequest, LiveOptions};
 use parties_ui::model::{
-    Attachment, ChannelId, ChatDrawer, ChatItem, Delivery, Message, MessageId, Prompt,
-    ReactionKind, ShellState, ToastKind, Transfer, View,
+    Attachment, ChannelId, ChatDrawer, ChatItem, Delivery, MentionQuery, MentionTarget, Message,
+    MessageId, Prompt, ReactionKind, ShellState, ToastKind, Transfer, View,
 };
 
 /// The files a test hands to the hooks of the shell, in place of dialogs.
@@ -788,6 +788,328 @@ async fn a_members_picture_appears_after_it_was_set() {
         state.profile.picture.is_none()
     })
     .await;
+
+    mila.core.stop().await;
+    jonas.core.stop().await;
+    server.shutdown().await;
+}
+
+/// Sends what the composer holds, as it is: text and the mentions that
+/// were taken from the list for it. A chat that was opened a moment ago
+/// takes nothing until its first page is there; the draft stays then, and
+/// is sent again.
+async fn send_draft(live: &Live) {
+    soon(async {
+        loop {
+            live.dispatch(Command::SendDraft);
+            if live.state().draft.is_empty() {
+                break;
+            }
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await;
+}
+
+/// The composer writes `text`, with its caret at the end.
+fn write(live: &Live, text: &str) {
+    live.model.draft_signal().set(text.to_owned());
+    live.dispatch(Command::SetMentionQuery(MentionQuery::at(text, text.len())));
+}
+
+/// The names the mention list offers.
+fn offered(state: &ShellState) -> Vec<String> {
+    state
+        .mention
+        .iter()
+        .flat_map(|picker| &picker.rows)
+        .map(|row| row.name.clone())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_mention_from_the_list_names_the_member_and_counts_for_them() {
+    let Kitchen {
+        server,
+        mila,
+        jonas,
+        channel: kitchen,
+        ..
+    } = kitchen().await;
+    let lounge = text_channel(&mila, "lounge").await;
+    jonas
+        .until("the second channel", |state| {
+            state.text_channels.iter().any(|listed| listed.id == lounge)
+        })
+        .await;
+    let row = |state: &ShellState, channel: ChannelId| {
+        state
+            .text_channels
+            .iter()
+            .find(|listed| listed.id == channel)
+            .map(|listed| (listed.unread, listed.mentions))
+            .expect("the channel is listed")
+    };
+    assert_eq!(row(&jonas.state(), lounge), (false, 0));
+
+    // Mila writes where Jonas is not looking, and names him: the list
+    // offers who the text finds, and the name stands in the text.
+    open(&mila, lounge).await;
+    write(&mila, "over here, @jo");
+    let state = mila
+        .until("the list of names", |state| !offered(state).is_empty())
+        .await;
+    assert_eq!(offered(&state), ["Jonas"]);
+    let jonas_id = jonas.state().me.user;
+    assert_eq!(
+        state.mention.map(|picker| picker.rows[0].target),
+        Some(MentionTarget::Member(jonas_id))
+    );
+    mila.dispatch(Command::PickMention(None));
+    assert_eq!(mila.state().draft, "over here, @Jonas ");
+    assert!(offered(&mila.state()).is_empty());
+    // The owner may mention everyone, so everyone is offered to her.
+    write(&mila, "over here, @Jonas and @every");
+    assert_eq!(offered(&mila.state()), ["everyone"]);
+    mila.dispatch(Command::CloseMentions);
+    mila.model
+        .draft_signal()
+        .set("over here, @Jonas".to_owned());
+    send_draft(&mila).await;
+
+    // For Jonas the channel counts one mention, where a plain message
+    // leaves the dot alone; his window stays where it is.
+    let state = jonas
+        .until("the mention", |state| row(state, lounge).1 == 1)
+        .await;
+    assert_eq!(row(&state, lounge), (true, 1));
+    assert_eq!(row(&state, kitchen), (false, 0));
+    assert_eq!(state.chat.channel, kitchen);
+    say(&mila, "and one more thing").await;
+    for _ in 0..20 {
+        tokio::time::sleep(POLL).await;
+        assert_eq!(row(&jonas.state(), lounge), (true, 1));
+    }
+    // For who wrote it the name reads as a name, and nothing mentions
+    // her.
+    let state = mila
+        .until("her own message", |state| {
+            texts(state).contains(&"over here, @Jonas".to_owned())
+        })
+        .await;
+    assert!(!message(&state, "over here, @Jonas").mentions_me);
+    assert_eq!(row(&state, lounge), (false, 0));
+
+    // Jonas goes there: the message that names him is marked, the other
+    // is not, and reading it clears the count.
+    open(&jonas, lounge).await;
+    let state = jonas
+        .until("the messages, read", |state| {
+            texts(state).contains(&"and one more thing".to_owned())
+                && row(state, lounge) == (false, 0)
+        })
+        .await;
+    assert!(message(&state, "over here, @Jonas").mentions_me);
+    assert!(!message(&state, "and one more thing").mentions_me);
+
+    // The party holds the place of the mention and not the name he had:
+    // under another name here, the same message reads with the new one.
+    jonas.dispatch(Command::EditPartyName(
+        jonas.state().switcher.connected.expect("a party"),
+    ));
+    jonas.model.prompt_name_signal().set("Jo".to_owned());
+    jonas.dispatch(Command::AcceptPrompt);
+    mila.until("the new name in her message", |state| {
+        texts(state).contains(&"over here, @Jo".to_owned())
+    })
+    .await;
+
+    // Changing the message keeps who it names: the composer shows the
+    // name, and what goes back names the member.
+    let own = message(&mila.state(), "over here, @Jo").id;
+    mila.dispatch(Command::EditMessage(own));
+    assert_eq!(mila.state().draft, "over here, @Jo");
+    mila.model
+        .draft_signal()
+        .set("over here, @Jo: now".to_owned());
+    send_draft(&mila).await;
+    let state = jonas
+        .until("the changed message", |state| {
+            texts(state).contains(&"over here, @Jo: now".to_owned())
+        })
+        .await;
+    let changed = message(&state, "over here, @Jo: now");
+    assert!(changed.mentions_me && changed.edited);
+
+    mila.core.stop().await;
+    jonas.core.stop().await;
+    server.shutdown().await;
+}
+
+/// How many transfer streams the server has served so far: uploads and
+/// downloads alike.
+fn transfers_started(server: &RealServer) -> u64 {
+    server
+        .server
+        .metrics_text()
+        .lines()
+        .find_map(|line| line.strip_prefix("parties_transfers_total{result=\"started\"} "))
+        .and_then(|count| count.trim().parse().ok())
+        .expect("the counter of the transfers")
+}
+
+/// The files of the message that says `text`.
+fn files_of(state: &ShellState, text: &str) -> Vec<Attachment> {
+    messages(state)
+        .into_iter()
+        .find(|message| message.text == text)
+        .map(|message| message.attachments)
+        .unwrap_or_default()
+}
+
+/// Attaches the files at `paths` to the message being written and waits
+/// until the party has them.
+async fn attach(live: &Live, chosen: &Arc<Mutex<Chosen>>, paths: Vec<PathBuf>) {
+    let count = paths.len();
+    chosen.lock().unwrap().attach = paths;
+    live.dispatch(Command::AttachFile);
+    live.until("the uploads", |state| {
+        state.chat.uploads.len() == count
+            && state
+                .chat
+                .uploads
+                .iter()
+                .all(|upload| upload.state == Transfer::Done)
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_image_of_a_message_is_drawn_as_a_picture_and_no_other_file_is() {
+    let dir = TempDir::new("live-chat-images");
+    let Kitchen {
+        server,
+        mila,
+        milas,
+        jonas,
+        channel: kitchen,
+        ..
+    } = kitchen().await;
+    let lounge = text_channel(&mila, "lounge").await;
+    jonas
+        .until("the second channel", |state| {
+            state.text_channels.iter().any(|listed| listed.id == lounge)
+        })
+        .await;
+
+    // A photograph, larger than a message draws it, and a text file that
+    // calls itself a picture.
+    let photo = dir.file("holiday.png");
+    let mut png = Vec::new();
+    image::DynamicImage::ImageRgba8(image::RgbaImage::from_fn(1200, 900, |x, y| {
+        image::Rgba([(x / 5) as u8, (y / 4) as u8, 90, 255])
+    }))
+    .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+    .expect("a PNG");
+    std::fs::write(&photo, &png).expect("the file is written");
+    let fake = dir.file("not-a-picture.png");
+    std::fs::write(&fake, b"This is text, whatever its name says.\n".repeat(40))
+        .expect("the file is written");
+
+    // Jonas looks at another channel while the files arrive: nothing is
+    // fetched for a channel that is not on show.
+    open(&jonas, lounge).await;
+    attach(&mila, &milas, vec![photo, fake]).await;
+    let uploads = transfers_started(&server);
+    say(&mila, "from the trip").await;
+
+    // The one who sent it sees the picture too: fetched once.
+    let state = mila
+        .until("her own picture", |state| {
+            matches!(
+                files_of(state, "from the trip").first(),
+                Some(Attachment::Image {
+                    picture: Some(_),
+                    ..
+                })
+            )
+        })
+        .await;
+    assert_eq!(transfers_started(&server), uploads + 1);
+    // The text file is a file card: the party found no picture in it.
+    let files = files_of(&state, "from the trip");
+    assert!(
+        matches!(&files[1], Attachment::File { name, .. } if name == "not-a-picture.png"),
+        "{files:?}"
+    );
+    // What is drawn is a small copy, not the file.
+    let Some(Attachment::Image {
+        name,
+        size,
+        picture: Some(copy),
+        download,
+        ..
+    }) = files.first().cloned()
+    else {
+        unreachable!("the picture is there");
+    };
+    assert_eq!((name.as_str(), download), ("holiday.png", Transfer::Idle));
+    assert!(size.ends_with("KB"), "{size}");
+    let shown = image::load_from_memory(&copy.bytes).expect("a picture file");
+    assert_eq!((shown.width(), shown.height()), (496, 280));
+    assert!(copy.bytes.len() <= 256 * 1024);
+    assert_ne!(&*copy.bytes, png.as_slice());
+
+    // Jonas was told of the message and asked for nothing: he looks
+    // elsewhere.
+    jonas
+        .until("the dot of the channel", |state| {
+            state
+                .text_channels
+                .iter()
+                .any(|listed| listed.id == kitchen && listed.unread)
+        })
+        .await;
+    for _ in 0..40 {
+        tokio::time::sleep(POLL).await;
+        assert_eq!(transfers_started(&server), uploads + 1);
+    }
+
+    // He goes there: the picture is fetched by itself, once, and drawn.
+    open(&jonas, kitchen).await;
+    let state = jonas
+        .until("the picture", |state| {
+            matches!(
+                files_of(state, "from the trip").first(),
+                Some(Attachment::Image {
+                    picture: Some(_),
+                    ..
+                })
+            )
+        })
+        .await;
+    assert!(matches!(
+        &files_of(&state, "from the trip")[1],
+        Attachment::File { .. }
+    ));
+    assert_eq!(transfers_started(&server), uploads + 2);
+    // Away and back: the picture is there at once, and nothing is asked
+    // of the party again.
+    open(&jonas, lounge).await;
+    open(&jonas, kitchen).await;
+    jonas
+        .until("the picture again", |state| {
+            matches!(
+                files_of(state, "from the trip").first(),
+                Some(Attachment::Image {
+                    picture: Some(_),
+                    ..
+                })
+            )
+        })
+        .await;
+    jonas.settled().await;
+    assert_eq!(transfers_started(&server), uploads + 2);
 
     mila.core.stop().await;
     jonas.core.stop().await;

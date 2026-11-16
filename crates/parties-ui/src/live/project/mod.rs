@@ -19,8 +19,8 @@ pub(in crate::live) use self::admin::{
     OWNER_ROW, admin_channel, channel_row, overrides, role_color, role_draft, role_list, wire_color,
 };
 pub(in crate::live) use self::chat::{
-    chat_permissions, download_of, emoji_of, reply_draft, selected_channel, shown_reactions,
-    shown_text,
+    EVERYONE_TEXT, chat_permissions, composed, download_of, emoji_of, mention_rows, preview_files,
+    reply_draft, selected_channel, shown_reactions, shown_text,
 };
 use self::party::PartyView;
 pub(in crate::live) use self::video::{
@@ -112,6 +112,7 @@ pub fn project(sources: &Sources, view: &ViewState, now_ms: i64) -> ShellState {
         stream_view: party.as_ref().and_then(PartyView::stream_view),
         chat: party.as_ref().map_or_else(no_chat, PartyView::chat),
         draft: view.draft.clone(),
+        mention: party.as_ref().and_then(PartyView::mention),
         members: party.as_ref().map_or_else(
             || MemberList {
                 groups: Vec::new(),

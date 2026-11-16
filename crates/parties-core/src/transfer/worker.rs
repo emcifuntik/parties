@@ -530,7 +530,7 @@ pub(crate) async fn download(
             &connection,
             &wanted,
             offset,
-            &mut file,
+            Sink::File(&mut file),
             &mut hasher,
             &progress,
         )
@@ -566,12 +566,80 @@ pub(crate) async fn download(
     Ok(())
 }
 
+/// Where the bytes of a download go as they arrive.
+enum Sink<'a> {
+    /// The partial file of a download to a path.
+    File(&'a mut tokio::fs::File),
+    /// Memory: an attachment that is shown in place. The caller has
+    /// checked that the file is short enough to be held whole.
+    Memory(&'a mut Vec<u8>),
+}
+
+impl Sink<'_> {
+    async fn write(&mut self, chunk: &[u8]) -> Result<(), StreamFailure> {
+        match self {
+            Self::File(file) => file.write_all(chunk).await?,
+            Self::Memory(held) => held.extend_from_slice(chunk),
+        }
+        Ok(())
+    }
+}
+
+/// What is fetched into memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WantedInline {
+    /// The attachment.
+    pub attachment_id: u64,
+    /// Its length in bytes, as the attachment record says: at most
+    /// [`MAX_INLINE_LEN`](crate::limits::MAX_INLINE_LEN).
+    pub size: u64,
+    /// Its SHA-512, as the attachment record says.
+    pub sha512: Hash,
+}
+
+/// Fetches an attachment into memory, whole.
+///
+/// The checks are those of a download to a path: the server must announce
+/// the size and the hash of the attachment record, send exactly that many
+/// bytes, and the bytes must have that hash. No more than the announced
+/// size is ever held, and nothing is handed out that does not pass.
+pub(crate) async fn fetch_inline(
+    connection: Connection,
+    wanted: WantedInline,
+) -> Result<Bytes, StreamFailure> {
+    let len = usize::try_from(wanted.size).map_err(|_| TransferError::Malformed)?;
+    let mut held = Vec::with_capacity(len);
+    let mut hasher = Sha512::new();
+    let progress = AtomicU64::new(0);
+    let target = Wanted {
+        attachment_id: wanted.attachment_id,
+        size: wanted.size,
+        sha512: wanted.sha512,
+        // No file is written: the path names nothing.
+        path: PathBuf::new(),
+    };
+    fetch(
+        &connection,
+        &target,
+        0,
+        Sink::Memory(&mut held),
+        &mut hasher,
+        &progress,
+    )
+    .await?;
+    let hash: Hash = hasher.finalize().into();
+    if hash != wanted.sha512 {
+        return Err(TransferError::HashMismatch.into());
+    }
+    Ok(Bytes::from(held))
+}
+
 /// Asks for the bytes of an attachment from `offset` on and writes them.
 async fn fetch(
     connection: &Connection,
     wanted: &Wanted,
     offset: u64,
-    file: &mut tokio::fs::File,
+    mut sink: Sink<'_>,
     hasher: &mut Sha512,
     progress: &AtomicU64,
 ) -> Result<(), StreamFailure> {
@@ -614,7 +682,7 @@ async fn fetch(
             .advance(chunk.len())
             .map_err(|_| TransferError::Overrun)?;
         hasher.update(&chunk);
-        file.write_all(&chunk).await?;
+        sink.write(&chunk).await?;
         progress.store(counted.transferred(), Ordering::Relaxed);
     }
     // The stream carries exactly the bytes announced: one more is refused

@@ -104,6 +104,11 @@ pub enum Change {
     /// ([`SessionHandle::picture`](crate::SessionHandle::picture)). The
     /// state of the session does not hold pictures.
     Picture(PictureHash),
+    /// The fetch of an attachment into memory ended: ask for it again
+    /// ([`SessionHandle::inline_attachment`](crate::SessionHandle::inline_attachment)).
+    /// The hash is the SHA-512 of the attachment. The state of the session
+    /// does not hold the file.
+    Inline(PictureHash),
     /// A video stream of the user's voice room is new, changed, or ended
     /// ([`SessionState::streams`](crate::SessionState::streams)), by
     /// track id: what its publisher announced, who watches the user's own,

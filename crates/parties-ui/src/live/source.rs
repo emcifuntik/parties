@@ -14,7 +14,10 @@
 //! Profile pictures are not part of a session's state: the engine hands
 //! them out by hash, at once or later. The driver asks, and what it has is
 //! [`Pictures`]: every session's data carries the same map, so that the
-//! projection finds a picture without asking anybody.
+//! projection finds a picture without asking anybody. The pictures of the
+//! images of messages travel the same way ([`Previews`]): the driver has
+//! the engine fetch the file, makes a small copy of it off the window's
+//! thread, and the projection finds the copy by the hash of the file.
 //!
 //! The statistics of a session's video are not part of its state either
 //! ([`VideoData`]): the engine publishes them beside it, and the driver
@@ -43,6 +46,12 @@ use crate::model::{Avatar, KeyEntry, KeyKind, KeyStorage, PartyIcon, Picture};
 
 /// The profile pictures the engine has handed out, by their hash.
 pub type Pictures = Arc<BTreeMap<PictureHash, Picture>>;
+
+/// The pictures of the images of messages, by the hash of their file: the
+/// small copy the driver made of an image, or `None` for a file that
+/// turned out to be no picture the window can show. A file that is not
+/// here yet has no row.
+pub type Previews = Arc<BTreeMap<PictureHash, Option<Picture>>>;
 
 /// The window of an open chat: the part of the engine's `Chat` the window
 /// shows. Text in its rows is text of other members: shown, never
@@ -334,7 +343,11 @@ pub struct SessionSource {
 
 impl SessionSource {
     /// The session `summary` names, as it was read.
-    pub fn of(summary: &SessionSummary, read: SessionRead, pictures: &Pictures) -> Self {
+    pub fn of(
+        summary: &SessionSummary,
+        read: SessionRead,
+        pictures: (&Pictures, &Previews),
+    ) -> Self {
         Self {
             key: SessionKey(summary.id.get()),
             party: read.state.party.or(summary.party).and_then(party_id),
@@ -363,7 +376,7 @@ pub struct SessionRead {
 /// The sessions of `engine` that `read` can give.
 pub fn sessions_of(
     engine: &EngineState,
-    pictures: &Pictures,
+    pictures: (&Pictures, &Previews),
     mut read: impl FnMut(&SessionSummary) -> Option<SessionRead>,
 ) -> Vec<SessionSource> {
     engine
@@ -419,6 +432,9 @@ pub struct PartyData {
     /// The profile pictures the engine has handed out: the same map for
     /// every session.
     pub pictures: Pictures,
+    /// The pictures of the images of messages the driver has made: the
+    /// same map for every session.
+    pub previews: Previews,
 }
 
 impl PartyData {
@@ -429,7 +445,7 @@ impl PartyData {
         state: &SessionState,
         rtt: Option<Duration>,
         video: VideoData,
-        pictures: &Pictures,
+        (pictures, previews): (&Pictures, &Previews),
     ) -> Self {
         Self {
             connection: state.connection.clone(),
@@ -468,6 +484,7 @@ impl PartyData {
                 .map(|transfer| (transfer.id.get(), TransferData::of(transfer)))
                 .collect(),
             pictures: Arc::clone(pictures),
+            previews: Arc::clone(previews),
         }
     }
 

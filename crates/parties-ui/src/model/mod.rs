@@ -25,9 +25,9 @@ mod share;
 pub use self::{
     account::{KeyEntry, KeyKind, Keys, PartyName, Profile},
     chat::{
-        Attachment, Chat, ChatDrawer, ChatItem, ChatSearch, Delivery, Message, MessageSummary,
-        Reaction, ReactionKind, ReplyDraft, ReplyReference, SystemLine, SystemPart, Transfer,
-        Upload,
+        Attachment, Chat, ChatDrawer, ChatItem, ChatSearch, Delivery, MentionPicker, MentionQuery,
+        MentionRow, MentionTarget, Message, MessageSummary, Reaction, ReactionKind, ReplyDraft,
+        ReplyReference, SystemLine, SystemPart, Transfer, Upload, mention_order, name_matches,
     },
     home::{
         Home, IdentityCard, JoinDialog, JoinServer, KeyStorage, PartyCard, PartyLink, RoomPreview,
@@ -145,6 +145,9 @@ pub struct ShellState {
     pub chat: Chat,
     /// The text in the composer.
     pub draft: String,
+    /// The mention the composer is writing, and who it finds. Apart from
+    /// the chat: it changes with every key, and the messages do not.
+    pub mention: Option<MentionPicker>,
     pub members: MemberList,
     /// The text in the member search field.
     pub member_search: String,
@@ -336,6 +339,26 @@ pub struct TextChannel {
     pub id: ChannelId,
     pub name: String,
     pub unread: bool,
+    /// How many unread messages of the channel mention the user. The list
+    /// shows the number in place of the dot.
+    pub mentions: u32,
+}
+
+impl TextChannel {
+    /// The most a row of the list counts: beyond it the row says "99+".
+    pub const MAX_COUNTED_MENTIONS: u32 = 99;
+
+    /// What the row says about its unread mentions: "3", "99+"; `None`
+    /// when there are none.
+    pub fn mention_badge(&self) -> Option<String> {
+        match self.mentions {
+            0 => None,
+            count if count > Self::MAX_COUNTED_MENTIONS => {
+                Some(format!("{}+", Self::MAX_COUNTED_MENTIONS))
+            }
+            count => Some(count.to_string()),
+        }
+    }
 }
 
 // --- Members ---

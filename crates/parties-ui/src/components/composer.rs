@@ -1,28 +1,48 @@
 //! The composer at the bottom of the chat panel: attach, the draft, emoji,
-//! send.
+//! send, and the list of names while a mention is being written.
+//!
+//! # Mentions
+//!
+//! Typing `@` opens a list of who can be mentioned; what is typed behind
+//! the sign narrows it. The text and the caret are the toolkit's, so the
+//! composer is what notices a mention: after an edit and after a key it
+//! looks at the text before the caret ([`MentionQuery::at`]) and tells the
+//! owner of the state when that changed, and only then. Typing that is no
+//! mention sends nothing.
+//!
+//! While the list shows, the arrow keys move its choice, Enter and Tab
+//! take it, and Escape closes it; the keys do nothing else then. A press
+//! on a row takes that row, and leaves the keyboard in the text field.
+//! The owner of the state puts the name into the text; the composer then
+//! puts the caret behind it. The list goes when the keyboard leaves the
+//! field.
+//!
+//! The list is a panel of the composer and not a lurq popup: its rows show
+//! pictures, and the text field has to keep the keyboard.
 
 use lurq::{
     app::{
         component::Component,
         ctx::Ctx,
-        events::{KeyboardEvent, MouseEvent},
+        events::{KeyboardEvent, MouseEvent, TextInputEvent},
     },
-    components::{Column, Row, Spacer, TextOverflow},
+    components::{Column, Row, Spacer, Stack, TextInputController, TextOverflow},
     layout::{Alignment, layout_kind::Justify},
     node::{CursorIcon, Element, padding::Padding},
 };
 
 use super::{
+    avatar::{AvatarLook, avatar},
     icon::{Icon, icon},
     icon_button,
-    surface::{FILL, surfaced},
+    surface::{FILL, glass, surfaced},
     tokens,
 };
 use crate::{
     commands::Command,
-    model::{Transfer, Upload},
+    model::{MentionPicker, MentionQuery, MentionRow, Transfer, Upload},
     theme::{
-        TextRole,
+        TextRole, Tokens,
         tokens::RADIUS_CHIP,
         typography::{text, text_input},
     },
@@ -39,14 +59,90 @@ const MODE_BAR: f32 = 30.0;
 /// row of them.
 const UPLOAD: f32 = 32.0;
 const UPLOAD_GAP: f32 = 8.0;
+/// The space around the composer: above it, at its sides, under it.
+const MARGIN: (f32, f32, f32) = (2.0, 16.0, 16.0);
+/// The mention list: its width, a row, the space around its rows, and how
+/// far it stands above the composer.
+const MENTIONS_WIDTH: f32 = 320.0;
+const MENTION_ROW: f32 = 36.0;
+const MENTIONS_PADDING: f32 = 6.0;
+const MENTIONS_GAP: f32 = 4.0;
 
-pub(crate) struct Composer;
+pub(crate) struct Composer {
+    /// The text field: where its caret is, and the way to put it behind a
+    /// mention that was taken from the list.
+    input: TextInputController,
+}
+
+/// Tells the owner of the state which mention is being written at `caret`
+/// in `text`, when that is not what it holds already.
+fn follow_mention(model: &ShellModel, text: &str, caret: usize) {
+    let query = MentionQuery::at(text, caret);
+    let held = model.mention_now();
+    match (&query, &held) {
+        (None, None) => return,
+        (Some(query), Some(held)) => {
+            if *query == held.query {
+                return;
+            }
+            // What found nobody finds nobody when more is typed behind
+            // it, and a list that was closed stays closed for its
+            // mention: nothing to ask again.
+            if held.rows.is_empty()
+                && query.start == held.query.start
+                && query.text.starts_with(&held.query.text)
+            {
+                return;
+            }
+        }
+        _ => {}
+    }
+    model.dispatch(Command::SetMentionQuery(query));
+}
+
+/// Tells the owner of the state which mention is being written where the
+/// caret of `input` stands now: after a key was released, after a press in
+/// the text.
+fn follow_caret(model: &ShellModel, input: &TextInputController) {
+    // A field that is not on show, or in the middle of an input method's
+    // composition, says nothing about its caret.
+    let Ok(selection) = input.selection() else {
+        return;
+    };
+    let text = model.draft_signal().get_untracked();
+    // A selection is not a place a mention is written at.
+    let caret = if selection.anchor.is_some() {
+        usize::MAX
+    } else {
+        selection.caret
+    };
+    follow_mention(model, &text, caret);
+}
+
+/// Takes a row of the mention list, the chosen one or the one at `place`,
+/// and puts the caret behind the name.
+fn pick_mention(model: &ShellModel, input: &TextInputController, place: Option<usize>) {
+    let Some(picker) = model.mention_now() else {
+        return;
+    };
+    let Some(row) = picker.rows.get(place.unwrap_or(picker.selected)) else {
+        return;
+    };
+    let draft = model.draft_signal().get_untracked();
+    let (_, caret) = picker.query.complete(&draft, &row.name);
+    model.dispatch(Command::PickMention(place));
+    // The text is the new one by now. A field that is not on show, or in
+    // the middle of an input method's composition, keeps its caret.
+    let _ = input.select(caret, caret);
+}
 
 impl Component for Composer {
     type Props = ShellModel;
 
     fn create(_ctx: &mut Ctx) -> Self {
-        Self
+        Self {
+            input: TextInputController::new(),
+        }
     }
 
     fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
@@ -65,10 +161,21 @@ impl Component for Composer {
         };
         let mode = model.composer_mode();
         let uploads = model.uploads();
+        let mention = model.mention().filter(|picker| !picker.rows.is_empty());
         let can_send = uploads.iter().all(|upload| upload.state == Transfer::Done);
         let attach = model.clone();
         let files = model.clone();
-        let send_on_enter = model.clone();
+        let keys = model.clone();
+        let edited = model.clone();
+        let released = model.clone();
+        let pressed = model.clone();
+        let left = model.clone();
+        let (key_input, edit_input, release_input, press_input) = (
+            self.input.clone(),
+            self.input.clone(),
+            self.input.clone(),
+            self.input.clone(),
+        );
         let editing = mode == ComposerMode::Editing;
         let draft = text_input(
             TextRole::Body,
@@ -77,18 +184,74 @@ impl Component for Composer {
             model.draft_signal(),
         )
         .id("composer-input")
+        .controller(self.input.clone())
         .placeholder("Write a message")
         .caret_color(tokens.accent)
         .selection_color(tokens.accent_line)
         .flex(1.0)
+        .on_input(move |event: TextInputEvent| {
+            // The edit has not been applied yet. It happens at the caret,
+            // so what stands behind the caret stays: the caret will be
+            // that far from the end of the new text. A key that deletes
+            // forward is off by what it deleted; its release, which reads
+            // the caret itself, puts that right.
+            let Ok(selection) = edit_input.selection() else {
+                return;
+            };
+            let behind = event
+                .old_value()
+                .len()
+                .saturating_sub(selection.range().end);
+            let text = event.new_value();
+            follow_mention(&edited, text, text.len().saturating_sub(behind));
+        })
+        // The key has done what it does: the caret is where it left it.
+        .on_key_up(move |_: KeyboardEvent| follow_caret(&released, &release_input))
+        // A press in the text puts the caret somewhere else.
+        .on_click(move |_: MouseEvent| follow_caret(&pressed, &press_input))
+        // The keyboard went elsewhere: the keys are no longer the list's.
+        .on_blur(move || {
+            if left.mention_now().is_some() {
+                left.dispatch(Command::SetMentionQuery(None));
+            }
+        })
         .on_key_down(move |event: KeyboardEvent| {
+            // While the list of names shows, these keys are the list's.
+            let listed = keys
+                .mention_now()
+                .is_some_and(|picker| !picker.rows.is_empty());
+            if listed && !event.composing {
+                let taken = match event.key.as_str() {
+                    "ArrowDown" => {
+                        keys.dispatch(Command::MoveMention(1));
+                        true
+                    }
+                    "ArrowUp" => {
+                        keys.dispatch(Command::MoveMention(-1));
+                        true
+                    }
+                    "Enter" | "Tab" => {
+                        pick_mention(&keys, &key_input, None);
+                        true
+                    }
+                    "Escape" => {
+                        keys.dispatch(Command::CloseMentions);
+                        true
+                    }
+                    _ => false,
+                };
+                if taken {
+                    event.prevent_default();
+                    return;
+                }
+            }
             if event.key == "Enter" && !event.shift {
                 event.prevent_default();
-                send_on_enter.dispatch(Command::SendDraft);
+                keys.dispatch(Command::SendDraft);
             } else if event.key == "Escape" {
                 // Out of an edit or an answer; the plain composer has
                 // nothing to leave.
-                send_on_enter.dispatch(if editing {
+                keys.dispatch(if editing {
                     Command::CancelEdit
                 } else {
                     Command::CancelReply
@@ -96,6 +259,7 @@ impl Component for Composer {
             }
         });
 
+        let send = model.clone();
         let field = surfaced!(
             Row::new()
                 .id("composer")
@@ -122,16 +286,21 @@ impl Component for Composer {
                 .rounded(tokens.send.radius)
                 .background(tokens.send.fill)
                 .cursor(CursorIcon::Pointer)
-                .on_click(move |_: MouseEvent| model.dispatch(Command::SendDraft))
+                .on_click(move |_: MouseEvent| send.dispatch(Command::SendDraft))
                 .child(icon(Icon::Send, 16.0, tokens.on_accent))
                 // A file still on its way holds the message back.
                 .opacity(if can_send { 1.0 } else { 0.45 })
                 .class(if can_send { "ready" } else { "inert" }),
         );
 
-        let column = Column::new()
-            .width(FILL)
-            .padding_custom(Padding::new().top(2.0).right(16.0).bottom(16.0).left(16.0));
+        let (top, side, bottom) = MARGIN;
+        let column = Column::new().width(FILL).padding_custom(
+            Padding::new()
+                .top(top)
+                .right(side)
+                .bottom(bottom)
+                .left(side),
+        );
         // The files of the message stand between the bar and the field.
         let field: Element = if uploads.is_empty() {
             field.into()
@@ -151,62 +320,169 @@ impl Component for Composer {
                 .child(field)
                 .into()
         };
-        let (glyph, label, quote, way_out) = match &mode {
-            ComposerMode::Writing => return column.child(field),
-            ComposerMode::Replying(reply) => (
-                Icon::Reply,
-                format!("Replying to {}", reply.author),
-                reply.excerpt.clone(),
-                Command::CancelReply,
-            ),
-            ComposerMode::Editing => (
-                Icon::Edit,
-                "Editing your message".to_owned(),
-                String::new(),
-                Command::CancelEdit,
-            ),
+        let column = match &mode {
+            ComposerMode::Writing => column.child(field),
+            ComposerMode::Replying(reply) => column
+                .child(mode_bar(
+                    &tokens,
+                    &model,
+                    Icon::Reply,
+                    (&format!("Replying to {}", reply.author), &reply.excerpt),
+                    Command::CancelReply,
+                ))
+                .child(field),
+            ComposerMode::Editing => column
+                .child(mode_bar(
+                    &tokens,
+                    &model,
+                    Icon::Edit,
+                    ("Editing your message", ""),
+                    Command::CancelEdit,
+                ))
+                .child(field),
         };
-        let close = ctx.props::<ShellModel>().clone();
-        column
-            .child(
-                Row::new()
-                    .id("composer-mode")
-                    .width(FILL)
-                    .height(MODE_BAR)
-                    .padding_custom(Padding::new().left(12.0).right(4.0))
-                    .spacing(8.0)
-                    .align_items(Alignment::Center)
-                    .child(icon(glyph, 14.0, tokens.text_muted))
-                    .child(
-                        text(TextRole::CaptionStrong, tokens.text_secondary, &label)
-                            .id("composer-mode-label"),
-                    )
-                    .child(
-                        text(TextRole::Caption, tokens.text_muted, &quote)
-                            .text_overflow(TextOverflow::Elipsis)
-                            .flex(1.0),
-                    )
-                    .child(Spacer::new().width(4.0))
-                    .child(
-                        icon_button(
-                            Icon::Close,
-                            12.0,
-                            tokens.text_muted,
-                            (22.0, 22.0),
-                            6.0,
-                            tokens.tile.fill,
-                        )
-                        .id("composer-mode-cancel")
-                        .on_click(close.command(way_out)),
-                    ),
+        // The list of names stands above the composer, over the messages:
+        // it takes no room of its own, so nothing moves when it shows.
+        let stack = Stack::new().width(FILL).overflow_visible().child(column);
+        match mention {
+            Some(picker) => stack.child(mention_list(&tokens, &model, &self.input, &picker)),
+            None => stack,
+        }
+    }
+}
+
+/// The bar above the field: what the composer answers or edits, and the
+/// cross that gives it up.
+fn mode_bar(
+    tokens: &Tokens,
+    model: &ShellModel,
+    glyph: Icon,
+    (label, quote): (&str, &str),
+    way_out: Command,
+) -> Row {
+    Row::new()
+        .id("composer-mode")
+        .width(FILL)
+        .height(MODE_BAR)
+        .padding_custom(Padding::new().left(12.0).right(4.0))
+        .spacing(8.0)
+        .align_items(Alignment::Center)
+        .child(icon(glyph, 14.0, tokens.text_muted))
+        .child(
+            text(TextRole::CaptionStrong, tokens.text_secondary, label).id("composer-mode-label"),
+        )
+        .child(
+            text(TextRole::Caption, tokens.text_muted, quote)
+                .text_overflow(TextOverflow::Elipsis)
+                .flex(1.0),
+        )
+        .child(Spacer::new().width(4.0))
+        .child(
+            icon_button(
+                Icon::Close,
+                12.0,
+                tokens.text_muted,
+                (22.0, 22.0),
+                6.0,
+                tokens.tile.fill,
             )
-            .child(field)
+            .id("composer-mode-cancel")
+            .on_click(model.command(way_out)),
+        )
+}
+
+/// The list of names, on the glass of a menu, with its bottom edge a
+/// little above the composer.
+fn mention_list(
+    tokens: &Tokens,
+    model: &ShellModel,
+    input: &TextInputController,
+    picker: &MentionPicker,
+) -> Stack {
+    let mut rows = Column::new()
+        .width(FILL)
+        .height(FILL)
+        .padding(MENTIONS_PADDING);
+    for (index, row) in picker.rows.iter().enumerate() {
+        rows = rows.child(mention_row(
+            tokens,
+            model,
+            input,
+            (index, row),
+            index == picker.selected,
+        ));
+    }
+    let height = picker.rows.len() as f32 * MENTION_ROW + MENTIONS_PADDING * 2.0;
+    glass(&tokens.menu, rows)
+        .id("mention-list")
+        .absolute(
+            MARGIN.1,
+            -(height + MENTIONS_GAP - MARGIN.0),
+            MENTIONS_WIDTH,
+            height,
+        )
+        // A press on the list leaves the keyboard where it is: in the
+        // text field, whose mention the list is for.
+        .focusable(false)
+        // A press inside the list is not a press on what lies under it.
+        .on_click(|event: MouseEvent| event.stop_propagation())
+}
+
+/// One name of the list: who it is, and beside the name what tells two of
+/// the same name apart. The chosen row is lit.
+fn mention_row(
+    tokens: &Tokens,
+    model: &ShellModel,
+    input: &TextInputController,
+    (index, row): (usize, &MentionRow),
+    chosen: bool,
+) -> Row {
+    let hover = tokens.row_hover.fill;
+    let (model, input) = (model.clone(), input.clone());
+    let picture: Element = match &row.avatar {
+        Some(picture) => avatar(tokens, picture, AvatarLook::plain(24.0)).into(),
+        None => Row::new()
+            .size(24.0, 24.0)
+            .align_items(Alignment::Center)
+            .justify(Justify::Center)
+            .child(icon(Icon::Members, 16.0, tokens.text_secondary))
+            .into(),
+    };
+    let entry = Row::new()
+        .id(format!("mention-row-{index}"))
+        .class("mention-row")
+        .width(FILL)
+        .height(MENTION_ROW)
+        .padding_horizontal(8.0)
+        .spacing(10.0)
+        .rounded(tokens.row_hover.radius)
+        .align_items(Alignment::Center)
+        .cursor(CursorIcon::Pointer)
+        .focusable(false)
+        .hovered(move |style| style.background(hover))
+        .on_click(move |event: MouseEvent| {
+            event.stop_propagation();
+            pick_mention(&model, &input, Some(index));
+        })
+        .child(picture)
+        .child(
+            text(TextRole::Label, tokens.text, &row.name).id(format!("mention-row-{index}-name")),
+        )
+        .child(
+            text(TextRole::Caption, tokens.text_muted, &row.detail)
+                .text_overflow(TextOverflow::Elipsis)
+                .flex(1.0),
+        );
+    if chosen {
+        surfaced!(entry, tokens.row_selected).class("chosen")
+    } else {
+        entry
     }
 }
 
 /// A file attached to the message being written: its name, how far the
 /// party has it, and the cross that takes it off.
-fn upload_chip(tokens: &crate::theme::Tokens, model: &ShellModel, upload: &Upload) -> Row {
+fn upload_chip(tokens: &Tokens, model: &ShellModel, upload: &Upload) -> Row {
     let detail = match upload.state {
         Transfer::Idle | Transfer::Done => upload.size.clone(),
         Transfer::Running(percent) => format!("{percent}%"),

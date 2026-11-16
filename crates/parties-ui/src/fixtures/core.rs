@@ -395,6 +395,10 @@ impl FixtureCore {
             Command::RemoveUpload(id) => state.chat.uploads.retain(|upload| upload.id != id),
             Command::DownloadAttachment(id) => chat::download(state, id),
             Command::CancelDownload(id) => chat::cancel_download(state, id),
+            Command::SetMentionQuery(query) => chat::set_mention(state, query),
+            Command::MoveMention(by) => chat::move_mention(state, by),
+            Command::PickMention(place) => chat::pick_mention(state, place),
+            Command::CloseMentions => chat::close_mentions(state),
             Command::RetryParty(party) => retry_party(state, party),
             Command::JoinWithCode => {
                 let code = state.home.join_code.clone();
@@ -468,6 +472,7 @@ impl FixtureCore {
         self.parked_chats.insert(previous.channel, previous);
         // A draft belongs to the channel it was typed in; the fixture drops it.
         state.draft.clear();
+        state.mention = None;
     }
 
     fn send_draft(&mut self, state: &mut ShellState) {

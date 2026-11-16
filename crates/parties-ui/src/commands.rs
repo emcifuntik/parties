@@ -10,9 +10,9 @@ use parties_perm::Permissions;
 use crate::{
     model::{
         AdminChannel, AppSwitch, AuditFilter, ChannelId, CodeFilter, CodecChoice, HotkeyAction,
-        InputMode, KeyHome, ListField, MemberFilter, MessageId, OverrideState, PartyId,
-        PartySettingsPage, Presence, ReactionKind, RestoreMethod, RoleColor, RoleId, RoomId,
-        SettingsPage, ShareKind, StreamSource, UpdateChannel, UserId, View,
+        InputMode, KeyHome, ListField, MemberFilter, MentionQuery, MessageId, OverrideState,
+        PartyId, PartySettingsPage, Presence, ReactionKind, RestoreMethod, RoleColor, RoleId,
+        RoomId, SettingsPage, ShareKind, StreamSource, UpdateChannel, UserId, View,
     },
     theme::LightId,
 };
@@ -67,6 +67,19 @@ pub enum Command {
     DownloadAttachment(u64),
     /// Stop saving a file.
     CancelDownload(u64),
+    /// The composer is writing a mention: the `@` and what was typed behind
+    /// it, up to the caret. `None` when the text at the caret is no mention
+    /// any more. The composer sends it when that changed, not with every
+    /// key.
+    SetMentionQuery(Option<MentionQuery>),
+    /// Move the choice of the mention list one row up (a negative number)
+    /// or down.
+    MoveMention(i32),
+    /// Take a row of the mention list, by its place; `None` takes the
+    /// chosen one. Its name takes the place of what was typed.
+    PickMention(Option<usize>),
+    /// Close the mention list and leave the text as it is.
+    CloseMentions,
     /// Join a voice room, leaving the current one.
     JoinRoom(RoomId),
     /// Leave the current voice room.

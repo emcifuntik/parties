@@ -47,6 +47,9 @@ pub(crate) const MENU_RULE: f32 = 9.0;
 const MENU_OFFSET: (f32, f32) = (26.0, 16.0);
 /// Width of the menu of a channel.
 const CHANNEL_MENU_WIDTH: f32 = 200.0;
+/// Height of the count of unread mentions on a channel row, which is as
+/// wide when the count has one digit.
+const MENTION_BADGE: f32 = 18.0;
 
 pub(crate) struct ChannelList {
     /// The button in the header: trigger and anchor of the party menu.
@@ -670,7 +673,7 @@ fn text_channel(
             tokens.accent,
             text(TextRole::Label, tokens.text, &channel.name),
         )
-    } else if channel.unread {
+    } else if channel.unread || channel.mentions > 0 {
         (
             tokens.text,
             text(TextRole::LabelStrong, tokens.text, &channel.name),
@@ -687,7 +690,11 @@ fn text_channel(
         .height(ROW)
         .padding_custom(
             Padding::new()
-                .right(if channel.unread { 10.0 } else { 8.0 })
+                .right(if channel.unread && channel.mentions == 0 {
+                    10.0
+                } else {
+                    8.0
+                })
                 .left(8.0),
         )
         .spacing(8.0)
@@ -698,8 +705,31 @@ fn text_channel(
         .child(icon(Icon::Hash, 16.0, icon_color))
         .child(name)
         .child(Spacer::new().flex(1.0));
-    if channel.unread {
-        row = row.child(Rect::new(8.0, 8.0).rounded(4.0).background(tokens.accent));
+    // The number of unread mentions takes the place of the dot.
+    if let Some(count) = channel.mention_badge() {
+        row = row.child(
+            Row::new()
+                .id(format!("channel-{}-mentions", channel.id.0))
+                .class("mention-badge")
+                .height(MENTION_BADGE)
+                .min_width(MENTION_BADGE)
+                .padding_horizontal(5.0)
+                .align_items(Alignment::Center)
+                .justify(Justify::Center)
+                .rounded(MENTION_BADGE / 2.0)
+                .background(tokens.accent)
+                .child(
+                    text(TextRole::MicroStrong, tokens.on_accent, &count)
+                        .id(format!("channel-{}-mentions-count", channel.id.0)),
+                ),
+        );
+    } else if channel.unread {
+        row = row.child(
+            Rect::new(8.0, 8.0)
+                .rounded(4.0)
+                .background(tokens.accent)
+                .id(format!("channel-{}-unread", channel.id.0)),
+        );
     }
     if let Some(anchor) = anchor {
         row = row.ref_element(anchor.clone());

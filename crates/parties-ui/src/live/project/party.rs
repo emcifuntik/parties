@@ -149,14 +149,18 @@ impl<'a> PartyView<'a> {
         self.data
             .channels_of(ChannelKind::Text)
             .into_iter()
-            .map(|channel| TextChannel {
-                id: ChannelId(channel.id),
-                name: channel.name.clone(),
-                unread: self
-                    .data
-                    .read_states
-                    .get(channel.id)
-                    .is_some_and(|marker| marker.last_message_id > marker.last_read_id),
+            .map(|channel| {
+                let marker = self.data.read_states.get(channel.id);
+                TextChannel {
+                    id: ChannelId(channel.id),
+                    name: channel.name.clone(),
+                    unread: marker
+                        .is_some_and(|marker| marker.last_message_id > marker.last_read_id),
+                    // The engine keeps the count current from the events
+                    // of the party, for a chat that is open and for one
+                    // that is not.
+                    mentions: marker.map_or(0, |marker| marker.mention_count),
+                }
             })
             .collect()
     }

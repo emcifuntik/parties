@@ -221,10 +221,19 @@ fn message(
     for attachment in &entry.attachments {
         body = body.child(Row::new().padding_top(5.0).child(match attachment {
             Attachment::Image {
+                id,
                 name,
                 size,
                 picture,
-            } => image_attachment(tokens, name, size, picture.as_ref()),
+                download,
+            } => image_attachment(
+                tokens,
+                model,
+                *id,
+                (name, size),
+                picture.as_ref(),
+                *download,
+            ),
             Attachment::File {
                 id,
                 name,
@@ -287,10 +296,19 @@ fn message(
     if entry.delivery == Delivery::Sending {
         block = block.opacity(0.6).class("sending");
     }
+    if entry.mentions_me {
+        block = block.class("mentions-me");
+    }
     if lit {
         block = block
             .class("highlighted")
             .background(tokens.row_selected.fill)
+            .rounded(RADIUS_CONTROL);
+    } else if entry.mentions_me {
+        // A message that names the user stands out of the rest, in the
+        // tint the user's own marks have.
+        block = block
+            .background(tokens.chip_mine.fill)
             .rounded(RADIUS_CONTROL);
     }
     if let Some(anchor) = anchor {
@@ -323,15 +341,50 @@ fn reply_reference(tokens: &Tokens, reply: &ReplyReference) -> Row {
         )
 }
 
-fn image_attachment(tokens: &Tokens, name: &str, size: &str, picture: Option<&Picture>) -> Column {
+/// A picture of a message: the picture in its frame, and under it what
+/// the file is. A press on either saves the file to this device, as the
+/// button of a file card does; while it is being saved a press stops that.
+fn image_attachment(
+    tokens: &Tokens,
+    model: &ShellModel,
+    id: u64,
+    (name, size): (&str, &str),
+    picture: Option<&Picture>,
+    download: Transfer,
+) -> Column {
     let (width, height) = IMAGE_PREVIEW;
+    let (detail, press) = match download {
+        Transfer::Idle => (size.to_owned(), Some(Command::DownloadAttachment(id))),
+        Transfer::Running(percent) => (
+            format!("{size} \u{b7} {percent}%"),
+            Some(Command::CancelDownload(id)),
+        ),
+        Transfer::Done => (format!("{size} \u{b7} on this device"), None),
+        Transfer::Failed => (
+            format!("{size} \u{b7} not saved"),
+            Some(Command::DownloadAttachment(id)),
+        ),
+    };
     let frame = Row::new()
+        .id(format!("attachment-{id}"))
         .class("image-attachment")
         .size(width, height)
         .rounded(RADIUS_CONTROL)
         .background(tokens.card.fill)
         .border_inside(1.0, tokens.image_border)
         .clip();
+    let frame = match &press {
+        Some(command) => frame
+            .cursor(CursorIcon::Pointer)
+            .on_click(model.command(command.clone())),
+        None => frame,
+    };
+    let frame = match download {
+        Transfer::Running(_) => frame.class("running"),
+        Transfer::Done => frame.class("done"),
+        Transfer::Failed => frame.class("failed"),
+        Transfer::Idle => frame,
+    };
     let frame = match picture {
         Some(picture) => frame.child(
             Image::from_source(
@@ -349,7 +402,10 @@ fn image_attachment(tokens: &Tokens, name: &str, size: &str, picture: Option<&Pi
             .align_items(Alignment::Center)
             .child(icon(Icon::Image, 14.0, tokens.text_muted))
             .child(text(TextRole::Control, tokens.text_secondary, name))
-            .child(text(TextRole::Caption, tokens.text_muted, size)),
+            .child(
+                text(TextRole::Caption, tokens.text_muted, &detail)
+                    .id(format!("attachment-{id}-detail")),
+            ),
     )
 }
 

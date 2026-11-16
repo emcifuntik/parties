@@ -365,6 +365,7 @@ impl AdminCore {
                 id,
                 name,
                 unread: false,
+                mentions: 0,
             });
             state.party_admin.stats.text_channels += 1;
             AdminChannel::Text(id)

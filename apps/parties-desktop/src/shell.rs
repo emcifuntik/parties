@@ -761,8 +761,8 @@ impl Inner {
         });
         let in_front = self.window.is_in_front();
         for happening in happenings {
-            if let Some(volume) = volume {
-                self.cues.play(facts::cue(happening), volume);
+            if let (Some(volume), Some(cue)) = (volume, facts::cue(happening)) {
+                self.cues.play(cue, volume);
             }
             if let Some(notification) = facts::notification(happening, wanted, in_front)
                 && let Err(error) = self.notifier.notify(&notification)

@@ -194,6 +194,18 @@ not in it yet. What the documents left open and the crate settles:
   section 3.3). A fetched picture is taken only when it has its hash, is the
   format it claims and states no more than 256 by 256 pixels; the engine
   reads headers and decodes nothing.
+- **An attachment that is shown in place** (the picture of an image in a
+  message) is fetched into memory on a download stream, with the checks of
+  a download: the announced size and hash are those of the record, not one
+  byte more is taken, and the bytes have the hash. Only a file of at most
+  8 MiB; each file once, by its hash, whatever the number of messages and
+  servers that carry it; two at a time, and never on one of the four file
+  streams an upload or a download waits for; a file the server did not
+  send is asked for again after a minute. The files are kept in a cache of
+  32 MiB and 256 files, least recently used first out, in memory only. The
+  engine fetches what it is asked for and nothing else, and does not look
+  at what the bytes are: which images are on show, and decoding them, is
+  the window's (section 6.4).
 - **What a server gets wrong in the chat** (a message or a page that breaks
   a rule of [03](03-protocol-v2.md), a picture or a download that is not
   what was asked for) is dropped and counted, and the connection stays; the
@@ -914,7 +926,15 @@ reply, the two reactions, copy, and for those who may: edit (one's own),
 pin and delete (one's own, or any for a moderator; deleting asks first).
 The composer does one thing at a time: it writes a new message, answers
 one (a bar above the field names it) or changes one (the draft is its
-text; sending saves the change, Escape gives it up). A line under the
+text; sending saves the change, Escape gives it up). Typing `@` opens a
+list of names above the field, over the messages: the members who can
+read the channel, the roles that may be mentioned and, for who may,
+"everyone"; what is typed behind the sign narrows it, the arrow keys move
+its choice, Enter, Tab or a press take a name, and Escape closes it. A
+name that was taken stands in the text as `@name` and is a mention; one
+that was typed by hand is text. A message that mentions the user is
+tinted, and a channel with unread mentions shows their number in place of
+its dot. A line under the
 messages says who is typing, a row above the first message loads the
 older ones, and a message the party did not take says so and offers to
 send it again. The paperclip attaches files to the message being written
@@ -922,16 +942,18 @@ send it again. The paperclip attaches files to the message being written
 far the party has it and a cross, and the message goes out once all of
 them arrived; files alone are a message. The card of a file in a message
 saves it to this device, shows how far that got, stops it, and asks again
-after it broke off. The system's file dialog is the shell's, and moving
+after it broke off. An image is drawn as a picture where its message is,
+248 by 140, with its name and size under it; a press on it saves the file
+as the button of a card does. The system's file dialog is the shell's, and moving
 the bytes is the core's. The pin and the magnifier of the header open a
 panel under themselves: the pinned messages, or a search field with what
 it found (Enter searches; the core asks the server, whose search is whole
 words). A press on a message of either list closes it and lights the
 message in the chat; scrolling to a message that is out of view is not
 built. The panel is part of the chat and not a popup, for the pictures in
-its rows. Not built yet in the chat: the emoji picker, mentions, opening
-an image, dropping files onto the window, and a list that draws only the
-rows in view.
+its rows. Not built yet in the chat: the emoji picker, looking at an
+image at its full size, dropping files onto the window, and a list that
+draws only the rows in view.
 
 #### Text rendering
 
@@ -1113,6 +1135,38 @@ has four parts, three of them pure:
 - **The ownership claim** of a new server is typed into the field of the
   join code: 64 hexadecimal digits are a claim token. It goes with one
   connect, leaves the field with that attempt, and is kept in no state.
+- **Mentions.** The text of the composer shows names; what goes out holds
+  the places the protocol writes ([03](03-protocol-v2.md) section 5.6) and
+  lists who is named. The window remembers who each name taken from the
+  list is, and turns the names that still stand in the text into places
+  when the message is sent; a name typed by hand stays text. The list is
+  made from what the session mirrors, with no request: the members whose
+  roles let them read the channel, the user aside, found by either of
+  their names whatever the case (the rule of the member search, which
+  does not fold marks: "e" does not find "é"); the roles anybody may
+  mention; and for who holds `MentionEveryone` in the channel every role
+  and "everyone". Eight rows, fifty names a message. The composer tells
+  the core which mention is being written only when that changed, so
+  typing that is no mention takes no turn. The count of unread mentions
+  of a channel and whether a message names the user are the engine's.
+- **The pictures of images.** An image of the chat on show is fetched by
+  itself and drawn as a picture: a file the party calls a PNG, a JPEG, a
+  GIF or a WebP, of at most 8 MiB, among the newest 48 images of the chat.
+  The engine fetches the file (section 2); the window reads from its bytes
+  what it is, decodes it off its own thread with the bounds 8192 pixels a
+  side and 128 MiB of pixels, one file at a time, turns it as its EXIF
+  says, cuts the middle to the shape of the frame and keeps a copy of at
+  most 496 by 280 pixels and 256 KiB. The window is given the copy, never
+  the file; it holds 96 copies, 24 MiB at most, and drops the ones that
+  were on show longest ago. Anything else is a file card: a file that is
+  no picture whatever it is called, one beyond a bound, one that failed to
+  decode. An animation is its first picture.
+- **What fetching by itself gives away.** The party sees which images a
+  member's window fetched, and when: that the chat was on show. It knows
+  already that the member receives the messages. Nothing is fetched for a
+  chat that is not what the window draws, nor in a window that is in the
+  tray or minimised; each file is fetched once. No setting turns it off
+  yet: the settings have no place for one.
 - **Streams are state, frames are not.** The room the user is in lists
   the streams the session mirrors (who shares what, what was announced,
   and for the user's own how many watch); every other room lists who
@@ -1280,8 +1334,8 @@ has four parts, three of them pure:
   (pictures on the graphics card, the sound of a stream, a second window
   for one, a camera chosen ahead of a share, the microphone and output
   tests, passkeys and hardware keys, reactions beyond the two the model
-  draws, previews of images, mentions) is listed in one table in the
-  documentation of the
+  draws, the pictures of images beyond the bounds) is listed in one table
+  in the documentation of the
   module, with the neutral value it shows. A list with no source does not
   open.
 - **The shell's part.** What is the platform shell's to do reaches it
@@ -1344,9 +1398,14 @@ implementations. What the table leaves open and the shell settles:
 - **Cues and notifications.** The shell follows the engine's state and
   plays the cues where the C++ client plays them, on an output of its own
   that is open only while a cue sounds, until the engine's audio plays
-  them. A notification is shown for someone joining the user's room and for
-  a stream going live, when its switch is on and the window is not in
-  front; a mention waits for the chat in the engine.
+  them. A notification is shown for someone joining the user's room, for
+  a stream going live and for a message that mentions the user, when its
+  switch is on and the window is not in front. A mention is read from the
+  unread markers of the engine: a channel whose count of unread mentions
+  rose while the session stayed signed in. The notification names the
+  channel and not the author, which the marker does not say; it has no
+  cue. Channels have no notification setting of their own yet, so there is
+  nothing for a mention to override.
 - **A key file** is, for now, the text file the backup step saves: the
   recovery phrase. Choosing it puts the words into the boxes of the phrase.
 - **Video.** The shell gives the engine the video of the machine (Windows

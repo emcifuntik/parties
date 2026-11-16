@@ -21,7 +21,7 @@
 //! | [`session`] | 08, 2; 02, 6; 03, 6 | One task per server connection; [`SessionHandle`], [`SessionReader`], [`ChangeStream`]. The task also sends and receives the session's voice datagrams, and publishes, subscribes and announces for its video |
 //! | [`state`] | 03, 5.3 and 5.5 | [`SessionState`]: the mirror of a server's state, with the streams of the user's room ([`VideoStream`]) and the user's shares ([`Share`]); [`Change`]; [`VoiceDiagnostics`] |
 //! | [`chat`] | 03, 5.6; 08, 2 | [`Chat`]: the window of an open chat, as rows ([`ChatMessage`]); what is typed, read and sent ([`NewMessage`], [`Delivery`], [`ChatError`]); [`ChatDiagnostics`] |
-//! | [`transfer`] | 03, 7 | [`Transfer`]: an upload or a download as a row, with its progress; [`NewUpload`], [`TransferError`] |
+//! | [`transfer`] | 03, 7 | [`Transfer`]: an upload or a download as a row, with its progress; [`NewUpload`], [`TransferError`]. [`transfer::inline`]: an attachment fetched into memory to be shown in place ([`InlineLookup`]), and the cache it is kept in |
 //! | [`pictures`] | 13, 3 | Profile pictures by hash: [`PictureLookup`], the cache of the engine, the checks of the user's own picture |
 //! | [`audio`] | 08, 2 and 4 | [`AudioControl`], which is [`Engine::audio`]: devices, settings, push-to-talk, members' volumes, the input meter. [`AudioHost`]: where the devices come from |
 //! | [`video`] | 08, 2 and 5; 03, 6.3 | [`VideoControl`], which is [`Engine::video`]: what can be shared, sharing and watching, the picture slots ([`VideoFrames`]). [`VideoHost`]: where sources and codecs come from. The pure parts: the state machine of a share, the subscriptions, the routing of frames |
@@ -93,6 +93,15 @@
 //! - **Pictures are asked for by hash.** [`SessionHandle::picture_of`]
 //!   answers at once with the bytes or "not yet"; [`Change::Picture`] says
 //!   when to ask again. The user's own picture is [`Engine::set_picture`].
+//! - **An attachment that is shown in place is fetched into memory.**
+//!   [`SessionHandle::inline_attachment`] answers at once with the file,
+//!   "not yet" or "not to be had"; [`Change::Inline`] says when to ask
+//!   again. Only a file of at most 8 MiB, each file once whatever the
+//!   number of messages and servers that carry it, two at a time and never
+//!   on a file stream an upload or a download of the user waits for, kept
+//!   in a cache of 32 MiB that drops what was asked for longest ago
+//!   ([`transfer::inline`]). The engine fetches only what it is asked for:
+//!   which attachments are on show is the caller's to know.
 //!
 //! # Voice
 //!
@@ -346,7 +355,9 @@
 //!   a retry may post it again. Holding a message back by the slow mode of
 //!   its channel before the server says so. Notifications, which are the
 //!   shell's.
-//! - Of files: previews and thumbnails; the media type of an upload, which
+//! - Of files: thumbnails. The protocol has none, so an image that is
+//!   shown in place is fetched whole ([`transfer::inline`]), and decoding
+//!   and scaling it is the caller's. The media type of an upload, which
 //!   the caller names and the server finds for itself.
 //! - Of pictures: decoding. The engine reads the header of a picture for
 //!   its format and size and hands out the file.
@@ -428,6 +439,7 @@ pub use state::{
     Change, ChangeBatch, ConnectionState, DisconnectReason, Removal, RemovalKind, Row,
     SessionState, Table, VoiceDiagnostics, VoiceIntent,
 };
+pub use transfer::inline::InlineLookup;
 pub use transfer::{
     NewUpload, Transfer, TransferError, TransferId, TransferKind, TransferStatus, UploadSource,
 };

@@ -44,6 +44,8 @@ pub const USER_TUXICK: UserId = UserId(1);
 pub const MESSAGE_SARA: MessageId = MessageId(3);
 /// The file attached to ivan's message in the fixture chat.
 pub const ATTACHMENT_CAPTURE: u64 = 1;
+/// The picture attached to IceTroll's message in the fixture chat.
+pub const ATTACHMENT_SCOREBOARD: u64 = 2;
 
 /// Where the fixture finds pictures. The design's avatars are files that
 /// Pencil generated into the repository's `images/` folder; they are not
@@ -401,6 +403,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
             hidden: 21,
         },
         member_search: String::new(),
+        mention: None,
         members_panel_open: true,
         me: SelfState {
             user: USER_TUXICK,
@@ -908,6 +911,7 @@ fn text_channel(id: ChannelId, name: &str, unread: bool) -> TextChannel {
         id,
         name: name.to_owned(),
         unread,
+        mentions: 0,
     }
 }
 
@@ -926,6 +930,7 @@ fn message(id: u64, author: &str, avatar: &Avatar, time: &str, text: &str) -> Me
         edited: false,
         pinned: false,
         delivery: Delivery::Sent,
+        mentions_me: false,
     }
 }
 
@@ -943,9 +948,11 @@ fn clips_chat(
         ChatItem::from(Message {
             pinned: true,
             attachments: vec![Attachment::Image {
+                id: ATTACHMENT_SCOREBOARD,
                 name: "scoreboard-final.png".to_owned(),
                 size: "1.4 MB".to_owned(),
                 picture: pictures.load("graphite-scoreboard.png"),
+                download: Transfer::Idle,
             }],
             ..message(1, "IceTroll", ice_troll, "18:41", scoreboard)
         }),

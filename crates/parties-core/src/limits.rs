@@ -86,6 +86,16 @@
 //! | Sixteen pictures a request (the protocol) | The rest waits for the next request; one runs at a time |
 //! | [`MAX_MISSING_PICTURES`], [`PICTURE_RETRY_AFTER`] | A hash no picture came for is not asked for again for this long. Beyond the bound the entry that runs out first is forgotten |
 //!
+//! # Attachments shown in place
+//!
+//! | Bound | What happens when it is reached |
+//! |---|---|
+//! | [`MAX_INLINE_LEN`] | A longer attachment is not fetched into memory: [`InlineLookup::Unavailable`](crate::InlineLookup::Unavailable). It can still be downloaded to a path |
+//! | [`INLINE_CACHE_BYTES`], [`MAX_CACHED_INLINE`] | The files that were asked for longest ago are dropped. They are fetched again when asked for |
+//! | [`MAX_WANTED_INLINE`] | An attachment beyond it is not queued. It is asked for again with the next lookup |
+//! | [`MAX_ACTIVE_INLINE_FETCHES`] | The rest waits, in the order it was asked for. A fetch also waits while the uploads and downloads of the session use the file streams of the connection: they go first |
+//! | [`MAX_MISSING_INLINE`], [`INLINE_RETRY_AFTER`] | A file that did not come, or was not the bytes of its hash, is not asked for again for this long. Beyond the bound the entry that runs out first is forgotten |
+//!
 //! # Video
 //!
 //! The bounds of the pipelines themselves (the slot between capture and
@@ -330,7 +340,9 @@ pub const MAX_ACTIVE_UPLOADS: usize = 2;
 
 /// How many downloads of a session run at once. With the uploads that is
 /// the four file streams a connection may have
-/// (`docs/rust-rewrite/03-protocol-v2.md` section 9).
+/// (`docs/rust-rewrite/03-protocol-v2.md` section 9). A fetch into memory
+/// ([`MAX_ACTIVE_INLINE_FETCHES`]) takes one of the four as well: an
+/// upload or a download that finds all four taken waits for one.
 pub const MAX_ACTIVE_DOWNLOADS: usize = 2;
 
 /// How many uploads a session has that no message was sent with: the
@@ -374,6 +386,37 @@ pub const MAX_MISSING_PICTURES: usize = 256;
 
 /// How long a hash no picture came for is not asked for again.
 pub const PICTURE_RETRY_AFTER: Duration = Duration::from_secs(60);
+
+// ---------------------------------------------------------------------
+// Attachments shown in place
+// ---------------------------------------------------------------------
+
+/// The longest attachment that is fetched into memory to be shown where
+/// its message is ([`SessionHandle::inline_attachment`](crate::SessionHandle::inline_attachment)):
+/// a photograph of a phone and a screenshot of a large screen fit, a video
+/// does not. The whole file is in memory while it arrives.
+pub const MAX_INLINE_LEN: u64 = 8 * 1024 * 1024;
+
+/// How many bytes of such attachments an engine keeps in memory: four of
+/// the longest, and some hundred screenshots.
+pub const INLINE_CACHE_BYTES: usize = 32 * 1024 * 1024;
+
+/// How many such attachments an engine keeps in memory.
+pub const MAX_CACHED_INLINE: usize = 256;
+
+/// How many attachments of one session wait to be fetched into memory.
+pub const MAX_WANTED_INLINE: usize = 64;
+
+/// How many attachments of one session are fetched into memory at once.
+/// Each takes one of the four file streams of the connection, and only one
+/// that no upload or download uses.
+pub const MAX_ACTIVE_INLINE_FETCHES: usize = 2;
+
+/// How many hashes an engine remembers no file came for.
+pub const MAX_MISSING_INLINE: usize = 256;
+
+/// How long an attachment that did not come is not asked for again.
+pub const INLINE_RETRY_AFTER: Duration = Duration::from_secs(60);
 
 // ---------------------------------------------------------------------
 // Video

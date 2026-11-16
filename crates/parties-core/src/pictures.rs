@@ -38,8 +38,10 @@ use tokio::time::Instant;
 use crate::engine::SessionId;
 use crate::error::RequestError;
 use crate::transfer::TransferError;
+use crate::transfer::inline::InlineStore;
 
-/// The SHA-512 of a picture: its name everywhere.
+/// The SHA-512 of a picture: its name everywhere. An attachment that is
+/// shown in place ([`crate::transfer::inline`]) is named the same way.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PictureHash([u8; PICTURE_HASH_LEN]);
 
@@ -369,6 +371,10 @@ impl PictureCache {
 /// plain data and is never held across an `await`.
 pub(crate) struct PictureStore {
     cache: Mutex<PictureCache>,
+    /// The attachments held in memory to be shown in place
+    /// ([`crate::transfer::inline`]): beside the profile pictures, because
+    /// a session's handle hands out both, and with a budget of their own.
+    pub(crate) inline: InlineStore,
 }
 
 impl PictureStore {
@@ -380,6 +386,7 @@ impl PictureStore {
                 MAX_CACHED_PICTURES,
                 MAX_MISSING_PICTURES,
             )),
+            inline: InlineStore::new(),
         }
     }
 

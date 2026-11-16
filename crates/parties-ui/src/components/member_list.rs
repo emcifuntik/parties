@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{
     commands::Command,
-    model::{Member, MemberGroup, Presence},
+    model::{Member, MemberGroup, Presence, name_matches},
     theme::{
         TextRole, Tokens,
         metrics::PANEL_PADDING,
@@ -53,7 +53,7 @@ impl Component for MemberList {
             let shown: Vec<&Member> = group
                 .members
                 .iter()
-                .filter(|member| query.is_empty() || member.name.to_lowercase().contains(&query))
+                .filter(|member| name_matches(&member.name, &query))
                 .collect();
             if shown.is_empty() {
                 continue;

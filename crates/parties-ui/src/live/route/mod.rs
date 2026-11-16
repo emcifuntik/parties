@@ -23,7 +23,9 @@ use parties_proto::v2::{self, ChannelKind};
 use parties_store::Settings;
 use parties_store::settings as stored;
 
-pub use self::chat::{chat_changed, chat_upkeep, in_view, wanted_chat};
+pub use self::chat::{
+    chat_changed, chat_upkeep, in_view, kept_mentions, wanted_chat, wanted_previews, written,
+};
 pub use self::lookup::{join_upkeep, parties_watched, wanted_lookup, watch_effect};
 pub use self::settle::{sessions_changed, settle};
 pub use self::video::{
@@ -1299,7 +1301,11 @@ pub fn route(
         | Command::AttachFile
         | Command::RemoveUpload(_)
         | Command::DownloadAttachment(_)
-        | Command::CancelDownload(_) => chat::route(view, sources, command, now_ms),
+        | Command::CancelDownload(_)
+        | Command::SetMentionQuery(_)
+        | Command::MoveMention(_)
+        | Command::PickMention(_)
+        | Command::CloseMentions => chat::route(view, sources, command, now_ms),
         Command::SetLight(light) => save(sources, |settings| {
             settings.appearance.light = stored_light(light);
         }),

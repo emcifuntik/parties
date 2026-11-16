@@ -9,21 +9,59 @@
 //! is. The one thing read in it is the place of a mention, which the
 //! protocol writes `<@id>` so that a client can show the name the member
 //! has now.
+//!
+//! # Mentions
+//!
+//! A mention is what the lists of a message say (`v2::Mentions`); the
+//! text only holds its place, `<@id>` for a member and `<@&id>` for a
+//! role. "Everyone" has no place in the text: the composer writes
+//! [`EVERYONE_TEXT`] there, as text. The window shows a place as `@name`
+//! ([`shown_text`]), offers who can be named in a channel
+//! ([`mention_rows`]), and turns a message that is being changed back
+//! into what the composer shows ([`composed`]).
+//!
+//! # Pictures
+//!
+//! A file of a message that says it is an image, and is short enough
+//! ([`preview_candidate`]), is drawn as a picture once the driver has made
+//! a small copy of it ([`Previews`](super::super::source::Previews)); until
+//! then its frame is empty, and a file that turned out to be no picture is
+//! a file card like any other file. Only the newest images of a chat are
+//! candidates ([`preview_hashes`]).
 
-use parties_core::{ChatMessage, ChatReaction, Delivery as Sent, TransferKind, TransferStatus};
+use std::collections::BTreeSet;
+
+use parties_core::{
+    ChatMessage, ChatReaction, Delivery as Sent, PictureHash, TransferKind, TransferStatus,
+};
 use parties_perm::Permissions;
 use parties_proto::v2::{self, ChannelKind, system_notice};
 
+use super::super::effect::Draft;
+use super::super::limits::{MAX_PREVIEW_FILE_BYTES, MAX_SHOWN_PREVIEWS};
 use super::super::source::{ChatData, PartyData, Sources, TransferData};
 use super::super::text;
-use super::super::view::{Drawer, ViewState};
+use super::super::view::{Drawer, Picked, ViewState};
 use super::admin::resolve;
 use super::party::PartyView;
 use crate::model::{
-    Attachment, Avatar, ChannelId, Chat, ChatDrawer, ChatItem, ChatSearch, Delivery, Message,
-    MessageId, MessageSummary, Reaction, ReactionKind, ReplyDraft, ReplyReference, SystemLine,
-    SystemPart, Transfer, Upload,
+    Attachment, Avatar, ChannelId, Chat, ChatDrawer, ChatItem, ChatSearch, Delivery, MentionPicker,
+    MentionRow, MentionTarget, Message, MessageId, MessageSummary, Reaction, ReactionKind,
+    ReplyDraft, ReplyReference, RoleId, SystemLine, SystemPart, Transfer, Upload, UserId,
+    mention_order, name_matches,
 };
+
+/// What a mention of everyone reads in the text of a message. The
+/// protocol gives it no place of its own: the flag of the message is what
+/// notifies.
+pub(in crate::live) const EVERYONE_TEXT: &str = "@everyone";
+
+/// The media types whose files the window shows as pictures: the ones a
+/// server finds in the content of a file, and the ones the window can
+/// decode. What the file really is, is read from its bytes once they are
+/// here.
+pub(in crate::live) const PREVIEW_MEDIA_TYPES: [&str; 4] =
+    ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
 /// The emoji of the two reactions the window knows.
 pub(in crate::live) const THUMBS_UP: &str = "\u{1f44d}";
@@ -122,30 +160,39 @@ pub(in crate::live) fn author_name(data: &PartyData, user_id: u64) -> String {
 /// session does not mirror, and anything that only looks like one, stays
 /// as it was written.
 pub(in crate::live) fn shown_text(text: &str, data: &PartyData) -> String {
+    named_places(text, data).0
+}
+
+/// [`shown_text`], and who each place it gave a name stands for, in the
+/// order of the text.
+fn named_places(text: &str, data: &PartyData) -> (String, Vec<(MentionTarget, String)>) {
     let mut shown = String::with_capacity(text.len());
+    let mut places = Vec::new();
     let mut rest = text;
     while let Some(at) = rest.find("<@") {
         let (before, mention) = rest.split_at(at);
         shown.push_str(before);
         let named = mention.find('>').and_then(|end| {
             let inside = &mention[2..end];
-            let name = match inside.strip_prefix('&') {
+            let (target, name) = match inside.strip_prefix('&') {
                 Some(role) => {
                     let id: u64 = role.parse().ok()?;
-                    data.roles.get(id).map(|role| role.name.as_str())
+                    let role = data.roles.get(id)?;
+                    (MentionTarget::Role(RoleId(id)), role.name.as_str())
                 }
                 None => {
                     let id: u64 = inside.parse().ok()?;
-                    Some(data.member_name(id))
+                    (MentionTarget::Member(UserId(id)), data.member_name(id))
                 }
-            }
-            .filter(|name| !name.is_empty())?;
-            Some((name, end + 1))
+            };
+            (!name.is_empty()).then_some((target, name, end + 1))
         });
         match named {
-            Some((name, len)) => {
+            Some((target, name, len)) => {
+                let from = shown.len();
                 shown.push('@');
                 shown.push_str(name);
+                places.push((target, shown[from..].to_owned()));
                 rest = &mention[len..];
             }
             None => {
@@ -155,7 +202,215 @@ pub(in crate::live) fn shown_text(text: &str, data: &PartyData) -> String {
         }
     }
     shown.push_str(rest);
-    shown
+    (shown, places)
+}
+
+/// A message of the user as the composer shows it while it is changed:
+/// its text with names in the places of its mentions, and for each name
+/// who it stands for, so that the text that goes back names the same
+/// members. A place whose member the message did not list is kept as a
+/// place and notifies nobody, as before.
+pub(in crate::live) fn composed(message: &ChatMessage, data: &PartyData) -> Draft {
+    let (text, places) = named_places(&message.text, data);
+    let mut picked: Vec<Picked> = Vec::new();
+    for (target, name) in places {
+        let notify = match target {
+            MentionTarget::Member(UserId(id)) => message.mentions.user_ids.contains(&id),
+            MentionTarget::Role(RoleId(id)) => message.mentions.role_ids.contains(&id),
+            MentionTarget::Everyone => message.mentions.everyone,
+        };
+        if !picked
+            .iter()
+            .any(|pick| pick.target == target && pick.text == name)
+        {
+            picked.push(Picked {
+                text: name,
+                target,
+                notify,
+            });
+        }
+    }
+    if message.mentions.everyone && message.text.contains(EVERYONE_TEXT) {
+        picked.push(Picked {
+            text: EVERYONE_TEXT.to_owned(),
+            target: MentionTarget::Everyone,
+            notify: true,
+        });
+    }
+    Draft { text, picked }
+}
+
+/// Who a mention in a channel can name, for what was typed behind the
+/// `@`: best first, at most as many as the list shows.
+///
+/// - The members who can read the channel, the user aside: found by the
+///   name they go by in the party and by the name they gave themselves,
+///   whatever the case ([`name_matches`]).
+/// - The roles: the ones anybody may mention, and every role for who may
+///   mention everyone (`MentionEveryone`, as the party's gate has it).
+/// - Everyone, for who may mention everyone.
+///
+/// The permissions are a preview from what the session mirrors: the party
+/// decides when the message arrives.
+pub(in crate::live) fn mention_rows(
+    data: &PartyData,
+    channel: u64,
+    typed: &str,
+    now_ms: i64,
+) -> Vec<MentionRow> {
+    let typed = typed.to_lowercase();
+    let room = data.channels.get(channel).map(|row| &**row);
+    let mut rows = Vec::new();
+
+    let mut members: Vec<&v2::Member> = data
+        .members
+        .values()
+        .map(|member| &**member)
+        .filter(|member| member.user_id != data.user_id)
+        .filter(|member| {
+            let name = PartyData::name_of(member);
+            !name.is_empty()
+                && (name_matches(name, &typed) || name_matches(&member.display_name, &typed))
+        })
+        .collect();
+    members.sort_by_key(|member| {
+        (
+            mention_order(PartyData::name_of(member), &typed),
+            member.user_id,
+        )
+    });
+    for member in members {
+        if rows.len() >= MentionPicker::MAX_ROWS {
+            return rows;
+        }
+        // Resolved only for who the text found, best first, until the
+        // list is full: not for the whole party with every key.
+        if !resolve(data, member, room, now_ms).contains(Permissions::VIEW_CHANNEL) {
+            continue;
+        }
+        let name = PartyData::name_of(member);
+        rows.push(MentionRow {
+            target: MentionTarget::Member(UserId(member.user_id)),
+            name: name.to_owned(),
+            detail: if member.nickname.is_empty() || member.nickname == member.display_name {
+                String::new()
+            } else {
+                member.display_name.clone()
+            },
+            avatar: Some(data.avatar(member.user_id, name)),
+        });
+    }
+
+    let whole = chat_permissions(data, channel, now_ms).contains(Permissions::MENTION_EVERYONE);
+    let mut roles: Vec<&v2::Role> = data
+        .roles
+        .values()
+        .map(|role| &**role)
+        .filter(|role| {
+            role.id != data.everyone_role_id
+                && (role.mentionable || whole)
+                && !role.name.is_empty()
+                && name_matches(&role.name, &typed)
+        })
+        .collect();
+    roles.sort_by_key(|role| (mention_order(&role.name, &typed), role.id));
+    for role in roles {
+        if rows.len() >= MentionPicker::MAX_ROWS {
+            return rows;
+        }
+        rows.push(MentionRow {
+            target: MentionTarget::Role(RoleId(role.id)),
+            name: role.name.clone(),
+            detail: "Role".to_owned(),
+            avatar: None,
+        });
+    }
+
+    let everyone = &EVERYONE_TEXT[1..];
+    if whole && rows.len() < MentionPicker::MAX_ROWS && name_matches(everyone, &typed) {
+        rows.push(MentionRow {
+            target: MentionTarget::Everyone,
+            name: everyone.to_owned(),
+            detail: "Everyone in this channel".to_owned(),
+            avatar: None,
+        });
+    }
+    rows
+}
+
+/// The hash a file of a message is known by when the window may show it
+/// as a picture: it says it is an image of a kind the window decodes, it
+/// is not longer than the window fetches by itself, and its record names
+/// a file. What the server says about the file decides only whether it is
+/// fetched; what it is, is read from its bytes.
+pub(in crate::live) fn preview_candidate(attachment: &v2::Attachment) -> Option<PictureHash> {
+    let image = PREVIEW_MEDIA_TYPES.contains(&attachment.media_type.as_str());
+    let fits = attachment.size != 0 && attachment.size <= MAX_PREVIEW_FILE_BYTES;
+    (image && fits && attachment.id != 0)
+        .then(|| PictureHash::from_slice(&attachment.sha512))
+        .flatten()
+}
+
+/// The images of a chat that are shown as pictures, newest first, each
+/// file once: at most [`MAX_SHOWN_PREVIEWS`].
+pub(in crate::live) fn preview_files(chat: &ChatData) -> Vec<(PictureHash, &v2::Attachment)> {
+    let mut seen = BTreeSet::new();
+    chat.newest_first()
+        .flat_map(|row| &row.attachments)
+        .filter_map(|file| Some((preview_candidate(file)?, file)))
+        .filter(|(hash, _)| seen.insert(*hash))
+        .take(MAX_SHOWN_PREVIEWS)
+        .collect()
+}
+
+/// The hashes of [`preview_files`].
+fn preview_hashes(chat: &ChatData) -> BTreeSet<PictureHash> {
+    preview_files(chat)
+        .into_iter()
+        .map(|(hash, _)| hash)
+        .collect()
+}
+
+/// A file of a message as the panel draws it: a picture when it is one of
+/// the images that are shown (`shown`) and its picture is there or on its
+/// way; a file card otherwise.
+fn attachment_row(
+    data: &PartyData,
+    attachment: &v2::Attachment,
+    shown: &BTreeSet<PictureHash>,
+) -> Attachment {
+    let id = attachment.id;
+    let name = attachment.name.clone();
+    let size = text::size(attachment.size);
+    let download = download_of(data, id).map_or(Transfer::Idle, transfer_state);
+    let picture = preview_candidate(attachment)
+        .filter(|hash| shown.contains(hash))
+        .map(|hash| data.previews.get(&hash));
+    match picture {
+        // On its way: the frame is there, so that nothing moves when the
+        // picture arrives.
+        Some(None) => Attachment::Image {
+            id,
+            name,
+            size,
+            picture: None,
+            download,
+        },
+        Some(Some(Some(picture))) => Attachment::Image {
+            id,
+            name,
+            size,
+            picture: Some(picture.clone()),
+            download,
+        },
+        // No image, too long, too old, or not what it said it was.
+        None | Some(Some(None)) => Attachment::File {
+            id,
+            name,
+            size,
+            download,
+        },
+    }
 }
 
 /// How far a file is, as the window says it.
@@ -291,8 +546,9 @@ fn reply_reference(data: &PartyData, reply: &v2::ReplyReference) -> ReplyReferen
     }
 }
 
-/// One message of the window as the panel draws it.
-fn message_row(data: &PartyData, message: &ChatMessage) -> Message {
+/// One message of the window as the panel draws it. `shown` are the
+/// images of the chat that are drawn as pictures.
+fn message_row(data: &PartyData, message: &ChatMessage, shown: &BTreeSet<PictureHash>) -> Message {
     let author = author_name(data, message.author_id);
     Message {
         id: MessageId(message.key.get()),
@@ -304,18 +560,10 @@ fn message_row(data: &PartyData, message: &ChatMessage) -> Message {
             .reply_to
             .as_ref()
             .map(|reply| reply_reference(data, reply)),
-        // Every file is a file card: the engine has no preview of an image
-        // without downloading it, and the window does not download what
-        // the user did not ask for.
         attachments: message
             .attachments
             .iter()
-            .map(|attachment| Attachment::File {
-                id: attachment.id,
-                name: attachment.name.clone(),
-                size: text::size(attachment.size),
-                download: download_of(data, attachment.id).map_or(Transfer::Idle, transfer_state),
-            })
+            .map(|attachment| attachment_row(data, attachment, shown))
             .collect(),
         reactions: shown_reactions(message)
             .map(|(kind, reaction)| Reaction {
@@ -332,6 +580,7 @@ fn message_row(data: &PartyData, message: &ChatMessage) -> Message {
             Sent::Sending => Delivery::Sending,
             Sent::Failed(_) => Delivery::Failed,
         },
+        mentions_me: message.mentions_me,
     }
 }
 
@@ -346,6 +595,7 @@ pub(in crate::live) fn items(
     now_ms: i64,
 ) -> Vec<ChatItem> {
     let mut items = Vec::with_capacity(chat.messages.len() + 4);
+    let shown = preview_hashes(chat);
     let mut day = None;
     let mut ruled = read_line.is_none();
     for message in chat.messages.values() {
@@ -354,7 +604,7 @@ pub(in crate::live) fn items(
                 Some(line) => ChatItem::System(line),
                 None => continue,
             },
-            None => ChatItem::from(message_row(data, message)),
+            None => ChatItem::from(message_row(data, message, &shown)),
         };
         let at = sent_at(message);
         if day != Some(text::day_of(at)) {
@@ -377,6 +627,25 @@ pub(in crate::live) fn items(
 }
 
 impl PartyView<'_> {
+    /// The mention the composer is writing, with who it finds in the
+    /// channel on show. A list the user closed finds nobody.
+    pub fn mention(&self) -> Option<MentionPicker> {
+        let ask = self.view.mention.as_ref()?;
+        let channel = self
+            .selected_channel()
+            .and_then(|id| self.data.channel(id, ChannelKind::Text))?;
+        let rows = if ask.closed {
+            Vec::new()
+        } else {
+            mention_rows(self.data, channel.id, &ask.query.text, self.now_ms)
+        };
+        Some(MentionPicker {
+            query: ask.query.clone(),
+            selected: ask.selected.min(rows.len().saturating_sub(1)),
+            rows,
+        })
+    }
+
     /// The chat panel: the channel it is on, and the window of its chat
     /// once the engine has opened it.
     pub fn chat(&self) -> Chat {

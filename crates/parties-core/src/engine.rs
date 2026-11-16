@@ -728,6 +728,15 @@ impl Engine {
         self.shared.pictures.usage()
     }
 
+    /// How many attachments the engine holds in memory to be shown in
+    /// place, and how many bytes they are. Both are bounded
+    /// ([`MAX_CACHED_INLINE`](crate::limits::MAX_CACHED_INLINE),
+    /// [`INLINE_CACHE_BYTES`](crate::limits::INLINE_CACHE_BYTES)).
+    #[must_use]
+    pub fn inline_cache_usage(&self) -> (usize, usize) {
+        self.shared.pictures.inline.usage()
+    }
+
     /// Gives the microphone to one session, or to none. Returns whether
     /// the session exists; the owner stays as it was when it does not.
     ///

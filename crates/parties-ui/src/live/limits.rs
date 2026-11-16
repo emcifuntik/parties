@@ -23,6 +23,13 @@
 //! | [`UNDECODABLE_NOTICE_AFTER`], [`MAX_UNDECODABLE_REMEMBERED`] | A watched stream this device cannot decode says so in place of its picture at once, and in a notice only once it has lasted this long; the streams that were given the notice are remembered up to this many, and beyond it the oldest would be told again |
 //! | [`FREEZE_WINDOW`], [`MAX_FREEZE_MARKS`] | The freezes of a watched stream are counted over this long; a stream that freezes more often than the marks hold is shown with fewer freezes than it had |
 //! | [`LOOKUP_STILL`] | The address in the join dialog is asked about only once it has been left alone for this long: a keystroke before that starts the wait again, and ends a query that was under way |
+//! | [`MAX_PICKED_MENTIONS`] | A message names no more members and roles than this: one more is not put into the text, and a notice says so |
+//! | [`MAX_PREVIEW_FILE_BYTES`] | A longer file of a message is not fetched by itself: it is a file card, to be saved like any file |
+//! | [`MAX_SHOWN_PREVIEWS`] | The pictures of the newest so many images of the chat on show are fetched and drawn; an older image is a file card |
+//! | [`MAX_PREVIEW_SIDE`], [`MAX_PREVIEW_DECODE_BYTES`] | An image that states more pixels, or would take more memory decoded, is not decoded: it is a file card |
+//! | [`PREVIEW_BOX`], [`MAX_PREVIEW_PICTURE_BYTES`] | The copy of an image that is kept for its message is no larger than this in pixels and in bytes, whatever the file was |
+//! | [`MAX_HELD_PREVIEWS`], [`PREVIEW_PICTURES_BYTES`] | The copies that were on show longest ago are dropped; they are made again from the file the engine holds, or fetched again |
+//! | [`PREVIEW_ASK_INTERVAL`] | A file the engine could not fetch is not asked for again sooner |
 //!
 //! How many queries the join dialog sends in a minute, how long one waits
 //! and how often the saved parties are asked are bounds of the engine
@@ -148,6 +155,49 @@ pub const FREEZE_WINDOW: Duration = Duration::from_secs(5 * 60);
 /// How many moments at which the count of freezes of one stream moved are
 /// remembered. The engine publishes the count at most twice a second.
 pub const MAX_FREEZE_MARKS: usize = 128;
+
+/// How many members and roles one message names: what the protocol lets a
+/// message mention.
+pub const MAX_PICKED_MENTIONS: usize = parties_proto::limits::MAX_MENTIONS_PER_MESSAGE;
+
+/// The longest file that is fetched by itself to be shown as a picture
+/// where its message is: what the engine fetches into memory at most. A
+/// photograph of a phone and a screenshot of a large screen fit.
+pub const MAX_PREVIEW_FILE_BYTES: u64 = parties_core::limits::MAX_INLINE_LEN;
+
+/// How many images of the chat on show are fetched and drawn as pictures:
+/// the newest ones. The panel follows the newest message, so these are the
+/// ones in view.
+pub const MAX_SHOWN_PREVIEWS: usize = 48;
+
+/// The most pixels a side of an image may state for it to be decoded.
+pub const MAX_PREVIEW_SIDE: u32 = 8192;
+
+/// The most memory decoding one image may take: a photograph of 32
+/// megapixels in three bytes a pixel, with room for the decoder's own
+/// buffers. One image is decoded at a time.
+pub const MAX_PREVIEW_DECODE_BYTES: u64 = 128 * 1024 * 1024;
+
+/// The size in pixels of the copy that is kept of an image: twice the
+/// frame a message draws it in (248 by 140), so that it is sharp on a
+/// display that scales by two.
+pub const PREVIEW_BOX: (u32, u32) = (496, 280);
+
+/// The most bytes the copy that is kept of one image has, encoded.
+pub const MAX_PREVIEW_PICTURE_BYTES: usize = 256 * 1024;
+
+/// How many copies of images the window holds: those of the chat on show
+/// and those of the chats that were on show before it.
+pub const MAX_HELD_PREVIEWS: usize = 2 * MAX_SHOWN_PREVIEWS;
+
+/// How many bytes of such copies the window holds: every one of them at
+/// its largest.
+pub const PREVIEW_PICTURES_BYTES: usize = MAX_HELD_PREVIEWS * MAX_PREVIEW_PICTURE_BYTES;
+
+/// How long the driver waits before it asks the engine again for a file
+/// that was not to be had. The engine says when a fetch ends; this is for
+/// the one it could not make.
+pub const PREVIEW_ASK_INTERVAL: Duration = Duration::from_secs(5);
 
 /// How long the address field of the join dialog has to be left alone
 /// before the party it names is asked how it is: longer than the pause

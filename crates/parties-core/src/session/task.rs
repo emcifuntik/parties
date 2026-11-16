@@ -58,6 +58,7 @@ use tokio::task::JoinSet;
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until, timeout};
 
 use super::chat::{ChatEffect, ChatHub};
+use super::inline::InlineJobs;
 use super::link::{self, Credentials};
 use super::media::Media;
 use super::pictures::{OwnPicture, PictureJobs, PictureReply};
@@ -450,6 +451,8 @@ pub(crate) struct SessionTask {
     pub(super) transfers: Transfers,
     /// The profile pictures to fetch and to send.
     pub(super) pictures: PictureJobs,
+    /// The attachments to fetch into memory.
+    pub(super) inline: InlineJobs,
     /// The shares of the session and the streams it watches.
     pub(super) video: SessionVideo,
     pub(super) video_diagnostics: watch::Sender<Arc<VideoDiagnostics>>,
@@ -517,6 +520,7 @@ impl SessionTask {
             chat_diagnostics,
             transfers: Transfers::new(),
             pictures: PictureJobs::new(),
+            inline: InlineJobs::new(),
             video: SessionVideo::new(),
             video_diagnostics,
         }
@@ -679,6 +683,8 @@ impl SessionTask {
         self.chat_pump(live.as_deref_mut());
         if let Some(live) = live {
             self.pictures_pump(live);
+            // After the transfers: they take the file streams first.
+            self.inline_pump(live);
             self.video_pump(live);
         }
     }
@@ -755,6 +761,11 @@ impl SessionTask {
             }
             Command::FetchPicture(hash) => {
                 self.picture_wanted(hash);
+                None
+            }
+            // Kept for the next connection.
+            Command::FetchInline(wanted) => {
+                self.inline_wanted(wanted);
                 None
             }
             Command::OwnPicture { picture, reply } => {
@@ -947,6 +958,7 @@ impl SessionTask {
                     Some(Command::Transfer(command)) => self.transfer_command(command),
                     Some(Command::Video(command)) => self.video_command(Some(&mut live), command),
                     Some(Command::FetchPicture(hash)) => self.picture_wanted(hash),
+                    Some(Command::FetchInline(wanted)) => self.inline_wanted(wanted),
                     Some(Command::OwnPicture { picture, reply }) => {
                         self.own_picture(Some(&mut live), picture, reply);
                     }

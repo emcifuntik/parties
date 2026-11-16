@@ -23,9 +23,9 @@ use super::effect::ChatKey;
 use super::limits::{MAX_PAGE_ROWS, TOAST_LIFETIME};
 use crate::model::{
     AdminChannel, AuditFilter, CenterView, ChatDrawer, CodeFilter, Hotkeys, JoinDialog, KeyDialog,
-    ListField, MAX_TOASTS, MemberFilter, NewJoinCode, Onboarding, PartySettingsPage, PictureCrop,
-    Prompt, ReplyDraft, Role, RoleId, SettingsPage, ShareKind, ShellState, Toast, ToastKind,
-    TrustDialog, View, VoiceBlockMenu,
+    ListField, MAX_TOASTS, MemberFilter, MentionQuery, MentionTarget, NewJoinCode, Onboarding,
+    PartySettingsPage, PictureCrop, Prompt, ReplyDraft, Role, RoleId, SettingsPage, ShareKind,
+    ShellState, Toast, ToastKind, TrustDialog, View, VoiceBlockMenu,
 };
 
 /// The lists that hang from the header of a chat.
@@ -296,6 +296,13 @@ pub struct ViewState {
     pub editing: Option<u64>,
     /// The message a list of the header led to.
     pub highlighted: Option<u64>,
+    /// The mention the composer is writing, while it writes one.
+    pub mention: Option<MentionAsk>,
+    /// The mentions that were taken from the list for the text in the
+    /// composer, in the order they were taken: at most
+    /// [`MAX_PICKED_MENTIONS`](super::limits::MAX_PICKED_MENTIONS). The
+    /// text shows a name; what goes out names a member.
+    pub picked: Vec<Picked>,
     /// The pinned messages of the chat, newest first, as the party listed
     /// them when the list was opened; `None` until it answered.
     pub chat_pins: Option<Vec<ChatMessage>>,
@@ -322,6 +329,31 @@ pub struct ViewState {
     /// The share dialog, while it is open.
     pub share: Option<SharePick>,
     pub admin: AdminView,
+}
+
+/// The mention the composer is writing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MentionAsk {
+    /// Where it stands in the text, and what was typed of it.
+    pub query: MentionQuery,
+    /// The row of the list that Enter takes.
+    pub selected: usize,
+    /// The user closed the list: it stays closed for this mention.
+    pub closed: bool,
+}
+
+/// A mention that was taken from the list: the text it reads in the
+/// composer, and who it names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Picked {
+    /// `@` and the name, as the composer shows it.
+    pub text: String,
+    pub target: MentionTarget,
+    /// Whether the message says so in the list of who it mentions. A
+    /// place in a message that is being changed, which names somebody
+    /// the message did not list, stays as it was: it is shown, and
+    /// notifies nobody.
+    pub notify: bool,
 }
 
 /// A notice and the moment it leaves.
@@ -522,6 +554,8 @@ impl ViewState {
             replying: None,
             editing: None,
             highlighted: None,
+            mention: None,
+            picked: Vec::new(),
             chat_pins: None,
             chat_found: None,
             chat_seen: None,
@@ -595,6 +629,8 @@ impl ViewState {
         self.replying = None;
         self.editing = None;
         self.highlighted = None;
+        self.mention = None;
+        self.picked.clear();
         self.chat_pins = None;
         self.chat_found = None;
     }

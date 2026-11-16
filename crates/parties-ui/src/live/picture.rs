@@ -119,12 +119,12 @@ pub fn kept_square(crop: &PictureCrop) -> (u32, u32, u32) {
 }
 
 /// Whether any pixel lets what is behind it through.
-fn has_transparency(picture: &RgbaImage) -> bool {
+pub(super) fn has_transparency(picture: &RgbaImage) -> bool {
     picture.pixels().any(|pixel| pixel.0[3] != u8::MAX)
 }
 
 /// The picture on white: what a format without transparency keeps of it.
-fn on_white(picture: &RgbaImage) -> RgbImage {
+pub(super) fn on_white(picture: &RgbaImage) -> RgbImage {
     let mut flat = RgbImage::new(picture.width(), picture.height());
     for (from, to) in picture.pixels().zip(flat.pixels_mut()) {
         let alpha = u32::from(from.0[3]);

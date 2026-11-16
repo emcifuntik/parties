@@ -22,7 +22,13 @@
 //! and renamed once it is whole and has the hash of its attachment. The
 //! name a server gives a file is shown and nothing else: no path is ever
 //! made from it.
+//!
+//! One kind of transfer has no row and no path: an attachment that is
+//! shown where its message is, a picture, is fetched into memory
+//! ([`inline`]). It is bounded in size, checked like a download, and kept
+//! in a cache with a byte budget.
 
+pub mod inline;
 pub(crate) mod worker;
 
 use std::path::PathBuf;

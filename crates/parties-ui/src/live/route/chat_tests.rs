@@ -12,18 +12,22 @@ use parties_core::{
 use parties_perm::Permissions;
 use parties_proto::v2::{self, ChannelKind, system_notice};
 
-use super::super::effect::{ChatAsk, ChatCall, ChatDone, ChatKey, ClaimSecret, Connected, Outcome};
+use super::super::effect::{
+    ChatAsk, ChatCall, ChatDone, ChatKey, ClaimSecret, Connected, Draft, Outcome,
+};
+use super::super::limits::{MAX_PICKED_MENTIONS, MAX_PREVIEW_FILE_BYTES, MAX_SHOWN_PREVIEWS};
 use super::super::project::project;
 use super::super::source::{OwnPicture, SessionKey};
 use super::super::testing::{
-    GENERAL, JONAS, LOBBY, ME, MY_SESSION, NOW, channel, chat, data, message, one_party, table,
-    transfer, voice_state,
+    EVERYONE, GENERAL, JONAS, LOBBY, ME, MY_SESSION, NOW, channel, chat, data, member, message,
+    one_party, role, table, transfer, voice_state,
 };
-use super::super::view::{Drawer, Owned};
+use super::super::view::{Drawer, MentionAsk, Owned, Picked};
 use super::*;
 use crate::model::{
-    Attachment, Chat, ChatDrawer, ChatItem, Delivery, JoinServer, Message, MessageId, Picture,
-    PictureCrop, ReactionKind, SettingsPage, SystemPart, ToastKind, Transfer, UserId,
+    Attachment, Chat, ChatDrawer, ChatItem, Delivery, JoinServer, MentionPicker, MentionQuery,
+    MentionTarget, Message, MessageId, Picture, PictureCrop, ReactionKind, RoleId, SettingsPage,
+    SystemPart, ToastKind, Transfer, UserId,
 };
 
 const THUMBS_UP: &str = "\u{1f44d}";
@@ -115,6 +119,14 @@ fn read_marker(sources: &mut Sources, read: u64, newest: u64) {
         }],
         |marker| marker.channel_id,
     );
+}
+
+/// What the composer held when it wrote `text` and mentioned nobody.
+fn written_as(text: &str) -> Draft {
+    Draft {
+        text: text.to_owned(),
+        picked: Vec::new(),
+    }
 }
 
 fn file(id: u64, name: &str, size: u64) -> v2::Attachment {
@@ -555,6 +567,11 @@ fn the_draft_goes_out_as_a_message_an_answer_or_an_edit() {
         the_call(&go(&mut view, &sources, Command::SendDraft)),
         &ChatCall::Send {
             text: "hello there".to_owned(),
+            mentions: v2::Mentions::default(),
+            draft: Draft {
+                text: "hello there".to_owned(),
+                picked: Vec::new(),
+            },
             reply_to: None,
             uploads: Vec::new(),
             latest_first: false,
@@ -586,40 +603,50 @@ fn the_draft_goes_out_as_a_message_an_answer_or_an_edit() {
     );
     view.draft.clear();
 
-    // Only the user's own message is edited; its text is the draft, as it
-    // was written.
+    // Only the user's own message is edited; the draft is its text as the
+    // chat shows it, with names in the places of its mentions.
     go(&mut view, &sources, Command::EditMessage(MessageId(1)));
     assert_eq!(view.editing, None);
     go(&mut view, &sources, Command::EditMessage(MessageId(3)));
     assert_eq!(
         (view.editing, view.draft.as_str()),
-        (Some(3), "ping <@8> and <@&100>")
+        (Some(3), "ping @Jonas and @everyone")
     );
     assert_eq!(shown(&sources, &view).editing, Some(MessageId(3)));
     // An edit into nothing does not go out, and one that changes nothing
-    // is no request.
+    // is no request: what goes back is the text that was written.
     view.draft = " ".to_owned();
     assert!(go(&mut view, &sources, Command::SendDraft).is_empty());
     assert_eq!(view.editing, Some(3));
-    view.draft = "ping <@8> and <@&100>".to_owned();
+    view.draft = "ping @Jonas and @everyone".to_owned();
     assert!(go(&mut view, &sources, Command::SendDraft).is_empty());
     assert_eq!((view.editing, view.draft.as_str()), (None, ""));
+    assert!(view.picked.is_empty());
     // The mention whose place the user took out no longer notifies; the
     // one that stayed does, and none is invented.
     go(&mut view, &sources, Command::EditMessage(MessageId(3)));
-    view.draft = "ping <@8>".to_owned();
-    assert_eq!(
-        the_call(&go(&mut view, &sources, Command::SendDraft)),
-        &ChatCall::Edit {
+    view.draft = "ping @Jonas".to_owned();
+    match the_call(&go(&mut view, &sources, Command::SendDraft)) {
+        ChatCall::Edit {
             message: 3,
-            text: "ping <@8>".to_owned(),
-            mentions: v2::Mentions {
-                user_ids: vec![JONAS],
-                role_ids: Vec::new(),
-                everyone: false,
-            },
+            text,
+            mentions,
+            draft,
+        } => {
+            assert_eq!(text, "ping <@8>");
+            assert_eq!(
+                mentions,
+                &v2::Mentions {
+                    user_ids: vec![JONAS],
+                    role_ids: Vec::new(),
+                    everyone: false,
+                }
+            );
+            // What the composer held comes back if the party refuses.
+            assert_eq!(draft.text, "ping @Jonas");
         }
-    );
+        other => panic!("an edit was expected, not {other:?}"),
+    }
     // Leaving an edit drops its text; answering ends an edit.
     go(&mut view, &sources, Command::EditMessage(MessageId(2)));
     go(&mut view, &sources, Command::CancelEdit);
@@ -669,7 +696,7 @@ fn a_message_that_was_not_taken_goes_back_to_the_composer_and_is_said_once() {
         &mut view,
         &sources,
         ChatDone::NotSent {
-            text: "too fast".to_owned(),
+            draft: written_as("too fast"),
             reply_to: Some(1),
             error: ChatError::SlowMode {
                 retry_after: Duration::from_secs(12),
@@ -696,7 +723,7 @@ fn a_message_that_was_not_taken_goes_back_to_the_composer_and_is_said_once() {
         &mut view,
         &sources,
         ChatDone::NotSent {
-            text: "older".to_owned(),
+            draft: written_as("older"),
             reply_to: None,
             error: ChatError::TooManyUnsent,
         },
@@ -711,7 +738,7 @@ fn a_message_that_was_not_taken_goes_back_to_the_composer_and_is_said_once() {
         &sources,
         ChatDone::NotEdited {
             message: 1,
-            text: "new text".to_owned(),
+            draft: written_as("new text"),
             error: ChatError::Request(RequestError::TimedOut),
         },
     );
@@ -1275,6 +1302,8 @@ fn files_are_attached_removed_and_saved_through_the_engine() {
         the_call(&go(&mut view, &sources, Command::SendDraft)),
         &ChatCall::Send {
             text: String::new(),
+            mentions: v2::Mentions::default(),
+            draft: written_as(""),
             reply_to: None,
             uploads: vec![1, 3],
             latest_first: false,
@@ -1617,4 +1646,712 @@ fn a_claim_token_in_the_code_field_goes_with_one_connect_and_is_not_kept() {
         (Some("K7QMD4XR2P"), &None)
     );
     assert!(!view.claiming);
+}
+
+// --- Mentions ---
+
+/// The rows of the mention list, as the projection has it: who, the name,
+/// and the line beside it.
+fn offered(sources: &Sources, view: &ViewState) -> Vec<(MentionTarget, String, String)> {
+    project(sources, view, NOW)
+        .mention
+        .map(|picker| picker.rows)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|row| (row.target, row.name, row.detail))
+        .collect()
+}
+
+/// The names of the rows of the mention list.
+fn offered_names(sources: &Sources, view: &ViewState) -> Vec<String> {
+    offered(sources, view)
+        .into_iter()
+        .map(|row| row.1)
+        .collect()
+}
+
+/// The composer writes `text` and has its caret at the end of it.
+fn typing(view: &mut ViewState, sources: &Sources, text: &str) {
+    text.clone_into(&mut view.draft);
+    let query = MentionQuery::at(text, text.len());
+    go(view, sources, Command::SetMentionQuery(query));
+}
+
+/// A party with more people in it: Sara, who goes by "Zaza" here; Sam,
+/// who cannot see #general; a role anybody may mention, and two only
+/// those who may mention everyone can.
+fn crowd() -> (Sources, ViewState) {
+    let (mut sources, view) = talking(vec![message(1, JONAS, "one")]);
+    let party = data(&mut sources);
+    let mut sara = member(9, "Sara Lund");
+    sara.nickname = "Zaza".to_owned();
+    let mut sam = member(10, "Sam");
+    sam.role_ids = vec![300];
+    party.members = table(
+        vec![member(ME, "Mila"), member(JONAS, "Jonas"), sara, sam],
+        |member| member.user_id,
+    );
+    let mut helpers = role(200, "Helpers", 2, Permissions::EMPTY);
+    helpers.mentionable = true;
+    let staff = role(201, "Staff", 3, Permissions::EMPTY);
+    let sandbox = role(300, "Sandbox", 1, Permissions::EMPTY);
+    let everyone = role(
+        EVERYONE,
+        "everyone",
+        0,
+        Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES,
+    );
+    party.roles = table(vec![everyone, helpers, staff, sandbox], |role| role.id);
+    // The role of Sam does not see #general.
+    let mut general = channel(GENERAL, ChannelKind::Text, "general");
+    general.overwrites = vec![v2::Overwrite {
+        allow: 0,
+        deny: Permissions::VIEW_CHANNEL.bits(),
+        target: Some(v2::overwrite::Target::RoleId(300)),
+    }];
+    party.channels = table(
+        vec![channel(LOBBY, ChannelKind::Voice, "Lobby"), general],
+        |channel| channel.id,
+    );
+    (sources, view)
+}
+
+#[test]
+fn the_mention_list_offers_who_can_read_the_channel() {
+    let (mut sources, mut view) = crowd();
+    assert_eq!(project(&sources, &view, NOW).mention, None);
+
+    // An `@` alone: everybody who can read the channel, by name, the user
+    // aside; then the role anybody may mention. Sam cannot see the
+    // channel, a role that is not for everybody is not offered, and
+    // neither is "everyone".
+    typing(&mut view, &sources, "@");
+    let member_of = |id: u64| MentionTarget::Member(UserId(id));
+    assert_eq!(
+        offered(&sources, &view),
+        [
+            (member_of(JONAS), "Jonas".to_owned(), String::new()),
+            // The name she goes by here, and the one she gave herself.
+            (member_of(9), "Zaza".to_owned(), "Sara Lund".to_owned()),
+            (
+                MentionTarget::Role(RoleId(200)),
+                "Helpers".to_owned(),
+                "Role".to_owned()
+            ),
+        ]
+    );
+    let picker = project(&sources, &view, NOW).mention.expect("the list");
+    assert_eq!((picker.query.start, picker.selected), (0, 0));
+    assert!(picker.rows[0].avatar.is_some() && picker.rows[2].avatar.is_none());
+
+    // What is typed narrows it, whatever its case, by either name.
+    typing(&mut view, &sources, "hi @ZA");
+    assert_eq!(offered_names(&sources, &view), ["Zaza"]);
+    typing(&mut view, &sources, "hi @lund");
+    assert_eq!(offered(&sources, &view)[0].0, member_of(9));
+    // A name that starts with the text comes before one that holds it.
+    typing(&mut view, &sources, "@a");
+    assert_eq!(offered_names(&sources, &view), ["Jonas", "Zaza"]);
+    typing(&mut view, &sources, "@z");
+    assert_eq!(offered_names(&sources, &view), ["Zaza"]);
+    // Nobody: the list has no rows, and the state still says what was
+    // asked, so that the composer does not ask again.
+    typing(&mut view, &sources, "@nobody");
+    let picker = project(&sources, &view, NOW).mention.expect("the query");
+    assert!(picker.rows.is_empty());
+    assert_eq!(picker.query.text, "nobody");
+    // The text is no mention any more.
+    typing(&mut view, &sources, "plain");
+    assert_eq!(project(&sources, &view, NOW).mention, None);
+
+    // Who may mention everyone is offered every role and everyone.
+    {
+        let party = data(&mut sources);
+        let mut roles: Vec<v2::Role> = party.roles.values().map(|role| (**role).clone()).collect();
+        for role in &mut roles {
+            if role.id == EVERYONE {
+                role.permissions |= Permissions::MENTION_EVERYONE.bits();
+            }
+        }
+        party.roles = table(roles, |role| role.id);
+    }
+    typing(&mut view, &sources, "@");
+    assert_eq!(
+        offered_names(&sources, &view),
+        ["Jonas", "Zaza", "Helpers", "Sandbox", "Staff", "everyone"]
+    );
+    assert_eq!(
+        offered(&sources, &view)
+            .last()
+            .map(|row| (row.0, row.2.clone())),
+        Some((
+            MentionTarget::Everyone,
+            "Everyone in this channel".to_owned()
+        ))
+    );
+    // What the party computed for the channel wins over what the window
+    // resolves itself.
+    data(&mut sources).channel_permissions = Arc::new(BTreeMap::from([(
+        GENERAL,
+        Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES,
+    )]));
+    typing(&mut view, &sources, "@e");
+    assert_eq!(offered_names(&sources, &view), ["Helpers"]);
+}
+
+#[test]
+fn the_list_shows_no_more_rows_than_it_has_room_for() {
+    let (mut sources, mut view) = crowd();
+    let party = data(&mut sources);
+    let mut members = vec![member(ME, "Mila")];
+    members.extend((0..40).map(|n| member(1000 + n, &format!("Guest {n:02}"))));
+    party.members = table(members, |member| member.user_id);
+    typing(&mut view, &sources, "@g");
+    let rows = offered_names(&sources, &view);
+    assert_eq!(rows.len(), MentionPicker::MAX_ROWS);
+    assert_eq!(
+        (rows[0].as_str(), rows[7].as_str()),
+        ("Guest 00", "Guest 07")
+    );
+    // A text that is longer than a name is not kept as a mention.
+    let long = "x".repeat(MentionQuery::MAX_CHARS + 1);
+    go(
+        &mut view,
+        &sources,
+        Command::SetMentionQuery(Some(MentionQuery {
+            start: 0,
+            text: long,
+        })),
+    );
+    assert_eq!(view.mention, None);
+}
+
+#[test]
+fn a_row_of_the_list_is_moved_to_taken_and_closed() {
+    let (sources, mut view) = crowd();
+    typing(&mut view, &sources, "hello @");
+    // Down and up go round.
+    let selected = |sources: &Sources, view: &ViewState| {
+        project(sources, view, NOW)
+            .mention
+            .expect("the list")
+            .selected
+    };
+    go(&mut view, &sources, Command::MoveMention(1));
+    assert_eq!(selected(&sources, &view), 1);
+    go(&mut view, &sources, Command::MoveMention(1));
+    go(&mut view, &sources, Command::MoveMention(1));
+    assert_eq!(selected(&sources, &view), 0);
+    go(&mut view, &sources, Command::MoveMention(-1));
+    assert_eq!(selected(&sources, &view), 2);
+    go(&mut view, &sources, Command::MoveMention(-1));
+    assert_eq!(selected(&sources, &view), 1);
+
+    // Enter takes the chosen row: its name stands where the `@` stood,
+    // and the list is gone.
+    go(&mut view, &sources, Command::PickMention(None));
+    assert_eq!(view.draft, "hello @Zaza ");
+    // What is held is the mention as it is written, closed: the composer
+    // asks nothing while the user types on behind the name.
+    assert_eq!(
+        view.mention,
+        Some(MentionAsk {
+            query: MentionQuery::at("hello @Zaza ", 12).expect("the name"),
+            selected: 0,
+            closed: true,
+        })
+    );
+    assert!(offered(&sources, &view).is_empty());
+    assert_eq!(
+        view.picked,
+        [Picked {
+            text: "@Zaza".to_owned(),
+            target: MentionTarget::Member(UserId(9)),
+            notify: true,
+        }]
+    );
+
+    // A press takes the row that was pressed, in the middle of a text.
+    "hello @Zaza and @jo too".clone_into(&mut view.draft);
+    go(
+        &mut view,
+        &sources,
+        Command::SetMentionQuery(MentionQuery::at("hello @Zaza and @jo too", 19)),
+    );
+    go(&mut view, &sources, Command::PickMention(Some(0)));
+    assert_eq!(view.draft, "hello @Zaza and @Jonas too");
+    assert_eq!(view.picked.len(), 2);
+    // A place that is not in the list takes nothing and closes it.
+    typing(&mut view, &sources, "@");
+    go(&mut view, &sources, Command::PickMention(Some(40)));
+    assert_eq!((view.draft.as_str(), &view.mention), ("@", &None));
+
+    // Escape closes the list for the mention it was open for; the text
+    // stays, and the keys are the composer's again.
+    typing(&mut view, &sources, "@z");
+    assert_eq!(offered(&sources, &view).len(), 1);
+    go(&mut view, &sources, Command::CloseMentions);
+    assert!(offered(&sources, &view).is_empty());
+    assert_eq!(view.draft, "@z");
+    go(&mut view, &sources, Command::MoveMention(1));
+    go(&mut view, &sources, Command::PickMention(None));
+    assert_eq!(view.draft, "@z");
+    // Another text opens it again.
+    typing(&mut view, &sources, "@za");
+    assert_eq!(offered(&sources, &view).len(), 1);
+
+    // The list belongs to its chat: leaving the channel closes it and
+    // forgets who was named.
+    view.leave_chat();
+    assert_eq!((&view.mention, view.picked.len()), (&None, 0));
+}
+
+#[test]
+fn what_goes_out_names_members_where_the_composer_shows_names() {
+    let pick = |text: &str, target| Picked {
+        text: text.to_owned(),
+        target,
+        notify: true,
+    };
+    let jonas = pick("@Jonas", MentionTarget::Member(UserId(JONAS)));
+    let helpers = pick("@Helpers", MentionTarget::Role(RoleId(200)));
+    let everyone = pick("@everyone", MentionTarget::Everyone);
+    let mentions = |users: &[u64], roles: &[u64], everyone| v2::Mentions {
+        user_ids: users.to_vec(),
+        role_ids: roles.to_vec(),
+        everyone,
+    };
+
+    // Nothing was taken from the list: the text is the text.
+    assert_eq!(
+        written("hi @Jonas", &[]),
+        ("hi @Jonas".to_owned(), mentions(&[], &[], false))
+    );
+    let picked = [jonas.clone(), helpers, everyone];
+    assert_eq!(
+        written("@Jonas and @Helpers: look, @everyone!", &picked),
+        (
+            "<@8> and <@&200>: look, @everyone!".to_owned(),
+            mentions(&[JONAS], &[200], true)
+        )
+    );
+    // A name the user took out again notifies nobody; one that stands
+    // twice is listed once.
+    assert_eq!(
+        written("@Jonas, @Jonas?", &picked),
+        ("<@8>, <@8>?".to_owned(), mentions(&[JONAS], &[], false))
+    );
+    // A name is a whole word: "@Jonasson" is somebody else, or nobody.
+    assert_eq!(
+        written("@Jonasson and me@Jonas.", core::slice::from_ref(&jonas)),
+        (
+            "@Jonasson and me<@8>.".to_owned(),
+            mentions(&[JONAS], &[], false)
+        )
+    );
+    // Of two names that stand at a place, the longer one does.
+    let long = pick("@Jonas K", MentionTarget::Member(UserId(77)));
+    assert_eq!(
+        written("@Jonas K and @Jonas", &[jonas.clone(), long]),
+        (
+            "<@77> and <@8>".to_owned(),
+            mentions(&[77, JONAS], &[], false)
+        )
+    );
+    // Two members who go by the same name each have their place, in the
+    // order they were taken.
+    let other = pick("@Jonas", MentionTarget::Member(UserId(78)));
+    assert_eq!(
+        written("@Jonas @Jonas @Jonas", &[jonas.clone(), other]),
+        (
+            "<@8> <@78> <@78>".to_owned(),
+            mentions(&[JONAS, 78], &[], false)
+        )
+    );
+    // A place that notified nobody in the message being changed still
+    // notifies nobody.
+    let quiet = Picked {
+        notify: false,
+        ..jonas
+    };
+    assert_eq!(
+        written("see @Jonas", &[quiet]),
+        ("see <@8>".to_owned(), mentions(&[], &[], false))
+    );
+    // Text of any script, and a sign at the very end.
+    assert_eq!(
+        written("привет @ и @", &[]),
+        ("привет @ и @".to_owned(), mentions(&[], &[], false))
+    );
+}
+
+#[test]
+fn a_message_with_a_mention_is_sent_edited_and_given_back() {
+    let (sources, mut view) = crowd();
+    typing(&mut view, &sources, "ping @jo");
+    go(&mut view, &sources, Command::PickMention(None));
+    view.draft.push_str("and @Zaza by hand");
+    let effects = go(&mut view, &sources, Command::SendDraft);
+    let ChatCall::Send {
+        text,
+        mentions,
+        draft,
+        ..
+    } = the_call(&effects)
+    else {
+        panic!("a message was expected");
+    };
+    // Jonas was taken from the list; "Zaza" was typed, and is text.
+    assert_eq!(text, "ping <@8> and @Zaza by hand");
+    assert_eq!(mentions.user_ids, [JONAS]);
+    assert_eq!(draft.text, "ping @Jonas and @Zaza by hand");
+    assert_eq!((view.draft.as_str(), view.picked.len()), ("", 0));
+
+    // The party does not take it: the composer holds it again, with who
+    // was named, so that the second attempt names them too.
+    done(
+        &mut view,
+        &sources,
+        ChatDone::NotSent {
+            draft: draft.clone(),
+            reply_to: None,
+            error: ChatError::TooManyUnsent,
+        },
+    );
+    assert_eq!(view.draft, "ping @Jonas and @Zaza by hand");
+    let again = go(&mut view, &sources, Command::SendDraft);
+    assert!(matches!(
+        the_call(&again),
+        ChatCall::Send { mentions, .. } if mentions.user_ids == [JONAS]
+    ));
+
+    // The user's own message with a mention, a place that names somebody
+    // the message did not list, and everyone.
+    let mut mine = message(5, ME, "<@8>, <@9> and @everyone: lunch?");
+    mine.mentions = v2::Mentions {
+        user_ids: vec![JONAS],
+        role_ids: Vec::new(),
+        everyone: true,
+    };
+    let mut sources = sources;
+    data(&mut sources)
+        .chats
+        .insert(GENERAL, chat(GENERAL, vec![mine]));
+    go(&mut view, &sources, Command::EditMessage(MessageId(5)));
+    assert_eq!(view.draft, "@Jonas, @Zaza and @everyone: lunch?");
+    // A new name from the list is added to those it had; the place that
+    // notified nobody stays one.
+    let text = "@Jonas, @Zaza and @everyone: lunch? @".to_owned();
+    typing(&mut view, &sources, &text);
+    go(&mut view, &sources, Command::PickMention(Some(2)));
+    assert_eq!(view.draft, "@Jonas, @Zaza and @everyone: lunch? @Helpers ");
+    let effects = go(&mut view, &sources, Command::SendDraft);
+    let ChatCall::Edit {
+        message: 5,
+        text,
+        mentions,
+        ..
+    } = the_call(&effects)
+    else {
+        panic!("an edit was expected");
+    };
+    assert_eq!(text, "<@8>, <@9> and @everyone: lunch? <@&200>");
+    assert_eq!(
+        mentions,
+        &v2::Mentions {
+            user_ids: vec![JONAS],
+            role_ids: vec![200],
+            everyone: true,
+        }
+    );
+    // Taking "everyone" out of the text takes it out of the mentions.
+    go(&mut view, &sources, Command::EditMessage(MessageId(5)));
+    view.draft = "@Jonas: lunch?".to_owned();
+    let effects = go(&mut view, &sources, Command::SendDraft);
+    assert!(matches!(
+        the_call(&effects),
+        ChatCall::Edit { text, mentions, .. }
+            if text == "<@8>: lunch?" && !mentions.everyone && mentions.user_ids == [JONAS]
+    ));
+}
+
+#[test]
+fn a_message_names_fifty_members_and_roles_at_most() {
+    let (mut sources, mut view) = crowd();
+    let party = data(&mut sources);
+    let mut members = vec![member(ME, "Mila")];
+    members.extend((0..60).map(|n| member(1000 + n, &format!("G{n:02}"))));
+    party.members = table(members, |member| member.user_id);
+    for n in 0..MAX_PICKED_MENTIONS {
+        let text = format!("{}@G{n:02}", view.draft);
+        typing(&mut view, &sources, &text);
+        go(&mut view, &sources, Command::PickMention(Some(0)));
+    }
+    assert_eq!(view.picked.len(), MAX_PICKED_MENTIONS);
+    assert!(view.toasts.is_empty());
+    let before = view.draft.clone();
+    let text = format!("{before}@G55");
+    typing(&mut view, &sources, &text);
+    go(&mut view, &sources, Command::PickMention(Some(0)));
+    // One more is not put into the text, and the notice says why.
+    assert_eq!(view.draft, text);
+    assert_eq!(
+        texts(&view),
+        [(
+            "A message mentions fifty members and roles at most.",
+            ToastKind::Failed
+        )]
+    );
+    // A name that was taken out of the text makes room again.
+    let shorter = before.replacen("@G00 ", "", 1);
+    let text = format!("{shorter}@G55");
+    typing(&mut view, &sources, &text);
+    go(&mut view, &sources, Command::PickMention(Some(0)));
+    assert_eq!(view.draft, format!("{shorter}@G55 "));
+    assert_eq!(view.picked.len(), MAX_PICKED_MENTIONS);
+}
+
+#[test]
+fn a_channel_counts_its_unread_mentions_and_a_message_says_that_it_names_the_user() {
+    let mut named = message(2, JONAS, "hey <@7>");
+    named.mentions_me = true;
+    let (mut sources, view) = talking(vec![message(1, JONAS, "one"), named]);
+    data(&mut sources).read_states = table(
+        vec![v2::ReadState {
+            channel_id: GENERAL,
+            last_read_id: 1,
+            last_message_id: 2,
+            mention_count: 3,
+        }],
+        |marker| marker.channel_id,
+    );
+    let state = project(&sources, &view, NOW);
+    let general = &state.text_channels[0];
+    assert_eq!(
+        (general.unread, general.mentions, general.mention_badge()),
+        (true, 3, Some("3".to_owned()))
+    );
+    assert_eq!(
+        messages(&state.chat)
+            .iter()
+            .map(|row| (row.text.as_str(), row.mentions_me))
+            .collect::<Vec<_>>(),
+        [("one", false), ("hey @Mila", true)]
+    );
+    // A count beyond what a row shows is "99+"; none is no badge.
+    let mut channel = general.clone();
+    channel.mentions = 100;
+    assert_eq!(channel.mention_badge().as_deref(), Some("99+"));
+    channel.mentions = 99;
+    assert_eq!(channel.mention_badge().as_deref(), Some("99"));
+    channel.mentions = 0;
+    assert_eq!(channel.mention_badge(), None);
+}
+
+// --- The pictures of images ---
+
+/// The record of a file that says it is a picture of `kind`, `size` bytes
+/// long, with a hash of its own.
+fn image(id: u64, kind: &str, size: u64) -> v2::Attachment {
+    v2::Attachment {
+        id,
+        name: format!("picture-{id}"),
+        size,
+        media_type: kind.to_owned(),
+        sha512: vec![u8::try_from(id % 251).unwrap(); 64].into(),
+        width: 0,
+        height: 0,
+    }
+}
+
+fn hash_of(attachment: &v2::Attachment) -> PictureHash {
+    PictureHash::from_slice(&attachment.sha512).expect("a hash")
+}
+
+/// What the attachments of the message `id` are drawn as.
+fn drawn_as(sources: &Sources, view: &ViewState, id: u64) -> Vec<Attachment> {
+    shown(sources, view)
+        .message(MessageId(id))
+        .expect("the message")
+        .attachments
+        .clone()
+}
+
+#[test]
+fn an_image_is_a_picture_once_its_copy_is_there_and_a_file_card_otherwise() {
+    let png = image(1, "image/png", 300_000);
+    let mut with_picture = message(1, JONAS, "look");
+    with_picture.attachments = vec![png.clone(), file(900, "notes.txt", 4300)];
+    let (mut sources, view) = talking(vec![with_picture]);
+
+    // Not there yet: the frame of a picture, empty, and the file beside
+    // it is a file card as before.
+    let drawn = drawn_as(&sources, &view, 1);
+    assert!(matches!(
+        &drawn[0],
+        Attachment::Image {
+            id: 1,
+            picture: None,
+            download: Transfer::Idle,
+            ..
+        }
+    ));
+    assert!(matches!(&drawn[1], Attachment::File { id: 900, .. }));
+
+    // The driver made the copy: the picture is drawn, and it is the copy.
+    let copy = Picture::from_bytes(vec![1, 2, 3]);
+    data(&mut sources).previews = Arc::new(BTreeMap::from([(hash_of(&png), Some(copy.clone()))]));
+    let drawn = drawn_as(&sources, &view, 1);
+    let Attachment::Image {
+        name,
+        size,
+        picture,
+        ..
+    } = &drawn[0]
+    else {
+        panic!("a picture");
+    };
+    assert_eq!(
+        (name.as_str(), size.as_str(), picture),
+        ("picture-1", "292.9 KB", &Some(copy))
+    );
+    // Saving it is the download of any file: the frame says how far.
+    data(&mut sources).transfers.insert(
+        30,
+        transfer(
+            30,
+            TransferKind::Download { attachment_id: 1 },
+            TransferStatus::Active,
+        ),
+    );
+    assert!(matches!(
+        &drawn_as(&sources, &view, 1)[0],
+        Attachment::Image {
+            download: Transfer::Running(25),
+            ..
+        }
+    ));
+
+    // The file turned out to be no picture: a file card.
+    data(&mut sources).previews = Arc::new(BTreeMap::from([(hash_of(&png), None)]));
+    assert!(matches!(
+        &drawn_as(&sources, &view, 1)[0],
+        Attachment::File { id: 1, .. }
+    ));
+}
+
+#[test]
+fn only_a_short_file_that_says_it_is_an_image_is_fetched_by_itself() {
+    let wanted = |attachment: v2::Attachment| {
+        let mut row = message(1, JONAS, "");
+        row.attachments = vec![attachment];
+        let (sources, view) = talking(vec![row]);
+        wanted_previews(&view, &sources)
+            .into_iter()
+            .map(|item| (item.session, item.attachment.id))
+            .collect::<Vec<_>>()
+    };
+    for kind in ["image/png", "image/jpeg", "image/gif", "image/webp"] {
+        assert_eq!(wanted(image(1, kind, 1000)), [(SessionKey(1), 1)], "{kind}");
+    }
+    // Other files, and images the window does not decode.
+    for kind in [
+        "",
+        "text/plain",
+        "application/octet-stream",
+        "image/svg+xml",
+        "image/bmp",
+        "IMAGE/PNG",
+        "image/png; charset=x",
+    ] {
+        assert!(wanted(image(1, kind, 1000)).is_empty(), "{kind}");
+    }
+    // The longest file that is fetched, and one byte more.
+    assert_eq!(
+        wanted(image(1, "image/png", MAX_PREVIEW_FILE_BYTES)).len(),
+        1
+    );
+    assert!(wanted(image(1, "image/png", MAX_PREVIEW_FILE_BYTES + 1)).is_empty());
+    assert!(wanted(image(1, "image/png", 0)).is_empty());
+    // A record that names no file.
+    assert!(wanted(image(0, "image/png", 1000)).is_empty());
+    let mut hashless = image(1, "image/png", 1000);
+    hashless.sha512 = vec![1; 20].into();
+    assert!(wanted(hashless.clone()).is_empty());
+    // Such a file is a file card, whatever the driver has.
+    let mut row = message(1, JONAS, "");
+    row.attachments = vec![image(1, "image/png", MAX_PREVIEW_FILE_BYTES + 1), hashless];
+    let (sources, view) = talking(vec![row]);
+    assert!(
+        drawn_as(&sources, &view, 1)
+            .iter()
+            .all(|drawn| matches!(drawn, Attachment::File { .. }))
+    );
+}
+
+#[test]
+fn pictures_are_wanted_for_the_newest_images_of_the_chat_on_show_and_for_no_other() {
+    // More images than the window draws, two of them the same file.
+    let shown_most = u64::try_from(MAX_SHOWN_PREVIEWS).unwrap();
+    let count = shown_most + 5;
+    let mut rows: Vec<ChatMessage> = (1..=count)
+        .map(|id| {
+            let mut row = message(id, JONAS, "");
+            row.attachments = vec![image(id, "image/png", 1000)];
+            row
+        })
+        .collect();
+    let mut twin = image(9000, "image/png", 1000);
+    twin.sha512 = image(count, "image/png", 1000).sha512;
+    rows.last_mut().unwrap().attachments.push(twin);
+    let (mut sources, mut view) = talking(rows);
+
+    let wanted = wanted_previews(&view, &sources);
+    assert_eq!(wanted.len(), MAX_SHOWN_PREVIEWS);
+    // Newest first, each file once.
+    assert_eq!(wanted[0].attachment.id, count);
+    assert_eq!(wanted[1].attachment.id, count - 1);
+    assert_eq!(
+        wanted.last().map(|item| item.attachment.id),
+        Some(count - shown_most + 1)
+    );
+    // An image beyond the newest is a file card: nothing is on its way.
+    assert!(matches!(
+        &drawn_as(&sources, &view, 1)[0],
+        Attachment::File { .. }
+    ));
+    assert!(matches!(
+        &drawn_as(&sources, &view, count)[0],
+        Attachment::Image { picture: None, .. }
+    ));
+
+    // Nothing is wanted while the chat is not what the window draws: the
+    // window is in the tray, on Home, in Settings, in the settings of the
+    // party, or in a room.
+    view.shown = false;
+    assert!(wanted_previews(&view, &sources).is_empty());
+    view.shown = true;
+    // Nobody looking at a window that is on the screen changes nothing:
+    // the pictures are there when they look again.
+    view.attended = false;
+    assert_eq!(wanted_previews(&view, &sources).len(), MAX_SHOWN_PREVIEWS);
+    view.attended = true;
+    view.view = View::Home;
+    assert!(wanted_previews(&view, &sources).is_empty());
+    view.view = View::Settings;
+    assert!(wanted_previews(&view, &sources).is_empty());
+    view.view = View::Party(PartyId(1));
+    view.party_settings = Some(crate::model::PartySettingsPage::Overview);
+    assert!(wanted_previews(&view, &sources).is_empty());
+    view.party_settings = None;
+    data(&mut sources).voice_states = table(vec![voice_state(MY_SESSION, ME, LOBBY)], |state| {
+        state.session_id
+    });
+    view.center = CenterView::Room;
+    assert!(wanted_previews(&view, &sources).is_empty());
+    view.center = CenterView::Chat;
+    assert_eq!(wanted_previews(&view, &sources).len(), MAX_SHOWN_PREVIEWS);
+    // A chat the engine has not opened has nothing to want.
+    data(&mut sources).chats.clear();
+    assert!(wanted_previews(&view, &sources).is_empty());
 }

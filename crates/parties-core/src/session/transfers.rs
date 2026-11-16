@@ -24,6 +24,7 @@ use parties_proto::v2::{self, Response, client_frame::Body, response::Payload};
 use tokio::sync::{Notify, oneshot};
 use tokio::task::JoinSet;
 
+use super::inline::file_streams;
 use super::task::{Answer, Live, SessionTask};
 use crate::error::RequestError;
 use crate::limits::{
@@ -32,7 +33,7 @@ use crate::limits::{
 };
 use crate::pictures::PictureError;
 use crate::state::{Change, Row};
-use crate::transfer::worker::{self, Hashed, StreamFailure, Token, Wanted};
+use crate::transfer::worker::{self, Hashed, StreamFailure, Token, Wanted, WantedInline};
 use crate::transfer::{
     DownloadMachine, NewUpload, Transfer, TransferError, TransferId, TransferKind, TransferStatus,
     UploadMachine, UploadSource, UploadStep,
@@ -84,6 +85,11 @@ pub(super) enum WorkerOutput {
     },
     /// A step that was cancelled has stopped and cleaned up.
     Cancelled { id: TransferId },
+    /// A fetch of an attachment into memory ended.
+    Inline {
+        wanted: WantedInline,
+        result: Result<Bytes, StreamFailure>,
+    },
     /// The user's profile picture was sent, or not.
     Picture {
         reply: Option<oneshot::Sender<Result<(), PictureError>>>,
@@ -225,6 +231,14 @@ impl Transfers {
             Kind::Upload(upload) => upload.machine.status(true) == Some(TransferStatus::Active),
             Kind::Download(download) => download.machine == DownloadMachine::Running,
         })
+    }
+
+    /// How many file streams the uploads and downloads may be using: the
+    /// steps under way, of which reading a file for its hash needs none
+    /// and is counted all the same.
+    pub(super) fn streams_in_use(&self) -> usize {
+        let (uploads, downloads) = self.running();
+        uploads + downloads
     }
 
     fn running(&self) -> (usize, usize) {
@@ -580,6 +594,9 @@ impl SessionTask {
         let ids: Vec<TransferId> = self.transfers.rows.keys().copied().collect();
         for id in ids {
             let (uploads, downloads) = self.transfers.running();
+            // A fetch into memory holds a file stream too: the connection
+            // has four for all of them, and the server resets a fifth.
+            let stream_free = uploads + downloads + self.inline.running() < file_streams();
             let limit = self.upload_limit(id);
             let Some(entry) = self.transfers.rows.get_mut(&id) else {
                 continue;
@@ -589,7 +606,9 @@ impl SessionTask {
             }
             let start = match &mut entry.kind {
                 Kind::Upload(upload) => {
-                    let step = upload.machine.step(connected, uploads < MAX_ACTIVE_UPLOADS);
+                    let step = upload
+                        .machine
+                        .step(connected, uploads < MAX_ACTIVE_UPLOADS && stream_free);
                     let start = match (step, upload.hashed, upload.token) {
                         (UploadStep::Hash, _, _) => Some(Start::Hash {
                             source: upload.source.clone(),
@@ -634,7 +653,7 @@ impl SessionTask {
                 }
                 Kind::Download(download) => download
                     .machine
-                    .starts(connected, downloads < MAX_ACTIVE_DOWNLOADS)
+                    .starts(connected, downloads < MAX_ACTIVE_DOWNLOADS && stream_free)
                     .then(|| {
                         download.machine = DownloadMachine::Running;
                         Start::Download {
@@ -738,6 +757,7 @@ impl SessionTask {
         match output {
             WorkerOutput::Quiet => {}
             WorkerOutput::Picture { reply, result } => self.picture_sent(reply, result),
+            WorkerOutput::Inline { wanted, result } => self.inline_fetched(wanted, result),
             WorkerOutput::Cancelled { id } => {
                 if self
                     .transfers
