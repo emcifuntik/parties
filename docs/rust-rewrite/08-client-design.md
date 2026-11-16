@@ -1366,6 +1366,26 @@ What it says against the targets:
   220 MB and 150 MB on the graphics card; measured are 453 MB and
   767 MB. An idle window alone holds 289 MB and 271 MB, against 100 MB
   for voice only. Nothing here has looked for where it goes yet.
+- **Sharing again and again looked like a leak of graphics memory, and
+  is not one.** The process's counter
+  (`\GPU Process Memory(pid_*)\Dedicated Usage`, what Task Manager
+  shows) grows by one buffer of the captured size with every share
+  (+31.9 MB at 3840x2160), and by one of each size a window had while
+  it was shared, which made the window's growth irregular. The cause is
+  Windows Graphics Capture: each frame pool that was filled leaves one of
+  its buffers charged to the process after the session and the pool are
+  closed and the device is gone; a bare session (make a pool, start,
+  close) does it, whatever the adapter, the order of the `Close` calls,
+  the session's options, the thread or a `Flush`. The memory is not
+  held: in the same rounds the process's own use (DXGI's
+  `QueryVideoMemoryInfo`) and the whole adapter's (`nvidia-smi`) stay
+  flat, and the counter's excess goes with the process. The GPU memory
+  in the tables below is that counter's too: after several shares in
+  one run it overstates what the process holds by one such buffer per
+  share.
+  `parties-video`'s `tests/share_leak.rs` shares a screen in a loop and
+  asserts the process's own use; its counter is printed, not asserted.
+  Read GPU memory from DXGI or the adapter, not from that counter.
 - **A watched stream is still received and decoded when the room is not
   in view** (the viewer in a text channel: decode at 2% for a still
   screen, the pictures not copied). The window keeps the stream it
@@ -1416,11 +1436,11 @@ Two buffers in place of three in the capture's frame pool changed nothing
 three.
 
 Leaving and watching again gives the memory back, but for about 20 MB of
-private bytes that stay the same over further rounds. **Every share leaves
-one texture of the captured size on the graphics card**: 32 MB for the
-3840x2160 screen, about 11 MB for a window of 2160x1350, on both renderers;
-private memory and handles come back. Not found yet: what holds the
-texture (or the Direct3D 11 device it lives on) after the pipeline stopped.
+private bytes that stay the same over further rounds. By the system's
+counter every share seemed to leave one texture of the captured size on
+the graphics card (32 MB for the 3840x2160 screen, about 11 MB for a
+window of 2160x1350, on both renderers); that is the counter, not memory
+that is held: see the point about it in the list above.
 
 Against the targets: voice only is met as a private working set (60 MB)
 and over as a working set (125 MB), which a bare window on the same driver

@@ -137,6 +137,12 @@ struct Session {
 }
 
 impl Drop for Session {
+    // The `Close` calls are needed: a session and pool that are only
+    // released keep the device, and every texture of it, alive (measured,
+    // 2026-11-16). After
+    // them the system's per-process GPU memory counter still charges one
+    // buffer of each pool that was filled to the process; nothing is held
+    // (`tests/share_leak.rs`).
     fn drop(&mut self) {
         let _ = self.pool.RemoveFrameArrived(self.arrived_token);
         let _ = self.item.RemoveClosed(self.closed_token);
