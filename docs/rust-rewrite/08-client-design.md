@@ -1529,6 +1529,20 @@ window draws the decoder's textures (no read-back), make Media Foundation
 with a device on the render adapter the first decoder on Windows, ahead
 of NVDEC; until then NVDEC stays first, being faster.
 
+The client measured again after the decoder's cuts (the same day, the
+same build flags, working set and the system's GPU counter, one share
+per run so that the counter is not off):
+
+| State | wgpu: working set, GPU | lurq's DX12: working set, GPU |
+|---|---|---|
+| Home | 154 to 166 MB, 277 MB | 125 MB, 123 MB |
+| In a voice room, not watching | 180 MB, 277 MB | 151 MB, 124 MB |
+| Sharing a 3840x2160 screen at 1080 lines | 266 MB, 662 MB | 224 MB, 511 MB |
+| Watching it (NVDEC) | 316 MB, 497 MB (was 773) | 287 MB, 347 MB (was 623) |
+
+Processor time while watching is 17% to 18% of one core on either
+renderer, 6% to 12% while sharing.
+
 Against the targets: voice only is met as a private working set (60 MB)
 and over as a working set (125 MB), which a bare window on the same driver
 nearly reaches by itself (93 to 107 MB); watching is over by the decoder,
