@@ -12,9 +12,10 @@ workspace = true
 
 [features]
 default = ["window", "live"]
-# The window shell: winit event loop and the wgpu renderer. Without it the
+# The window shell: winit event loop, the wgpu renderer and, on Windows,
+# lurq's own Direct3D 12 renderer (`window::Renderer`). Without it the
 # crate only builds element trees, which is all the headless tests need.
-window = ["lurq/winit", "lurq/wgpu"]
+window = ["lurq/winit", "lurq/wgpu", "lurq/dx12"]
 # The client core behind the window (the module `live`): the engine's state
 # becomes the window's state, and the user's commands become requests.
 # Without it the window only shows fixture data.
@@ -88,7 +89,17 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 # already, behind `parties-core`.
 parties-video = { path = "../parties-video" }
 parties-encdec = { path = "../parties-encdec" }
+# `examples/memory_baseline.rs` opens a bare window with a wgpu surface,
+# without lurq, to measure the client's memory against. The versions are the
+# ones lurq builds with, so they add nothing to the build.
+wgpu = "=29.0.4"
+winit = "0.30"
+pollster = "0.4"
 
 [[example]]
 name = "glass_shell"
+required-features = ["window"]
+
+[[example]]
+name = "memory_baseline"
 required-features = ["window"]

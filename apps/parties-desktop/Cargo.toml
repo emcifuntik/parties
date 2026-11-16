@@ -41,6 +41,9 @@ default = ["av1-asm"]
 # and six processor cores busy. They need `nasm` at build time; a machine
 # without it builds with `--no-default-features`.
 av1-asm = ["parties-encdec/software-av1-asm"]
+# Counts the bytes on the heap, for `--log-memory`: a build to measure
+# with, not one to ship (every allocation pays an atomic add).
+heap-count = ["dep:cap"]
 
 [dependencies]
 # Named here only to turn on its assembly (see `av1-asm` above): the
@@ -85,6 +88,9 @@ rfd = { version = "0.15", default-features = false }
 # The tray icon and its menu (MIT OR Apache-2.0), as the same section names
 # them. `muda`, the menu crate, comes re-exported by it.
 tray-icon = { version = "0.21", default-features = false }
+# `heap-count`: the system allocator with a count of the bytes it holds
+# (MIT OR Apache-2.0), so that the counting needs no `unsafe` here.
+cap = { version = "0.1", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 # The Win32 calls of `src/os/windows/win32.rs` (MIT OR Apache-2.0): the

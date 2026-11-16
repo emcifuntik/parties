@@ -1337,3 +1337,58 @@ What it says against the targets:
   rule 5 of [02](02-target-architecture.md) section 10 wants nothing
   decoded that nobody sees. Open: keep the stream's sound and stop its
   pictures.
+
+**Where the memory goes (2026-11-16, second run).** The build above had
+debug checks on in every crate, which also turns on wgpu's validation and
+the Direct3D 12 debug layer (`InstanceFlags::from_build_config`): about
+160 MB of the idle client's working set. From here the dependencies are
+built without them (`--config profile.dev.debug-assertions=false`, the
+`parties` binary itself keeps them). Same machine, windows of 2160 by 1350
+pixels (scale 1.5), a 3840x2160 screen shared at 1080 lines and 60 a
+second, AV1 on NVENC and NVDEC, `--audio none`. Working set and private
+bytes are the process's counters, GPU memory the system's dedicated usage
+per process; the heap is counted by the allocator (feature `heap-count`),
+wgpu's own allocations by its allocator report (`--log-memory`); the bare
+window is `crates/parties-ui/examples/memory_baseline.rs`.
+
+| Part (wgpu renderer) | GPU memory | Private bytes | Working set | Heap |
+|---|---|---|---|---|
+| A bare wgpu window on Direct3D 12, configured as lurq does, nothing drawn | 278 MB | 335 MB | 94 to 133 MB | |
+| of it: wgpu's memory blocks for `MemoryHints::Performance`, 192 MiB reserved for under 1 MiB used | about 180 MB | about 185 MB | | |
+| lurq with an empty tree | 270 MB | 358 MB | 129 MB | |
+| The client on Home (lurq's atlas and buffers: 9 MiB) | 270 MB | 365 MB | 158 MB | 7 MB |
+| Sharing: adds the capture ring (4 textures of the screen's size, 126 MiB at 3840x2160), the scaler's targets (32 MiB), the Direct3D 11 device and NVENC | +335 MB | +386 MB | +64 MB | 15 MB |
+| Watching: adds NVDEC with its CUDA context, the decoder's surfaces, the NV12 pool and the streamed picture | +496 MB | +653 MB | +158 MB | 25 MB |
+
+The same client on lurq's Direct3D 12 renderer (`--renderer dx12`), which
+reserves no large blocks:
+
+| State | wgpu: working set, private, GPU | lurq's DX12: working set, private, GPU |
+|---|---|---|
+| Home | 158, 365, 270 MB | 125, 202, 123 MB |
+| In a voice room | 150, 362, 277 MB | 126, 200, 124 MB |
+| Sharing | 222, 751, 612 MB | 201, 591, 461 MB |
+| Watching | 316, 1018, 773 MB | 290, 865, 623 MB |
+
+The private working set (what the task manager calls memory) of the
+client in a voice room on that renderer is 60 MB. Its captures of the room,
+the share, the watched stream and the menus looked the same as on wgpu;
+the default stays wgpu until the video path is settled (section 6.4).
+Two buffers in place of three in the capture's frame pool changed nothing
+(the system's buffers are not charged to the process), so it stays at
+three.
+
+Leaving and watching again gives the memory back, but for about 20 MB of
+private bytes that stay the same over further rounds. **Every share leaves
+one texture of the captured size on the graphics card**: 32 MB for the
+3840x2160 screen, about 11 MB for a window of 2160x1350, on both renderers;
+private memory and handles come back. Not found yet: what holds the
+texture (or the Direct3D 11 device it lives on) after the pipeline stopped.
+
+Against the targets: voice only is met as a private working set (60 MB)
+and over as a working set (125 MB), which a bare window on the same driver
+nearly reaches by itself (93 to 107 MB); watching is over by the decoder,
+not by the window. Proposed, not adopted: count "memory" as the private
+working set and give GPU memory its own rows, voice only at most 150 MB
+of GPU memory, and for watching state the decoder's share separately,
+until NVDEC's memory has been looked at.

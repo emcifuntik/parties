@@ -56,7 +56,14 @@ Options:
                           from a web page, and nothing a page appends to it
                           is taken as an option.
   --verbose               Log at debug level.
-  -h, --help              Print this text.
+  --renderer <wgpu|dx12>  Which of the toolkit's renderers draws the window.
+                          `dx12` is its own Direct3D 12 renderer (Windows
+                          only).
+  --log-memory            Log, every few seconds while the window draws,
+                          what its renderer holds on the graphics card, and
+                          the bytes on the heap in a build with the feature
+                          `heap-count`.
+  -h, --help             Print this text.
   -V, --version           Print the version.
 ";
 
@@ -90,6 +97,16 @@ pub enum VideoArg {
     None,
 }
 
+/// Which of the toolkit's renderers draws the window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RendererArg {
+    /// The wgpu renderer.
+    #[default]
+    Wgpu,
+    /// lurq's own Direct3D 12 renderer.
+    Dx12,
+}
+
 /// A start of the client, as its arguments describe it.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Options {
@@ -117,6 +134,10 @@ pub struct Options {
     pub autostart: bool,
     /// `--verbose`.
     pub verbose: bool,
+    /// `--renderer`.
+    pub renderer: RendererArg,
+    /// `--log-memory`.
+    pub log_memory: bool,
     /// The join link, checked. It holds a join code: it is never printed.
     pub link: Option<String>,
 }
@@ -137,6 +158,8 @@ impl core::fmt::Debug for Options {
             .field("no_autostart_change", &self.no_autostart_change)
             .field("autostart", &self.autostart)
             .field("verbose", &self.verbose)
+            .field("renderer", &self.renderer)
+            .field("log_memory", &self.log_memory)
             .field("link", &self.link.as_ref().map(|_| "..."))
             .finish()
     }
@@ -270,6 +293,18 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Invocation, CliEr
                     }
                 };
             }
+            "--renderer" => {
+                options.renderer = match value("--renderer")?.as_str() {
+                    "wgpu" => RendererArg::Wgpu,
+                    "dx12" => RendererArg::Dx12,
+                    _ => {
+                        return Err(CliError::BadValue {
+                            option: "--renderer",
+                            expected: "wgpu or dx12",
+                        });
+                    }
+                };
+            }
             "--no-activate" => options.no_activate = true,
             "--no-tray" => options.no_tray = true,
             "--no-hotkeys" => options.no_hotkeys = true,
@@ -277,6 +312,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Invocation, CliEr
             "--no-autostart-change" => options.no_autostart_change = true,
             "--autostart" => options.autostart = true,
             "--verbose" => options.verbose = true,
+            "--log-memory" => options.log_memory = true,
             link if links::looks_like_link(link) => {
                 if options.link.is_some() {
                     return Err(CliError::TwoLinks);
@@ -361,16 +397,20 @@ mod tests {
             "--no-notifications",
             "--no-autostart-change",
             "--verbose",
+            "--log-memory",
+            "--renderer",
+            "dx12",
         ]);
         assert_eq!(options.data_dir, Some(PathBuf::from("trial")));
         assert_eq!(options.position, Some((-1920, 40)));
         assert!(options.no_activate && options.no_tray && options.no_hotkeys);
-        assert!(options.no_autostart_change && options.verbose);
+        assert!(options.no_autostart_change && options.verbose && options.log_memory);
         assert!(options.no_notifications);
         assert!(!options.autostart);
         assert_eq!(options.keystore, KeystoreArg::File);
         assert_eq!(options.audio, AudioArg::None);
         assert_eq!(options.video, VideoArg::None);
+        assert_eq!(options.renderer, RendererArg::Dx12);
     }
 
     #[test]
@@ -420,6 +460,8 @@ mod tests {
             "--autostart",
             "--open-link",
             "--verbose",
+            "--log-memory",
+            "--renderer",
             "--help",
             "--version",
         ] {
@@ -457,6 +499,10 @@ mod tests {
         ));
         assert!(matches!(
             run(&["--audio", "loud"]),
+            Err(CliError::BadValue { .. })
+        ));
+        assert!(matches!(
+            run(&["--renderer", "vulkan"]),
             Err(CliError::BadValue { .. })
         ));
     }

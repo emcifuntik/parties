@@ -13,7 +13,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use parties_core::EngineConfig;
-use parties_desktop::cli::{self, AudioArg, Invocation, KeystoreArg, Options, VideoArg};
+use parties_desktop::cli::{
+    self, AudioArg, Invocation, KeystoreArg, Options, RendererArg, VideoArg,
+};
 use parties_desktop::instance::{self, Claim, Handover};
 use parties_desktop::os::{self, SystemOptions};
 use parties_desktop::paths::{self, DataDir};
@@ -21,10 +23,53 @@ use parties_desktop::platform::{AudioChoice, KeystoreChoice, VideoChoice};
 use parties_desktop::policy::{self, Start};
 use parties_desktop::shell::{Setup, Shell};
 use parties_desktop::{logging, services::TrayEvent};
-use parties_ui::window::{Host, StartOptions};
+use parties_ui::window::{Host, Renderer, StartOptions};
 
 /// How long the runtime gets to end its tasks after the client stopped.
 const RUNTIME_SHUTDOWN: Duration = Duration::from_secs(5);
+
+/// The allocator of a build that counts its heap (feature `heap-count`):
+/// the system's, with the bytes it holds counted, for `--log-memory`.
+#[cfg(feature = "heap-count")]
+#[global_allocator]
+static HEAP: cap::Cap<std::alloc::System> = cap::Cap::new(std::alloc::System, usize::MAX);
+
+/// The bytes on the heap, in a build that counts them.
+fn heap_bytes() -> Option<usize> {
+    #[cfg(feature = "heap-count")]
+    {
+        Some(HEAP.allocated())
+    }
+    #[cfg(not(feature = "heap-count"))]
+    {
+        None
+    }
+}
+
+/// Logs what `--log-memory` reports: the renderer's memory on the graphics
+/// card, its largest kinds, and the heap.
+fn log_memory(memory: &parties_ui::window::GpuMemory) {
+    const MIB: f64 = 1024.0 * 1024.0;
+    let mib = |bytes: u64| bytes as f64 / MIB;
+    let kinds: Vec<String> = memory
+        .kinds
+        .iter()
+        .map(|kind| format!("{} x{} {:.1}", kind.name, kind.count, mib(kind.bytes)))
+        .collect();
+    let blocks: Vec<String> = memory
+        .blocks
+        .iter()
+        .map(|size| format!("{:.0}", mib(*size)))
+        .collect();
+    tracing::info!(
+        heap_mib = heap_bytes().map(|bytes| format!("{:.1}", bytes as f64 / MIB)),
+        gpu_reserved_mib = format!("{:.1}", mib(memory.reserved)),
+        gpu_allocated_mib = format!("{:.1}", mib(memory.allocated)),
+        gpu_blocks_mib = blocks.join(" "),
+        gpu_kinds_mib = kinds.join("; "),
+        "memory"
+    );
+}
 
 fn main() -> ExitCode {
     match cli::parse(std::env::args().skip(1)) {
@@ -225,6 +270,13 @@ fn run(options: Options) -> Result<(), String> {
             let shell = shell.clone();
             move |width, height| shell.window_resized(width, height)
         })),
+        renderer: match options.renderer {
+            RendererArg::Wgpu => Renderer::Wgpu,
+            RendererArg::Dx12 => Renderer::Dx12,
+        },
+        on_gpu_memory: options
+            .log_memory
+            .then(|| -> parties_ui::window::OnGpuMemory { Arc::new(log_memory) }),
     };
     parties_ui::window::run_with(shell.model(), start);
 

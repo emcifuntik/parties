@@ -38,9 +38,174 @@ pub fn app() -> App {
 
 /// An empty tree that renders with wgpu (Direct3D 12 on Windows).
 pub fn tree() -> Tree {
+    tree_with(Renderer::Wgpu, None)
+}
+
+/// Which of lurq's renderers draws the window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Renderer {
+    /// lurq's wgpu renderer (Direct3D 12 on Windows).
+    #[default]
+    Wgpu,
+    /// lurq's own Direct3D 12 renderer: Windows only; elsewhere the wgpu
+    /// one draws.
+    Dx12,
+}
+
+/// An empty tree that renders with `renderer`. With `on_gpu_memory`, the
+/// wgpu renderer gives it what it holds on the graphics card, at most
+/// every [`GPU_MEMORY_INTERVAL`] while the window draws; the Direct3D 12
+/// renderer has no such report and never calls it.
+pub fn tree_with(renderer: Renderer, on_gpu_memory: Option<OnGpuMemory>) -> Tree {
     let mut tree = Tree::new();
-    tree.set_render_engine_factory(|| Box::new(WgpuRenderEngine::new()));
+    #[cfg(windows)]
+    if renderer == Renderer::Dx12 {
+        tree.set_render_engine_factory(
+            || Box::new(lurq::app::dx12_render::Dx12RenderEngine::new()),
+        );
+        return tree;
+    }
+    #[cfg(not(windows))]
+    let _ = renderer;
+    tree.set_render_engine_factory(move || {
+        let mut engine = WgpuRenderEngine::new();
+        if let Some(on_report) = &on_gpu_memory {
+            engine.add_frame_extension(GpuMemoryProbe::new(Arc::clone(on_report)));
+        }
+        Box::new(engine)
+    });
     tree
+}
+
+/// How often [`StartOptions::on_gpu_memory`] is called at most. A window
+/// that does not draw is not asked: the report is taken before a frame.
+pub const GPU_MEMORY_INTERVAL: Duration = Duration::from_secs(5);
+
+/// How many kinds of allocation a [`GpuMemory`] lists; the smallest of the
+/// rest are summed into one line.
+pub const MAX_GPU_MEMORY_KINDS: usize = 24;
+
+/// What the window's renderer holds on the graphics card, as wgpu's
+/// allocator reports it. It covers the textures and buffers lurq makes
+/// through wgpu (atlases, layers and the glass's blur targets, images,
+/// staging buffers), not the swap chain (the system's), nor what the
+/// engine's codecs or the capture hold on their own devices.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GpuMemory {
+    /// Bytes of the memory blocks the allocator holds, used or not: what
+    /// the process is charged.
+    pub reserved: u64,
+    /// Bytes of the allocations in those blocks.
+    pub allocated: u64,
+    /// The size of each block, in the allocator's order.
+    pub blocks: Vec<u64>,
+    /// The allocations by name, largest first, at most
+    /// [`MAX_GPU_MEMORY_KINDS`].
+    pub kinds: Vec<GpuAllocations>,
+}
+
+/// The allocations of one name in a [`GpuMemory`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GpuAllocations {
+    /// The label the resource was made with; "(others)" for the sum of the
+    /// kinds that did not fit, "(unnamed)" for none.
+    pub name: String,
+    /// How many allocations have it.
+    pub count: u32,
+    /// Their bytes.
+    pub bytes: u64,
+}
+
+impl GpuMemory {
+    /// The report of an allocator: its totals, its blocks, and its
+    /// allocations as names and sizes, summed by name.
+    pub fn from_parts<'a>(
+        reserved: u64,
+        allocated: u64,
+        blocks: impl IntoIterator<Item = u64>,
+        allocations: impl IntoIterator<Item = (&'a str, u64)>,
+    ) -> Self {
+        let mut kinds: Vec<GpuAllocations> = Vec::new();
+        for (name, size) in allocations {
+            let name = if name.is_empty() { "(unnamed)" } else { name };
+            match kinds.iter_mut().find(|kind| kind.name == name) {
+                Some(kind) => {
+                    kind.count = kind.count.saturating_add(1);
+                    kind.bytes = kind.bytes.saturating_add(size);
+                }
+                None => kinds.push(GpuAllocations {
+                    name: name.to_owned(),
+                    count: 1,
+                    bytes: size,
+                }),
+            }
+        }
+        kinds.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
+        if kinds.len() > MAX_GPU_MEMORY_KINDS {
+            let rest = kinds.split_off(MAX_GPU_MEMORY_KINDS - 1);
+            kinds.push(GpuAllocations {
+                name: "(others)".to_owned(),
+                count: rest.iter().map(|kind| kind.count).sum(),
+                bytes: rest.iter().map(|kind| kind.bytes).sum(),
+            });
+        }
+        Self {
+            reserved,
+            allocated,
+            blocks: blocks.into_iter().collect(),
+            kinds,
+        }
+    }
+}
+
+/// Called with what the renderer holds on the graphics card.
+pub type OnGpuMemory = Arc<dyn Fn(&GpuMemory) + Send + Sync>;
+
+/// Takes the allocator's report before a frame, at most every
+/// [`GPU_MEMORY_INTERVAL`].
+struct GpuMemoryProbe {
+    on_report: OnGpuMemory,
+    last: Option<std::time::Instant>,
+}
+
+impl GpuMemoryProbe {
+    fn new(on_report: OnGpuMemory) -> Self {
+        Self {
+            on_report,
+            last: None,
+        }
+    }
+}
+
+impl lurq::app::wgpu_render::WgpuFrameExtension for GpuMemoryProbe {
+    fn prepare(
+        &mut self,
+        gpu: &lurq::app::wgpu_render::SharedWgpuContext,
+        _frame: lurq::app::wgpu_render::WgpuFrameInfo<'_>,
+    ) {
+        let now = std::time::Instant::now();
+        if self
+            .last
+            .is_some_and(|last| now.duration_since(last) < GPU_MEMORY_INTERVAL)
+        {
+            return;
+        }
+        self.last = Some(now);
+        // `None` on a back end without an allocator report (not Direct3D
+        // 12 or Vulkan).
+        if let Some(report) = gpu.device.generate_allocator_report() {
+            let memory = GpuMemory::from_parts(
+                report.total_reserved_bytes,
+                report.total_allocated_bytes,
+                report.blocks.iter().map(|block| block.size),
+                report
+                    .allocations
+                    .iter()
+                    .map(|allocation| (allocation.name.as_str(), allocation.size)),
+            );
+            (self.on_report)(&memory);
+        }
+    }
 }
 
 /// Applies the main window's settings: title, the design's size, the
@@ -98,6 +263,12 @@ pub struct StartOptions {
     pub on_moved: Option<Box<dyn FnMut(i32, i32)>>,
     /// The window changed its size, in physical pixels.
     pub on_resized: Option<Box<dyn FnMut(u32, u32)>>,
+    /// Which renderer draws the window.
+    pub renderer: Renderer,
+    /// Given what the renderer holds on the graphics card, at most every
+    /// [`GPU_MEMORY_INTERVAL`] while the window draws (the wgpu renderer
+    /// only).
+    pub on_gpu_memory: Option<OnGpuMemory>,
 }
 
 impl core::fmt::Debug for StartOptions {
@@ -107,6 +278,7 @@ impl core::fmt::Debug for StartOptions {
             .field("size", &self.size)
             .field("without_focus", &self.without_focus)
             .field("minimized", &self.minimized)
+            .field("renderer", &self.renderer)
             .finish_non_exhaustive()
     }
 }
@@ -213,7 +385,7 @@ impl Component for Hosted {
 /// a close closes, and a way to run its own work on the window's thread.
 pub fn run_with(model: ShellModel, options: StartOptions) {
     let mut app = app();
-    let mut tree = tree();
+    let mut tree = tree_with(options.renderer, options.on_gpu_memory);
     let slot = HostSlot::default();
     tree.mount_root::<Hosted>(
         &mut app,
