@@ -17,7 +17,10 @@
 //! projection finds a picture without asking anybody. The pictures of the
 //! images of messages travel the same way ([`Previews`]): the driver has
 //! the engine fetch the file, makes a small copy of it off the window's
-//! thread, and the projection finds the copy by the hash of the file.
+//! thread, and the projection finds the copy by the hash of the file. An
+//! image the user attaches to the message being written has a copy too
+//! ([`UploadPictures`]), made from the file on this device: nothing is
+//! fetched for it.
 //!
 //! The statistics of a session's video are not part of its state either
 //! ([`VideoData`]): the engine publishes them beside it, and the driver
@@ -52,6 +55,13 @@ pub type Pictures = Arc<BTreeMap<PictureHash, Picture>>;
 /// turned out to be no picture the window can show. A file that is not
 /// here yet has no row.
 pub type Previews = Arc<BTreeMap<PictureHash, Option<Picture>>>;
+
+/// The small copies of the images attached to the message being written,
+/// by session and by the number of their upload: the driver makes each
+/// from the file on this device. An upload that is no picture the window
+/// shows, or whose copy is not made yet, has no row; a copy leaves with its
+/// upload.
+pub type UploadPictures = Arc<BTreeMap<(SessionKey, u64), Picture>>;
 
 /// The window of an open chat: the part of the engine's `Chat` the window
 /// shows. Text in its rows is text of other members: shown, never
@@ -148,6 +158,10 @@ pub struct TransferData {
     pub size: u64,
     pub transferred: u64,
     pub status: TransferStatus,
+    /// What the party found the file to be (`type/subtype`), once it has
+    /// all of an upload; empty until then, and for a download. A word of
+    /// the party: it chooses the sign of the file and nothing else.
+    pub media_type: String,
 }
 
 impl TransferData {
@@ -160,6 +174,11 @@ impl TransferData {
             size: transfer.size,
             transferred: transfer.transferred,
             status: transfer.status.clone(),
+            media_type: transfer
+                .attachment
+                .as_ref()
+                .map(|attachment| attachment.media_type.clone())
+                .unwrap_or_default(),
         }
     }
 
@@ -342,16 +361,24 @@ pub struct SessionSource {
 }
 
 impl SessionSource {
-    /// The session `summary` names, as it was read.
+    /// The session `summary` names, as it was read, with the copies of
+    /// the images attached in it (`uploads` holds those of every session).
     pub fn of(
         summary: &SessionSummary,
         read: SessionRead,
         pictures: (&Pictures, &Previews),
+        uploads: &UploadPictures,
     ) -> Self {
+        let key = SessionKey(summary.id.get());
+        let mut data = PartyData::of(&read.state, read.rtt, read.video, pictures);
+        data.upload_pictures = uploads
+            .range((key, u64::MIN)..=(key, u64::MAX))
+            .map(|((_, upload), picture)| (*upload, picture.clone()))
+            .collect();
         Self {
-            key: SessionKey(summary.id.get()),
+            key,
             party: read.state.party.or(summary.party).and_then(party_id),
-            data: PartyData::of(&read.state, read.rtt, read.video, pictures),
+            data,
         }
     }
 }
@@ -377,12 +404,20 @@ pub struct SessionRead {
 pub fn sessions_of(
     engine: &EngineState,
     pictures: (&Pictures, &Previews),
+    uploads: &UploadPictures,
     mut read: impl FnMut(&SessionSummary) -> Option<SessionRead>,
 ) -> Vec<SessionSource> {
     engine
         .sessions
         .iter()
-        .filter_map(|summary| Some(SessionSource::of(summary, read(summary)?, pictures)))
+        .filter_map(|summary| {
+            Some(SessionSource::of(
+                summary,
+                read(summary)?,
+                pictures,
+                uploads,
+            ))
+        })
         .collect()
 }
 
@@ -435,6 +470,9 @@ pub struct PartyData {
     /// The pictures of the images of messages the driver has made: the
     /// same map for every session.
     pub previews: Previews,
+    /// The copies of the images attached to the message being written in
+    /// this session, by the number of their upload.
+    pub upload_pictures: BTreeMap<u64, Picture>,
 }
 
 impl PartyData {
@@ -485,6 +523,7 @@ impl PartyData {
                 .collect(),
             pictures: Arc::clone(pictures),
             previews: Arc::clone(previews),
+            upload_pictures: BTreeMap::new(),
         }
     }
 

@@ -502,6 +502,10 @@ pub struct AppearanceSettings {
     /// Whether glass blurs what is behind it. The page shows the opposite,
     /// as "Reduce transparency".
     pub backdrop_blur: bool,
+    /// Whether the images of the chat on show are fetched and drawn where
+    /// their messages are. Off, an image is a file like any other until
+    /// the user asks to see it.
+    pub show_chat_images: bool,
 }
 
 impl Default for AppearanceSettings {
@@ -509,6 +513,7 @@ impl Default for AppearanceSettings {
         Self {
             light: defaults::LIGHT,
             backdrop_blur: defaults::BACKDROP_BLUR,
+            show_chat_images: defaults::SHOW_CHAT_IMAGES,
         }
     }
 }
@@ -519,6 +524,7 @@ impl Group for AppearanceSettings {
     fn fields(&mut self, access: &mut Access<'_>) {
         access.choice("light", &mut self.light);
         access.bool("backdrop_blur", &mut self.backdrop_blur);
+        access.bool("show_chat_images", &mut self.show_chat_images);
     }
 }
 

@@ -26,7 +26,8 @@ use lurq::{
         ctx::Ctx,
         events::{KeyboardEvent, MouseEvent, TextInputEvent},
     },
-    components::{Column, Row, Spacer, Stack, TextInputController, TextOverflow},
+    components::{Column, Image, Row, Spacer, Stack, TextInputController, TextOverflow},
+    images::{ImageKey, ImageSource},
     layout::{Alignment, layout_kind::Justify},
     node::{CursorIcon, Element, padding::Padding},
 };
@@ -35,6 +36,7 @@ use super::{
     avatar::{AvatarLook, avatar},
     icon::{Icon, icon},
     icon_button,
+    message_list::file_icon,
     surface::{FILL, glass, surfaced},
     tokens,
 };
@@ -59,6 +61,10 @@ const MODE_BAR: f32 = 30.0;
 /// row of them.
 const UPLOAD: f32 = 32.0;
 const UPLOAD_GAP: f32 = 8.0;
+/// The side of the picture of an attached image, which stands in the place
+/// of the sign of a file, and the rounding of its corners.
+const UPLOAD_PICTURE: f32 = 22.0;
+const UPLOAD_PICTURE_RADIUS: f32 = 5.0;
 /// The space around the composer: above it, at its sides, under it.
 const MARGIN: (f32, f32, f32) = (2.0, 16.0, 16.0);
 /// The mention list: its width, a row, the space around its rows, and how
@@ -480,8 +486,36 @@ fn mention_row(
     }
 }
 
-/// A file attached to the message being written: its name, how far the
-/// party has it, and the cross that takes it off.
+/// What stands at the start of the chip of an attached file: the small
+/// copy of an image once there is one, and until then, and for every other
+/// file, the sign of what the file is: the one the message list draws for
+/// it too.
+fn upload_sign(tokens: &Tokens, upload: &Upload) -> Row {
+    let sign = Row::new()
+        .id(format!("upload-{}-icon", upload.id))
+        .class(upload.kind.slug())
+        .align_items(Alignment::Center)
+        .justify(Justify::Center);
+    match &upload.picture {
+        Some(picture) => sign
+            .class("picture")
+            .size(UPLOAD_PICTURE, UPLOAD_PICTURE)
+            .rounded(UPLOAD_PICTURE_RADIUS)
+            .clip()
+            .child(
+                Image::from_source(
+                    ImageSource::Bytes(picture.bytes.clone()),
+                    ImageKey::new(picture.key),
+                )
+                .cover()
+                .size(UPLOAD_PICTURE, UPLOAD_PICTURE),
+            ),
+        None => sign.child(icon(file_icon(upload.kind), 14.0, tokens.text_secondary)),
+    }
+}
+
+/// A file attached to the message being written: what it is, its name, how
+/// far the party has it, and the cross that takes it off.
 fn upload_chip(tokens: &Tokens, model: &ShellModel, upload: &Upload) -> Row {
     let detail = match upload.state {
         Transfer::Idle | Transfer::Done => upload.size.clone(),
@@ -502,7 +536,7 @@ fn upload_chip(tokens: &Tokens, model: &ShellModel, upload: &Upload) -> Row {
             .align_items(Alignment::Center),
         tokens.chip
     )
-    .child(icon(Icon::FileCode, 14.0, tokens.text_secondary))
+    .child(upload_sign(tokens, upload))
     .child(text(TextRole::Label, tokens.text, &upload.name))
     .child(
         text(TextRole::Caption, detail_color, &detail).id(format!("upload-{}-detail", upload.id)),

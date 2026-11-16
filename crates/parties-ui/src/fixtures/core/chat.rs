@@ -1,12 +1,14 @@
 //! The chat in the fixture core: answering, editing, reacting, pinning and
 //! deleting messages, and the older ones a chat can load.
 
+use std::collections::HashMap;
+
 use super::toast;
 use crate::model::{
     Attachment, Avatar, Chat, ChatDrawer, ChatItem, ChatSearch, Confirm, ConfirmAction, Delivery,
-    MentionPicker, MentionQuery, MentionRow, MentionTarget, Message, MessageId, MessageSummary,
-    Prompt, Reaction, ReactionKind, ReplyDraft, ReplyReference, ShellState, ToastKind, Transfer,
-    Upload, mention_order, name_matches,
+    FileKind, MentionPicker, MentionQuery, MentionRow, MentionTarget, Message, MessageId,
+    MessageSummary, Picture, Prompt, Reaction, ReactionKind, ReplyDraft, ReplyReference,
+    ShellState, ToastKind, Transfer, Upload, mention_order, name_matches,
 };
 
 /// Opens the menu of a message that is in the chat.
@@ -74,6 +76,8 @@ pub(super) fn send(state: &mut ShellState, id: MessageId) -> bool {
             size: upload.size,
             // The user has the file: it came from this device.
             download: Transfer::Done,
+            kind: upload.kind,
+            can_show: false,
         })
         .collect();
     let reply_to = state.chat.replying.take().map(|reply| ReplyReference {
@@ -248,6 +252,87 @@ const SAMPLE_FILES: [(&str, &str, Transfer); 3] = [
     ("notes.txt", "2.1 KB", Transfer::Done),
 ];
 
+/// The pictures of the images that are not shown, by the id of their
+/// attachment: a fixture has no party to fetch them from again.
+pub(super) type HiddenPictures = HashMap<u64, Option<Picture>>;
+
+/// The files of every message of a chat.
+fn files_mut(chat: &mut Chat) -> impl Iterator<Item = &mut Attachment> {
+    chat.items
+        .iter_mut()
+        .filter_map(|item| match item {
+            ChatItem::Message(entry) => Some(entry),
+            _ => None,
+        })
+        .flat_map(|entry| entry.attachments.iter_mut())
+}
+
+/// "Show images in chat" was switched. Off, every picture of the chat
+/// becomes a file card that offers to show it; on, every such card is a
+/// picture again.
+pub(super) fn show_images(hidden: &mut HiddenPictures, chat: &mut Chat, on: bool) {
+    for file in files_mut(chat) {
+        let changed = match file {
+            Attachment::Image {
+                id,
+                name,
+                size,
+                picture,
+                download,
+            } if !on => {
+                hidden.insert(*id, picture.take());
+                Attachment::File {
+                    id: *id,
+                    name: std::mem::take(name),
+                    size: std::mem::take(size),
+                    download: *download,
+                    kind: FileKind::Image,
+                    can_show: true,
+                }
+            }
+            Attachment::File { can_show: true, .. } if on => shown(hidden, file),
+            _ => continue,
+        };
+        *file = changed;
+    }
+}
+
+/// The picture a file card that offers to show its image becomes.
+fn shown(hidden: &mut HiddenPictures, file: &mut Attachment) -> Attachment {
+    match file {
+        Attachment::File {
+            id,
+            name,
+            size,
+            download,
+            ..
+        }
+        | Attachment::Image {
+            id,
+            name,
+            size,
+            download,
+            ..
+        } => Attachment::Image {
+            id: *id,
+            name: std::mem::take(name),
+            size: std::mem::take(size),
+            picture: hidden.remove(id).flatten(),
+            download: *download,
+        },
+    }
+}
+
+/// Shows the one image the user asked for, in the place of its card.
+pub(super) fn show_image(hidden: &mut HiddenPictures, chat: &mut Chat, attachment: u64) {
+    let asked = files_mut(chat).find(
+        |file| matches!(file, Attachment::File { id, can_show: true, .. } if *id == attachment),
+    );
+    if let Some(file) = asked {
+        *file = shown(hidden, file);
+    }
+}
+
 /// Attaches the next sample file to the message being written. `id` is
 /// the id it gets. A message takes no more than its limit of files.
 pub(super) fn attach(state: &mut ShellState, id: u64) -> bool {
@@ -261,33 +346,19 @@ pub(super) fn attach(state: &mut ShellState, id: u64) -> bool {
         return false;
     }
     let (name, size, transfer) = SAMPLE_FILES[uploads.len() % SAMPLE_FILES.len()];
-    uploads.push(Upload {
-        id,
-        name: name.to_owned(),
-        size: size.to_owned(),
-        state: transfer,
-    });
+    uploads.push(Upload::named(id, name, size, transfer));
     true
 }
 
 fn file_mut(state: &mut ShellState, attachment: u64) -> Option<&mut Transfer> {
-    state
-        .chat
-        .items
-        .iter_mut()
-        .filter_map(|item| match item {
-            ChatItem::Message(entry) => Some(entry),
-            _ => None,
-        })
-        .flat_map(|entry| entry.attachments.iter_mut())
-        .find_map(|entry| match entry {
-            Attachment::File { id, download, .. } | Attachment::Image { id, download, .. }
-                if *id == attachment =>
-            {
-                Some(download)
-            }
-            _ => None,
-        })
+    files_mut(&mut state.chat).find_map(|entry| match entry {
+        Attachment::File { id, download, .. } | Attachment::Image { id, download, .. }
+            if *id == attachment =>
+        {
+            Some(download)
+        }
+        _ => None,
+    })
 }
 
 /// Who the mention picker of a fixture offers for what was typed: the

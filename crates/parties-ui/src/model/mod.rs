@@ -25,9 +25,10 @@ mod share;
 pub use self::{
     account::{KeyEntry, KeyKind, Keys, PartyName, Profile},
     chat::{
-        Attachment, Chat, ChatDrawer, ChatItem, ChatSearch, Delivery, MentionPicker, MentionQuery,
-        MentionRow, MentionTarget, Message, MessageSummary, Reaction, ReactionKind, ReplyDraft,
-        ReplyReference, SystemLine, SystemPart, Transfer, Upload, mention_order, name_matches,
+        Attachment, Chat, ChatDrawer, ChatItem, ChatSearch, Delivery, FileKind, MentionPicker,
+        MentionQuery, MentionRow, MentionTarget, Message, MessageSummary, Reaction, ReactionKind,
+        ReplyDraft, ReplyReference, SystemLine, SystemPart, Transfer, Upload, mention_order,
+        name_matches,
     },
     home::{
         Home, IdentityCard, JoinDialog, JoinServer, KeyStorage, PartyCard, PartyLink, RoomPreview,
@@ -101,6 +102,10 @@ pub struct ShellState {
     /// Whether glass blurs what is behind it. Without the blur the panels
     /// are only translucent and the floating menus are opaque.
     pub backdrop_blur: bool,
+    /// Whether the images of a chat are fetched and shown by themselves
+    /// ("Show images in chat" on the Appearance page). Off, an image is a
+    /// file card until the user asks to see it.
+    pub show_chat_images: bool,
     pub switcher: Switcher,
     /// A downloaded update, shown as a chip in the title bar.
     pub update: Option<UpdateNotice>,

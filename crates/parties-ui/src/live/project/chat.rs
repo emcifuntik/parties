@@ -28,6 +28,10 @@
 //! then its frame is empty, and a file that turned out to be no picture is
 //! a file card like any other file. Only the newest images of a chat are
 //! candidates ([`preview_hashes`]).
+//!
+//! That is what "Show images in chat" does while it is on. Off, an image
+//! is a file card that offers to show it, and only the images the user
+//! asked for are pictures ([`ImagePolicy`]).
 
 use std::collections::BTreeSet;
 
@@ -45,10 +49,10 @@ use super::super::view::{Drawer, Picked, ViewState};
 use super::admin::resolve;
 use super::party::PartyView;
 use crate::model::{
-    Attachment, Avatar, ChannelId, Chat, ChatDrawer, ChatItem, ChatSearch, Delivery, MentionPicker,
-    MentionRow, MentionTarget, Message, MessageId, MessageSummary, Reaction, ReactionKind,
-    ReplyDraft, ReplyReference, RoleId, SystemLine, SystemPart, Transfer, Upload, UserId,
-    mention_order, name_matches,
+    Attachment, Avatar, ChannelId, Chat, ChatDrawer, ChatItem, ChatSearch, Delivery, FileKind,
+    MentionPicker, MentionRow, MentionTarget, Message, MessageId, MessageSummary, Reaction,
+    ReactionKind, ReplyDraft, ReplyReference, RoleId, SystemLine, SystemPart, Transfer, Upload,
+    UserId, mention_order, name_matches,
 };
 
 /// What a mention of everyone reads in the text of a message. The
@@ -351,21 +355,56 @@ pub(in crate::live) fn preview_candidate(attachment: &v2::Attachment) -> Option<
         .flatten()
 }
 
+/// Which images of a party the window shows as pictures: all of them, by
+/// themselves, as "Show images in chat" has it, or only the ones the user
+/// asked for.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::live) struct ImagePolicy<'a> {
+    /// The setting is on: an image is fetched and shown without being
+    /// asked for.
+    pub by_themselves: bool,
+    /// The party the chat is in.
+    pub party: u64,
+    /// What the user asked to see ([`ViewState::revealed`]).
+    pub asked: &'a [(u64, PictureHash)],
+}
+
+impl<'a> ImagePolicy<'a> {
+    /// The policy for the chats of `party`, from the setting and from what
+    /// the user asked to see.
+    pub fn of(sources: &Sources, view: &'a ViewState, party: u64) -> Self {
+        Self {
+            by_themselves: sources.client.settings.appearance.show_chat_images,
+            party,
+            asked: &view.revealed,
+        }
+    }
+
+    /// Whether the image with this hash is shown as a picture.
+    fn shows(&self, hash: &PictureHash) -> bool {
+        self.by_themselves || self.asked.contains(&(self.party, *hash))
+    }
+}
+
 /// The images of a chat that are shown as pictures, newest first, each
 /// file once: at most [`MAX_SHOWN_PREVIEWS`].
-pub(in crate::live) fn preview_files(chat: &ChatData) -> Vec<(PictureHash, &v2::Attachment)> {
+pub(in crate::live) fn preview_files<'a>(
+    chat: &'a ChatData,
+    policy: &ImagePolicy<'_>,
+) -> Vec<(PictureHash, &'a v2::Attachment)> {
     let mut seen = BTreeSet::new();
     chat.newest_first()
         .flat_map(|row| &row.attachments)
         .filter_map(|file| Some((preview_candidate(file)?, file)))
+        .filter(|(hash, _)| policy.shows(hash))
         .filter(|(hash, _)| seen.insert(*hash))
         .take(MAX_SHOWN_PREVIEWS)
         .collect()
 }
 
 /// The hashes of [`preview_files`].
-fn preview_hashes(chat: &ChatData) -> BTreeSet<PictureHash> {
-    preview_files(chat)
+fn preview_hashes(chat: &ChatData, policy: &ImagePolicy<'_>) -> BTreeSet<PictureHash> {
+    preview_files(chat, policy)
         .into_iter()
         .map(|(hash, _)| hash)
         .collect()
@@ -373,17 +412,20 @@ fn preview_hashes(chat: &ChatData) -> BTreeSet<PictureHash> {
 
 /// A file of a message as the panel draws it: a picture when it is one of
 /// the images that are shown (`shown`) and its picture is there or on its
-/// way; a file card otherwise.
+/// way; a file card otherwise. `offered` says that images are not shown by
+/// themselves: the card of one that could be shown then offers to.
 fn attachment_row(
     data: &PartyData,
     attachment: &v2::Attachment,
     shown: &BTreeSet<PictureHash>,
+    offered: bool,
 ) -> Attachment {
     let id = attachment.id;
     let name = attachment.name.clone();
     let size = text::size(attachment.size);
     let download = download_of(data, id).map_or(Transfer::Idle, transfer_state);
-    let picture = preview_candidate(attachment)
+    let candidate = preview_candidate(attachment);
+    let picture = candidate
         .filter(|hash| shown.contains(hash))
         .map(|hash| data.previews.get(&hash));
     match picture {
@@ -403,12 +445,18 @@ fn attachment_row(
             picture: Some(picture.clone()),
             download,
         },
-        // No image, too long, too old, or not what it said it was.
+        // No image, too long, too old, not asked for, or not what it said
+        // it was.
         None | Some(Some(None)) => Attachment::File {
             id,
+            // What the party found in the file, before its name.
+            kind: FileKind::of(&name, &attachment.media_type),
             name,
             size,
             download,
+            // One that was asked for and turned out to be no picture is
+            // not offered again.
+            can_show: offered && candidate.is_some() && picture.is_none(),
         },
     }
 }
@@ -450,6 +498,10 @@ pub(in crate::live) fn uploads(data: &PartyData, chat: &ChatData) -> Vec<Upload>
                 text::size(transfer.size)
             },
             state: transfer_state(transfer),
+            // By its name, and by what the party found in it once it has
+            // the file.
+            kind: FileKind::of(&transfer.name, &transfer.media_type),
+            picture: data.upload_pictures.get(&transfer.id).cloned(),
         })
         .collect()
 }
@@ -547,8 +599,14 @@ fn reply_reference(data: &PartyData, reply: &v2::ReplyReference) -> ReplyReferen
 }
 
 /// One message of the window as the panel draws it. `shown` are the
-/// images of the chat that are drawn as pictures.
-fn message_row(data: &PartyData, message: &ChatMessage, shown: &BTreeSet<PictureHash>) -> Message {
+/// images of the chat that are drawn as pictures, and `offered` says that
+/// the others offer to be.
+fn message_row(
+    data: &PartyData,
+    message: &ChatMessage,
+    shown: &BTreeSet<PictureHash>,
+    offered: bool,
+) -> Message {
     let author = author_name(data, message.author_id);
     Message {
         id: MessageId(message.key.get()),
@@ -563,7 +621,7 @@ fn message_row(data: &PartyData, message: &ChatMessage, shown: &BTreeSet<Picture
         attachments: message
             .attachments
             .iter()
-            .map(|attachment| attachment_row(data, attachment, shown))
+            .map(|attachment| attachment_row(data, attachment, shown, offered))
             .collect(),
         reactions: shown_reactions(message)
             .map(|(kind, reaction)| Reaction {
@@ -587,15 +645,16 @@ fn message_row(data: &PartyData, message: &ChatMessage, shown: &BTreeSet<Picture
 /// The rows of the panel: the messages in the order they were sent, a rule
 /// with the name of the day above the first message of each day, and the
 /// "new messages" rule above the first message of somebody else that came
-/// after `read_line`.
+/// after `read_line`. `images` says which images are pictures.
 pub(in crate::live) fn items(
     data: &PartyData,
     chat: &ChatData,
+    images: &ImagePolicy<'_>,
     read_line: Option<u64>,
     now_ms: i64,
 ) -> Vec<ChatItem> {
     let mut items = Vec::with_capacity(chat.messages.len() + 4);
-    let shown = preview_hashes(chat);
+    let shown = preview_hashes(chat, images);
     let mut day = None;
     let mut ruled = read_line.is_none();
     for message in chat.messages.values() {
@@ -604,7 +663,7 @@ pub(in crate::live) fn items(
                 Some(line) => ChatItem::System(line),
                 None => continue,
             },
-            None => ChatItem::from(message_row(data, message, &shown)),
+            None => ChatItem::from(message_row(data, message, &shown, !images.by_themselves)),
         };
         let at = sent_at(message);
         if day != Some(text::day_of(at)) {
@@ -667,6 +726,7 @@ impl PartyView<'_> {
                 items(
                     data,
                     window,
+                    &ImagePolicy::of(self.sources, view, self.party),
                     seen.and_then(|seen| seen.read_line),
                     self.now_ms,
                 )

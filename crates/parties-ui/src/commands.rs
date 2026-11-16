@@ -67,6 +67,12 @@ pub enum Command {
     DownloadAttachment(u64),
     /// Stop saving a file.
     CancelDownload(u64),
+    /// Show an image of a message where the message is, for a user who
+    /// turned "Show images in chat" off. By the id of the attachment.
+    ShowImage(u64),
+    /// Show the images of a chat by themselves, or only the ones the user
+    /// asks for ("Show images in chat" on the Appearance page).
+    SetShowChatImages(bool),
     /// The composer is writing a mention: the `@` and what was typed behind
     /// it, up to the caret. `None` when the text at the caret is no mention
     /// any more. The composer sends it when that changed, not with every

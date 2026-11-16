@@ -108,3 +108,6 @@ pub const LIGHT: Light = Light::Night;
 
 /// Glass blurs what is behind it.
 pub const BACKDROP_BLUR: bool = true;
+
+/// The images of a chat are fetched and shown without being asked for.
+pub const SHOW_CHAT_IMAGES: bool = true;

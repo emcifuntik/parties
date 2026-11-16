@@ -19,8 +19,8 @@ pub(in crate::live) use self::admin::{
     OWNER_ROW, admin_channel, channel_row, overrides, role_color, role_draft, role_list, wire_color,
 };
 pub(in crate::live) use self::chat::{
-    EVERYONE_TEXT, chat_permissions, composed, download_of, emoji_of, mention_rows, preview_files,
-    reply_draft, selected_channel, shown_reactions, shown_text,
+    EVERYONE_TEXT, ImagePolicy, chat_permissions, composed, download_of, emoji_of, mention_rows,
+    preview_candidate, preview_files, reply_draft, selected_channel, shown_reactions, shown_text,
 };
 use self::party::PartyView;
 pub(in crate::live) use self::video::{
@@ -51,6 +51,7 @@ pub fn project(sources: &Sources, view: &ViewState, now_ms: i64) -> ShellState {
     ShellState {
         light: light_id(settings.appearance.light),
         backdrop_blur: settings.appearance.backdrop_blur,
+        show_chat_images: settings.appearance.show_chat_images,
         switcher: Switcher {
             view: shown,
             parties: sources

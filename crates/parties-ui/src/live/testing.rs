@@ -114,6 +114,7 @@ pub fn transfer(id: u64, kind: TransferKind, status: TransferStatus) -> Transfer
         size: 2048,
         transferred: 512,
         status,
+        media_type: String::new(),
     }
 }
 
@@ -266,6 +267,7 @@ pub fn party_data(name: &str) -> PartyData {
         transfers: BTreeMap::new(),
         pictures: Arc::default(),
         previews: Arc::default(),
+        upload_pictures: BTreeMap::new(),
     }
 }
 

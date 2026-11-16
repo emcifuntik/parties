@@ -93,6 +93,7 @@ fn changed() -> Settings {
         appearance: AppearanceSettings {
             light: Light::Moss,
             backdrop_blur: false,
+            show_chat_images: false,
         },
     }
 }
@@ -104,7 +105,7 @@ const ROWS: [(&str, i64); 6] = [
     ("video", 8),
     ("hotkeys", 7),
     ("app", 12),
-    ("appearance", 2),
+    ("appearance", 3),
 ];
 
 fn rows(conn: &Connection, group: &str) -> i64 {
@@ -168,6 +169,7 @@ fn the_defaults_are_the_documented_ones() {
 
     assert_eq!(settings.appearance.light, Light::Night);
     assert!(settings.appearance.backdrop_blur);
+    assert!(settings.appearance.show_chat_images);
 
     // The constants are where the defaults come from, and they are inside
     // the ranges.
@@ -323,6 +325,8 @@ fn every_named_value_reads_back() {
             let appearance = AppearanceSettings {
                 light,
                 backdrop_blur,
+                // The other way round, so that each is seen both ways.
+                show_chat_images: !backdrop_blur,
             };
             store.set_appearance_settings(&appearance).unwrap();
             assert_eq!(store.appearance_settings().unwrap(), appearance);

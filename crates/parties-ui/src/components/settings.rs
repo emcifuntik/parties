@@ -3,8 +3,9 @@
 //!
 //! A page is a title on the backdrop and a column of glass cards that scrolls
 //! under the title bar and runs to the bottom edge of the window. This file
-//! has the Appearance page and what every page is built from (the card, the
-//! switch); the other pages are in the `settings_*` modules next to it.
+//! has the Appearance page (the light, the glass, and how a chat shows its
+//! images) and what every page is built from (the card, the switch); the
+//! other pages are in the `settings_*` modules next to it.
 
 use lurq::{
     app::{component::Component, ctx::Ctx},
@@ -104,7 +105,8 @@ impl Component for Settings {
             SettingsPage::Appearance => {
                 content = content
                     .child(lights_card(&tokens, &model))
-                    .child(glass_card(&tokens, &model));
+                    .child(glass_card(&tokens, &model))
+                    .child(chat_card(&tokens, &model));
             }
             SettingsPage::AppAndNotifications => {
                 content = content.child(app_cards(&tokens, &model));
@@ -492,4 +494,30 @@ fn glass_card(tokens: &Tokens, model: &ShellModel) -> Stack {
     let row = if reduced { row.class("on") } else { row };
     // Two lines of text and the gap between them.
     card(tokens, "settings-glass", "Glass", None, None, 37.0, row)
+}
+
+/// "Chat": whether the images of a chat show by themselves.
+fn chat_card(tokens: &Tokens, model: &ShellModel) -> Stack {
+    let shown = model.show_chat_images();
+    let row = Row::new()
+        .id("settings-show-chat-images")
+        .width(FILL)
+        .align_items(Alignment::Center)
+        .cursor(CursorIcon::Pointer)
+        .on_click(model.command(Command::SetShowChatImages(!shown)))
+        .child(
+            Column::new()
+                .flex(1.0)
+                .spacing(3.0)
+                .child(text(TextRole::Label, tokens.text, "Show images in chat"))
+                .child(text(
+                    TextRole::Detail,
+                    tokens.text_muted,
+                    "Pictures load and show by themselves. Off, an image stays a file until you ask to see it.",
+                )),
+        )
+        .child(switch(tokens, shown));
+    let row = if shown { row.class("on") } else { row };
+    // Two lines of text and the gap between them.
+    card(tokens, "settings-chat", "Chat", None, None, 37.0, row)
 }

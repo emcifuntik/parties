@@ -45,6 +45,11 @@
 //! while the chat is not what the window draws or the window is not on the
 //! screen. Asking for a picture makes the engine fetch the file, so
 //! nothing is fetched for a channel nobody looks at.
+//!
+//! With "Show images in chat" off the wish holds only the images the user
+//! asked to see ([`Command::ShowImage`], [`ViewState::revealed`]): nothing
+//! is fetched by itself, and the engine needs no word about the setting,
+//! since it fetches a file only when it is asked for.
 
 use parties_core::limits::MAX_UNSENT_MESSAGES;
 use parties_core::{ChatError, ChatMessage, Delivery, RequestError, TransferKind, TransferStatus};
@@ -52,10 +57,10 @@ use parties_perm::Permissions;
 use parties_proto::v2;
 
 use super::super::effect::{ChatAsk, ChatCall, ChatDone, ChatKey, Draft, Effect, WantedPreview};
-use super::super::limits::MAX_PICKED_MENTIONS;
+use super::super::limits::{MAX_PICKED_MENTIONS, MAX_REVEALED_IMAGES};
 use super::super::project::{
-    EVERYONE_TEXT, chat_permissions, composed, download_of, emoji_of, mention_rows, preview_files,
-    reply_draft, selected_channel, shown_reactions, shown_text,
+    EVERYONE_TEXT, ImagePolicy, chat_permissions, composed, download_of, emoji_of, mention_rows,
+    preview_candidate, preview_files, reply_draft, selected_channel, shown_reactions, shown_text,
 };
 use super::super::source::{ChatData, PartyData, SessionSource, Sources};
 use super::super::text;
@@ -116,18 +121,19 @@ fn drawn(view: &ViewState, data: &PartyData) -> bool {
 }
 
 /// The images whose pictures the window wants: the newest images of the
-/// chat on show, newest first, each file once. None while the chat is not
-/// what the window draws, or the window is not on the screen: nothing is
-/// fetched for what nobody can see. A window behind another one is on the
-/// screen.
+/// chat on show, newest first, each file once; with "Show images in chat"
+/// off, only those of them the user asked to see. None while the chat is
+/// not what the window draws, or the window is not on the screen: nothing
+/// is fetched for what nobody can see. A window behind another one is on
+/// the screen.
 pub fn wanted_previews(view: &ViewState, sources: &Sources) -> Vec<WantedPreview> {
-    let Some((_, session, Some(window))) = shown(view, sources) else {
+    let Some((chat, session, Some(window))) = shown(view, sources) else {
         return Vec::new();
     };
     if !view.shown || !drawn(view, &session.data) {
         return Vec::new();
     }
-    preview_files(window)
+    preview_files(window, &ImagePolicy::of(sources, view, chat.party))
         .into_iter()
         .map(|(hash, file)| WantedPreview {
             session: session.key,
@@ -809,6 +815,29 @@ pub(super) fn route(
             .filter(|transfer| transfer.status != TransferStatus::Done)
             .map(|transfer| vec![call(chat, ChatCall::CancelTransfer(transfer.id))])
             .unwrap_or_default(),
+        Command::ShowImage(attachment) => {
+            // An image of the chat on show that the window could show:
+            // from now on it is one of the pictures the window wants, and
+            // the driver has it fetched. Nothing is asked of the engine
+            // here.
+            let hash = window
+                .messages
+                .values()
+                .flat_map(|row| &row.attachments)
+                .find(|file| file.id == attachment)
+                .and_then(preview_candidate);
+            if let Some(hash) = hash {
+                let asked = (chat.party, hash);
+                if !view.revealed.contains(&asked) {
+                    // The one asked for longest ago gives way.
+                    if view.revealed.len() >= MAX_REVEALED_IMAGES {
+                        view.revealed.remove(0);
+                    }
+                    view.revealed.push(asked);
+                }
+            }
+            Vec::new()
+        }
         _ => Vec::new(),
     }
 }

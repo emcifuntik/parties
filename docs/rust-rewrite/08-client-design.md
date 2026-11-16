@@ -1192,15 +1192,38 @@ has four parts, three of them pure:
   2026-11-16, with the mentions: the list over the composer, a name
   taken from it, the tint and the count of one at the other member, and
   a PNG attached through the system's dialog drawn as a picture there.
-  Open: a message that is only a picture leaves an empty line above it,
-  and the chip of an attached image in the composer has the sign of a
-  code file.
+  Two things that run showed to be wrong are put right, and were not
+  seen in a window since. A message that is only its files has no row
+  for a text: its first file stands where the text would. And the chip
+  of an attached file in the composer has the sign of what the file is,
+  by the one rule the file card of a message follows too (the ending of
+  the name, and before it what the party found in the file, where that
+  is known); the chip of an image shows a small copy of the picture,
+  made from the file on this device within the bounds above.
+  Open, read in the same components and not put right: a long file
+  name is not cut and runs out of its card and its chip; the row of
+  chips in the composer neither wraps nor scrolls; a picture smaller
+  than its frame is stretched to fill it; "Copy text" on a message
+  without text copies nothing and says it did; the send button looks
+  inert while a file uploads and still sends; an answer to a deleted
+  message draws an empty picture and name; the emoji button does
+  nothing; messages of one author in a row are not grouped; and the
+  Appearance page now fits the design height by 8 pixels, while a
+  settings page that scrolls loses presses in a band of its right
+  column in the headless tree (not tried in a window).
 - **What fetching by itself gives away.** The party sees which images a
   member's window fetched, and when: that the chat was on show. It knows
   already that the member receives the messages. Nothing is fetched for a
   chat that is not what the window draws, nor in a window that is in the
-  tray or minimised; each file is fetched once. No setting turns it off
-  yet: the settings have no place for one.
+  tray or minimised; each file is fetched once. "Show images in chat"
+  turns it off: a switch in the card "Chat" of the Appearance page, a
+  row of the client database (`appearance.show_chat_images`), on in a
+  new client. Off, an image is a file card with "Show image" beside its
+  size; a press fetches that one file and draws it where the card was,
+  and what was asked for so is remembered while the client runs (48
+  images) and no longer. The switch works at once on the chat on show,
+  both ways. The engine is not told of it: it fetches a file when it is
+  asked for, and the window stops asking.
 - **Streams are state, frames are not.** The room the user is in lists
   the streams the session mirrors (who shares what, what was announced,
   and for the user's own how many watch); every other room lists who

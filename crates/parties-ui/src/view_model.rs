@@ -36,6 +36,7 @@ pub type CommandHandler = Arc<dyn Fn(&ShellModel, Command) + Send + Sync>;
 struct Signals {
     light: Signal<LightId>,
     backdrop_blur: Signal<bool>,
+    show_chat_images: Signal<bool>,
     switcher: Signal<Switcher>,
     update: Signal<Option<UpdateNotice>>,
     /// The first run; the name and the phrase are stale here, their inputs
@@ -418,6 +419,7 @@ impl ShellModel {
         let signals = Signals {
             light: Signal::new(state.light),
             backdrop_blur: Signal::new(state.backdrop_blur),
+            show_chat_images: Signal::new(state.show_chat_images),
             switcher: Signal::new(state.switcher),
             update: Signal::new(state.update),
             onboarding_name: Signal::new(match &state.onboarding {
@@ -566,6 +568,7 @@ impl ShellModel {
         ShellState {
             light: signals.light.get_untracked(),
             backdrop_blur: signals.backdrop_blur.get_untracked(),
+            show_chat_images: signals.show_chat_images.get_untracked(),
             switcher: signals.switcher.get_untracked(),
             update: signals.update.get_untracked(),
             onboarding: onboarding_now(
@@ -678,6 +681,7 @@ impl ShellModel {
         let signals = &self.inner.signals;
         set_if_changed(&signals.light, state.light);
         set_if_changed(&signals.backdrop_blur, state.backdrop_blur);
+        set_if_changed(&signals.show_chat_images, state.show_chat_images);
         set_if_changed(&signals.switcher, state.switcher);
         set_if_changed(&signals.update, state.update);
         match &state.onboarding {
@@ -812,6 +816,11 @@ impl ShellModel {
 
     pub fn backdrop_blur(&self) -> bool {
         self.inner.signals.backdrop_blur.get()
+    }
+
+    /// Whether the images of a chat are shown by themselves.
+    pub fn show_chat_images(&self) -> bool {
+        self.inner.signals.show_chat_images.get()
     }
 
     pub fn switcher(&self) -> Switcher {
@@ -1563,6 +1572,7 @@ impl ShellModel {
         // Everything the toolkit does not write.
         set_if_changed(&signals.light, state.light);
         set_if_changed(&signals.backdrop_blur, state.backdrop_blur);
+        set_if_changed(&signals.show_chat_images, state.show_chat_images);
         set_if_changed(&signals.switcher, state.switcher);
         set_if_changed(&signals.update, state.update);
         set_if_changed(&signals.onboarding, state.onboarding);

@@ -1302,6 +1302,7 @@ pub fn route(
         | Command::RemoveUpload(_)
         | Command::DownloadAttachment(_)
         | Command::CancelDownload(_)
+        | Command::ShowImage(_)
         | Command::SetMentionQuery(_)
         | Command::MoveMention(_)
         | Command::PickMention(_)
@@ -1315,6 +1316,11 @@ pub fn route(
         }),
         Command::SetBackdropBlur(blur) => save(sources, |settings| {
             settings.appearance.backdrop_blur = blur;
+        }),
+        // The chat on show follows in the same turn: the projection and
+        // the wish for pictures both read the row.
+        Command::SetShowChatImages(on) => save(sources, |settings| {
+            settings.appearance.show_chat_images = on;
         }),
         Command::ShowSettingsPage(page) => {
             view.settings_page = page;

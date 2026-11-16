@@ -30,6 +30,8 @@
 //! | [`PREVIEW_BOX`], [`MAX_PREVIEW_PICTURE_BYTES`] | The copy of an image that is kept for its message is no larger than this in pixels and in bytes, whatever the file was |
 //! | [`MAX_HELD_PREVIEWS`], [`PREVIEW_PICTURES_BYTES`] | The copies that were on show longest ago are dropped; they are made again from the file the engine holds, or fetched again |
 //! | [`PREVIEW_ASK_INTERVAL`] | A file the engine could not fetch is not asked for again sooner |
+//! | [`MAX_REVEALED_IMAGES`] | With "Show images in chat" off, the images the user asked to see are remembered up to this many; one more makes the one asked for longest ago a file card again |
+//! | [`MAX_UPLOAD_PICTURES`] | The images attached to the message being written have a small copy in their chip up to this many; one more keeps the sign of an image |
 //!
 //! How many queries the join dialog sends in a minute, how long one waits
 //! and how often the saved parties are asked are bounds of the engine
@@ -198,6 +200,16 @@ pub const PREVIEW_PICTURES_BYTES: usize = MAX_HELD_PREVIEWS * MAX_PREVIEW_PICTUR
 /// that was not to be had. The engine says when a fetch ends; this is for
 /// the one it could not make.
 pub const PREVIEW_ASK_INTERVAL: Duration = Duration::from_secs(5);
+
+/// How many images the user asked to see are remembered while "Show images
+/// in chat" is off: as many as a chat shows pictures of. They are kept
+/// while the client runs.
+pub const MAX_REVEALED_IMAGES: usize = MAX_SHOWN_PREVIEWS;
+
+/// How many small copies of images attached to the message being written
+/// the window holds: more than one message takes files. A copy is at most
+/// [`MAX_PREVIEW_PICTURE_BYTES`] and leaves with its upload.
+pub const MAX_UPLOAD_PICTURES: usize = 16;
 
 /// How long the address field of the join dialog has to be left alone
 /// before the party it names is asked how it is: longer than the pause

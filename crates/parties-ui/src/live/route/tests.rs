@@ -1334,6 +1334,9 @@ fn a_setting_is_written_and_shown_at_once() {
             Command::SetAppSwitch(AppSwitch::StartWithSystem, true),
             |settings| settings.app.start_with_system,
         ),
+        (Command::SetShowChatImages(false), |settings| {
+            !settings.appearance.show_chat_images
+        }),
         (Command::SetUpdateChannel(UpdateChannel::Beta), |settings| {
             settings.app.update_channel == stored::UpdateChannel::Beta
         }),

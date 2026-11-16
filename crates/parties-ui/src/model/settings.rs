@@ -1,6 +1,7 @@
 //! Settings: which page is open, and what the Voice and audio page, the Video
 //! and sharing page and the App and notifications page edit. The light and the blur of the Appearance
-//! page are fields of [`ShellState`](super::ShellState).
+//! page, and its switch for the images of a chat, are fields of
+//! [`ShellState`](super::ShellState).
 
 /// The pages of Settings, in the order of its navigation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

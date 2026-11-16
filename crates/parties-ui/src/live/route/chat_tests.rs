@@ -15,7 +15,9 @@ use parties_proto::v2::{self, ChannelKind, system_notice};
 use super::super::effect::{
     ChatAsk, ChatCall, ChatDone, ChatKey, ClaimSecret, Connected, Draft, Outcome,
 };
-use super::super::limits::{MAX_PICKED_MENTIONS, MAX_PREVIEW_FILE_BYTES, MAX_SHOWN_PREVIEWS};
+use super::super::limits::{
+    MAX_PICKED_MENTIONS, MAX_PREVIEW_FILE_BYTES, MAX_REVEALED_IMAGES, MAX_SHOWN_PREVIEWS,
+};
 use super::super::project::project;
 use super::super::source::{OwnPicture, SessionKey};
 use super::super::testing::{
@@ -25,9 +27,9 @@ use super::super::testing::{
 use super::super::view::{Drawer, MentionAsk, Owned, Picked};
 use super::*;
 use crate::model::{
-    Attachment, Chat, ChatDrawer, ChatItem, Delivery, JoinServer, MentionPicker, MentionQuery,
-    MentionTarget, Message, MessageId, Picture, PictureCrop, ReactionKind, RoleId, SettingsPage,
-    SystemPart, ToastKind, Transfer, UserId,
+    Attachment, Chat, ChatDrawer, ChatItem, Delivery, FileKind, JoinServer, MentionPicker,
+    MentionQuery, MentionTarget, Message, MessageId, Picture, PictureCrop, ReactionKind, RoleId,
+    SettingsPage, SystemPart, ToastKind, Transfer, UserId,
 };
 
 const THUMBS_UP: &str = "\u{1f44d}";
@@ -268,6 +270,8 @@ fn the_window_of_a_chat_is_the_rows_of_the_panel() {
             name: "notes.txt".to_owned(),
             size: "4.1 KB".to_owned(),
             download: Transfer::Idle,
+            kind: FileKind::Text,
+            can_show: false,
         }]
     );
 
@@ -2354,4 +2358,240 @@ fn pictures_are_wanted_for_the_newest_images_of_the_chat_on_show_and_for_no_othe
     // A chat the engine has not opened has nothing to want.
     data(&mut sources).chats.clear();
     assert!(wanted_previews(&view, &sources).is_empty());
+}
+
+// --- "Show images in chat" ---
+
+/// Switches "Show images in chat" as its row of Settings does, and lets
+/// the rows of the client database follow at once, as a turn does.
+fn show_images(view: &mut ViewState, sources: &mut Sources, on: bool) {
+    let effects = go(view, sources, Command::SetShowChatImages(on));
+    assert!(
+        matches!(effects.as_slice(), [Effect::SaveSettings(_)]),
+        "the switch is a row of the database: {effects:?}"
+    );
+    write_through(sources, &effects);
+    assert_eq!(sources.client.settings.appearance.show_chat_images, on);
+    assert_eq!(project(sources, view, NOW).show_chat_images, on);
+}
+
+/// The attachments the window wants pictures of.
+fn wanted_ids(view: &ViewState, sources: &Sources) -> Vec<u64> {
+    wanted_previews(view, sources)
+        .into_iter()
+        .map(|item| item.attachment.id)
+        .collect()
+}
+
+#[test]
+fn with_images_off_an_image_is_a_file_card_until_the_user_asks_for_it() {
+    let png = image(1, "image/png", 300_000);
+    let jpeg = image(2, "image/jpeg", 1000);
+    let mut first = message(1, JONAS, "look");
+    first.attachments = vec![png.clone(), file(900, "notes.txt", 4300)];
+    let mut second = message(2, JONAS, "");
+    second.attachments = vec![jpeg.clone()];
+    let (mut sources, mut view) = talking(vec![first, second]);
+    // On, as a new client has it: both images are wanted, newest first.
+    assert!(sources.client.settings.appearance.show_chat_images);
+    assert_eq!(wanted_ids(&view, &sources), [2, 1]);
+
+    // Off: nothing is wanted, so nothing is fetched, with the chat in
+    // full view.
+    show_images(&mut view, &mut sources, false);
+    assert!(wanted_ids(&view, &sources).is_empty());
+    // Each image is a file card that offers to show it, even one the
+    // driver holds a copy of from before; another file offers nothing.
+    let copy = Picture::from_bytes(vec![1, 2, 3]);
+    data(&mut sources).previews = Arc::new(BTreeMap::from([(hash_of(&png), Some(copy.clone()))]));
+    let drawn = drawn_as(&sources, &view, 1);
+    assert_eq!(
+        drawn[0],
+        Attachment::File {
+            id: 1,
+            name: "picture-1".to_owned(),
+            size: "292.9 KB".to_owned(),
+            download: Transfer::Idle,
+            kind: FileKind::Image,
+            can_show: true,
+        }
+    );
+    assert!(matches!(
+        &drawn[1],
+        Attachment::File {
+            id: 900,
+            kind: FileKind::Text,
+            can_show: false,
+            ..
+        }
+    ));
+    assert!(matches!(
+        &drawn_as(&sources, &view, 2)[0],
+        Attachment::File { can_show: true, .. }
+    ));
+
+    // The user asks for the first one: that file is wanted, no other, and
+    // nothing is asked of the engine by the command itself.
+    assert!(go(&mut view, &sources, Command::ShowImage(1)).is_empty());
+    assert_eq!(wanted_ids(&view, &sources), [1]);
+    assert!(matches!(
+        &drawn_as(&sources, &view, 1)[0],
+        Attachment::Image { id: 1, picture: Some(shown), .. } if *shown == copy
+    ));
+    assert!(matches!(
+        &drawn_as(&sources, &view, 2)[0],
+        Attachment::File { can_show: true, .. }
+    ));
+    // Asked for again, for a file that is no image, for one that is not
+    // there: nothing more is remembered or wanted.
+    for attachment in [1, 900, 77] {
+        assert!(go(&mut view, &sources, Command::ShowImage(attachment)).is_empty());
+    }
+    assert_eq!(view.revealed, [(1, hash_of(&png))]);
+    assert_eq!(wanted_ids(&view, &sources), [1]);
+
+    // Its copy is not there yet: the frame of a picture, empty.
+    data(&mut sources).previews = Arc::default();
+    assert!(matches!(
+        &drawn_as(&sources, &view, 1)[0],
+        Attachment::Image { picture: None, .. }
+    ));
+    // It turned out to be no picture: a file card that offers nothing
+    // again.
+    data(&mut sources).previews = Arc::new(BTreeMap::from([(hash_of(&png), None)]));
+    assert!(matches!(
+        &drawn_as(&sources, &view, 1)[0],
+        Attachment::File {
+            id: 1,
+            can_show: false,
+            ..
+        }
+    ));
+
+    // Nothing is wanted while the chat is not what the window draws,
+    // asked for or not.
+    view.shown = false;
+    assert!(wanted_ids(&view, &sources).is_empty());
+    view.shown = true;
+    // What was asked for in one party is not wanted in another.
+    view.revealed = vec![(2, hash_of(&jpeg))];
+    assert!(wanted_ids(&view, &sources).is_empty());
+    assert!(matches!(
+        &drawn_as(&sources, &view, 2)[0],
+        Attachment::File { can_show: true, .. }
+    ));
+
+    // On again: every image of the chat on show is wanted at once, and
+    // has its frame.
+    show_images(&mut view, &mut sources, true);
+    assert_eq!(wanted_ids(&view, &sources), [2, 1]);
+    assert!(matches!(
+        &drawn_as(&sources, &view, 2)[0],
+        Attachment::Image { picture: None, .. }
+    ));
+    // And off: at once a file card again.
+    show_images(&mut view, &mut sources, false);
+    assert!(wanted_ids(&view, &sources).is_empty());
+    assert!(matches!(
+        &drawn_as(&sources, &view, 2)[0],
+        Attachment::File { can_show: true, .. }
+    ));
+}
+
+#[test]
+fn the_images_the_user_asked_for_are_remembered_up_to_a_bound() {
+    let count = u64::try_from(MAX_REVEALED_IMAGES).unwrap() + 3;
+    let rows: Vec<ChatMessage> = (1..=count)
+        .map(|id| {
+            let mut row = message(id, JONAS, "");
+            row.attachments = vec![image(id, "image/png", 1000)];
+            row
+        })
+        .collect();
+    let (mut sources, mut view) = talking(rows);
+    show_images(&mut view, &mut sources, false);
+    for id in 1..=count {
+        go(&mut view, &sources, Command::ShowImage(id));
+    }
+    assert_eq!(view.revealed.len(), MAX_REVEALED_IMAGES);
+    assert_eq!(wanted_previews(&view, &sources).len(), MAX_REVEALED_IMAGES);
+    // The ones asked for longest ago gave way: they offer to be shown
+    // again.
+    for id in 1..=3 {
+        assert!(
+            matches!(
+                &drawn_as(&sources, &view, id)[0],
+                Attachment::File { can_show: true, .. }
+            ),
+            "{id}"
+        );
+    }
+    for id in [4, count] {
+        assert!(
+            matches!(&drawn_as(&sources, &view, id)[0], Attachment::Image { .. }),
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn the_chip_of_an_upload_says_what_the_file_is_and_shows_an_image() {
+    let (mut sources, view) = talking(Vec::new());
+    let party = data(&mut sources);
+    for (id, name) in [
+        (1, "shot.png"),
+        (2, "main.rs"),
+        (3, "pack.zip"),
+        (4, "file-4.bin"),
+    ] {
+        let mut row = transfer(
+            id,
+            TransferKind::Upload {
+                channel_id: GENERAL,
+            },
+            TransferStatus::Active,
+        );
+        row.name = name.to_owned();
+        party.transfers.insert(id, row);
+    }
+    party.chats.get_mut(&GENERAL).unwrap().uploads = vec![1, 2, 3, 4];
+    let chips = |sources: &Sources| -> Vec<(FileKind, Option<Picture>)> {
+        shown(sources, &view)
+            .uploads
+            .into_iter()
+            .map(|upload| (upload.kind, upload.picture))
+            .collect()
+    };
+    // By the name, while nobody has looked into the file.
+    assert_eq!(
+        chips(&sources),
+        [
+            (FileKind::Image, None),
+            (FileKind::Code, None),
+            (FileKind::Archive, None),
+            (FileKind::Other, None)
+        ]
+    );
+
+    // The driver made the copy of the image: its chip shows it.
+    let copy = Picture::from_bytes(vec![4, 5, 6]);
+    data(&mut sources).upload_pictures.insert(1, copy.clone());
+    assert_eq!(chips(&sources)[0], (FileKind::Image, Some(copy)));
+
+    // The party has the files and says what it found in them: text in the
+    // one that is called a picture, a picture in the one that says
+    // nothing.
+    let party = data(&mut sources);
+    party.upload_pictures.clear();
+    party.transfers.get_mut(&1).unwrap().media_type = "text/plain".to_owned();
+    party.transfers.get_mut(&4).unwrap().media_type = "image/jpeg".to_owned();
+    assert_eq!(
+        chips(&sources),
+        [
+            (FileKind::Text, None),
+            (FileKind::Code, None),
+            (FileKind::Archive, None),
+            (FileKind::Image, None)
+        ]
+    );
 }

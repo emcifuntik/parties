@@ -17,12 +17,12 @@ pub use self::{
 use crate::{
     model::{
         AppSettings, AppSwitch, Attachment, Avatar, BackupPhrase, CenterView, ChannelId, Chat,
-        ChatItem, CodecChoice, CreateIdentity, Delivery, HardwareKeyName, Home, HotkeyAction,
-        Hotkeys, IdentityCard, InputMode, JoinDialog, JoinServer, KeyDialog, KeyEntry, KeyHome,
-        KeyKind, KeyLinkState, KeyPin, KeyProblem, KeyStorage, KeyWait, Keys, Member, MemberGroup,
-        MemberList, Message, MessageId, Onboarding, PHRASE_WORDS, PartyCard, PartyHeader,
-        PartyIcon, PartyId, PartyLink, PartyLinkLine, PartyName, PartySettingsPage, PartyTab,
-        Picture, PictureCrop, Presence, Profile, Reaction, ReactionKind, Reconnecting,
+        ChatItem, CodecChoice, CreateIdentity, Delivery, FileKind, HardwareKeyName, Home,
+        HotkeyAction, Hotkeys, IdentityCard, InputMode, JoinDialog, JoinServer, KeyDialog,
+        KeyEntry, KeyHome, KeyKind, KeyLinkState, KeyPin, KeyProblem, KeyStorage, KeyWait, Keys,
+        Member, MemberGroup, MemberList, Message, MessageId, Onboarding, PHRASE_WORDS, PartyCard,
+        PartyHeader, PartyIcon, PartyId, PartyLink, PartyLinkLine, PartyName, PartySettingsPage,
+        PartyTab, Picture, PictureCrop, Presence, Profile, Reaction, ReactionKind, Reconnecting,
         ReplyReference, RestoreIdentity, RestoreMethod, RoomActivity, RoomId, RoomMember,
         RoomPreview, RoomRef, RoomStream, SelfState, SettingsPage, ShareKind, SharePicker,
         ShareSource, ShellState, StreamSource, StreamStats, StreamView, Streams, Switcher,
@@ -124,6 +124,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
     ShellState {
         light: LightId::Night,
         backdrop_blur: true,
+        show_chat_images: true,
         switcher: Switcher {
             view: View::Party(NIGHT_SHIFT),
             parties: vec![
@@ -968,6 +969,8 @@ fn clips_chat(
                 name: "capture-1440p60-av1.json".to_owned(),
                 size: "4.2 KB".to_owned(),
                 download: Transfer::Idle,
+                kind: FileKind::Code,
+                can_show: false,
             }],
             ..message(
                 2,

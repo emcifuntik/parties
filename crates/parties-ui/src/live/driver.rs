@@ -94,12 +94,18 @@
 //! turn waits for a picture, and nothing is asked for while the chat is
 //! not what the window draws: asking is what makes the engine fetch.
 //!
+//! An image the user attaches gets a small copy as well, for its chip in
+//! the composer ([`Shared::picture_uploads`]): made from the file on this
+//! device with the same bounds, on the blocking pool, one file at a time.
+//! Nothing is asked of anybody for it, and it leaves with its upload.
+//!
 //! No lock is held across an `await`: the lock of the core guards plain
 //! data and the view model's `apply`, which does not wait.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::path::PathBuf;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -124,8 +130,9 @@ use super::effect::{
 };
 use super::limits::{
     AUDIT_PAGE, BAN_PAGE, CODE_PAGE, LOOKUP_STILL, MAX_DEFERRED_COMMANDS, MAX_HELD_PREVIEWS,
-    MAX_SHOWN_PICTURES, MAX_UNDRAWN_REMEMBERED, MEMBER_PAGE, PICTURE_ASK_INTERVAL, PICTURE_POLL,
-    PREVIEW_ASK_INTERVAL, PREVIEW_PICTURES_BYTES, QUIET_LOOKS, SLOT_POLL, TYPING_NOTICE_INTERVAL,
+    MAX_PREVIEW_FILE_BYTES, MAX_SHOWN_PICTURES, MAX_UNDRAWN_REMEMBERED, MAX_UPLOAD_PICTURES,
+    MEMBER_PAGE, PICTURE_ASK_INTERVAL, PICTURE_POLL, PREVIEW_ASK_INTERVAL, PREVIEW_PICTURES_BYTES,
+    QUIET_LOOKS, SLOT_POLL, TYPING_NOTICE_INTERVAL,
 };
 use super::picture;
 use super::preview;
@@ -138,7 +145,7 @@ use super::route::{
 };
 use super::source::{
     AudioData, ClientData, Pictures, Previews, SessionKey, SessionRead, SessionSource, Sources,
-    VideoData, party_id, reach_of, sessions_of,
+    UploadPictures, VideoData, party_id, reach_of, sessions_of,
 };
 use super::target::{link_code, server_ref};
 use super::text;
@@ -146,7 +153,7 @@ use super::video::{FreezeBook, Look, PictureCounters, Surface, UndecodableBook};
 use super::view::{Owned, ViewState};
 use super::{ApplyOn, FileRequest, LiveOptions};
 use crate::commands::Command;
-use crate::model::{Picture, UserId};
+use crate::model::{FileKind, Picture, UserId};
 use crate::view_model::{ShellModel, StreamSurface};
 
 /// Takes a lock that guards plain data. A panic while it was held left that
@@ -404,6 +411,13 @@ pub(super) struct Shared {
     /// The engine ended the fetch of a file the window wants a picture
     /// of.
     preview_arrived: Notify,
+    /// The small copies of the images attached to the message being
+    /// written, for their chips: at most [`MAX_UPLOAD_PICTURES`], each
+    /// gone with its upload.
+    upload_pictures: Mutex<UploadPictures>,
+    /// One place: taken while one of those copies is made, so that one
+    /// file is decoded at a time, however many were attached.
+    upload_decoding: Semaphore,
     /// The stream the window shows full size: the one that is to be
     /// watched in the engine. The latest wish wins.
     stream_wanted: watch::Sender<Option<StreamKey>>,
@@ -499,6 +513,8 @@ impl Shared {
             previews: Mutex::default(),
             previews_wanted: watch::Sender::new(Vec::new()),
             preview_arrived: Notify::new(),
+            upload_pictures: Mutex::default(),
+            upload_decoding: Semaphore::new(1),
             stream_wanted: watch::Sender::new(None),
             stream_asked: watch::Sender::new(Asked::default()),
             streams_shown: watch::Sender::new(Vec::new()),
@@ -894,9 +910,65 @@ impl Shared {
         let pictures = self.pictures(read.values().map(|(session, read)| (session, &*read.state)));
         // What the task that makes them has so far.
         let previews = Arc::clone(&lock(&self.previews).ready);
-        Some(sessions_of(&state, (&pictures, &previews), |summary| {
-            read.get(&summary.id.get()).map(|(_, read)| read.clone())
-        }))
+        // The copy of an attached image leaves with its upload: sent,
+        // taken off, or gone with its session.
+        let uploads = {
+            let mut held = lock(&self.upload_pictures);
+            let kept = |(session, upload): &(SessionKey, u64)| {
+                read.get(&session.0).is_some_and(|(_, read)| {
+                    read.state.transfers.ids().any(|id| id.get() == *upload)
+                })
+            };
+            if !held.keys().all(kept) {
+                Arc::make_mut(&mut held).retain(|key, _| kept(key));
+            }
+            Arc::clone(&held)
+        };
+        Some(sessions_of(
+            &state,
+            (&pictures, &previews),
+            &uploads,
+            |summary| read.get(&summary.id.get()).map(|(_, read)| read.clone()),
+        ))
+    }
+
+    /// Makes the small copies of the images that were just attached, for
+    /// their chips in the composer: `attached` names each upload and the
+    /// file it reads. A copy is made from the file on this device
+    /// ([`upload_picture`]), off the threads of the runtime, one file at a
+    /// time; a turn then shows it. A file that is no picture the window
+    /// shows keeps the sign of its kind, and so does one beyond the copies
+    /// the window holds. Nothing is asked of the party.
+    fn picture_uploads(self: &Arc<Self>, session: SessionKey, attached: Vec<(u64, PathBuf)>) {
+        if attached.is_empty() {
+            return;
+        }
+        let shared = Arc::clone(self);
+        tokio::spawn(async move {
+            // The place is given back when the task ends.
+            let _place = shared.upload_decoding.acquire().await;
+            for (upload, path) in attached {
+                if *shared.stopped().borrow() {
+                    break;
+                }
+                let made = tokio::task::spawn_blocking(move || upload_picture(&path))
+                    .await
+                    .ok()
+                    .flatten();
+                let Some(picture) = made else {
+                    continue;
+                };
+                {
+                    let mut held = lock(&shared.upload_pictures);
+                    if held.len() >= MAX_UPLOAD_PICTURES {
+                        break;
+                    }
+                    Arc::make_mut(&mut held).insert((session, upload), picture);
+                }
+                // A turn reads the copies and shows what is new.
+                shared.changed.notify_one();
+            }
+        });
     }
 
     /// A session published new statistics of its video: the freezes of the
@@ -1326,11 +1398,20 @@ impl Shared {
                 // No path is made here: every one is the user's choice.
                 let paths = self.ask_files(FileRequest::Attach).await?;
                 let mut refusal = None;
+                // The uploads whose file is called an image: each gets a
+                // small copy for its chip. What a file is, is read from
+                // its bytes when the copy is made.
+                let mut pictured = Vec::new();
                 for path in paths.into_iter().take(room) {
-                    if let Err(error) = session.upload(channel, NewUpload::file(path)).await {
-                        refusal = Some(error);
+                    let upload = NewUpload::file(path.clone());
+                    let image = FileKind::of(&upload.name, "") == FileKind::Image;
+                    match session.upload(channel, upload).await {
+                        Ok(id) if image => pictured.push((id.get(), path)),
+                        Ok(_) => {}
+                        Err(error) => refusal = Some(error),
                     }
                 }
+                self.picture_uploads(chat.session, pictured);
                 refusal.and_then(|error| {
                     done(ChatDone::FileRefused {
                         upload: true,
@@ -2298,6 +2379,25 @@ pub(super) async fn keep_chat(shared: Arc<Shared>, model: ShellModel) {
             }
         }
     }
+}
+
+/// The small copy of the image at `path`, a file the user attached, as
+/// its chip in the composer shows it: made as the picture of an image in a
+/// message is ([`preview::make`]: what the file is, is read from its
+/// bytes, and decoding is bounded). `None` for a file that is no picture
+/// the window shows, that cannot be read, or that is longer than
+/// [`MAX_PREVIEW_FILE_BYTES`]: no more than that is read of any file.
+///
+/// It reads a file and decodes: for the blocking pool.
+fn upload_picture(path: &Path) -> Option<Picture> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(MAX_PREVIEW_FILE_BYTES.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .ok()?;
+    let fits = u64::try_from(bytes.len()).is_ok_and(|length| length <= MAX_PREVIEW_FILE_BYTES);
+    fits.then(|| preview::make(&bytes)).flatten()
 }
 
 /// Makes the pictures of the images the window wants, and no others:

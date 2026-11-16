@@ -14,7 +14,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use parties_core::{ChatMessage, ShareKind as VideoKind, ShareSource};
+use parties_core::{ChatMessage, PictureHash, ShareKind as VideoKind, ShareSource};
 use parties_identity::PublicKey;
 use parties_proto::v2;
 use parties_store::settings as stored;
@@ -310,6 +310,13 @@ pub struct ViewState {
     pub chat_found: Option<Vec<ChatMessage>>,
     /// The chat on show, and what the window remembers of it.
     pub chat_seen: Option<ChatSeen>,
+    /// The images the user asked to see while "Show images in chat" is
+    /// off, by the party they were asked for in and the hash of their
+    /// file, in the order they were asked for: at most
+    /// [`MAX_REVEALED_IMAGES`](super::limits::MAX_REVEALED_IMAGES). They
+    /// are fetched and drawn like the images of a window that shows all
+    /// of them. Kept while the client runs, and nowhere else.
+    pub revealed: Vec<(u64, PictureHash)>,
     /// Somebody looks at the window: it is shown and has the focus. What
     /// arrives while nobody looks is not read. The shell says so; without
     /// a shell that does, somebody always looks.
@@ -559,6 +566,7 @@ impl ViewState {
             chat_pins: None,
             chat_found: None,
             chat_seen: None,
+            revealed: Vec::new(),
             attended: true,
             shown: true,
             claiming: false,

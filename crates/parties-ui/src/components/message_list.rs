@@ -27,8 +27,8 @@ use super::{
 use crate::{
     commands::Command,
     model::{
-        Attachment, Chat, ChatItem, Delivery, Message, MessageId, Picture, Reaction, ReactionKind,
-        ReplyReference, SystemLine, SystemPart, Transfer,
+        Attachment, Chat, ChatItem, Delivery, FileKind, Message, MessageId, Picture, Reaction,
+        ReactionKind, ReplyReference, SystemLine, SystemPart, Transfer,
     },
     theme::{
         TextRole, Tokens,
@@ -46,6 +46,9 @@ const GUTTER: f32 = 12.0;
 const IMAGE_PREVIEW: (f32, f32) = (248.0, 140.0);
 /// Width of a file attachment card.
 const FILE_CARD: f32 = 340.0;
+/// Space above a file of a message: under its text, or under the file
+/// before it.
+const FILE_GAP: f32 = 5.0;
 /// Width of the menu of a message.
 const MENU_WIDTH: f32 = 208.0;
 /// The line that says who is typing.
@@ -211,15 +214,22 @@ fn message(
                 .child(icon(Icon::Pin, 12.0, tokens.accent)),
         );
     }
-    let mut body = Column::new().flex(1.0).spacing(3.0).child(heading).child(
-        paragraph(TextRole::Body, tokens.text_body, &entry.text)
-            .id(format!("message-text-{}", entry.id.0))
-            .selectable(true)
-            .selection_color(tokens.accent_line)
-            .width(FILL),
-    );
-    for attachment in &entry.attachments {
-        body = body.child(Row::new().padding_top(5.0).child(match attachment {
+    let mut body = Column::new().flex(1.0).spacing(3.0).child(heading);
+    // A message that is only its files has no row for a text, and no gap
+    // for one: its first file stands where the text would.
+    let worded = !entry.text.trim().is_empty() || entry.attachments.is_empty();
+    if worded {
+        body = body.child(
+            paragraph(TextRole::Body, tokens.text_body, &entry.text)
+                .id(format!("message-text-{}", entry.id.0))
+                .selectable(true)
+                .selection_color(tokens.accent_line)
+                .width(FILL),
+        );
+    }
+    for (place, attachment) in entry.attachments.iter().enumerate() {
+        let gap = if worded || place > 0 { FILE_GAP } else { 0.0 };
+        body = body.child(Row::new().padding_top(gap).child(match attachment {
             Attachment::Image {
                 id,
                 name,
@@ -239,7 +249,16 @@ fn message(
                 name,
                 size,
                 download,
-            } => Column::new().child(file_card(tokens, model, *id, (name, size), *download)),
+                kind,
+                can_show,
+            } => Column::new().child(file_card(
+                tokens,
+                model,
+                *id,
+                (name, size),
+                *download,
+                (*kind, *can_show),
+            )),
         }));
     }
     if !entry.reactions.is_empty() {
@@ -400,7 +419,7 @@ fn image_attachment(
         Row::new()
             .spacing(6.0)
             .align_items(Alignment::Center)
-            .child(icon(Icon::Image, 14.0, tokens.text_muted))
+            .child(icon(file_icon(FileKind::Image), 14.0, tokens.text_muted))
             .child(text(TextRole::Control, tokens.text_secondary, name))
             .child(
                 text(TextRole::Caption, tokens.text_muted, &detail)
@@ -409,14 +428,32 @@ fn image_attachment(
     )
 }
 
+/// The sign of a file, by what the file is. The message list and the
+/// composer draw the same sign for the same file: what a file is, is said
+/// in one place ([`FileKind::of`]), and which sign that gets, here.
+pub(crate) const fn file_icon(kind: FileKind) -> Icon {
+    match kind {
+        FileKind::Image => Icon::Image,
+        FileKind::Audio => Icon::FileAudio,
+        FileKind::Video => Icon::FileVideo,
+        FileKind::Code => Icon::FileCode,
+        FileKind::Archive => Icon::FileArchive,
+        FileKind::Text => Icon::FileText,
+        FileKind::Other => Icon::File,
+    }
+}
+
 /// A file of a message: what it is, and the button that saves it to this
-/// device, which shows how far that got.
+/// device, which shows how far that got. An image that is not shown by
+/// itself (`can_show`) has "Show image" beside its size: a press fetches
+/// that one picture and draws it in the place of the card.
 fn file_card(
     tokens: &Tokens,
     model: &ShellModel,
     id: u64,
     (name, size): (&str, &str),
     download: Transfer,
+    (kind, can_show): (FileKind, bool),
 ) -> Row {
     let button = |glyph: Icon, color| {
         icon_button(
@@ -453,6 +490,24 @@ fn file_card(
                 .on_click(model.command(Command::DownloadAttachment(id))),
         ),
     };
+    let mut about = Row::new()
+        .spacing(8.0)
+        .align_items(Alignment::Center)
+        .child(
+            text(TextRole::Caption, tokens.text_muted, &detail)
+                .id(format!("attachment-{id}-detail")),
+        );
+    if can_show {
+        about = about.child(
+            Row::new()
+                .cursor(CursorIcon::Pointer)
+                .on_click(model.command(Command::ShowImage(id)))
+                .child(
+                    text(TextRole::CaptionStrong, tokens.accent_text, "Show image")
+                        .id(format!("attachment-{id}-show")),
+                ),
+        );
+    }
     surfaced!(
         Row::new()
             .id(format!("attachment-{id}"))
@@ -465,22 +520,21 @@ fn file_card(
     )
     .child(
         Row::new()
+            .id(format!("attachment-{id}-icon"))
+            .class(kind.slug())
             .size(36.0, 36.0)
             .align_items(Alignment::Center)
             .justify(Justify::Center)
             .rounded(RADIUS_CHIP)
             .background(tokens.tile.fill)
-            .child(icon(Icon::FileCode, 18.0, tokens.text)),
+            .child(icon(file_icon(kind), 18.0, tokens.text)),
     )
     .child(
         Column::new()
             .flex(1.0)
             .spacing(1.0)
             .child(text(TextRole::Label, tokens.text, name))
-            .child(
-                text(TextRole::Caption, tokens.text_muted, &detail)
-                    .id(format!("attachment-{id}-detail")),
-            ),
+            .child(about),
     )
     .child(action)
 }
@@ -624,4 +678,24 @@ pub(crate) fn typing_line(tokens: &Tokens, line: &str) -> Row {
         .padding_horizontal(22.0)
         .align_items(Alignment::Center)
         .child(text(TextRole::Caption, tokens.text_muted, line).id("chat-typing"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_gets_the_sign_of_what_it_is() {
+        // The chip of the composer and the card of a message both ask
+        // here: an image has the picture sign, never the one of code.
+        for name in ["shot.png", "photo.jpg", "dance.gif", "sticker.webp"] {
+            assert_eq!(file_icon(FileKind::of(name, "")), Icon::Image, "{name}");
+        }
+        assert_eq!(file_icon(FileKind::of("main.rs", "")), Icon::FileCode);
+        assert_eq!(file_icon(FileKind::of("pack.zip", "")), Icon::FileArchive);
+        assert_eq!(file_icon(FileKind::of("notes.txt", "")), Icon::FileText);
+        assert_eq!(file_icon(FileKind::of("voice.opus", "")), Icon::FileAudio);
+        assert_eq!(file_icon(FileKind::of("clip.mp4", "")), Icon::FileVideo);
+        assert_eq!(file_icon(FileKind::of("notes.bin", "")), Icon::File);
+    }
 }

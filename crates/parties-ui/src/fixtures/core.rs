@@ -31,6 +31,8 @@ pub struct FixtureCore {
     next_message: u64,
     /// The id the last attached file got.
     next_upload: u64,
+    /// The pictures of the images that "Show images in chat" took away.
+    hidden_pictures: chat::HiddenPictures,
     admin: AdminCore,
 }
 
@@ -46,6 +48,7 @@ impl FixtureCore {
             parked_chats: HashMap::new(),
             next_message: 1000,
             next_upload: 100,
+            hidden_pictures: chat::HiddenPictures::new(),
             admin: AdminCore::default(),
         }
     }
@@ -307,6 +310,15 @@ impl FixtureCore {
             Command::SaveCrop => save_crop(state),
             Command::SetLight(light) => state.light = light,
             Command::SetBackdropBlur(blur) => state.backdrop_blur = blur,
+            Command::SetShowChatImages(on) => {
+                state.show_chat_images = on;
+                // The images of every chat follow at once.
+                let hidden = &mut self.hidden_pictures;
+                chat::show_images(hidden, &mut state.chat, on);
+                for parked in self.parked_chats.values_mut() {
+                    chat::show_images(hidden, parked, on);
+                }
+            }
             Command::ShowSettingsPage(page) => state.settings_page = page,
             Command::RemovePicture => {
                 state.profile.picture = None;
@@ -395,6 +407,9 @@ impl FixtureCore {
             Command::RemoveUpload(id) => state.chat.uploads.retain(|upload| upload.id != id),
             Command::DownloadAttachment(id) => chat::download(state, id),
             Command::CancelDownload(id) => chat::cancel_download(state, id),
+            Command::ShowImage(id) => {
+                chat::show_image(&mut self.hidden_pictures, &mut state.chat, id);
+            }
             Command::SetMentionQuery(query) => chat::set_mention(state, query),
             Command::MoveMention(by) => chat::move_mention(state, by),
             Command::PickMention(place) => chat::pick_mention(state, place),

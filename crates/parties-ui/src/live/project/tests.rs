@@ -927,6 +927,7 @@ fn the_settings_of_the_database_are_what_the_pages_show() {
     settings.video.codec = stored::CodecChoice::H265;
     settings.app.close_to_tray = false;
     settings.app.notify_streams = true;
+    settings.appearance.show_chat_images = false;
     settings.account.hardware_key_only = true;
     // The Voice and audio page is the engine's.
     let audio = &mut sources.audio;
@@ -955,6 +956,7 @@ fn the_settings_of_the_database_are_what_the_pages_show() {
     assert_eq!(state.video.camera_resolution, "1280 \u{d7} 720 (720p)");
     assert!(!state.app.is_on(AppSwitch::CloseToTray));
     assert!(state.app.is_on(AppSwitch::NotifyStreams));
+    assert!(!state.show_chat_images);
     assert!(state.keys.always_ask_hardware_key);
     assert_eq!(state.profile.display_name, "Mila");
 }

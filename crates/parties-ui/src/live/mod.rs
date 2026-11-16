@@ -205,8 +205,25 @@
 //!   the window draws, or while the window is in the tray or minimised; a
 //!   file is fetched once, whichever messages and parties carry it; two
 //!   fetches run at once, and never on a file stream an upload or a
-//!   download of the user waits for. There is no switch that turns it
-//!   off yet (see "No source yet").
+//!   download of the user waits for.
+//! - **"Show images in chat" turns it off.** The switch is a row of the
+//!   client database (`appearance.show_chat_images`, on unless the user
+//!   turned it off) and stands on the Appearance page. Off, the wish of
+//!   the window holds no image by itself: an image is a file card with
+//!   "Show image" beside its size (`Attachment::File::can_show`), and a
+//!   press ([`Command::ShowImage`](crate::Command)) makes that one file
+//!   wanted, so that it is fetched and drawn like any picture. What was
+//!   asked for is remembered while the client runs
+//!   ([`limits::MAX_REVEALED_IMAGES`]) and in no database. The engine
+//!   knows nothing of the switch: it fetches a file when it is asked for.
+//!   The switch works at once, both ways, on the chat on show.
+//! - **An attached image shows itself in its chip.** The driver makes a
+//!   small copy of an image the user attaches, from the file on this
+//!   device, with the bounds of the picture of a message
+//!   (`Upload::picture`); until it is there, and for every other file,
+//!   the chip has the sign of what the file is (`Upload::kind`), the one
+//!   the file card of a message has: one rule says what a file is
+//!   (`FileKind::of`), from its name and from what the party found in it.
 //!
 //! # Video
 //!
@@ -399,7 +416,6 @@
 //! | `ToggleStream` and `ChooseShare` of `Music`; `Streams::music` beyond the session's own tracks | Nothing | Sending auxiliary audio in the engine |
 //! | Reactions with another emoji than the thumb (U+1F44D) and the fire (U+1F525) | Left out: the model has a symbol for these two and no way to draw a third. Counted by the party all the same | A reaction of the model that carries its emoji |
 //! | The picture of an image that is longer than [`limits::MAX_PREVIEW_FILE_BYTES`], that states more than [`limits::MAX_PREVIEW_SIDE`] pixels a side, that is older than the newest [`limits::MAX_SHOWN_PREVIEWS`] images of the chat, or of another kind than PNG, JPEG, GIF and WebP | A file card (`Attachment::File`): the picture of an image is made from the whole file, which is fetched for it | A small picture the party makes of an image and sends on request (the protocol has none: `03-protocol-v2.md` section 7); for the older ones, the scroll position between the panel and the core |
-//! | A switch that turns the fetching of pictures off | None: the images of the chat on show are fetched | A row of the client database and a switch on a page of Settings: neither the settings model nor the database has a place for one |
 //! | Looking at an image at its full size | A press saves the file, like any file | A viewer in the window |
 //! | The frames of an animation after the first | The first picture | A picture of the toolkit that plays, and a rule for when it may |
 //! | A mention that is typed by hand, `@name` without the list | Text: it notifies nobody. Only a row taken from the list is a mention | Nothing in the window: the protocol never reads a mention out of the text |

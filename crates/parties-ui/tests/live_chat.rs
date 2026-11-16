@@ -12,7 +12,7 @@
 mod live_support;
 
 use std::io::Cursor;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use live_support::real::{RealServer, TempDir};
@@ -24,8 +24,8 @@ use parties_proto::v2::{self, StatusCode, fetch_history, response};
 use parties_ui::Command;
 use parties_ui::live::{FileRequest, LiveOptions};
 use parties_ui::model::{
-    Attachment, ChannelId, ChatDrawer, ChatItem, Delivery, MentionQuery, MentionTarget, Message,
-    MessageId, Prompt, ReactionKind, ShellState, ToastKind, Transfer, View,
+    Attachment, ChannelId, ChatDrawer, ChatItem, Delivery, FileKind, MentionQuery, MentionTarget,
+    Message, MessageId, Prompt, ReactionKind, ShellState, ToastKind, Transfer, View,
 };
 
 /// The files a test hands to the hooks of the shell, in place of dialogs.
@@ -671,10 +671,13 @@ async fn a_file_is_uploaded_by_one_window_and_saved_by_the_other() {
         name,
         size,
         download,
+        can_show,
+        ..
     } = message(&state, "the notes").attachments[0].clone()
     else {
         panic!("a file card");
     };
+    assert!(!can_show, "a file that is no image offers no picture");
     assert_eq!(
         (name.as_str(), size.as_str(), download),
         ("notes.bin", "200.0 KB", Transfer::Idle)
@@ -1110,6 +1113,252 @@ async fn an_image_of_a_message_is_drawn_as_a_picture_and_no_other_file_is() {
         .await;
     jonas.settled().await;
     assert_eq!(transfers_started(&server), uploads + 2);
+
+    mila.core.stop().await;
+    jonas.core.stop().await;
+    server.shutdown().await;
+}
+
+/// Writes a photograph of `width` by `height` pixels to `path`, as a PNG.
+/// Two sizes give two files.
+fn photograph(path: &Path, width: u32, height: u32) {
+    let mut png = Vec::new();
+    image::DynamicImage::ImageRgba8(image::RgbaImage::from_fn(width, height, |x, y| {
+        image::Rgba([(x % 251) as u8, (y % 241) as u8, 90, 255])
+    }))
+    .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+    .expect("a PNG");
+    std::fs::write(path, png).expect("the file is written");
+}
+
+/// Whether the first file of the message that says `text` is drawn as a
+/// picture that is there.
+fn pictured(state: &ShellState, text: &str) -> bool {
+    matches!(
+        files_of(state, text).first(),
+        Some(Attachment::Image {
+            picture: Some(_),
+            ..
+        })
+    )
+}
+
+/// Whether the first file of the message that says `text` is a file card
+/// that offers to show its image.
+fn offers_picture(state: &ShellState, text: &str) -> bool {
+    matches!(
+        files_of(state, text).first(),
+        Some(Attachment::File { can_show: true, .. })
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn with_images_off_an_image_is_fetched_only_when_the_user_asks_for_it() {
+    let dir = TempDir::new("live-chat-images-off");
+    let Kitchen {
+        server,
+        mila,
+        milas,
+        jonas,
+        ..
+    } = kitchen().await;
+
+    // Jonas turns "Show images in chat" off. It is on in a new client,
+    // and a row of his database from now on.
+    assert!(jonas.state().show_chat_images);
+    jonas.dispatch(Command::SetShowChatImages(false));
+    jonas
+        .until("the switch, off", |state| !state.show_chat_images)
+        .await;
+    jonas.settled().await;
+    let stored = jonas
+        .store(|store| {
+            store
+                .appearance_settings()
+                .map(|appearance| appearance.show_chat_images)
+        })
+        .await;
+    assert_eq!(stored.ok(), Some(false));
+
+    // Mila, who shows images, sends a photograph: her own window fetches
+    // it once.
+    let first = dir.file("first.png");
+    photograph(&first, 640, 480);
+    attach(&mila, &milas, vec![first]).await;
+    let uploads = transfers_started(&server);
+    say(&mila, "one").await;
+    mila.until("her own picture", |state| pictured(state, "one"))
+        .await;
+    assert_eq!(transfers_started(&server), uploads + 1);
+
+    // Jonas has the chat in front of him. The message comes into view as
+    // a file card that offers the picture, and nothing is asked of the
+    // party for it.
+    let state = jonas
+        .until("the message with the file", |state| {
+            !files_of(state, "one").is_empty()
+        })
+        .await;
+    let Some(Attachment::File {
+        id,
+        name,
+        kind,
+        can_show,
+        download,
+        ..
+    }) = files_of(&state, "one").first().cloned()
+    else {
+        panic!("a file card: {:?}", files_of(&state, "one"));
+    };
+    assert_eq!(
+        (name.as_str(), kind, can_show, download),
+        ("first.png", FileKind::Image, true, Transfer::Idle)
+    );
+    for _ in 0..40 {
+        tokio::time::sleep(POLL).await;
+        assert_eq!(transfers_started(&server), uploads + 1);
+        assert!(offers_picture(&jonas.state(), "one"));
+    }
+
+    // He asks for it: that one file is fetched, once, and drawn where
+    // the card was.
+    jonas.dispatch(Command::ShowImage(id));
+    let state = jonas
+        .until("the picture he asked for", |state| pictured(state, "one"))
+        .await;
+    assert_eq!(transfers_started(&server), uploads + 2);
+    let Some(Attachment::Image {
+        picture: Some(copy),
+        ..
+    }) = files_of(&state, "one").first().cloned()
+    else {
+        unreachable!("the picture is there");
+    };
+    let shown = image::load_from_memory(&copy.bytes).expect("a picture file");
+    assert_eq!((shown.width(), shown.height()), (496, 280));
+
+    // The next image is a card again: asking for one shows that one. The
+    // picture he asked for stays.
+    let second = dir.file("second.png");
+    photograph(&second, 320, 240);
+    attach(&mila, &milas, vec![second]).await;
+    say(&mila, "two").await;
+    mila.until("her second picture", |state| pictured(state, "two"))
+        .await;
+    let fetched = transfers_started(&server);
+    jonas
+        .until("the second message", |state| offers_picture(state, "two"))
+        .await;
+    for _ in 0..40 {
+        tokio::time::sleep(POLL).await;
+        assert_eq!(transfers_started(&server), fetched);
+        let state = jonas.state();
+        assert!(offers_picture(&state, "two") && pictured(&state, "one"));
+    }
+
+    // The switch, on: the pictures of what is in view are fetched and
+    // shown without another word.
+    jonas.dispatch(Command::SetShowChatImages(true));
+    jonas
+        .until("every picture", |state| {
+            pictured(state, "one") && pictured(state, "two")
+        })
+        .await;
+    assert_eq!(transfers_started(&server), fetched + 1);
+
+    // And off: at once the one he never asked for is a card again, and
+    // the one he asked for is still a picture. Nothing more is fetched.
+    jonas.dispatch(Command::SetShowChatImages(false));
+    jonas
+        .until("the card again", |state| {
+            offers_picture(state, "two") && pictured(state, "one")
+        })
+        .await;
+    jonas.settled().await;
+    assert_eq!(transfers_started(&server), fetched + 1);
+
+    mila.core.stop().await;
+    jonas.core.stop().await;
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_attached_image_shows_itself_in_its_chip() {
+    let dir = TempDir::new("live-chat-chips");
+    let Kitchen {
+        server,
+        mila,
+        milas,
+        jonas,
+        ..
+    } = kitchen().await;
+
+    // A photograph, a text file that calls itself a picture, and a file
+    // that says nothing about itself.
+    let photo = dir.file("holiday.png");
+    photograph(&photo, 1200, 900);
+    let fake = dir.file("not-a-picture.png");
+    std::fs::write(&fake, b"This is text, whatever its name says.\n".repeat(40))
+        .expect("the file is written");
+    let notes = dir.file("notes.bin");
+    std::fs::write(&notes, [7_u8; 4096]).expect("the file is written");
+    let before = transfers_started(&server);
+    attach(&mila, &milas, vec![photo, fake, notes]).await;
+
+    // The chip of the photograph shows a small copy of it, made from the
+    // file on this device.
+    let state = mila
+        .until("the picture in the chip", |state| {
+            state
+                .chat
+                .uploads
+                .first()
+                .is_some_and(|upload| upload.picture.is_some())
+        })
+        .await;
+    let chips = state.chat.uploads;
+    assert_eq!(
+        chips
+            .iter()
+            .map(|upload| (upload.name.as_str(), upload.kind))
+            .collect::<Vec<_>>(),
+        [
+            ("holiday.png", FileKind::Image),
+            // The sign of a file follows its name while the party found
+            // nothing it knows in it.
+            ("not-a-picture.png", FileKind::Image),
+            ("notes.bin", FileKind::Other)
+        ]
+    );
+    let copy = chips[0].picture.clone().expect("the copy");
+    let shown = image::load_from_memory(&copy.bytes).expect("a picture file");
+    assert_eq!((shown.width(), shown.height()), (496, 280));
+    assert!(copy.bytes.len() <= 256 * 1024);
+    // What a file is, is read from its bytes: the text file gets no
+    // picture, however long one waits, and neither does the other.
+    mila.settled().await;
+    for _ in 0..40 {
+        tokio::time::sleep(POLL).await;
+        let uploads = mila.state().chat.uploads;
+        assert!(uploads[0].picture.is_some());
+        assert!(uploads[1].picture.is_none() && uploads[2].picture.is_none());
+    }
+    // Three uploads went to the party, and nothing was asked of it for a
+    // chip.
+    assert_eq!(transfers_started(&server), before + 3);
+
+    // Taken off, the chip and its picture go; the others stay.
+    mila.dispatch(Command::RemoveUpload(chips[0].id));
+    let state = mila
+        .until("two chips", |state| state.chat.uploads.len() == 2)
+        .await;
+    assert!(
+        state
+            .chat
+            .uploads
+            .iter()
+            .all(|upload| upload.picture.is_none())
+    );
 
     mila.core.stop().await;
     jonas.core.stop().await;
