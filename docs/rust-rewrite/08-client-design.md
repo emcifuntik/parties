@@ -1160,7 +1160,13 @@ has four parts, three of them pure:
   the file; it holds 96 copies, 24 MiB at most, and drops the ones that
   were on show longest ago. Anything else is a file card: a file that is
   no picture whatever it is called, one beyond a bound, one that failed to
-  decode. An animation is its first picture.
+  decode. An animation is its first picture. Seen in the window on
+  2026-11-16, with the mentions: the list over the composer, a name
+  taken from it, the tint and the count of one at the other member, and
+  a PNG attached through the system's dialog drawn as a picture there.
+  Open: a message that is only a picture leaves an empty line above it,
+  and the chip of an attached image in the composer has the sign of a
+  code file.
 - **What fetching by itself gives away.** The party sees which images a
   member's window fetched, and when: that the chat was on show. It knows
   already that the member receives the messages. Nothing is fetched for a
