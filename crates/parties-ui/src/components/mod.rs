@@ -20,6 +20,7 @@
 //! - [`voice_block`] and [`voice_menus`]: the profile and voice block with
 //!   its Stream and presence menus.
 //! - [`chat_panel`], [`message_list`], [`composer`]: the chat.
+//!   [`file_name`]: the name of a file where it is too long for its place.
 //! - [`room_stage`]: the voice room in the middle panel; a tile for everyone
 //!   in it and for every stream. [`stream_view`]: the same panel while a
 //!   stream is watched.
@@ -44,6 +45,7 @@ pub mod chat_drawer;
 pub mod chat_panel;
 pub mod composer;
 pub mod dialog;
+pub mod file_name;
 pub mod home;
 pub mod icon;
 pub mod join_dialog;

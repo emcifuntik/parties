@@ -12,7 +12,8 @@ use parties_ui::{
     },
     model::{
         AppSwitch, CenterView, CodecChoice, HotkeyAction, InputMode, JoinDialog, JoinServer,
-        PartyLink, Presence, SettingsPage, StreamSource, UpdateChannel, View, VoiceBlockMenu,
+        ListField, PartyLink, Presence, SettingsPage, StreamSource, UpdateChannel, View,
+        VoiceBlockMenu, VoiceSettings,
     },
     theme::{LightId, Tokens},
 };
@@ -752,6 +753,89 @@ fn a_press_on_a_slider_moves_its_value() {
     assert_eq!(
         shell.text("voice-output-volume-value"),
         format!("{volume}%")
+    );
+}
+
+#[test]
+fn without_a_microphone_the_voice_page_says_so_and_dims_what_needs_one() {
+    // The page of the fixture, on a machine that has speakers and no
+    // microphone. The level the fixture carries stays in the state, to
+    // show that the page draws none of it.
+    let mut state = fixtures::glass_settings(&Pictures::none(), SettingsPage::VoiceAndAudio);
+    state.voice.no_microphone = true;
+    state.voice.input_device = VoiceSettings::NO_MICROPHONE.to_owned();
+    assert!(state.voice.voice_detected());
+    let mut shell = Harness::with(state);
+
+    // The field stands where the field of a device stands, and says that
+    // there is none: its sign, its words, and no caret behind them.
+    assert_eq!(
+        shell.bounds("voice-input-device"),
+        (316.0, 280.0, 518.0, 42.0)
+    );
+    assert_eq!(shell.text("voice-input-device-value"), "No microphone");
+    assert!(shell.has_class("voice-input-device", "no-device"));
+    let parts = shell
+        .tree
+        .get_element_by_id("voice-input-device")
+        .expect("the field")
+        .children()
+        .len();
+    assert_eq!(parts, 2, "a sign and the words");
+    // A press on it opens no list.
+    shell.click("voice-input-device");
+    assert_eq!(shell.model.snapshot().open_list, None);
+    assert!(!shell.exists("list-popup"));
+
+    // What only a microphone gives is dimmed and takes no press: its
+    // test, its level, the sensitivity. Everything stands where it stood.
+    for part in ["voice-test-microphone", "voice-level", "voice-gate"] {
+        assert!(shell.has_class(part, "inert"), "{part}");
+    }
+    assert_eq!(shell.bounds("voice-meter"), (316.0, 392.0, 518.0, 44.0));
+    assert_eq!(
+        shell.bounds("voice-sensitivity"),
+        (316.0, 532.0, 518.0, 16.0)
+    );
+    assert!(
+        !shell.exists("voice-detected"),
+        "no voice without a microphone"
+    );
+    shell.click("voice-sensitivity");
+    assert_eq!(shell.model.snapshot().voice.sensitivity_db, -36);
+    assert_eq!(shell.text("voice-sensitivity-value"), "-36 dB");
+
+    // What is kept for the day a microphone is there works as ever.
+    assert!(!shell.has_class("voice-mode-activity", "inert"));
+    shell.click("voice-mode-push-to-talk");
+    shell.click("voice-noise-suppression");
+    let voice = shell.model.snapshot().voice;
+    assert_eq!(voice.input_mode, InputMode::PushToTalk);
+    assert!(!voice.noise_suppression);
+
+    // The output is not touched: its test, its volume, and its list.
+    assert!(!shell.has_class("voice-test-output", "inert"));
+    assert!(!shell.has_class("voice-output-device", "no-device"));
+    shell.click("voice-output-volume");
+    let volume = shell.model.snapshot().voice.output_volume;
+    assert!((48..=52).contains(&volume), "{volume}%");
+    shell.click("voice-output-device");
+    assert_eq!(
+        shell.model.snapshot().open_list.map(|list| list.field),
+        Some(ListField::OutputDevice)
+    );
+
+    // With a microphone the page of the fixture has none of this.
+    let mut shell = Harness::settings(SettingsPage::VoiceAndAudio);
+    assert!(!shell.exists("voice-input-device-value"));
+    assert!(!shell.has_class("voice-input-device", "no-device"));
+    for part in ["voice-test-microphone", "voice-level", "voice-gate"] {
+        assert!(!shell.has_class(part, "inert"), "{part}");
+    }
+    shell.click("voice-input-device");
+    assert_eq!(
+        shell.model.snapshot().open_list.map(|list| list.field),
+        Some(ListField::InputDevice)
     );
 }
 

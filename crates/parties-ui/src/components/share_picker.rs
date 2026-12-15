@@ -4,7 +4,7 @@
 //! [`SIZE`] and [`content`] give the dialog layer what it needs.
 
 use lurq::{
-    components::{Column, Image, Rect, Row, Spacer, Stack},
+    components::{Column, Image, Rect, Row, Spacer, Stack, TextOverflow},
     images::{ImageKey, ImageSource},
     layout::{Alignment, layout_kind::Justify},
     node::{CursorIcon, Element},
@@ -233,6 +233,44 @@ fn labelled(tokens: &Tokens, label: &str, width: f32, control: impl Into<Element
         .child(control)
 }
 
+/// Whose sound goes out with the share, beside the switch of "Share audio".
+///
+/// Where the scope can be chosen it is the closed field of its list
+/// (`closed` draws one). Where it follows from what is shared
+/// ([`SharePicker::audio_scope_fixed`]) there is nothing to open, and it is
+/// drawn as what it is: a line of text, without the frame and the caret
+/// that would promise a list. Without the sound either is dimmed.
+fn audio_scope(
+    tokens: &Tokens,
+    model: &ShellModel,
+    picker: &SharePicker,
+    closed: &dyn Fn(&'static str, Option<Icon>, &str) -> Row,
+) -> Element {
+    if picker.audio_scope_fixed {
+        let line = text(TextRole::Body, tokens.text_secondary, &picker.audio_scope)
+            .id("share-audio-scope")
+            .class("fixed")
+            .text_overflow(TextOverflow::Elipsis)
+            .flex_shrink(1.0);
+        return if picker.share_audio {
+            line.into()
+        } else {
+            line.opacity(0.45).class("inert").into()
+        };
+    }
+    let scope = closed(
+        "share-audio-scope",
+        Some(Icon::Speaker),
+        &picker.audio_scope,
+    );
+    // Without the sound there is nothing to choose.
+    if picker.share_audio {
+        opens_list(model, ListField::PickerAudioScope, scope).into()
+    } else {
+        scope.opacity(0.45).class("inert").into()
+    }
+}
+
 /// What the dialog holds.
 pub(crate) fn content(tokens: &Tokens, model: &ShellModel, picker: &SharePicker) -> Column {
     let closed = |id: &'static str, glyph: Option<Icon>, value: &str| {
@@ -260,23 +298,11 @@ pub(crate) fn content(tokens: &Tokens, model: &ShellModel, picker: &SharePicker)
                 toggle
             }
         })
-        .child(Row::new().flex(1.0).child({
-            let scope = closed(
-                "share-audio-scope",
-                Some(Icon::Speaker),
-                &picker.audio_scope,
-            );
-            // Without the sound there is nothing to choose. And where the
-            // scope follows from what is shared, the line only says whose
-            // sound goes out: it opens nothing.
-            if !picker.share_audio {
-                scope.opacity(0.45).class("inert")
-            } else if picker.audio_scope_fixed {
-                scope.class("fixed").cursor(CursorIcon::Default)
-            } else {
-                opens_list(model, ListField::PickerAudioScope, scope)
-            }
-        }));
+        .child(
+            Row::new()
+                .flex(1.0)
+                .child(audio_scope(tokens, model, picker, &closed)),
+        );
     let can_start = picker.chosen().is_some();
     let start = primary_button(tokens, "share-start", Some(Icon::Sharing), "Start sharing")
         .height(FIELD)

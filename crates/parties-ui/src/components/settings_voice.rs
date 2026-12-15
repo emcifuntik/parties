@@ -3,8 +3,14 @@
 //! volume).
 //!
 //! The two sliders edit their values in place, as text inputs do; everything
-//! else leaves as a [`Command`]. The device fields show the device in use:
-//! the list to pick another from is not built yet.
+//! else leaves as a [`Command`]. The device fields show the device in use
+//! and open the list to pick another from.
+//!
+//! Without a microphone ([`VoiceSettings::no_microphone`]) the field of the
+//! input device says so and opens nothing, and what only a microphone gives
+//! (its test, its level, the sensitivity) is dimmed and inert, as controls
+//! with nothing to act on are elsewhere in the window. The output is not
+//! touched by it.
 
 use lurq::{
     components::{Column, Rect, Row, Slider, Spacer, Stack},
@@ -45,6 +51,9 @@ const SWITCH_ROW: f32 = 36.0;
 /// Heights of the two cards' bodies: both columns of "Input" are as tall.
 const INPUT_BODY: f32 = 320.0;
 const OUTPUT_BODY: f32 = LABEL + LABEL_GAP + FIELD;
+/// How much of a control shows that has nothing to act on: what the window
+/// dims such controls to everywhere.
+const UNAVAILABLE: f32 = 0.45;
 
 /// The cards of the page, top to bottom.
 pub(crate) fn voice_cards(tokens: &Tokens, model: &ShellModel) -> [Stack; 2] {
@@ -110,6 +119,33 @@ pub(crate) fn device_field(tokens: &Tokens, id: &'static str, glyph: Icon, devic
     .child(icon(Icon::CaretDown, 13.0, tokens.text_muted))
 }
 
+/// What stands in the place of a device field where there is no device:
+/// the same field, which says so. It has no caret and opens no list:
+/// there is nothing to choose from.
+fn no_device_field(tokens: &Tokens, id: &'static str, glyph: Icon, said: &str) -> Row {
+    surfaced!(
+        Row::new()
+            .id(id)
+            .class("no-device")
+            .width(FILL)
+            .height(FIELD)
+            .padding_horizontal(14.0)
+            .spacing(10.0)
+            .align_items(Alignment::Center),
+        tokens.field
+    )
+    .child(icon(glyph, 16.0, tokens.text_muted))
+    .child(text(TextRole::Body, tokens.text_secondary, said).id(format!("{id}-value")))
+}
+
+/// A part of the page that has nothing to act on: dimmed, and deaf to the
+/// pointer, as the sound controls of a stream without sound are.
+fn unavailable(part: Column) -> Column {
+    part.opacity(UNAVAILABLE)
+        .class("inert")
+        .pointer_events_none()
+}
+
 /// A slider over `value` from `min` to `max`.
 pub(crate) fn slider(
     tokens: &Tokens,
@@ -139,10 +175,15 @@ pub(crate) fn slider(
 }
 
 /// The microphone level as bars. The bars under the sensitivity are dim:
-/// sound that quiet is not sent.
+/// sound that quiet is not sent. Without a microphone no bar is lit.
 fn meter(tokens: &Tokens, voice: &VoiceSettings) -> Row {
     let bars = METER_BARS as f32;
-    let lit = (voice.input_level.clamp(0.0, 1.0) * bars).round() as usize;
+    let level = if voice.no_microphone {
+        0.0
+    } else {
+        voice.input_level.clamp(0.0, 1.0)
+    };
+    let lit = (level * bars).round() as usize;
     let gate = (voice.sensitivity_position() * bars).round() as usize;
     let mut row = Row::new()
         .id("voice-meter")
@@ -266,7 +307,7 @@ pub(crate) fn caption(color: Color, content: &str) -> Row {
 
 /// "Input": the microphone.
 fn input_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> Stack {
-    let detected: Element = if voice.voice_detected() {
+    let detected: Element = if voice.voice_detected() && !voice.no_microphone {
         Row::new()
             .id("voice-detected")
             .spacing(6.0)
@@ -288,16 +329,25 @@ fn input_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> Sta
     )
     .id("voice-sensitivity-value");
 
-    let device_and_level = Column::new()
-        .flex(1.0)
-        .child(field_label(tokens, "Input device"))
-        .child(Spacer::new().height(LABEL_GAP))
-        .child(opens_list(
+    let device = if voice.no_microphone {
+        no_device_field(
+            tokens,
+            "voice-input-device",
+            Icon::MicOff,
+            &voice.input_device,
+        )
+    } else {
+        opens_list(
             model,
             ListField::InputDevice,
             device_field(tokens, "voice-input-device", Icon::Mic, &voice.input_device),
-        ))
-        .child(Spacer::new().height(46.0))
+        )
+    };
+    // The level and the sensitivity are the microphone's: each is one part
+    // of the column, so that it can be shown as not available as a whole.
+    let level = Column::new()
+        .id("voice-level")
+        .width(FILL)
         .child(labelled(tokens, "Input level", detected))
         .child(Spacer::new().height(8.0))
         .child(meter(tokens, voice))
@@ -311,8 +361,10 @@ fn input_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> Sta
                     &format!("{} dB", VoiceSettings::METER_FLOOR_DB),
                 ))
                 .child(caption(tokens.text_muted, "0 dB")),
-        )
-        .child(Spacer::new().height(45.0))
+        );
+    let gate = Column::new()
+        .id("voice-gate")
+        .width(FILL)
         .child(labelled(tokens, "Sensitivity", sensitivity))
         .child(Spacer::new().height(11.0))
         .child(slider(
@@ -326,6 +378,20 @@ fn input_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> Sta
             tokens.text_muted,
             "Anything quieter than this is not sent.",
         ));
+    let (level, gate) = if voice.no_microphone {
+        (unavailable(level), unavailable(gate))
+    } else {
+        (level, gate)
+    };
+    let device_and_level = Column::new()
+        .flex(1.0)
+        .child(field_label(tokens, "Input device"))
+        .child(Spacer::new().height(LABEL_GAP))
+        .child(device)
+        .child(Spacer::new().height(46.0))
+        .child(level)
+        .child(Spacer::new().height(45.0))
+        .child(gate);
 
     let mut modes = Row::new().width(FILL).spacing(8.0);
     for mode in InputMode::ALL {
@@ -373,17 +439,21 @@ fn input_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> Sta
             Command::SetAutomaticGain(!voice.automatic_gain),
         ));
 
+    // There is nothing to test without a microphone.
+    let test = icon_text_button(tokens, Icon::Play, "Test microphone").id("voice-test-microphone");
+    let test = if voice.no_microphone {
+        test.opacity(UNAVAILABLE)
+            .class("inert")
+            .pointer_events_none()
+    } else {
+        test.on_click(model.command(Command::TestMicrophone))
+    };
     card(
         tokens,
         "settings-input",
         "Input",
         None,
-        Some(
-            icon_text_button(tokens, Icon::Play, "Test microphone")
-                .id("voice-test-microphone")
-                .on_click(model.command(Command::TestMicrophone))
-                .into(),
-        ),
+        Some(test.into()),
         INPUT_BODY,
         Row::new()
             .width(FILL)

@@ -86,8 +86,15 @@ impl SettingsPage {
 /// What the Voice and audio page shows and edits.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VoiceSettings {
-    /// The name of the microphone in use.
+    /// The name of the microphone in use;
+    /// [`VoiceSettings::NO_MICROPHONE`] where there is none.
     pub input_device: String,
+    /// There is no microphone: the system has none to list and none
+    /// opens. The field of the device says so and opens no list, and what
+    /// only a microphone gives (its test, its level, the sensitivity) is
+    /// shown as not available. What is kept for the day one is plugged in
+    /// (how it opens, what cleans it up) stays as it is.
+    pub no_microphone: bool,
     /// The name of the speakers or headphones in use.
     pub output_device: String,
     pub input_mode: InputMode,
@@ -106,6 +113,10 @@ pub struct VoiceSettings {
 impl VoiceSettings {
     /// The level at the left end of the input meter.
     pub const METER_FLOOR_DB: i32 = -60;
+
+    /// What the field of the input device says where there is no
+    /// microphone ([`VoiceSettings::no_microphone`]).
+    pub const NO_MICROPHONE: &'static str = "No microphone";
 
     /// The microphone level in dB.
     pub fn input_level_db(&self) -> f32 {
@@ -359,6 +370,7 @@ mod tests {
     fn the_voice_is_detected_above_the_sensitivity() {
         let mut voice = VoiceSettings {
             input_device: String::new(),
+            no_microphone: false,
             output_device: String::new(),
             input_mode: InputMode::VoiceActivity,
             input_level: 0.6,

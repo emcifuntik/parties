@@ -768,9 +768,22 @@ viewer's. It also showed:
   leaves the room's tiles as they were: as meant.
 - **A client without a microphone** joins a room, says "The microphone
   cannot be used." once, and hears and watches like any other. The
-  settings still name an input device "System default" there.
+  settings still named an input device "System default" there. Fixed:
+  where the engine lists no input device and none opened, the field
+  says "No microphone" and opens no list, and the test of the
+  microphone, its level and the sensitivity are dimmed and take no
+  press; the output and the notice are as they were. Not seen in a
+  window since.
 - The sharer's own tile of a shared window that is wider than high
-  crops it to the tile; the viewer's view shows it whole.
+  cropped it to the tile; the viewer's view showed it whole. Fixed: a
+  tile draws the whole picture, as large as fits, with the fill of the
+  tile around it, by the one rule the stream view has too
+  (`stream_view::stream_picture`); a picture in the proportions of its
+  tile fills it as before. Not seen in a window since.
+- The line beside "Share audio" in the share dialog, which says whose
+  sound goes out and offers no choice (section 6.4), was drawn as the
+  closed field of a list, caret and all. Fixed: it is a line of text
+  beside the switch. Not seen in a window since.
 - Seen in the window for the first time: a message that is only a
   picture without the empty line; "Show images in chat" off turning the
   picture into a file card with "Show image", and a press bringing the
@@ -1333,8 +1346,15 @@ has four parts, three of them pure:
   the name, and before it what the party found in the file, where that
   is known); the chip of an image shows a small copy of the picture,
   made from the file on this device within the bounds above.
-  Open, read in the same components and not put right: a long file
-  name is not cut and runs out of its card and its chip; the row of
+  A long file name ran out of its card, of the line under a picture
+  and of its chip. Put right, and not seen in a window since: one
+  function cuts it in its middle, with an ellipsis, and keeps its
+  ending (`a-very-long-nam…ture.png`), to the characters each place has
+  room for (26 in the card, 24 in the chip, under a picture what the
+  size beside the name leaves); the toolkit holds a name of unusually
+  wide letters inside its box besides. The whole name is not on show
+  then: the toolkit has no tooltip.
+  Open, read in the same components and not put right: the row of
   chips in the composer neither wraps nor scrolls; a picture smaller
   than its frame is stretched to fill it; "Copy text" on a message
   without text copies nothing and says it did; the send button looks

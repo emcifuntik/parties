@@ -10,6 +10,11 @@
 //! stream tiles in the shape of a picture, in the middle of the panel. The
 //! people without a stream are in the channel list and the members panel.
 //!
+//! A tile draws the whole picture of its stream, as large as fits, with
+//! its own fill around it: the rule of the stream view
+//! ([`stream_picture`]), so a shared window looks the same to the one who
+//! shares it and to the one who watches.
+//!
 //! A stream is known by who shares it and what it is: a member who shares
 //! a screen and a camera has two tiles, and either opens its own stream
 //! ([`tile_id`]).
@@ -437,11 +442,14 @@ fn stream_tile(
     owner: &RoomMember,
 ) -> Column {
     let watch = Command::WatchStream(stream.owner, stream.source);
+    // The whole picture, with the fill of the box around it where the two
+    // differ in shape: the rule of `stream_picture`.
     let mut picture = Stack::new()
+        .id(format!("{id}-picture"))
         .width(FILL)
         .flex(1.0)
         .background(tokens.well.fill);
-    if let Some(shown) = stream_picture(model, stream, false) {
+    if let Some(shown) = stream_picture(model, stream) {
         picture = picture.child(shown);
     }
     let live = Surface {
@@ -597,10 +605,11 @@ fn grid_tile(
 ) -> Column {
     let speaking = owner.activity == RoomActivity::Speaking;
     let mut picture = Stack::new()
+        .id(format!("{id}-picture"))
         .width(FILL)
         .flex(1.0)
         .background(tokens.well.fill);
-    if let Some(shown) = stream_picture(model, stream, false) {
+    if let Some(shown) = stream_picture(model, stream) {
         picture = picture.child(shown);
     }
     // What the stream is, at the top left of its picture.

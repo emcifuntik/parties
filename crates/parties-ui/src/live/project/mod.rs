@@ -11,7 +11,7 @@ mod chat;
 mod party;
 mod video;
 
-use parties_core::{ConnectionState, Reach};
+use parties_core::{ConnectionState, DeviceProblem, DeviceState, Reach};
 use parties_proto::v2::ChannelKind;
 use parties_store::settings as stored;
 
@@ -482,11 +482,29 @@ pub fn meter_in_view(view: &ViewState) -> bool {
         && view.settings_page == crate::model::SettingsPage::VoiceAndAudio
 }
 
+/// Whether there is no microphone: the system lists no input device, and
+/// none opened when the engine tried, which it does in a voice room and
+/// while the Voice and audio page is in view. It is the state the notice
+/// "The microphone cannot be used." comes from, with nothing to choose
+/// instead. An empty list alone does not say it: the list is empty too
+/// until the engine's audio is first used.
+fn no_microphone(input: &DeviceState) -> bool {
+    input.devices.is_empty() && matches!(input.problem, Some(DeviceProblem::Unavailable(_)))
+}
+
 fn voice_settings(sources: &Sources, view: &ViewState) -> VoiceSettings {
     let audio = &sources.audio;
     let stored = &sources.client.settings.voice;
+    // Nothing to list and nothing that opens: the field says so in place
+    // of a device nobody can choose.
+    let no_microphone = no_microphone(&audio.input);
     VoiceSettings {
-        input_device: lists::device_label(&audio.input),
+        input_device: if no_microphone {
+            VoiceSettings::NO_MICROPHONE.to_owned()
+        } else {
+            lists::device_label(&audio.input)
+        },
+        no_microphone,
         output_device: lists::device_label(&audio.output),
         input_mode: match audio.settings.input_mode {
             stored::InputMode::VoiceActivity => InputMode::VoiceActivity,

@@ -254,6 +254,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
         },
         voice: VoiceSettings {
             input_device: "Microphone (fifine SC3)".to_owned(),
+            no_microphone: false,
             output_device: "Speakers (fifine SC3)".to_owned(),
             input_mode: InputMode::VoiceActivity,
             input_level: 0.6,

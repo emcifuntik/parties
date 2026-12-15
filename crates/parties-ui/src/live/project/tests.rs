@@ -1611,6 +1611,62 @@ fn the_meter_shows_the_level_only_while_its_page_is_in_view() {
 }
 
 #[test]
+fn a_client_without_a_microphone_is_told_so_and_not_given_a_default() {
+    use parties_core::{DeviceError, DeviceInfo, DeviceProblem};
+    // What the engine says of a direction that has no device.
+    let no_device = || {
+        DeviceProblem::Unavailable(DeviceError::NoDevice(
+            parties_audio::device::Direction::Capture,
+        ))
+    };
+    let mut sources = one_party();
+    let mut view = ViewState::new(true, "Mila");
+    view.view = View::Settings;
+    view.settings_page = SettingsPage::VoiceAndAudio;
+    let shown = |sources: &Sources| project(sources, &view, NOW).voice;
+    let said = |sources: &Sources| {
+        let voice = shown(sources);
+        (voice.input_device, voice.no_microphone)
+    };
+
+    // Before the engine's audio was used its list is empty too: that is
+    // not yet a machine without a microphone.
+    assert_eq!(said(&sources), ("System default".to_owned(), false));
+
+    // The engine listed nothing and could open nothing: what
+    // `--audio speakers` and a machine without a microphone give.
+    sources.audio.input.problem = Some(no_device());
+    assert_eq!(said(&sources), ("No microphone".to_owned(), true));
+    // Nothing to choose from: the list does not open.
+    assert_eq!(
+        lists::listed(crate::model::ListField::InputDevice, &sources, &view),
+        None
+    );
+    // The level, should the path of the meter still carry one, is its own
+    // field; the page draws no bar for it.
+    sources.audio.level = 0.6;
+    assert!(shown(&sources).no_microphone);
+    // A name the database kept for a microphone that is not there does not
+    // stand in the field either: nothing is there.
+    sources.audio.input.wanted_name = Some("Old Headset".to_owned());
+    assert_eq!(said(&sources), ("No microphone".to_owned(), true));
+    // The speakers are not touched by it.
+    assert_eq!(shown(&sources).output_device, "System default");
+
+    // A microphone that is listed and does not open is another thing: it
+    // is named, and another can be chosen.
+    sources.audio.input.wanted_name = None;
+    sources.audio.input.devices = vec![DeviceInfo::new("mic", "Desk microphone")];
+    assert_eq!(said(&sources), ("System default".to_owned(), false));
+    assert!(lists::listed(crate::model::ListField::InputDevice, &sources, &view).is_some());
+
+    // The speakers failing says nothing about the microphone.
+    sources.audio.input = parties_core::DeviceState::default();
+    sources.audio.output.problem = Some(no_device());
+    assert_eq!(said(&sources), ("System default".to_owned(), false));
+}
+
+#[test]
 fn a_device_field_names_the_device_or_the_systems_default() {
     use parties_core::{DeviceChoice, DeviceId, DeviceInfo};
     let mut sources = one_party();

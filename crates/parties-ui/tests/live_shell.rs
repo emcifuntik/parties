@@ -9,13 +9,16 @@
 
 mod live_support;
 
-use live_support::{GENERAL, LOBBY, Live, ME, TestServer, channel, snapshot};
+use live_support::room::RoomServer;
+use live_support::{GENERAL, LOBBY, Live, ME, Setup, TestServer, channel, snapshot};
 use lurq::app::{App, Tree, events::MouseButton};
+use parties_audio::device::virtual_device::VirtualBackend;
+use parties_audio::device::{DeviceId, DeviceInfo, DeviceList, Direction};
 use parties_proto::codes::CloseCode;
 use parties_proto::v2::client_frame::Body;
 use parties_proto::v2::{self, ChannelKind, StatusCode, event};
-use parties_ui::model::View;
-use parties_ui::{Shell, ShellModel, theme};
+use parties_ui::model::{ListField, RoomId, SettingsPage, ShareKind, StreamSource, View};
+use parties_ui::{Command, Shell, ShellModel, theme};
 
 const WIDTH: u32 = 1440;
 const HEIGHT: u32 = 900;
@@ -53,6 +56,23 @@ impl Window {
             .text_content()
             .unwrap_or_default()
             .to_owned()
+    }
+
+    fn has_class(&mut self, id: &str, class: &str) -> bool {
+        self.tree
+            .get_element_by_id(id)
+            .unwrap_or_else(|| panic!("no element with id {id}"))
+            .has_class(class)
+    }
+
+    /// What the element with `id` is made of: its kind, and how many
+    /// parts it has.
+    fn made_of(&mut self, id: &str) -> (String, usize) {
+        let element = self
+            .tree
+            .get_element_by_id(id)
+            .unwrap_or_else(|| panic!("no element with id {id}"));
+        (element.tag_name().to_owned(), element.children().len())
     }
 
     /// A left click in the middle of the element, through hit testing.
@@ -190,4 +210,169 @@ async fn a_click_reaches_the_server_and_its_answer_reaches_the_elements() {
             .text("reconnecting-title")
             .starts_with("Reconnecting to Night Shift")
     );
+}
+
+/// The notice of a microphone that does not open.
+const NO_INPUT: &str = "The microphone cannot be used.";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_client_without_a_microphone_says_so_on_the_voice_page() {
+    // Speakers and no microphone, as `--audio speakers` gives the client
+    // and as a machine without a microphone is: the list of input devices
+    // is empty, and none opens.
+    let devices = VirtualBackend::null();
+    devices.set_devices(
+        Direction::Capture,
+        DeviceList {
+            devices: Vec::new(),
+            default: None,
+        },
+    );
+    let server = RoomServer::start(1, "Night Shift");
+    let live = Live::with(Setup {
+        audio: Some(devices.clone()),
+        ..Setup::default()
+    })
+    .await;
+    live.join_link(&server.link()).await;
+
+    // It joins a room like any other, and says once that the microphone
+    // cannot be used.
+    live.dispatch(Command::JoinRoom(RoomId(LOBBY)));
+    let state = live
+        .until("the room and the notice", |state| {
+            state.me.room.is_some() && !state.toasts.is_empty()
+        })
+        .await;
+    let said: Vec<_> = state.toasts.iter().map(|toast| &*toast.text).collect();
+    assert_eq!(said, [NO_INPUT]);
+    assert_eq!(devices.opened(Direction::Capture), 0);
+
+    // The Voice and audio page names no device that is not there.
+    live.dispatch(Command::ShowView(View::Settings));
+    let state = live
+        .until("that there is no microphone", |state| {
+            state.voice.no_microphone
+        })
+        .await;
+    assert_eq!(state.settings_page, SettingsPage::VoiceAndAudio);
+    assert_eq!(state.voice.input_device, "No microphone");
+    assert_eq!(state.voice.output_device, "System default");
+    assert_eq!(state.voice.input_level, 0.0);
+    // The page coming into view did not say it a second time.
+    live.settled().await;
+    let again = live
+        .state()
+        .toasts
+        .iter()
+        .filter(|toast| toast.text == NO_INPUT)
+        .count();
+    assert!(again <= 1, "{again} notices of the microphone");
+
+    let mut window = Window::on(&live.model);
+    assert_eq!(window.text("voice-input-device-value"), "No microphone");
+    assert!(window.has_class("voice-input-device", "no-device"));
+    // Neither a press on the field nor the command opens a list: there is
+    // nothing to choose from.
+    window.click("voice-input-device");
+    assert_eq!(live.state().open_list, None);
+    live.dispatch(Command::OpenList(ListField::InputDevice));
+    assert_eq!(live.state().open_list, None);
+    // What needs a microphone is shown as not available.
+    for part in ["voice-test-microphone", "voice-level", "voice-gate"] {
+        assert!(window.has_class(part, "inert"), "{part}");
+    }
+    let sensitivity = live.state().voice.sensitivity_db;
+    window.click("voice-sensitivity");
+    assert_eq!(live.state().voice.sensitivity_db, sensitivity);
+
+    // The speakers are there: their field is a list, and it opens.
+    assert!(!window.has_class("voice-output-device", "no-device"));
+    assert!(!window.has_class("voice-test-output", "inert"));
+    window.click("voice-output-device");
+    let list = live.state().open_list.expect("the list of the speakers");
+    assert_eq!(list.field, ListField::OutputDevice);
+    live.dispatch(Command::CloseMenus);
+
+    // A microphone is plugged in while the page is on show: the engine
+    // finds it, and the page is the page of a client with a microphone.
+    devices.set_devices(
+        Direction::Capture,
+        DeviceList {
+            devices: vec![DeviceInfo::new("mic-desk", "Desk microphone")],
+            default: Some(DeviceId::new("mic-desk")),
+        },
+    );
+    let state = live
+        .until("the microphone", |state| !state.voice.no_microphone)
+        .await;
+    assert_eq!(state.voice.input_device, "System default");
+    window.pass();
+    assert!(!window.exists("voice-input-device-value"));
+    assert!(!window.has_class("voice-input-device", "no-device"));
+    for part in ["voice-test-microphone", "voice-level", "voice-gate"] {
+        assert!(!window.has_class(part, "inert"), "{part}");
+    }
+    window.click("voice-input-device");
+    let list = live.state().open_list.expect("the list of the microphones");
+    assert_eq!(list.field, ListField::InputDevice);
+
+    live.core.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_live_share_dialog_says_whose_sound_goes_out_as_a_line_of_text() {
+    let server = RoomServer::start(2, "Night Shift");
+    let live = Live::start().await;
+    live.join_link(&server.link()).await;
+    live.dispatch(Command::JoinRoom(RoomId(LOBBY)));
+    live.until("the room", |state| state.me.room.is_some())
+        .await;
+
+    // "Share your screen", on the screens of the engine's test patterns.
+    live.dispatch(Command::ChooseShare(StreamSource::Screen));
+    let state = live
+        .until("what can be shared", |state| {
+            state
+                .share
+                .as_ref()
+                .is_some_and(|dialog| dialog.chosen().is_some())
+        })
+        .await;
+    let dialog = state.share.expect("the share dialog");
+    assert_eq!(dialog.tab, ShareKind::Screen);
+    assert!(dialog.share_audio && dialog.audio_scope_fixed);
+
+    // The engine has one scope for a screen: the dialog says which, in a
+    // line of text beside the switch. No frame, no caret, and a press
+    // opens nothing.
+    let mut window = Window::on(&live.model);
+    assert_eq!(window.text("share-audio-scope"), "Everything on this PC");
+    assert_eq!(window.made_of("share-audio-scope"), ("Text".to_owned(), 0));
+    assert!(window.has_class("share-audio-scope", "fixed"));
+    assert!(!window.has_class("share-audio-scope", "inert"));
+    window.click("share-audio-scope");
+    assert_eq!(live.state().open_list, None);
+    // The fields beside it are lists as before.
+    assert_eq!(window.made_of("share-codec").0, "Row");
+    window.click("share-codec");
+    assert_eq!(
+        live.state().open_list.map(|list| list.field),
+        Some(ListField::PickerCodec)
+    );
+    live.dispatch(Command::CloseMenus);
+
+    // A window carries the sound of its application.
+    live.dispatch(Command::SetShareKind(ShareKind::Window));
+    window.pass();
+    assert_eq!(window.text("share-audio-scope"), "This window only");
+    assert_eq!(window.made_of("share-audio-scope").0, "Text");
+
+    // Without the sound the line is dimmed.
+    window.click("share-audio");
+    assert!(live.state().share.is_some_and(|dialog| !dialog.share_audio));
+    assert!(window.has_class("share-audio-scope", "inert"));
+    assert_eq!(window.text("share-audio-scope"), "This window only");
+
+    live.core.stop().await;
 }

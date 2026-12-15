@@ -34,6 +34,7 @@ use lurq::{
 
 use super::{
     avatar::{AvatarLook, avatar},
+    file_name::file_name,
     icon::{Icon, icon},
     icon_button,
     message_list::file_icon,
@@ -65,6 +66,11 @@ const UPLOAD_GAP: f32 = 8.0;
 /// of the sign of a file, and the rounding of its corners.
 const UPLOAD_PICTURE: f32 = 22.0;
 const UPLOAD_PICTURE_RADIUS: f32 = 5.0;
+/// How many characters of a file's name its chip shows, a longer name
+/// being cut in its middle, and the widest a chip gets whatever its name
+/// is made of.
+const UPLOAD_NAME_ROOM: usize = 24;
+const UPLOAD_WIDEST: f32 = 320.0;
 /// The space around the composer: above it, at its sides, under it.
 const MARGIN: (f32, f32, f32) = (2.0, 16.0, 16.0);
 /// The mention list: its width, a row, the space around its rows, and how
@@ -531,13 +537,17 @@ fn upload_chip(tokens: &Tokens, model: &ShellModel, upload: &Upload) -> Row {
         Row::new()
             .id(format!("upload-{}", upload.id))
             .height(UPLOAD)
+            .max_width(UPLOAD_WIDEST)
             .padding_custom(Padding::new().left(10.0).right(5.0))
             .spacing(8.0)
             .align_items(Alignment::Center),
         tokens.chip
     )
     .child(upload_sign(tokens, upload))
-    .child(text(TextRole::Label, tokens.text, &upload.name))
+    .child(
+        file_name(TextRole::Label, tokens.text, &upload.name, UPLOAD_NAME_ROOM)
+            .id(format!("upload-{}-name", upload.id)),
+    )
     .child(
         text(TextRole::Caption, detail_color, &detail).id(format!("upload-{}-detail", upload.id)),
     )

@@ -6,7 +6,7 @@ use common::{Harness, close};
 use parties_ui::{
     Command,
     fixtures::{self, Pictures},
-    model::{ShareKind, StreamSource, VoiceBlockMenu},
+    model::{ListField, ShareKind, StreamSource, VoiceBlockMenu},
 };
 
 fn share(shell: &Harness) -> Option<parties_ui::model::SharePicker> {
@@ -166,4 +166,90 @@ fn nothing_is_shared_while_nothing_is_chosen() {
 
     shell.click("share-source-3");
     assert!(!shell.has_class("share-start", "inert"));
+}
+
+/// What the element with `id` is made of: its kind, and how many parts it
+/// has.
+fn made_of(shell: &mut Harness, id: &str) -> (String, usize) {
+    let element = shell
+        .tree
+        .get_element_by_id(id)
+        .unwrap_or_else(|| panic!("no element with id {id}"));
+    (element.tag_name().to_owned(), element.children().len())
+}
+
+#[test]
+fn a_scope_of_the_sound_that_can_be_chosen_is_a_list() {
+    // The dialog of the fixture: whose sound goes out is a choice.
+    let mut shell = Harness::with(fixtures::glass_share(&Pictures::none()));
+    assert!(share(&shell).is_some_and(|picker| !picker.audio_scope_fixed));
+    // The closed field of a list, as high as the fields beside it: a
+    // speaker, the value, and the caret at its end.
+    let field = shell.bounds("share-audio-scope");
+    let codec = shell.bounds("share-codec");
+    assert_eq!((field.1, field.3), (codec.1, 40.0));
+    assert_eq!(
+        made_of(&mut shell, "share-audio-scope"),
+        ("Row".to_owned(), 4)
+    );
+    assert!(!shell.has_class("share-audio-scope", "fixed"));
+    // It opens its list.
+    shell.click("share-audio-scope");
+    assert_eq!(
+        shell.model.snapshot().open_list.map(|list| list.field),
+        Some(ListField::PickerAudioScope)
+    );
+}
+
+#[test]
+fn a_scope_of_the_sound_that_follows_from_the_share_is_a_line_of_text() {
+    // The dialog as the live window gives it: a window carries the sound
+    // of its application, and there is nothing to choose.
+    let mut state = fixtures::glass_share(&Pictures::none());
+    let picker = state.share.as_mut().expect("the dialog is open");
+    picker.audio_scope_fixed = true;
+    picker.audio_scope = "This window only".to_owned();
+    let mut shell = Harness::with(state.clone());
+
+    // One line of text: no frame, no speaker, no caret.
+    assert_eq!(shell.text("share-audio-scope"), "This window only");
+    assert_eq!(
+        made_of(&mut shell, "share-audio-scope"),
+        ("Text".to_owned(), 0)
+    );
+    assert!(shell.has_class("share-audio-scope", "fixed"));
+    assert!(!shell.has_class("share-audio-scope", "inert"));
+    // It stands beside the switch, 12 px behind it and level with its
+    // middle, as high as a line and not as a field.
+    let (switch, line) = (
+        shell.bounds("share-audio"),
+        shell.bounds("share-audio-scope"),
+    );
+    assert!(close(line.0, switch.0 + switch.2 + 12.0));
+    assert!(close(line.1 + line.3 / 2.0, switch.1 + switch.3 / 2.0));
+    assert!(line.3 < 24.0, "a line of text: {} px high", line.3);
+    // It ends inside the dialog.
+    let dialog = shell.bounds("share-dialog");
+    assert!(line.0 + line.2 <= dialog.0 + dialog.2 - 24.0);
+    // A press opens nothing.
+    shell.click("share-audio-scope");
+    assert_eq!(shell.model.snapshot().open_list, None);
+    assert!(!shell.exists("list-popup"));
+
+    // The scope of a screen is said the same way.
+    let picker = state.share.as_mut().expect("the dialog is open");
+    picker.audio_scope = "Everything on this PC".to_owned();
+    let mut shell = Harness::with(state);
+    assert_eq!(shell.text("share-audio-scope"), "Everything on this PC");
+    let wide = shell.bounds("share-audio-scope");
+    assert!(wide.0 + wide.2 <= dialog.0 + dialog.2 - 24.0);
+
+    // Without the sound the line is dimmed and says what it said.
+    shell.click("share-audio");
+    assert!(!shell.has_class("share-audio", "on"));
+    assert!(shell.has_class("share-audio-scope", "inert"));
+    assert!(shell.has_class("share-audio-scope", "fixed"));
+    assert_eq!(shell.text("share-audio-scope"), "Everything on this PC");
+    shell.click("share-audio-scope");
+    assert_eq!(shell.model.snapshot().open_list, None);
 }

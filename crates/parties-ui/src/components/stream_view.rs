@@ -71,31 +71,28 @@ const PROBLEM_INSET: f32 = 24.0;
 /// pointer last moved: who shares it, and the bar of controls.
 pub const FULLSCREEN_BAR_LINGER: Duration = Duration::from_secs(3);
 
-/// The picture of a stream, filling its box: the live picture while the
-/// stream has one ([`ShellModel::stream_surface`]), which shows whatever
-/// frame its owner drew into it last, else the recent frame the room has
-/// of the stream. `whole` fits the whole picture into the box; without it
-/// the picture covers the box and is cropped, as on a tile.
+/// The picture of a stream in its box: the live picture while the stream
+/// has one ([`ShellModel::stream_surface`]), which shows whatever frame
+/// its owner drew into it last, else the recent frame the room has of the
+/// stream.
+///
+/// One rule sizes the live picture wherever it is drawn, on a tile of the
+/// room as in the stream view: the whole picture, as large as fits the
+/// box, in its middle, with what the box is filled with around it. Nothing
+/// of a shared window is cut off, whatever the shape of the box; a picture
+/// in the proportions of its box fills it. The still of the design's
+/// frames fills its box in both places, as the design draws it.
 ///
 /// The live picture is lurq's `Video` node: the toolkit draws it again
 /// with every frame of the display while it is on screen, and takes the
 /// pixels the surface holds then. Nothing of the component is built again
 /// for a frame.
-pub(crate) fn stream_picture(
-    model: &ShellModel,
-    stream: &RoomStream,
-    whole: bool,
-) -> Option<Element> {
+pub(crate) fn stream_picture(model: &ShellModel, stream: &RoomStream) -> Option<Element> {
     let slug = stream.source.label().to_lowercase();
     if let Some(live) = model.stream_surface(stream.owner, stream.source) {
-        let video = Video::new(live);
-        let video = if whole {
-            video.contain()
-        } else {
-            video.cover()
-        };
         return Some(
-            video
+            Video::new(live)
+                .contain()
                 .id(format!("stream-live-{}-{slug}", stream.owner.0))
                 .width(FILL)
                 .height(FILL)
@@ -176,9 +173,8 @@ fn picture(
         }
     );
     if view.problem.is_empty() {
-        // The whole picture of a stream that is watched: a shared screen is
-        // not cropped.
-        if let Some(picture) = stream_picture(model, stream, true) {
+        // The whole picture, as on a tile: a shared screen is not cropped.
+        if let Some(picture) = stream_picture(model, stream) {
             stack = stack.child(picture);
         }
     } else {
