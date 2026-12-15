@@ -1911,7 +1911,8 @@ reserves no large blocks:
 The private working set (what the task manager calls memory) of the
 client in a voice room on that renderer is 60 MB. Its captures of the room,
 the share, the watched stream and the menus looked the same as on wgpu;
-the default stays wgpu until the video path is settled (section 6.4).
+the owner made it the default on Windows on 2026-12-16, as a trial
+(decision D-33); `--renderer wgpu` brings the other back.
 Two buffers in place of three in the capture's frame pool changed nothing
 (the system's buffers are not charged to the process), so it stays at
 three.

@@ -61,7 +61,8 @@ Options:
   --verbose               Log at debug level.
   --renderer <wgpu|dx12>  Which of the toolkit's renderers draws the window.
                           `dx12` is its own Direct3D 12 renderer (Windows
-                          only).
+                          only, and the default there); `wgpu` is the
+                          default everywhere else.
   --log-memory            Log, every few seconds while the window draws,
                           what its renderer holds on the graphics card, and
                           the bytes on the heap in a build with the feature
@@ -103,13 +104,26 @@ pub enum VideoArg {
 }
 
 /// Which of the toolkit's renderers draws the window.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RendererArg {
     /// The wgpu renderer.
-    #[default]
     Wgpu,
     /// lurq's own Direct3D 12 renderer.
     Dx12,
+}
+
+impl Default for RendererArg {
+    /// lurq's Direct3D 12 renderer where there is one, on Windows: it
+    /// holds far less memory for the same window
+    /// (`docs/rust-rewrite/12-decisions.md`, D-33). The wgpu renderer
+    /// everywhere else.
+    fn default() -> Self {
+        if cfg!(windows) {
+            Self::Dx12
+        } else {
+            Self::Wgpu
+        }
+    }
 }
 
 /// A start of the client, as its arguments describe it.
@@ -417,6 +431,17 @@ mod tests {
         assert_eq!(options.audio, AudioArg::None);
         assert_eq!(options.video, VideoArg::None);
         assert_eq!(options.renderer, RendererArg::Dx12);
+    }
+
+    #[test]
+    fn the_window_is_drawn_by_the_toolkits_direct3d_on_windows_unless_asked() {
+        let renderer = options(&[]).renderer;
+        if cfg!(windows) {
+            assert_eq!(renderer, RendererArg::Dx12);
+        } else {
+            assert_eq!(renderer, RendererArg::Wgpu);
+        }
+        assert_eq!(options(&["--renderer", "wgpu"]).renderer, RendererArg::Wgpu);
     }
 
     #[test]

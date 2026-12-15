@@ -443,7 +443,8 @@ fixture data, which also tests lurq against the design (backdrop blur, frame
 time).
 
 ### D-32 — Echo canceller and gain control (narrows D-16; listening test still to be done)
-**Proposed (2026-11-16), not decided:** echo cancellation is AEC3, the
+**Decided by the owner (2026-12-16)**, as proposed on 2026-11-16: the
+dependency on `sonora` is accepted. Echo cancellation is AEC3, the
 canceller of the WebRTC audio processing module, through `sonora` 0.3, a
 port of that module to Rust (BSD-3-Clause, no C or C++ to build). Gain
 control is the stage `parties-audio` has of its own (`gain`). Both sit
@@ -541,6 +542,22 @@ one line away should ours fall short.
   system's processing on Windows as an option, which needs a WASAPI
   backend of our own.
 
+### D-33 — The window's renderer on Windows
+**Decided by the owner (2026-12-16), as a trial:** on Windows the window is
+drawn by lurq's own Direct3D 12 renderer; `--renderer wgpu` selects the
+wgpu renderer, which stays the one everywhere else. The reason is memory:
+the same client holds about 150 MB less on the graphics card and 30 MB
+less of working set ([08](08-client-design.md) section 9.1), most of it
+blocks that wgpu reserves and a user interface never fills
+([lurq issue 131](https://github.com/ivanzaida/lurq/issues/131)).
+**What it leaves open:** the captures of the room, a share, a watched
+stream and the menus looked the same on both, but resizing, minimising
+and the settings pages were not looked at on this renderer, and the plan
+for showing a decoder's texture without a copy was written for the device
+of wgpu (section 6.1 of [08](08-client-design.md); lurq's Direct3D 12
+renderer has a start of its own for that, `Dx12VideoSurfaceAllocator`).
+A fault that shows only on this renderer is a reason to go back.
+
 ## 2. Questions for the project owner
 
 | # | Question | Why it matters |
@@ -567,7 +584,7 @@ one line away should ours fall short.
 | Q20 | Windows builds of libopus: require `clang-cl`? | Found the same day. Built with `cl.exe`, the bundled libopus falls back to one scratch buffer for the whole process and is not thread-safe; `parties-audio` therefore takes a process-wide lock around every libopus call, which costs nothing while one worker uses it. With `CC=clang-cl` the library is built thread-safe and the lock is only a precaution |
 | Q21 | May the tree hold a CC0-1.0 crate? | Found while writing `parties-encdec` (2026-11-14). `rav1d`, the BSD-2-Clause Rust port of dav1d that decodes AV1 in software, depends on `to_method`, which is CC0-1.0; the allow-list of [11](11-quality-and-operations.md) section 4 does not name that licence. The other candidates were worse: the C binding of dav1d does not build with cargo alone, and `rav1d-safe` is AGPL or commercial |
 | Q22 | How does the first owner of a new server get in? | Found while writing the second pass of `parties-server` (2026-11-14). `ClaimOwnership` makes a member the owner, but a new server admits only with a join code, and nobody exists yet to create one: the claimer cannot become a member first. It works today with `[owner] key` in the configuration, with the open or password policy, or for someone who is a member already. Proposal: the claim token the server prints at its first start also admits its bearer once (as a join code would), so "start the server, paste the token" is the whole first run. It needs a credential for it in `Authenticate`. Related: decision D-27. Implemented as proposed (2026-11-14), still awaits the owner's word: `owner_claim_token` in `Authenticate`; a wrong, spent or expired token is refused like a wrong join code and counts toward the same lockout |
-| Q23 | May the client depend on `sonora` for echo cancellation, and is AEC3's behaviour in double talk acceptable? | D-32 (2026-11-16). It is what makes the switch "Echo cancellation" do anything; the alternative that keeps the talker untouched (speexdsp) leaves audible echo and needs a C build. Only listening settles it |
+| Q23 | Answered 2026-12-16 for its first half: `sonora` is accepted (D-32). Open: is AEC3's behaviour in double talk acceptable? | D-32 (2026-11-16). It is what makes the switch "Echo cancellation" do anything; the alternative that keeps the talker untouched (speexdsp) leaves audible echo and needs a C build. Only listening settles it |
 | Q24 | Should the client correct for a microphone and loudspeakers on different clocks? | D-32. Measured on a simulated room: with 100 ppm between them the canceller lets echo through in about one second in four. Not built |
 
 ## 3. How to change a decision
