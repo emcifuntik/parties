@@ -365,7 +365,9 @@ arrives. After the member's own message the next `Typing` is sent at once.
 | `0x03`–`0x0F` | Reserved | Feedback and receiver reports |
 
 Audio flags: bit 0 end of talkspurt, bit 1 payload is end-to-end encrypted
-(reserved, see section 6.5). `level` is the frame's audio level in −dBov
+(reserved, see section 6.5), bit 2 `timestamp` is on the sender's capture
+clock (section 6.2). A receiver ignores the bits it does not know, so one
+from before bit 2 plays such audio as any other. `level` is the frame's audio level in −dBov
 (127 = silence); the server uses it for speaking indicators and, in large
 channels, to forward only the loudest speakers, without decoding anything.
 
@@ -384,6 +386,7 @@ ignored, so that a later minor version can append to it.
 |---|---|
 | Codec | Opus, 48 kHz. Voice: mono, 20 ms frames, in-band FEC. Auxiliary and screen audio: stereo allowed |
 | Sequence and time | `seq` starts at 0 with each track and grows by one per packet the sender means to send. A pause in speech leaves no gap in it; `timestamp` jumps instead. A packet the sender's own send queue rule drops keeps its number, so the receiver sees the gap that loss is |
+| Capture clock | Without flag bit 2, `timestamp` counts samples from where the sender likes. With it, `timestamp` is read from the clock the `capture_ts_ms` of the frames of the linked video track is read from (section 6.3): the capture time, in milliseconds times 48 and truncated to 32 bits, of the first sample a decoder makes of the packet. That is the capture time of the first sample that was encoded, less the look-ahead of the encoder (6.5 ms for Opus as it is used here), which only the sender knows. A sender sets the bit on screen audio, on every packet of the track or on none. A viewer compares the two clocks modulo 2^32 samples (`capture_ts_ms` × 48 − `timestamp`, as a signed number), and shows a picture when the sound captured with it is played ([08](08-client-design.md) section 5.2). The stamp may be late by what the sender's platform takes to hand captured sound over (under a block: 10 ms on Windows) and is not early; consecutive stamps are a frame apart, give or take what the sender learns of its clocks meanwhile, so a receiver takes no stamp for the length of anything. The server neither reads nor changes the bit |
 | Who receives | Voice and auxiliary tracks: every member in the channel who is not deafened. Screen audio: only subscribers of the linked video track who are not deafened, whether they take its frames or its audio only (`Subscribe.audio_only`) |
 | Server drops audio when | The sender lacks `Speak` (or `UseAuxAudio` for auxiliary tracks), is self-muted, server-muted, or timed out; or the recipient's datagram queue is stale |
 | Send queue | Bounded in bytes per peer; when full the oldest datagrams are dropped. This takes the place of the 1.3 "datagram backlog" rule, which bounds the queue by count (32 datagrams on the client, 64 per peer on the server) and by the wait of its oldest datagram (200 ms), refuses **new** media datagrams while either is reached, and holds media off for 100 ms after such an episode has drained the queue (`DatagramSendBacklog`, ported in `parties-media`). Enforced by the transport's send buffer plus an age check. The client (`parties-core`) keeps the ported rule in front of the transport's buffer: the transport does not say when a datagram leaves its queue, so the client reads that from the buffer's free space |

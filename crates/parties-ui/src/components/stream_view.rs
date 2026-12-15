@@ -317,18 +317,26 @@ fn diagnostics(tokens: &Tokens, model: &ShellModel, stats: &StreamStats, note: &
     .child(row("jitter", &stats.jitter))
     .child(row("loss", &stats.loss))
     .child(row("decode", &stats.decode))
-    .child(row("RTT", &stats.rtt))
-    .child(Spacer::new().height(8.0))
-    .child(Rect::new(FILL, 1.0).background(tokens.hairline))
-    .child(Spacer::new().height(8.0))
-    .child(
-        Row::new()
-            .height(16.0)
-            .spacing(8.0)
-            .align_items(Alignment::Center)
-            .child(Rect::new(6.0, 6.0).rounded(3.0).background(dot))
-            .child(text(TextRole::Caption, tokens.text_secondary, &health)),
-    );
+    .child(row("RTT", &stats.rtt));
+    // Only a stream whose pictures keep time with its sound has the row:
+    // how long after the sound they come, or before it.
+    let card = if stats.sync.is_empty() {
+        card
+    } else {
+        card.child(row("sync", &stats.sync).id("stream-diagnostics-sync"))
+    };
+    let card = card
+        .child(Spacer::new().height(8.0))
+        .child(Rect::new(FILL, 1.0).background(tokens.hairline))
+        .child(Spacer::new().height(8.0))
+        .child(
+            Row::new()
+                .height(16.0)
+                .spacing(8.0)
+                .align_items(Alignment::Center)
+                .child(Rect::new(6.0, 6.0).rounded(3.0).background(dot))
+                .child(text(TextRole::Caption, tokens.text_secondary, &health)),
+        );
     if note.is_empty() {
         return card;
     }

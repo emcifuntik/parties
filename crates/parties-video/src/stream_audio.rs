@@ -32,6 +32,45 @@
 //!   gives its sink to a [`StreamAudioProvider`] and keeps the
 //!   [`StreamAudioCapture`] it gets next to the share's send pipeline.
 //!   Dropping the capture stops it.
+//! - **The sound says when it was captured**, on the clock the pictures of
+//!   the share are stamped with ([`crate::clock`]), so that a viewer can
+//!   show a picture when the sound captured with it plays. The sink reads
+//!   that clock when a block is handed over ([`StreamAudioSink::push`]),
+//!   or is told by a capture whose platform knows better
+//!   ([`StreamAudioSink::push_at`]); the encoder asks the source when a
+//!   frame was captured ([`StreamAudioSource::capture_time_us`]). See
+//!   "The capture clock" below for how good the answer is.
+//!
+//! # The capture clock
+//!
+//! A capture hands over blocks, not samples: on Windows 10 ms at a time.
+//! The last frame of a block was captured just before the hand-over, so a
+//! block that ends at frame `n` of the capture and is handed over at time
+//! `t` says that frame 0 was captured at `t - n / 48000` at the latest.
+//! A hand-over is never early and often late (the capturing thread was
+//! not scheduled at once), so the smallest such value is the best one.
+//! [`CaptureClock`] keeps it:
+//!
+//! - a hand-over that says "earlier" is believed at once;
+//! - the clock of the sound device and the clock of the pictures are two
+//!   crystals, so "earliest ever" would be wrong after an hour: every
+//!   [`CAPTURE_CLOCK_WINDOW_FRAMES`] frames the estimate becomes the
+//!   smallest value of that window;
+//! - a hand-over more than [`CAPTURE_CLOCK_GAP_US`] later than expected is
+//!   a capture that stood still (the capture of Windows hands nothing
+//!   over while there is nothing to hear): the estimate jumps there. If
+//!   it was only a late thread, the next block puts it right.
+//!
+//! **How wrong a stamp can be.** Never early while the capture delivers
+//! every frame. Late by what the platform
+//! takes between the moment a sample exists and the hand-over of the block
+//! it is in, which no hand-over undercuts: for a capture that hands a
+//! block over as soon as its last frame exists that is the scheduling of
+//! one thread wake-up (well under a millisecond in the best block of a
+//! second); a platform that holds blocks back adds that, up to its block
+//! length (10 ms on Windows), and is not corrected for here. After the
+//! capture lost frames without saying so, stamps are early by the length
+//! of what was lost for at most two windows (a second).
 //!
 //! # Writing a provider
 //!
@@ -77,7 +116,7 @@
 //! known frequency on each channel, paced by the clock. It is public so
 //! that the tests of other crates can share a screen with sound.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -137,10 +176,116 @@ pub struct StreamAudioStats {
     pub dropped_frames: u64,
 }
 
-#[derive(Debug, Default)]
+/// How many frames the capture clock looks for the earliest hand-over in
+/// before it believes it: half a second of sound, fifty blocks of
+/// Windows. Shorter, and a few badly scheduled hand-overs move the
+/// stamps; longer, and frames a capture lost stay unaccounted for longer
+/// (two windows at most: the loss may fall into a window that has a
+/// block from before it).
+pub const CAPTURE_CLOCK_WINDOW_FRAMES: u64 = STREAM_AUDIO_RATE as u64 / 2;
+
+/// A block handed over this much later than the capture clock expects, in
+/// microseconds, is a capture that stood still, not a thread that was
+/// late: 100 ms, ten blocks of Windows. The stamps jump there at once.
+pub const CAPTURE_CLOCK_GAP_US: i64 = 100_000;
+
+/// [`Counters::origin_us`] before the first block.
+const NO_ORIGIN: i64 = i64::MIN;
+
+/// The length of `frames` frames, in microseconds.
+const fn frames_us(frames: u64) -> i64 {
+    // 1,000,000 / 48,000 is 125 / 6.
+    (frames.saturating_mul(125) / 6).cast_signed()
+}
+
+/// When frame 0 of a capture was captured, estimated from when its blocks
+/// were handed over. See "The capture clock" in the
+/// [module documentation](self). A plain value: every time is an argument.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CaptureClock {
+    /// The estimate. `None` before the first block.
+    origin_us: Option<i64>,
+    /// The earliest origin a block of the running window stood for.
+    window_min_us: Option<i64>,
+    /// The frames of the running window.
+    window_frames: u64,
+}
+
+impl CaptureClock {
+    /// A clock that has seen no block.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            origin_us: None,
+            window_min_us: None,
+            window_frames: 0,
+        }
+    }
+
+    /// When frame 0 was captured, as far as is known.
+    #[must_use]
+    pub const fn origin_us(&self) -> Option<i64> {
+        self.origin_us
+    }
+
+    /// Takes a block: it has `frames` frames, the capture has delivered
+    /// `frames_until` frames with it (lost ones counted), and its last
+    /// frame was captured at `captured_until_us`. Returns when frame 0 was
+    /// captured.
+    pub fn observe(&mut self, frames_until: u64, frames: u64, captured_until_us: i64) -> i64 {
+        let stands_for = captured_until_us.saturating_sub(frames_us(frames_until));
+        let origin = match self.origin_us {
+            // Earlier is believed at once: nothing is handed over before
+            // it exists.
+            Some(origin) if stands_for >= origin => {
+                if stands_for.saturating_sub(origin) > CAPTURE_CLOCK_GAP_US {
+                    // The capture stood still: what follows was captured
+                    // that much later than its place in the count says.
+                    self.window_min_us = None;
+                    self.window_frames = 0;
+                    stands_for
+                } else {
+                    origin
+                }
+            }
+            _ => stands_for,
+        };
+        let earliest = self
+            .window_min_us
+            .map_or(stands_for, |earliest| earliest.min(stands_for));
+        self.window_min_us = Some(earliest);
+        self.window_frames = self.window_frames.saturating_add(frames);
+        let origin = if self.window_frames >= CAPTURE_CLOCK_WINDOW_FRAMES {
+            // The best hand-over of the window: where the two clocks have
+            // drifted to, and what a capture that lost frames owes.
+            self.window_min_us = None;
+            self.window_frames = 0;
+            earliest
+        } else {
+            origin
+        };
+        self.origin_us = Some(origin);
+        origin
+    }
+}
+
+#[derive(Debug)]
 struct Counters {
     queued: AtomicU64,
     dropped: AtomicU64,
+    /// [`CaptureClock::origin_us`] as the sink last computed it, or
+    /// [`NO_ORIGIN`].
+    origin_us: AtomicI64,
+}
+
+impl Default for Counters {
+    fn default() -> Self {
+        Self {
+            queued: AtomicU64::new(0),
+            dropped: AtomicU64::new(0),
+            origin_us: AtomicI64::new(NO_ORIGIN),
+        }
+    }
 }
 
 impl Counters {
@@ -163,6 +308,8 @@ pub fn stream_audio_queue() -> (StreamAudioSink, StreamAudioSource) {
         StreamAudioSink {
             ring: producer,
             counters: Arc::clone(&counters),
+            clock: CaptureClock::new(),
+            handed_frames: 0,
         },
         StreamAudioSource {
             ring: consumer,
@@ -176,6 +323,11 @@ pub fn stream_audio_queue() -> (StreamAudioSink, StreamAudioSource) {
 pub struct StreamAudioSink {
     ring: rtrb::Producer<f32>,
     counters: Arc<Counters>,
+    /// When the frames were captured.
+    clock: CaptureClock,
+    /// Frames handed over so far, the dropped ones included: the place of
+    /// the next frame in the capture.
+    handed_frames: u64,
 }
 
 impl core::fmt::Debug for StreamAudioSink {
@@ -188,12 +340,29 @@ impl core::fmt::Debug for StreamAudioSink {
 
 impl StreamAudioSink {
     /// Takes a block as the platform delivered it: interleaved stereo at
-    /// 48 kHz, of any length. Never waits, never allocates and makes no
-    /// system call. Returns how many frames went into the queue; the
-    /// frames beyond the room that was left are dropped and counted, and
-    /// so is half a frame at the end of a block of odd length.
+    /// 48 kHz, of any length, whose last frame was captured just now.
+    /// Never waits, never allocates and makes no system call beyond
+    /// reading the monotonic clock. Returns how many frames went into the
+    /// queue; the frames beyond the room that was left are dropped and
+    /// counted, and so is half a frame at the end of a block of odd
+    /// length.
     pub fn push(&mut self, interleaved: &[f32]) -> usize {
+        self.push_at(interleaved, now_us())
+    }
+
+    /// [`push`](Self::push) for a capture that knows when the last frame
+    /// of the block was captured, as a reading of [`crate::clock`]: a
+    /// platform that stamps its blocks, converted to that clock.
+    pub fn push_at(&mut self, interleaved: &[f32], captured_until_us: i64) -> usize {
         let frames = interleaved.len() / STREAM_AUDIO_CHANNELS;
+        if frames > 0 {
+            // Dropped frames were captured too: they keep their place.
+            self.handed_frames = self.handed_frames.saturating_add(frames as u64);
+            let origin = self
+                .clock
+                .observe(self.handed_frames, frames as u64, captured_until_us);
+            self.counters.origin_us.store(origin, Ordering::Relaxed);
+        }
         let fits = frames.min(self.ring.slots() / STREAM_AUDIO_CHANNELS);
         // The room only grows between the question and the write: the
         // other end only reads.
@@ -272,6 +441,20 @@ impl StreamAudioSource {
     #[must_use]
     pub fn is_ended(&self) -> bool {
         self.ring.is_abandoned()
+    }
+
+    /// When frame `index` of the capture was captured, on
+    /// [`crate::clock`]: frames are counted from the first one pushed,
+    /// the dropped ones included. `None` before the first block. See "The
+    /// capture clock" in the [module documentation](self) for how good
+    /// the answer is; it moves by a little as the capture goes on, so ask
+    /// for each frame that is stamped.
+    #[must_use]
+    pub fn capture_time_us(&self, index: u64) -> Option<i64> {
+        match self.counters.origin_us.load(Ordering::Relaxed) {
+            NO_ORIGIN => None,
+            origin => Some(origin.saturating_add(frames_us(index))),
+        }
     }
 
     /// What became of the frames the capture pushed so far.
@@ -536,7 +719,12 @@ fn synthesize(tone: SyntheticTone, mut sink: StreamAudioSink, stop: &AtomicBool)
                 };
             }
         }
-        sink.push(&block[..frames * STREAM_AUDIO_CHANNELS]);
+        // This capture knows when its frames stand for: the last one of
+        // the block for the time `due` frames after the start.
+        sink.push_at(
+            &block[..frames * STREAM_AUDIO_CHANNELS],
+            start_us.saturating_add(frames_us(due)),
+        );
         delivered = due;
     }
 }
@@ -572,6 +760,128 @@ impl Drop for SyntheticCapture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Hands `blocks` blocks of 10 ms to `clock`, the first of which ends
+    /// at frame `from + 480`, each `late_us(n)` after its last frame was
+    /// captured by a capture that started at `start_us`. Returns the
+    /// origin after each.
+    fn hand_over(
+        clock: &mut CaptureClock,
+        start_us: i64,
+        from: u64,
+        blocks: u64,
+        late_us: impl Fn(u64) -> i64,
+    ) -> Vec<i64> {
+        (0..blocks)
+            .map(|n| {
+                let until = from + (n + 1) * 480;
+                clock.observe(until, 480, start_us + frames_us(until) + late_us(n))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_capture_clock_believes_the_earliest_hand_over() {
+        let mut clock = CaptureClock::new();
+        assert_eq!(clock.origin_us(), None);
+        // Every block is late by 0.3 to 2.3 ms, the fourth by nothing.
+        let origins = hand_over(&mut clock, 5_000_000, 0, 50, |n| {
+            if n == 3 {
+                0
+            } else {
+                300 + (n.cast_signed() % 5) * 500
+            }
+        });
+        // The first block is all there is to go by.
+        assert_eq!(origins[0], 5_000_300);
+        // The punctual one is believed at once, and nothing later moves it.
+        assert!(origins[3..].iter().all(|&origin| origin == 5_000_000));
+        assert_eq!(clock.origin_us(), Some(5_000_000));
+    }
+
+    #[test]
+    fn the_capture_clock_follows_a_device_that_runs_slow_or_fast() {
+        // The sound device counts a little slower than the clock of the
+        // pictures: every block ends 3 us later than the count says, and
+        // is handed over 0.2 ms after that. An estimate that only ever
+        // went down would be 3 ms early after ten seconds; this one is
+        // within a window's worth.
+        let mut clock = CaptureClock::new();
+        let origins = hand_over(&mut clock, 0, 0, 1_000, |n| n.cast_signed() * 3 + 200);
+        let truth_at_end = 999 * 3;
+        let last = *origins.last().expect("blocks");
+        assert!(
+            last <= truth_at_end + 200 && last >= truth_at_end - 300 - 200,
+            "{last} us at a drift that reached {truth_at_end} us"
+        );
+        // And the other way, a device that runs fast, is followed at
+        // once: every block says "earlier".
+        let mut clock = CaptureClock::new();
+        let origins = hand_over(&mut clock, 0, 0, 1_000, |n| 200 - n.cast_signed() * 3);
+        assert_eq!(*origins.last().expect("blocks"), 200 - 999 * 3);
+    }
+
+    #[test]
+    fn a_capture_that_stood_still_moves_the_clock_at_once_and_a_late_thread_does_not() {
+        let mut clock = CaptureClock::new();
+        hand_over(&mut clock, 1_000_000, 0, 20, |_| 100);
+        assert_eq!(clock.origin_us(), Some(1_000_100));
+        // One block is handed over 60 ms late, and the ones that waited
+        // behind it right after: the stamps stay where they are.
+        let origins = hand_over(&mut clock, 1_000_000, 20 * 480, 1, |_| 60_000);
+        assert_eq!(origins, [1_000_100]);
+        // Three seconds without a block (nothing to hear), then sound
+        // again: its frames follow in the count, and were captured three
+        // seconds later than the count says.
+        let origins = hand_over(&mut clock, 4_000_000, 21 * 480, 5, |_| 100);
+        assert!(origins.iter().all(|&origin| origin == 4_000_100));
+        // A thread that was held for 150 ms looks the same for one block,
+        // and the next block puts it right.
+        let origins = hand_over(&mut clock, 4_000_000, 26 * 480, 1, |_| 150_000);
+        assert_eq!(origins, [4_150_000]);
+        let origins = hand_over(&mut clock, 4_000_000, 27 * 480, 1, |_| 100);
+        assert_eq!(origins, [4_000_100]);
+    }
+
+    #[test]
+    fn frames_a_capture_lost_are_accounted_for_within_two_windows() {
+        let mut clock = CaptureClock::new();
+        hand_over(&mut clock, 0, 0, 10, |_| 0);
+        // 40 ms of sound never came: every block from now on stands for
+        // 40 ms later than its place in the count.
+        let origins = hand_over(&mut clock, 40_000, 10 * 480, 110, |_| 0);
+        assert_eq!(origins[0], 0, "not at once: it could be a late thread");
+        assert_eq!(*origins.last().expect("blocks"), 40_000);
+        let moved = origins
+            .iter()
+            .position(|&origin| origin == 40_000)
+            .expect("it moves");
+        // The window that held blocks from before the loss, and one more.
+        assert!(moved < 100, "after {moved} blocks");
+    }
+
+    #[test]
+    fn the_source_says_when_a_frame_was_captured() {
+        let (mut sink, source) = stream_audio_queue();
+        assert_eq!(source.capture_time_us(0), None);
+        let block = vec![0.0_f32; 480 * STREAM_AUDIO_CHANNELS];
+        // The first 10 ms, whose last frame was captured at 2 s.
+        sink.push_at(&block, 2_000_000);
+        assert_eq!(source.capture_time_us(0), Some(1_990_000));
+        assert_eq!(source.capture_time_us(480), Some(2_000_000));
+        assert_eq!(source.capture_time_us(48_000), Some(2_990_000));
+        // A block the queue has no room for keeps its place in the count.
+        let big = vec![0.0_f32; STREAM_AUDIO_QUEUE_FRAMES * STREAM_AUDIO_CHANNELS];
+        sink.push_at(&big, 2_200_000);
+        assert!(sink.stats().dropped_frames > 0);
+        assert_eq!(source.capture_time_us(480), Some(2_000_000));
+        // Pushed without a time, a block was captured now.
+        let (mut sink, source) = stream_audio_queue();
+        let before = now_us();
+        sink.push(&block);
+        let origin = source.capture_time_us(480).expect("a block was pushed");
+        assert!(origin >= before && origin <= now_us());
+    }
 
     #[test]
     fn a_block_goes_through_whole_and_in_order() {

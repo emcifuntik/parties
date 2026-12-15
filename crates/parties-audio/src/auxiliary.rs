@@ -130,6 +130,14 @@ impl AuxSendChain {
         self.channels
     }
 
+    /// How far the encoder of this chain lags, in samples at 48 kHz
+    /// ([`Encoder::lookahead`]): what is heard of a packet begins that
+    /// many samples before the `timestamp` of its header. 0 when libopus
+    /// does not say.
+    pub fn lookahead(&mut self) -> u32 {
+        self.encoder.lookahead().unwrap_or(0)
+    }
+
     /// Lets time pass that no sample stands for: `frames` frames of the
     /// source were lost before they got here (a full queue between the
     /// capture and this chain). The timestamps of the packets that follow

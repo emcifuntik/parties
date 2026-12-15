@@ -339,10 +339,19 @@ impl Control {
         // Another session's room: every source of the mix is of the old
         // one.
         let session = route.map(|route| route.session);
-        if self.told.session != session && self.tell(Command::ClearTracks) {
-            self.told.session = session;
-            self.voices.forget();
-            self.streams.forget();
+        if self.told.session != session {
+            // The clocks of the streams in the mix are nobody's until the
+            // mix is empty: a track of the new session may have the id of
+            // one of the old.
+            self.inner.sound.set_routed(None);
+            if self.tell(Command::ClearTracks) {
+                self.told.session = session;
+                self.voices.forget();
+                self.streams.forget();
+            }
+        }
+        if self.told.session == session {
+            self.inner.sound.set_routed(session);
         }
 
         if let Some(track) = route.and_then(|route| route.track)
@@ -487,6 +496,9 @@ impl Control {
                     // Runs on the worker after a step that queued packets:
                     // it wakes the session that sends them.
                     wake: Some(Box::new(move || ready.notify_one())),
+                    // One table for every worker this service makes: the
+                    // video reads which moment of a stream is heard.
+                    stream_clocks: self.inner.sound.clocks(),
                     // The session stamps the track the server assigned;
                     // the echo canceller is the one of `parties-audio`.
                     ..WorkerConfig::new(TrackId(0))
@@ -578,6 +590,8 @@ impl Control {
         self.voices.forget();
         self.streams.forget();
         self.told = Told::default();
+        // Nothing is played: no stream is heard.
+        self.inner.sound.set_routed(None);
         self.capture.applied = None;
         self.playback.applied = None;
         self.running = false;

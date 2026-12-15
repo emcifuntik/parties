@@ -51,6 +51,14 @@
 //! The capture time in a packet counts the samples the microphone
 //! delivered, at 48 kHz, including those a full ring had to drop.
 //!
+//! After a step that rendered, the worker says which moment of every
+//! watched stream is heard, and when: the capture stamp of the sample
+//! the stream mix renders next, and the time that sample is handed to
+//! the device, which is now plus what the playback ring holds
+//! ([`crate::stream_clock`], [`WorkerConfig::stream_clocks`]). The
+//! pictures of a stream are shown by it. Without a playback stream, and
+//! while deafened, no stream has such a clock.
+//!
 //! # Allocation
 //!
 //! A step does not allocate, except in four cases that are not steady
@@ -64,7 +72,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use parties_proto::ids::TrackId;
 
@@ -78,6 +86,7 @@ use crate::playback::{MixKind, PlaybackChain};
 use crate::resample::Resampler;
 use crate::ring::{AudioPacket, QueueConsumer, QueueProducer, RingStats, queue};
 use crate::sounds::{Cue, SoundBank};
+use crate::stream_clock::StreamClocks;
 
 /// How long the worker thread sleeps between steps, in milliseconds.
 pub const WORKER_TICK_MS: u64 = 2;
@@ -312,6 +321,10 @@ pub struct WorkerConfig {
     /// Makes the echo canceller when echo cancellation is turned on
     /// ([`Command::SetEchoCancellation`]).
     pub echo: EchoFactory,
+    /// Where the worker says which moment of each watched stream is
+    /// heard. A client that shows the pictures of streams gives one table
+    /// to every worker it makes and reads it.
+    pub stream_clocks: Arc<StreamClocks>,
     /// Called after a step that queued packets for the network, so that
     /// the network task can wait instead of polling. It runs on the
     /// worker: it must not block.
@@ -321,7 +334,8 @@ pub struct WorkerConfig {
 impl WorkerConfig {
     /// A worker for the microphone track `track`: mono auxiliary mix, no
     /// cues, the echo canceller of this crate
-    /// ([`default_factory`]), nobody to wake.
+    /// ([`default_factory`]), a table of stream clocks of its own, nobody
+    /// to wake.
     #[must_use]
     pub fn new(track: TrackId) -> Self {
         Self {
@@ -329,6 +343,7 @@ impl WorkerConfig {
             aux_channels: ChannelLayout::Mono,
             cues: None,
             echo: default_factory(),
+            stream_clocks: Arc::default(),
             wake: None,
         }
     }
@@ -372,6 +387,7 @@ pub struct WorkerCore {
     capture: CaptureChain,
     playback: PlaybackChain,
     echo: EchoStage,
+    stream_clocks: Arc<StreamClocks>,
     wake: Option<Box<dyn Fn() + Send>>,
     input: Option<CaptureInput>,
     output: Option<PlaybackOutput>,
@@ -422,6 +438,7 @@ impl WorkerCore {
             capture: CaptureChain::new(config.track)?,
             playback,
             echo,
+            stream_clocks: config.stream_clocks,
             wake: config.wake,
             input: None,
             output: None,
@@ -464,6 +481,13 @@ impl WorkerCore {
     #[must_use]
     pub const fn echo(&self) -> &EchoStage {
         &self.echo
+    }
+
+    /// Where the worker says which moment of each watched stream is
+    /// heard ([`WorkerConfig::stream_clocks`]).
+    #[must_use]
+    pub const fn stream_clocks(&self) -> &Arc<StreamClocks> {
+        &self.stream_clocks
     }
 
     /// The counters of the queue of events: its overflow is the number of
@@ -541,6 +565,10 @@ impl WorkerCore {
             Command::SetPlayback(end) => {
                 self.echo.reset();
                 self.output = None;
+                // Nothing was rendered without a device, and nothing is
+                // from now on when this one goes: what the streams have
+                // queued is old by the time something is.
+                self.playback.forget_stream_sound();
                 if let Some(end) = end {
                     let resampler = if end.sample_rate == SAMPLE_RATE {
                         None
@@ -735,6 +763,8 @@ impl WorkerCore {
 
     fn step_playback(&mut self, now_us: i64) {
         let Some(mut output) = self.output.take() else {
+            // Nothing is played: no stream is heard.
+            self.stream_clocks.clear();
             return;
         };
         // The device ran dry since the last step: it played silence that
@@ -751,10 +781,12 @@ impl WorkerCore {
             self.echo
                 .far_end_gap(usize::try_from(frames).unwrap_or(usize::MAX));
         }
+        let mut rendered = false;
         for _ in 0..MAX_PLAYBACK_BLOCKS_PER_STEP {
             if output.end.samples.queued() >= output.target_samples {
                 break;
             }
+            rendered = true;
             self.playback
                 .render(&mut self.render, now_us, &mut self.echo);
             self.shared.playback_blocks.fetch_add(1, Ordering::Relaxed);
@@ -778,6 +810,16 @@ impl WorkerCore {
                     }
                 }
             }
+        }
+        if rendered {
+            // The sample each stream renders next is handed to the device
+            // once everything in the ring has been: the ring holds two
+            // channels at the rate of the device.
+            let ahead_us = (output.end.samples.queued() / 2) as u64 * 1_000_000
+                / u64::from(output.end.sample_rate.max(1));
+            let at_us = now_us.saturating_add(i64::try_from(ahead_us).unwrap_or(i64::MAX));
+            self.stream_clocks
+                .publish(at_us, self.playback.stream_playheads());
         }
         self.output = Some(output);
     }
@@ -815,7 +857,9 @@ impl core::fmt::Debug for AudioWorker {
 impl AudioWorker {
     /// Starts a thread named `parties-audio` that raises its priority and
     /// then steps `core` every [`WORKER_TICK_MS`] until it is stopped.
-    /// The clock it gives the core starts at 0 when the thread starts.
+    /// The clock it gives the core is [`crate::clock`]: the same for
+    /// every worker of the process, so that the times in
+    /// [`WorkerConfig::stream_clocks`] can be read from outside.
     pub fn spawn(mut core: WorkerCore) -> std::io::Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let stop_flag = Arc::clone(&stop);
@@ -827,10 +871,8 @@ impl AudioWorker {
                 let _ = thread_priority::set_current_thread_priority(
                     thread_priority::ThreadPriority::Max,
                 );
-                let start = Instant::now();
                 while !stop_flag.load(Ordering::Relaxed) {
-                    let now_us = i64::try_from(start.elapsed().as_micros()).unwrap_or(i64::MAX);
-                    core.step(now_us);
+                    core.step(crate::clock::now_us());
                     std::thread::sleep(Duration::from_millis(WORKER_TICK_MS));
                 }
                 core

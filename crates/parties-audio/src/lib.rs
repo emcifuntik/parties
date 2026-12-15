@@ -32,6 +32,8 @@
 //! | [`resample`] | (miniaudio did it) | Sample-rate conversion at the device edge |
 //! | [`device`] | device handling in `audio_engine.cpp` | Devices behind a trait: `cpal`, a null and a loopback device, selection, switching |
 //! | [`worker`] | (the device callbacks did it) | The audio worker that drives the chains from the devices |
+//! | [`stream_clock`] | | Which moment of each watched stream is heard right now: what its pictures are timed by |
+//! | [`clock`] | | The monotonic clock the worker on its thread is stepped with |
 //! | [`system_capture`] | `client/src/windows/stream_audio_capture.cpp` | The sound of the system, or of one process tree, for a shared screen or window: WASAPI process loopback |
 //!
 //! # Shape
@@ -79,8 +81,11 @@
 //! 2.0 adds to a packet
 //! (`docs/rust-rewrite/03-protocol-v2.md` section 6.1): the capture
 //! timestamp, the end-of-talkspurt flag and the level byte, all written by
-//! [`capture`]. The receive path does not read the timestamp or the flag
-//! yet.
+//! [`capture`]. The receive path does not read the end-of-talkspurt flag
+//! yet, and reads the timestamp only where it says which clock it is on
+//! (`AudioFlags::CAPTURE_CLOCK`, the sound of a shared screen): there it
+//! tells which moment of the stream is heard ([`stream_clock`]), and the
+//! pictures are shown by it. The jitter buffers decide nothing by it.
 //!
 //! # Not in this pass
 //!
@@ -107,8 +112,14 @@
 //! - **iOS and macOS specifics**: the system voice-processing unit, the
 //!   audio session, interruptions and routes. `cpal` builds for both, but
 //!   only Windows was run.
-//! - **Discontinuous transmission** and a receive path that uses
+//! - **Discontinuous transmission** and jitter buffers that use
 //!   timestamps.
+//! - **What a device does after it took a sample.** The clock of a
+//!   watched stream ([`stream_clock`]) says when a sample is handed to
+//!   the output device. The device's own buffer and what lies behind it
+//!   are not known here, so pictures timed by that clock lead the sound
+//!   in the room by that much (a shared-mode device of Windows: about one
+//!   of its periods, 10 ms).
 //!
 //! # Building
 //!
@@ -167,6 +178,7 @@
 pub mod aec3;
 pub mod auxiliary;
 pub mod capture;
+pub mod clock;
 pub mod codec;
 pub mod constants;
 pub mod denoise;
@@ -181,5 +193,6 @@ pub mod playback;
 pub mod resample;
 pub mod ring;
 pub mod sounds;
+pub mod stream_clock;
 pub mod system_capture;
 pub mod worker;

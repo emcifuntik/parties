@@ -59,6 +59,12 @@
 //!   again. Here a packet within [`RESYNC_GAP`] frames *behind* the last
 //!   packet played is dropped as late; anything else is a sender that
 //!   started over and is accepted.
+//! - **A buffer can be told to start over** ([`JitterBuffer::flush`]). A
+//!   buffer that is not asked for frames stands still with what it has
+//!   queued, and plays it when it is asked again, however long ago that
+//!   was: so did the C++. Whoever stops asking for a while flushes it:
+//!   the stream mix does when its listener is deafened and when the
+//!   output device changes ([`crate::playback`]).
 //! - **Memory is fixed.** The C++ allocates a vector per packet. Here a
 //!   buffer owns [`MAX_JITTER_PACKETS`] + 1 slots of
 //!   [`MAX_PACKET_LEN`] bytes, allocated when it is created, and a packet
@@ -72,8 +78,20 @@
 //! - Nothing shortens the delay after a stall: a queue that filled up
 //!   stays up to [`MAX_JITTER_PACKETS`] frames deep until the next pause.
 //!
-//! Both can be fixed with the timestamp protocol 2.0 carries; this pass
-//! does not read it.
+//! Both can be fixed with the timestamp protocol 2.0 carries; the rules
+//! above do not read it.
+//!
+//! # Capture stamps
+//!
+//! A packet may come with the time its first sample was captured
+//! ([`JitterBuffer::push_stamped`]): the sound of a shared screen does,
+//! on the clock of the share's pictures (`AudioFlags::CAPTURE_CLOCK`,
+//! `docs/rust-rewrite/03-protocol-v2.md` section 6.2). The buffer keeps
+//! the stamp with the packet and decides nothing by it; after each
+//! [`JitterBuffer::next_frame`] it says which capture time the frame it
+//! handed out begins at ([`JitterBuffer::frame_stamp`]), so that whoever
+//! plays the frame can say which moment of the stream is heard
+//! ([`crate::stream_clock`]).
 //!
 //! # Depth
 //!
@@ -95,6 +113,8 @@
 //!   as far behind as the path now needs.
 
 use parties_proto::limits::MAX_AUDIO_PAYLOAD_LEN;
+
+use crate::constants::OPUS_FRAME_SIZE;
 
 /// The most packets a source keeps queued: about 200 ms
 /// (`VoiceMixer::MAX_JITTER_PACKETS`).
@@ -139,11 +159,11 @@ pub const STREAM_MAX_JITTER_PACKETS: usize = 16;
 /// starts to play: 60 ms (`StreamAudioPlayer::kPreBuffer`), one packet
 /// less than a voice. A voice waits for the successor of a lost packet,
 /// which carries its copy; the music modes of Opus carry none, so that
-/// packet buys nothing here. What the depth costs is the distance to the
-/// pictures, which are shown as they arrive on a quiet path: measured on
-/// loopback (`parties-core`, `tests/stream_sound.rs`), the sound reaches
-/// the speakers 92 ms after its pictures reach the decoder with this
-/// depth, and 113 ms with a packet more. What it buys on a slow path it
+/// packet buys nothing here. What the depth costs is delay, and the
+/// pictures of the stream are held for as long ([`crate::stream_clock`]):
+/// measured on loopback (`parties-core`, `tests/stream_sound.rs`), the
+/// sound reaches the speakers 96 ms after it was captured with this
+/// depth, and about 20 ms later with a packet more. What it buys on a slow path it
 /// does not have to buy ahead: the buffer primes again when the path got
 /// slower ([`STREAM_RECENTER_AFTER_LATE`]), and behind a path that delays
 /// by 20 to 60 ms and loses a twentieth both depths held a tone equally
@@ -371,6 +391,9 @@ pub enum Playout<'a> {
 struct Slot {
     seq: u16,
     len: u16,
+    /// When the first sample of the packet was captured, in samples at
+    /// 48 kHz on its sender's capture clock, when the packet says.
+    stamp: Option<u32>,
     data: [u8; MAX_PACKET_LEN],
 }
 
@@ -378,6 +401,7 @@ impl Slot {
     const EMPTY: Self = Self {
         seq: 0,
         len: 0,
+        stamp: None,
         data: [0; MAX_PACKET_LEN],
     };
 
@@ -419,6 +443,9 @@ pub struct JitterBuffer {
     late_window: u32,
     /// One past the last packet that was decoded, if any.
     played_until: Option<u16>,
+    /// The capture stamp the frame of the last [`Self::next_frame`]
+    /// begins at, when a packet said.
+    frame_stamp: Option<u32>,
     stats: DecodeStats,
     drops: DropStats,
 }
@@ -470,6 +497,7 @@ impl JitterBuffer {
             late_count: 0,
             late_window: 0,
             played_until: None,
+            frame_stamp: None,
             stats: DecodeStats::default(),
             drops: DropStats::default(),
         }
@@ -545,8 +573,51 @@ impl JitterBuffer {
         usize::from(slot)
     }
 
-    /// Takes a packet as it arrives (`VoiceMixer::push_packet`).
+    /// The capture time the frame begins at that the last
+    /// [`next_frame`](Self::next_frame) handed out, in samples at 48 kHz
+    /// on the sender's capture clock: the stamp of the packet for
+    /// [`Playout::Normal`], one frame before the stamp of the packet the
+    /// frame is rebuilt from for [`Playout::Fec`]. `None` when that packet
+    /// came without a stamp, and for a frame that is concealed or silent:
+    /// a concealed frame follows the one before it, which the caller
+    /// knows.
+    #[must_use]
+    pub const fn frame_stamp(&self) -> Option<u32> {
+        self.frame_stamp
+    }
+
+    /// Throws away what is queued and stops playing: the source was not
+    /// played for a while (its listener was deafened, the device was
+    /// gone), and what it holds is from before. Not in the C++, where a
+    /// buffer that stood still played its old packets when it was pulled
+    /// again. The packets count as evicted; the next packet that arrives
+    /// sets the sequence anew, and the buffer primes as at its start.
+    pub fn flush(&mut self) {
+        self.drops.evicted = self.drops.evicted.wrapping_add(self.len as u64);
+        self.len = 0;
+        self.primed = false;
+        self.has_seq = false;
+        self.consecutive_empty = 0;
+        self.prime_wait = 0;
+        self.over_target = 0;
+        self.late_count = 0;
+        self.late_window = 0;
+        // What comes after a pause is not a straggler of what was played
+        // before it, whatever its number.
+        self.played_until = None;
+        self.frame_stamp = None;
+    }
+
+    /// Takes a packet as it arrives (`VoiceMixer::push_packet`), without
+    /// a capture stamp.
     pub fn push(&mut self, seq: u16, payload: &[u8]) -> PushOutcome {
+        self.push_stamped(seq, None, payload)
+    }
+
+    /// Takes a packet as it arrives, with the time its first sample was
+    /// captured when its sender says: see "Capture stamps" in the
+    /// [module documentation](self).
+    pub fn push_stamped(&mut self, seq: u16, stamp: Option<u32>, payload: &[u8]) -> PushOutcome {
         let Ok(payload_len) = u16::try_from(payload.len()) else {
             self.drops.oversized += 1;
             return PushOutcome::TooLong;
@@ -599,6 +670,7 @@ impl JitterBuffer {
         let slot = &mut self.slots[usize::from(slot_index)];
         slot.seq = seq;
         slot.len = payload_len;
+        slot.stamp = stamp;
         slot.data[..payload.len()].copy_from_slice(payload);
         self.order[insert_at..=self.len].rotate_right(1);
         self.len += 1;
@@ -661,6 +733,7 @@ impl JitterBuffer {
     /// (`VoiceMixer::decode_frame`). The payload it returns is borrowed
     /// from the buffer until the next call.
     pub fn next_frame(&mut self) -> Playout<'_> {
+        self.frame_stamp = None;
         // The window late packets are counted in.
         if self.depth.recenter_after_late.is_some() {
             self.late_window += 1;
@@ -757,6 +830,11 @@ impl JitterBuffer {
             self.next_seq = self.next_seq.wrapping_add(1);
             self.consecutive_empty = 0;
             self.stats.fec += 1;
+            // The lost frame was captured one frame before its successor.
+            self.frame_stamp = self
+                .slot_at(0)
+                .stamp
+                .map(|stamp| stamp.wrapping_sub(OPUS_FRAME_SIZE as u32));
             return Playout::Fec {
                 seq,
                 next_payload: self.slot_at(0).payload(),
@@ -780,6 +858,7 @@ impl JitterBuffer {
         let seq = self.slots[slot].seq;
         self.next_seq = seq.wrapping_add(1);
         self.played_until = Some(self.next_seq);
+        self.frame_stamp = self.slots[slot].stamp;
         self.consecutive_empty = 0;
         self.stats.normal += 1;
         Playout::Normal {
@@ -1299,5 +1378,103 @@ mod tests {
                 payload: &[]
             }
         );
+    }
+
+    #[test]
+    fn a_frame_says_which_capture_time_it_begins_at() {
+        const FRAME: u32 = OPUS_FRAME_SIZE as u32;
+        let mut buffer = JitterBuffer::with_depth(JitterDepth::STREAM);
+        assert_eq!(buffer.frame_stamp(), None);
+        // Packets 0, 1, 2 and 4 with their stamps; 3 is lost. The stamps
+        // start near the wrap of the clock.
+        let base = u32::MAX - FRAME;
+        for seq in [0u16, 1, 2, 4] {
+            let stamp = base.wrapping_add(u32::from(seq) * FRAME);
+            assert!(
+                buffer
+                    .push_stamped(seq, Some(stamp), &payload(seq))
+                    .is_queued()
+            );
+        }
+        for seq in 0u16..3 {
+            expect_normal(&mut buffer, seq);
+            assert_eq!(
+                buffer.frame_stamp(),
+                Some(base.wrapping_add(u32::from(seq) * FRAME))
+            );
+        }
+        // The lost one is rebuilt from its successor: one frame before it.
+        assert!(matches!(buffer.next_frame(), Playout::Fec { seq: 3, .. }));
+        assert_eq!(buffer.frame_stamp(), Some(base.wrapping_add(3 * FRAME)));
+        expect_normal(&mut buffer, 4);
+        assert_eq!(buffer.frame_stamp(), Some(base.wrapping_add(4 * FRAME)));
+        // Nothing left: a concealed frame has no stamp of its own.
+        assert!(matches!(buffer.next_frame(), Playout::Conceal { seq: 5 }));
+        assert_eq!(buffer.frame_stamp(), None);
+    }
+
+    #[test]
+    fn a_flushed_buffer_plays_nothing_from_before() {
+        let mut buffer = JitterBuffer::with_depth(JitterDepth::STREAM);
+        for seq in 0u16..5 {
+            assert!(
+                buffer
+                    .push_stamped(seq, Some(u32::from(seq) * 960), &payload(seq))
+                    .is_queued()
+            );
+        }
+        expect_normal(&mut buffer, 0);
+        expect_normal(&mut buffer, 1);
+        // Not played for a while: the three packets that wait are old.
+        buffer.flush();
+        assert!(buffer.is_empty() && !buffer.is_primed());
+        assert_eq!(buffer.drops().evicted, 3);
+        assert_eq!(buffer.frame_stamp(), None);
+        assert_eq!(buffer.next_frame(), Playout::Silence);
+        // What comes now starts anew, whatever its number: one far ahead,
+        // as after a pause, primes like the first packets of a source.
+        for seq in 300u16..302 {
+            assert!(
+                buffer
+                    .push_stamped(seq, Some(1_000_000), &payload(seq))
+                    .is_queued()
+            );
+            assert_eq!(buffer.next_frame(), Playout::Silence);
+        }
+        assert!(
+            buffer
+                .push_stamped(302, Some(1_001_920), &payload(302))
+                .is_queued()
+        );
+        expect_normal(&mut buffer, 300);
+        assert_eq!(buffer.frame_stamp(), Some(1_000_000));
+        // And a sender that started over meanwhile is not a straggler.
+        buffer.flush();
+        for seq in 0u16..3 {
+            assert!(buffer.push(seq, &payload(seq)).is_queued());
+        }
+        expect_normal(&mut buffer, 0);
+        assert_eq!(buffer.stats().plc, 0);
+    }
+
+    #[test]
+    fn a_packet_without_a_stamp_plays_without_one() {
+        let mut buffer = JitterBuffer::new();
+        for seq in 0u16..4 {
+            // The second packet comes from a sender that does not say.
+            let stamp = (seq != 1).then_some(u32::from(seq) * 960);
+            assert!(buffer.push_stamped(seq, stamp, &payload(seq)).is_queued());
+        }
+        expect_normal(&mut buffer, 0);
+        assert_eq!(buffer.frame_stamp(), Some(0));
+        expect_normal(&mut buffer, 1);
+        assert_eq!(buffer.frame_stamp(), None);
+        expect_normal(&mut buffer, 2);
+        assert_eq!(buffer.frame_stamp(), Some(1_920));
+        // A slot that held a stamp does not lend it to the next packet.
+        assert!(buffer.push(4, &payload(4)).is_queued());
+        expect_normal(&mut buffer, 3);
+        expect_normal(&mut buffer, 4);
+        assert_eq!(buffer.frame_stamp(), None);
     }
 }

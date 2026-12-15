@@ -304,6 +304,16 @@ impl Encoder {
         let _opus = lock_opus();
         Ok(self.inner.get_inband_fec()?)
     }
+
+    /// How far the codec lags, in samples at 48 kHz: what a decoder makes
+    /// of a packet begins that many samples before the frame the packet
+    /// was encoded from (`OPUS_GET_LOOKAHEAD`: 312 samples, 6.5 ms, for
+    /// both profiles as they are set up here). Whoever says when a packet
+    /// was captured, to keep pictures in time with it, takes this off.
+    pub fn lookahead(&mut self) -> Result<u32, CodecError> {
+        let _opus = lock_opus();
+        Ok(u32::try_from(self.inner.get_lookahead()?).unwrap_or(0))
+    }
 }
 
 /// An Opus decoder for 20 ms frames at 48 kHz.

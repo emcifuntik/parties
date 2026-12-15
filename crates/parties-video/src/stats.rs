@@ -116,11 +116,15 @@ pub enum ReceiveDrop {
     PictureSuperseded,
     /// A picture pushed out of a full picture queue.
     PictureQueueFull,
+    /// A picture of a stream that keeps time with its sound, decoded more
+    /// than a frame after its sound was played while a newer frame
+    /// waited: not shown ([`crate::receive::sound_sync`]).
+    LateForSound,
 }
 
 impl ReceiveDrop {
     /// Every reason, in the order of [`ReceiveDrops`].
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::EventQueueFull,
         Self::AwaitingKeyframe,
         Self::Discontinuity,
@@ -132,11 +136,44 @@ impl ReceiveDrop {
         Self::UnknownCodec,
         Self::PictureSuperseded,
         Self::PictureQueueFull,
+        Self::LateForSound,
     ];
 
     const fn index(self) -> usize {
         self as usize
     }
+}
+
+/// How the pictures of a watched stream keep time with its sound
+/// ([`crate::receive::sound_sync`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct SoundSyncStats {
+    /// Whether the pictures are timed by the sound right now, the time
+    /// they take to move to its timing and back included. `false` for a
+    /// stream without sound this viewer hears: its pictures are shown as
+    /// soon as they can be.
+    pub following: bool,
+    /// How long the newest picture was held after it arrived, so that its
+    /// sound could catch up, in microseconds.
+    pub hold_us: i64,
+    /// How long after its sound was handed to the output device a picture
+    /// reached the picture slot, in microseconds, smoothed over the last
+    /// pictures; negative when the pictures are first. 0 while the
+    /// pictures follow no sound.
+    pub offset_us: i64,
+    /// Pictures that reached the slot more than
+    /// [`SOUND_TOLERANCE_US`](crate::limits::SOUND_TOLERANCE_US) from
+    /// their sound, since the start: the stream was out of sync for them.
+    /// The pictures shown while the timing moves count, and those that
+    /// were not held for a sound further away than the bound.
+    pub out_of_sync: u64,
+    /// Pictures whose sound was more than
+    /// [`SOUND_HOLD_MAX_US`](crate::limits::SOUND_HOLD_MAX_US) behind
+    /// them: they were held for that long and no longer.
+    pub hold_limited: u64,
+    /// How often the pictures began to follow the sound: once when it
+    /// starts, and again after every time it stopped being heard.
+    pub engaged: u64,
 }
 
 /// Frames and pictures dropped by the receive pipeline, by reason, since it
@@ -310,4 +347,6 @@ pub struct ReceiveStats {
     pub longest_freeze_us: i64,
     /// Whether the stream is frozen now.
     pub frozen: bool,
+    /// How the pictures keep time with the sound of the stream.
+    pub sound: SoundSyncStats,
 }

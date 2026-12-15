@@ -801,6 +801,338 @@ fn the_far_end_is_fed_only_with_a_microphone_and_gaps_are_accounted_for() {
     assert_eq!(counts[2].load(Ordering::Relaxed), 2);
 }
 
+/// The worker says which moment of a watched stream is heard, and when:
+/// what the pictures of the stream are timed by. A stream is silent for a
+/// second and then a tone starts; from every reading of its clock the
+/// time the start of the tone will be handed to the device is worked
+/// out, and compared with when the virtual device took it.
+#[test]
+fn the_worker_says_which_moment_of_a_stream_is_heard() {
+    use parties_audio::auxiliary::AuxSendChain;
+    use parties_audio::codec::EncoderConfig;
+    use parties_audio::stream_clock::StreamClockReading;
+
+    const STREAM: TrackId = TrackId(70);
+    /// The capture time of the stream's first sample on its sender's
+    /// clock, in samples: near the wrap of the 32 bits.
+    const BASE: u32 = u32::MAX - 60_000;
+    /// The tone starts a second into the stream.
+    const ONSET: u32 = 48_000;
+    const TICKS: usize = 125;
+
+    // The stream as its sender makes it: each packet stamped with the
+    // capture time of what a decoder makes of it.
+    let mut sender = AuxSendChain::with_encoder(STREAM, EncoderConfig::STREAM).expect("encoder");
+    let lookahead = sender.lookahead();
+    assert!((100..=400).contains(&lookahead), "{lookahead} samples");
+    let mut film = vec![0.0_f32; TICKS * OPUS_FRAME_SIZE * 2];
+    for (n, frame) in film.chunks_exact_mut(2).enumerate().skip(ONSET as usize) {
+        let tone = 0.25 * (n as f32 * core::f32::consts::TAU * 440.0 / 48_000.0).sin();
+        frame.fill(tone);
+    }
+    let mut packets: Vec<AudioPacket> = Vec::new();
+    sender.push(&film, 0, |packet| {
+        let header = AudioHeader {
+            timestamp: BASE
+                .wrapping_add(packet.header.timestamp)
+                .wrapping_sub(lookahead),
+            flags: AudioFlags::CAPTURE_CLOCK,
+            ..packet.header
+        };
+        packets.push(AudioPacket::new(header, packet.payload).expect("a packet"));
+    });
+    assert_eq!(packets.len(), TICKS);
+
+    let backend = VirtualBackend::null();
+    backend.record_playback(true);
+    let (mut core, mut handles, _manager) = connect(&backend, WorkerConfig::new(MIC));
+    let clocks = std::sync::Arc::clone(core.stream_clocks());
+    let mut now_us = 0;
+    let mut sent = Vec::new();
+    // Nothing of the stream arrived: it has no clock.
+    run_for(
+        &backend,
+        &mut core,
+        &mut handles,
+        &mut sent,
+        &mut now_us,
+        40,
+        48_000,
+    );
+    assert_eq!(clocks.reading(STREAM), None);
+
+    // A packet every 20 ms, and a reading after each.
+    let mut readings: Vec<StreamClockReading> = Vec::new();
+    for packet in &packets {
+        handles
+            .incoming
+            .push(IncomingPacket {
+                kind: MixKind::Stream,
+                packet: *packet,
+            })
+            .expect("room for a packet");
+        run_for(
+            &backend,
+            &mut core,
+            &mut handles,
+            &mut sent,
+            &mut now_us,
+            20,
+            48_000,
+        );
+        readings.extend(clocks.reading(STREAM));
+    }
+    // The jitter buffer waits for three packets before it plays.
+    assert!(readings.len() >= TICKS - 4, "{} readings", readings.len());
+
+    // When the device took the start of the tone: the recording began at
+    // time 0 and the device takes 48 frames a millisecond.
+    let played = backend.take_played();
+    let onset_frame = played
+        .chunks_exact(2)
+        .position(|frame| frame[0].abs() > 0.05)
+        .expect("the tone is played");
+    let heard_us = onset_frame as i64 * 1_000_000 / 48_000;
+    // Every reading says the same of it, before it was played and after,
+    // to within a millisecond and what the codec smears of an onset.
+    for reading in &readings {
+        let ahead = BASE
+            .wrapping_add(ONSET)
+            .wrapping_sub(reading.timestamp)
+            .cast_signed();
+        let said_us = reading.at_us + i64::from(ahead) * 1_000_000 / 48_000;
+        assert!(
+            (said_us - heard_us).abs() <= 2_000,
+            "a reading says the tone starts at {said_us} us; it was handed over at {heard_us} us"
+        );
+    }
+    // A reading is for a moment a little ahead: what the worker keeps in
+    // front of the device.
+    let last = readings.last().expect("readings");
+    assert!(
+        (0..=40_000).contains(&(last.at_us - now_us)),
+        "{} us ahead",
+        last.at_us - now_us
+    );
+
+    // Deafened, nothing of a stream is heard: no clock. And back.
+    handles
+        .commands
+        .push(Command::SetDeafened(true))
+        .expect("room");
+    run_for(
+        &backend,
+        &mut core,
+        &mut handles,
+        &mut sent,
+        &mut now_us,
+        40,
+        48_000,
+    );
+    assert_eq!(clocks.reading(STREAM), None);
+    handles
+        .commands
+        .push(Command::SetDeafened(false))
+        .expect("room");
+    // The stream ran dry meanwhile: its last frames are concealed, then
+    // it is silent and has no clock.
+    run_for(
+        &backend,
+        &mut core,
+        &mut handles,
+        &mut sent,
+        &mut now_us,
+        600,
+        48_000,
+    );
+    assert_eq!(clocks.reading(STREAM), None);
+    assert!(!clocks.is_empty(), "the source is in the mix, and silent");
+
+    // Without a device nothing is played: the table is empty.
+    handles
+        .commands
+        .push(Command::SetPlayback(None))
+        .expect("room");
+    run_for(
+        &backend,
+        &mut core,
+        &mut handles,
+        &mut sent,
+        &mut now_us,
+        10,
+        48_000,
+    );
+    assert!(clocks.is_empty());
+}
+
+/// The amplitude of the component of `hz` on the left of interleaved
+/// stereo at 48 kHz.
+fn tone_level(stereo: &[f32], hz: f64) -> f64 {
+    let frames = stereo.len() / 2;
+    if frames == 0 {
+        return 0.0;
+    }
+    let (mut sine, mut cosine) = (0.0_f64, 0.0_f64);
+    for (n, frame) in stereo.chunks_exact(2).enumerate() {
+        let phase = core::f64::consts::TAU * hz * n as f64 / 48_000.0;
+        sine += f64::from(frame[0]) * phase.sin();
+        cosine += f64::from(frame[0]) * phase.cos();
+    }
+    2.0 * sine.hypot(cosine) / frames as f64
+}
+
+/// A stream that is heard again after a pause (the listener was deafened,
+/// the device was gone) plays nothing it had left from before the pause,
+/// and its clock names no moment from before it. Seen in a client: a
+/// viewer who undeafened heard a tenth of a second of the film from
+/// before, and the pictures were timed by that old sound for as long.
+#[test]
+fn a_stream_heard_again_after_a_pause_has_nothing_from_before_it() {
+    use parties_audio::auxiliary::AuxSendChain;
+    use parties_audio::codec::EncoderConfig;
+
+    const STREAM: TrackId = TrackId(71);
+    /// Packets that arrive before the pause, are not delivered during it
+    /// (a deafened session is sent none and drops what comes), and
+    /// arrive after it.
+    const BEFORE: usize = 40;
+    const PAUSE: usize = 50;
+    const AFTER: usize = 40;
+
+    // The film: 440 Hz until the pause is over, 1 kHz after it.
+    let mut sender = AuxSendChain::with_encoder(STREAM, EncoderConfig::STREAM).expect("encoder");
+    let resumes_at = (BEFORE + PAUSE) * OPUS_FRAME_SIZE;
+    let mut film = vec![0.0_f32; (BEFORE + PAUSE + AFTER) * OPUS_FRAME_SIZE * 2];
+    for (n, frame) in film.chunks_exact_mut(2).enumerate() {
+        let hz = if n < resumes_at { 440.0 } else { 1_000.0 };
+        frame.fill(0.25 * (n as f32 * core::f32::consts::TAU * hz / 48_000.0).sin());
+    }
+    let mut packets: Vec<AudioPacket> = Vec::new();
+    sender.push(&film, 0, |packet| {
+        let header = AudioHeader {
+            flags: AudioFlags::CAPTURE_CLOCK,
+            ..packet.header
+        };
+        packets.push(AudioPacket::new(header, packet.payload).expect("a packet"));
+    });
+
+    for pause in ["deafened", "without a device"] {
+        let backend = VirtualBackend::null();
+        backend.record_playback(true);
+        let (mut core, mut handles, mut manager) = connect(&backend, WorkerConfig::new(MIC));
+        let clocks = std::sync::Arc::clone(core.stream_clocks());
+        let mut now_us = 0;
+        let mut sent = Vec::new();
+        let mut arrive = |core: &mut WorkerCore,
+                          handles: &mut WorkerHandles,
+                          now_us: &mut i64,
+                          packet: &AudioPacket| {
+            handles
+                .incoming
+                .push(IncomingPacket {
+                    kind: MixKind::Stream,
+                    packet: *packet,
+                })
+                .expect("room for a packet");
+            run_for(&backend, core, handles, &mut sent, now_us, 20, 48_000);
+        };
+        for packet in &packets[..BEFORE] {
+            arrive(&mut core, &mut handles, &mut now_us, packet);
+        }
+        assert!(clocks.reading(STREAM).is_some(), "{pause}: it plays");
+        // The source has sound left: packets in its jitter buffer and
+        // the rest of a frame.
+        assert!(core.playback().streams().longest_queue() >= 2);
+
+        // The pause, a second long.
+        match pause {
+            "deafened" => handles
+                .commands
+                .push(Command::SetDeafened(true))
+                .expect("room"),
+            _ => handles
+                .commands
+                .push(Command::SetPlayback(None))
+                .expect("room"),
+        }
+        let mut idle = Vec::new();
+        run_for(
+            &backend,
+            &mut core,
+            &mut handles,
+            &mut idle,
+            &mut now_us,
+            PAUSE * 20,
+            48_000,
+        );
+        assert_eq!(clocks.reading(STREAM), None, "{pause}: nothing is heard");
+        assert_eq!(
+            core.playback().streams().longest_queue(),
+            0,
+            "{pause}: what was queued is thrown away"
+        );
+
+        // Heard again. From here on every step is looked at.
+        match pause {
+            "deafened" => handles
+                .commands
+                .push(Command::SetDeafened(false))
+                .expect("room"),
+            _ => {
+                manager.close(Direction::Playback);
+                let Switch::Switched(playback) = manager.switch_playback(DeviceChoice::Default)
+                else {
+                    panic!("the playback device opens again");
+                };
+                handles
+                    .commands
+                    .push(Command::SetPlayback(Some(playback)))
+                    .expect("room");
+            }
+        }
+        let _ = backend.take_played();
+        let resumed_stamp = (resumes_at as u32).wrapping_sub(400);
+        let mut readings = 0;
+        for packet in &packets[BEFORE + PAUSE..] {
+            handles
+                .incoming
+                .push(IncomingPacket {
+                    kind: MixKind::Stream,
+                    packet: *packet,
+                })
+                .expect("room for a packet");
+            for _ in 0..10 {
+                run_for(
+                    &backend,
+                    &mut core,
+                    &mut handles,
+                    &mut idle,
+                    &mut now_us,
+                    2,
+                    48_000,
+                );
+                if let Some(reading) = clocks.reading(STREAM) {
+                    readings += 1;
+                    assert!(
+                        reading.timestamp >= resumed_stamp,
+                        "{pause}: the clock names sample {} of the stream, from before the pause \
+                         that ended at {resumes_at}",
+                        reading.timestamp
+                    );
+                }
+            }
+        }
+        assert!(readings > 200, "{pause}: {readings} readings");
+        // What the device was handed after the pause is the film of now.
+        let played = backend.take_played();
+        let (old, new) = (tone_level(&played, 440.0), tone_level(&played, 1_000.0));
+        assert!(
+            old < 0.005 && new > 0.1,
+            "{pause}: {old:.4} of the tone from before the pause, {new:.4} of the one after it"
+        );
+    }
+}
+
 /// The worker on its own thread, in real time, for half a second. The
 /// devices are advanced by this thread every 2 ms.
 #[test]

@@ -125,27 +125,47 @@ fn the_audio_payload_is_at_most_1000_bytes() {
 
 #[test]
 fn reserved_audio_flag_bits_are_ignored_and_never_sent() {
-    // Flags byte 0xFF: both known bits and six reserved ones.
+    // Flags byte 0xFF: the three known bits and five reserved ones.
     let datagram = hex("01 05 0201 0d0c0b0a ff 2a");
     let Ok(Datagram::Audio(audio)) = Datagram::decode(&datagram) else {
         panic!("does not decode");
     };
     assert_eq!(
         audio.header.flags,
-        AudioFlags::END_OF_TALKSPURT | AudioFlags::ENCRYPTED
+        AudioFlags::END_OF_TALKSPURT | AudioFlags::ENCRYPTED | AudioFlags::CAPTURE_CLOCK
     );
-    assert_eq!(audio.header.flags.bits(), 0b11);
+    assert_eq!(audio.header.flags.bits(), 0b111);
 
     let mut again = Vec::new();
     audio.header.encode(&mut again);
-    assert_eq!(again, hex("01 05 0201 0d0c0b0a 03 2a"));
+    assert_eq!(again, hex("01 05 0201 0d0c0b0a 07 2a"));
+}
+
+#[test]
+fn the_capture_clock_bit_is_the_third_and_changes_nothing_else() {
+    // The audio of a screen share: bit 2 says what clock the timestamp is
+    // read from. The layout is the one of every audio datagram.
+    let header = AudioHeader {
+        flags: AudioFlags::CAPTURE_CLOCK,
+        ..audio_header()
+    };
+    let mut datagram = Vec::new();
+    header.encode(&mut datagram);
+    assert_eq!(datagram, hex("01 05 0201 0d0c0b0a 04 2a"));
+    let Ok(Datagram::Audio(audio)) = Datagram::decode(&datagram) else {
+        panic!("does not decode");
+    };
+    assert_eq!(audio.header, header);
+    assert!(audio.header.flags.contains(AudioFlags::CAPTURE_CLOCK));
+    assert!(!audio.header.flags.contains(AudioFlags::ENCRYPTED));
 }
 
 #[test]
 fn audio_flags() {
     assert_eq!(AudioFlags::END_OF_TALKSPURT.bits(), 0b01);
     assert_eq!(AudioFlags::ENCRYPTED.bits(), 0b10);
-    assert_eq!(AudioFlags::KNOWN.bits(), 0b11);
+    assert_eq!(AudioFlags::CAPTURE_CLOCK.bits(), 0b100);
+    assert_eq!(AudioFlags::KNOWN.bits(), 0b111);
     assert_eq!(AudioFlags::default(), AudioFlags::EMPTY);
     assert!(AudioFlags::EMPTY.is_empty());
     let flags = AudioFlags::EMPTY.with(AudioFlags::ENCRYPTED, true);
@@ -154,7 +174,7 @@ fn audio_flags() {
     assert!(flags.with(AudioFlags::ENCRYPTED, false).is_empty());
     assert_eq!(
         format!("{:?}", AudioFlags::KNOWN),
-        "AudioFlags(END_OF_TALKSPURT | ENCRYPTED)"
+        "AudioFlags(END_OF_TALKSPURT | ENCRYPTED | CAPTURE_CLOCK)"
     );
     assert_eq!(format!("{:?}", AudioFlags::EMPTY), "AudioFlags()");
 }

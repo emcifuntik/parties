@@ -265,6 +265,28 @@ fn the_diagnostics_card_has_the_note_whole() {
 }
 
 #[test]
+fn the_diagnostics_card_says_how_the_pictures_keep_time_with_the_sound() {
+    // A stream whose pictures follow no sound has no such row.
+    let mut plain = Harness::stream();
+    assert!(!plain.exists("stream-diagnostics-sync"));
+    let card = plain.bounds("stream-diagnostics");
+
+    // One whose pictures do: a row more, under the others.
+    let mut state = fixtures::glass_stream(&Pictures::none());
+    let view = state.stream_view.as_mut().expect("a stream on show");
+    "+3 ms".clone_into(&mut view.stats.sync);
+    let mut shell = Harness::with(state);
+    let row = shell.bounds("stream-diagnostics-sync");
+    let synced = shell.bounds("stream-diagnostics");
+    assert_eq!((synced.0, synced.1, synced.2), (card.0, card.1, card.2));
+    assert!(close(synced.3, card.3 + row.3), "the card grew by the row");
+    assert!(inside(row, synced));
+    // The card still ends above the bar of controls.
+    let bar = shell.bounds("stream-bar");
+    assert!(synced.1 + synced.3 < bar.1);
+}
+
+#[test]
 fn one_stream_keeps_the_stage_of_people() {
     let mut shell = Harness::room();
     assert!(!shell.exists("streams-grid"));

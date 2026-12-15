@@ -298,6 +298,56 @@ async fn numbers(surface: &StreamSurface, count: usize) -> Vec<u32> {
     .await
 }
 
+/// Reads what the window draws for the stream of `owner`, whichever
+/// surface that is from look to look, until one surface has shown `count`
+/// pictures, and returns the numbers the pattern drew into them.
+///
+/// [`numbers`] reads one surface, which is right while the window keeps
+/// it. When the pictures of a stream go and come back, the window draws
+/// them on a new surface, and one that was taken before is never drawn on
+/// again. A test that cannot know whether the driver has followed a
+/// change of the view yet (a view that changes twice at once) therefore
+/// follows the window: a surface that takes the place of another starts
+/// the count over, so the pictures counted are those of the surface on
+/// show at the end.
+async fn numbers_on_show(
+    model: &ShellModel,
+    owner: UserId,
+    source: StreamSource,
+    count: usize,
+) -> Vec<u32> {
+    soon(async {
+        let mut drawn = Vec::new();
+        let mut reading: Option<StreamSurface> = None;
+        let mut seen = None;
+        loop {
+            let on_show = model
+                .stream_surfaces()
+                .into_iter()
+                .find(|surface| surface.owner == owner && surface.source == source);
+            if on_show != reading {
+                // Another surface, or none: what was read so far is of a
+                // surface the window draws no more.
+                drawn.clear();
+                seen = None;
+                reading = on_show;
+            }
+            if let Some(surface) = &reading {
+                let version = surface.image.version();
+                if seen != Some(version) {
+                    seen = Some(version);
+                    drawn.push(number(surface));
+                }
+                if drawn.len() >= count {
+                    return drawn;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await
+}
+
 /// A surface shows pictures of the pattern, and later ones as time goes
 /// on. Two reads may see the same picture, and the reader may miss some:
 /// what must hold is that the numbers never go back and do move.
@@ -1058,12 +1108,18 @@ async fn a_stream_is_watched_only_while_its_room_is_in_view() {
 
     // ----- Out and back at once -----
     // The view changes twice before anything could follow: the stream is
-    // watched at the end, whichever of the two the driver saw.
+    // watched at the end, whichever of the two the driver saw. When it
+    // saw the first, it takes the pictures away and brings them back on a
+    // new surface, and it may do so a moment after the two commands: the
+    // surface that is in the window right now can be the one from before,
+    // which is then never drawn on again. So the pictures are read from
+    // what the window draws at every look, not from a surface taken once.
     jonas.dispatch(Command::ShowChat);
     jonas.dispatch(Command::ShowRoom);
-    let after = surface(&jonas.model, mila_id, StreamSource::Screen).await;
-    assert_moving(&numbers(&after, 4).await, "the stream, after a glance away");
-    drop(after);
+    assert_moving(
+        &numbers_on_show(&jonas.model, mila_id, StreamSource::Screen, 4).await,
+        "the stream, after a glance away",
+    );
     mila.until("one viewer in the end", |state| {
         stream_of(state, mila_id, StreamSource::Screen)
             .is_some_and(|stream| stream.watching == Some(1))
@@ -1071,6 +1127,67 @@ async fn a_stream_is_watched_only_while_its_room_is_in_view() {
     .await;
     jonas.settled().await;
     // None of it was news.
+    assert_eq!(failures(&jonas.state()), [""; 0]);
+    assert_eq!(failures(&mila.state()), [""; 0]);
+    stage.stop().await;
+}
+
+/// The glance of the test above, in the one order that the scheduler
+/// gives it only now and then: the driver follows the first half (the
+/// room leaves the view, the pictures go) before the second arrives. The
+/// stream comes back on a new surface, and the surface from before the
+/// glance is never drawn on again. A test that kept that one and waited
+/// for its next pictures waited for ever: that was the failure of "out
+/// and back at once" under load.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_glance_the_driver_follows_puts_the_stream_on_a_new_surface() {
+    let stage = Stage::start(244).await;
+    let (mila, jonas) = (&stage.mila, &stage.jonas);
+    let mila_id = mila.state().me.user;
+
+    share(mila, StreamSource::Screen).await;
+    jonas
+        .until("the stream of Mila", |state| {
+            stream_of(state, mila_id, StreamSource::Screen).is_some()
+        })
+        .await;
+    jonas.dispatch(Command::WatchStream(mila_id, StreamSource::Screen));
+    let before = surface(&jonas.model, mila_id, StreamSource::Screen).await;
+    assert_moving(&numbers(&before, 4).await, "the watched stream");
+
+    // Out, and back as soon as the driver has followed: the surface has
+    // left the window. Nothing else is waited for.
+    jonas.dispatch(Command::ShowChat);
+    soon(async {
+        while !jonas.model.stream_surfaces().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    jonas.dispatch(Command::ShowRoom);
+
+    // The stream is in the window again, with pictures that move.
+    let drawn = numbers_on_show(&jonas.model, mila_id, StreamSource::Screen, 4).await;
+    assert_moving(&drawn, "the stream, after a glance the driver followed");
+    let after = surface(&jonas.model, mila_id, StreamSource::Screen).await;
+    assert!(after != before, "on a surface of its own");
+    // The surface from before the glance holds its last picture, and is
+    // not drawn on while the new one goes on.
+    let last = before.image.version();
+    assert_moving(&numbers(&after, 8).await, "the new surface");
+    assert_eq!(
+        before.image.version(),
+        last,
+        "a surface from before the pictures went is not drawn on again"
+    );
+    assert!(!jonas.model.stream_surfaces().contains(&before));
+
+    mila.until("one viewer in the end", |state| {
+        stream_of(state, mila_id, StreamSource::Screen)
+            .is_some_and(|stream| stream.watching == Some(1))
+    })
+    .await;
+    jonas.settled().await;
     assert_eq!(failures(&jonas.state()), [""; 0]);
     assert_eq!(failures(&mila.state()), [""; 0]);
     stage.stop().await;

@@ -14,6 +14,11 @@
 //!   lock each, because the session that has the microphone changes and a
 //!   queue end has one user at a time. Only tokio tasks and the audio
 //!   thread take those locks, for the time of moving a few packets.
+//!
+//! And a fourth that needs no rule: **which moment of each watched stream
+//! is heard** ([`StreamSound`]), a table of atomics the audio worker
+//! writes and the receive pipelines of the video read, so that a picture
+//! is shown when the sound captured with it plays.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -22,8 +27,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use parties_audio::device::{DeviceChoice, DeviceId, DeviceList, Direction};
 use parties_audio::ring::{AudioPacket, QueueConsumer, QueueProducer};
+use parties_audio::stream_clock::StreamClocks;
 use parties_audio::worker::IncomingPacket;
+use parties_proto::ids::TrackId;
 use parties_store::settings::VoiceSettings;
+use parties_video::SoundReading;
 use tokio::sync::{Notify, watch};
 
 use super::host::AudioHostFactory;
@@ -210,6 +218,74 @@ impl Io {
     }
 }
 
+/// Which moment of each watched stream is heard right now: what the audio
+/// worker says of the stream mix, for whoever shows the pictures
+/// (`parties_audio::stream_clock`, `parties_video::receive::sound_sync`).
+///
+/// The worker writes its table after every block it renders. Track ids
+/// are a party's own, so the table says nothing without the session
+/// whose streams are in the mix: the audio thread names it when it tells
+/// the worker to forget the sources of the session before.
+pub(crate) struct StreamSound {
+    clocks: Arc<StreamClocks>,
+    /// The session whose streams the worker plays: its id plus one, 0 for
+    /// none.
+    routed: AtomicU64,
+    /// What a time of the audio worker's clock (`parties_audio::clock`)
+    /// has to be moved by to be the same moment on the clock of the video
+    /// pipelines (`parties_video::clock`), in microseconds.
+    to_video_us: i64,
+}
+
+impl StreamSound {
+    fn new() -> Self {
+        // Both clocks count from their first reading: read each once, and
+        // then say what one instant reads on both.
+        let _ = (
+            parties_audio::clock::now_us(),
+            parties_video::clock::now_us(),
+        );
+        let instant = std::time::Instant::now();
+        Self {
+            clocks: Arc::default(),
+            routed: AtomicU64::new(0),
+            to_video_us: parties_video::clock::instant_us(instant)
+                .saturating_sub(parties_audio::clock::instant_us(instant)),
+        }
+    }
+
+    /// The table the audio worker writes.
+    pub(super) fn clocks(&self) -> Arc<StreamClocks> {
+        Arc::clone(&self.clocks)
+    }
+
+    /// The streams in the worker's mix are those of `session` from now
+    /// on, or nobody's.
+    pub(super) fn set_routed(&self, session: Option<SessionId>) {
+        self.routed.store(
+            session.map_or(0, |session| u64::from(session.0) + 1),
+            Ordering::Release,
+        );
+    }
+
+    /// What the sound of a stream of `session` plays, by the track of the
+    /// sound: the moment of the sender's capture clock, and when it is
+    /// handed to the output device on the clock of the video pipelines.
+    /// `None` while that sound is not heard: another session has the
+    /// voice, nothing is played, the user is deafened, the stream is
+    /// muted or silent, or its sender does not stamp it.
+    pub(crate) fn reading(&self, session: SessionId, track: u32) -> Option<SoundReading> {
+        if self.routed.load(Ordering::Acquire) != u64::from(session.0) + 1 {
+            return None;
+        }
+        let reading = self.clocks.reading(TrackId(track))?;
+        Some(SoundReading {
+            capture_samples: reading.timestamp,
+            at_us: reading.at_us.saturating_add(self.to_video_us),
+        })
+    }
+}
+
 /// The thread that owns the devices: not started, running, or never to
 /// run.
 enum ThreadSlot {
@@ -232,6 +308,7 @@ pub(super) struct Inner {
     pub(super) state: watch::Sender<Arc<AudioState>>,
     pub(super) levels: watch::Sender<AudioLevels>,
     pub(super) io: Io,
+    pub(super) sound: Arc<StreamSound>,
     pub(super) stop: AtomicBool,
     thread: Mutex<ThreadSlot>,
     /// A write of the settings to the client database is on its way.
@@ -295,6 +372,7 @@ impl AudioService {
                 state: watch::Sender::new(Arc::new(state)),
                 levels: watch::Sender::new(AudioLevels::default()),
                 io,
+                sound: Arc::new(StreamSound::new()),
                 stop: AtomicBool::new(false),
                 thread: Mutex::new(ThreadSlot::Idle(host)),
                 persisting: AtomicBool::new(false),
@@ -308,6 +386,12 @@ impl AudioService {
 
     pub(crate) fn levels(&self) -> watch::Receiver<AudioLevels> {
         self.inner.levels.subscribe()
+    }
+
+    /// Which moment of each watched stream is heard: for the receive
+    /// pipelines of the video.
+    pub(crate) fn stream_sound(&self) -> Arc<StreamSound> {
+        Arc::clone(&self.inner.sound)
     }
 
     /// Wakes the audio thread, and starts it when the audio is used for

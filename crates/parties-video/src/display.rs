@@ -48,11 +48,20 @@ pub struct DisplayFrame {
     pub capture_ts_ms: u32,
     /// Whether it was decoded from a keyframe.
     pub keyframe: bool,
-    /// When the playout clock released the frame, on [`crate::clock`]: the
-    /// time it is meant to be shown from.
+    /// The time the picture is meant to be shown from, on
+    /// [`crate::clock`]: when the playout clock released its frame, or,
+    /// for a stream that keeps time with its sound, the moment its sound
+    /// is played as far as the pipeline could hold the picture for it.
     pub due_us: i64,
-    /// When the decoder produced it, on [`crate::clock`].
+    /// When the picture was put into the slot, on [`crate::clock`]: when
+    /// the decoder produced it, or [`due_us`](Self::due_us) for a picture
+    /// that was decoded ahead of its sound and waited for it.
     pub decoded_at_us: i64,
+    /// When the sound captured with the picture is handed to the output
+    /// device, on [`crate::clock`], for a stream that keeps time with its
+    /// sound ([`crate::receive::sound_sync`]). `None`: the picture was
+    /// timed by the stream alone.
+    pub sound_at_us: Option<i64>,
     /// The picture.
     pub picture: GpuFrame,
 }
@@ -227,6 +236,7 @@ mod tests {
             keyframe: false,
             due_us: 0,
             decoded_at_us: 0,
+            sound_at_us: None,
             picture: parties_encdec::GpuFrame::from_i420(picture, 0),
         })
     }

@@ -329,9 +329,13 @@
 //!
 //! # Not in these passes
 //!
-//! - Of video: the sound of a share and its pictures on one clock (they
-//!   are played each by its own buffer; the offset was measured on
-//!   loopback only).
+//! - Of video: the sound of a share and its pictures are on one clock (a
+//!   picture is shown when the sound captured with it is played:
+//!   `parties_video::receive::sound_sync`), measured on loopback and
+//!   through an impaired relay with synthetic sources only: what a
+//!   platform's capture stamps, and what an output device does with a
+//!   sample after it took it, are not measured, and nothing delays the
+//!   sound for pictures that come after it.
 //!   A picture on the GPU is scaled on its device by the scaler
 //!   its source gives ([`OpenedSource::scaler`](video::OpenedSource));
 //!   one of a source without a scaler goes at its captured size, and a

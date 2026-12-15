@@ -468,7 +468,7 @@ graph LR
 | Echo cancellation | The far-end reference is what the playback chain hands to the device, after the mix and the limiter: voices, auxiliary audio, cues. Both chains run on the audio worker, so the reference is handed over by a call, with no queue between threads. Anything the client plays must go through that chain (the sound of a watched stream too), or it comes back as echo; the interface sounds the desktop shell plays on a stream of its own, as 1.x did, are not in it yet. The delay between reference and echo is not known and drifts: the canceller finds and follows it; the worker only tells it of silence a starved device played. Off, nothing is built and nothing is copied (`parties_audio::echo`) |
 | Automatic gain | Speech is brought to -23 dB. The gain rises by at most 10 dB a second, and only while the block is speech, and falls by at most 60; a limiter keeps every sample below -1 dB. No added delay. 1.x had no gain on the microphone: its "normalise", which the import maps to this switch, levelled what was received (`parties_audio::gain`) |
 | Voice detection | Push-to-talk, or voice activity using the noise suppressor's speech probability instead of the current RMS threshold |
-| Jitter buffer and mixers | Port of `VoiceMixer`: priming, FEC recovery, concealment, resync, per-user gain and compression; separate auxiliary bus without make-up gain. A third mix plays the sound of watched streams: stereo, no make-up gain, no normalisation, a jitter buffer of its own depth that follows the path in both directions because a film has no pauses to start over in (`parties_audio::jitter`, `JitterDepth::STREAM`) |
+| Jitter buffer and mixers | Port of `VoiceMixer`: priming, FEC recovery, concealment, resync, per-user gain and compression; separate auxiliary bus without make-up gain. A third mix plays the sound of watched streams: stereo, no make-up gain, no normalisation, a jitter buffer of its own depth that follows the path in both directions because a film has no pauses to start over in (`parties_audio::jitter`, `JitterDepth::STREAM`). After every block it renders, the worker says which capture moment of each watched stream is handed to the device, and when: the pictures of the stream are shown by that (`parties_audio::stream_clock`, section 5.2) |
 | Devices | Hot-plug, follow-default, per-device sample-rate handling, clear errors when a device disappears |
 | Level byte | The encoder path computes the per-frame level sent in the audio header |
 
@@ -547,6 +547,26 @@ capture of Windows is a module of `parties-audio` (below) that the desktop
 shell joins to this seam; the tests run a synthetic capture, and the real
 one ran through the engine on 2026-11-16 (section 5.2.1).
 
+A picture and the sound captured at the same moment say so on the wire.
+A frame's header has its capture time in milliseconds of the pipelines'
+clock; an audio packet of the share has, in the `timestamp` every audio
+datagram carries, the capture time of its first sample on the same clock,
+in samples at 48 kHz, and a flag that says so (`CAPTURE_CLOCK`,
+[03](03-protocol-v2.md) section 6.2: no field was added, and a viewer
+from before the flag plays the sound as before). The encoding thread does
+not know that time: between the capture and the stamp lie the queue and
+the 20 ms frame. So the queue notes when each block was handed over and
+counts the frames, and the stamp of a packet is the capture time of the
+frame at its place in that count, less the look-ahead of the encoder
+(6.5 ms), which shifts what a decoder makes of it.
+
+| What | Value | Why |
+|---|---|---|
+| When frame 0 was captured | The earliest "hand-over minus frames so far" of the last half second | A hand-over is never early and often late (the capturing thread was not scheduled at once). The best one of fifty blocks is late by well under a millisecond |
+| Follows the two clocks | Once per half second, and at once when a block says "earlier" | The sound device and the clock of the pictures are two crystals: an estimate that only went down would be wrong after an hour |
+| A gap | 100 ms later than expected: the stamps jump there | The capture of Windows hands nothing over while there is nothing to hear; a thread that was only late is put right by the next block |
+| The error of a stamp | Never early; late by what the platform holds a block back, under one block (10 ms on Windows) | The capture knows no more than when it got a block. A capture that stamps its blocks can say so (`StreamAudioSink::push_at`); the one of Windows does not yet, and what it delivers was not compared with a played tone |
+
 The capture of a share's sound exists on Windows (2026-11-16):
 `parties_audio::system_capture` reads WASAPI process loopback, the system
 mix without the client's own process tree for a screen and the tree of the
@@ -589,16 +609,116 @@ more than five stay queued, and primes again when three packets in a
 second arrived too late: a film has no pauses in which a buffer could
 start over, so the buffer follows the path by itself.
 
-Sound and pictures are not tied to one clock: the pictures are shown as
-they arrive, behind the delay the playout clock adds for jitter, and the
-sound waits in its jitter buffer. Measured on loopback with the software
-codecs (`parties-core`, `tests/stream_sound.rs`): the sound reaches the
-speakers 96 ms after it was captured and a picture reaches its decoder
-4 ms after it was, so the sound is about 92 ms behind its pictures; with
-a pre-buffer of four packets it was 113 ms. That is on the late side of
-what goes unnoticed and not lip sync; on a path with jitter the pictures
-are delayed too and the distance shrinks. Nothing measures the two
-against each other while a stream plays.
+**Sound and pictures on one clock.** The sound waits in its jitter
+buffer and the pictures do not: shown as they arrive, they were 85 ms
+ahead of what was heard (measured on loopback, below). Now a picture is
+shown when the sound captured with it is handed to the output device.
+The sound leads: it cannot be stretched or held without being heard, and
+a picture can wait. Nothing tells the sound anything.
+
+- **The sound says which moment it plays.** A packet of a stream's sound
+  carries its capture time on the clock of the pictures (section 5.1).
+  The jitter buffer keeps that stamp with the packet, the stream mix
+  knows which sample of which packet it mixes next, and the audio worker
+  knows how much sound lies between that sample and the device: after
+  every block it renders it writes "the sound captured at this moment is
+  handed to the device at that time" for each watched stream into a
+  table of atomics (`parties_audio::stream_clock`). The worker never
+  waits for a reader.
+- **The pictures are placed by it.** The receive pipeline asks for a
+  reading with every frame that leaves the reorder buffer
+  (`parties_video::receive::sound_sync`), smooths the readings (they
+  wobble by a few milliseconds with the phase of the device), and holds
+  the frame until its moment. What is held is the encoded frame: it
+  goes to the decoder ahead of its moment by what decoding took lately,
+  and the decode thread keeps the one picture it is about to show for
+  the rest. No pool of a decoder is held up.
+- **Only while the sound is heard.** A stream without sound, a muted
+  stream, one turned down to nothing, a deafened viewer and a client
+  that plays nothing have no reading, and their pictures are shown as
+  soon as they can be, as before: a screen share is also used to point
+  at things, and every millisecond shows in the pointer.
+- **The ported playout clock** times the pictures that follow no
+  sound, as before. While they follow a sound
+  it is not asked: the sound's own buffer has picked a delay, the
+  pictures must not add theirs (they would come after the sound, which
+  is noticed sooner than the other way round), and a clock fed by the
+  audio device is even by itself. It goes on being fed, so that it is
+  current when the sound stops. For that the router's playout is turned
+  off and the pipeline runs clock and queue itself, unchanged.
+
+| What | Value | Why |
+|---|---|---|
+| How close | 20 ms either way on a steady path | Below what is noticed (sound that comes 45 ms early, or 125 ms late: ITU-R BT.1359) with room for what a device adds |
+| From one timing to the other | The timing moves by at most a quarter of the stream's time; at once across a picture that stood for 250 ms | When sound starts, stops, is muted or unmuted the pictures get there in under 400 ms at four fifths or four thirds of their speed. No picture is shown before an older one, and nothing freezes |
+| A sound is believed | When two readings in a row agree on its timing; a timing that asks for a hold of more than 300 ms only once it has lasted 400 ms | One odd reading must not send the pictures anywhere, and a step of the sound's buffer (a frame left out: 20 ms) is taken for one by the same rule. A hold that long is what sound from before a pause asks for (below), and that is over within what a jitter buffer holds; a sound that really is that far behind is followed 400 ms later |
+| Sound that pauses | The pictures stay on its timing for 300 ms after its last reading | A jitter buffer that primes again plays nothing for 60 ms and more; the pictures must not leave and come back for that |
+| A frame is held for at most | 400 ms after it arrived, and 64 frames at once | All a working sound path can ask for (320 ms of jitter buffer, 60 ms of frames and device). Beyond it the pictures are shown anyway and counted |
+| A decoded picture is held for at most | 20 ms, one at a time | The difference between how long decoding was expected to take and how long it took |
+| A picture that arrives after its sound | Shown at once; not shown when it is more than a frame late and a newer frame waits | It cannot be earlier, and the newer one is nearer to what is heard |
+| Counted as out of sync | A picture more than 40 ms from its sound | Twice the aim, and just under what is noticed |
+
+A stream that is heard again after a pause must have nothing left from
+before it. A jitter buffer that is not asked for frames stands still with
+what it holds, and the mix keeps the rest of the frame it was playing:
+after a viewer undeafened, the first tenth of a second was the film from
+before the pause, and for as long the stream's clock named a moment
+seconds old, which two readings in a row agreed on (found under load,
+2026-12-15: the pictures drifted 8 ms a frame towards the bound for two
+frames before the sound of now was read). So the stream mix throws away
+what it holds when the viewer is deafened or undeafened and when the
+output device goes or comes (`PlaybackChain::forget_stream_sound`); a
+muted stream needs nothing, its source is asked for frames all along and
+runs dry. The rule of the table above is the second line of defence, for
+a source that keeps old sound all the same. The voice and auxiliary
+mixes still keep theirs across a deafening, as in the C++: a word from
+before it can be heard after it.
+
+The statistics of a watched stream say whether its pictures follow the
+sound, how long they are held, how far from the sound the last ones
+reached the slot, and how many were out of sync
+(`ReceiveStats::sound`); the diagnostics card shows the distance as
+"sync" while the pictures follow a sound.
+
+Measured with the software codecs in a debug build
+(`parties-core`, `tests/stream_sound.rs`): a tone that sounds for 100 ms
+of every second of the capture clock, the time each burst reaches the
+virtual output device, and the time the pictures captured with it reach
+the picture slot the window reads; five runs each.
+
+| Path | | Sound: capture to device | Pictures: capture to slot | The sound after its pictures |
+|---|---|---|---|---|
+| Loopback | before | 96 to 97 ms | 10 to 11 ms (5 to 22) | 84 to 86 ms (79 to 89) |
+| | now | 96 to 97 ms | 101 ms (96 to 103) | −4 to −5 ms (−7 to −1) |
+| | no sound | | before 13 to 14 ms (5 to 22), now 12 to 13 ms (4 to 20) | |
+| 2 % loss, 20 to 50 ms delay each way | before | 115 to 156 ms | 60 to 91 ms (52 to 133) | 34 to 77 ms (−10 to 99) |
+| | now | 137 to 156 ms | 138 to 158 ms (135 to 170) | −2 to −5 ms (−8 to 2) |
+| | no sound | | before 69 to 81 ms (53 to 164), now 63 to 69 ms (52 to 154) | |
+
+The numbers are the medians of the five runs, with the range of single
+values in brackets; a negative distance is a picture that came after its
+sound. On loopback the pictures of a stream with sound now reach the
+slot 89 ms later than those of a stream without (101 against 12 ms after
+their capture): that is what the sound's path has more than theirs. The
+sound's 96 ms are the jitter buffer's three packets (40 to 60 ms from
+the first of them), the 20 ms frame it is sent in and the block the
+capture hands over (up to 30 ms for a sample), and the 20 ms the worker
+keeps ahead of the device. The 4 to 5 ms the pictures come late are
+what a reading of the sound's clock is late by with the phase of the
+virtual device (it is advanced every 5 ms) and what the picture's way
+from the decoder to the slot takes; both are within the aim. On the
+impaired path the sound's buffer has gone deeper and the pictures with
+it; they follow a buffer that moves at the slew, and a frame that
+needed a retransmission arrives after its sound and is late by that (up
+to 15 ms in these runs: single pictures 150 and 170 ms after their
+capture with the sound at 137 and 156). Not in it: what a platform's capture stamps (section 5.1), what
+an output device does with a sample after it took it (a shared-mode
+device of Windows plays it about one period, 10 ms, later: the pictures
+lead the room by that), and the window's own way from the slot to the
+screen (it looks at the slot every 4 ms and draws at the display's
+rate). Nothing delays the sound for pictures that come after it: on a
+path where frames take longer than the sound's buffer is deep, they are
+late and counted.
 
 **Watching and seeing are two things.** Watching a stream is the user's
 choice and lasts until they end it, leave the room, or the stream ends.

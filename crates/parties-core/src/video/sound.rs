@@ -26,8 +26,24 @@
 //! |---|---|
 //! | `track` | The screen-audio track the server gave the share |
 //! | `seq` | Starts at 0 with the track and grows by one with every frame encoded. A packet that is dropped afterwards (the queue to the session full, the backlog gate) keeps its number: the receiver sees the gap that loss is |
-//! | `timestamp` | The first sample of the frame, in samples at 48 kHz from the start of the capture. Frames the queue behind the capture dropped pass in it |
+//! | `timestamp` | When what a decoder makes of the frame was captured, on the clock the pictures of the share are stamped with (`parties_video::clock`), in samples at 48 kHz: milliseconds times 48. That is the capture time of the frame's first sample less the look-ahead of the encoder (6.5 ms), which only the sender knows. Frames the queue behind the capture dropped pass in it |
+//! | `flags` | `CAPTURE_CLOCK`: the timestamp is on that clock (`03-protocol-v2.md` section 6.2) |
 //! | `level` | The level of the frame in -dBov |
+//!
+//! # The capture time
+//!
+//! Between the capture and the stamp lie the queue and the 20 ms frame: a
+//! frame is encoded up to 20 ms after its first sample was captured, and
+//! later when this thread was held up. So the stamp is not the time of
+//! encoding. The capture hands over blocks of whatever length; the queue
+//! notes when (`StreamAudioSink::push`) and counts the frames, this
+//! thread counts the frames it encodes, and the stamp of a packet is the
+//! capture time of the frame at its place in that count. How wrong it can
+//! be is the capture's matter: never early, and late by what the platform
+//! holds a block back, which is under a block (10 ms on Windows);
+//! `parties_video::stream_audio` has the details. A viewer shows a
+//! picture when the sound captured with it plays
+//! (`08-client-design.md` section 5.2).
 //!
 //! Every frame the capture delivers is sent, silent ones too: the pictures
 //! of a still screen are held back, its sound is not, so that it starts
@@ -42,7 +58,8 @@ use parties_audio::codec::EncoderConfig;
 use parties_audio::constants::{OPUS_FRAME_SIZE, SAMPLE_RATE, STREAM_OPUS_BITRATE};
 use parties_audio::ring::AudioPacket;
 use parties_proto::ids::TrackId;
-use parties_video::clock::now_us;
+use parties_proto::media::{AudioFlags, AudioHeader};
+use parties_video::clock::{now_us, wire_samples};
 use parties_video::stream_audio::{STREAM_AUDIO_CHANNELS, StreamAudioSource};
 use tokio::sync::mpsc;
 
@@ -133,6 +150,31 @@ impl Drop for SoundSender {
     }
 }
 
+/// The header of a packet with its capture time on the clock of the
+/// pictures. The chain wrote the place of the packet's first frame in the
+/// capture as its `timestamp`; the queue behind the capture says when the
+/// frame at that place was captured
+/// (`parties_video::stream_audio`, "The capture clock").
+///
+/// `lookahead` is how far the codec lags, in samples: what a viewer hears
+/// of the packet begins that much before the packet's first frame, so
+/// that is the moment the stamp names.
+fn stamped(header: AudioHeader, source: &StreamAudioSource, lookahead: u32) -> AudioHeader {
+    // A frame that is encoded was pushed, so the clock has started; if it
+    // has not, the packet leaves as it would have before the flag.
+    let Some(captured_us) = source.capture_time_us(0) else {
+        return header;
+    };
+    AudioHeader {
+        // The count wraps where the clock of the datagram does.
+        timestamp: wire_samples(captured_us)
+            .wrapping_add(header.timestamp)
+            .wrapping_sub(lookahead),
+        flags: header.flags | AudioFlags::CAPTURE_CLOCK,
+        ..header
+    }
+}
+
 /// The body of the thread.
 fn encode(
     mut chain: AuxSendChain,
@@ -144,6 +186,7 @@ fn encode(
     // One frame at a time: a frame is encoded as soon as it is whole.
     let mut block = [0.0_f32; OPUS_FRAME_SIZE * STREAM_AUDIO_CHANNELS];
     let mut dropped_seen = 0u64;
+    let lookahead = chain.lookahead();
     while !stop.load(Ordering::Acquire) {
         let count = source.read(&mut block);
         if count == 0 {
@@ -160,9 +203,12 @@ fn encode(
         // clock moves on once that has been read.
         let dropped = source.stats().dropped_frames;
         chain.push(&block[..count], now_us(), |packet| {
+            // The chain counts the frames of the capture; the queue knows
+            // when the capture handed them over.
+            let header = stamped(packet.header, &source, lookahead);
             // An encoder of this crate makes no packet the queue's value
             // cannot hold.
-            let Some(queued) = AudioPacket::new(packet.header, packet.payload) else {
+            let Some(queued) = AudioPacket::new(header, packet.payload) else {
                 return;
             };
             if packets.try_send(queued).is_err() {
@@ -206,25 +252,30 @@ mod tests {
         let sender = SoundSender::start(9, source, packets, Arc::clone(&counters))
             .expect("the encoder starts");
         // A second of sound in blocks that do not line up with frames,
-        // paced as a capture would: the queue holds 200 ms.
+        // each handed over when its last frame exists, as a capture does:
+        // the queue holds 200 ms.
+        let began_us = now_us();
         let pcm = tone(48_000, 440.0, 1_000.0);
+        let mut handed = 0i64;
         for piece in pcm.chunks(441 * 2) {
+            handed += (piece.len() / 2) as i64;
+            parties_video::clock::sleep_until_us(began_us + handed * 1_000_000 / 48_000);
             assert_eq!(sink.push(piece), piece.len() / 2);
-            std::thread::sleep(Duration::from_millis(2));
         }
         let mut decoder = Decoder::new(ChannelLayout::Stereo).expect("decoder");
         let mut decoded = vec![0.0_f32; OPUS_FRAME_SIZE * 2];
         let mut played = Vec::new();
         let mut seqs = Vec::new();
+        let mut stamps: Vec<u32> = Vec::new();
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         while seqs.len() < 49 && std::time::Instant::now() < deadline {
             match received.try_recv() {
                 Ok(packet) => {
                     assert_eq!(packet.header.track, TrackId(9));
-                    assert_eq!(
-                        packet.header.timestamp as usize,
-                        seqs.len() * OPUS_FRAME_SIZE
-                    );
+                    // The stamp is a time of the pictures' clock, and says
+                    // so.
+                    assert!(packet.header.flags.contains(AudioFlags::CAPTURE_CLOCK));
+                    stamps.push(packet.header.timestamp);
                     seqs.push(packet.header.seq);
                     decoder
                         .decode(packet.payload(), &mut decoded)
@@ -239,6 +290,24 @@ mod tests {
         assert!(seqs.iter().copied().eq(0..seqs.len() as u16));
         assert_eq!(counters.shed.load(Ordering::Relaxed), 0);
         assert_eq!(counters.dropped_frames.load(Ordering::Relaxed), 0);
+        // The stamps are a frame apart, give or take what the capture
+        // clock learned between two frames (a block that was handed over
+        // sooner than any before it), and what is heard of the first
+        // frame was captured when the test began, less the look-ahead of
+        // the encoder (312 samples), give or take the scheduling of a
+        // thread.
+        for pair in stamps.windows(2) {
+            let step = pair[1].wrapping_sub(pair[0]) as usize;
+            assert!(
+                step > OPUS_FRAME_SIZE / 2 && step < 2 * OPUS_FRAME_SIZE,
+                "{step} samples from one frame to the next"
+            );
+        }
+        let since_start = stamps[0].wrapping_sub(wire_samples(began_us)).cast_signed();
+        assert!(
+            (-312..SAMPLE_RATE as i32 / 10).contains(&since_start),
+            "the first frame is stamped {since_start} samples after the start"
+        );
         // Each side kept its tone: after the encoder's start, the left is
         // 440 Hz and holds next to nothing of the right's 1 kHz.
         let share = |channel: usize, hz: f32| {

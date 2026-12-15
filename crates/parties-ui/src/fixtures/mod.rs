@@ -509,6 +509,7 @@ pub(crate) fn stream_stats() -> StreamStats {
         loss: "0.0 %".to_owned(),
         decode: "2.1 ms".to_owned(),
         rtt: "24 ms".to_owned(),
+        sync: String::new(),
         freezes: String::new(),
     }
 }

@@ -408,8 +408,17 @@ async fn shared(seed: u8) -> (Party, Seat, Seat, Seat, u32, SyntheticStreamAudio
     (party, mila, jonas, ada, screen, sound)
 }
 
+/// One test of this file runs at a time. Each plays and measures sound in
+/// real time, and most of them encode and decode video in software beside
+/// it: side by side they take the processor from each other, and what is
+/// measured then is the machine, not the path (the tones under loss are
+/// held at 67% to 97% of their level alone, and fell to 55% beside the
+/// others on a busy machine, under the 60% the test asks for).
+static ALONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_sound_of_a_share_reaches_who_watches_it_each_side_on_its_own() {
+    let _alone = ALONE.lock().await;
     let (party, mila, mut jonas, ada, screen, sound) = shared(220).await;
     // The capture is that of the screen: the system mix.
     assert_eq!(sound.last_scope(), Some(StreamAudioScope::System));
@@ -484,6 +493,7 @@ async fn the_sound_of_a_share_reaches_who_watches_it_each_side_on_its_own() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_sound_goes_on_while_the_pictures_are_off_and_stops_with_the_watching() {
+    let _alone = ALONE.lock().await;
     let (party, mut mila, mut jonas, _ada, screen, sound) = shared(221).await;
     jonas.watch(screen).await;
     jonas.hears().await;
@@ -594,6 +604,7 @@ async fn the_sound_goes_on_while_the_pictures_are_off_and_stops_with_the_watchin
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_volume_scales_the_sound_and_mute_and_deafen_silence_it() {
+    let _alone = ALONE.lock().await;
     let (party, mila, mut jonas, _ada, screen, _sound) = shared(222).await;
     jonas.watch(screen).await;
     jonas.hears().await;
@@ -679,6 +690,7 @@ async fn the_volume_scales_the_sound_and_mute_and_deafen_silence_it() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_stream_that_is_neither_seen_nor_heard_costs_nothing() {
+    let _alone = ALONE.lock().await;
     let sound = SyntheticStreamAudio::default();
     let (party, mut mila) = Party::start(223, 41, Some(sound.clone())).await;
     let mut jonas = party.member(42, "Jonas").await;
@@ -783,6 +795,7 @@ async fn a_stream_that_is_neither_seen_nor_heard_costs_nothing() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_share_goes_on_without_the_sound_it_cannot_have() {
+    let _alone = ALONE.lock().await;
     // A capture that does not start.
     let broken = SyntheticStreamAudio::failing(StreamAudioError::Failed("no device".into()));
     let (party, mut mila) = Party::start(224, 41, Some(broken.clone())).await;
@@ -871,6 +884,7 @@ async fn a_share_goes_on_without_the_sound_it_cannot_have() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn loss_and_reordering_leave_the_sound_of_a_stream_flowing() {
+    let _alone = ALONE.lock().await;
     let sound = SyntheticStreamAudio::default();
     let (party, mut mila) = Party::start(225, 41, Some(sound.clone())).await;
     // Jonas reaches the server through a relay that loses a twentieth of
@@ -936,58 +950,100 @@ fn median(mut values: Vec<i64>) -> i64 {
     values[values.len() / 2]
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_sound_of_a_stream_is_measured_against_its_pictures() {
-    // A tone that sounds for the first 100 ms of every second of the
-    // clock the capture time of a picture is read from: the start of a
-    // burst in what the viewer played says when it was captured.
-    const PERIOD_US: i64 = 1_000_000;
-    let sound = SyntheticStreamAudio::new(SyntheticTone {
+/// The period of the pulsed tone: it sounds for the first 100 ms of every
+/// second of the clock the capture time of a picture is read from, so the
+/// start of a burst in what a viewer played says when it was captured.
+const PERIOD_US: i64 = 1_000_000;
+
+fn pulsed() -> SyntheticStreamAudio {
+    SyntheticStreamAudio::new(SyntheticTone {
         pulse: Some(TonePulse {
             period_us: PERIOD_US,
             on_us: 100_000,
         }),
         ..SyntheticTone::DEFAULT
-    });
-    let (party, mut mila) = Party::start(226, 41, Some(sound)).await;
-    let mut jonas = party.member(42, "Jonas").await;
-    for seat in [&mut mila, &mut jonas] {
-        seat.join(party.room).await;
-    }
-    let screen = mila.share(true).await;
-    mila.sound_is_on(screen).await;
-    jonas.watch(screen).await;
-    let frames = jonas
-        .video()
-        .frames(jonas.session, screen)
-        .expect("a picture slot");
-    let slot = Arc::clone(frames.received().expect("a watched stream"));
-    jonas.voice_when(|sample| sample.played > 50).await;
+    })
+}
 
-    // Seven seconds of what the speakers were handed, with the time each
-    // piece was handed over, and of the pictures as they were decoded.
-    let _ = jonas.devices.take_played();
+/// What a viewer got of a stream while it was measured.
+#[derive(Debug, Default)]
+struct Measured {
+    /// For every burst of the tone: the milliseconds from its capture to
+    /// the output device.
+    sound_ms: Vec<i64>,
+    /// For every picture: the milliseconds from its capture to the picture
+    /// slot the window reads.
+    picture_ms: Vec<i64>,
+    /// For every burst: how long after the pictures captured with it
+    /// reached the slot it reached the output device, in milliseconds.
+    /// Negative: the sound was first.
+    offsets_ms: Vec<i64>,
+}
+
+/// The middle of `values` and the two ends, as text.
+fn spread(values: &[i64]) -> String {
+    if values.is_empty() {
+        return "none".to_owned();
+    }
+    let mut sorted = values.to_vec();
+    sorted.sort_unstable();
+    format!(
+        "median {} (from {} to {}, {} values)",
+        sorted[sorted.len() / 2],
+        sorted[0],
+        sorted[sorted.len() - 1],
+        sorted.len()
+    )
+}
+
+impl Measured {
+    fn report(&self, what: &str) {
+        println!(
+            "{what}: sound {} ms from capture to the output device; pictures {} ms from capture \
+             to the slot; the sound after its pictures by {} ms: {:?}",
+            spread(&self.sound_ms),
+            spread(&self.picture_ms),
+            spread(&self.offsets_ms),
+            self.offsets_ms
+        );
+    }
+}
+
+/// Measures what `seat` gets of a watched stream for `seconds`: what its
+/// virtual speakers are handed, with the time each piece was handed over,
+/// and the pictures as they reach the slot the window reads. The capture
+/// times are read from the clock of this process, which the sharer's
+/// engine stamps with too: a test can know them, a viewer cannot.
+async fn measure(seat: &Seat, slot: &parties_video::LatestFrame, seconds: i64) -> Measured {
+    let _ = seat.devices.take_played();
     let mut pieces: Vec<(i64, Vec<f32>)> = Vec::new();
-    let mut picture_delays = Vec::new();
+    // When each picture was first seen in the slot, and its capture time.
+    let mut pictures: Vec<(i64, u32)> = Vec::new();
     let mut seen = slot.generation();
-    let until = now_us() + 7 * PERIOD_US;
+    let until = now_us() + seconds * PERIOD_US;
     while now_us() < until {
-        tokio::time::sleep(Duration::from_millis(2)).await;
-        let played = jonas.devices.take_played();
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        let played = seat.devices.take_played();
+        let now = now_us();
         if !played.is_empty() {
-            pieces.push((now_us(), played));
+            pieces.push((now, played));
         }
         if let Some((generation, frame)) = slot.newer_than(seen) {
             seen = generation;
-            let delay = wire_ms(frame.decoded_at_us).wrapping_sub(frame.capture_ts_ms);
-            picture_delays.push(i64::from(delay));
+            pictures.push((now, frame.capture_ts_ms));
         }
     }
 
+    let mut measured = Measured::default();
+    let delay_of = |seen_at: i64, capture_ms: u32| {
+        i64::from(wire_ms(seen_at).wrapping_sub(capture_ms).cast_signed())
+    };
+    for &(seen_at, capture_ms) in &pictures {
+        measured.picture_ms.push(delay_of(seen_at, capture_ms));
+    }
     // The start of each burst: the first loud frame after 300 ms of
     // silence. A frame of a piece was handed over that much before the
     // end of the piece as frames follow it.
-    let mut sound_delays = Vec::new();
     let mut quiet_frames = 0usize;
     for (handed_at, piece) in &pieces {
         let frames = piece.len() / 2;
@@ -999,30 +1055,317 @@ async fn the_sound_of_a_stream_is_measured_against_its_pictures() {
             if quiet_frames > 14_400 {
                 let behind = ((frames - index) * 1_000_000 / 48_000) as i64;
                 let played_at = handed_at - behind;
-                // It was captured at the start of the second it is in,
-                // or of the one before when it is played that late.
-                sound_delays.push(played_at.rem_euclid(PERIOD_US) / 1_000);
+                // It was captured at the start of the second it is in, or
+                // of the one before when it is played that late.
+                let since_capture = played_at.rem_euclid(PERIOD_US);
+                let captured_at = played_at - since_capture;
+                measured.sound_ms.push(since_capture / 1_000);
+                // The pictures captured within 100 ms of it.
+                let near: Vec<i64> = pictures
+                    .iter()
+                    .filter(|(_, capture_ms)| {
+                        capture_ms
+                            .wrapping_sub(wire_ms(captured_at))
+                            .cast_signed()
+                            .abs()
+                            <= 100
+                    })
+                    .map(|&(seen_at, capture_ms)| delay_of(seen_at, capture_ms))
+                    .collect();
+                if !near.is_empty() {
+                    measured
+                        .offsets_ms
+                        .push(since_capture / 1_000 - median(near));
+                }
             }
             quiet_frames = 0;
         }
     }
-    assert!(sound_delays.len() >= 4, "{sound_delays:?}");
-    assert!(
-        picture_delays.len() >= 60,
-        "{} pictures",
-        picture_delays.len()
-    );
-    let (sound_ms, picture_ms) = (median(sound_delays.clone()), median(picture_delays));
-    let offset_ms = sound_ms - picture_ms;
-    println!(
-        "sound: {sound_ms} ms from capture to the speakers ({sound_delays:?}); \
-         pictures: {picture_ms} ms from capture to the decoder; \
-         the sound is {offset_ms} ms behind its pictures"
-    );
-    // On loopback the pictures are shown as they arrive, and the sound
-    // waits in its jitter buffer: it is behind, by no more than a viewer
-    // takes for one event.
+    measured
+}
+
+/// The picture slot of a stream `seat` watches.
+fn slot_of(seat: &Seat, screen: u32) -> Arc<parties_video::LatestFrame> {
+    let frames = seat
+        .video()
+        .frames(seat.session, screen)
+        .expect("a picture slot");
+    Arc::clone(frames.received().expect("a watched stream"))
+}
+
+/// A sharer and a viewer in a room; with `relayed` the viewer reaches the
+/// party through a relay, which lets everything through until it is told
+/// otherwise.
+async fn sharer_and_viewer(
+    seed: u8,
+    sound: Option<SyntheticStreamAudio>,
+    relayed: bool,
+) -> (Party, Seat, Seat, Option<ImpairedRelay>) {
+    let (party, mut mila) = Party::start(seed, 41, sound).await;
+    let relay = relayed
+        .then(|| ImpairedRelay::start(party.server.address, 11).expect("a relay on loopback"));
+    let mut jonas = match &relay {
+        Some(relay) => {
+            party
+                .member_through(42, "Jonas", &party.link_through(relay))
+                .await
+        }
+        None => party.member(42, "Jonas").await,
+    };
+    for seat in [&mut mila, &mut jonas] {
+        seat.join(party.room).await;
+    }
+    (party, mila, jonas, relay)
+}
+
+/// Watches a stream that has no sound.
+async fn watch_silent(seat: &mut Seat, screen: u32) {
+    seat.wait(|state| state.streams.contains(screen)).await;
+    soon(seat.video().watch(seat.session, screen))
+        .await
+        .expect("the server confirms the subscription");
+    seat.wait(|state| {
+        state
+            .streams
+            .get(screen)
+            .is_some_and(|stream| stream.watch == WatchState::Watching)
+    })
+    .await;
+}
+
+/// The path the impaired measurements run over, in each direction: a
+/// fiftieth of the packets lost, the rest delayed by 20 to 50 ms.
+fn impaired() -> LinkImpairment {
+    LinkImpairment::impair(0.02, 20, 30, 0.0)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_sound_of_a_stream_is_measured_against_its_pictures() {
+    let _alone = ALONE.lock().await;
+    let (party, mut mila, mut jonas, _) = sharer_and_viewer(226, Some(pulsed()), false).await;
+    let screen = mila.share(true).await;
+    mila.sound_is_on(screen).await;
+    jonas.watch(screen).await;
+    let slot = slot_of(&jonas, screen);
+    jonas.voice_when(|sample| sample.played > 100).await;
+    let measured = measure(&jonas, &slot, 8).await;
+    measured.report("loopback, with sound");
+    let stats = sound_stats(&jonas, screen);
+    println!("loopback, with sound: {stats:?}");
+    assert!(measured.sound_ms.len() >= 5, "{measured:?}");
+    assert!(measured.picture_ms.len() >= 60, "{measured:?}");
+    let sound_ms = median(measured.sound_ms.clone());
     assert!((0..400).contains(&sound_ms), "{sound_ms} ms");
-    assert!((-50..300).contains(&offset_ms), "{offset_ms} ms");
+    // Lip sync: the pictures captured with a burst reach the slot when
+    // the burst reaches the output device, 20 ms either way. Before the
+    // pictures kept time with the sound they were 85 ms ahead of it.
+    for offset in &measured.offsets_ms {
+        assert!(
+            offset.abs() <= 20,
+            "a burst {offset} ms after its pictures: {measured:?}"
+        );
+    }
+    // The pictures are held for that: each of them, not their middle.
+    let early = measured
+        .picture_ms
+        .iter()
+        .filter(|delay| (*delay - sound_ms).abs() > 25)
+        .count();
+    assert!(
+        early * 20 <= measured.picture_ms.len(),
+        "{early} of {} pictures far from the sound's {sound_ms} ms",
+        measured.picture_ms.len()
+    );
+    // And the pipeline says so itself.
+    assert!(stats.following, "{stats:?}");
+    assert!(stats.offset_us.abs() <= 20_000, "{stats:?}");
+    assert_eq!(stats.hold_limited, 0, "{stats:?}");
+    party.server.shutdown().await;
+}
+
+/// What the receive pipeline of a stream `seat` watches says of the
+/// sound: whether its pictures follow it, and how closely.
+fn sound_stats(seat: &Seat, screen: u32) -> parties_video::SoundSyncStats {
+    seat.handle
+        .video_diagnostics()
+        .watched(screen)
+        .expect("the stream is decoded")
+        .stats
+        .sound
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn muting_and_deafening_let_the_pictures_go_and_the_sound_brings_them_back() {
+    let _alone = ALONE.lock().await;
+    let (party, mut mila, mut jonas, _) = sharer_and_viewer(230, Some(pulsed()), false).await;
+    let screen = mila.share(true).await;
+    mila.sound_is_on(screen).await;
+    jonas.watch(screen).await;
+    let slot = slot_of(&jonas, screen);
+    jonas.voice_when(|sample| sample.played > 100).await;
+    let heard = measure(&jonas, &slot, 3).await;
+    let with_sound = median(heard.picture_ms.clone());
+    assert!(sound_stats(&jonas, screen).following);
+
+    // What silences the sound for this viewer, and what brings it back.
+    let mute = |muted: bool| {
+        jonas
+            .audio()
+            .set_stream_muted(jonas.session, mila.user_id, muted)
+            .expect("the stream's mute");
+    };
+    let mut pictures = Vec::new();
+    for step in ["muted", "unmuted", "deafened", "undeafened"] {
+        match step {
+            "muted" => mute(true),
+            "unmuted" => mute(false),
+            "deafened" => assert_eq!(soon(jonas.handle.set_deafened(true)).await, Ok(())),
+            _ => assert_eq!(soon(jonas.handle.set_deafened(false)).await, Ok(())),
+        }
+        // The sound runs dry or comes back, and the pictures move to the
+        // other timing: while they do, each is shown after the one
+        // before it, and no two are further apart than the delay itself.
+        let from = now_us();
+        let mut seen = slot.generation();
+        let mut last: Option<(i64, u32)> = None;
+        while now_us() < from + 2_000_000 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            let Some((generation, frame)) = slot.newer_than(seen) else {
+                continue;
+            };
+            seen = generation;
+            let now = now_us();
+            if let Some((before, capture_ms)) = last {
+                assert!(
+                    frame.capture_ts_ms.wrapping_sub(capture_ms).cast_signed() > 0,
+                    "{step}: a picture after a newer one"
+                );
+                assert!(
+                    now - before < 150_000,
+                    "{step}: {} us between two pictures",
+                    now - before
+                );
+            }
+            last = Some((now, frame.capture_ts_ms));
+        }
+        let settled = measure(&jonas, &slot, 2).await;
+        pictures.push((step, median(settled.picture_ms.clone())));
+        let stats = sound_stats(&jonas, screen);
+        println!(
+            "{step}: pictures {} ms from capture to the slot, {stats:?}",
+            pictures[pictures.len() - 1].1
+        );
+        assert_eq!(stats.following, step.starts_with("un"), "{step}: {stats:?}");
+        if stats.following {
+            // Back on the sound's time, wherever its buffer primed.
+            assert!(stats.offset_us.abs() <= 20_000, "{step}: {stats:?}");
+        }
+        // A sound that comes back does not begin with what its mix had
+        // left from before the pause (it did, and under load the pictures
+        // were timed by that for two frames): no picture was held for a
+        // sound seconds old.
+        assert_eq!(stats.hold_limited, 0, "{step}: {stats:?}");
+    }
+    println!("with sound {with_sound} ms; then {pictures:?}");
+    // Not heard, the pictures are as fast as a stream without sound;
+    // heard again, they are back on its time, which is where it was give
+    // or take the two frames a jitter buffer may prime apart.
+    for (step, delay) in pictures {
+        if step.starts_with("un") {
+            assert!((delay - with_sound).abs() <= 45, "{step}: {delay} ms");
+        } else {
+            assert!(delay <= 30, "{step}: {delay} ms from capture to the slot");
+            assert!(delay + 50 < with_sound, "{step}: {delay} ms");
+        }
+    }
+    party.server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_pictures_of_a_stream_without_sound_are_measured() {
+    let _alone = ALONE.lock().await;
+    let (party, mut mila, mut jonas, _) = sharer_and_viewer(227, Some(pulsed()), false).await;
+    let screen = mila.share(false).await;
+    watch_silent(&mut jonas, screen).await;
+    let slot = slot_of(&jonas, screen);
+    jonas
+        .counters(|counters| counters.frames_received > 30)
+        .await;
+    let measured = measure(&jonas, &slot, 6).await;
+    measured.report("loopback, without sound");
+    let stats = sound_stats(&jonas, screen);
+    assert!(measured.picture_ms.len() >= 60, "{measured:?}");
+    // Nothing to keep time with: the pictures are shown as soon as they
+    // can be, as before there was a sound to wait for (a median of 13 to
+    // 14 ms here, in a debug build with the software codecs).
+    let picture_ms = median(measured.picture_ms.clone());
+    assert!(picture_ms <= 30, "{picture_ms} ms from capture to the slot");
+    assert!(!stats.following, "{stats:?}");
+    assert_eq!((stats.engaged, stats.out_of_sync), (0, 0), "{stats:?}");
+    party.server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_sound_of_a_stream_is_measured_against_its_pictures_on_an_impaired_path() {
+    let _alone = ALONE.lock().await;
+    let (party, mut mila, mut jonas, relay) = sharer_and_viewer(228, Some(pulsed()), true).await;
+    let relay = relay.expect("a relay");
+    let screen = mila.share(true).await;
+    mila.sound_is_on(screen).await;
+    jonas.watch(screen).await;
+    let slot = slot_of(&jonas, screen);
+    jonas.voice_when(|sample| sample.played > 50).await;
+    relay.set_both(impaired());
+    // The buffers find their depth for the path.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let measured = measure(&jonas, &slot, 12).await;
+    measured.report("impaired, with sound");
+    let stats = sound_stats(&jonas, screen);
+    println!("impaired, with sound: {stats:?}");
+    assert!(relay.downlink_stats().dropped() > 0);
+    assert!(measured.sound_ms.len() >= 5, "{measured:?}");
+    assert!(measured.picture_ms.len() >= 60, "{measured:?}");
+    // The sound's buffer has found a depth for the path, and the pictures
+    // follow it there: most bursts within 20 ms of their pictures. A
+    // burst whose pictures needed a retransmission, or that fell where
+    // the sound's buffer moved, is further off, and none is far: before,
+    // the middle burst was 35 to 75 ms behind its pictures on this path.
+    let mut distances: Vec<i64> = measured.offsets_ms.iter().map(|o| o.abs()).collect();
+    distances.sort_unstable();
+    let (middle, worst) = (
+        distances[distances.len() / 2],
+        distances[distances.len() - 1],
+    );
+    assert!(middle <= 20, "the middle burst is {middle} ms off");
+    assert!(worst <= 80, "a burst is {worst} ms off");
+    assert!(stats.following, "{stats:?}");
+    party.server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_pictures_of_a_stream_without_sound_are_measured_on_an_impaired_path() {
+    let _alone = ALONE.lock().await;
+    let (party, mut mila, mut jonas, relay) = sharer_and_viewer(229, Some(pulsed()), true).await;
+    let relay = relay.expect("a relay");
+    let screen = mila.share(false).await;
+    watch_silent(&mut jonas, screen).await;
+    let slot = slot_of(&jonas, screen);
+    jonas
+        .counters(|counters| counters.frames_received > 30)
+        .await;
+    relay.set_both(impaired());
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let measured = measure(&jonas, &slot, 8).await;
+    measured.report("impaired, without sound");
+    let stats = sound_stats(&jonas, screen);
+    assert!(measured.picture_ms.len() >= 60, "{measured:?}");
+    // The delay of the path and the cushion of the playout clock, as
+    // before (a median of 69 to 81 ms): nothing is added for a sound.
+    let picture_ms = median(measured.picture_ms.clone());
+    assert!(
+        picture_ms <= 120,
+        "{picture_ms} ms from capture to the slot"
+    );
+    assert!(!stats.following, "{stats:?}");
     party.server.shutdown().await;
 }

@@ -39,6 +39,9 @@
 //!
 //! [`ReceivePipeline::start`] takes the [`Codecs`] and a
 //! [`KeyframeRequestSink`]; pictures come out as shared [`DisplayFrame`]s.
+//! A stream whose sound the viewer hears is given a [`SoundClock`]: its
+//! pictures are then shown when the sound captured with them is played
+//! ([`receive::sound_sync`]), and [`SoundSyncStats`] says how closely.
 //!
 //! # Bounds
 //!
@@ -81,10 +84,13 @@ pub use codecs::Codecs;
 pub use display::{DisplayFrame, LatestFrame, PictureQueue};
 pub use keyframe::KeyframeDecision;
 pub use preview::{GpuPreview, PreviewError, PreviewReader, PreviewReaderFactory, PreviewStats};
+pub use receive::sound_sync::{SoundClock, SoundReading};
 pub use receive::{ReceiveConfig, ReceiveInput, ReceivePipeline};
 pub use scale::{GpuScaler, ScaleError, ScalerFactory};
 pub use send::{SendConfig, SendHandle, SendPipeline, StartError};
 pub use source::{CapturedFrame, SourceError, SourceKind, SourceRequest, VideoSource};
-pub use stats::{ReceiveDrop, ReceiveDrops, ReceiveStats, SendDrop, SendDrops, SendStats};
+pub use stats::{
+    ReceiveDrop, ReceiveDrops, ReceiveStats, SendDrop, SendDrops, SendStats, SoundSyncStats,
+};
 pub use sync::live_threads;
 pub use transport::{FrameCompletion, FrameTransport, KeyframeRequestSink, OutgoingFrame};

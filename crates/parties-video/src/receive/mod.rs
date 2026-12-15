@@ -4,16 +4,30 @@
 //! ```text
 //!  transport threads       router thread                         decode thread
 //!  ─────────────────       ─────────────                         ─────────────
-//!  ReceiveInput ─► [events] ─► VideoReceiveRouter (reorder, ─► gate ─► [decode queue] ─► backlog rules
-//!                              playout clock, paced keyframe                         ─► decoder (made, re-made)
-//!                              requests) ─► KeyframeRequestSink                      ─► LatestFrame, PictureQueue
+//!  ReceiveInput ─► [events] ─► VideoReceiveRouter (reorder, ─► [held frames] ─► gate ─► [decode queue] ─► backlog rules
+//!                              paced keyframe requests)        playout clock,                          ─► decoder (made, re-made)
+//!                              ─► KeyframeRequestSink          the sound's clock                       ─► LatestFrame, PictureQueue
 //! ```
 //!
 //! Two threads, as in the C++ (the playout thread of `VideoReceiveRouter`
 //! and `App::decode_loop`): the router thread owns the ported router of
-//! `parties-media` with its reorder buffer and playout clock, and releases
-//! each frame at its playout time; the decode thread owns the decoder. The
-//! transport's threads only queue events and never wait.
+//! `parties-media` with its reorder buffer, and releases each frame at
+//! its time; the decode thread owns the decoder. The transport's threads
+//! only queue events and never wait.
+//!
+//! # When a frame is released
+//!
+//! By the ported playout clock (`parties_media::VideoPlayoutClock`), as in
+//! the C++: capture spacing behind a delay the size of the jitter. The
+//! router of `parties-media` would run that clock and the queue behind it
+//! itself; here its playout is turned off and the router thread runs both,
+//! with the same clock, the same order and the same bound
+//! ([`SOUND_HOLD_MAX_FRAMES`], which is `MAX_PENDING_FRAMES`), because
+//! there is a second clock a frame may have to wait for: that of the
+//! stream's sound. While this viewer hears the sound of the stream
+//! ([`ReceiveConfig::sound`]), a picture is shown when the sound captured
+//! with it is played, and [`sound_sync`] says how the pictures get from
+//! one timing to the other. A stream without sound is timed as before.
 //!
 //! # The rules carried over from the C++
 //!
@@ -83,6 +97,7 @@
 
 pub mod decode_backlog;
 pub mod decode_gate;
+pub mod sound_sync;
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering};
@@ -94,20 +109,24 @@ use parties_encdec::{
     Backend, BackendKind, Codec, DecodeRecovery, DecoderConfig, DecoderInfo, EncodedFrame,
     HardwareDecode, NativeHandle, SelectionError, VideoDecoder,
 };
-use parties_media::{VideoReceiveRouter, VideoReceiveRouterConfig, VideoReceiveSink};
+use parties_media::{
+    VideoPlayoutClock, VideoReceiveRouter, VideoReceiveRouterConfig, VideoReceiveSink,
+};
 use parties_proto::ids::TrackId;
 use parties_proto::media::{KeyframeReason, KeyframeRequest, VideoFrameHeader};
 
-use crate::clock::{now_us, wire_ms};
+use crate::clock::{now_us, sleep_until_us, wire_ms};
 use crate::codecs::Codecs;
 use crate::display::{DisplayFrame, LatestFrame, PictureQueue};
 use crate::limits::{
-    DECODE_BACKLOG_WARNING_FRAMES, DECODE_QUEUE_MAX_FRAMES, FREEZE_US, RECEIVE_EVENT_QUEUE,
-    ROUTER_POLL_STEP, ROUTER_TICK_US, STATS_INTERVAL_US,
+    DECODE_BACKLOG_WARNING_FRAMES, DECODE_QUEUE_MAX_FRAMES, FREEZE_US, MAX_FPS,
+    RECEIVE_EVENT_QUEUE, ROUTER_POLL_STEP, ROUTER_TICK_US, SOUND_DECODE_MARGIN_US,
+    SOUND_HOLD_MAX_FRAMES, SOUND_HOLD_MAX_US, SOUND_LEAD_MAX_US, SOUND_PRESENT_WAIT_MAX_US,
+    SOUND_TOLERANCE_US, STATS_INTERVAL_US,
 };
 use crate::meter::{DurationMeter, FreezeDetector, RateMeter};
 use crate::send::StartError;
-use crate::stats::{ReceiveDrop, ReceiveDrops, ReceiveStats};
+use crate::stats::{ReceiveDrop, ReceiveDrops, ReceiveStats, SoundSyncStats};
 use crate::sync::{lock, spawn_counted};
 use crate::transport::KeyframeRequestSink;
 use decode_backlog::{
@@ -115,6 +134,7 @@ use decode_backlog::{
     trim_to_latest_keyframe,
 };
 use decode_gate::{VideoDecodeDecision, VideoDecodeGate};
+use sound_sync::{Placed, SoundClock, SoundSync};
 
 /// How many decode errors in a row, with no picture in between, make a
 /// pipeline leave a hardware backend out for the rest of its stream. Three:
@@ -140,10 +160,17 @@ pub struct ReceiveConfig {
     pub device: Option<NativeHandle>,
     /// Whether the vendor GPU decoders may be used to begin with.
     pub hardware: HardwareDecode,
+    /// Which moment of the stream its sound plays, when the stream has
+    /// sound: while this says, a picture is shown when the sound captured
+    /// with it is handed to the output device ([`sound_sync`]). `None`,
+    /// and a clock that has nothing to say: pictures are shown as soon as
+    /// the playout clock lets them.
+    pub sound: Option<Arc<dyn SoundClock>>,
 }
 
 impl ReceiveConfig {
-    /// A watch of `track` with the router's defaults and no picture queue.
+    /// A watch of `track` with the router's defaults, no picture queue and
+    /// no sound to keep time with.
     #[must_use]
     pub fn new(track: TrackId) -> Self {
         Self {
@@ -152,6 +179,7 @@ impl ReceiveConfig {
             picture_queue: 0,
             device: None,
             hardware: HardwareDecode::Allowed,
+            sound: None,
         }
     }
 }
@@ -173,10 +201,92 @@ struct DecodeWork {
     header: VideoFrameHeader,
     payload: Bytes,
     arrival_us: i64,
+    /// When the picture is meant to reach the slot.
     due_us: i64,
+    /// When the sound captured with the frame is handed to the output
+    /// device, while the stream keeps time with its sound.
+    sound_us: Option<i64>,
+    /// How long before this frame the one before it was captured.
+    interval_us: i64,
     /// The keyframe the gate was waiting for: the recovery point after a
     /// flush, a discontinuity or the start.
     recovery_keyframe: bool,
+}
+
+/// A frame that left the reorder buffer and waits for its time: that of
+/// the playout clock, or that of its sound.
+#[derive(Debug)]
+struct Held {
+    header: VideoFrameHeader,
+    payload: Bytes,
+    placed: Placed,
+}
+
+/// When the frames of a stream are released, on the router thread: the
+/// playout clock, the sound's clock and the frames that wait for either.
+struct Timing {
+    /// The ported playout clock; `None` when the configuration turns the
+    /// playout off, and frames go on as they arrive.
+    playout: Option<VideoPlayoutClock>,
+    sound: Option<Arc<dyn SoundClock>>,
+    sync: SoundSync,
+    /// In decode order: at most [`SOUND_HOLD_MAX_FRAMES`].
+    held: VecDeque<Held>,
+}
+
+impl Timing {
+    fn new(config: &VideoReceiveRouterConfig, sound: Option<Arc<dyn SoundClock>>) -> Self {
+        Self {
+            playout: config
+                .playout
+                .then(|| VideoPlayoutClock::new(config.playout_clock)),
+            sound,
+            sync: SoundSync::new(),
+            held: VecDeque::with_capacity(SOUND_HOLD_MAX_FRAMES + 1),
+        }
+    }
+
+    /// Places the frames that left the reorder buffer, in their order.
+    /// `lead_us` is how long a frame takes from its release to its
+    /// picture.
+    fn take(&mut self, delivered: &mut Vec<(VideoFrameHeader, Bytes)>, now: i64, lead_us: i64) {
+        for (header, payload) in delivered.drain(..) {
+            // The playout clock sees every frame, also while the sound
+            // times the pictures: it is current when the sound stops.
+            let own_us = self.playout.as_mut().map_or(now, |clock| {
+                clock.playout_time(Some(header.capture_ts_ms), now)
+            });
+            let reading = self.sound.as_ref().and_then(|sound| sound.reading());
+            let placed = self
+                .sync
+                .place(header.capture_ts_ms, own_us, now, reading, lead_us);
+            self.held.push_back(Held {
+                header,
+                payload,
+                placed,
+            });
+        }
+    }
+
+    /// Moves every frame whose time has come to `ready`, in order, and
+    /// returns when the next one is due. A queue over its bound lets its
+    /// oldest frames go whatever their time, as the playout queue of the
+    /// C++ did.
+    fn release(&mut self, now: i64, ready: &mut Vec<Held>) -> Option<i64> {
+        while self.held.front().is_some_and(|next| {
+            next.placed.release_us <= now || self.held.len() > SOUND_HOLD_MAX_FRAMES
+        }) {
+            if let Some(next) = self.held.pop_front() {
+                ready.push(next);
+            }
+        }
+        self.held.front().map(|next| next.placed.release_us)
+    }
+
+    /// The jitter cushion of the playout clock, in microseconds.
+    fn playout_delay_us(&self) -> i64 {
+        self.playout.as_ref().map_or(0, VideoPlayoutClock::delay_us)
+    }
 }
 
 /// The decode queue and what guards it, shared by both threads.
@@ -195,6 +305,9 @@ struct RouterPart {
     frames_received: u64,
     keyframes_received: u64,
     router: parties_media::VideoReceiveStats,
+    /// What the router thread knows of the sound: whether it is followed,
+    /// the hold, the counts of [`SoundSync`].
+    sound: SoundSyncStats,
 }
 
 #[derive(Debug, Default)]
@@ -215,6 +328,10 @@ struct DecodePart {
     decode_max_us: i64,
     latency_mean_us: i64,
     freezes: FreezeDetector,
+    /// How long after their sound the last pictures reached the slot.
+    sound_offset_us: i64,
+    /// Pictures that reached the slot too far from their sound.
+    sound_out_of_sync: u64,
 }
 
 /// [`ReceiveShared::undecodable`] while the stream decodes.
@@ -241,6 +358,10 @@ struct ReceiveShared {
     /// made, [`DECODABLE`] otherwise: what [`ReceiveInput::undecodable`]
     /// reads without waiting for the statistics.
     undecodable: AtomicU8,
+    /// How long a frame takes from its release to its picture, as the
+    /// decode thread found lately, in microseconds: a frame that keeps
+    /// time with its sound is released that much ahead of it.
+    decode_lead_us: AtomicI64,
     router_part: Mutex<RouterPart>,
     decode_part: Mutex<DecodePart>,
 }
@@ -357,6 +478,17 @@ impl ReceiveInput {
                 let last = self.shared.last_shown_us.load(Ordering::Acquire);
                 last != NOTHING_SHOWN && now.saturating_sub(last) >= FREEZE_US
             },
+            sound: SoundSyncStats {
+                // The offset is of pictures that had a sound to keep time
+                // with: it says nothing once they have none.
+                offset_us: if router.sound.following {
+                    decode.sound_offset_us
+                } else {
+                    0
+                },
+                out_of_sync: decode.sound_out_of_sync,
+                ..router.sound
+            },
         }
     }
 }
@@ -396,6 +528,7 @@ impl ReceivePipeline {
             pictures: Arc::new(PictureQueue::new(config.picture_queue)),
             last_shown_us: AtomicI64::new(NOTHING_SHOWN),
             undecodable: AtomicU8::new(DECODABLE),
+            decode_lead_us: AtomicI64::new(SOUND_DECODE_MARGIN_US),
             router_part: Mutex::new(RouterPart::default()),
             decode_part: Mutex::new(DecodePart {
                 hardware_disabled: config.hardware == HardwareDecode::Disabled,
@@ -411,8 +544,9 @@ impl ReceivePipeline {
 
         let router_shared = Arc::clone(&shared);
         let router_config = config.router;
+        let sound = config.sound;
         let router = match spawn_counted("video-router", move || {
-            router_loop(&router_shared, router_config, requests);
+            router_loop(&router_shared, router_config, sound, requests);
         }) {
             Ok(router) => router,
             Err(error) => {
@@ -504,17 +638,33 @@ impl VideoReceiveSink<Bytes> for RouterOutput {
 fn router_loop(
     shared: &ReceiveShared,
     config: VideoReceiveRouterConfig,
+    sound: Option<Arc<dyn SoundClock>>,
     mut requests: Box<dyn KeyframeRequestSink>,
 ) {
     let track = shared.track;
-    // How long a keyframe may sit in the reorder buffer and the playout
-    // queue before the gate sees it.
-    let keyframe_hold_us = if config.playout {
+    // How long a keyframe may sit in the reorder buffer and among the held
+    // frames before the gate sees it: what the playout clock delays a
+    // frame by at most, or what a frame is held for its sound at most.
+    let playout_hold_us = if config.playout {
         i64::from(config.playout_clock.max_delay_ms) * 1000
     } else {
         0
-    } + ROUTER_TICK_US;
-    let mut router: VideoReceiveRouter<Bytes> = VideoReceiveRouter::new(config);
+    };
+    let sound_hold_us = if sound.is_some() {
+        SOUND_HOLD_MAX_US
+    } else {
+        0
+    };
+    let keyframe_hold_us = playout_hold_us.max(sound_hold_us) + ROUTER_TICK_US;
+    // The playout clock and the frames that wait for their time are run
+    // here, next to the sound's clock: the router hands frames on as they
+    // leave its reorder buffer.
+    let mut timing = Timing::new(&config, sound);
+    let mut ready: Vec<Held> = Vec::new();
+    let mut router: VideoReceiveRouter<Bytes> = VideoReceiveRouter::new(VideoReceiveRouterConfig {
+        playout: false,
+        ..config
+    });
     // A keyframe the router has but the gate has not seen yet: until then
     // the gate's wait is not a reason to ask for another.
     let mut keyframe_held_until: Option<i64> = None;
@@ -574,8 +724,20 @@ fn router_loop(
             };
             router.tick(now, |_| decoder_waits(), &mut output);
         }
-        let next_playout_us = router.poll_playout(now, &mut output);
-        if act(shared, &mut router, &mut output, requests.as_mut(), now) {
+        timing.take(
+            &mut output.delivered,
+            now,
+            shared.decode_lead_us.load(Ordering::Acquire),
+        );
+        let next_playout_us = timing.release(now, &mut ready);
+        if act(
+            shared,
+            &mut router,
+            &mut ready,
+            &mut output,
+            requests.as_mut(),
+            now,
+        ) {
             keyframe_held_until = None;
         }
 
@@ -588,6 +750,17 @@ fn router_loop(
             part.frames_received = frames_received;
             part.keyframes_received = keyframes_received;
             part.router = router.stats(track);
+            // The router does not run the playout clock here.
+            part.router.playout_delay_us = timing.playout_delay_us();
+            part.sound = SoundSyncStats {
+                following: timing.sync.following(),
+                hold_us: timing.sync.hold_us(),
+                hold_limited: timing.sync.hold_limited(),
+                engaged: timing.sync.engaged(),
+                // The decode thread's: see `ReceiveInput::stats`.
+                offset_us: 0,
+                out_of_sync: 0,
+            };
         }
 
         // Wait for the next event or deadline. A playout deadline is near
@@ -622,12 +795,13 @@ fn router_loop(
     router.close(track);
 }
 
-/// Acts on what the router decided: frames to the decode queue through the
-/// gate, keyframe requests to the wire. Returns whether a keyframe reached
-/// the gate.
+/// Acts on what the router and the clocks decided: the frames whose time
+/// has come to the decode queue through the gate, keyframe requests to the
+/// wire. Returns whether a keyframe reached the gate.
 fn act(
     shared: &ReceiveShared,
     router: &mut VideoReceiveRouter<Bytes>,
+    ready: &mut Vec<Held>,
     output: &mut RouterOutput,
     requests: &mut dyn KeyframeRequestSink,
     now: i64,
@@ -635,9 +809,14 @@ fn act(
     let track = shared.track;
     let mut discontinuity = false;
     let mut keyframe_seen = false;
-    if !output.delivered.is_empty() {
+    if !ready.is_empty() {
         let mut state = lock(&shared.decode);
-        for (header, payload) in output.delivered.drain(..) {
+        for Held {
+            header,
+            payload,
+            placed,
+        } in ready.drain(..)
+        {
             let keyframe = header.is_keyframe();
             keyframe_seen |= keyframe;
             let recovery_keyframe = keyframe && state.gate.awaiting_keyframe();
@@ -657,7 +836,11 @@ fn act(
                         header,
                         payload,
                         arrival_us: now,
-                        due_us: now,
+                        // A frame released late (the queue was over its
+                        // bound, the thread was held) is due now.
+                        due_us: placed.present_us.max(now),
+                        sound_us: placed.sound_us,
+                        interval_us: placed.interval_us,
                         recovery_keyframe,
                     });
                 }
@@ -730,6 +913,16 @@ struct DecodeCore {
     freezes: FreezeDetector,
     last_size: (u32, u32),
     last_stats_us: Option<i64>,
+    /// How long a decode took lately, in microseconds: the longest of the
+    /// last frames, forgotten by a sixteenth with every shorter one. A
+    /// keyframe takes longer than the frames after it, and a picture that
+    /// is early can wait where one that is late cannot.
+    decode_lead_us: i64,
+    /// How long after its sound the last pictures reached the slot,
+    /// smoothed. `None` while the pictures have no sound to keep time
+    /// with.
+    sound_offset_us: Option<i64>,
+    sound_out_of_sync: u64,
 }
 
 impl DecodeCore {
@@ -756,6 +949,9 @@ impl DecodeCore {
             freezes: FreezeDetector::new(),
             last_size: (0, 0),
             last_stats_us: None,
+            decode_lead_us: 0,
+            sound_offset_us: None,
+            sound_out_of_sync: 0,
         }
     }
 
@@ -994,14 +1190,15 @@ impl DecodeCore {
     fn decode_one(
         &mut self,
         shared: &ReceiveShared,
-        work: DecodeWork,
+        mut work: DecodeWork,
         show: bool,
     ) -> Result<(), bool> {
         let Some(active) = &mut self.decoder else {
             return Err(false);
         };
-        let pointer = work.payload.as_ptr();
-        let data = Vec::from(work.payload);
+        let payload = core::mem::take(&mut work.payload);
+        let pointer = payload.as_ptr();
+        let data = Vec::from(payload);
         if data.as_ptr() != pointer {
             self.payload_copies = self.payload_copies.saturating_add(1);
         }
@@ -1014,8 +1211,20 @@ impl DecodeCore {
         let started = now_us();
         let result = active.decoder.decode(&encoded);
         let finished = now_us();
-        self.decode_time
-            .add(finished, finished.saturating_sub(started));
+        let took = finished.saturating_sub(started);
+        self.decode_time.add(finished, took);
+        // What the router releases a frame ahead of its sound by.
+        self.decode_lead_us = if took >= self.decode_lead_us {
+            took
+        } else {
+            self.decode_lead_us - (self.decode_lead_us - took) / 16
+        };
+        shared.decode_lead_us.store(
+            self.decode_lead_us
+                .saturating_add(SOUND_DECODE_MARGIN_US)
+                .min(SOUND_LEAD_MAX_US),
+            Ordering::Release,
+        );
         match result {
             Ok(picture) => {
                 if let Some(picture) = picture {
@@ -1031,8 +1240,8 @@ impl DecodeCore {
                         self.host_copies = self.host_copies.saturating_add(1);
                     }
                     self.decoded.add(finished, 0);
-                    if show {
-                        self.show(shared, &work.header, work.due_us, picture, finished);
+                    if show && Self::in_time_for_sound(shared, &work, finished) {
+                        self.show(shared, &work, picture);
                     }
                 }
                 let mut state = lock(&shared.decode);
@@ -1047,14 +1256,63 @@ impl DecodeCore {
         }
     }
 
+    /// Whether a picture that was decoded at `decoded_us` is still shown.
+    /// One of a stream that keeps time with its sound is not when it
+    /// comes more than a frame after its moment and a newer frame already
+    /// waits: that one is nearer to what is heard. Without a newer frame
+    /// a late picture is better than the one before it.
+    fn in_time_for_sound(shared: &ReceiveShared, work: &DecodeWork, decoded_us: i64) -> bool {
+        if work.sound_us.is_none() {
+            return true;
+        }
+        // "A frame" is the distance to the frame before, and never less
+        // than a frame of the fastest stream.
+        let frame_us = work.interval_us.max(1_000_000 / i64::from(MAX_FPS));
+        if decoded_us.saturating_sub(work.due_us) <= frame_us {
+            return true;
+        }
+        let mut state = lock(&shared.decode);
+        if state.queue.is_empty() {
+            return true;
+        }
+        state.drops.add(ReceiveDrop::LateForSound);
+        false
+    }
+
     fn show(
         &mut self,
         shared: &ReceiveShared,
-        header: &VideoFrameHeader,
-        due_us: i64,
+        work: &DecodeWork,
         picture: parties_encdec::GpuFrame,
-        now: i64,
     ) {
+        let header = &work.header;
+        let due_us = work.due_us;
+        // A picture that keeps time with its sound and was decoded ahead
+        // of its moment waits for it here: this one picture, for a bounded
+        // time. Nothing else is held decoded.
+        if work.sound_us.is_some() {
+            let ready_us = now_us();
+            let wait_us = due_us
+                .saturating_sub(ready_us)
+                .min(SOUND_PRESENT_WAIT_MAX_US);
+            if wait_us > 0 && !shared.stop.load(Ordering::Acquire) {
+                sleep_until_us(ready_us.saturating_add(wait_us));
+            }
+        }
+        let now = now_us();
+        match work.sound_us {
+            Some(sound_us) => {
+                let offset = now.saturating_sub(sound_us);
+                if offset.abs() > SOUND_TOLERANCE_US {
+                    self.sound_out_of_sync = self.sound_out_of_sync.saturating_add(1);
+                }
+                self.sound_offset_us = Some(match self.sound_offset_us {
+                    Some(smoothed) => smoothed + (offset - smoothed) / 4,
+                    None => offset,
+                });
+            }
+            None => self.sound_offset_us = None,
+        }
         self.last_size = (picture.width, picture.height);
         // On the sender's clock; wraps with the 32-bit milliseconds.
         let age_ms = wire_ms(now)
@@ -1070,6 +1328,7 @@ impl DecodeCore {
             keyframe: header.is_keyframe(),
             due_us,
             decoded_at_us: now,
+            sound_at_us: work.sound_us,
             picture,
         });
         let unread = shared.latest.publish(Arc::clone(&frame));
@@ -1114,6 +1373,8 @@ impl DecodeCore {
         part.decode_max_us = self.decode_time.max_us();
         part.latency_mean_us = self.latency.mean_us();
         part.freezes = self.freezes;
+        part.sound_offset_us = self.sound_offset_us.unwrap_or(0);
+        part.sound_out_of_sync = self.sound_out_of_sync;
     }
 }
 

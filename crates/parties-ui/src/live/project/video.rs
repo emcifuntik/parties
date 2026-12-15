@@ -284,6 +284,7 @@ fn stream_stats(data: &PartyData, stream: &VideoStream) -> StreamStats {
                 0 => round_trip(data),
                 micros => text::whole_millis(i64::from(micros)),
             },
+            sync: String::new(),
             freezes: String::new(),
         };
     }
@@ -322,6 +323,13 @@ fn stream_stats(data: &PartyData, stream: &VideoStream) -> StreamStats {
             None => text::fine_millis(stats.decode_mean_us),
         },
         rtt: round_trip(data),
+        // Only while the pictures are timed by the sound: how long after
+        // it they come ("+"), or before it ("-").
+        sync: if stats.sound.following {
+            format!("{:+} ms", (stats.sound.offset_us as f64 / 1000.0).round())
+        } else {
+            String::new()
+        },
         // A freeze that has not ended is not counted yet, and is one.
         freezes: freezes_text(recent.saturating_add(u32::from(stats.frozen))),
     }
@@ -686,10 +694,25 @@ mod tests {
                 loss: "0.4 %".to_owned(),
                 decode: "2.1 ms".to_owned(),
                 rtt: "24 ms".to_owned(),
+                // Its pictures follow no sound.
+                sync: String::new(),
                 // Lately, not since the stream began.
                 freezes: "2 freezes in the last 5 min".to_owned(),
             }
         );
+
+        // Pictures that keep time with the sound of the stream say how
+        // far from it they come, with the sign: after it, or before it.
+        for (offset_us, text) in [(3_400, "+3 ms"), (-11_600, "-12 ms"), (200, "+0 ms")] {
+            let mut synced = stats;
+            synced.sound.following = true;
+            synced.sound.offset_us = offset_us;
+            Arc::make_mut(&mut data(&mut sources).video.diagnostics).watched[0].stats = synced;
+            let shown = project(&sources, &view, NOW)
+                .stream_view
+                .expect("the stream is on show");
+            assert_eq!(shown.stats.sync, text);
+        }
 
         // With a decoder, the cell names it.
         let mut named = stats;
@@ -875,6 +898,7 @@ mod tests {
                 loss: "1.5 %".to_owned(),
                 decode: "\u{2014}".to_owned(),
                 rtt: "32 ms".to_owned(),
+                sync: String::new(),
                 freezes: String::new(),
             }
         );

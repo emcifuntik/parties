@@ -308,6 +308,12 @@ pub struct StreamStats {
     pub loss: String,
     pub decode: String,
     pub rtt: String,
+    /// How the pictures keep time with the sound of the stream: "+3 ms"
+    /// for pictures that come 3 ms after their sound, "-12 ms" for ones
+    /// that come before it. Empty for a stream whose pictures follow no
+    /// sound (it has none, it is muted, nothing is played): the card then
+    /// has no such row.
+    pub sync: String,
     /// What is known of recent freezes: "2 freezes in the last 5 min". Empty
     /// when there were none.
     pub freezes: String,

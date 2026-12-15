@@ -136,7 +136,7 @@ use parties_video::stream_audio::{
 };
 use parties_video::{
     FrameTransport, KeyframeRequestSink, OutgoingFrame, ReceiveConfig, ReceiveInput,
-    ReceivePipeline, SendConfig, SendPipeline, StartError,
+    ReceivePipeline, SendConfig, SendPipeline, SoundClock, StartError,
 };
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 use tokio::task::{AbortHandle, JoinError, JoinSet};
@@ -160,6 +160,7 @@ use crate::video::share::{
     encode_box, preferred_codec, room_codecs,
 };
 use crate::video::sound::{SoundCounters, SoundSender};
+use crate::video::sound_clock::WatchSound;
 use crate::video::watch::{
     Added, Carried, RouteTable, Routed, WatchRefusal, WatchSet, Watching, carried,
 };
@@ -870,6 +871,9 @@ struct Watch {
     asked: Carried,
     /// The caller that waits for the subscription.
     reply: Option<VideoReply>,
+    /// Which moment of the stream its sound plays: every pipeline of the
+    /// watch times its pictures by it while the sound is heard.
+    sound: Arc<WatchSound>,
 }
 
 /// The video of one session. See the module documentation.
@@ -1364,11 +1368,17 @@ impl SessionTask {
                 budget: Arc::clone(&link.keyframe_budget),
                 counters: Arc::clone(&self.video.counters),
             };
+            // The sound of the stream, when it has one, times its
+            // pictures.
+            let sound = Arc::new(WatchSound::new(self.id, self.shared.audio.stream_sound()));
+            sound.set_track(stream.audio_track);
             // The route is there before the server is asked: its first
             // frame may come before its answer.
-            let pipeline = self.video_receive(track_id, sink).inspect_err(|_| {
-                self.video.watches.remove(track_id);
-            })?;
+            let pipeline = self
+                .video_receive(track_id, sink, &sound)
+                .inspect_err(|_| {
+                    self.video.watches.remove(track_id);
+                })?;
             self.video.watched_generation = self.video.watched_generation.wrapping_add(1);
             self.video.pipelines.insert(
                 track_id,
@@ -1376,6 +1386,7 @@ impl SessionTask {
                     pipeline: Some(pipeline),
                     asked: Carried::Pictures,
                     reply: None,
+                    sound,
                 },
             );
             Ok(true)
@@ -1408,11 +1419,18 @@ impl SessionTask {
         &self,
         track_id: u32,
         sink: KeyframeSink,
+        sound: &Arc<WatchSound>,
     ) -> Result<ReceivePipeline, VideoError> {
         let host = self.shared.video.host();
+        let clock: Arc<dyn SoundClock> = Arc::<WatchSound>::clone(sound);
         // Two threads; neither a device nor a decoder yet.
         let pipeline = ReceivePipeline::start(
-            ReceiveConfig::new(TrackId(track_id)),
+            ReceiveConfig {
+                // While the sound of the stream is heard, a picture is
+                // shown when the sound captured with it plays.
+                sound: Some(clock),
+                ..ReceiveConfig::new(TrackId(track_id))
+            },
             host.codecs.clone(),
             Box::new(sink),
         )
@@ -1468,7 +1486,13 @@ impl SessionTask {
             // A new pipeline and a new slot: what was shown before the
             // pictures went is never shown as if it were live, and the
             // pipeline asks for the keyframe it starts from.
-            let pipeline = self.video_receive(track_id, sink)?;
+            let sound = self
+                .video
+                .pipelines
+                .get(&track_id)
+                .map(|watch| Arc::clone(&watch.sound))
+                .ok_or(VideoError::NoSuchStream)?;
+            let pipeline = self.video_receive(track_id, sink, &sound)?;
             if let Some(watch) = self.video.pipelines.get_mut(&track_id) {
                 watch.pipeline = Some(pipeline);
             }
@@ -2504,6 +2528,14 @@ impl SessionTask {
                 self.batch
                     .push(Change::Stream(Row::Upserted(track_id, row)));
             }
+        }
+        // The pictures of a watched stream keep time with its sound: each
+        // pipeline is told which track that is, or that there is none.
+        for (track_id, watch) in &self.video.pipelines {
+            let sound = self.state.streams.get(*track_id);
+            watch
+                .sound
+                .set_track(sound.and_then(|stream| stream.audio_track));
         }
 
         for kind in ShareKind::ALL {

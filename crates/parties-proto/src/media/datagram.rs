@@ -97,6 +97,16 @@ flags_type! {
         /// minor version (section 6.5); a receiver that sees it and has no
         /// key must not hand the payload to the decoder.
         ENCRYPTED = 1;
+        /// Bit 2: `timestamp` is read from the sender's capture clock, the
+        /// one the `capture_ts_ms` of the frames of the linked video track
+        /// is read from: the capture time of the first sample a decoder
+        /// makes of the frame, in milliseconds times 48, truncated to 32
+        /// bits (section 6.2). A sender sets it on the audio of a screen
+        /// share, so that a viewer can show a picture when the sound
+        /// captured with it plays. Without it `timestamp` starts where
+        /// the sender likes. A receiver from before the bit ignores it
+        /// and plays the sound as before.
+        CAPTURE_CLOCK = 2;
     }
 }
 
@@ -133,7 +143,9 @@ pub struct AudioHeader {
     pub track: TrackId,
     /// The sequence number of the frame within its track; it wraps.
     pub seq: u16,
-    /// The capture time of the frame in samples at 48 kHz; it wraps.
+    /// The capture time of the frame in samples at 48 kHz; it wraps. With
+    /// [`AudioFlags::CAPTURE_CLOCK`] it is read from the clock the frames
+    /// of the linked video track are stamped with.
     pub timestamp: u32,
     /// The flags.
     pub flags: AudioFlags,

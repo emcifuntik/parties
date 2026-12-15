@@ -85,6 +85,7 @@ pub(crate) mod preview;
 pub(crate) mod service;
 pub(crate) mod share;
 pub(crate) mod sound;
+pub(crate) mod sound_clock;
 pub(crate) mod watch;
 
 use std::sync::Arc;

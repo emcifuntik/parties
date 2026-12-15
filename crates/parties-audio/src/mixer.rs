@@ -147,6 +147,11 @@ struct Stream {
     /// The last decoded frame, and how much of it has been mixed.
     pcm: Box<[f32]>,
     pcm_pos: usize,
+    /// When the first sample of that frame was captured, in samples at
+    /// 48 kHz on the sender's capture clock, when its packets say
+    /// ([`JitterBuffer::frame_stamp`]). A concealed frame follows the one
+    /// before it; a silent one has none.
+    frame_stamp: Option<u32>,
     /// The root mean square of the last decoded frame.
     level: f32,
     activity: AudioActivity,
@@ -168,6 +173,7 @@ impl Stream {
             pcm: vec![0.0; channels.frame_len()].into_boxed_slice(),
             // Empty: the first read decodes.
             pcm_pos: OPUS_FRAME_SIZE,
+            frame_stamp: None,
             level: 0.0,
             activity: AudioActivity::new(),
             reported_active: false,
@@ -181,13 +187,25 @@ impl Stream {
     /// sound; without it `pcm` is silence.
     fn decode_frame(&mut self) -> Result<bool, CodecError> {
         self.pcm.fill(0.0);
-        let decoded = match self.jitter.next_frame() {
-            Playout::Silence => return Ok(false),
-            Playout::Normal { payload, .. } => self.decoder.decode(payload, &mut self.pcm),
-            Playout::Fec { next_payload, .. } => {
-                self.decoder.decode_fec(next_payload, &mut self.pcm)
+        let (decoded, concealed) = match self.jitter.next_frame() {
+            Playout::Silence => {
+                self.frame_stamp = None;
+                return Ok(false);
             }
-            Playout::Conceal { .. } => self.decoder.conceal(&mut self.pcm),
+            Playout::Normal { payload, .. } => (self.decoder.decode(payload, &mut self.pcm), false),
+            Playout::Fec { next_payload, .. } => {
+                (self.decoder.decode_fec(next_payload, &mut self.pcm), false)
+            }
+            Playout::Conceal { .. } => (self.decoder.conceal(&mut self.pcm), true),
+        };
+        // What is heard now was captured then: a frame made of a packet
+        // says so itself, a concealed one stands where the frame after
+        // the last one would.
+        self.frame_stamp = if concealed {
+            self.frame_stamp
+                .map(|stamp| stamp.wrapping_add(OPUS_FRAME_SIZE as u32))
+        } else {
+            self.jitter.frame_stamp()
         };
         match decoded {
             Ok(samples) if samples > 0 => Ok(true),
@@ -263,6 +281,20 @@ impl VoiceMixer {
     /// Takes a packet of `track` as it arrives, with its sequence number
     /// (`push_packet`). The first packet of a track creates its source.
     pub fn push_packet(&mut self, track: TrackId, seq: u16, payload: &[u8]) -> MixerPush {
+        self.push_packet_stamped(track, seq, None, payload)
+    }
+
+    /// [`push_packet`](Self::push_packet) for a packet that says when its
+    /// first sample was captured, in samples at 48 kHz on its sender's
+    /// capture clock (`AudioFlags::CAPTURE_CLOCK`): the mixer then knows
+    /// which moment of the source it plays ([`VoiceMixer::playheads`]).
+    pub fn push_packet_stamped(
+        &mut self,
+        track: TrackId,
+        seq: u16,
+        stamp: Option<u32>,
+        payload: &[u8],
+    ) -> MixerPush {
         let (created, position) = match self.streams.iter().position(|s| s.track == track) {
             Some(position) => (false, position),
             None => {
@@ -277,8 +309,27 @@ impl VoiceMixer {
                 (true, self.streams.len() - 1)
             }
         };
-        let outcome = self.streams[position].jitter.push(seq, payload);
+        let outcome = self.streams[position]
+            .jitter
+            .push_stamped(seq, stamp, payload);
         MixerPush::Buffered { created, outcome }
+    }
+
+    /// For every source, the capture time of the sample it mixes next, in
+    /// samples at 48 kHz on its sender's capture clock: which moment of
+    /// the source is heard once that sample is. `None` for a source that
+    /// plays nothing, whose packets carry no capture stamp, or that is
+    /// turned down to nothing (its own volume or the mix's): nobody hears
+    /// it, so nothing has to keep time with it.
+    pub fn playheads(&self) -> impl Iterator<Item = (TrackId, Option<u32>)> + '_ {
+        let audible = self.master_volume > 0.0;
+        self.streams.iter().map(move |stream| {
+            let playhead = stream
+                .frame_stamp
+                .filter(|_| audible && stream.volume > 0.0)
+                .map(|stamp| stamp.wrapping_add(stream.pcm_pos as u32));
+            (stream.track, playhead)
+        })
     }
 
     /// Fills `output` with the mix (`mix_output`). `output` holds whole
@@ -363,6 +414,24 @@ impl VoiceMixer {
             let stream = self.streams.remove(position);
             self.retired_stats.add(&stream.jitter.stats());
             self.retired_drops.add(&stream.jitter.drops());
+        }
+    }
+
+    /// Throws away the sound every source has left: what its jitter
+    /// buffer holds and the rest of the frame it was playing. For a mix
+    /// that was not played for a while and is played again: what it has
+    /// is from before the pause, and played now it would be old sound in
+    /// front of the new, with a playhead ([`VoiceMixer::playheads`]) that
+    /// names a moment long past. The sources stay, with their volumes
+    /// and counts.
+    pub fn flush(&mut self) {
+        for stream in &mut self.streams {
+            stream.jitter.flush();
+            stream.pcm.fill(0.0);
+            // Empty: the next read asks the jitter buffer.
+            stream.pcm_pos = OPUS_FRAME_SIZE;
+            stream.frame_stamp = None;
+            stream.level = 0.0;
         }
     }
 
@@ -703,5 +772,135 @@ mod tests {
         mixer.clear();
         assert_eq!(mixer.decode_stats(), before);
         assert_eq!(mixer.source_count(), 0);
+    }
+
+    /// The playhead of the one source of `mixer`.
+    fn playhead(mixer: &VoiceMixer) -> Option<u32> {
+        let mut playheads = mixer.playheads();
+        let (_, playhead) = playheads.next().expect("a source");
+        assert!(playheads.next().is_none());
+        playhead
+    }
+
+    #[test]
+    fn a_source_says_which_moment_it_plays() {
+        const FRAME: u32 = OPUS_FRAME_SIZE as u32;
+        let packets = encode_tone(6, EncoderConfig::STREAM);
+        let mut mixer = VoiceMixer::new(MixerConfig::STREAM);
+        assert!(mixer.playheads().next().is_none());
+        // Packets 0 to 3 and 5 of a stream that stamps them from 48,000
+        // on; the fifth never comes.
+        let stamp = |seq: u32| 48_000 + seq * FRAME;
+        for seq in [0u32, 1, 2, 3, 5] {
+            assert!(
+                mixer
+                    .push_packet_stamped(
+                        TrackId(1),
+                        seq as u16,
+                        Some(stamp(seq)),
+                        &packets[seq as usize]
+                    )
+                    .is_queued()
+            );
+        }
+        // Nothing mixed yet: nothing is heard.
+        assert_eq!(playhead(&mixer), None);
+        // Output in pieces that do not line up with frames: after each,
+        // the playhead is the stamp of the first frame plus what was
+        // mixed, whatever the frames were made of (4 is rebuilt or
+        // concealed).
+        let mut output = vec![0.0_f32; 700 * 2];
+        let mut mixed = 0u32;
+        for _ in 0..8 {
+            mixer.mix_output(&mut output, 0);
+            mixed += 700;
+            assert_eq!(playhead(&mixer), Some(stamp(0) + mixed), "after {mixed}");
+        }
+        assert!(mixed > 5 * FRAME);
+
+        // Turned down to nothing, the source is not heard: no playhead.
+        mixer.set_track_volume(TrackId(1), 0.0);
+        assert_eq!(playhead(&mixer), None);
+        mixer.set_track_volume(TrackId(1), 1.0);
+        assert!(playhead(&mixer).is_some());
+        mixer.set_master_volume(0.0);
+        assert_eq!(playhead(&mixer), None);
+        mixer.set_master_volume(1.0);
+
+        // It runs dry: concealed frames go on counting, silence does not.
+        let mut frame = vec![0.0_f32; OPUS_FRAME_SIZE * 2];
+        let before = playhead(&mixer).expect("it plays");
+        mixer.mix_output(&mut frame, 0);
+        assert_eq!(playhead(&mixer), Some(before + FRAME));
+        for _ in 0..crate::jitter::PLC_MAX_FRAMES + 2 {
+            mixer.mix_output(&mut frame, 0);
+        }
+        assert_eq!(playhead(&mixer), None);
+    }
+
+    #[test]
+    fn a_flushed_mix_plays_nothing_from_before() {
+        const FRAME: u32 = OPUS_FRAME_SIZE as u32;
+        let packets = encode_tone(12, EncoderConfig::STREAM);
+        let mut mixer = VoiceMixer::new(MixerConfig::STREAM);
+        for seq in 0u32..6 {
+            mixer.push_packet_stamped(
+                TrackId(1),
+                seq as u16,
+                Some(seq * FRAME),
+                &packets[seq as usize],
+            );
+        }
+        mixer.set_track_volume(TrackId(1), 0.5);
+        // A frame and a half is played: half a frame of sound is left in
+        // the source, and four packets in its jitter buffer.
+        let mut output = vec![0.0_f32; OPUS_FRAME_SIZE * 3];
+        mixer.mix_output(&mut output, 0);
+        assert!(output.iter().any(|sample| sample.abs() > 0.01));
+        assert_eq!(playhead(&mixer), Some(FRAME + FRAME / 2));
+        let before = mixer.decode_stats();
+
+        // The mix was not played for a while and is played again.
+        mixer.flush();
+        assert_eq!(mixer.source_count(), 1, "the source stays");
+        assert_eq!(mixer.track_volume(TrackId(1)), 0.5, "with its volume");
+        assert_eq!(playhead(&mixer), None);
+        assert_eq!(mixer.drop_stats().evicted, 4);
+        for _ in 0..4 {
+            mixer.mix_output(&mut output, 0);
+            assert!(
+                output.iter().all(|&sample| sample == 0.0),
+                "nothing from before is played"
+            );
+            assert_eq!(playhead(&mixer), None);
+        }
+        assert_eq!(mixer.decode_stats(), before, "and nothing is concealed");
+
+        // The sound of now, stamped ten seconds later: it primes like a
+        // new source and plays from its own first sample.
+        let later = 480_000;
+        for seq in 6u32..12 {
+            mixer.push_packet_stamped(
+                TrackId(1),
+                200 + seq as u16,
+                Some(later + (seq - 6) * FRAME),
+                &packets[seq as usize],
+            );
+        }
+        let mut frame = vec![0.0_f32; OPUS_FRAME_SIZE * 2];
+        mixer.mix_output(&mut frame, 0);
+        assert_eq!(playhead(&mixer), Some(later + FRAME));
+    }
+
+    #[test]
+    fn a_source_without_stamps_has_no_playhead() {
+        let packets = encode_tone(5, EncoderConfig::STREAM);
+        let mut mixer = VoiceMixer::new(MixerConfig::STREAM);
+        for (seq, packet) in packets.iter().enumerate() {
+            mixer.push_packet(TrackId(1), seq as u16, packet);
+        }
+        let mut output = vec![0.0_f32; OPUS_FRAME_SIZE * 2];
+        mixer.mix_output(&mut output, 0);
+        assert_eq!(playhead(&mixer), None);
     }
 }

@@ -31,7 +31,14 @@
 //!   stereo, with no make-up gain, no normalisation and a deeper jitter
 //!   buffer, one source per stream where the C++ had one for all. It is
 //!   in the reference of echo cancellation like everything else here, and
-//!   silent while deafened.
+//!   silent while deafened. What it has queued is thrown away when the
+//!   listener is deafened or undeafened and when the output device
+//!   changes ([`PlaybackChain::forget_stream_sound`]): a film does not go
+//!   on with sound from before a pause, and its playhead names no moment
+//!   from before it. A stream whose packets say when they were
+//!   captured (`AudioFlags::CAPTURE_CLOCK`) has a playhead
+//!   ([`PlaybackChain::stream_playheads`]): the pictures of the stream
+//!   are timed by it ([`crate::stream_clock`]).
 //! - Normalisation works on blocks of at most 10 ms; the C++ worked on
 //!   whatever the device callback asked for.
 //! - A packet marked as end-to-end encrypted is dropped, as
@@ -40,6 +47,7 @@
 
 use std::sync::Arc;
 
+use parties_proto::ids::TrackId;
 use parties_proto::media::{AudioFlags, AudioHeader};
 
 use crate::codec::ChannelLayout;
@@ -207,8 +215,27 @@ impl PlaybackChain {
 
     /// Turns all received sound off or on (`set_deafened`). While deafened
     /// the mixers are not pulled, so their jitter buffers stand still.
+    ///
+    /// The stream mix forgets what it holds when this changes
+    /// ([`PlaybackChain::forget_stream_sound`]): a film must not go on
+    /// with what was queued before the pause. The voice and auxiliary
+    /// mixes keep theirs, as in the C++.
     pub fn set_deafened(&mut self, deafened: bool) {
+        if deafened != self.deafened {
+            self.forget_stream_sound();
+        }
         self.deafened = deafened;
+    }
+
+    /// Throws away the sound the stream mix has left of every watched
+    /// stream ([`VoiceMixer::flush`]): for whoever stops pulling this
+    /// chain for a while, or pulls it again after one. Without it the
+    /// first tenth of a second after the pause would be sound from
+    /// before it, and the playheads of the streams
+    /// ([`PlaybackChain::stream_playheads`]) would name a moment long
+    /// past, by which the pictures of the streams are timed.
+    pub fn forget_stream_sound(&mut self) {
+        self.streams.flush();
     }
 
     /// Whether received sound is off.
@@ -242,10 +269,31 @@ impl PlaybackChain {
             self.encrypted_dropped = self.encrypted_dropped.wrapping_add(1);
             return PlaybackPush::Encrypted;
         }
-        PlaybackPush::Mixer(
-            self.mixer_mut(kind)
-                .push_packet(header.track, header.seq, payload),
-        )
+        // The sound of a shared screen says when it was captured, on the
+        // clock of the share's pictures.
+        let stamp = header
+            .flags
+            .contains(AudioFlags::CAPTURE_CLOCK)
+            .then_some(header.timestamp);
+        PlaybackPush::Mixer(self.mixer_mut(kind).push_packet_stamped(
+            header.track,
+            header.seq,
+            stamp,
+            payload,
+        ))
+    }
+
+    /// For every source of the stream mix, the capture time of the sample
+    /// the next [`render`](Self::render) begins with, in samples at 48 kHz
+    /// on the clock of the stream's pictures
+    /// ([`VoiceMixer::playheads`]): which moment of each watched stream is
+    /// heard once that sample is. `None` for a stream that plays nothing
+    /// with a capture stamp, and for every stream while deafened.
+    pub fn stream_playheads(&self) -> impl Iterator<Item = (TrackId, Option<u32>)> + '_ {
+        let deafened = self.deafened;
+        self.streams
+            .playheads()
+            .map(move |(track, playhead)| (track, playhead.filter(|_| !deafened)))
     }
 
     /// Renders the next frames for the speakers into `output`: interleaved
