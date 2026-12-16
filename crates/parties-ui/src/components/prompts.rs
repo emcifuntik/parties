@@ -360,7 +360,7 @@ fn join_code(
                     text(
                         TextRole::Detail,
                         tokens.text_muted,
-                        "Shown once. It names the party's address and key: send nothing else.",
+                        "Shown once. It names the party's address and key.",
                     )
                     .id("prompt-code-hint"),
                 ),

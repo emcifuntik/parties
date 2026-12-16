@@ -232,8 +232,13 @@ fn the_menu_creates_a_join_code_and_shows_it_once() {
     }
     assert_eq!(
         shell.text("prompt-code-hint"),
-        "Shown once. It names the party's address and key: send nothing else."
+        "Shown once. It names the party's address and key."
     );
+    // The line is whole: it ends where the box of the code under it ends,
+    // or before.
+    let (hint_x, _, hint_width, _) = shell.bounds("prompt-code-hint");
+    let (box_x, _, box_width, _) = shell.bounds("prompt-code");
+    assert!(hint_x + hint_width <= box_x + box_width + 0.5);
     // One button copies the code: there is no link to copy beside it.
     assert!(shell.exists("prompt-copy-code"));
     assert!(!shell.exists("prompt-copy-link"));
