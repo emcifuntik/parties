@@ -319,7 +319,7 @@ fn text_and_profile_limits_are_pinned() {
     assert_eq!(limits::MAX_PICTURE_LEN, 128 * KIB);
     assert_eq!(limits::PICTURE_SIDE_PIXELS, 256);
     assert_eq!(limits::JOIN_CODE_LEN, 10);
-    assert_eq!(limits::MAX_JOIN_CODE_TEXT_LEN, 378);
+    assert_eq!(limits::MAX_JOIN_CODE_TEXT_LEN, 292);
     assert_eq!(
         limits::DEFAULT_JOIN_CODE_LIFETIME,
         Duration::from_secs(7 * 86_400)

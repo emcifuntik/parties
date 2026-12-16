@@ -6,12 +6,13 @@
 //!
 //! A join code is the one thing a member hands to a new person. It holds
 //! where the party is (the address its operator configured, and the port),
-//! the party's identity key, and a secret that admits its bearer. In this
-//! crate that is a [`JoinLink`], which has two spellings of the same data:
+//! the hash of the party's identity key ([`KeyHash`], 128 bits), and a
+//! secret that admits its bearer. In this crate that is a [`JoinLink`],
+//! which has two spellings of the same data:
 //!
 //! | Spelling | Made and read by | For |
 //! |---|---|---|
-//! | The code, `1XXXX-XXXXX-...` | [`JoinLink::to_code`], [`JoinLink::parse_code`] | Saying, typing and pasting. The format, its check against typing mistakes and its lengths are in [`code`] |
+//! | The code, about fifty characters of base64url | [`JoinLink::to_code`], [`JoinLink::parse_code`] | Pasting, typing and reading out. The format, its check against typing mistakes and its lengths are in [`code`] |
 //! | The link, `parties://...` | [`JoinLink::to_uri`], [`JoinLink::parse`] | A QR code and a click in a web page |
 //!
 //! [`JoinLink::read`] takes either.
@@ -35,8 +36,8 @@
 //! # Join links
 //!
 //! ```text
-//! parties://<host>:<port>/j/<secret>#k=<server key>
-//! parties://<host>:<port>#k=<server key>
+//! parties://<host>:<port>/j/<secret>#h=<key hash>
+//! parties://<host>:<port>#h=<key hash>
 //! ```
 //!
 //! | Part | Rule |
@@ -45,18 +46,20 @@
 //! | Host | A DNS name (letters, digits and hyphens in dot-separated labels; lowercased), an IPv4 address, or an IPv6 address in square brackets. An address that is not the address of one host (unspecified, multicast, broadcast) is refused |
 //! | Port | Decimal, 1 to 65535, always present |
 //! | Path | Empty, `/`, or `/j/` followed by the secret of a join code |
-//! | Fragment | `&`-separated `name=value` pairs. `k` is the server's identity key in its text form (43 characters of unpadded base64url, see [`PublicKey`]) and must appear exactly once. Other names are ignored, so later versions can add some |
+//! | Fragment | `&`-separated `name=value` pairs. `h` is the hash of the server's identity key in its text form (22 characters of unpadded base64url, see [`KeyHash`]): the same 128 bits the code carries. In its place a link may carry `k`, the whole key in its text form (43 characters, see [`PublicKey`]), which somebody who knows the key can write by hand; it is read as the hash of that key. Exactly one of the two appears, once. Other names are ignored, so later versions can add some |
 //!
 //! There is no user-info part and no query. A link is at most
 //! [`MAX_LINK_LEN`] bytes of printable ASCII. The second form, without a
 //! secret, only says where a server is and which key it has; a code can say
-//! the same.
+//! the same. A link is written with `h`: a code and its link hold the same
+//! data, and each makes the other.
 //!
-//! A client that is given a code or a link pins the key before it sends
-//! anything ([`crate::trust`]): a server that presents another key is
-//! refused inside the TLS handshake.
+//! A client that is given a code or a link accepts only a server whose key
+//! has the hash, inside the TLS handshake and before it sends anything,
+//! and then pins the whole key ([`crate::trust`]).
 
 pub mod code;
+pub mod key_hash;
 
 use core::fmt;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -65,6 +68,7 @@ use core::str::FromStr;
 use subtle::ConstantTimeEq;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
+pub use self::key_hash::KeyHash;
 use crate::keys::{KeyError, PublicKey};
 
 /// Number of symbols in a join code.
@@ -83,8 +87,9 @@ pub const MAX_LINK_LEN: usize = 512;
 const GROUP_LEN: usize = JOIN_CODE_LEN / 2;
 
 /// Room for the longest canonical link: scheme and `://`, a 253-character
-/// name, `:65535`, `/j/XXXXX-XXXXX` and `#k=` with a 43-character key.
-const CANONICAL_LINK_CAPACITY: usize = LINK_SCHEME.len() + 3 + MAX_NAME_LEN + 6 + 14 + 46;
+/// name, `:65535`, `/j/XXXXX-XXXXX` and `#h=` with a 22-character hash.
+const CANONICAL_LINK_CAPACITY: usize =
+    LINK_SCHEME.len() + 3 + MAX_NAME_LEN + 6 + 14 + 3 + key_hash::KEY_HASH_TEXT_LEN;
 
 /// Why a text was not accepted as a join code.
 ///
@@ -116,8 +121,8 @@ fn symbol_value(character: u8) -> Option<u8> {
 }
 
 /// The secret of a join code: ten symbols that admit a new identity to a
-/// server. The whole code, with the server's address and key, is a
-/// [`JoinLink`].
+/// server. The whole code, with the server's address and the hash of its
+/// key, is a [`JoinLink`].
 ///
 /// ```
 /// use parties_identity::JoinCode;
@@ -284,14 +289,15 @@ pub enum LinkError {
     /// The join code in the path is not valid.
     #[error("link: {0}")]
     JoinCode(#[from] JoinCodeError),
-    /// No `k=` in the fragment. A link without the server's key cannot pin
-    /// the server and is refused.
-    #[error("the link does not carry the server's key")]
+    /// Neither `h=` nor `k=` in the fragment. A link that does not name
+    /// the server's key cannot tell the server from another and is
+    /// refused.
+    #[error("the link does not carry the hash of the server's key")]
     MissingKey,
-    /// More than one `k=` in the fragment.
-    #[error("the link carries more than one server key")]
+    /// More than one `h=` or `k=` in the fragment.
+    #[error("the link names the server's key more than once")]
     DuplicateKey,
-    /// The server key is not valid.
+    /// The key hash after `h=`, or the key after `k=`, is not valid.
     #[error("link: {0}")]
     Key(#[from] KeyError),
 }
@@ -439,26 +445,31 @@ impl FromStr for Host {
     }
 }
 
-/// What a join code holds: the address of a server, its identity key and,
-/// usually, the secret that admits its bearer.
+/// What a join code holds: the address of a server, the hash of its
+/// identity key and, usually, the secret that admits its bearer.
 ///
 /// It is written as a code ([`JoinLink::to_code`]) or as a link
 /// ([`JoinLink::to_uri`]). With a secret it is a credential, so it has no
 /// `Display`, and `Debug` leaves the secret out.
 ///
 /// ```
-/// use parties_identity::{JoinLink, SigningKey};
+/// use parties_identity::{JoinLink, KeyHash, SigningKey};
 ///
 /// let server = SigningKey::from_seed(&[7; 32]).public_key();
-/// let text = format!("parties://voice.example.org:7800/j/7KQ2M-9X01T#k={server}");
+/// let hash = KeyHash::of(&server);
+/// let text = format!("parties://voice.example.org:7800/j/7KQ2M-9X01T#h={hash}");
 ///
 /// let link = JoinLink::parse(&text)?;
 /// assert_eq!(link.host().name(), Some("voice.example.org"));
 /// assert_eq!(link.port(), 7800);
-/// assert_eq!(link.server_key(), &server);
+/// assert_eq!(link.key_hash(), &hash);
+/// assert!(link.key_hash().matches(&server));
 /// let code = link.join_code().expect("the link carries a code");
 /// assert_eq!(code.expose().as_str(), "7KQ2M-9X01T");
 /// assert_eq!(link.to_uri().as_str(), text);
+/// // Written by hand with the whole key: read as the hash of that key.
+/// let by_hand = format!("parties://voice.example.org:7800/j/7KQ2M-9X01T#k={server}");
+/// assert_eq!(JoinLink::parse(&by_hand)?, link);
 /// # Ok::<(), parties_identity::LinkError>(())
 /// ```
 #[derive(Clone, PartialEq, Eq)]
@@ -466,11 +477,13 @@ pub struct JoinLink {
     host: Host,
     port: u16,
     join_code: Option<JoinCode>,
-    server_key: PublicKey,
+    key_hash: KeyHash,
 }
 
 impl JoinLink {
-    /// Makes a link from its parts.
+    /// Makes the join code of a server from its parts: where the server
+    /// is, the secret, and the server's identity key, of which the code
+    /// keeps the hash ([`KeyHash::of`]).
     ///
     /// # Errors
     ///
@@ -488,7 +501,7 @@ impl JoinLink {
             host,
             port,
             join_code,
-            server_key,
+            key_hash: KeyHash::of(&server_key),
         })
     }
 
@@ -541,21 +554,27 @@ impl JoinLink {
             }
         };
 
-        let mut server_key = None;
+        let mut key_hash = None;
         for parameter in fragment.ok_or(LinkError::MissingKey)?.split('&') {
-            if let Some(value) = parameter.strip_prefix("k=") {
-                if server_key.is_some() {
-                    return Err(LinkError::DuplicateKey);
-                }
-                server_key = Some(value.parse::<PublicKey>()?);
+            let named = if let Some(value) = parameter.strip_prefix("h=") {
+                value.parse::<KeyHash>()?
+            } else if let Some(value) = parameter.strip_prefix("k=") {
+                // The whole key says more than the link keeps of it.
+                KeyHash::of(&value.parse::<PublicKey>()?)
+            } else {
+                continue;
+            };
+            if key_hash.is_some() {
+                return Err(LinkError::DuplicateKey);
             }
+            key_hash = Some(named);
         }
 
         Ok(Self {
             host,
             port,
             join_code,
-            server_key: server_key.ok_or(LinkError::MissingKey)?,
+            key_hash: key_hash.ok_or(LinkError::MissingKey)?,
         })
     }
 
@@ -569,7 +588,7 @@ impl JoinLink {
             host,
             port,
             join_code,
-            server_key,
+            key_hash,
         } = self;
         // Sized up front, so the text is written once and no partial copy
         // is left behind by a reallocation.
@@ -580,7 +599,7 @@ impl JoinLink {
             text.push_str("/j/");
             code.write(&mut text, true);
         }
-        let _ = write!(text, "#k={server_key}");
+        let _ = write!(text, "#h={key_hash}");
         text
     }
 
@@ -602,10 +621,12 @@ impl JoinLink {
         self.join_code.as_ref()
     }
 
-    /// The server's identity key: the pin this link establishes.
+    /// The hash of the server's identity key: a server is the one this
+    /// code names exactly when its key has this hash
+    /// ([`KeyHash::matches`]).
     #[must_use]
-    pub const fn server_key(&self) -> &PublicKey {
-        &self.server_key
+    pub const fn key_hash(&self) -> &KeyHash {
+        &self.key_hash
     }
 }
 
@@ -626,7 +647,7 @@ impl fmt::Debug for JoinLink {
             .field("host", &self.host)
             .field("port", &self.port)
             .field("join_code", &self.join_code)
-            .field("server_key", &self.server_key)
+            .field("key_hash", &self.key_hash)
             .finish()
     }
 }

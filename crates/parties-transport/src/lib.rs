@@ -11,7 +11,7 @@
 //! |---|---|---|
 //! | [`config`] | 03, 1 and 9 | The transport profile as configuration, with the documents' defaults |
 //! | [`endpoint`] | 03, 1; 06, 3 | [`ServerEndpoint`], [`ClientEndpoint`], and [`Incoming`] for admission before any state exists |
-//! | [`tls`] | 04, 4 | [`ServerIdentity`]: the self-signed certificate of an identity key. [`ServerTrust`]: the pin a client checks the certificate's key against |
+//! | [`tls`] | 04, 4 | [`ServerIdentity`]: the self-signed certificate of an identity key. [`ServerTrust`]: the pin, or the hash of a join code, that a client checks the certificate's key against |
 //! | [`handshake`] | 03, 4; 04, 6.1 | The handshake as [`handshake::client`] and [`handshake::server`]; [`Refusal`] |
 //! | [`ready`] | 03, 5.3 | [`ReadyFrames`]: a state snapshot split into frames |
 //! | [`connection`] | 03, 2 and 6 | [`Connection`]: datagrams, typed streams, video frame streams |

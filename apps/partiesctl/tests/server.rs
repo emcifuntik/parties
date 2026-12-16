@@ -942,26 +942,22 @@ fn settings_join_codes_and_statistics() {
     );
     let code = text(&created["code"]);
     let code_id = text(&created["join_code"]["id"]);
-    assert_eq!(
-        code.len(),
-        94,
-        "an IPv4 address and a secret, in groups of five"
-    );
-    assert!(code.starts_with('1'), "the version of the format");
+    assert_eq!(code.len(), 44, "an IPv4 address and a secret");
+    assert!(code.starts_with('E'), "the version of the format");
     assert_eq!(created["join_code"]["label"], "for Jonas");
     assert_eq!(created["join_code"]["creator_id"], owner_id);
     assert_eq!(created["join_code"]["state"], "active");
     // The link is the same thing in another spelling: the address the
-    // host configured, the port the server listens on, the server's key
-    // and the secret.
+    // host configured, the port the server listens on, the hash of the
+    // server's key and the secret.
     let whole = parties_identity::JoinLink::read(&code).expect("a join code");
     assert_eq!(whole.host().to_string(), "127.0.0.1");
     assert_eq!(whole.port(), server.address.port());
-    assert_eq!(whole.server_key(), &server.key.public_key());
+    assert!(whole.key_hash().matches(&server.key.public_key()));
     assert_eq!(text(&created["link"]), whole.to_uri().as_str());
     let human = owner.run(&link, &["joincode", "create"]).ok().stdout;
     assert!(human.starts_with("code "), "{human}");
-    assert!(human.contains("link ") && human.contains("#k="));
+    assert!(human.contains("link ") && human.contains("#h="));
 
     // The code is all a new person needs: it names the server, and its
     // secret admits. No link, no address, no key beside it.
@@ -1075,15 +1071,21 @@ fn the_key_of_the_server_decides_before_anything_is_sent() {
     let refused = visitor.run(&wrong, &["status", "--json"]).failed(4);
     let error = refused.error();
     assert_eq!(error["kind"], "trust");
-    assert_eq!(error["reason"], "key_changed");
+    assert_eq!(error["reason"], "not_the_named_key");
     assert_eq!(
-        error["trusted_fingerprint"],
-        other.fingerprint().to_string()
+        error["named_key_hash"],
+        parties_identity::KeyHash::of(&other.public_key()).to_string()
     );
     assert_eq!(error["fingerprint"], server.key.fingerprint().to_string());
     let human = visitor.run(&wrong, &["status"]).failed(4);
     assert_eq!(human.stdout, "");
-    assert!(human.stderr.contains("another key than the trusted one"));
+    assert!(
+        human
+            .stderr
+            .contains("another key than the one the join code names"),
+        "{}",
+        human.stderr
+    );
     assert!(human.stderr.contains("nothing was sent"));
     assert!(
         human
@@ -1414,8 +1416,8 @@ fn secrets_come_from_the_environment_a_file_or_standard_input() {
     assert!(not_a_code.stderr.contains("not a join code"));
     assert!(!not_a_code.stderr.contains("NOTACODE"));
     // A typing mistake in a code is told as that, before anything is
-    // sent: the last symbol of a true code, changed.
-    let last = if code.ends_with('0') { "1" } else { "0" };
+    // sent: the last character of a true code, changed.
+    let last = if code.ends_with('A') { "B" } else { "A" };
     let mistyped = format!("{}{last}", &code[..code.len() - 1]);
     for run in [
         owner.run_stdin(

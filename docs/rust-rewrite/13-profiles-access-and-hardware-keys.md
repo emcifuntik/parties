@@ -184,17 +184,18 @@ sequenceDiagram
 
 | Property | Value |
 |---|---|
-| Form | Section 5.5. About eighty symbols from an alphabet without look-alikes, in groups of five; it holds the address, the port, the server's whole key, a secret of ten symbols (50 bits) and a check |
+| Form | Section 5.5. About fifty characters of base64url (44 for an IPv4 address, 55 for a host name of fifteen characters), in one piece; it holds the address, the port, a 128-bit hash of the server's key, a secret of ten symbols (50 bits) and a check |
 | Uses | One by default. More than one needs `ManageJoinCodes` |
 | Expiry | Seven days by default; the server sets the maximum |
 | Grants | Optional roles, limited to roles the creator could assign anyway (rules H3 and H4 in [05](05-permissions-and-roles.md)) |
 | Label | Free text for the creator, for example who it is for |
 | Storage | The secret hashed; the rest of a code is not secret, and the server puts it together anew from its configuration. The code is shown once, when created |
 | Limits | A cap on unused codes per member; attempts are rate limited per address and globally |
-| Link | `parties://host:port/j/<secret>#k=<server key>`: the same data in another spelling, kept for QR codes and for links that open the client. The window shows a new code with one button, "Copy code", and offers the link only as a QR code |
+| Link | `parties://host:port/j/<secret>#h=<key hash>`: the same data in another spelling, kept for QR codes and for links that open the client. The window shows a new code with one button, "Copy code", and offers the link only as a QR code |
 | Without a secret | A code may leave the secret out. It then says where the party is and which key it has, and admits whoever the party admits anyway: a member, the owner of `[owner] key`, or anybody under the open policy. This is how a party that needs no code is still added with a code, and such a code is not single-use: it is no credential at all |
 | Server without a public address | Makes no codes: `CreateJoinCode` is refused, and the window says which setting is missing ([07](07-server-management.md) section 2) |
 | Codes of before 2026-12-16 | The ten-symbol codes `XXXXX-XXXXX` are not accepted on their own any more: they name no server and no key, and taking them would bring the address field and the unchecked first contact back. The client says what such a text is and asks for a new code. Nothing was released with them |
+| Codes of the first form of 2026-12-16 | The codes in Base32 with the whole key, `1XXXX-XXXXX-...` of about eighty symbols, are not accepted either: the window and `partiesctl` say that this is a join code of the earlier form and ask for a new one. Nothing was released with them |
 
 Redeeming is atomic: two clients presenting the same single-use code cannot
 both get in. After redemption the server knows the member by their identity
@@ -222,70 +223,126 @@ their account holds a second key (section 6.4).
 ### 5.5 The form of a code
 
 Implemented in `parties-identity`, module `join::code`, with the tests that
-prove what is said here.
+prove what is said here. The form is the owner's decision of 2026-12-16
+(D-34): base64url, and a 128-bit hash of the server's key in place of the
+key.
 
-**Symbols.** Crockford's Base32, `0123456789ABCDEFGHJKMNPQRSTVWXYZ`: no `I`,
-`L`, `O` or `U`. A code is written in capitals, in groups of five with
-hyphens. When one is read, case, hyphens and white space do not matter, `O`
-counts as `0`, and `I` and `L` as `1`.
+**Characters.** Those of base64url (RFC 4648 section 5):
+`A-Z a-z 0-9 - _`, six bits each. A code is written in one piece, without
+padding and without groups. When one is read, white space and line breaks
+anywhere are ignored (programs wrap long words), and so are one or two `=`
+at the end, which some tools add; nothing else is forgiven. Upper and lower
+case are different characters, and no character is read as another.
 
-**Content.** A string of bits, most significant bit first, five to a symbol:
+**Content.** A string of bytes. The bytes are these bits, most significant
+bit first:
 
 | Bits | Field |
 |---|---|
-| 5 | Version, 1. The first symbol of every code is therefore `1`; a client that meets another says that the code was made by a newer version |
-| 2 | Kind of address: 0 IPv4, 1 IPv6, 2 host name |
+| 5 | Version, 2. With the first bit of the kind it makes the first character of every code: `E` for an address, `F` for a host name. A client that meets another version says that the code does not start as one does |
+| 2 | Kind of address: 0 IPv4, 1 IPv6, 2 host name; 3 is not used |
 | 1 | Whether a secret follows the port |
-| 32, 128, or 8 + 6 per character | The address: the four bytes, the sixteen bytes, or the length of the name and its characters out of `a-z0-9-.` (lower case; a name of at most 253 characters) |
+| 32, 128, or 8 + 6 per character | The address: the four bytes, the sixteen bytes, or the length of the name (1 to 253) and its characters, each as its place in `a-z0-9-.` (lower case) |
 | 16 | The port, never 0. It is always there: a code does not depend on a default |
-| 50 | The secret, when the flag says so |
-| 256 | The server's Ed25519 public key, whole |
-| 0 to 4 | Zeros, up to a whole symbol |
-| 30 | The check: six symbols |
+| 50 | The secret, when the flag says so: its ten symbols, five bits each |
+| 128 | The hash of the server's key, below |
+| 0 to 7 | Zeros, up to a whole byte |
+| 24 | The check: three bytes |
 
-**The key check.** The code carries the key itself, not a hash of it. A
-client that joins with a code connects to the address and requires that key
-in the TLS handshake; a server with another key is refused before anything
-was sent, the secret included, and the user is told that the key of the
-server is not the key of the code. To be accepted, an impostor needs the
-private key of that key, which is the strength of Ed25519 itself (about
-2^126 operations); there is no shortened value that another key could be
-searched for, as there would be with a truncated hash (2^64 work for 64
-bits, and less with many targets). The price is 52 symbols of every code.
+A code has one text for what it holds: unused bits that are not zero, a
+name that is an address, the unused kind and anything after the end are
+refused.
 
-**The check.** The last six symbols are a BCH checksum over all symbols
-before them: the code of Bech32 (BIP-173), with a constant of its own
-(`0x104A4331`) so that a join code is never a valid Bech32 string. It
-detects every change of up to four symbols and every swap of two
-neighbouring symbols (a swap changes two symbols, and the code is linear);
-the tests go through all of them at the largest length. Anything else slips
-through with a chance of one in 2^30. The client checks it before it
-contacts anyone: a typing mistake is told at once, as a typing mistake,
-and the address that the damaged code would have named is never contacted.
-The check finds mistakes; it is no protection against an attacker, and
-needs to be none: the key is.
+**The key hash.** The first 16 bytes of
+`SHA-256("parties-join-key-hash-v1" || 0x00 || key)`, where `key` is the 32
+bytes of the server's Ed25519 public key (`parties_identity::KeyHash`).
+Written alone, as in a link, it is 22 characters of base64url. The label
+keeps it apart from every other hash of a key: the fingerprint, which is
+the plain SHA-256 of the key and frozen to what 1.x showed, is not reused,
+so that neither form can ever be taken for or computed from the other, and
+either can change without the other.
 
-**Lengths.** With a secret; without one a code is ten symbols shorter.
+**The key check.** A client that joins with a code connects to the address
+and, in the TLS handshake, accepts exactly a server whose key has that
+hash; any other is refused before anything was sent, the secret included,
+and the user is told that the key of the server is not the key the code
+names. Then the whole key is pinned ([04](04-connection-security.md)
+section 4), and from then on the pin decides, not the hash. To be accepted
+for a code, an impostor needs a key of its own with the same 128 bits: a
+second preimage of a truncated SHA-256, about 2^128 work for one code, and
+with 2^t codes to aim at about 2^(128 - t). Collisions (2^64 work) are of
+no use to anybody but the server that makes the code, which gains nothing
+by two keys of its own. The whole key was 52 symbols of the earlier form;
+the hash is 128 bits of this one. One thing the hash cannot do: the answer
+to the server query is signed and does not carry the key, so before the
+handshake a code of a party that is not saved yet verifies no answer, and
+the join dialog shows no name for it ([08](08-client-design.md) section
+6.4).
 
-| Address | Symbols | Written, with hyphens |
+**The check.** The last three bytes are a CRC-24, the one of OpenPGP's
+ASCII armor (RFC 4880 section 6.1: polynomial `0x864CFB`, start value
+`0xB704CE`), over all bytes before them, most significant byte first. The
+BCH code of the earlier form was a code over 32 symbols and does not carry
+over to bytes.
+
+- Guaranteed: every change that stays within 24 neighbouring bits is
+  noticed. That is one wrong character (6 bits), two neighbouring
+  characters that changed places (12 bits), and any change within four
+  neighbouring characters; the tests go through every place of the longest
+  code. A code that lost or gained characters after its third is refused
+  for certain too: the first two bytes say how long it is.
+- Only probable: of all other mistakes (wrong characters far apart, a
+  character lost among the first three) about one in 2^24, 17 million,
+  passes.
+
+The client checks before it contacts anyone: a typing mistake is told at
+once, as a typing mistake, and the address that the damaged code would have
+named is never contacted. A mistake that does pass names another address,
+secret or key hash, and joins nothing. The check finds mistakes; it is no
+protection against an attacker, and needs to be none: the key hash is.
+
+**Lengths**, in characters.
+
+| Address | With a secret | Without |
 |---|---|---|
-| IPv4 | 79 | 94 |
-| IPv6 | 98 | 117 |
-| Host name of n characters | ceil((338 + 6n) / 5) + 6: 94 for the 17 of `voice.example.org` | 112 |
-| Shortest and longest possible | 65 and 378 | |
+| IPv4 | 44 | 35 |
+| IPv6 | 60 | 51 |
+| Host name of 1 character | 40 | 32 |
+| Host name of 15 characters | 55 | 47 |
+| Host name of 17 characters (`voice.example.org`) | 56 | 48 |
+| Host name of 63 characters | 103 | 95 |
+| Host name of 253 characters | 292 | 284 |
+
+A host name of n characters with a secret takes ceil((210 + 6n) / 8) + 3
+bytes, and b bytes are written in ceil(4b / 3) characters. The shortest
+code has 32 characters and the longest 292.
 
 Examples, all for port 7800, the secret `7KQ2M-9X01T` and one test key:
 
 ```
-192.0.2.7           17000-0G73S-W3SVH-A4YG0-XEMJK-CCFH9-RMGAQ-VTN0Y-RK5V2-ZK5A7-ETQBX-FKVJ9-11XTK-92H3D-4B0KN-W9XT
-[2001:db8::7]       1CG02-3DR00-00000-00000-00000-03HWY-1WXRN-2F80E-QA99P-67RMW-A85BX-XAGFC-9JXHF-SJN3Q-DBNYQ-SXS4G-GYX9M-H8HPJ-5GNX8-N0Q
-voice.example.org   1M8N9-RG229-8HE06-3SC95-748RF-7GF7E-58KT0-3NTJA-DHHY5-72J1A-ZFAM3-V2CQC-BYCN8-XVAXF-NYFE9-447QA-D4A4D-MHC04-22G5
+192.0.2.7           EcAAAgceeDzuKiegDrAcptcE_4CYxRkqnRqYeycAuyr-
+[2001:db8::7]       EyABDbgAAAAAAAAAAAAAAAceeDzuKiegDrAcptcE_4CYxRkqnRqYeycAvx7U
+voice.example.org   FRFU4gISURcAw8sSU5EYeeDzuKiegDrAcptcE_4CYxRkqnRqYeycbGZC
 ```
 
-A code is too long to read out over the telephone in comfort; it is made to
-be pasted, and the QR code is there for a second device. What is on the wire
-did not change: `Authenticate.join_code` carries the ten symbols of the
-secret, and the server hashes those.
+**The link.** `parties://host:port/j/<secret>#h=<key hash>` holds the same
+data and nothing more: the key hash, not the key, so that the two spellings
+of a code can be turned into each other without asking anybody. A link
+with the whole key, `#k=<server key>`, is still read (`partiesctl
+--server` takes one, and a person who has the key may write it): the
+client takes the hash of that key and goes on as with `#h=`. Exactly one of
+the two is allowed.
+
+**Earlier forms.** Neither is read, and each is told apart from a typing
+mistake: the ten symbols `XXXXX-XXXXX`, which are the secret of a code now,
+and the Base32 codes with the whole key that this form replaced on the day
+they were made (`1XXXX-XXXXX-...`, recognised by their alphabet, their
+length and their first symbol).
+
+A code is made to be pasted, and the QR code is there for a second device.
+What is on the wire did not change: `Authenticate.join_code` carries the
+ten symbols of the secret, and the server hashes those;
+`CreateJoinCodeResult.code` carries the whole code, at most 292 characters.
 
 ## 6. Hardware-backed identity
 

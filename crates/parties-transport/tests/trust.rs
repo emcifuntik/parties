@@ -13,7 +13,7 @@ use common::{
     server_config, sign_in, snapshot, soon,
 };
 use parties_identity::handshake::Exporter;
-use parties_identity::{KeyError, PinCheck, RotationStatement};
+use parties_identity::{KeyError, KeyHash, PinCheck, RotationStatement};
 use parties_proto::codes::CloseCode;
 use parties_proto::version::ALPN;
 use parties_transport::handshake::client::{Login, ServerCheck};
@@ -92,6 +92,96 @@ async fn a_matching_pin_is_trusted_without_a_question() {
         .accepted()
         .expect("admitted");
     served(task).await.expect("the handshake succeeds");
+}
+
+// ---------------------------------------------------------------------------
+// The hash of a join code
+// ---------------------------------------------------------------------------
+
+/// A join code names the server's key by its hash. A server whose key has
+/// another hash is refused where a key that is not the pin is: at its
+/// certificate, before the client has sent anything.
+#[tokio::test]
+async fn a_key_with_another_hash_fails_before_anything_is_sent() {
+    let server = TestServer::start();
+    let asked = Arc::new(AtomicU32::new(0));
+    let task = server.serve(counting(&asked));
+    let endpoint = client();
+
+    let other = KeyHash::of(&key(0x0D).public_key());
+    assert!(!other.matches(&server.key));
+    let trust = ServerTrust::key_hash(other);
+    assert_eq!(trust.hash(), Some(&other));
+    assert_eq!(trust.pin(), None);
+    let error = soon(endpoint.connect(server.address, &trust))
+        .await
+        .expect_err("a key with another hash is a hard failure");
+    assert_eq!(
+        error,
+        ConnectError::PinMismatch {
+            presented: server.key
+        }
+    );
+
+    let error = served(task).await.expect_err("the handshake fails");
+    let ServerHandshakeError::NotEstablished(lost) = &error else {
+        panic!("the connection was never established: {error}");
+    };
+    // 49 is the TLS alert `access_denied`: the client turned the server down.
+    assert_eq!(lost.tls_alert(), Some(49), "{lost}");
+    assert_eq!(error.close_code(), None);
+    assert_eq!(asked.load(Ordering::SeqCst), 0);
+}
+
+/// A server whose key has the hash is trusted without a question, and the
+/// caller gets the whole key to pin.
+#[tokio::test]
+async fn a_key_with_the_hash_is_trusted_and_comes_back_whole() {
+    let server = TestServer::start();
+    let task = server.serve(admit_everyone());
+    let endpoint = client();
+    let trust = ServerTrust::key_hash(KeyHash::of(&server.key));
+    let check = soon(endpoint.connect(server.address, &trust))
+        .await
+        .expect("connected");
+    let ServerCheck::Trusted(connection) = check else {
+        panic!("the key a join code names is trusted");
+    };
+    assert_eq!(connection.pin_check(), PinCheck::Match);
+    assert_eq!(connection.server_key(), &server.key);
+    let greeted = soon(connection.hello(&client_info()))
+        .await
+        .expect("HelloAck");
+    soon(greeted.authenticate(&key(USER), &Login::default()))
+        .await
+        .expect("an answer")
+        .accepted()
+        .expect("admitted");
+    served(task).await.expect("the handshake succeeds");
+}
+
+/// A rotation statement leads from a key to a key. From the hash of the
+/// old key nothing is followed: a join code is made for the key a server
+/// has now.
+#[tokio::test]
+async fn a_rotation_statement_is_not_followed_from_a_hash() {
+    let old_key = key(0x01);
+    let server = TestServer::with(0x02, server_config());
+    let statement = RotationStatement::sign(&old_key, &server.key).expect("two different keys");
+    let task = server.serve(admit_everyone());
+    let endpoint = client();
+    let trust =
+        ServerTrust::key_hash(KeyHash::of(&old_key.public_key())).with_rotations(vec![statement]);
+    let error = soon(endpoint.connect(server.address, &trust))
+        .await
+        .expect_err("the hash names the old key");
+    assert_eq!(
+        error,
+        ConnectError::PinMismatch {
+            presented: server.key
+        }
+    );
+    served(task).await.expect_err("the handshake fails");
 }
 
 #[tokio::test]

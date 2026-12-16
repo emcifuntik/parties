@@ -670,7 +670,7 @@ fn card_button(surface: Surface, label: &str, label_color: Color) -> Row {
 }
 
 /// "Add a party": the join code field and the one way in. A join code
-/// holds the party's address and key, so there is nothing else to ask.
+/// names the party's address and key, so there is nothing else to ask.
 fn add_party_card(tokens: &Tokens, model: &ShellModel) -> Stack {
     let field = surfaced!(
         Row::new()
@@ -703,7 +703,7 @@ fn add_party_card(tokens: &Tokens, model: &ShellModel) -> Stack {
             paragraph(
                 TextRole::Detail,
                 tokens.text_muted,
-                "A join code holds the party's address and key. Ask a member to create one for you.",
+                "A join code names the party's address and key. Ask a member to create one for you.",
             )
             .width(FILL),
         )

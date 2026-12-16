@@ -43,8 +43,9 @@ use crate::stream::{FrameReader, FrameWriter, RecvStream, SendStream, priority};
 /// key. Nothing has been sent to the server yet.
 #[derive(Debug)]
 pub enum ServerCheck {
-    /// The server presented the pinned key, or a key the pinned one rotated
-    /// to ([`TrustedServer::pin_check`] tells which).
+    /// The server presented the pinned key, a key the pinned one rotated
+    /// to ([`TrustedServer::pin_check`] tells which), or a key with the
+    /// hash a join code names.
     Trusted(TrustedServer),
     /// There is no pin. The caller shows the key to the user, as its six
     /// words, and continues or stops.
@@ -143,9 +144,12 @@ impl TrustedServer {
         &self.server_key
     }
 
-    /// How the key relates to the pin. [`PinCheck::Rotated`] means the
-    /// server changed its key and a rotation statement vouches for the new
-    /// one: the caller replaces its pin with [`TrustedServer::server_key`].
+    /// How the key relates to the pin. [`PinCheck::Match`] means it is the
+    /// pinned key, or has the hash a join code names; in the second case
+    /// the caller pins [`TrustedServer::server_key`].
+    /// [`PinCheck::Rotated`] means the server changed its key and a
+    /// rotation statement vouches for the new one: the caller replaces its
+    /// pin with [`TrustedServer::server_key`].
     /// [`PinCheck::Unknown`] means there was no pin and the user accepted
     /// the key.
     pub const fn pin_check(&self) -> PinCheck {

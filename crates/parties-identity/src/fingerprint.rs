@@ -17,8 +17,9 @@
 //! Six words carry 66 bits. That is enough to notice a wrong server when two
 //! people compare the words, but it is not a substitute for the key: an
 //! attacker who can afford about 2^66 key generations can make a key with
-//! the same words. A join link carries the whole key and is the preferred
-//! way to pin a server.
+//! the same words. A join code names the key by a hash of 128 bits
+//! ([`crate::KeyHash`]) and is the preferred way to reach a server for the
+//! first time.
 
 use core::fmt;
 use core::str::FromStr;

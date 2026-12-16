@@ -428,8 +428,11 @@ async fn an_answer_signed_by_another_key_is_not_shown_as_the_partys() {
     server.shutdown().await;
 }
 
+/// A join code names the party's key by a hash, and the answer of a party
+/// does not carry the key that signed it: for a party that is not saved
+/// the dialog says that a server answers, and shows nothing it said.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_join_dialog_goes_from_looking_to_found_for_a_typed_code() {
+async fn the_join_dialog_goes_from_looking_to_an_answer_for_a_typed_code() {
     let server = RealServer::start(213);
     let (lines, options) = Lines::options();
     let live = Live::with(Setup {
@@ -466,33 +469,22 @@ async fn the_join_dialog_goes_from_looking_to_found_for_a_typed_code() {
         })
     );
 
-    // Once the field has been still for a moment: looking, then found.
+    // Once the field has been still for a moment: looking, then an
+    // answer.
     let state = live
-        .until("the party found", |state| {
-            matches!(line(state), Some(JoinServer::Found { .. }))
+        .until("an answer", |state| {
+            line(state) == Some(&JoinServer::Answers)
         })
         .await;
     assert!(started.elapsed() >= typing + LOOKUP_STILL - Duration::from_millis(50));
-    // By default a party tells its name and no more. The answer is signed
-    // with the key of the code, or it would not be shown.
-    assert_eq!(
-        line(&state),
-        Some(&JoinServer::Found {
-            name: "Parties".to_owned(),
-            online: None,
-            needs_code: false,
-        })
-    );
+    // The party told its name. No key the client trusts signed that, so
+    // the line never showed it.
     assert_eq!(
         lines.seen(),
         [
             JoinServer::Unknown,
             JoinServer::Looking,
-            JoinServer::Found {
-                name: "Parties".to_owned(),
-                online: None,
-                needs_code: false,
-            }
+            JoinServer::Answers
         ]
     );
     // One query for the whole code: none for a keystroke.
@@ -528,8 +520,8 @@ async fn the_join_dialog_goes_from_looking_to_found_for_a_typed_code() {
     tokio::time::sleep(PERIOD).await;
     live.dispatch(Command::JoinWithCode);
     type_code(&live, &typed);
-    live.until("the party found again", |state| {
-        matches!(line(state), Some(JoinServer::Found { .. }))
+    live.until("an answer again", |state| {
+        line(state) == Some(&JoinServer::Answers)
     })
     .await;
     // A character typed and taken back, while the window does something
@@ -541,8 +533,8 @@ async fn the_join_dialog_goes_from_looking_to_found_for_a_typed_code() {
     live.dispatch(Command::DismissToast(0));
     assert_eq!(line(&live.state()), Some(&JoinServer::Unknown));
     type_code(&live, &typed);
-    live.until("the party found once more", |state| {
-        matches!(line(state), Some(JoinServer::Found { .. }))
+    live.until("an answer once more", |state| {
+        line(state) == Some(&JoinServer::Answers)
     })
     .await;
     assert_eq!(asked(&server), before + 1);
@@ -609,8 +601,55 @@ async fn the_join_dialog_says_when_nobody_answers_at_the_address_of_a_code() {
     live.core.stop().await;
 }
 
+/// The code of a party the client has saved: its pin is a whole key, and
+/// the answer that key signed is shown with the party's name.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_pasted_link_says_what_it_holds_at_once_and_is_asked_about_with_its_key() {
+async fn the_join_dialog_names_a_saved_party_whose_pin_signed_the_answer() {
+    let server = RealServer::start(217);
+    let (lines, options) = Lines::options();
+    let live = Live::with(Setup {
+        prepare: Box::new({
+            let address = address_of(server.address);
+            let pin = server.key.public_key();
+            move |store| {
+                let mut party = NewParty::new(address, "Night Shift");
+                party.server_key = Some(pin);
+                store
+                    .add_party(&party, Timestamp::from_unix_millis(1_760_000_000_000))
+                    .expect("the party is saved");
+            }
+        }),
+        config: quick(),
+        options,
+        ..Setup::default()
+    })
+    .await;
+    lines.follow(&live);
+    // Away from Home, so that only the dialog asks.
+    live.dispatch(Command::ShowView(View::Settings));
+    tokio::time::sleep(PERIOD).await;
+    live.dispatch(Command::JoinWithCode);
+    type_code(&live, &server.link(None).to_code());
+    // By default a party tells its name and no more.
+    let found = JoinServer::Found {
+        name: "Parties".to_owned(),
+        online: None,
+        needs_code: false,
+    };
+    live.until("the party found", |state| line(state) == Some(&found))
+        .await;
+    assert!(
+        !lines.seen().contains(&JoinServer::Answers),
+        "{:?}",
+        lines.seen()
+    );
+
+    live.core.stop().await;
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_pasted_link_says_what_it_holds_at_once_and_its_key_is_checked_by_join() {
     let server = RealServer::start(214);
     let live = Live::with(Setup {
         config: quick(),
@@ -651,18 +690,16 @@ async fn a_pasted_link_says_what_it_holds_at_once_and_is_asked_about_with_its_ke
     assert_eq!(dialog.code, link, "the link stays in its field");
     assert_eq!(dialog.error, None);
 
-    // The link brings the party's key: its answer is checked with it, and
-    // the party is found. A code that admits is not told that the party
-    // asks new people for one.
-    live.until(
-        "the party of the link",
-        |state| matches!(line(state), Some(JoinServer::Found { name, needs_code: false, .. }) if name == "Parties"),
-    )
+    // The link names the party's key by a hash, which no answer can be
+    // checked against: a server answers, and the line says no more.
+    live.until("an answer", |state| {
+        line(state) == Some(&JoinServer::Answers)
+    })
     .await;
 
-    // A link whose key is not the key of whoever answers there: the party
-    // the link names does not answer, whatever the server at its address
-    // says about itself.
+    // A link whose key is not the key of whoever answers there reads as
+    // well as the true one, and the line cannot tell them apart: the
+    // server at its address answers.
     tokio::time::sleep(PERIOD).await;
     let forged = format!(
         "parties://{}/j/4XR2P-K7QMD#k={}",
@@ -671,8 +708,12 @@ async fn a_pasted_link_says_what_it_holds_at_once_and_is_asked_about_with_its_ke
     );
     type_code(&live, &forged);
     let state = live
-        .until("that the party of the link does not answer", |state| {
-            line(state) == Some(&JoinServer::Unreachable)
+        .until("an answer at the address of the forged link", |state| {
+            line(state) == Some(&JoinServer::Answers)
+                && state
+                    .join
+                    .as_ref()
+                    .is_some_and(|dialog| dialog.code == forged)
         })
         .await;
     assert_eq!(
@@ -680,6 +721,27 @@ async fn a_pasted_link_says_what_it_holds_at_once_and_is_asked_about_with_its_ke
         Some(holds),
         "the forged link reads as well as the true one: only the key tells them apart"
     );
+    // "Join" is where the key is checked: the handshake refuses the
+    // server before anything is sent to it, and the dialog says that it
+    // is the key. Nobody is asked to trust another one.
+    live.dispatch(Command::ContinueJoin);
+    let state = live
+        .until("that the server has another key", |state| {
+            state
+                .join
+                .as_ref()
+                .is_some_and(|dialog| dialog.error.is_some())
+        })
+        .await;
+    assert_eq!(
+        state.join.and_then(|dialog| dialog.error).as_deref(),
+        Some(
+            "The server at this address has another key than this join code names. Nothing was sent to it."
+        )
+    );
+    assert_eq!(state.trust, None);
+    let parties = live.store(|store| store.parties()).await.expect("readable");
+    assert!(parties.is_empty(), "nothing was saved or pinned");
 
     live.core.stop().await;
     server.shutdown().await;
@@ -731,13 +793,9 @@ async fn nothing_of_a_dialog_outlives_it() {
     // Asked again, and answered this time.
     let again = peer.asked().await;
     peer.answer(&again, &info("Friday Night", 3)).await;
-    live.until("the party found", |state| {
-        line(state)
-            == Some(&JoinServer::Found {
-                name: "Friday Night".to_owned(),
-                online: Some(3),
-                needs_code: false,
-            })
+    // The peer is no saved party: what it says of itself is not shown.
+    live.until("an answer", |state| {
+        line(state) == Some(&JoinServer::Answers)
     })
     .await;
 
@@ -793,7 +851,7 @@ async fn a_link_from_outside_contacts_nobody_until_the_user_acts() {
     // The user changes the field: that code is theirs to ask about.
     type_code(&live, &server.link(None).to_code());
     live.until("the party the user typed", |state| {
-        matches!(line(state), Some(JoinServer::Found { .. }))
+        line(state) == Some(&JoinServer::Answers)
     })
     .await;
     assert!(asked(&server) >= 1);

@@ -4,8 +4,9 @@ use core::time::Duration;
 use std::sync::Arc;
 
 use parties_core::{
-    ConnectionState, DisconnectReason, KeyChange, Removal, RemovalKind, RequestError,
+    ConnectionState, DisconnectReason, KeyChange, NamedKey, Removal, RemovalKind, RequestError,
 };
+use parties_identity::KeyHash;
 use parties_perm::Permissions;
 use parties_proto::v2::{self, ChannelKind, delete_overwrite, overwrite::Target};
 use parties_store::Timestamp;
@@ -228,12 +229,12 @@ fn the_join_dialog_takes_one_code_and_joins_with_it_alone() {
     let sources = sources(vec![]);
     let mut view = ViewState::new(true, "Mila");
     // Home's field holds the start of a code.
-    view.home_join_code = "1m8k9".to_owned();
+    view.home_join_code = "FRE0g".to_owned();
     go(&mut view, &sources, Command::JoinWithCode);
     let dialog = view.join.clone().expect("the dialog is open");
     assert_eq!(
         (dialog.code.as_str(), dialog.name.as_str()),
-        ("1m8k9", "Mila")
+        ("FRE0g", "Mila")
     );
     assert_eq!(dialog.holds, JoinHolds::Unfinished);
 
@@ -256,15 +257,24 @@ fn the_join_dialog_takes_one_code_and_joins_with_it_alone() {
         assert!(!view.joining);
     }
 
-    // A whole code, typed back in lower case with a space around it: it
-    // is all the dialog needs.
+    // Case is part of a code: typed back in lower case it is none.
     let code = night_code();
-    view.join.as_mut().unwrap().code = format!(" {} ", code.to_lowercase());
+    view.join.as_mut().unwrap().code = code.to_lowercase();
+    assert!(go(&mut view, &sources, Command::ContinueJoin).is_empty());
+    assert!(matches!(
+        view.join.as_ref().unwrap().holds,
+        JoinHolds::Invalid { .. }
+    ));
+
+    // A whole code, as a message wrapped it and with a space around it:
+    // it is all the dialog needs.
+    let wrapped = format!("{}\n{}", &code[..25], &code[25..]);
+    view.join.as_mut().unwrap().code = format!(" {wrapped} ");
     let effects = go(&mut view, &sources, Command::ContinueJoin);
     assert_eq!(
         effects,
         [Effect::Join(JoinTarget {
-            code: code.to_lowercase(),
+            code: wrapped,
             name: None,
         })]
     );
@@ -283,7 +293,7 @@ fn the_join_dialog_takes_one_code_and_joins_with_it_alone() {
     // One attempt at a time.
     assert!(go(&mut view, &sources, Command::ContinueJoin).is_empty());
     // The code is a credential: it is in no debug output of the effect.
-    assert!(!format!("{effects:?}").to_uppercase().contains(&code[..11]));
+    assert!(!format!("{effects:?}").contains(&code[..11]));
 
     go(&mut view, &sources, Command::CancelJoin);
     assert_eq!(view.join, None);
@@ -353,12 +363,14 @@ fn a_join_code_leads_into_its_party_without_a_question_about_the_key() {
 fn a_server_with_another_key_than_the_code_names_is_refused_in_words() {
     let (mut view, sources) = joining();
     let change = KeyChange {
-        pinned_key: key(1),
+        // The key came with the code, named by its hash: the client had
+        // no pin for it, and never held the key.
+        trusted: NamedKey::Hash(KeyHash::of(&key(1))),
         presented_key: key(2),
-        // The key came with the code: the client had no pin for it.
         pinned_at: None,
     };
     assert!(change.came_with_the_code());
+    assert_eq!(change.pinned_words(), None);
     let effects = settle(
         &mut view,
         &sources,
@@ -382,9 +394,11 @@ fn a_server_with_another_key_than_the_code_names_is_refused_in_words() {
     // saved party, and has its own dialog.
     let (mut view, sources) = joining();
     let change = KeyChange {
+        trusted: NamedKey::Key(key(1)),
         pinned_at: Some(Timestamp::from_unix_millis(1_773_446_400_000)),
         ..change
     };
+    assert!(!change.came_with_the_code());
     settle(
         &mut view,
         &sources,
@@ -394,7 +408,14 @@ fn a_server_with_another_key_than_the_code_names_is_refused_in_words() {
         NOW,
     );
     let trust = view.trust.clone().expect("the dialog of a changed key");
-    assert!(matches!(trust.kind, TrustKind::KeyChanged { .. }));
+    let TrustKind::KeyChanged { known, .. } = &trust.kind else {
+        panic!("a changed key was expected, not {:?}", trust.kind);
+    };
+    assert_eq!(
+        known,
+        &key(1).fingerprint().words().to_string(),
+        "the pin is a whole key, and has its words"
+    );
     assert_eq!(trust.address, "night.example.org:7800");
     assert_eq!(view.join, None);
 }
@@ -580,7 +601,7 @@ fn a_changed_key_is_shown_and_cannot_be_trusted_here() {
         Command::ShowView(View::Party(PartyId(1))),
     );
     let change = KeyChange {
-        pinned_key: key(1),
+        trusted: NamedKey::Key(key(1)),
         presented_key: key(2),
         pinned_at: Some(Timestamp::from_unix_millis(1_773_446_400_000)),
     };
@@ -601,7 +622,10 @@ fn a_changed_key_is_shown_and_cannot_be_trusted_here() {
             trusted_since,
             presented,
         } => {
-            assert_eq!(known, &change.pinned_words().to_string());
+            assert_eq!(
+                Some(known.clone()),
+                change.pinned_words().map(|words| words.to_string())
+            );
             assert_eq!(presented, &change.presented_words().to_string());
             assert_ne!(known, presented);
             assert_eq!(trusted_since, "14 Mar 2026");
@@ -1222,13 +1246,14 @@ fn the_party_menu_shows_a_new_join_code_once_it_exists() {
     let Some(Prompt::JoinCode(code)) = &view.prompt else {
         panic!("the code is shown");
     };
-    // The whole code, as the party made it: its address, its key and the
-    // secret. In groups of five, on lines of five groups.
+    // The whole code, as the party made it: its address, the hash of its
+    // key and the secret. In one piece, on two lines of the same length.
     let whole = join_code(Some("K7QMD-4XR2P"));
-    assert_eq!(code.grouped(), whole.to_code().as_str());
-    assert_eq!(code.grouped().len(), 112, "a name of 17 characters");
-    assert_eq!(code.lines().len(), 4);
-    assert_eq!(code.lines().concat(), code.grouped());
+    assert_eq!(code.code, whole.to_code().as_str());
+    assert_eq!(code.code.len(), 56, "a name of 17 characters");
+    assert_eq!(code.lines().len(), 2);
+    assert!(code.lines().iter().all(|line| line.len() == 28));
+    assert_eq!(code.lines().concat(), code.code);
     assert_eq!(code.expires, "7 days");
     // One sentence in ordinary words: how often, and until when.
     assert_eq!(code.validity, "Works once, until 21 Mar 2026 12:00.");
@@ -1237,7 +1262,7 @@ fn the_party_menu_shows_a_new_join_code_once_it_exists() {
     assert_eq!(code.link, whole.to_uri().as_str());
     assert!(
         code.link
-            .starts_with("parties://night.example.org:7800/j/K7QMD-4XR2P#k=")
+            .starts_with("parties://night.example.org:7800/j/K7QMD-4XR2P#h=")
     );
     assert_eq!(view.admin.pages[&1].handles.id(code.id), Some(big));
     // Its text and its link can be copied from the dialog.

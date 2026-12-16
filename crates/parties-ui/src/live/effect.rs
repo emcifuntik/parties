@@ -232,11 +232,11 @@ impl core::fmt::Debug for JoinTarget {
 pub struct Lookup {
     /// What the field holds, trimmed: what an answer is matched with.
     pub text: String,
-    /// Where the party is asked.
+    /// Where the party is asked. A join code names the party's key by a
+    /// hash, and an answer does not carry the key that signed it: no key
+    /// goes along. The engine checks the answer against the pin of a
+    /// saved party at this address, and says when nobody vouches for it.
     pub address: PartyAddress,
-    /// The key of the join code: an answer counts only when this key
-    /// signed it. Always there: a join code carries the party's key.
-    pub key: Option<PublicKey>,
     /// Which time this is that the dialog asks: the same address is asked
     /// about anew after the line about it was taken away
     /// ([`ViewState::join_asks`](super::view::ViewState::join_asks)).
@@ -248,11 +248,12 @@ pub struct Lookup {
 pub enum Looked {
     /// It is being asked.
     Looking,
-    /// It answered. Without a key (a typed address) the answer is whatever
-    /// answers there says about itself: text for one line of the dialog,
-    /// and nothing else.
+    /// It answered. An answer that no pinned key signed
+    /// (`ServerAnswer::verified`) is whatever answers there says about
+    /// itself: the dialog says that somebody answers, and shows none of
+    /// it.
     Found(ServerAnswer),
-    /// Nothing answered there, or not the party the link names.
+    /// Nothing answered there, or not the party pinned for that address.
     Nobody,
 }
 

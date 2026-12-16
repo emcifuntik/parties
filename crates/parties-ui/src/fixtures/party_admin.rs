@@ -25,15 +25,20 @@ pub(crate) const FIXTURE_PARTY_FINGERPRINT: &str = "71:08:BB:6E:20:91:4F:3A";
 /// row of the list shows.
 pub(crate) const FIXTURE_NEW_CODE: &str = "K7QMD4XR2P";
 
-/// That code, whole: the address of the fixture party, its key and the
-/// secret. A real code, so that every reader of codes takes it.
-pub(crate) const FIXTURE_NEW_CODE_WHOLE: &str = "1M8K90C79S8HE063SC95748RF7H6FF8T9VG5DRQY58WVECK68A17TVC2TJBP4B6PRABZWY171TN46TR1Y23BDWYBENEK7G";
+/// That code, whole: the address of the fixture party, the hash of its
+/// key and the secret. A real code, so that every reader of codes takes
+/// it.
+pub(crate) const FIXTURE_NEW_CODE_WHOLE: &str =
+    "FRE0gYdOURcAw8sSU5EYeeJnvRpO4Fa7CXyM1aB2eUfPD6DyT27LMGiA";
 
-/// The key of the fixture party, as a link writes it.
-pub(crate) const FIXTURE_PARTY_KEY: &str = "4v4qObcyZkKCfW2C1JdiLNbCl_54Jw6qQ2sB8Ia288s";
+/// The hash of the key of the fixture party, as a link writes it. The key
+/// is `4v4qObcyZkKCfW2C1JdiLNbCl_54Jw6qQ2sB8Ia288s`.
+pub(crate) const FIXTURE_PARTY_KEY_HASH: &str = "uwl8jNWgdnlHzw-g8k9uyw";
 
-/// Where the secret stands in the symbols of [`FIXTURE_NEW_CODE_WHOLE`].
-const WHOLE_CODE_SECRET_AT: usize = 27;
+/// Where the secret stands in the characters of
+/// [`FIXTURE_NEW_CODE_WHOLE`], more or less: a code is not written in the
+/// alphabet of its secret.
+const WHOLE_CODE_SECRET_AT: usize = 22;
 
 /// The settings of Night Shift with nothing open and nothing unsaved.
 pub(crate) fn party_admin(pictures: &Pictures) -> PartyAdmin {
@@ -88,7 +93,9 @@ pub(crate) fn new_join_code(id: u32, role: RoleId, secret: &str) -> NewJoinCode 
     NewJoinCode {
         id,
         code,
-        link: format!("parties://{FIXTURE_PARTY_ADDRESS}/j/{first}-{second}#k={FIXTURE_PARTY_KEY}"),
+        link: format!(
+            "parties://{FIXTURE_PARTY_ADDRESS}/j/{first}-{second}#h={FIXTURE_PARTY_KEY_HASH}"
+        ),
         role,
         expires: "24 hours".to_owned(),
         note: "For Nadia".to_owned(),

@@ -3,13 +3,15 @@
 //! It lies over the window in the layer of [`super::dialog`].
 //!
 //! The dialog has one field: a join code, or the `parties://` link that is
-//! another spelling of one. A join code holds the party's address, its key
-//! and the secret that admits, so there is nothing else to type. Under the
+//! another spelling of one. A join code holds the party's address, the
+//! hash of its key and the secret that admits, so there is nothing else to
+//! type. Under the
 //! field the dialog says what the text holds, read from the text alone and
 //! before anything is sent ([`JoinHolds`]): where it leads, and that a
 //! server with another key is refused; or what is wrong with it, a typing
-//! mistake above all. Then, once the party answered, its name. Asking the
-//! party is the work of the client core: the fixture core only accepts or
+//! mistake above all. Then, once the party answered, that it did; and its
+//! name, when a key the client trusts signed the answer. Asking the party
+//! is the work of the client core: the fixture core only accepts or
 //! refuses the code.
 
 use lurq::{
@@ -54,11 +56,17 @@ const HOLDS: f32 = 4.0 * HOLDS_LINE;
 const SERVER_LINE: f32 = 16.0;
 const REFUSAL: f32 = 34.0;
 
-/// What the field says while it is empty: how a join code begins.
-const PLACEHOLDER: &str = "1XXXX-XXXXX-XXXXX-XXXXX";
+/// What the field says while it is empty: what belongs there. A join code
+/// is one piece of letters, digits, `-` and `_` with nothing to it that a
+/// pattern could show.
+const PLACEHOLDER: &str = "Paste a join code";
 
 /// What stands under an empty field.
-const NOTHING_YET: &str = "A join code starts with 1 and is about eighty characters long.";
+const NOTHING_YET: &str = "A join code is about fifty characters long. Capitals matter.";
+
+/// The line of a party that answers at the address of the code, when no
+/// key the client trusts signed the answer.
+const ANSWERS: &str = "A server answers at this address. Its key is checked when you join.";
 
 /// What stands under a text that is shorter than a join code.
 const UNFINISHED: &str = "This is not a whole join code yet.";
@@ -199,8 +207,8 @@ fn holds(tokens: &Tokens, holds: &JoinHolds) -> Column {
     }
 }
 
-/// What the party the code names answered, in one line: its name, once it
-/// answered.
+/// What the party the code names answered, in one line: that somebody
+/// answers; and the party's name, when its pinned key signed the answer.
 fn server_line(tokens: &Tokens, server: &JoinServer) -> Row {
     let row = Row::new()
         .height(SERVER_LINE)
@@ -214,12 +222,17 @@ fn server_line(tokens: &Tokens, server: &JoinServer) -> Row {
             "Nothing was sent to this party yet.".to_owned(),
         ),
         JoinServer::Looking => (tokens.idle, "Looking for the party\u{2026}".to_owned()),
+        // Nobody vouches for what was answered: none of it is shown. The
+        // code names its key by a hash, which the handshake of "Join"
+        // checks before anything is sent.
+        JoinServer::Answers => (tokens.idle, ANSWERS.to_owned()),
         JoinServer::Found {
             name,
             online,
             needs_code,
         } => (
-            // Only an answer the key of the code signed gets here.
+            // Only an answer the pinned key of a saved party signed gets
+            // here.
             tokens.online,
             format!(
                 "{name}{}{}",
@@ -373,4 +386,29 @@ pub(crate) fn content(tokens: &Tokens, model: &ShellModel, dialog: &JoinDialog) 
                         .child(text(TextRole::LabelStrong, tokens.on_accent, "Join")),
                 ),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A join code is one piece of base64url with no groups and no fixed
+    /// start a person could go by: the field and the hint under it say
+    /// what to do and how long a code is, and show no pattern.
+    #[test]
+    fn the_empty_field_says_what_belongs_there_and_shows_no_pattern() {
+        assert_eq!(PLACEHOLDER, "Paste a join code");
+        assert_eq!(
+            NOTHING_YET,
+            "A join code is about fifty characters long. Capitals matter."
+        );
+        for text in [PLACEHOLDER, NOTHING_YET, UNFINISHED, ANSWERS] {
+            assert!(!text.contains("XXXX") && !text.contains("starts with"));
+            assert!(!text.contains("eighty") && !text.contains("groups"));
+        }
+        assert_eq!(
+            ANSWERS,
+            "A server answers at this address. Its key is checked when you join."
+        );
+    }
 }

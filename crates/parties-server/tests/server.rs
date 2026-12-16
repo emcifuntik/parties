@@ -81,14 +81,14 @@ fn whoever_joins_with_the_first_join_code_becomes_the_owner_once() {
         "the server keeps a hash, not the secret"
     );
     // What the host prints is a whole join code: the configured address,
-    // the server's key and the secret.
+    // the hash of the server's key and the secret.
     let whole = h
         .world
         .join_link(Some(secret.clone()))
         .expect("the host configured a public address");
     assert_eq!(whole.host().to_string(), PUBLIC_HOST);
     assert_eq!(whole.port(), parties_proto::version::DEFAULT_PORT);
-    assert_eq!(whole.server_key(), &public_key(200));
+    assert!(whole.key_hash().matches(&public_key(200)));
     assert_eq!(whole.join_code(), Some(&secret));
     assert!(h.world.owner_code_is_open(&secret));
     h.check();
@@ -307,14 +307,15 @@ fn a_join_code_holds_the_configured_address_the_port_the_key_and_the_secret() {
     let whole = whole_code(&text);
     assert_eq!(whole.host().to_string(), PUBLIC_HOST);
     assert_eq!(whole.port(), parties_proto::version::DEFAULT_PORT);
-    assert_eq!(whole.server_key(), &public_key(200));
+    assert!(whole.key_hash().matches(&public_key(200)));
     let secret = whole.join_code().expect("a secret").expose_compact();
-    assert_eq!(
-        whole.to_code_compact().as_str(),
-        text,
-        "sent without separators"
-    );
+    assert_eq!(whole.to_code().as_str(), text, "sent in one piece");
     assert!(text.len() <= parties_proto::limits::MAX_JOIN_CODE_TEXT_LEN);
+    // The limit of the wire is the longest code of the format.
+    assert_eq!(
+        parties_proto::limits::MAX_JOIN_CODE_TEXT_LEN,
+        parties_identity::join::code::MAX_CODE_LEN
+    );
     // ... which the network part tells the world once it listens ...
     h.world.listening_on(40_123);
     let (_, text) = h.create_code(owner, v2::CreateJoinCode::default());
@@ -351,7 +352,7 @@ fn a_join_code_holds_the_configured_address_the_port_the_key_and_the_secret() {
             7801,
             "the configured port, not the listening one"
         );
-        assert_eq!(whole.server_key(), &public_key(200));
+        assert!(whole.key_hash().matches(&public_key(200)));
     }
 }
 

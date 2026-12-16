@@ -280,11 +280,12 @@
 //! let platform = Arc::new(HeadlessPlatform::in_memory(ClientInfo::default()));
 //! let engine = Engine::new(platform, Store::open_in_memory()?)?;
 //!
-//! // A join link names the server's key: authenticated first contact.
-//! let link: JoinLink = "parties://example.org:7800/j/7KQ2M-9X01T#k=...".parse()?;
+//! // A join code names the server's key by its hash: authenticated first
+//! // contact. Its link is another spelling of it.
+//! let link = JoinLink::read("parties://example.org:7800/j/7KQ2M-9X01T#h=...")?;
 //! let session = match engine.connect(ServerRef::link(&link)?).await? {
 //!     Connect::Connected(session) => session,
-//!     // Without a link the user compares the six words first.
+//!     // Without a code the user compares the six words first.
 //!     Connect::TrustNeeded(prompt) => {
 //!         println!("{}", prompt.words());
 //!         prompt.accept(true).await?
@@ -362,9 +363,9 @@
 //!   and automatic gain are there ([`AudioSettings`]) and were never heard
 //!   on real devices: the listening test of decision D-16 is still to be
 //!   done.
-//! - Of the diagnostics: the memory of the process, which the platform
-//!   is asked for ([`PlatformServices::process_memory`]) and no platform
-//!   says yet. What the echo canceller and the automatic gain do while
+//! - Of the diagnostics: the memory of the process is the platform's to
+//!   say ([`PlatformServices::process_memory`]); the desktop shell says it
+//!   on Windows, and no other platform does yet. What the echo canceller and the automatic gain do while
 //!   they run (the delay found, the gain applied): `parties-audio` knows
 //!   both on its worker's thread and publishes neither.
 //! - Keeping the volumes of members and the local mutes: the client
@@ -447,7 +448,7 @@ pub use chat::{
 pub use connect::{Connect, ServerRef, TrustPrompt};
 pub use diagnostics::{DiagnosticsControl, LinkDiagnostics, SessionDiagnostics, TrackDiagnostics};
 pub use engine::{Engine, EngineConfig, EngineState, SessionId, SessionSummary, StateReader};
-pub use error::{ConnectError, EngineError, KeyChange, RequestError};
+pub use error::{ConnectError, EngineError, KeyChange, NamedKey, RequestError};
 /// The local token of a running server, for
 /// [`ServerRef::with_local_token`]: 32 bytes that wipe themselves when
 /// dropped and stay out of `Debug`.

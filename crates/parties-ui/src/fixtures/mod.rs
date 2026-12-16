@@ -1039,7 +1039,8 @@ pub fn glass_join(pictures: &Pictures) -> ShellState {
             address: FIXTURE_PARTY_ADDRESS.to_owned(),
             admits: true,
         },
-        // The key of the code signed the answer.
+        // The party is one the client has pinned: its key signed the
+        // answer.
         server: JoinServer::Found {
             name: "Night Shift".to_owned(),
             online: Some(12),

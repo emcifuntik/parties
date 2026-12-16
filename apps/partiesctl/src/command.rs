@@ -12,7 +12,8 @@ use core::net::IpAddr;
 use core::time::Duration;
 use std::path::PathBuf;
 
-use parties_identity::{Host, JoinCode, JoinLink, PublicKey, Zeroizing};
+use parties_core::NamedKey;
+use parties_identity::{Host, JoinCode, JoinLink, Zeroizing};
 use parties_perm::Permissions;
 use parties_proto::v2;
 
@@ -69,9 +70,10 @@ pub struct ServerAddress {
     pub host: Host,
     /// The UDP port.
     pub port: u16,
-    /// The server's identity key, when a join code or a link carries it:
-    /// the trust anchor.
-    pub key: Option<PublicKey>,
+    /// The server's identity key, when something names it: a join code or
+    /// a link by its hash, the data directory of `--local` whole. The
+    /// trust anchor.
+    pub key: Option<NamedKey>,
     /// The secret of the join code, when the code or the link has one.
     pub join_code: Option<JoinCode>,
 }

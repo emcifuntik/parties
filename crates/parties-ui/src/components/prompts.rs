@@ -304,7 +304,7 @@ fn code_box_height(code: &NewJoinCode) -> f32 {
 }
 
 /// The join code the party menu created: shown once, whole, with the way
-/// to hand it over. The code holds the party's address and key, so there
+/// to hand it over. The code names the party's address and key, so there
 /// is nothing else to send along.
 fn join_code(
     tokens: &Tokens,
@@ -356,11 +356,14 @@ fn join_code(
             Row::new()
                 .height(17.0)
                 .align_items(Alignment::Center)
-                .child(text(
-                    TextRole::Detail,
-                    tokens.text_muted,
-                    "Shown once. It holds the party's address and key: send nothing else.",
-                )),
+                .child(
+                    text(
+                        TextRole::Detail,
+                        tokens.text_muted,
+                        "Shown once. It names the party's address and key: send nothing else.",
+                    )
+                    .id("prompt-code-hint"),
+                ),
         )
         .child(Spacer::new().height(13.0))
         .child(

@@ -5,7 +5,7 @@
 use core::time::Duration;
 
 use parties_identity::handshake::{KdfError, KdfParamsError};
-use parties_identity::{Fingerprint, PublicKey, SixWords};
+use parties_identity::{Fingerprint, KeyHash, PublicKey, SixWords};
 use parties_perm::{Permissions, Rule};
 use parties_proto::codes::StreamResetCode;
 use parties_proto::limits::RateClass;
@@ -199,6 +199,46 @@ fn rule_of(rule: i32) -> Option<Rule> {
     })
 }
 
+/// How the key a server must present is named
+/// (`docs/rust-rewrite/04-connection-security.md` section 4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NamedKey {
+    /// The whole key: the pin of a party's record, or a key the caller
+    /// vouches for ([`ServerRef::with_server_key`](crate::ServerRef::with_server_key)).
+    Key(PublicKey),
+    /// The 128-bit hash of the key: what a join code, or its link, carries
+    /// ([`ServerRef::link`](crate::ServerRef::link)). A server is the one
+    /// named exactly when its key has this hash.
+    Hash(KeyHash),
+}
+
+impl NamedKey {
+    /// Whether `key` is the key that is named.
+    #[must_use]
+    pub fn is(&self, key: &PublicKey) -> bool {
+        match self {
+            Self::Key(named) => named == key,
+            Self::Hash(hash) => hash.matches(key),
+        }
+    }
+
+    /// The key, when it is named whole.
+    #[must_use]
+    pub const fn key(&self) -> Option<&PublicKey> {
+        match self {
+            Self::Key(key) => Some(key),
+            Self::Hash(_) => None,
+        }
+    }
+
+    /// The fingerprint of the key, when it is named whole: a hash names a
+    /// key and does not say what its fingerprint is.
+    #[must_use]
+    pub fn fingerprint(&self) -> Option<Fingerprint> {
+        self.key().map(PublicKey::fingerprint)
+    }
+}
+
 /// A server presented another key than the one the client trusts
 /// (`docs/rust-rewrite/04-connection-security.md` section 4). There is no
 /// way to go on from here in the connect path: trusting the new key is a
@@ -206,8 +246,9 @@ fn rule_of(rule: i32) -> Option<Rule> {
 /// ([`parties_store::Store::repin_party`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeyChange {
-    /// The key the client trusts.
-    pub pinned_key: PublicKey,
+    /// The key the client trusts: the whole key of a pin or of a caller
+    /// who vouched for one, or the hash a join code names it by.
+    pub trusted: NamedKey,
     /// The key the server presented.
     pub presented_key: PublicKey,
     /// Since when the pinned key is trusted, when the pin is on record.
@@ -225,10 +266,19 @@ impl KeyChange {
         self.pinned_at.is_none()
     }
 
-    /// The fingerprint of the key the client trusts.
+    /// The key the client trusts, when it knows it whole: always for a pin
+    /// on record. `None` for the key of a join code, of which the code
+    /// holds the hash.
     #[must_use]
-    pub fn pinned(&self) -> Fingerprint {
-        self.pinned_key.fingerprint()
+    pub const fn pinned_key(&self) -> Option<&PublicKey> {
+        self.trusted.key()
+    }
+
+    /// The fingerprint of the key the client trusts, when it knows the key
+    /// whole.
+    #[must_use]
+    pub fn pinned(&self) -> Option<Fingerprint> {
+        self.trusted.fingerprint()
     }
 
     /// The fingerprint of the key the server presented.
@@ -237,10 +287,11 @@ impl KeyChange {
         self.presented_key.fingerprint()
     }
 
-    /// The six words of the key the client trusts.
+    /// The six words of the key the client trusts, when it knows the key
+    /// whole.
     #[must_use]
-    pub fn pinned_words(&self) -> SixWords {
-        self.pinned().words()
+    pub fn pinned_words(&self) -> Option<SixWords> {
+        self.pinned().map(|fingerprint| fingerprint.words())
     }
 
     /// The six words of the key the server presented.
@@ -279,20 +330,21 @@ pub enum ConnectError {
     #[error(transparent)]
     Unreachable(parties_transport::ConnectError),
     /// The server presented another key than the trusted one: the pin of
-    /// the party's record, or the key of the join code the user was handed
-    /// ([`KeyChange::came_with_the_code`]). Nothing was sent to it: the
-    /// check is part of the TLS handshake.
+    /// the party's record, or the key the join code the user was handed
+    /// names by its hash ([`KeyChange::came_with_the_code`]). Nothing was
+    /// sent to it: the check is part of the TLS handshake.
     #[error("the server presented another key than the trusted one")]
     KeyChanged(KeyChange),
     /// A join code (or its link) names another key than the one pinned
-    /// for the party at that address. Nothing was sent. The two keys were
-    /// compared whole; the fingerprints are for showing them.
+    /// for the party at that address. Nothing was sent. The pinned key was
+    /// held against what the code names, its hash or the whole key; the
+    /// fingerprint is for showing the pin.
     #[error("the link names another key than the one trusted for this address")]
     LinkContradictsPin {
         /// The fingerprint of the key the client trusts.
         pinned: Fingerprint,
-        /// The fingerprint of the key the link names.
-        link: Fingerprint,
+        /// The key the link names, as it names it.
+        link: NamedKey,
     },
     /// The server refused the sign-in. After
     /// [`Refusal::JoinRequired`] the caller asks for a join code or the

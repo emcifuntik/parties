@@ -114,7 +114,7 @@ pub(crate) fn qr_code(tokens: &Tokens, data: &str, size: f32) -> Stack {
 mod tests {
     use super::*;
 
-    const LINK: &str = "parties://night.example.org:7800/j/7KQ2M-9X01T#k=5E7A91C24D3F08B1";
+    const LINK: &str = "parties://night.example.org:7800/j/7KQ2M-9X01T#h=uwl8jNWgdnlHzw-g8k9uyw";
 
     #[test]
     fn a_link_becomes_a_square_of_modules_with_its_three_finders() {

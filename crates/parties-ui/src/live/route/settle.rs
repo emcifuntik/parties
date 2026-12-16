@@ -34,9 +34,9 @@ const fn first_page(kind: PageKind) -> Page {
 
 /// A join code right after it was created, as the window shows it this
 /// once. The party answers with the whole code: its address as its host
-/// configured it, its key and the secret. A code that is none, or that
-/// names another key than the party of the session has, is not shown: it
-/// would lead a new person somewhere else.
+/// configured it, the hash of its key and the secret. A code that is
+/// none, or that names another key than the party of the session has, is
+/// not shown: it would lead a new person somewhere else.
 fn new_code(
     data: &PartyData,
     pages: &mut PartyPages,
@@ -46,11 +46,11 @@ fn new_code(
     let record = result.join_code.as_ref()?;
     let whole = JoinLink::parse_code(&result.code)
         .ok()
-        .filter(|code| *code.server_key() == data.server_key && code.join_code().is_some())?;
+        .filter(|code| code.key_hash().matches(&data.server_key) && code.join_code().is_some())?;
     let expires_ms = i64::try_from(record.expires_at_ms).unwrap_or(i64::MAX);
     Some(NewJoinCode {
         id: pages.handles.of(record.id),
-        code: whole.to_code_compact().as_str().to_owned(),
+        code: whole.to_code().as_str().to_owned(),
         link: whole.to_uri().as_str().to_owned(),
         role: RoleId(
             record
@@ -268,7 +268,13 @@ fn key_changed(name: String, address: String, change: &KeyChange) -> TrustDialog
         party_name: name,
         address,
         kind: TrustKind::KeyChanged {
-            known: change.pinned_words().to_string(),
+            // A pin on record is a whole key, and has its words. The key
+            // of a join code is known by its hash and has none here: that
+            // case is told in the join dialog, without this one.
+            known: change
+                .pinned_words()
+                .map(|words| words.to_string())
+                .unwrap_or_default(),
             trusted_since: change
                 .pinned_at
                 .map(|pinned| text::date(pinned.unix_millis()))

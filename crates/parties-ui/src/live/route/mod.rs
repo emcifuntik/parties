@@ -365,7 +365,7 @@ fn open_join(view: &mut ViewState, sources: &Sources, code: String) {
 }
 
 /// "Join" of the join dialog: connect to the party its code names, with
-/// the key of the code as the key the server must present and the secret
+/// the hash of the code as what the server's key must have and the secret
 /// of the code as what admits.
 fn continue_join(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
     if view.joining {

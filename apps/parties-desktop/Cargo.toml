@@ -8,11 +8,12 @@ license.workspace = true
 publish.workspace = true
 
 # A platform shell (docs/rust-rewrite/08-client-design.md section 1: "the
-# shell knows the operating system"). Three things it needs have no safe
+# shell knows the operating system"). Four things it needs have no safe
 # wrapper: the state of a key while another program has the focus,
-# showing or hiding its own window, and keeping the window of a popped-out
-# stream above the others, without the focus and in proportion. They are a
-# handful of Win32 calls in
+# showing or hiding its own window, the memory the system counts as the
+# process's own, and keeping the window of a popped-out stream above the
+# others, without the focus and in proportion. They are a handful of
+# Win32 calls in
 # `src/os/windows/win32.rs`, the only module that allows `unsafe`; so the
 # crate cannot take the workspace table, which forbids it. Its own table
 # denies `unsafe` everywhere else, keeps the rest of the workspace rules, and
@@ -106,9 +107,10 @@ cap = { version = "0.1", optional = true }
 # hook that keeps it from taking the focus when it opens, its place above
 # the other windows, and (`Win32_UI_Shell`, the subclassing helpers of
 # comctl32) the procedure that keeps its proportions while an edge is
-# dragged.
+# dragged; and (`Win32_System_ProcessStatus`) the memory of the process,
+# for the diagnostics overlay.
 # The version is one the workspace already resolves to.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_Pipes", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_Pipes", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # The registry through a safe interface (MIT OR Apache-2.0, by Microsoft):
 # the per-user autostart entry and the `parties://` link handler.
 windows-registry = "0.6"

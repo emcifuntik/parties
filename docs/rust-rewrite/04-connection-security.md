@@ -125,22 +125,30 @@ sends no server name either, because in this mode a name means nothing.
 
 How a pin is obtained, in order of preference:
 
-1. **From a join code.** A join code holds the address of its server, the
-   server's whole key (256 bits, not a hash of it) and, usually, the secret
-   that admits ([13](13-profiles-access-and-hardware-keys.md) section 5). The
-   same data has a second spelling, the link
-   `parties://host:port/j/<secret>#k=<server key>`, which is what a QR code
-   holds: the key travels in the fragment, written as unpadded base64url (43
-   characters), the port is always present, and a link without `/j/<secret>`
-   only names and pins a server, as a code without a secret does. This is
-   the way to join and gives authenticated first contact: the server must
-   present the key of the code in the TLS handshake, so a server with another
-   key is refused before anything was sent to it, the secret of the code
-   included, and the user is told that it was the key. Nothing shorter than
-   the key takes part: to pass, an attacker has to hold the private key of
-   that key (about 2^126 work against Ed25519), and there is no hash to
-   search a second key for. The exact grammar is the `join` module of
-   `parties-identity`.
+1. **From a join code.** A join code holds the address of its server, a
+   128-bit hash of the server's key (owner's decision of 2026-12-16, D-34;
+   the first 16 bytes of
+   `SHA-256("parties-join-key-hash-v1" || 0x00 || public key)`) and,
+   usually, the secret that admits
+   ([13](13-profiles-access-and-hardware-keys.md) section 5). The same data
+   has a second spelling, the link
+   `parties://host:port/j/<secret>#h=<key hash>`, which is what a QR code
+   holds: the hash travels in the fragment, written as unpadded base64url
+   (22 characters), the port is always present, and a link without
+   `/j/<secret>` only names a server and its key, as a code without a secret
+   does. A link may carry the whole key in place of the hash
+   (`#k=<server key>`, 43 characters); the client takes its hash and goes
+   on in the same way. This is the way to join and gives authenticated
+   first contact: in the TLS handshake the client accepts exactly a server
+   whose key has the hash of the code, so a server with another key is
+   refused before anything was sent to it, the secret of the code included,
+   and the user is told that it was the key. The key that passed is then
+   pinned whole, and from then on the pin decides: a later key that is not
+   the pinned one is a key change even if a code names it, and a rotation
+   statement is followed from a pin, never from a hash. To pass, an
+   attacker needs a key of their own with the same 128 bits: a second
+   preimage, about 2^128 work for one code. The exact grammar is the `join`
+   module of `parties-identity`.
 2. **From a previous connection** (the stored pin).
 3. **Confirmed by the user.** When neither exists, the client finishes the
    handshake, sends nothing, and shows the server's six words with the choice

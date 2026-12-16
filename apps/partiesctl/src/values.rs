@@ -7,7 +7,8 @@
 
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use parties_identity::join::code::MIN_CODE_SYMBOLS;
+use parties_core::NamedKey;
+use parties_identity::join::code::{CodeError, MIN_CODE_LEN, ReadError};
 use parties_identity::{Host, JoinCode, JoinLink, PublicKey};
 use parties_perm::{CATALOGUE, Permissions};
 use parties_proto::v2;
@@ -27,9 +28,10 @@ pub const MAX_TIMEOUT_SECONDS: u32 = 28 * 24 * 3600;
 ///
 /// | Form | Meaning |
 /// |---|---|
-/// | `1XXXX-XXXXX-...` | A join code: where the server is, its key (the trust anchor) and, usually, the secret of a first contact |
-/// | `parties://host:port#k=<key>` | A link with the server's key: the key is the trust anchor |
-/// | `parties://host:port/j/<secret>#k=<key>` | The link of a join code: the same as the code |
+/// | A join code: 32 characters or more of `A-Z a-z 0-9 - _` | Where the server is, the hash of its key (the trust anchor) and, usually, the secret of a first contact |
+/// | `parties://host:port#h=<key hash>` | A link with the hash of the server's key: the key with that hash is the trust anchor |
+/// | `parties://host:port/j/<secret>#h=<key hash>` | The link of a join code: the same as the code |
+/// | `parties://host:port#k=<key>` | A link written by hand with the whole key: read as the hash of that key |
 /// | `parties://host[:port]`, `host[:port]` | No key: the server must be pinned from an earlier run, or `--trust-on-first-use` is needed |
 ///
 /// The port is 7800 where the form allows leaving it out. An IPv6 address is
@@ -41,12 +43,13 @@ pub const MAX_TIMEOUT_SECONDS: u32 = 28 * 24 * 3600;
 /// a join code.
 pub fn server(text: &str) -> Result<ServerAddress, String> {
     let text = text.trim();
-    // A join code has neither a dot nor a colon, and is longer than a name
-    // without a dot can be: no address is taken for one. What looks like a
-    // code and is none is told as that, so that a typing mistake in a
-    // code is not called a bad address.
+    // A join code has neither a dot nor a colon, and its check lets no
+    // address pass for one. What looks like a code and is none is told as
+    // that, so that a typing mistake in a code is not called a bad
+    // address.
     match JoinLink::parse_code(text) {
         Ok(code) => return Ok(server_of(&code)),
+        Err(CodeError::EarlierForm) => return Err(EARLIER_FORM.to_owned()),
         Err(error) if looks_like_a_code(text) => {
             return Err(format!("not a join code: {error}"));
         }
@@ -93,22 +96,37 @@ pub fn server_of(code: &JoinLink) -> ServerAddress {
     ServerAddress {
         host: code.host().clone(),
         port: code.port(),
-        key: Some(*code.server_key()),
+        key: Some(NamedKey::Hash(*code.key_hash())),
         join_code: code.join_code().cloned(),
     }
 }
 
+/// What a join code of the form before this one is told: Crockford's
+/// Base32 in groups of five, with the whole key.
+const EARLIER_FORM: &str = "not a join code: this is a join code of the earlier form (1XXXX-XXXXX-...), which is no longer read; ask for a new one";
+
+/// What the ten characters that were a join code once are told.
+const SHORT_FORM: &str = "not a join code: this is the short code of an older version (XXXXX-XXXXX); a join code now holds the server's address and the hash of its key too; ask for a new one";
+
 /// Whether a text is meant as a join code rather than as an address: it
-/// has the length of one and nothing an address is written with.
+/// has the length of one, nothing an address is written with, and a
+/// capital letter or an underscore, which a host name is not written
+/// with. (A code of the shortest length without either is one in some
+/// thirty million.)
 fn looks_like_a_code(text: &str) -> bool {
-    let symbols = text
+    let of_a_code =
+        |character: char| character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '=');
+    let characters = text
         .chars()
-        .filter(|character| *character != '-' && !character.is_whitespace())
+        .filter(|character| !character.is_whitespace())
         .count();
-    symbols >= MIN_CODE_SYMBOLS
-        && text.chars().all(|character| {
-            character.is_ascii_alphanumeric() || character == '-' || character.is_whitespace()
-        })
+    characters >= MIN_CODE_LEN
+        && text
+            .chars()
+            .all(|character| of_a_code(character) || character.is_whitespace())
+        && text
+            .chars()
+            .any(|character| character.is_ascii_uppercase() || character == '_')
 }
 
 /// Reads the join code of `--join-code`, of `PARTIESCTL_JOIN_CODE` or of
@@ -120,9 +138,12 @@ fn looks_like_a_code(text: &str) -> bool {
 /// A sentence for the user. It does not repeat the text.
 pub fn join_code(text: &str) -> Result<JoinLink, String> {
     let code = JoinLink::read(text).map_err(|error| {
-        // Ten characters were a join code once.
+        // Ten characters were a join code once, and after them one in
+        // Base32 with the whole key.
         if JoinCode::parse(text.trim()).is_ok() {
-            "not a join code: this is the short code of an older version; a join code now holds the server's address and key too, and starts with 1".to_owned()
+            SHORT_FORM.to_owned()
+        } else if error == ReadError::Code(CodeError::EarlierForm) {
+            EARLIER_FORM.to_owned()
         } else {
             format!("not a join code: {error}")
         }
@@ -496,22 +517,107 @@ mod tests {
         SigningKey::from_seed(&[7; 32]).public_key()
     }
 
+    /// The key of [`key`], as a code or a link names it.
+    fn named() -> Option<NamedKey> {
+        Some(NamedKey::Hash(parties_identity::KeyHash::of(&key())))
+    }
+
     #[test]
     fn a_link_with_a_key_names_the_trust_anchor() {
-        let read = server(&format!("parties://voice.example.org:7800#k={}", key())).expect("read");
-        assert_eq!(read.host.name(), Some("voice.example.org"));
-        assert_eq!(read.port, 7800);
-        assert_eq!(read.key, Some(key()));
-        assert_eq!(read.join_code, None);
+        // With the hash, as a link is written; and with the whole key, as
+        // an operator writes one by hand.
+        let hash = parties_identity::KeyHash::of(&key());
+        for fragment in [format!("h={hash}"), format!("k={}", key())] {
+            let read =
+                server(&format!("parties://voice.example.org:7800#{fragment}")).expect("read");
+            assert_eq!(read.host.name(), Some("voice.example.org"));
+            assert_eq!(read.port, 7800);
+            assert_eq!(read.key, named());
+            assert_eq!(read.join_code, None);
+        }
 
         let read =
             server(&format!("parties://[::1]:7801/j/7KQ2M-9X01T#k={}", key())).expect("read");
         assert_eq!(read.port, 7801);
-        assert_eq!(read.key, Some(key()));
+        assert_eq!(read.key, named());
         assert_eq!(
             read.join_code.map(|code| code.expose().to_string()),
             Some("7KQ2M-9X01T".to_owned())
         );
+    }
+
+    /// A join code of today: the server of [`key`] at 192.0.2.7, port
+    /// 7800, with a secret.
+    const CODE: &str = "EcAAAgceeDzuKiegDrAcptcE_4CYxRkqnRqYeycAuyr-";
+
+    /// The same in the form before: Base32 in groups, with the whole key.
+    const EARLIER: &str = "17000-0G73S-W3SVH-A4YG0-XEMJK-CCFH9-RMGAQ-VTN0Y-RK5V2-ZK5A7-ETQBX-FKVJ9-11XTK-92H3D-4B0KN-W9XT";
+
+    #[test]
+    fn a_join_code_is_read_and_what_is_none_is_told_for_what_it_is() {
+        // As it is handed on, and as a message wrapped and padded it.
+        for text in [
+            CODE.to_owned(),
+            format!("{}\n{}==", &CODE[..20], &CODE[20..]),
+        ] {
+            let read = server(&text).expect("a join code");
+            assert_eq!(read.host.to_string(), "192.0.2.7");
+            assert_eq!(read.port, 7800);
+            assert_eq!(read.key, named());
+            assert!(read.join_code.is_some());
+            assert_eq!(join_code(&text).map(|code| server_of(&code)), Ok(read));
+        }
+        // Case is part of a code: in lower case it is none, and is told
+        // as a mistyped code where it still looks like one.
+        let mut mistyped = CODE.to_owned();
+        mistyped.replace_range(10..11, "x");
+        for read in [
+            server(&mistyped),
+            join_code(&mistyped).map(|_| unreachable!()),
+        ] {
+            let error = read.expect_err("a mistyped code");
+            assert!(error.starts_with("not a join code: "), "{error}");
+            assert!(error.contains("typing mistake"), "{error}");
+            assert!(!error.contains(&mistyped[..11]), "{error}");
+        }
+
+        // The form before this one, in the spellings it was read in: told
+        // for what it is, by both readers, without being repeated.
+        for text in [
+            EARLIER.to_owned(),
+            EARLIER.to_ascii_lowercase(),
+            EARLIER.replace('-', ""),
+        ] {
+            for read in [server(&text), join_code(&text).map(|_| unreachable!())] {
+                let error = read.expect_err("an earlier form");
+                assert_eq!(error, EARLIER_FORM);
+                assert!(error.contains("earlier form") && error.contains("ask for a new one"));
+                assert!(!error.contains("W3SVH"));
+            }
+        }
+        // The ten characters of before that: told by the reader of join
+        // codes. As a server they are a host name, as they always were.
+        let error = join_code("7KQ2M-9X01T").expect_err("the short code");
+        assert_eq!(error, SHORT_FORM);
+        assert!(error.contains("older version") && error.contains("ask for a new one"));
+        assert!(!error.contains("7KQ2M"));
+    }
+
+    #[test]
+    fn a_long_name_without_a_dot_is_an_address_and_not_a_mistyped_code() {
+        // As long as a join code, of its characters, and written as host
+        // names are: in lower case.
+        let name = "media-relay-of-the-night-shift-in-the-cellar";
+        assert!(name.len() >= MIN_CODE_LEN);
+        let read = server(name).expect("a host name");
+        assert_eq!(read.host.name(), Some(name));
+        assert_eq!(read.key, None);
+        assert!(!looks_like_a_code(name));
+        assert!(looks_like_a_code(CODE));
+        assert!(!looks_like_a_code(&CODE[..MIN_CODE_LEN - 1]));
+        assert!(!looks_like_a_code(
+            "voice.example.org:7800/EcAAAgceeDzuKiegDrAcptcE"
+        ));
     }
 
     #[test]
@@ -549,6 +655,7 @@ mod tests {
             "parties://voice.example.org/invite/7KQ2M-9X01T",
             "parties://voice.example.org/j/SECRETCODE-TOO-LONG",
             "parties://voice.example.org:7800#k=notakey",
+            "parties://voice.example.org:7800#h=notahash",
             "parties://voice.example.org#k=AAAA",
             "0.0.0.0:7800",
         ] {

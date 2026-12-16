@@ -10,8 +10,8 @@
 //! | 5 | Refused by the server: a status other than OK, with the missing permissions |
 //! | 6 | No answer: the connection was lost or timed out. Whether the request was carried out is not known |
 
-use parties_core::RequestError;
-use parties_identity::{Fingerprint, SixWords};
+use parties_core::{NamedKey, RequestError};
+use parties_identity::{Fingerprint, KeyHash, SixWords};
 use serde_json::{Map, Value, json};
 use thiserror::Error;
 
@@ -57,12 +57,23 @@ pub enum TrustFailure {
         /// The six words of the key the server presented.
         presented_words: SixWords,
     },
+    /// The server presented another key than the one a join code, or its
+    /// link, names by its hash: the client never held that key, and has
+    /// no fingerprint of it to show.
+    NotTheNamedKey {
+        /// The hash by which the code names the key.
+        named: KeyHash,
+        /// The fingerprint of the key the server presented.
+        presented: Fingerprint,
+        /// The six words of the key the server presented.
+        presented_words: SixWords,
+    },
     /// The link names another key than the one on record for the address.
     Contradiction {
         /// The fingerprint of the key on record.
         trusted: Fingerprint,
-        /// The fingerprint of the key the link names.
-        link: Fingerprint,
+        /// The key the link names, as it names it.
+        link: NamedKey,
     },
     /// `--local`: the server that answers on loopback presented another
     /// key than the one the data directory records. The local token was
@@ -282,11 +293,26 @@ fn trust_text(failure: &TrustFailure) -> String {
              \x20            {presented}\n\
              Either this is not the server it claims to be, or its key was replaced. Ask its operator."
         ),
+        TrustFailure::NotTheNamedKey {
+            named,
+            presented,
+            presented_words,
+        } => format!(
+            "error: the server presented another key than the one the join code names, and nothing was sent to it.\n\
+             \x20 The code:  key hash {named}\n\
+             \x20 Presented: {presented_words}\n\
+             \x20            {presented}\n\
+             Either this is not the server the code was made for, or its key was replaced since. Ask for a new join code."
+        ),
         TrustFailure::Contradiction { trusted, link } => format!(
             "error: the link names another key than the one on record for this address, and nothing was sent.\n\
              \x20 On record: {trusted}\n\
              \x20 The link:  {link}\n\
-             One of the two is wrong. Ask the server's operator which."
+             One of the two is wrong. Ask the server's operator which.",
+            link = match link {
+                NamedKey::Key(key) => key.fingerprint().to_string(),
+                NamedKey::Hash(hash) => format!("key hash {hash}"),
+            }
         ),
         TrustFailure::LocalMismatch {
             address,
@@ -325,10 +351,30 @@ fn trust_json(failure: &TrustFailure, error: &mut Map<String, Value>) {
             error.insert("fingerprint".to_owned(), json!(presented.to_string()));
             error.insert("words".to_owned(), json!(presented_words.to_string()));
         }
+        TrustFailure::NotTheNamedKey {
+            named,
+            presented,
+            presented_words,
+        } => {
+            error.insert("reason".to_owned(), json!("not_the_named_key"));
+            error.insert("named_key_hash".to_owned(), json!(named.to_string()));
+            error.insert("fingerprint".to_owned(), json!(presented.to_string()));
+            error.insert("words".to_owned(), json!(presented_words.to_string()));
+        }
         TrustFailure::Contradiction { trusted, link } => {
             error.insert("reason".to_owned(), json!("link_contradicts_record"));
             error.insert("trusted_fingerprint".to_owned(), json!(trusted.to_string()));
-            error.insert("fingerprint".to_owned(), json!(link.to_string()));
+            match link {
+                NamedKey::Key(key) => {
+                    error.insert(
+                        "fingerprint".to_owned(),
+                        json!(key.fingerprint().to_string()),
+                    );
+                }
+                NamedKey::Hash(hash) => {
+                    error.insert("named_key_hash".to_owned(), json!(hash.to_string()));
+                }
+            }
         }
         TrustFailure::LocalMismatch {
             address,
@@ -441,7 +487,7 @@ mod tests {
         assert_eq!(
             CtlError::Trust(TrustFailure::Contradiction {
                 trusted: fingerprint,
-                link: fingerprint
+                link: NamedKey::Key(SigningKey::from_seed(&[1; 32]).public_key())
             })
             .exit_code(),
             4
@@ -595,6 +641,44 @@ mod tests {
         assert_eq!(
             changed.json()["error"]["trusted_fingerprint"],
             key.fingerprint().to_string()
+        );
+
+        // The key of a join code is known by its hash: that is what is
+        // shown, with the key that was presented.
+        let named = KeyHash::of(&key.public_key());
+        let not_named = CtlError::Trust(TrustFailure::NotTheNamedKey {
+            named,
+            presented: other.fingerprint(),
+            presented_words: other.fingerprint().words(),
+        });
+        let text = not_named.human();
+        assert!(text.contains("another key than the one the join code names"));
+        assert!(text.contains("nothing was sent"));
+        assert!(text.contains(&format!("key hash {named}")));
+        assert!(text.contains(&other.fingerprint().words().to_string()));
+        assert_eq!(not_named.exit_code(), 4);
+        let json = not_named.json();
+        assert_eq!(json["error"]["kind"], "trust");
+        assert_eq!(json["error"]["reason"], "not_the_named_key");
+        assert_eq!(json["error"]["named_key_hash"], named.to_string());
+        assert_eq!(
+            json["error"]["fingerprint"],
+            other.fingerprint().to_string()
+        );
+        assert!(json["error"].get("trusted_fingerprint").is_none());
+
+        let contradiction = CtlError::Trust(TrustFailure::Contradiction {
+            trusted: other.fingerprint(),
+            link: NamedKey::Hash(named),
+        });
+        assert!(
+            contradiction
+                .human()
+                .contains(&format!("The link:  key hash {named}"))
+        );
+        assert_eq!(
+            contradiction.json()["error"]["named_key_hash"],
+            named.to_string()
         );
     }
 }

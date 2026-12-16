@@ -243,7 +243,7 @@ impl TestServer {
     pub fn link(&self, code: &str) -> String {
         let code = JoinLink::read(code).expect("a join code");
         assert_eq!(code.port(), self.address.port());
-        assert_eq!(code.server_key(), &self.key.public_key());
+        assert!(code.key_hash().matches(&self.key.public_key()));
         code.to_uri().as_str().to_owned()
     }
 

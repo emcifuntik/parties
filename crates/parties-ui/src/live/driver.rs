@@ -2771,7 +2771,7 @@ pub(super) async fn keep_lookup(shared: Arc<Shared>, model: ShellModel) {
                         asked = None;
                         continue;
                     }
-                    answer = lookups.ask(lookup.address.clone(), lookup.key) => answer,
+                    answer = lookups.ask(lookup.address.clone(), None) => answer,
                 };
                 // Why nothing answered is not the user's concern here: the
                 // line says that nothing did, and they may still connect.

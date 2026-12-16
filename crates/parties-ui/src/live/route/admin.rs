@@ -482,7 +482,7 @@ pub(super) fn route(
         AdminCommand::MoveRole { up } => move_role(view, data, party, session, up),
         AdminCommand::CopyPartyAddress => copy(data.address.to_string(), "Address copied"),
         AdminCommand::CopyNewJoinCode => new_code(view)
-            .map(|code| copy(code.grouped(), "Join code copied"))
+            .map(|code| copy(code.code.clone(), "Join code copied"))
             .unwrap_or_default(),
         AdminCommand::CopyJoinLink => new_code(view)
             .map(|code| copy(code.link.clone(), "Join link copied"))

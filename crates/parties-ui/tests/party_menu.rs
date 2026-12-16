@@ -11,7 +11,8 @@ use parties_ui::{
         self, CHANNEL_CLIPS, CHANNEL_GENERAL, NIGHT_SHIFT, Pictures, ROOM_GENERAL, ROOM_LATE_NIGHT,
     },
     model::{
-        AdminChannel, AuditPart, CenterView, ConfirmAction, PartySettingsPage, Prompt, UserId, View,
+        AdminChannel, AuditPart, CenterView, ConfirmAction, NewJoinCode, PartySettingsPage, Prompt,
+        UserId, View,
     },
 };
 
@@ -130,6 +131,83 @@ fn a_member_leaves_the_party_after_a_question() {
     assert_eq!(shell.model.snapshot().prompt, None);
 }
 
+/// Where the dialog of a new join code stands when its code takes two
+/// lines, and how much taller a line makes it.
+const PROMPT_OF_TWO_LINES: (f32, f32, f32, f32) = (500.0, 266.0, 440.0, 328.0);
+const CODE_LINE: f32 = 18.0;
+
+/// The dialog of a new join code over the party, for `code`.
+fn code_prompt(code: &str) -> Harness {
+    let mut state = fixtures::glass_shell(&Pictures::none());
+    state.prompt = Some(Prompt::JoinCode(NewJoinCode {
+        id: 7,
+        code: code.to_owned(),
+        link: String::new(),
+        role: fixtures::ROLE_MEMBER,
+        expires: "24 hours".to_owned(),
+        note: String::new(),
+        validity: NewJoinCode::validity_text(1, "until 11 Nov 2026 21:40"),
+    }));
+    Harness::with(state)
+}
+
+/// A code has no groups: the dialog lays it out in the code face on as
+/// many lines as it needs, and is as tall as they make it. With the code
+/// of an IPv4 address, and with the code of a host name of 63 characters.
+#[test]
+fn the_dialog_of_a_new_code_is_as_tall_as_its_code() {
+    for (code, lines, longest) in [
+        (
+            // 192.0.2.7:7800 with a secret: 44 characters.
+            "EcAAAgceeDzuKiegDrAcptcE_4CYxRkqnRqYeycAuyr-",
+            2,
+            22,
+        ),
+        (
+            // A host name of 63 characters with a secret: 103 characters.
+            "FT8CQs40aQ0AwSQ4WQCQ8BFNiQc5JOVYhMeRIhdNiRMdEQSQIcBEAJMRFKURcAw8sQeeDzuKiegDrAcptcE_4CYxRkqnRqYeycAsMRA",
+            4,
+            26,
+        ),
+    ] {
+        let mut shell = code_prompt(code);
+        let Some(Prompt::JoinCode(shown)) = shell.model.snapshot().prompt else {
+            panic!("the dialog shows the code");
+        };
+        let text = shown.lines();
+        assert_eq!(text.len(), lines);
+        assert_eq!(text.iter().map(String::len).max(), Some(longest));
+        assert_eq!(text.concat(), code);
+
+        // The box is as tall as its lines, and the dialog as tall as the
+        // box makes it, around the same middle.
+        let more = (lines - 2) as f32 * CODE_LINE;
+        let (x, y, width, height) = shell.bounds("prompt");
+        assert_eq!((x, width), (PROMPT_OF_TWO_LINES.0, PROMPT_OF_TWO_LINES.2));
+        assert!(close(height, PROMPT_OF_TWO_LINES.3 + more), "{height}");
+        assert!(close(y, PROMPT_OF_TWO_LINES.1 - more / 2.0), "{y}");
+        let (box_x, box_y, box_width, box_height) = shell.bounds("prompt-code");
+        assert!(close(box_height, lines as f32 * CODE_LINE + 28.0));
+        // Every line is in the box, whole, and under the one before it.
+        let mut bottom = box_y;
+        for (index, line) in text.iter().enumerate() {
+            let id = format!("prompt-code-line-{index}");
+            assert_eq!(&shell.text(&id), line);
+            let (line_x, line_y, line_width, line_height) = shell.bounds(&id);
+            assert!(
+                line_x >= box_x + 12.0 && line_x + line_width <= box_x + box_width - 12.0,
+                "line {index} of {lines} is {line_width} wide in a box of {box_width}"
+            );
+            assert!(line_y >= bottom, "line {index} starts at {line_y}");
+            bottom = line_y + line_height;
+        }
+        assert!(bottom <= box_y + box_height);
+        // What follows the box is still in the dialog.
+        let (_, validity_y, _, validity_height) = shell.bounds("prompt-code-validity");
+        assert!(validity_y + validity_height <= y + height - 24.0 + 0.5);
+    }
+}
+
 #[test]
 fn the_menu_creates_a_join_code_and_shows_it_once() {
     let mut shell = Harness::new();
@@ -137,20 +215,25 @@ fn the_menu_creates_a_join_code_and_shows_it_once() {
     shell.click("party-menu-code");
 
     // The dialog sits in the middle of the window, a little above it.
-    assert_eq!(shell.bounds("prompt"), (500.0, 248.0, 440.0, 364.0));
+    assert_eq!(shell.bounds("prompt"), PROMPT_OF_TWO_LINES);
     let state = shell.model.snapshot();
     let Some(Prompt::JoinCode(code)) = &state.prompt else {
         panic!("the dialog shows the new code");
     };
     let lines = code.lines();
+    assert_eq!(lines.len(), 2, "a code for a host name of 17 characters");
     assert_eq!(
-        lines.len(),
-        4,
-        "a code for a host name, five groups to a line"
+        lines.concat(),
+        code.code,
+        "the code in one piece, no groups"
     );
     for (index, line) in lines.iter().enumerate() {
         assert_eq!(&shell.text(&format!("prompt-code-line-{index}")), line);
     }
+    assert_eq!(
+        shell.text("prompt-code-hint"),
+        "Shown once. It names the party's address and key: send nothing else."
+    );
     // One button copies the code: there is no link to copy beside it.
     assert!(shell.exists("prompt-copy-code"));
     assert!(!shell.exists("prompt-copy-link"));

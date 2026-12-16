@@ -295,7 +295,7 @@ fn a_single_use_join_code_admits_exactly_one_new_identity() {
     let mark = harness.mark(owner);
     let (record, whole) = harness.create_code(owner, single_use("for Ada"));
     // The answer is the whole code; a login sends its secret alone.
-    assert_eq!(whole.len(), 94, "a name of 17 characters and a secret");
+    assert_eq!(whole.len(), 56, "a name of 17 characters and a secret");
     assert_eq!(whole_code(&whole).host().to_string(), common::PUBLIC_HOST);
     let text = secret_of(&whole);
     assert_eq!(text.len(), 10, "ten symbols, without the separator");

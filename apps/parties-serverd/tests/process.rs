@@ -384,11 +384,11 @@ async fn the_executable_gets_its_owner_and_is_stopped_restarted_backed_up_restor
     process.healthy(&first);
     let code = process.printed_code().expect("the join code is printed");
     let key = server_key(&first.data_dir);
-    // The code is all a person needs: where the server is, its key, and
-    // what admits them.
+    // The code is all a person needs: where the server is, the hash of
+    // its key, and what admits them.
     assert_eq!(code.host().to_string(), "127.0.0.1");
     assert_eq!(code.port(), first.address.port());
-    assert_eq!(code.server_key(), &key);
+    assert!(code.key_hash().matches(&key));
     assert_eq!(
         process
             .stdout
@@ -520,7 +520,7 @@ async fn the_executable_gets_its_owner_and_is_stopped_restarted_backed_up_restor
         .find_map(|line| JoinLink::parse_code(line).ok())
         .expect("the reset prints a join code");
     assert_ne!(new_code, code);
-    assert_eq!(new_code.server_key(), &key);
+    assert!(new_code.key_hash().matches(&key));
     assert_eq!(kept_code(&first.data_dir), Some(new_code.clone()));
     let heir = SigningKey::from_seed(&[12; 32]);
     let mut process = Process::start(&first);
@@ -609,7 +609,7 @@ fn with_a_configured_owner_the_first_start_prints_the_address_code_only() {
         7801,
         "the public port, not the one it listens on"
     );
-    assert_eq!(code.server_key(), &server_key(&setup.data_dir));
+    assert!(code.key_hash().matches(&server_key(&setup.data_dir)));
     assert_eq!(code.join_code(), None, "it admits nobody");
     assert!(process.logged(LOGGED_CODE).is_empty());
     assert!(!setup.data_dir.join("first-join-code.txt").exists());

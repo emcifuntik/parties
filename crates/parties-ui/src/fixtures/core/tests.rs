@@ -246,7 +246,7 @@ fn continuing_refuses_what_is_no_code_and_a_used_code_and_enters_with_a_good_one
     state.switcher.view = View::Home;
     let error = |state: &ShellState| state.join.as_ref().and_then(|dialog| dialog.error.clone());
 
-    state.home.join_code = "1M8K9".to_owned();
+    state.home.join_code = "FRE0g".to_owned();
     core.handle(&mut state, Command::JoinWithCode);
     core.handle(&mut state, Command::ContinueJoin);
     assert_eq!(
@@ -273,9 +273,21 @@ fn continuing_refuses_what_is_no_code_and_a_used_code_and_enters_with_a_good_one
         Some("This code was already used or has expired.")
     );
 
-    // A code that is taken: the client enters the party. The code holds
-    // the party's key, so no key is shown for the user to compare.
+    // Case is part of a code: in lower case it is none.
     state.join.as_mut().expect("still open").code = FIXTURE_JOIN_CODE.to_lowercase();
+    core.handle(&mut state, Command::ContinueJoin);
+    assert_eq!(
+        state.join.as_ref().map(|dialog| dialog.holds.clone()),
+        Some(JoinHolds::Invalid {
+            reason: JoinHolds::TYPING_MISTAKE.to_owned()
+        })
+    );
+
+    // A code that is taken, as a message wrapped it: the client enters
+    // the party. The code names the party's key, so no key is shown for
+    // the user to compare.
+    let (first, second) = FIXTURE_JOIN_CODE.split_at(28);
+    state.join.as_mut().expect("still open").code = format!("{first}\n{second}=");
     core.handle(&mut state, Command::ContinueJoin);
     assert_eq!(state.join, None);
     assert_eq!(state.trust, None);

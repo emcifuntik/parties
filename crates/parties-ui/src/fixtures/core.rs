@@ -1109,19 +1109,20 @@ fn watch_stream(
 
 /// A join code no party of the fixture accepts, to show the refusal: a
 /// whole code as far as the fixture can tell, and a used one.
-pub const REFUSED_JOIN_CODE: &str = "1M8K9-0C79S-8HE06-3SC95-748RF-70000-00000-0DRQY-58WVE-CK68A-17TVC-2TJBP-4B6PR-ABZWY-171TN-46TR1-Y23BD-WYBEN-EK7G";
+pub const REFUSED_JOIN_CODE: &str = "FRE0gYdOURcAw8sSU5EYeeAAAAAAAAC7CXyM1aB2eUfPD6DyT27Lu70U";
 
 /// A join code the fixture takes: the code its Join codes page shows as
 /// just created, as a person is handed it.
-pub const FIXTURE_JOIN_CODE: &str = "1M8K9-0C79S-8HE06-3SC95-748RF-7H6FF-8T9VG-5DRQY-58WVE-CK68A-17TVC-2TJBP-4B6PR-ABZWY-171TN-46TR1-Y23BD-WYBEN-EK7G";
+pub const FIXTURE_JOIN_CODE: &str = "FRE0gYdOURcAw8sSU5EYeeJnvRpO4Fa7CXyM1aB2eUfPD6DyT27LMGiA";
 
-/// The fewest symbols a join code has.
-const MIN_CODE_SYMBOLS: usize = 65;
+/// The fewest characters a join code has.
+const MIN_CODE_LEN: usize = 32;
 
 /// What a text in the join dialog holds, as far as the fixture can tell.
 /// It has no reader of join codes (that is the client core's): it takes
-/// every text that is as long as a code and starts as one for a code of
-/// the fixture party, and a `parties://` link for one too.
+/// every text that is as long as a code and starts as one (with `E` or
+/// `F`, in capitals: case is part of a code) for a code of the fixture
+/// party, and a `parties://` link for one too.
 pub(super) fn holds(text: &str) -> JoinHolds {
     let text = text.trim();
     if text.is_empty() {
@@ -1137,20 +1138,22 @@ pub(super) fn holds(text: &str) -> JoinHolds {
     {
         return party;
     }
-    let symbols = text
+    // White space anywhere is not part of a code, nor is padding at its
+    // end.
+    let characters = text
+        .trim_end_matches('=')
         .chars()
-        .filter(|character| *character != '-' && !character.is_whitespace());
-    if let Some(wrong) = symbols
-        .clone()
-        .position(|character| !character.is_ascii_alphanumeric())
-    {
+        .filter(|character| !character.is_whitespace());
+    if let Some(wrong) = characters.clone().position(|character| {
+        !(character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
+    }) {
         return JoinHolds::Invalid {
             reason: format!("Character {} cannot be part of a join code.", wrong + 1),
         };
     }
-    if symbols.clone().count() < MIN_CODE_SYMBOLS {
+    if characters.clone().count() < MIN_CODE_LEN {
         JoinHolds::Unfinished
-    } else if !text.starts_with('1') {
+    } else if !text.starts_with(['E', 'F']) {
         JoinHolds::Invalid {
             reason: JoinHolds::TYPING_MISTAKE.to_owned(),
         }
@@ -1171,7 +1174,7 @@ fn open_join(state: &mut ShellState, code: String) {
 
 /// The fixture has no party to ask: it refuses a text that is no whole
 /// join code and the one code it knows as used. Every other code is taken:
-/// the code holds the party's key, so nothing is asked about it, and the
+/// the code names the party's key, so nothing is asked about it, and the
 /// client enters the party.
 fn continue_join(state: &mut ShellState) {
     let Some(dialog) = &mut state.join else {

@@ -317,8 +317,10 @@ impl Incoming {
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum ConnectError {
     /// The server presented a key that differs from the pin, and no
-    /// rotation statement leads to it. A hard failure: nothing was sent,
-    /// and there is no way to go on with this connection.
+    /// rotation statement leads to it; or a key that does not have the
+    /// hash a join code names ([`ServerTrust::key_hash`]). A hard failure:
+    /// nothing was sent, and there is no way to go on with this
+    /// connection.
     #[error("the server presented a key that is not the pinned one")]
     PinMismatch {
         /// The key the server presented.
@@ -391,15 +393,17 @@ impl ClientEndpoint {
     /// `trust`, inside the TLS handshake.
     ///
     /// With a pin, a server that presents the pinned key gives
-    /// [`ServerCheck::Trusted`]. With no pin, the TLS handshake completes
-    /// with whatever key the server has and the result is
+    /// [`ServerCheck::Trusted`], and so does, with the hash of a join
+    /// code, a server that presents a key with that hash: the whole key is
+    /// then [`TrustedServer::server_key`]. With no pin, the TLS handshake
+    /// completes with whatever key the server has and the result is
     /// [`ServerCheck::Unknown`]: nothing has been sent, and the caller
     /// shows the key to the user. Nothing is trusted silently.
     ///
     /// # Errors
     ///
     /// [`ConnectError::PinMismatch`] when the server presents another key
-    /// than the pinned one. The client aborts the TLS handshake at the
+    /// than the pinned one, or a key with another hash than the one named. The client aborts the TLS handshake at the
     /// server's certificate, before it has sent a byte of its own. Other
     /// variants for failures of the network and of the negotiation.
     pub async fn connect(

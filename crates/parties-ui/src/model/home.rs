@@ -156,9 +156,9 @@ impl JoinHolds {
         "This code has a typing mistake. Compare it with the one you were given.";
 
     /// The line about the key: the same for every whole code, since a code
-    /// always carries the party's key.
+    /// always names the party's key, by a hash of it.
     pub const KEY_LINE: &'static str =
-        "The party's key is in the code: a server with another key is refused.";
+        "The code names the party's key: a server with another key is refused.";
 
     /// The line under the key line of a code without a secret.
     pub const ADDRESS_ONLY_LINE: &'static str = "This code only says where the party is. It lets you in if you are a member already, or if anyone may join the party.";
@@ -201,8 +201,12 @@ pub enum TrustKind {
 }
 
 /// What the party the join dialog names answered, when it was asked how it
-/// is. Only an answer signed by the key of the code is shown: what anyone
-/// else at that address says is no answer.
+/// is. A name and a count are shown only from an answer a key the client
+/// trusts signed: the pin of a saved party. A join code names its key by a
+/// hash, which no signature can be checked against, so for the code of a
+/// party that is not saved the dialog says that somebody answers and not
+/// who they say they are ([`JoinServer::Answers`]): the key is checked in
+/// the handshake of "Join", before anything is sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JoinServer {
     /// The field names no party yet.
@@ -213,7 +217,10 @@ pub enum JoinServer {
     NotAsked,
     /// The party is being asked.
     Looking,
-    /// The party answers.
+    /// Somebody answers at the address of the code, and nobody vouches
+    /// for what the answer says: nothing of it is shown.
+    Answers,
+    /// The party answers, and its pinned key signed the answer.
     Found {
         name: String,
         /// How many are signed in; `None` when the party keeps that to its
@@ -222,7 +229,8 @@ pub enum JoinServer {
         /// It only admits new members with a join code.
         needs_code: bool,
     },
-    /// No party with the key of the code answers there.
+    /// Nothing answers there; or, at the address of a saved party, nothing
+    /// that its pinned key signed.
     Unreachable,
 }
 

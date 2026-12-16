@@ -108,13 +108,13 @@ async fn sign_in(
     .expect("a client socket");
     let check = tokio::time::timeout(
         STEP,
-        endpoint.connect(address, &ServerTrust::pinned(*server.server_key())),
+        endpoint.connect(address, &ServerTrust::key_hash(*server.key_hash())),
     )
     .await
     .expect("in time")
     .expect("connected");
     let ServerCheck::Trusted(trusted) = check else {
-        panic!("the key is pinned");
+        panic!("the code names the key");
     };
     let info = ClientInfo {
         name: "parties-serverd tests".to_owned(),
@@ -156,7 +156,7 @@ fn the_first_start_makes_a_join_code_that_holds_the_configured_address() {
         7801,
         "the public port, not the one it listens on"
     );
-    assert_eq!(code.server_key(), &key.public_key());
+    assert!(code.key_hash().matches(&key.public_key()));
     assert!(world.owner_code_is_open(&secret(&code)));
     assert!(!world.has_owner());
 

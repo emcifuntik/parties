@@ -13,7 +13,7 @@
 //! | [`fingerprint`] | 04, 4 | [`Fingerprint`] in colon-separated hex, and the [`SixWords`] of a server |
 //! | [`phrase`] | 04, 5.2 | Recovery phrases: [`PhraseV1`] of the C++ client, [`PhraseV2`] (BIP-39), [`import_phrase`] |
 //! | [`handshake`] | 03, 4 | The exporter label, `server_proof`, the user's `signature`, `password_proof` |
-//! | [`join`] | 13, 5; 04, 4 | [`JoinLink`]: a join code, written as a code or as a link; [`JoinCode`], its secret |
+//! | [`join`] | 13, 5; 04, 4 | [`JoinLink`]: a join code, written as a code or as a link; [`JoinCode`], its secret; [`KeyHash`], how it names the server's key |
 //! | [`trust`] | 04, 4 | [`check_pin`] and [`RotationStatement`] |
 //! | [`level`] | 04, 6.3 | The identity level: [`identity_level`], [`search_identity_level`] |
 //! | [`passkey`] | 13, 7.2 | From a passkey's PRF output to the identity key |
@@ -51,19 +51,24 @@
 //!
 //! ```
 //! use parties_identity::handshake::{Exporter, sign_user_auth, verify_user_auth};
-//! use parties_identity::{JoinLink, PhraseV2, PinCheck, SigningKey, check_pin};
+//! use parties_identity::{Host, JoinLink, PhraseV2, PinCheck, SigningKey, check_pin};
 //!
-//! // A server has an identity key and hands out a join link that carries it.
+//! // A server has an identity key and hands out a join code that names it
+//! // by its hash.
 //! let server_key = SigningKey::from_seed(&[1; 32]);
 //! let server = server_key.public_key();
-//! let link = JoinLink::parse(&format!("parties://example.org:7800/j/7KQ2M-9X01T#k={server}"))?;
+//! let secret = "7KQ2M-9X01T".parse()?;
+//! let code = JoinLink::new(Host::parse("example.org")?, 7800, Some(secret), server)?.to_code();
+//! let link = JoinLink::read(&code)?;
 //!
 //! // A user's identity comes from a recovery phrase.
 //! let phrase = PhraseV2::from_entropy(&[0x5a; 16])?;
 //! let user_key = phrase.signing_key();
 //!
-//! // On connecting, the key the server presents must be the pinned one ...
-//! assert_eq!(check_pin(Some(link.server_key()), &server, &[]), PinCheck::Match);
+//! // On first contact the key the server presents must have that hash; it
+//! // becomes the pin, and from then on it must be the pinned one ...
+//! assert!(link.key_hash().matches(&server));
+//! assert_eq!(check_pin(Some(&server), &server, &[]), PinCheck::Match);
 //!
 //! // ... and the login is a signature bound to this connection and server.
 //! let exporter = Exporter::from_bytes([9; 32]);
@@ -91,7 +96,7 @@ pub mod wordlist;
 pub use encoding::LengthError;
 pub use fingerprint::{Fingerprint, FingerprintError, SixWords};
 pub use join::code::{CodeError, ReadError};
-pub use join::{Host, JoinCode, JoinCodeError, JoinLink, LinkError};
+pub use join::{Host, JoinCode, JoinCodeError, JoinLink, KeyHash, LinkError};
 pub use key_link::{LinkKeyError, LinkStatement};
 pub use keys::{InvalidSignature, KeyError, PublicKey, Signature, SigningKey};
 pub use level::{

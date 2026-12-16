@@ -142,7 +142,7 @@ fn join_codes_and_links_do_not_show_the_code() {
         // The public parts are there, so the output is still useful.
         assert!(output.contains("voice.example.org"));
         assert!(output.contains("7800"));
-        assert!(output.contains(&server.to_string()));
+        assert!(output.contains(&parties_identity::KeyHash::of(&server).to_string()));
         assert!(output.contains("JoinCode(..)"));
     }
 

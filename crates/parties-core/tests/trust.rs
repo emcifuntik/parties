@@ -7,9 +7,10 @@ use core::time::Duration;
 use std::sync::Arc;
 
 use parties_core::{
-    Connect, ConnectError, ConnectionState, Engine, HeadlessPlatform, ServerRef, SessionId,
+    Connect, ConnectError, ConnectionState, Engine, HeadlessPlatform, NamedKey, ServerRef,
+    SessionId,
 };
-use parties_identity::JoinCode;
+use parties_identity::{JoinCode, KeyHash};
 use parties_proto::codes::CloseCode;
 use parties_proto::v2::authenticate::JoinCredential;
 use parties_store::{Party, Store};
@@ -189,14 +190,16 @@ async fn a_changed_key_is_refused() {
     let Err(ConnectError::KeyChanged(change)) = refused else {
         panic!("a changed key must be refused, not {refused:?}");
     };
-    assert_eq!(change.pinned(), trusted.key.fingerprint());
+    assert_eq!(change.pinned(), Some(trusted.key.fingerprint()));
     assert_eq!(change.presented(), impostor.key.fingerprint());
-    assert_eq!(change.pinned_key, trusted.key);
+    assert_eq!(change.trusted, NamedKey::Key(trusted.key));
+    assert_eq!(change.pinned_key(), Some(&trusted.key));
     assert_eq!(change.presented_key, impostor.key);
     assert_eq!(change.pinned_at, Some(pin.pinned_at));
+    assert!(!change.came_with_the_code());
     assert_ne!(
-        change.pinned_words().to_string(),
-        change.presented_words().to_string()
+        change.pinned_words().map(|words| words.to_string()),
+        Some(change.presented_words().to_string())
     );
 
     // Nothing was sent to the impostor, the pin stands, there is no
@@ -243,9 +246,24 @@ async fn a_link_to_another_key_than_the_server_has_is_refused() {
     let Err(ConnectError::KeyChanged(change)) = refused else {
         panic!("the server does not hold the key of the link: {refused:?}");
     };
-    assert_eq!(change.pinned_key, named);
+    assert_eq!(change.trusted, NamedKey::Key(named));
     assert_eq!(change.presented_key, server.key);
     assert_eq!(change.pinned_at, None);
+    assert!(server.no_peer());
+    assert!(parties(&client).await.is_empty());
+
+    // The same for a key that is named by its hash, as a join code names
+    // it: nothing is sent, and nothing is kept.
+    let hash = KeyHash::of(&named);
+    let reference = ServerRef::address(server.party_address()).with_key_hash(hash);
+    let refused = soon(client.engine.connect(reference)).await;
+    let Err(ConnectError::KeyChanged(change)) = refused else {
+        panic!("the server's key does not have the hash: {refused:?}");
+    };
+    assert_eq!(change.trusted, NamedKey::Hash(hash));
+    assert_eq!(change.pinned_key(), None);
+    assert_eq!(change.presented_key, server.key);
+    assert!(change.came_with_the_code());
     assert!(server.no_peer());
     assert!(parties(&client).await.is_empty());
 }
@@ -265,7 +283,17 @@ async fn a_link_does_not_overrule_a_pin() {
         panic!("the pin on record stands: {refused:?}");
     };
     assert_eq!(pinned, server.key.fingerprint());
-    assert_eq!(link, other.fingerprint());
+    assert_eq!(link, NamedKey::Key(other));
+    assert!(server.no_peer());
+
+    // Nor does a join code, which names the key by its hash.
+    let reference = ServerRef::address(server.party_address()).with_key_hash(KeyHash::of(&other));
+    let refused = soon(client.engine.connect(reference)).await;
+    let Err(ConnectError::LinkContradictsPin { pinned, link }) = refused else {
+        panic!("the pin on record stands: {refused:?}");
+    };
+    assert_eq!(pinned, server.key.fingerprint());
+    assert_eq!(link, NamedKey::Hash(KeyHash::of(&other)));
     assert!(server.no_peer());
 }
 
@@ -290,6 +318,44 @@ async fn a_server_that_moved_is_known_by_its_key() {
     assert_eq!(list[0].address, moved.party_address());
     assert_eq!(list[0].pin.map(|pin| pin.key), Some(moved.key));
     assert_eq!(client.state(session).party, Some(list[0].id));
+}
+
+/// A join code names the key by its hash. A party on record under a key
+/// with that hash is that party, wherever the code says it is now: the pin
+/// is held against the hash before anything goes on the wire.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_server_that_moved_is_known_by_the_hash_of_its_key() {
+    let mut old = TestServer::start(1, snapshot("Night Shift"));
+    let client = Client::new(9);
+    let session = client.join(&old).await;
+    old.peer().await;
+    client.engine.disconnect(session).await;
+    let pin = parties(&client).await[0].pin.expect("a pin");
+
+    // The same key at a new address, in a join code.
+    let mut moved = TestServer::start(1, snapshot("Night Shift"));
+    assert_eq!(moved.key, old.key);
+    let code = moved.link(None);
+    assert_eq!(code.key_hash(), &KeyHash::of(&old.key));
+    let reference = ServerRef::link(&code).expect("a code");
+    let session = connected(&client, reference.clone()).await;
+    moved.peer().await;
+
+    // Still one party, at its new address, with the pin it had.
+    let list = parties(&client).await;
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].address, moved.party_address());
+    assert_eq!(list[0].pin, Some(pin));
+    assert_eq!(client.state(session).party, Some(list[0].id));
+
+    // The code again while the session lasts: the engine has this server
+    // already, and says so without asking the network.
+    let again = soon(client.engine.connect(reference)).await;
+    assert!(
+        matches!(again, Err(ConnectError::AlreadyConnected(id)) if id == session),
+        "{again:?}"
+    );
+    assert!(moved.no_peer());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

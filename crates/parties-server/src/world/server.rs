@@ -10,8 +10,8 @@
 //!
 //! A join code is shown once, in the response to `CreateJoinCode`: the
 //! whole code, with the address the host configured as the server's public
-//! one, the port, the secret and the server's key. The server keeps a hash
-//! of the secret. A server whose host configured no public address makes no
+//! one, the port, the secret and the hash of the server's key. The server
+//! keeps a hash of the secret. A server whose host configured no public address makes no
 //! join codes, and says why.
 //!
 //! A server without an owner gets one through a join code too: the host
@@ -446,7 +446,7 @@ impl World {
         Ok(Reply::from(Payload::CreateJoinCode(
             v2::CreateJoinCodeResult {
                 join_code: Some(join_code),
-                code: whole.to_code_compact().as_str().to_owned(),
+                code: whole.to_code().as_str().to_owned(),
             },
         )))
     }
@@ -497,8 +497,8 @@ impl World {
     /// The whole join code of this server for `secret`, or the code that
     /// only says where the server is and which key it has: the address the
     /// host configured, the port (the configured public port; without one,
-    /// the port the server listens on) and the server's identity key.
-    /// `None` when the host configured no public address.
+    /// the port the server listens on) and the hash of the server's
+    /// identity key. `None` when the host configured no public address.
     #[must_use]
     pub fn join_link(&self, secret: Option<JoinCode>) -> Option<JoinLink> {
         let public = self.config.public_address.as_ref()?;

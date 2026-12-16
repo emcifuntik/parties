@@ -366,57 +366,56 @@ proptest! {
             prop_assert_eq!(JoinLink::parse(&parsed.to_uri()), Ok(parsed));
         }
 
-        // Truncated anywhere: never the same link with a different key or
-        // code, and never a panic.
+        // Truncated anywhere: never the same link with a different key
+        // hash or code, and never a panic.
         let truncated: String = text.chars().take(cut.index(text.len())).collect();
         if let Ok(parsed) = JoinLink::parse(&truncated) {
-            prop_assert_eq!(parsed.server_key(), link.server_key());
+            prop_assert_eq!(parsed.key_hash(), link.key_hash());
         }
     }
 
     /// Write the code, read it: the same link, and the same text again.
     #[test]
-    fn join_code_text_round_trips(link in join_link()) {
+    fn join_code_text_round_trips(link in join_link(), wrap in any::<prop::sample::Index>()) {
         let code = link.to_code();
-        prop_assert_eq!(code.replace('-', "").len(), link.code_len());
+        prop_assert_eq!(code.len(), link.code_len());
         let read = JoinLink::parse_code(&code);
         prop_assert_eq!(read.as_ref(), Ok(&link));
-        prop_assert_eq!(read.expect("checked above").to_code(), code);
-        prop_assert_eq!(JoinLink::parse_code(&link.to_code_compact()), Ok(link.clone()));
-        prop_assert_eq!(JoinLink::parse_code(&link.to_code().to_ascii_lowercase()), Ok(link.clone()));
+        prop_assert_eq!(read.expect("checked above").to_code(), code.clone());
+        // Broken over lines and padded, as a message may bring it.
+        let (first, second) = code.split_at(wrap.index(code.len()));
+        prop_assert_eq!(
+            JoinLink::parse_code(&format!(" {first}\r\n{second}=\n")),
+            Ok(link.clone())
+        );
         // Both spellings hold the same.
         prop_assert_eq!(JoinLink::read(&link.to_uri()), JoinLink::read(&link.to_code()));
     }
 
-    /// One wrong symbol, or two neighbours that changed places: the code is
-    /// refused, unless it still is the same code. Never another party,
-    /// another key or another secret.
+    /// One wrong character, or two neighbours that changed places: the
+    /// code is refused, whatever it holds. Never another party, another
+    /// key hash or another secret.
     #[test]
-    fn a_mistyped_join_code_is_refused_or_the_same(
+    fn a_mistyped_join_code_is_refused(
         link in join_link(),
         position in any::<prop::sample::Index>(),
-        replacement in 0usize..32,
-        grouped in any::<bool>(),
+        replacement in 0usize..64,
     ) {
-        let code = if grouped { link.to_code() } else { link.to_code_compact() };
+        let code = link.to_code();
         let mut characters = code.as_bytes().to_vec();
         let at = position.index(characters.len());
 
         let mut replaced = characters.clone();
-        if replaced[at] != b'-' {
-            replaced[at] = parties_identity::join::JOIN_CODE_ALPHABET[replacement];
-        }
+        replaced[at] = parties_identity::join::code::CODE_ALPHABET[replacement];
+        let changed = replaced != characters;
         let text = String::from_utf8(replaced).expect("ASCII");
-        if let Ok(read) = JoinLink::parse_code(&text) {
-            prop_assert_eq!(&read, &link);
-        }
+        prop_assert_eq!(JoinLink::parse_code(&text).is_err(), changed);
 
         if at + 1 < characters.len() {
+            let changed = characters[at] != characters[at + 1];
             characters.swap(at, at + 1);
             let text = String::from_utf8(characters).expect("ASCII");
-            if let Ok(read) = JoinLink::parse_code(&text) {
-                prop_assert_eq!(&read, &link);
-            }
+            prop_assert_eq!(JoinLink::parse_code(&text).is_err(), changed);
         }
     }
 
@@ -426,6 +425,7 @@ proptest! {
     fn arbitrary_text_is_a_join_code_text_or_an_error(
         text in prop_oneof![
             "\\PC{0,400}",
+            "[EF][0-9A-Za-z_ \n-]{30,120}={0,3}",
             "1[0-9A-Za-z -]{60,120}",
             "[0-9A-HJKMNP-TV-Z]{65,378}",
         ],
@@ -446,7 +446,7 @@ proptest! {
     fn arbitrary_text_is_a_join_link_or_an_error(
         text in prop_oneof![
             "\\PC{0,300}",
-            "parties://[a-z0-9.:\\[\\]-]{0,40}(/j?/?[0-9A-Za-z-]{0,12})?(#[k=&A-Za-z0-9_-]{0,60})?",
+            "parties://[a-z0-9.:\\[\\]-]{0,40}(/j?/?[0-9A-Za-z-]{0,12})?(#[hk=&A-Za-z0-9_-]{0,60})?",
         ],
     ) {
         if let Ok(link) = JoinLink::parse(&text) {

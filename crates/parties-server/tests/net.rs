@@ -73,10 +73,10 @@ async fn a_join_code_names_the_server_it_was_made_by() {
         server.address.port(),
         "a public address without a port is the port the server listens on"
     );
-    assert_eq!(whole.server_key(), &server.key.public_key());
+    assert!(whole.key_hash().matches(&server.key.public_key()));
     assert!(whole.join_code().is_some());
-    // As it is sent: without separators, and in the format's one form.
-    assert_eq!(whole.to_code_compact().as_str(), text);
+    // As it is sent: in one piece, and in the format's one form.
+    assert_eq!(whole.to_code().as_str(), text);
     assert!(text.len() <= parties_proto::limits::MAX_JOIN_CODE_TEXT_LEN);
 
     // The statistics page shows the host what its codes carry.

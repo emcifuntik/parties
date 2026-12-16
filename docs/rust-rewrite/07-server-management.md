@@ -153,7 +153,7 @@ Retention is a server setting with a floor of 30 days.
 ## 7. `partiesctl`
 
 ```
-partiesctl --server <join code | parties://host:7800#k=<key>> --identity admin.key <command>
+partiesctl --server <join code | parties://host:7800#h=<key hash>> --identity admin.key <command>
 partiesctl --local [--server-data <data_dir>] --identity admin.key <command>
 
   status                              server and connection summary
@@ -177,8 +177,12 @@ partiesctl --local [--server-data <data_dir>] --identity admin.key <command>
   automation. `--identity` names a key file (the 32-byte key, 64 hex digits,
   or a 2.0 recovery phrase) that only its owner may read; `--client-data
   <dir>` signs in as the desktop client of that data directory.
-- `--server` takes a join code or its link. The key in it is the trust
-  anchor. Without it (`--server host:port`) the server must be on
+- `--server` takes a join code or its link. The key they name is the trust
+  anchor: a code and a link name it by its hash
+  ([13](13-profiles-access-and-hardware-keys.md) section 5.5), and a link
+  may carry the whole key instead (`#k=<key>`). A server with another key
+  is refused before anything is sent (`not_the_named_key` in the JSON
+  output). Without it (`--server host:port`) the server must be on
   record from an earlier run with `--trust-on-first-use` (a file of known
   servers, as SSH keeps one); otherwise the six words of the key are printed
   and nothing is sent.
@@ -187,7 +191,8 @@ partiesctl --local [--server-data <data_dir>] --identity admin.key <command>
   appear in the process list. A join code names its server, so `--server`
   can be left out with it; when both are given, `--server` says where to
   connect and the two must name the same key. The ten-character codes of
-  before 2026-12-16 are not accepted (D-34). On a server without an owner,
+  before 2026-12-16 and the Base32 codes of the first form of that day are
+  not accepted, and each is told what it is (D-34). On a server without an owner,
   the first join code of section 2 makes the identity the owner: there is
   no `owner claim` command any more. Every administrative command takes
   `--reason`.

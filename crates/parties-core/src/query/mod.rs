@@ -22,8 +22,12 @@
 //!   the user saved ([`Reach::WrongKey`]). A party without a pin (its key
 //!   was accepted for one session only) is not asked at all: nothing it
 //!   answered could be verified.
-//! - **An address with a key** (a join link carries one, and the address
-//!   of a saved party has its pin) is verified the same way.
+//! - **An address with a key** (a caller that has the whole key passes
+//!   it, and the address of a saved party has its pin) is verified the
+//!   same way. A join code names its key by a hash, which is no key to
+//!   verify a signature with: the answer does not carry the key, so the
+//!   address of a code that is not yet a saved party is an address
+//!   without a key.
 //! - **An address without a key** gets an answer nobody vouches for:
 //!   [`ServerAnswer::verified`] is `false`, and anyone who can answer from
 //!   that address could have written it. It is good for one thing, a line
@@ -381,7 +385,7 @@ impl Lookups {
     /// answer at most [`QueryPolicy::timeout`] (and
     /// [`QueryPolicy::resolve_timeout`] for its name).
     ///
-    /// With `key` (the key a join link carries) the answer counts only
+    /// With `key` (a whole key the caller holds) the answer counts only
     /// when that key signed it. When the address is that of a saved party,
     /// the party's pin is the key, whatever `key` says: the record is not
     /// overruled. Without either, the answer is unverified

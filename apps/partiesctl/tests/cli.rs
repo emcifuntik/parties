@@ -7,6 +7,7 @@
 use core::time::Duration;
 use std::path::PathBuf;
 
+use parties_core::NamedKey;
 use parties_identity::{Host, JoinLink, SigningKey};
 use parties_perm::Permissions;
 use parties_proto::v2;
@@ -69,6 +70,10 @@ fn join_code_with(secret: Option<&str>) -> JoinLink {
     .expect("a port above zero")
 }
 
+/// A join code of the form before this one: Base32 in groups of five,
+/// with the whole key.
+const EARLIER_CODE: &str = "17000-0G73S-W3SVH-A4YG0-XEMJK-CCFH9-RMGAQ-VTN0Y-RK5V2-ZK5A7-ETQBX-FKVJ9-11XTK-92H3D-4B0KN-W9XT";
+
 /// A whole join code, as a person is handed one.
 fn join_code() -> String {
     join_code_with(Some("7KQ2M-9X01T"))
@@ -97,7 +102,13 @@ fn the_form_of_the_document_parses() {
     };
     assert_eq!(server.host.name(), Some("voice.example.org"));
     assert_eq!(server.port, 7800);
-    assert_eq!(server.key.map(|key| key.to_string()), Some(key()));
+    // The whole key of the link is kept as its hash.
+    assert_eq!(
+        server.key,
+        Some(NamedKey::Hash(parties_identity::KeyHash::of(
+            &SigningKey::from_seed(&[7; 32]).public_key()
+        )))
+    );
     assert_eq!(
         invocation.options.identity,
         Some(IdentitySource::KeyFile(PathBuf::from("admin.key")))
@@ -405,12 +416,12 @@ fn a_bad_server_is_refused_without_repeating_it() {
 fn a_join_code_is_a_server_and_a_mistyped_one_is_told_as_that() {
     let whole = join_code_with(Some("7KQ2M-9X01T"));
     let code = join_code();
-    // As printed, in lower case, without its hyphens, and as its link:
-    // the same server, with its key and the secret of a first contact.
+    // As printed, as a message wrapped and padded it, and as its link:
+    // the same server, with the hash of its key and the secret of a
+    // first contact.
     for spelling in [
         code.clone(),
-        code.to_ascii_lowercase(),
-        code.replace('-', ""),
+        format!("{}\n{}=", &code[..17], &code[17..]),
         whole.to_uri().as_str().to_owned(),
     ] {
         let Ok(Parsed::Run(invocation)) = parse_with(
@@ -424,7 +435,7 @@ fn a_join_code_is_a_server_and_a_mistyped_one_is_told_as_that() {
         };
         assert_eq!(server.host.to_string(), "192.0.2.7");
         assert_eq!(server.port, 7801);
-        assert_eq!(server.key, Some(*whole.server_key()));
+        assert_eq!(server.key, Some(NamedKey::Hash(*whole.key_hash())));
         assert_eq!(server.join_code.as_ref(), whole.join_code());
         // It does not print.
         assert!(!format!("{server:?}").contains("7KQ2M"));
@@ -439,10 +450,10 @@ fn a_join_code_is_a_server_and_a_mistyped_one_is_told_as_that() {
     let Some(Target::Server(server)) = invocation.options.server else {
         panic!("no server");
     };
-    assert_eq!(server.key, Some(*whole.server_key()));
+    assert_eq!(server.key, Some(NamedKey::Hash(*whole.key_hash())));
     assert_eq!(server.join_code, None);
 
-    // One wrong symbol: a typing mistake in a join code, not a bad
+    // One wrong character: a typing mistake in a join code, not a bad
     // address; and the text is not repeated.
     let mut mistyped = code.clone().into_bytes();
     let at = mistyped.len() / 2;
@@ -457,17 +468,30 @@ fn a_join_code_is_a_server_and_a_mistyped_one_is_told_as_that() {
     assert!(text.contains("--server: not a join code"), "{text}");
     assert!(text.contains("typing mistake"), "{text}");
     assert!(!text.contains(&mistyped[..11]), "{text}");
+
+    // The code of the form before this one, in groups of five: told for
+    // what it is, and not repeated.
+    let Err(UsageError(text)) = parse_with(
+        &["--server", EARLIER_CODE, "--identity", "k", "status"],
+        NO_ENV,
+    ) else {
+        panic!("a code of the earlier form was not refused");
+    };
+    assert!(text.contains("--server: not a join code"), "{text}");
+    assert!(text.contains("earlier form"), "{text}");
+    assert!(text.contains("ask for a new one"), "{text}");
+    assert!(!text.contains("W3SVH"), "{text}");
 }
 
 #[test]
 fn the_join_credential_comes_from_one_place() {
     let whole = join_code();
     let code = |args: &[&str]| invocation(args).options.join;
-    // The whole join code, as it is handed on or as a person types it
-    // back, or its link.
+    // The whole join code, as it is handed on or as a message wrapped
+    // it, or its link.
     for spelling in [
         whole.clone(),
-        whole.to_ascii_lowercase().replace('-', " "),
+        format!("  {} {}\r\n", &whole[..9], &whole[9..]),
         join_code_with(Some("7KQ2M-9X01T"))
             .to_uri()
             .as_str()
@@ -505,7 +529,15 @@ fn the_join_credential_comes_from_one_place() {
     let text = refused(&["--join-code", "7KQ2M-9X01T", "status"]);
     assert!(text.contains("--join-code: not a join code"), "{text}");
     assert!(text.contains("older version"), "{text}");
+    assert!(text.contains("ask for a new one"), "{text}");
     assert!(!text.contains("7KQ2M"), "{text}");
+    // Nor is the code of the form after that one, in Base32 with the
+    // whole key: it has a sentence of its own.
+    let text = refused(&["--join-code", EARLIER_CODE, "status"]);
+    assert!(text.contains("--join-code: not a join code"), "{text}");
+    assert!(text.contains("earlier form"), "{text}");
+    assert!(!text.contains("older version"), "{text}");
+    assert!(!text.contains("W3SVH"), "{text}");
     // A code without a secret admits nobody.
     let bare = join_code_with(None).to_code();
     let text = refused(&["--join-code", &bare, "status"]);

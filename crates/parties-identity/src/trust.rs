@@ -2,9 +2,10 @@
 //! (`docs/rust-rewrite/04-connection-security.md` section 4).
 //!
 //! A client trusts a server by its identity key. The key it expects is the
-//! **pin**; it comes from a join link, from an earlier connection, or from
-//! the user confirming the server's six words. [`check_pin`] is the one
-//! comparison every connection goes through.
+//! **pin**; it is the key of the server a join code named by its hash,
+//! from the first connection on, or the key the user confirmed by the
+//! server's six words. [`check_pin`] is the one comparison every
+//! connection to a pinned server goes through.
 //!
 //! # Rotation statements
 //!
@@ -263,8 +264,8 @@ pub enum PinCheck {
 
 /// Compares the key a server presented with the pin on record.
 ///
-/// `pin` is the key from the join link or from the server's record in the
-/// client, `presented` the key in the server's certificate or `HelloAck`,
+/// `pin` is the key from the server's record in the client (or a whole
+/// key the caller was given), `presented` the key in the server's certificate or `HelloAck`,
 /// and `rotations` the statements the server sent (often none). The
 /// presented key is accepted when a chain of statements leads from the pin
 /// to it. Statements that are not part of such a chain are ignored and the

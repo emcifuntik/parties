@@ -4,11 +4,11 @@
 //!
 //! | The command line gives | The server presents | Outcome |
 //! |---|---|---|
-//! | A link with a key (`#k=`) | That key | Signed in |
-//! | A link with a key | Another key | Refused, exit code 4. Nothing was sent |
+//! | A join code, or a link with the hash of a key (`#h=`; `#k=` with the whole key is read as its hash) | A key with that hash | Signed in |
+//! | A join code or such a link | Another key | Refused, exit code 4. Nothing was sent |
 //! | No key, and the server is on record | The key on record | Signed in |
 //! | No key, and the server is on record | Another key | Refused, exit code 4. Nothing was sent |
-//! | A link with a key, and another key is on record | | Refused before connecting, exit code 4 |
+//! | A join code or such a link, and another key is on record | | Refused before connecting, exit code 4 |
 //! | No key, nothing on record | Any key | Refused, exit code 4: the six words are printed. Nothing was sent |
 //! | The same, with `--trust-on-first-use` | Any key | Signed in; the key goes on record, and that is said |
 //!
@@ -33,7 +33,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use parties_core::{
-    Connect, ConnectError, Engine, EngineConfig, HeadlessPlatform, LocalToken, ServerRef,
+    Connect, ConnectError, Engine, EngineConfig, HeadlessPlatform, LocalToken, NamedKey, ServerRef,
     SessionHandle,
 };
 use parties_identity::{Host, JoinLink, PublicKey, Zeroizing};
@@ -317,11 +317,20 @@ fn unreachable(error: impl core::fmt::Display) -> CtlError {
 
 fn connect_error(error: ConnectError, join: Option<&'static str>) -> CtlError {
     match error {
-        ConnectError::KeyChanged(change) => CtlError::Trust(TrustFailure::Changed {
-            trusted: change.pinned(),
-            trusted_words: change.pinned_words(),
-            presented: change.presented(),
-            presented_words: change.presented_words(),
+        ConnectError::KeyChanged(change) => CtlError::Trust(match change.trusted {
+            NamedKey::Key(trusted) => TrustFailure::Changed {
+                trusted: trusted.fingerprint(),
+                trusted_words: trusted.fingerprint().words(),
+                presented: change.presented(),
+                presented_words: change.presented_words(),
+            },
+            // The key of a join code: the client has its hash, and no
+            // fingerprint of a key it never held.
+            NamedKey::Hash(named) => TrustFailure::NotTheNamedKey {
+                named,
+                presented: change.presented(),
+                presented_words: change.presented_words(),
+            },
         }),
         ConnectError::LinkContradictsPin { pinned, link } => {
             CtlError::Trust(TrustFailure::Contradiction {
@@ -388,7 +397,7 @@ fn local_server(
         ServerAddress {
             host,
             port: address.port(),
-            key: Some(key),
+            key: Some(NamedKey::Key(key)),
             join_code: None,
         },
         Join::Local(LocalToken::new(*token.expose())),
@@ -452,9 +461,11 @@ pub async fn connect(
 
     let address = PartyAddress::new(server.host.clone(), server.port).map_err(local)?;
     let mut reference = ServerRef::address(address.clone());
-    if let Some(key) = server.key {
-        reference = reference.with_server_key(key);
-    }
+    reference = match server.key {
+        Some(NamedKey::Key(key)) => reference.with_server_key(key),
+        Some(NamedKey::Hash(hash)) => reference.with_key_hash(hash),
+        None => reference,
+    };
     let described = join.as_ref().map(Join::describe);
     reference = match join {
         Some(Join::Code(code)) => match code.join_code() {
@@ -478,17 +489,19 @@ pub async fn connect(
     }
 
     let shown_address = address.to_string();
-    let to_error = |error: ConnectError, described: Option<&'static str>| match error {
+    let to_error = |error: ConnectError, described: Option<&'static str>| {
         // With `--local` the key on record is the one of the data
-        // directory, and what was not sent is the local token.
-        ConnectError::KeyChanged(change) if is_local => {
-            CtlError::Trust(TrustFailure::LocalMismatch {
+        // directory, whole, and what was not sent is the local token.
+        if let (true, ConnectError::KeyChanged(change)) = (is_local, &error)
+            && let Some(recorded) = change.pinned()
+        {
+            return CtlError::Trust(TrustFailure::LocalMismatch {
                 address: shown_address.clone(),
-                recorded: change.pinned(),
+                recorded,
                 presented: change.presented(),
-            })
+            });
         }
-        error => connect_error(error, described),
+        connect_error(error, described)
     };
     let connected = tokio::time::timeout(options.timeout, engine.connect(reference))
         .await
@@ -547,13 +560,13 @@ pub async fn connect(
 }
 
 /// Reads the join code a server returned: the whole code, with the
-/// address its host configured, its key and the secret. A code that names
-/// another key than the server of the session has is not one of this
-/// server's, and is no answer.
+/// address its host configured, the hash of its key and the secret. A
+/// code that names another key than the server of the session has is not
+/// one of this server's, and is no answer.
 #[must_use]
 pub fn created_code(session: &SessionHandle, text: &str) -> Option<JoinLink> {
     let code = JoinLink::parse_code(text).ok()?;
-    let fits = code.join_code().is_some() && *code.server_key() == session.state().server_key;
+    let fits = code.join_code().is_some() && code.key_hash().matches(&session.state().server_key);
     fits.then_some(code)
 }
 
@@ -565,7 +578,11 @@ pub fn created_code(session: &SessionHandle, text: &str) -> Option<JoinLink> {
 /// A usage error when `--server` names another key than the code: one of
 /// the two is not the server the user means.
 fn server_beside_code(server: &ServerAddress, code: &JoinLink) -> Result<ServerAddress, CtlError> {
-    if server.key.is_some_and(|key| key != *code.server_key()) {
+    let same = |named: NamedKey| match named {
+        NamedKey::Key(key) => code.key_hash().matches(&key),
+        NamedKey::Hash(hash) => hash == *code.key_hash(),
+    };
+    if server.key.is_some_and(|named| !same(named)) {
         return Err(CtlError::Usage(
             "error: --server names another server key than the join code: one of them is not the server you mean".to_owned(),
         ));
@@ -573,7 +590,7 @@ fn server_beside_code(server: &ServerAddress, code: &JoinLink) -> Result<ServerA
     Ok(ServerAddress {
         host: server.host.clone(),
         port: server.port,
-        key: Some(*code.server_key()),
+        key: Some(NamedKey::Hash(*code.key_hash())),
         join_code: code.join_code().cloned(),
     })
 }

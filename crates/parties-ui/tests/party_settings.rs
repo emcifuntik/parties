@@ -476,6 +476,86 @@ fn codes(shell: &Harness) -> parties_ui::model::JoinCodes {
     shell.model.snapshot().party_admin.join_codes
 }
 
+/// Where the panel of a new join code stands (from its top: y, width,
+/// height) when its code takes two lines, and how much taller a line
+/// makes it.
+const PANEL_OF_TWO_LINES: (f32, f32, f32) = (160.0, 340.0, 562.0);
+const CODE_LINE: f32 = 18.0;
+
+/// A code has no groups: the panel lays it out in the code face on as many
+/// lines as it needs, and is as tall as they make it. With the code of an
+/// IPv4 address, and with the code of a host name of 63 characters.
+#[test]
+fn the_panel_of_a_new_code_is_as_tall_as_its_code() {
+    for (code, lines, longest) in [
+        (
+            // 192.0.2.7:7800 with a secret: 44 characters.
+            "EcAAAgceeDzuKiegDrAcptcE_4CYxRkqnRqYeycAuyr-",
+            2,
+            22,
+        ),
+        (
+            // A host name of 63 characters with a secret: 103 characters.
+            "FT8CQs40aQ0AwSQ4WQCQ8BFNiQc5JOVYhMeRIhdNiRMdEQSQIcBEAJMRFKURcAw8sQeeDzuKiegDrAcptcE_4CYxRkqnRqYeycAsMRA",
+            4,
+            26,
+        ),
+    ] {
+        let mut state = parties_ui::fixtures::glass_party_settings(
+            &parties_ui::fixtures::Pictures::none(),
+            PartySettingsPage::JoinCodes,
+        );
+        state
+            .party_admin
+            .join_codes
+            .created
+            .as_mut()
+            .expect("the code of the frame")
+            .code = code.to_owned();
+        let mut shell = Harness::with(state);
+        let created = codes(&shell).created.expect("the code");
+        let text = created.lines();
+        assert_eq!(text.len(), lines);
+        assert_eq!(text.iter().map(String::len).max(), Some(longest));
+        assert_eq!(text.concat(), code);
+
+        let more = (lines - 2) as f32 * CODE_LINE;
+        let panel = shell.bounds("new-code");
+        assert_eq!(
+            (panel.1, panel.2),
+            (PANEL_OF_TWO_LINES.0, PANEL_OF_TWO_LINES.1)
+        );
+        assert!(close(panel.3, PANEL_OF_TWO_LINES.2 + more), "{}", panel.3);
+        let (box_x, box_y, box_width, box_height) = shell.bounds("new-code-box");
+        assert!(close(box_height, lines as f32 * CODE_LINE + 28.0));
+        // Every line is in the box, whole, and under the one before it.
+        let mut bottom = box_y;
+        for (index, line) in text.iter().enumerate() {
+            let id = format!("new-code-line-{index}");
+            assert_eq!(&shell.text(&id), line);
+            let (line_x, line_y, line_width, line_height) = shell.bounds(&id);
+            assert!(
+                line_x >= box_x + 12.0 && line_x + line_width <= box_x + box_width - 12.0,
+                "line {index} of {lines} is {line_width} wide in a box of {box_width}"
+            );
+            assert!(line_y >= bottom, "line {index} starts at {line_y}");
+            bottom = line_y + line_height;
+        }
+        assert!(bottom <= box_y + box_height);
+        // What follows the box is still in the panel, and the panel in
+        // the window.
+        let (_, copy_y, _, _) = shell.bounds("new-code-copy");
+        assert!(copy_y >= box_y + box_height);
+        let (_, validity_y, _, validity_height) = shell.bounds("new-code-validity");
+        assert!(validity_y + validity_height <= panel.1 + panel.3);
+        assert!(
+            panel.1 + panel.3 <= 900.0,
+            "the panel ends at {}",
+            panel.1 + panel.3
+        );
+    }
+}
+
 #[test]
 fn the_join_codes_page_shows_the_new_code_next_to_the_list() {
     let mut shell = Harness::party_settings(PartySettingsPage::JoinCodes);
@@ -484,13 +564,19 @@ fn the_join_codes_page_shows_the_new_code_next_to_the_list() {
     assert_eq!((card.0, card.1), (288.0, 160.0));
     assert!(close(card.2, 788.0));
     assert!(close(panel.0, 1088.0));
-    assert_eq!((panel.1, panel.2, panel.3), (160.0, 340.0, 598.0));
-    // The whole code, on its lines: it holds the party's address and key.
+    assert_eq!((panel.1, panel.2, panel.3), PANEL_OF_TWO_LINES);
+    // The whole code, on its lines: it names the party's address and key.
     let created = codes(&shell).created.expect("the code of the frame");
+    assert_eq!(created.lines().len(), 2);
+    assert_eq!(created.lines().concat(), created.code);
     for (index, line) in created.lines().iter().enumerate() {
         assert_eq!(&shell.text(&format!("new-code-line-{index}")), line);
     }
-    assert!(created.code.starts_with('1') && created.code.len() > 60);
+    assert!(created.code.starts_with('F') && created.code.len() == 56);
+    assert_eq!(
+        shell.text("new-code-hint"),
+        "Send it to the person privately. It names the party's address and key, and is shown only once."
+    );
     // One way to hand it on as text: no link beside the code. The QR code
     // stays.
     assert!(shell.exists("new-code-copy"));

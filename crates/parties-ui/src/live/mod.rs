@@ -495,21 +495,22 @@
 //!   show, the party asked about is a wish the driver follows
 //!   ([`route::wanted_lookup`]); a query for a text that is gone, or for a
 //!   dialog that closed, is dropped where it stands.
-//! - **What the line may say, and what it is worth.** For a typed address
-//!   nobody vouches for the answer: its name (only what is a server's name
-//!   by the rules of the protocol; anything else is "A party"), its count
-//!   and its join requirement are what whoever answers at that address
-//!   says about itself. They are one line of text, with an amber dot in
-//!   place of the green one and a note under it: "Not verified yet: you
-//!   check the party's key before you join" (`ServerAnswer::verified`,
-//!   carried as `verified` of `JoinServer::Found`). Nothing is stored or
-//!   pinned for them, no command is refused or allowed because of them,
-//!   and "Continue" leads to the check of the party's key as if no answer
-//!   had come: the answer stays unverified until the user has decided
-//!   about the key there. A join link brings the party's key, and the
+//! - **What the line may say, and what it is worth.** A join code names
+//!   the party's key by a hash, and the answer to a query does not carry
+//!   the key that signed it: for the code of a party that is not saved
+//!   nobody vouches for the answer (`ServerAnswer::verified`). Its name,
+//!   its count and its join requirement are then what whoever answers at
+//!   that address says about itself, and none of them is shown: the line
+//!   says "A server answers at this address. Its key is checked when you
+//!   join.", with an amber dot in place of the green one
+//!   (`JoinServer::Answers`). Nothing is stored or pinned for such an
+//!   answer, no command is refused or allowed because of it, and "Join"
+//!   checks the key in the handshake as if no answer had come. The
 //!   address of a saved party has its pin: then only an answer that key
-//!   signed is shown, without the note, and anything else is "No party
-//!   answers at this address". What a connect found out (the party asked
+//!   signed is shown, with the party's name (only what is a server's name
+//!   by the rules of the protocol; anything else is "A party"), and
+//!   anything else is "No party with this key answers at this address".
+//!   What a connect found out (the party asked
 //!   for a join code, said in the handshake) is not asked about again; it
 //!   was said by a party whose key was checked, and has no note either.
 //! - **A join link with a code** fills the boxes of the code as soon as
@@ -539,7 +540,7 @@
 //! | `SharePicker::audio_scope`; the list `PickerAudioScope` | Says whose sound a share carries, "Everything on this PC" for a screen and "This window only" for a window, and is no list (`SharePicker::audio_scope_fixed`): it does not open | A choice of the scope in the engine: the sound follows from what is shared |
 //! | `StreamView::volume`, `muted` in the next run | Set of the engine and heard at once; a new session starts from the default | A row in the client database |
 //! | `StreamStats::loss` | The session's, not the stream's: of the frames the party began to send since the session connected, the share that did not arrive whole. The diagnostics card has the stream's own (`ReceiveStats::frames_lost`) and no longer draws `StreamStats` | Nothing; the summary can go once nothing reads it |
-//! | The memory of the process, in the overlay | A dash | `PlatformServices::process_memory` in the shell: the default says nothing |
+//! | The memory of the process, in the overlay | What the platform of the shell says: the private working set in the desktop client on Windows. A dash where it says nothing | `PlatformServices::process_memory` on the other systems: the default says nothing |
 //! | The last lines of the log, which the overlay of 1.x listed | Not shown. "Open logs folder" of the App page leads to them | A ring of the last log lines the window can read: the client logs through `tracing`, to whatever the shell subscribed |
 //! | A stall of the window's own drawing, "render" among the freezes of 1.x | Not told: a freeze is the sender's, the network's, lost frames' or the decoder's (`parties_video::freeze`) | A sign of the toolkit's render loop that a frame took long |
 //! | The server's view of the connection (`Overlay::server`, "loss down") on a server that does not answer `LinkReport` in time | Dashes | Nothing |

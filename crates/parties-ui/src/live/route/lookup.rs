@@ -27,12 +27,17 @@
 //!   text it held before is asked about again.
 //!
 //! What an answer is worth is the engine's to say (`parties_core::query`).
-//! A join code brings the party's key, so only an answer that key signed
-//! is shown: the party's name, and how many are there. Anything else is
-//! "No party with this key answers at this address". The answer is not
-//! stored and pins nothing, and "Join" does the same whatever the line
-//! says: the server must present the key of the code before anything is
-//! sent to it.
+//! A join code names the party's key by a hash, and an answer does not
+//! carry the key that signed it: the hash cannot check the signature. So
+//! for the code of a party that is not saved nobody vouches for the
+//! answer, and the line says only that a server answers at the address:
+//! no name, no count ([`JoinServer::Answers`]). At the address of a saved
+//! party the engine checks the answer against the party's pin: then the
+//! party's name is shown, and how many are there, and an answer the pin
+//! did not sign is "No party with this key answers at this address". The
+//! answer is not stored and pins nothing, and "Join" does the same
+//! whatever the line says: the server must present a key with the hash of
+//! the code before anything is sent to it.
 
 use super::super::effect::{Effect, Looked, Lookup};
 use super::super::target;
@@ -151,9 +156,10 @@ pub(super) fn looked(view: &mut ViewState, address: String, found: Looked) {
     let admits = matches!(dialog.holds, JoinHolds::Party { admits: true, .. });
     dialog.server = match found {
         Looked::Looking => JoinServer::Looking,
-        // The engine says whether the key of the code signed the answer.
-        // One that it did not sign is nobody's answer.
-        Looked::Found(answer) if !answer.verified => JoinServer::Unreachable,
+        // The engine says whether a key the client has pinned for that
+        // address signed the answer. One that nobody vouches for says
+        // that somebody is there, and nothing else of it is shown.
+        Looked::Found(answer) if !answer.verified => JoinServer::Answers,
         Looked::Found(answer) => {
             let told = answer.details;
             JoinServer::Found {

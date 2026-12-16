@@ -19,7 +19,9 @@ use std::fmt;
 use std::sync::{Arc, OnceLock};
 
 use parties_identity::keys::{KeyError, PUBLIC_KEY_LEN};
-use parties_identity::{PinCheck, PublicKey, RotationStatement, Signature, SigningKey, check_pin};
+use parties_identity::{
+    KeyHash, PinCheck, PublicKey, RotationStatement, Signature, SigningKey, check_pin,
+};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::server::ParsedCertificate;
@@ -262,20 +264,36 @@ pub(crate) fn client_config(
 /// What a client knows about the key of the server it connects to.
 ///
 /// ```
-/// use parties_identity::SigningKey;
+/// use parties_identity::{KeyHash, SigningKey};
 /// use parties_transport::ServerTrust;
 ///
 /// let server_key = SigningKey::from_seed(&[1; 32]).public_key();
-/// // From a join link or from the server's record in the client.
+/// // From the server's record in the client.
 /// let pinned = ServerTrust::pinned(server_key);
 /// assert_eq!(pinned.pin(), Some(&server_key));
-/// // First contact without a link: the user will be asked.
+/// // From a join code: it names the key by its hash.
+/// let named = ServerTrust::key_hash(KeyHash::of(&server_key));
+/// assert_eq!(named.pin(), None);
+/// assert_eq!(named.hash(), Some(&KeyHash::of(&server_key)));
+/// // First contact without a code: the user will be asked.
 /// assert_eq!(ServerTrust::unknown().pin(), None);
 /// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ServerTrust {
-    pin: Option<PublicKey>,
+    expected: Expected,
     rotations: Vec<RotationStatement>,
+}
+
+/// The key a server must present.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Expected {
+    /// Any: the caller decides afterwards.
+    #[default]
+    Any,
+    /// This key: a pin.
+    Key(PublicKey),
+    /// A key with this hash: what a join code names.
+    Hash(KeyHash),
 }
 
 impl ServerTrust {
@@ -284,7 +302,25 @@ impl ServerTrust {
     #[must_use]
     pub const fn pinned(key: PublicKey) -> Self {
         Self {
-            pin: Some(key),
+            expected: Expected::Key(key),
+            rotations: Vec::new(),
+        }
+    }
+
+    /// The server must present a key with this hash: the key a join code
+    /// names. Any other key is refused inside the TLS handshake, exactly
+    /// as a key that is not the pin is, and
+    /// [`ConnectError::PinMismatch`](crate::ConnectError::PinMismatch)
+    /// tells which key was presented. A key with the hash is trusted as a
+    /// pinned key is ([`PinCheck::Match`]), and
+    /// [`TrustedServer::server_key`](crate::handshake::client::TrustedServer::server_key)
+    /// is the whole key: what the caller pins from then on. Rotation
+    /// statements are not followed from a hash: they lead from a key, and
+    /// a code is made for the key a server has now.
+    #[must_use]
+    pub const fn key_hash(hash: KeyHash) -> Self {
+        Self {
+            expected: Expected::Hash(hash),
             rotations: Vec::new(),
         }
     }
@@ -294,7 +330,7 @@ impl ServerTrust {
     #[must_use]
     pub const fn unknown() -> Self {
         Self {
-            pin: None,
+            expected: Expected::Any,
             rotations: Vec::new(),
         }
     }
@@ -310,7 +346,29 @@ impl ServerTrust {
     /// The pinned key, if there is one.
     #[must_use]
     pub const fn pin(&self) -> Option<&PublicKey> {
-        self.pin.as_ref()
+        match &self.expected {
+            Expected::Key(key) => Some(key),
+            Expected::Any | Expected::Hash(_) => None,
+        }
+    }
+
+    /// The hash the server's key must have, if the key is named by one.
+    #[must_use]
+    pub const fn hash(&self) -> Option<&KeyHash> {
+        match &self.expected {
+            Expected::Hash(hash) => Some(hash),
+            Expected::Any | Expected::Key(_) => None,
+        }
+    }
+
+    /// What this trust says about the key a server presented.
+    fn check(&self, presented: &PublicKey) -> PinCheck {
+        match &self.expected {
+            Expected::Any => check_pin(None, presented, &self.rotations),
+            Expected::Key(pin) => check_pin(Some(pin), presented, &self.rotations),
+            Expected::Hash(hash) if hash.matches(presented) => PinCheck::Match,
+            Expected::Hash(_) => PinCheck::Mismatch,
+        }
     }
 }
 
@@ -318,9 +376,10 @@ impl ServerTrust {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Verdict {
     /// The handshake may go on: the key matches the pin, was rotated to
-    /// from it, or there is no pin.
+    /// from it, has the hash a join code names, or there is no pin.
     Accepted { key: PublicKey, check: PinCheck },
-    /// The key differs from the pin and nothing vouches for it.
+    /// The key differs from the pin and nothing vouches for it, or it has
+    /// another hash than the one a join code names.
     Mismatch { presented: PublicKey },
     /// The certificate has no usable Ed25519 key.
     BadCertificate(CertificateError),
@@ -372,7 +431,7 @@ impl ServerCertVerifier for PinVerifier {
                 ));
             }
         };
-        match check_pin(self.trust.pin.as_ref(), &key, &self.trust.rotations) {
+        match self.trust.check(&key) {
             PinCheck::Mismatch => {
                 self.record(Verdict::Mismatch { presented: key });
                 Err(rustls::Error::InvalidCertificate(

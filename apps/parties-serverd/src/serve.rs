@@ -236,7 +236,7 @@ pub const NO_PUBLIC_ADDRESS_NOTICE: &str = "This server has no owner yet, and it
 
 /// What the operator of a server with a configured owner is shown at its
 /// first start: the code that says where the server is and which key it
-/// has. It is no secret and admits nobody: the owner, whose key the
+/// has, by the key's hash. It is no secret and admits nobody: the owner, whose key the
 /// configuration names, needs nothing else to get in.
 #[must_use]
 pub fn address_code_text(code: &JoinLink) -> String {
@@ -245,7 +245,7 @@ pub fn address_code_text(code: &JoinLink) -> String {
          \n\
          {code}\n\
          \n\
-         It holds the server's address ({host}:{port}) and its key, and no secret: it lets in the owner and members, nobody else.\n",
+         It holds the server's address ({host}:{port}) and the hash of its key, and no secret: it lets in the owner and members, nobody else.\n",
         code = code.to_code().as_str(),
         host = code.host(),
         port = code.port(),

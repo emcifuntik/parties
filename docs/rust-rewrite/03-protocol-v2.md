@@ -149,7 +149,7 @@ sent):
 
 | Field | What it is | What the server does with it |
 |---|---|---|
-| `join_code` (8) | The secret of a join code: the ten symbols in the middle of the code, not the code ([13](13-profiles-access-and-hardware-keys.md) section 5). The address and the key of the code stay with the client, which used them to get here | Redeems the code. On a server without an owner, the secret of the first join code, which the server prints at its start ([07](07-server-management.md) section 2), admits its bearer once, whatever the join policy, and makes them the owner. A secret that is wrong, spent or expired is no credential: the login is decided as one without |
+| `join_code` (8) | The secret of a join code: the ten symbols the code holds beside the address, not the code ([13](13-profiles-access-and-hardware-keys.md) section 5). The address and the key hash of the code stay with the client, which used them to get here | Redeems the code. On a server without an owner, the secret of the first join code, which the server prints at its start ([07](07-server-management.md) section 2), admits its bearer once, whatever the join policy, and makes them the owner. A secret that is wrong, spent or expired is no credential: the login is decided as one without |
 | `local_token` (11) | The local token of the running server, which `partiesctl --local` reads from the server's data directory ([07](07-server-management.md) section 7.1). Exactly 32 bytes | Accepted only on a connection from a loopback address, and only the token of the server's current run. The login then gets a local session; otherwise it is refused with `JOIN_REQUIRED`, whatever was wrong (the token, its length, the address, a lockout). A login that presents this field never gets the ordinary session of its key. A wrong one counts as a wrong join credential of its address ([04](04-connection-security.md) section 6.1) |
 
 Field 10 was `owner_claim_token`, the ownership claim token of the first
@@ -693,7 +693,7 @@ the long-header form, and the four bytes after it are not a QUIC version.
 | Uploads per member | 10 under way or finished and not yet sent |
 | Timeout of a member | At most 28 days |
 | Uses of one join code | At most 1000 |
-| Join code, as text | At most 378 symbols; 1024 characters as typed, with hyphens and spaces |
+| Join code, as text | At most 292 characters; 1024 characters as pasted, with white space and line breaks |
 | Local token | 32 bytes |
 
 ### Rate classes

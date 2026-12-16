@@ -137,14 +137,20 @@ fn assert_log_holds_no_secret(secrets: &Secrets) {
         }
     }
 
-    // The join code, with and without its dash, in either case; the link.
-    let compact = secrets.code.replace('-', "");
+    // The join code and its link, whole; and the secret in them, with and
+    // without its dash, in either case.
+    let secret = parties_identity::JoinLink::read(&secrets.code)
+        .expect("a join code")
+        .join_code()
+        .expect("a code with a secret")
+        .clone();
     for needle in [
         secrets.code.clone(),
-        secrets.code.to_lowercase(),
-        compact.clone(),
-        compact.to_lowercase(),
         secrets.link.clone(),
+        secret.expose().to_string(),
+        secret.expose().to_lowercase(),
+        secret.expose_compact().to_string(),
+        secret.expose_compact().to_lowercase(),
     ] {
         assert!(
             !contains(&log, needle.as_bytes()),

@@ -75,8 +75,8 @@ fn holds(view: &ViewState) -> &JoinHolds {
     &view.join.as_ref().expect("the dialog").holds
 }
 
-/// What a party that shows everything answered, signed by the key of the
-/// code unless `verified` says otherwise.
+/// What a party that shows everything answered, signed by the key the
+/// client has pinned for its address unless `verified` says otherwise.
 fn answer(name: &str, users: u32, needs_code: bool, verified: bool) -> ServerAnswer {
     ServerAnswer {
         name: name.to_owned(),
@@ -174,7 +174,7 @@ fn what_a_code_holds_is_read_from_the_text_and_nothing_is_asked_about_less_than_
 
     // A whole code: where it leads and that it admits is on show from
     // this turn on, before anybody was asked anything; and the party it
-    // names is the wish, with the key an answer must be signed with.
+    // names is the wish.
     set(&mut view, &format!(" {whole} "));
     let wish = turn(&mut view).expect("a party is named");
     assert_eq!(
@@ -187,13 +187,12 @@ fn what_a_code_holds_is_read_from_the_text_and_nothing_is_asked_about_less_than_
     assert_eq!(server(&view), &JoinServer::Unknown, "nobody was asked yet");
     assert_eq!(wish.text, whole);
     assert_eq!(wish.address.to_string(), "night.example.org:7801");
-    assert_eq!(wish.key, Some(key(1)));
     // The wish does not change while the text does not.
     assert_eq!(turn(&mut view), Some(wish.clone()));
-    // The link of the code names the same party with the same key.
+    // The link of the code names the same party.
     set(&mut view, &link(Some("7KQ2M-9X01T")));
     let linked = turn(&mut view).expect("a party is named");
-    assert_eq!((linked.address, linked.key), (wish.address, wish.key));
+    assert_eq!(linked.address, wish.address);
     assert_eq!(
         holds(&view),
         &JoinHolds::Party {
@@ -276,19 +275,26 @@ fn the_line_goes_from_looking_to_found_and_says_what_the_party_told() {
     assert_eq!(shown.join.expect("the dialog").server, found);
 }
 
+/// A join code names its key by a hash, which no signature can be checked
+/// against. What somebody at the address of the code says when no pinned
+/// key signed it is nobody's word: the line says that a server answers,
+/// and shows neither the name nor the count it was told.
 #[test]
-fn only_an_answer_the_key_of_the_code_signed_is_an_answer() {
+fn an_answer_nobody_vouches_for_says_that_somebody_is_there_and_no_more() {
     let (mut view, sources) = dialog_with(&night());
     let wish = turn(&mut view).expect("a party is named");
-    assert_eq!(wish.key, Some(key(1)));
-    // What somebody at that address said without the key: nobody's word.
     looked(
         &mut view,
         &sources,
         &wish.text,
         Looked::Found(answer("Night Shift", 12, false, false)),
     );
-    assert_eq!(server(&view), &JoinServer::Unreachable);
+    assert_eq!(server(&view), &JoinServer::Answers);
+    let shown = project(&sources, &view, NOW);
+    assert_eq!(shown.join.expect("the dialog").server, JoinServer::Answers);
+    // The line holds nobody up, and the key is checked by "Join".
+    let effects = go(&mut view, &sources, Command::ContinueJoin);
+    assert!(matches!(effects.as_slice(), [Effect::Join(_)]));
 
     // A code that only says where the party is: that new people need a
     // join code there is worth saying.

@@ -188,7 +188,7 @@ fn global_options(grammar: Grammar) -> Grammar {
         .arg(global(option(
             "server",
             "SERVER",
-            "The server: a join code or its link parties://host:port#k=<key> (the key in them is the trust anchor), or host[:port] for a server that is already trusted. A join code with a secret shows in the process list: prefer PARTIESCTL_SERVER or --join-code-stdin [env: PARTIESCTL_SERVER]",
+            "The server: a join code or its link parties://host:port#h=<key hash> (the key they name is the trust anchor; #k=<key> with the whole key is read too), or host[:port] for a server that is already trusted. A join code with a secret shows in the process list: prefer PARTIESCTL_SERVER or --join-code-stdin [env: PARTIESCTL_SERVER]",
         )))
         .arg(global(switch(
             "local",

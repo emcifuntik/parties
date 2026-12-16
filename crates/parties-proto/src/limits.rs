@@ -566,10 +566,10 @@ pub const PICTURE_SIDE_PIXELS: u32 = 256;
 /// (13 section 5.2).
 pub const JOIN_CODE_LEN: usize = 10;
 
-/// The most characters of a whole join code without separators: what
-/// `code` of `CreateJoinCodeResult` carries. A code with a host name of 253
+/// The most characters of a whole join code: what `code` of
+/// `CreateJoinCodeResult` carries. A code with a host name of 253
 /// characters has this many (13 section 5.2).
-pub const MAX_JOIN_CODE_TEXT_LEN: usize = 378;
+pub const MAX_JOIN_CODE_TEXT_LEN: usize = 292;
 
 /// How long a join code is valid unless its creator says otherwise (13
 /// section 5.2).

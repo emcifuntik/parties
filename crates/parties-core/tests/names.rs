@@ -262,7 +262,7 @@ async fn another_key_is_a_key_change_only_when_no_address_presents_the_right_one
     let failed = connect(&client, hostile.address.port(), Some(right_key)).await;
     match failed {
         Err(ConnectError::KeyChanged(change)) => {
-            assert_eq!(change.pinned_key, right_key);
+            assert_eq!(change.pinned_key(), Some(&right_key));
             assert_eq!(change.presented_key, hostile.key);
         }
         other => panic!("a key change was expected, not {other:?}"),

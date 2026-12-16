@@ -143,8 +143,8 @@ pub enum Output {
     JoinCodeCreated {
         /// The record of the code.
         join_code: Box<v2::JoinCode>,
-        /// The join code as people hand it on, in groups of five: the
-        /// server's address and key and the secret. Shown once.
+        /// The join code as people hand it on, in one piece: the server's
+        /// address, the hash of its key and the secret. Shown once.
         code: String,
         /// The same as a link, for a QR code or a web page.
         link: String,

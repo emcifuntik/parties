@@ -153,7 +153,7 @@ async fn the_token_is_not_sent_to_a_server_that_presents_another_key() {
     let Err(ConnectError::KeyChanged(change)) = refused else {
         panic!("the key is not the named one: {refused:?}");
     };
-    assert_eq!(change.pinned(), other.fingerprint());
+    assert_eq!(change.pinned(), Some(other.fingerprint()));
     assert_eq!(change.presented(), server.key.public_key().fingerprint());
     assert!(operator.engine.sessions().is_empty());
 

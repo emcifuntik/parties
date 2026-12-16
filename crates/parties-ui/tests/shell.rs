@@ -490,7 +490,9 @@ fn the_update_notice_leaves_with_the_restart() {
 fn joining_with_a_code_goes_through_the_dialog_and_into_the_party() {
     let mut shell = Harness::home();
     assert!(!shell.exists("join-dialog"));
-    let typed = fixtures::FIXTURE_JOIN_CODE.to_lowercase();
+    // As a message wrapped it: white space is no part of a code.
+    let (first, second) = fixtures::FIXTURE_JOIN_CODE.split_at(30);
+    let typed = format!("{first}\n{second}");
     shell.model.join_code_signal().set(typed.clone());
     shell.pass();
 
@@ -506,7 +508,12 @@ fn joining_with_a_code_goes_through_the_dialog_and_into_the_party() {
     );
     assert_eq!(shell.text("join-key"), JoinHolds::KEY_LINE);
 
-    // "Join" takes the code and enters the party. The code holds the
+    assert_eq!(
+        shell.text("join-key"),
+        "The code names the party's key: a server with another key is refused."
+    );
+
+    // "Join" takes the code and enters the party. The code names the
     // party's key: no key is shown for the user to compare.
     shell.click("join-continue");
     assert!(!shell.exists("join-dialog"));
@@ -1470,7 +1477,7 @@ fn the_join_dialog_sits_in_the_middle_over_a_scrim() {
     );
     assert_eq!(
         shell.text("join-key"),
-        "The party's key is in the code: a server with another key is refused."
+        "The code names the party's key: a server with another key is refused."
     );
     assert_eq!(shell.text("join-server"), "Night Shift \u{b7} 12 online");
     let (_, leads_y, _, _) = shell.bounds("join-leads");
@@ -1510,7 +1517,12 @@ fn the_dialog_says_what_its_text_holds_and_keeps_its_size() {
     let mut shell = with(JoinHolds::Nothing, JoinServer::Unknown);
     assert_eq!(
         shell.text("join-hint"),
-        "A join code starts with 1 and is about eighty characters long."
+        "A join code is about fifty characters long. Capitals matter."
+    );
+    let (hint_x, _, hint_width, _) = shell.bounds("join-hint");
+    assert!(
+        hint_x + hint_width <= JOIN_DIALOG.0 + JOIN_DIALOG.2 - 24.0,
+        "the hint is {hint_width} wide"
     );
     assert!(!shell.exists("join-server"));
     assert!(!shell.exists("join-leads") && !shell.exists("join-key"));
@@ -1600,6 +1612,21 @@ fn the_line_of_the_join_dialog_says_what_the_party_told_and_no_more() {
         "<b>{name}</b> %s"
     );
     assert_eq!(line(JoinServer::Looking), "Looking for the party\u{2026}");
+    // An answer nobody vouches for: that somebody is there, and nothing
+    // of what was said. The line fits the dialog.
+    assert_eq!(
+        line(JoinServer::Answers),
+        "A server answers at this address. Its key is checked when you join."
+    );
+    let mut state = fixtures::glass_join(&Pictures::none());
+    state.join.as_mut().expect("the dialog").server = JoinServer::Answers;
+    let mut shell = Harness::with(state);
+    let (line_x, _, line_width, _) = shell.bounds("join-server");
+    assert!(
+        line_x + line_width <= JOIN_DIALOG.0 + JOIN_DIALOG.2 - 24.0,
+        "the line is {line_width} wide"
+    );
+    assert_eq!(shell.bounds("join-dialog"), JOIN_DIALOG);
     assert_eq!(
         line(JoinServer::Unreachable),
         "No party with this key answers at this address."

@@ -329,7 +329,7 @@ fn code_box(tokens: &Tokens, id: &'static str, height: f32) -> Column {
 const CODE_LINE: f32 = 18.0;
 const CODE_BOX_PADDING: f32 = 14.0;
 
-/// The code in full and what it was created with. The code holds the
+/// The code in full and what it was created with. The code names the
 /// party's address and key, so it is all there is to hand over; the QR
 /// code holds the same. Closing the panel is the last time the code is
 /// seen.
@@ -424,8 +424,9 @@ fn new_code_panel(
             paragraph(
                 TextRole::Caption,
                 tokens.text_secondary,
-                "Send it to the person privately. It holds the party's address and key, and is shown only once.",
+                "Send it to the person privately. It names the party's address and key, and is shown only once.",
             )
+            .id("new-code-hint")
             .width(FILL)
             .height(32.0),
             32.0,

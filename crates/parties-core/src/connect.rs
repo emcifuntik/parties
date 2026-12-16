@@ -6,7 +6,9 @@
 //! |---|---|---|
 //! | A pin on the party's record | The pinned key | [`Connect::Connected`] |
 //! | A pin | Another key | [`ConnectError::KeyChanged`], with both fingerprints. Nothing was sent |
-//! | A key from a join code (or its link), or one the caller vouches for | That key | `Connected`; the key is pinned |
+//! | The hash of a key, from a join code (or its link) | A key with that hash | `Connected`; the whole key is pinned |
+//! | Such a hash | A key with another hash | `KeyChanged`. Nothing was sent, the secret of the code least of all |
+//! | A key the caller vouches for | That key | `Connected`; the key is pinned |
 //! | Such a key | Another key | `KeyChanged` |
 //! | Nothing | A key some party of the list is pinned to | `Connected`: the server moved, and a pin belongs to the key, not to the address. The record gets the new address |
 //! | Nothing | Any other key | [`Connect::TrustNeeded`]: the caller shows the six words and decides |
@@ -18,14 +20,14 @@
 //! A name may resolve to several addresses. They are tried in order with a
 //! stagger ([`Resolver`](crate::Resolver), [`limits`](crate::limits)), each
 //! against the same key, and the table above is about the address that
-//! wins: with a key, the first that presents it; without one, the first
-//! whose handshake completes. An address that presents another key than a
+//! wins: with a key or its hash, the first that presents it; without one,
+//! the first whose handshake completes. An address that presents another key than a
 //! known one is passed over, and is a key change only when no address
 //! presents the right key. Nothing is sent before the winner is chosen.
 
 use std::sync::Arc;
 
-use parties_identity::{Fingerprint, JoinCode, JoinLink, PublicKey, SixWords, Zeroizing};
+use parties_identity::{Fingerprint, JoinCode, JoinLink, KeyHash, PublicKey, SixWords, Zeroizing};
 use parties_store::{KeyId, NewParty, Party, PartyAddress, PartyId, Store, StoreError, Timestamp};
 use parties_transport::handshake::client::{LocalToken, ServerCheck, TrustedServer, UnknownServer};
 use parties_transport::{
@@ -37,7 +39,7 @@ use tokio::sync::{broadcast, mpsc, watch};
 use crate::cache::seal::CacheSecret;
 use crate::chat::ChatDiagnostics;
 use crate::engine::{SessionId, SessionSummary, Shared};
-use crate::error::{ConnectError, KeyChange};
+use crate::error::{ConnectError, KeyChange, NamedKey};
 use crate::limits::{CHANGE_STREAM_CAPACITY, COMMAND_QUEUE_CAPACITY, MAX_SESSIONS};
 use crate::session::link::{self, Credentials, JoinSecret, LinkError, SignedIn};
 use crate::session::task::{Outputs, SessionTask};
@@ -48,7 +50,7 @@ use crate::state::{SessionState, VoiceDiagnostics};
 #[derive(Clone)]
 pub struct ServerRef {
     target: Target,
-    server_key: Option<PublicKey>,
+    server_key: Option<NamedKey>,
     credentials: Credentials,
 }
 
@@ -95,19 +97,21 @@ impl ServerRef {
     }
 
     /// The server of a join code, in either spelling (the code, or the
-    /// `parties://` link of a QR code): its address, the key it carries
-    /// and, when it has one, its secret. This is authenticated first
-    /// contact: the user is not asked about the key. A server that
-    /// presents another key is refused inside the TLS handshake, before
+    /// `parties://` link of a QR code): its address, the hash of its key
+    /// and, when the code has one, its secret. This is authenticated first
+    /// contact: the user is not asked about the key. A server whose key
+    /// does not have the hash is refused inside the TLS handshake, before
     /// anything was sent, with [`ConnectError::KeyChanged`]: the secret
-    /// never reaches whoever answers at the address without the key.
+    /// never reaches whoever answers at the address without the key. The
+    /// whole key of a server that has it is pinned once the server has
+    /// admitted the session.
     ///
     /// # Errors
     ///
     /// [`StoreError::Value`] for a code with port 0.
     pub fn link(link: &JoinLink) -> Result<Self, StoreError> {
         let address = PartyAddress::new(link.host().clone(), link.port())?;
-        let mut server = Self::address(address).with_server_key(*link.server_key());
+        let mut server = Self::address(address).with_key_hash(*link.key_hash());
         if let Some(code) = link.join_code() {
             server = server.with_join_code(code.clone());
         }
@@ -115,12 +119,22 @@ impl ServerRef {
     }
 
     /// Names the key the server must present: one the caller vouches for,
-    /// because a link carried it or the user just accepted it. A server
-    /// that presents another key is refused, and this key is pinned once
-    /// the server has admitted the session.
+    /// because it has it from the server's operator or the user just
+    /// accepted it. A server that presents another key is refused, and
+    /// this key is pinned once the server has admitted the session.
     #[must_use]
     pub fn with_server_key(mut self, key: PublicKey) -> Self {
-        self.server_key = Some(key);
+        self.server_key = Some(NamedKey::Key(key));
+        self
+    }
+
+    /// Names the key the server must present by its hash, as a join code
+    /// does ([`ServerRef::link`]). A server whose key has another hash is
+    /// refused, and the whole key of one that has it is pinned once the
+    /// server has admitted the session.
+    #[must_use]
+    pub fn with_key_hash(mut self, hash: KeyHash) -> Self {
+        self.server_key = Some(NamedKey::Hash(hash));
         self
     }
 
@@ -209,8 +223,9 @@ struct Plan {
     party: Option<Party>,
     /// Where to connect.
     address: PartyAddress,
-    /// The key the server must present, when one is known.
-    pin: Option<PublicKey>,
+    /// The key the server must present, when one is named: whole, or by
+    /// the hash of a join code.
+    expected: Option<NamedKey>,
     /// Since when the pin is on record.
     pinned_at: Option<Timestamp>,
     /// Whether the key is written to the party's record once the session
@@ -243,36 +258,48 @@ fn plan(store: &Store, server: ServerRef) -> Result<Plan, ConnectError> {
         ),
     };
 
-    if let Some(key) = server_key {
+    if let Some(named) = server_key {
         match party.as_ref().and_then(|party| party.pin) {
             // The caller vouches for another key than the one on record:
             // one of the two is wrong, and the record is not overruled.
-            Some(pin) if pin.key != key => {
+            Some(pin) if !named.is(&pin.key) => {
                 return Err(ConnectError::LinkContradictsPin {
                     pinned: pin.key.fingerprint(),
-                    link: key.fingerprint(),
+                    link: named,
                 });
             }
             Some(_) => {}
             // A server that moved is on record under its key.
             None if party.is_none() => {
-                party = store
-                    .party_by_server_key(&key)
-                    .map_err(ConnectError::Store)?;
+                party = known_as(store, &named).map_err(ConnectError::Store)?;
             }
             None => {}
         }
     }
 
+    // A pin on record is the whole key, whatever names the key now: a
+    // code that names the pinned key by its hash changes nothing.
     let record = party.as_ref().and_then(|party| party.pin);
     Ok(Plan {
         party,
         address,
-        pin: record.map(|pin| pin.key).or(server_key),
+        expected: record.map(|pin| NamedKey::Key(pin.key)).or(server_key),
         pinned_at: record.map(|pin| pin.pinned_at),
         remember: true,
         credentials,
     })
+}
+
+/// The party of the list that is pinned to the key that is named. A hash
+/// is held against the pins of the list, of which there are few.
+fn known_as(store: &Store, named: &NamedKey) -> Result<Option<Party>, StoreError> {
+    match named {
+        NamedKey::Key(key) => store.party_by_server_key(key),
+        NamedKey::Hash(hash) => Ok(store
+            .parties()?
+            .into_iter()
+            .find(|party| party.pin.is_some_and(|pin| hash.matches(&pin.key)))),
+    }
 }
 
 /// The whole connect path up to the first answer for the caller.
@@ -289,13 +316,15 @@ pub(crate) async fn connect(
     if shared.session_count() >= MAX_SESSIONS {
         return Err(ConnectError::TooManySessions);
     }
-    if let Some(session) = plan.pin.and_then(|pin| shared.session_of(&pin)) {
+    if let Some(session) = plan.expected.and_then(|named| shared.session_named(&named)) {
         return Err(ConnectError::AlreadyConnected(session));
     }
 
-    let trust = plan
-        .pin
-        .map_or_else(ServerTrust::unknown, ServerTrust::pinned);
+    let trust = match plan.expected {
+        None => ServerTrust::unknown(),
+        Some(NamedKey::Key(pin)) => ServerTrust::pinned(pin),
+        Some(NamedKey::Hash(hash)) => ServerTrust::key_hash(hash),
+    };
     let checked = link::open(shared, &plan.address, &trust)
         .await
         .map_err(|error| key_changed(error, &plan))?;
@@ -316,7 +345,7 @@ pub(crate) async fn connect(
         .map_err(ConnectError::Store)?;
     if let Some(party) = known {
         plan.pinned_at = party.pin.map(|pin| pin.pinned_at);
-        plan.pin = Some(key);
+        plan.expected = Some(NamedKey::Key(key));
         plan.party = Some(party);
         if let Some(session) = shared.session_of(&key) {
             unknown.reject();
@@ -334,21 +363,21 @@ pub(crate) async fn connect(
     })))
 }
 
-/// Names a pin mismatch for what it is: the changed key, with the pin it
-/// was checked against. Of a name whose addresses all failed, an address
+/// Names a pin mismatch for what it is: the changed key, with the pin, or
+/// the hash of a join code, that it was checked against. Of a name whose addresses all failed, an address
 /// that presented another key is reported so even when another address
 /// was not reached: the user is told about the key, and nothing is
 /// trusted either way.
 fn key_changed(error: LinkError, plan: &Plan) -> ConnectError {
-    match (error, plan.pin) {
+    match (error, plan.expected) {
         (
             LinkError::Connect(TransportConnectError::PinMismatch { presented })
             | LinkError::Inconclusive {
                 reached: TransportConnectError::PinMismatch { presented },
             },
-            Some(pinned),
+            Some(trusted),
         ) => ConnectError::KeyChanged(KeyChange {
-            pinned_key: pinned,
+            trusted,
             presented_key: presented,
             pinned_at: plan.pinned_at,
         }),
@@ -591,7 +620,7 @@ impl TrustPrompt {
             unknown,
         } = self;
         let key = *unknown.server_key();
-        plan.pin = Some(key);
+        plan.expected = Some(NamedKey::Key(key));
         plan.remember = remember;
         if let Some(session) = shared.session_of(&key) {
             unknown.reject();

@@ -570,8 +570,8 @@ impl CodeStatus {
 pub struct NewJoinCode {
     /// The row it became in the list.
     pub id: u32,
-    /// The whole code, without its hyphens: the party's address and key
-    /// and the secret that admits.
+    /// The whole code, in one piece: the party's address, the hash of its
+    /// key and the secret that admits. This is what "Copy code" copies.
     pub code: String,
     /// The same as a `parties://` link: what the QR code holds.
     pub link: String,
@@ -586,40 +586,26 @@ pub struct NewJoinCode {
 }
 
 impl NewJoinCode {
-    /// Symbols in one group of a code as it is written.
-    pub const GROUP: usize = 5;
+    /// The most characters of the code on one line where the views show
+    /// it: what fits their box in the code face.
+    pub const LINE: usize = 30;
 
-    /// Groups on one line where the views show the code: what fits their
-    /// box in the code face.
-    pub const GROUPS_PER_LINE: usize = 5;
-
-    /// The code as it is handed on and read out: in groups of five with a
-    /// hyphen between two, "17000-0G73S-...". This is what "Copy code"
-    /// copies.
-    pub fn grouped(&self) -> String {
-        let symbols: Vec<char> = self.code.chars().filter(|symbol| *symbol != '-').collect();
-        symbols
-            .chunks(Self::GROUP)
-            .map(|group| group.iter().collect::<String>())
-            .collect::<Vec<_>>()
-            .join("-")
-    }
-
-    /// The code on the lines the views show it on: five groups to a line,
-    /// with the hyphen that follows a line at its end.
+    /// The code on the lines the views show it on: as few lines as hold
+    /// it with at most [`Self::LINE`] characters each, and those of even
+    /// length (no line is more than a character longer than another), so
+    /// that the last line is not a stub. A code has no groups and no
+    /// place where it breaks better than at another: the lines are for
+    /// the eye, and what is copied is the code in one piece.
     pub fn lines(&self) -> Vec<String> {
-        let grouped = self.grouped();
-        let groups: Vec<&str> = grouped.split('-').collect();
-        let last = groups.len().div_ceil(Self::GROUPS_PER_LINE).max(1) - 1;
-        groups
-            .chunks(Self::GROUPS_PER_LINE)
-            .enumerate()
-            .map(|(line, groups)| {
-                let mut text = groups.join("-");
-                if line < last {
-                    text.push('-');
-                }
-                text
+        let characters: Vec<char> = self.code.chars().collect();
+        let count = characters.len().div_ceil(Self::LINE).max(1);
+        let (short, longer) = (characters.len() / count, characters.len() % count);
+        let mut rest = characters.as_slice();
+        (0..count)
+            .map(|line| {
+                let (now, later) = rest.split_at(short + usize::from(line < longer));
+                rest = later;
+                now.iter().collect()
             })
             .collect()
     }
@@ -936,31 +922,41 @@ mod tests {
     }
 
     #[test]
-    fn a_new_code_is_written_in_groups_of_five_on_lines_of_five_groups() {
-        // 79 symbols: the code of an IPv4 address.
-        let symbols: String = "17KQ2".repeat(16).chars().take(79).collect();
-        let code = new_code(&symbols);
-        let grouped = code.grouped();
-        assert_eq!(grouped.len(), 79 + 15);
-        assert!(grouped.starts_with("17KQ2-17KQ2-"));
-        assert!(grouped.split('-').take(15).all(|group| group.len() == 5));
-        assert_eq!(grouped.split('-').next_back().map(str::len), Some(4));
-        assert_eq!(grouped.replace('-', ""), symbols);
-        // Hyphens that came along are not doubled.
-        assert_eq!(new_code(&grouped).grouped(), grouped);
-
-        let lines = code.lines();
-        assert_eq!(lines.len(), 4, "sixteen groups, five to a line");
-        assert_eq!(lines[0].len(), 5 * 5 + 5, "five groups and their hyphens");
-        assert!(lines[..3].iter().all(|line| line.ends_with('-')));
-        assert!(!lines[3].ends_with('-'));
-        assert_eq!(lines[3].len(), 4, "the last group, which is the shortest");
-        assert_eq!(lines.concat(), grouped, "the lines are the code");
-
-        // Ten groups fill two lines; nothing follows them.
-        let even = new_code(&"1".repeat(50));
-        assert_eq!(even.lines().len(), 2);
-        assert!(!even.lines()[1].ends_with('-'));
+    fn a_new_code_is_laid_out_on_as_few_even_lines_as_hold_it() {
+        // (characters of the code, lines, the longest line): the code of
+        // an IPv4 address without and with a secret, of a name of 15
+        // characters, of an IPv6 address, of names of 63 and of 253
+        // characters.
+        for (length, count, longest) in [
+            (35, 2, 18),
+            (44, 2, 22),
+            (55, 2, 28),
+            (60, 2, 30),
+            (61, 3, 21),
+            (103, 4, 26),
+            (292, 10, 30),
+        ] {
+            let text: String = "Ec_-AAgceeDz".chars().cycle().take(length).collect();
+            let code = new_code(&text);
+            let lines = code.lines();
+            assert_eq!(lines.len(), count, "{length}");
+            assert_eq!(
+                lines.iter().map(String::len).max(),
+                Some(longest),
+                "{length}"
+            );
+            assert!(lines.iter().all(|line| line.len() <= NewJoinCode::LINE));
+            // Even: no line is more than a character longer than another.
+            let shortest = lines.iter().map(String::len).min().unwrap_or(0);
+            assert!(longest - shortest <= 1, "{length}: {shortest} to {longest}");
+            assert_eq!(
+                lines.concat(),
+                text,
+                "the lines are the code, and nothing else"
+            );
+        }
+        // A code that fits a line stands on one; nothing is one empty line.
+        assert_eq!(new_code(&"F".repeat(30)).lines(), ["F".repeat(30)]);
         assert_eq!(new_code("").lines(), [String::new()]);
     }
 

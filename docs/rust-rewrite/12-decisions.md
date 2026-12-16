@@ -566,11 +566,21 @@ decision.
 1. **A join code carries the address of its server.** One code holds the
    public address the host configured, the port, the secret and the
    server's key. Form, lengths and examples:
-   [13](13-profiles-access-and-hardware-keys.md) section 5.5. Chosen: the
-   code carries the whole 256-bit key and not a hash of it, so the check of
-   the server is as strong as the key (about 2^126) and nothing shorter can
-   be searched for; a code is about eighty symbols (94 written for an IPv4
-   address). Chosen: a server without a public address makes no codes and
+   [13](13-profiles-access-and-hardware-keys.md) section 5.5. Decided by
+   the owner (2026-12-16, after he saw the first form, which carried the
+   whole 256-bit key in Base32 and was about eighty symbols): the code is
+   written in base64url, and in place of the key it carries a 128-bit hash
+   of the server's key. The handshake accepts exactly a server whose key
+   has that hash and then pins the whole key; a second key with the same
+   hash costs about 2^128 work. A 16-bit checksum of the key and
+   compression were considered by him and dropped. A code is 44 characters
+   for an IPv4 address and 55 for a host name of fifteen characters.
+   Chosen: the hash is a labelled SHA-256 of its own and not the
+   fingerprint cut short; the check over the whole code is a CRC-24, since
+   the BCH code of the first form was one over 32 symbols; the link carries
+   the same hash (`#h=`), and one with the whole key (`#k=`) is still read;
+   the codes of the first form are not accepted, as nothing was released
+   with them. Chosen: a server without a public address makes no codes and
    says which setting is missing, and does not fall back to an address it
    guessed ([07](07-server-management.md) section 2). Chosen: the
    ten-symbol codes of before are not accepted; nothing was released with
@@ -578,7 +588,10 @@ decision.
    for QR codes.
 2. **"Add by address" goes.** The window adds a party with a join code and
    in no other way: one field, which says what the code holds before
-   anything is sent, and then the party's name once the server answered.
+   anything is sent, and then the party's name once the server answered
+   (with the hash of point 1, only for a party that is saved already:
+   [08](08-client-design.md) section 6.4, "The server query: the join
+   dialog").
    The first contact by address, with six words to compare (Q15), is
    therefore no longer reachable from the join dialog. Chosen: a party that
    needs no code is added with a code without a secret, which is not
@@ -673,7 +686,7 @@ What is still open and has to be settled before it is built:
 | Q12 | Passkeys: is deriving the key from the passkey acceptable (the key is in the client's memory while unlocked), or must every sign-in be signed inside the passkey, with a system prompt per connection? | Answered 2026-11-11: deriving the key is acceptable (D-28) |
 | Q13 | Passkeys: unlock once per device (the key is then also kept in the OS keystore) or at every start of the client? | Answered 2026-11-11: once per device. The passkey is there so the key is not lost, not for security (D-28) |
 | Q14 | Join password: is it acceptable that what the server stores is enough to join (the stored Argon2id output makes valid proofs), or should the server store only something it can verify with? | Found while writing `parties-identity` (2026-11-13). As specified in [03](03-protocol-v2.md) section 4.2, a stolen server database lets the thief join without cracking the password. Deriving a signing key from the Argon2id output and storing only its public half closes that, at the price of a different proof formula |
-| Q15 | Are six words (66 bits) enough for a person to confirm a server that has no pin yet, or should the client show more? | Mostly overtaken 2026-12-16 (D-34): the window joins with a join code only, which carries the whole key, so the words are a check only in `partiesctl --server host:port` and for a saved party without a pin. Found the same day. The words are the only check on a first contact without a join link ([04](04-connection-security.md) section 4); 66 bits is out of reach for most attackers and not for all |
+| Q15 | Are six words (66 bits) enough for a person to confirm a server that has no pin yet, or should the client show more? | Mostly overtaken 2026-12-16 (D-34): the window joins with a join code only, which names the key by a 128-bit hash of it, so the words are a check only in `partiesctl --server host:port` and for a saved party without a pin. Found the same day. The words are the only check on a first contact without a join link ([04](04-connection-security.md) section 4); 66 bits is out of reach for most attackers and not for all |
 | Q16 | Linking a second key to an account: is the proposed proof acceptable? | [13](13-profiles-access-and-hardware-keys.md) section 6.4 now gives its bytes, marked proposed; the documents had none |
 | Q17 | A party presents another key than the pinned one: may the dialog offer "Trust the new key"? | The Glass frame draws that link; [04](04-connection-security.md) section 4 says the connect path offers no "accept anyway" and re-pinning is a deliberate act on the party's entry. The window was built without the link (2026-11-13). One of the two has to give |
 | Q18 | Which defaults does a new installation get where 1.x and the Glass frames differ: echo cancellation, automatic gain, the input sensitivity, the bitrate of a screen share, start with the system? | Found while writing `parties-store` (2026-11-14). The store follows 1.x where 1.x has the setting (echo cancellation and automatic gain off, sensitivity at -54 dB, 2 Mbit/s for a share) and leaves start-with-system off; the fixture of the window shows other values |

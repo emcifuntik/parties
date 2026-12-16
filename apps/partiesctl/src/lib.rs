@@ -37,10 +37,12 @@
 //!
 //! # Trust
 //!
-//! The key in a join code, or in its link (`parties://host:port#k=<key>`),
-//! is the trust anchor: the whole key, and a server that presents another
-//! is refused before anything is sent. Without one, a server must be on
-//! record from an earlier run, or
+//! A join code, or its link (`parties://host:port#h=<key hash>`), names the
+//! server's key by a hash of 128 bits, and the key with that hash is the
+//! trust anchor: a server that presents another is refused before
+//! anything is sent. A link written by hand may carry the whole key
+//! instead (`#k=<key>`); it is read as the hash of that key. Without
+//! either, a server must be on record from an earlier run, or
 //! `--trust-on-first-use` must say that its key is to be trusted; otherwise
 //! the six words of the key are printed and nothing is sent. The table is
 //! in [`connect`].

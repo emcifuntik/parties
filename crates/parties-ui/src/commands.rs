@@ -219,7 +219,7 @@ pub enum Command {
     /// Try again to reach a party that is offline.
     RetryParty(PartyId),
     /// Open the join dialog with the code in Home's join code field. A
-    /// join code holds the party's address and key: there is no other way
+    /// join code names the party's address and key: there is no other way
     /// to add a party, and none is needed.
     JoinWithCode,
     /// Close the join dialog without joining.

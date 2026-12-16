@@ -500,7 +500,9 @@ somebody looks. What the documents left open and the crate settles:
   Off, a session's task waits on one more channel that does not fire and
   the audio worker reads one flag a step; section 9 lists what each of
   them costs. The memory of the process is the platform's to say
-  (`PlatformServices::process_memory`); the default says nothing.
+  (`PlatformServices::process_memory`); the default says nothing, and
+  the desktop client on Windows says its private working set (what the
+  task manager shows for a program).
 
 - **The server query asks two things, and only while somebody asks.**
   ([03](03-protocol-v2.md) section 8.) The saved parties the engine has no
@@ -1975,16 +1977,23 @@ has four parts, three of them pure:
   runs out; a window without the focus on a second monitor still asks.
 - **The server query: the join dialog.** The line under what the code
   holds says what the party of the code answered: looking, found (its
-  name, and how many are there when it tells), or that no party with that
-  key answers at the address. Like the chat on show it is a wish a task of
+  name, and how many are there when it tells), that a server answers
+  there, or that no party with that key answers at the address. Like the chat on show it is a wish a task of
   the driver follows. The field is the toolkit's, so an effect of the
   toolkit tells that task that it was written; that turn sends nothing.
   Nothing is asked before the field holds a whole join code (or its link)
   and has been left alone for 700 ms, a keystroke ends a query that is
   under way, and the engine holds the dialog to its queries a minute. A
-  code brings the party's key: only an answer that key signed is shown,
-  and any other is no answer. There is no unverified answer any more, and
-  no note about one. A link the shell put there for a link from outside is
+  code names the party's key by a 128-bit hash (D-34), and the answer to
+  the query is signed but does not carry the key
+  ([03](03-protocol-v2.md) section 8): a hash verifies no signature. So
+  the name and the count are shown only for a party that is saved
+  already, whose pin signed the answer. For any other the line says "A
+  server answers at this address. Its key is checked when you join." and
+  nothing of what was answered, which anyone who can answer from that
+  address could have written. Open: the key among the signed fields of
+  the answer would let the dialog check it against the hash and show the
+  name again. A link the shell put there for a link from outside is
   not asked about until the user acts.
 - **No source yet.** What the window shows that nothing can give yet
   (pictures on the graphics card, a preview of a camera before it is

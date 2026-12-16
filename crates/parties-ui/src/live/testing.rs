@@ -36,9 +36,9 @@ pub fn key(seed: u8) -> PublicKey {
     SigningKey::from_seed(&[seed; 32]).public_key()
 }
 
-/// A join code of the party of [`party_data`], whole: its address, its
-/// key and `secret`. With `secret` as `None`, the code that only says
-/// where the party is.
+/// A join code of the party of [`party_data`], whole: its address, the
+/// hash of its key and `secret`. With `secret` as `None`, the code that
+/// only says where the party is.
 pub fn join_code(secret: Option<&str>) -> JoinLink {
     JoinLink::new(
         Host::parse("night.example.org").expect("a host"),
@@ -49,13 +49,9 @@ pub fn join_code(secret: Option<&str>) -> JoinLink {
     .expect("a code")
 }
 
-/// That code as the party answers `CreateJoinCode` with it: without
-/// hyphens.
+/// That code as the party answers `CreateJoinCode` with it.
 pub fn created_code(secret: &str) -> String {
-    join_code(Some(secret))
-        .to_code_compact()
-        .as_str()
-        .to_owned()
+    join_code(Some(secret)).to_code().as_str().to_owned()
 }
 
 pub fn member(user_id: u64, name: &str) -> v2::Member {

@@ -21,7 +21,7 @@ use crate::cache::seal::{ServerFolder, ServerKeys};
 use crate::cache::{CacheControl, DiskCache, mib};
 use crate::connect::{Connect, ServerRef};
 use crate::diagnostics::DiagnosticsControl;
-use crate::error::{ConnectError, EngineError, RequestError};
+use crate::error::{ConnectError, EngineError, NamedKey, RequestError};
 use crate::limits::{BULK_TIMEOUT, REQUEST_TIMEOUT};
 use crate::pictures::{self, Picture, PictureError, PictureHash, PictureStore, PictureUpdate};
 use crate::platform::PlatformServices;
@@ -289,6 +289,16 @@ impl Shared {
             .sessions
             .iter()
             .find(|session| session.server_key == *server_key)
+            .map(|session| session.id)
+    }
+
+    /// The session with the server whose key is named, if there is one.
+    pub(crate) fn session_named(&self, named: &NamedKey) -> Option<SessionId> {
+        self.state
+            .borrow()
+            .sessions
+            .iter()
+            .find(|session| named.is(&session.server_key))
             .map(|session| session.id)
     }
 
@@ -586,9 +596,11 @@ impl Engine {
     /// The server's key is checked before anything is sent to it
     /// (`docs/rust-rewrite/04-connection-security.md` section 4):
     ///
-    /// - a key that matches the pin of the party, or the key the caller
-    ///   vouches for ([`ServerRef::link`], [`ServerRef::with_server_key`]),
-    ///   connects: [`Connect::Connected`];
+    /// - a key that matches the pin of the party, the key the caller
+    ///   vouches for ([`ServerRef::with_server_key`]), or a key with the
+    ///   hash a join code names ([`ServerRef::link`]) connects:
+    ///   [`Connect::Connected`], and the whole key is the pin from then
+    ///   on;
     /// - with no pin at all nothing is trusted silently: the result is
     ///   [`Connect::TrustNeeded`], and the caller shows the key's six words
     ///   and accepts or rejects;
