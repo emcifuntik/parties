@@ -259,6 +259,16 @@ pub fn code(text: &str) -> JoinCredential {
 }
 
 impl Raw {
+    /// A client on a session that was signed in some other way.
+    pub fn new(endpoint: ClientEndpoint, session: ClientSession) -> Self {
+        Self {
+            endpoint,
+            session,
+            events: Vec::new(),
+            next_request: 1,
+        }
+    }
+
     pub fn me(&self) -> u64 {
         self.session.accepted.user_id
     }

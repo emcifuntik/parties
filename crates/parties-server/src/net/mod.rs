@@ -295,6 +295,23 @@ impl Drop for TransferSlot {
     }
 }
 
+/// An upload a stream carries ([`Shared::start_upload`]): while it lives,
+/// no other stream carries the upload. Dropping it frees the upload, also
+/// when the task of the stream is aborted because its connection ended:
+/// otherwise the member could never resume it.
+pub(crate) struct CarriedUpload {
+    shared: Arc<Shared>,
+    attachment: AttachmentId,
+    /// Told when the world dropped the record of the upload.
+    pub cancel: Arc<Notify>,
+}
+
+impl Drop for CarriedUpload {
+    fn drop(&mut self) {
+        lock(&self.shared.uploads).remove(&self.attachment);
+    }
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     // Every critical section here finishes its change before it returns,
     // so a panic elsewhere leaves consistent state behind.
@@ -384,19 +401,20 @@ impl Shared {
     }
 
     /// Registers an upload a stream carries; `None` when another stream
-    /// carries it already.
-    pub fn start_upload(&self, attachment: AttachmentId) -> Option<Arc<Notify>> {
+    /// carries it already. The upload is carried until the returned value
+    /// is dropped.
+    pub fn start_upload(self: &Arc<Self>, attachment: AttachmentId) -> Option<CarriedUpload> {
         let mut uploads = lock(&self.uploads);
         if uploads.contains_key(&attachment) {
             return None;
         }
         let cancel = Arc::new(Notify::new());
         uploads.insert(attachment, Arc::clone(&cancel));
-        Some(cancel)
-    }
-
-    pub fn end_upload(&self, attachment: AttachmentId) {
-        lock(&self.uploads).remove(&attachment);
+        Some(CarriedUpload {
+            shared: Arc::clone(self),
+            attachment,
+            cancel,
+        })
     }
 
     /// The world dropped the record of an upload: the stream that carries

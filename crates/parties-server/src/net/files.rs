@@ -406,7 +406,7 @@ impl Transfer {
             None => return,
         };
         let attachment = ticket.attachment;
-        let Some(cancel) = shared.start_upload(attachment) else {
+        let Some(carried) = shared.start_upload(attachment) else {
             refusals.fetch_add(1, Ordering::Relaxed);
             let reply = upload_refused(refused(
                 v2::StatusCode::Conflict,
@@ -416,9 +416,9 @@ impl Transfer {
         };
         let end = tokio::select! {
             end = receive(&shared, &ticket, header.resume, &mut writer, &mut recv) => end,
-            () = cancel.notified() => UploadEnd::Cancelled,
+            () = carried.cancel.notified() => UploadEnd::Cancelled,
         };
-        shared.end_upload(attachment);
+        drop(carried);
         match end {
             UploadEnd::Complete => complete(&shared, attachment, &mut writer, &mut recv).await,
             UploadEnd::Refused(status, code) => {

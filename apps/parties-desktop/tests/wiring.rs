@@ -41,9 +41,7 @@ use parties_proto::v2::{self, client_frame::Body};
 use parties_store::settings::{Chord, HotkeyAction, HotkeyBinding, InputMode, Key, Modifiers};
 use parties_ui::Command;
 use parties_ui::model::{self, AppSwitch, Onboarding, View};
-use support::{
-    QUERY_PERIOD, QUERY_TIMEOUT, TestServer, Wire, settled, setup, shows, soon, start, until,
-};
+use support::{QUERY_PERIOD, TestServer, Wire, settled, setup, shows, soon, start, until};
 
 /// What must never be in a log.
 struct Secrets {
@@ -159,12 +157,31 @@ fn assert_log_holds_no_secret(secrets: &Secrets) {
     }
 }
 
-/// Lets go of every key, and gives the thread that reads the keys the
-/// time to see them up: it looks every eight milliseconds, and a key that
-/// goes up and down again between two looks never went up for it.
+/// Waits until the thread that reads the keys has read them twice more:
+/// the first of those readings began after the keys were last changed, and
+/// the second began after it was over, with what it fired. Unlike a sleep,
+/// this holds however busy the machine is.
+async fn seen(fakes: &Fakes) {
+    let from = fakes.keys.readings();
+    until("the keys are read", || fakes.keys.readings() >= from + 2).await;
+}
+
+/// Waits until a capture reads the keys: what is pressed from now on is
+/// its chord.
+async fn capturing(fakes: &Fakes) {
+    let from = fakes.keys.capture_readings();
+    until("the capture reads the keys", || {
+        fakes.keys.capture_readings() > from
+    })
+    .await;
+}
+
+/// Lets go of every key, and waits until the thread that reads the keys
+/// saw them up: a key that goes up and down again between two readings
+/// never went up for it.
 async fn let_go(fakes: &Fakes) {
     fakes.keys.release();
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    seen(fakes).await;
 }
 
 fn chord(modifiers: Modifiers, keys: &[Key]) -> Chord {
@@ -347,11 +364,10 @@ async fn a_first_run_a_voice_room_and_a_second_run() {
 
     // Push to mute: the Hotkeys page captures a key for it, and with
     // voice activity as the input mode the key mutes while it is down.
-    let pause = std::time::Duration::from_millis(50);
     model.dispatch(Command::CaptureHotkey(model::HotkeyAction::PushToMute));
-    tokio::time::sleep(pause).await;
+    capturing(&fakes).await;
     fakes.keys.hold(Modifiers::NONE, &[Key::Code(0x56)]);
-    tokio::time::sleep(pause).await;
+    seen(&fakes).await;
     let_go(&fakes).await;
     until("push to mute has its key", || {
         shown_keys(&shell, model::HotkeyAction::PushToMute).as_deref() == Some("V")
@@ -371,7 +387,7 @@ async fn a_first_run_a_voice_room_and_a_second_run() {
     // Push to talk is watched for once it is the input mode.
     assert!(!shell.talking());
     fakes.keys.hold(Modifiers::NONE, &[Key::Mouse(4)]);
-    tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+    seen(&fakes).await;
     assert!(!shell.talking(), "voice activity: the key means nothing");
     let_go(&fakes).await;
     model.dispatch(Command::SetInputMode(model::InputMode::PushToTalk));
@@ -380,7 +396,7 @@ async fn a_first_run_a_voice_room_and_a_second_run() {
     until("talking", || shell.talking()).await;
     // A modifier in mid-sentence does not cut it.
     fakes.keys.hold(Modifiers::SHIFT, &[Key::Mouse(4)]);
-    tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+    seen(&fakes).await;
     assert!(shell.talking());
     let_go(&fakes).await;
     until("not talking any more", || !shell.talking()).await;
@@ -390,7 +406,8 @@ async fn a_first_run_a_voice_room_and_a_second_run() {
         .keys
         .hold(Modifiers::CTRL.with(Modifiers::SHIFT), &[Key::Code(0x4D)]);
     shows(&model, "muted", |state| state.me.muted).await;
-    tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+    seen(&fakes).await;
+    settled(&shell).await;
     assert!(model.snapshot().me.muted, "held: it toggles once");
     let_go(&fakes).await;
     until("the sound of muting", || {
@@ -417,9 +434,10 @@ async fn a_first_run_a_voice_room_and_a_second_run() {
         model.hotkeys().capturing,
         Some(model::HotkeyAction::ToggleDeafen)
     );
-    tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+    capturing(&fakes).await;
     fakes.keys.hold(Modifiers::ALT, &[Key::Code(0x47)]);
-    tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+    seen(&fakes).await;
+    settled(&shell).await;
     assert!(!model.snapshot().me.deafened, "a capture fires nothing");
     let_go(&fakes).await;
     until("the captured chord on the page", || {
@@ -431,7 +449,8 @@ async fn a_first_run_a_voice_room_and_a_second_run() {
     fakes
         .keys
         .hold(Modifiers::CTRL.with(Modifiers::SHIFT), &[Key::Code(0x44)]);
-    tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+    seen(&fakes).await;
+    settled(&shell).await;
     assert!(!model.snapshot().me.deafened);
     fakes.keys.hold(Modifiers::ALT, &[Key::Code(0x47)]);
     shows(&model, "deafened", |state| state.me.deafened).await;
@@ -763,13 +782,14 @@ async fn a_first_run_a_voice_room_and_a_second_run() {
     // In the tray the window shows nothing to anybody, and asks nobody:
     // the shell tells the core that the window left the screen.
     WindowControl::hide(&*again.window);
-    // The shell looks twice a second; a query that was under way ends.
-    tokio::time::sleep(core::time::Duration::from_millis(500) + 2 * QUERY_TIMEOUT).await;
-    let quiet = server.queries();
+    // The answer runs out: no query was answered for its lifetime, so the
+    // party has not been asked for longer than a period (the shell looks
+    // twice a second). A query that was under way has ended by then.
     shows(&model, "the answer has run out", |state| {
         !state.home.parties[0].link.is_online()
     })
     .await;
+    let quiet = server.queries();
     tokio::time::sleep(2 * QUERY_PERIOD).await;
     assert_eq!(
         server.queries(),

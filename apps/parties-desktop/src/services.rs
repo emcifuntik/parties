@@ -375,6 +375,11 @@ pub mod fake {
     struct Held {
         modifiers: Modifiers,
         keys: BTreeSet<(bool, u32)>,
+        /// How often the keys were read: once a turn of the thread that
+        /// reads them.
+        readings: u64,
+        /// How often a capture read every key that is down.
+        capture_readings: u64,
     }
 
     const fn id(key: Key) -> (bool, u32) {
@@ -412,11 +417,25 @@ pub mod fake {
         pub fn release(&self) {
             self.hold(Modifiers::NONE, &[]);
         }
+
+        /// How often the keys were read so far: a test that waits for two
+        /// more readings knows that the reader saw what it holds now.
+        pub fn readings(&self) -> u64 {
+            lock(&self.held).readings
+        }
+
+        /// How often a capture read the keys so far: it grows while a
+        /// capture runs, and only then.
+        pub fn capture_readings(&self) -> u64 {
+            lock(&self.held).capture_readings
+        }
     }
 
     impl KeySource for FakeKeys {
         fn modifiers(&mut self) -> Modifiers {
-            lock(&self.held).modifiers
+            let mut held = lock(&self.held);
+            held.readings += 1;
+            held.modifiers
         }
 
         fn is_down(&mut self, key: Key) -> bool {
@@ -424,13 +443,9 @@ pub mod fake {
         }
 
         fn all_down(&mut self, limit: usize) -> Vec<Key> {
-            lock(&self.held)
-                .keys
-                .iter()
-                .copied()
-                .map(key_of)
-                .take(limit)
-                .collect()
+            let mut held = lock(&self.held);
+            held.capture_readings += 1;
+            held.keys.iter().copied().map(key_of).take(limit).collect()
         }
     }
 

@@ -311,19 +311,39 @@ async fn a_server_that_stops_shows_as_not_answering_once_its_answer_ran_out() {
     ));
     assert!(!state.home.parties[0].locked, "it did not say");
 
-    let stopped = Instant::now();
+    // The server stops right after an answer: the card's answer runs out a
+    // lifetime after it. Times are measured from that answer, not from a
+    // moment the engine may have been late for on a busy machine.
+    let answered = server.server.probe().queries_answered;
+    soon(async {
+        while server.server.probe().queries_answered == answered {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    let last_answer = Instant::now();
     server.shutdown().await;
-    // One query without an answer does not turn the card off.
-    tokio::time::sleep(PERIOD).await;
-    assert!(link_of(&live.state()).is_online());
+    // One query without an answer does not turn the card off: it is
+    // online as long as the answer lives.
+    tokio::time::sleep(PERIOD + TIMEOUT).await;
+    assert!(
+        link_of(&live.state()).is_online() || last_answer.elapsed() >= LIFETIME,
+        "off {:?} after the last answer",
+        last_answer.elapsed()
+    );
     let state = live
         .until("the party not answering", |state| {
             matches!(link_of(state), PartyLink::Offline { .. })
         })
         .await;
-    let after = stopped.elapsed();
+    // Not before the answer could have run out: the first query without
+    // an answer (a period and a timeout after the last answer) did not do
+    // it. How soon after the lifetime it goes is the schedule's, and is
+    // checked on its own clock (`parties-core`, `query::schedule`); here a
+    // busy machine may only make it later.
+    let after = last_answer.elapsed();
     assert!(
-        after >= LIFETIME - PERIOD - TIMEOUT && after <= LIFETIME + PERIOD + TIMEOUT,
+        after >= LIFETIME - PERIOD && after > PERIOD + TIMEOUT,
         "not answering after {after:?}"
     );
     // The card says when the client was last connected there: never.

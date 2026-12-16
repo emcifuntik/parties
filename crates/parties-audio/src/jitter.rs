@@ -59,6 +59,13 @@
 //!   again. Here a packet within [`RESYNC_GAP`] frames *behind* the last
 //!   packet played is dropped as late; anything else is a sender that
 //!   started over and is accepted.
+//! - **The first packets may arrive out of order.** In the C++ the first
+//!   packet after a pause is the base of the sequence, and one that the
+//!   path delayed past its successor is dropped as late although nothing
+//!   was played yet: the first word after every such pause lost its first
+//!   20 ms. Here, until the clock starts, a packet older than the base
+//!   (by less than the queue holds, and not behind a packet played) is
+//!   queued and becomes the base.
 //! - **A buffer can be told to start over** ([`JitterBuffer::flush`]). A
 //!   buffer that is not asked for frames stands still with what it has
 //!   queued, and plays it when it is asked again, however long ago that
@@ -428,6 +435,9 @@ pub struct JitterBuffer {
     primed: bool,
     /// A packet has set the base of the sequence (`has_seq`).
     has_seq: bool,
+    /// The base was set by an arrival and the clock has not started from
+    /// it yet: an older packet may still lower it.
+    base_unplayed: bool,
     /// The sequence number owed to the next frame (`next_seq`).
     next_seq: u16,
     /// Frames without a packet in a row (`consecutive_empty`).
@@ -490,6 +500,7 @@ impl JitterBuffer {
             len: 0,
             primed: false,
             has_seq: false,
+            base_unplayed: false,
             next_seq: 0,
             consecutive_empty: 0,
             prime_wait: 0,
@@ -642,13 +653,27 @@ impl JitterBuffer {
             }
             self.next_seq = seq;
             self.has_seq = true;
+            self.base_unplayed = true;
         }
 
-        // Too old: its frame has been played or skipped.
-        if seq_diff(self.next_seq, seq) < 0 {
-            self.drops.late += 1;
-            self.note_late(seq);
-            return PushOutcome::Late;
+        // Too old: its frame has been played or skipped. Not in the C++:
+        // before the clock starts from the base, nothing was played or
+        // skipped, and a packet the path delayed past the base becomes it.
+        let behind = seq_diff(self.next_seq, seq);
+        if behind < 0 {
+            let behind_played = self
+                .played_until
+                .map(|played_until| seq_diff(played_until, seq))
+                .is_some_and(|diff| diff < 0 && diff > -RESYNC_GAP);
+            let lowers_base = self.base_unplayed
+                && !behind_played
+                && usize::from(behind.unsigned_abs()) < self.depth.max_packets;
+            if !lowers_base {
+                self.drops.late += 1;
+                self.note_late(seq);
+                return PushOutcome::Late;
+            }
+            self.next_seq = seq;
         }
 
         // Find where it goes, from the back: packets mostly arrive in
@@ -760,6 +785,7 @@ impl JitterBuffer {
                 }
             }
             self.primed = true;
+            self.base_unplayed = false;
             self.prime_wait = 0;
             self.over_target = 0;
             self.next_seq = self.front_seq();
@@ -968,12 +994,42 @@ mod tests {
     }
 
     #[test]
-    fn a_packet_older_than_the_first_one_is_late_even_before_playing() {
-        // The first packet is the base of the sequence in the C++.
+    fn a_packet_older_than_the_first_one_is_played_first_when_it_comes_before_the_clock() {
+        // The first packet is the base of the sequence in the C++, and an
+        // older one is late. Here it is the base until the clock starts.
         let mut buffer = JitterBuffer::new();
         push(&mut buffer, 5);
-        assert_eq!(push(&mut buffer, 4), PushOutcome::Late);
+        assert_eq!(push(&mut buffer, 4), PushOutcome::Queued);
+        assert_eq!(push(&mut buffer, 6), PushOutcome::Queued);
+        assert_eq!(push(&mut buffer, 3), PushOutcome::Queued);
+        for seq in 3..7 {
+            expect_normal(&mut buffer, seq);
+        }
+        // Once it plays, an older packet is late again.
+        assert_eq!(push(&mut buffer, 2), PushOutcome::Late);
         assert_eq!(buffer.drops().late, 1);
+    }
+
+    #[test]
+    fn before_the_clock_a_packet_far_behind_the_base_or_behind_what_played_is_late() {
+        let mut buffer = JitterBuffer::new();
+        push(&mut buffer, 100);
+        // Further behind than the queue holds.
+        assert_eq!(
+            push(&mut buffer, 100 - MAX_JITTER_PACKETS as u16),
+            PushOutcome::Late
+        );
+        // After a pause: a straggler of the words before it.
+        let mut buffer = primed(0..4);
+        for seq in 0..4 {
+            expect_normal(&mut buffer, seq);
+        }
+        for _ in 0..=PLC_MAX_FRAMES {
+            buffer.next_frame();
+        }
+        assert_eq!(push(&mut buffer, 5), PushOutcome::Queued);
+        assert_eq!(push(&mut buffer, 3), PushOutcome::Late);
+        assert_eq!(push(&mut buffer, 4), PushOutcome::Queued);
     }
 
     #[test]

@@ -64,3 +64,6 @@ tokio = { version = "1.44", default-features = false, features = ["fs", "io-util
 proptest = { version = "1", default-features = false, features = ["std"] }
 # A second connection to a database file, to make a write of the world fail.
 rusqlite = { version = "0.42", default-features = false, features = ["bundled"] }
+# The impaired relay of the workspace's test kit: a member whose packets stop
+# coming, without a close (`tests/net_damage.rs`).
+parties-testkit = { path = "../parties-testkit" }
