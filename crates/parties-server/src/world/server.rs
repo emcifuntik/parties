@@ -55,6 +55,7 @@ use crate::routing::TrackKind;
 use crate::settings::{
     JoinPassword, JoinPolicy, QueryVisibility, Settings, caps_from_wire, new_members_from_wire,
 };
+use crate::storage::OwnerKeyMarks;
 
 /// A retention in days: 0 keeps, and nothing is kept longer than ten
 /// years by a number.
@@ -71,6 +72,10 @@ fn retention(field: &str, days: u32, floor: u32) -> Result<u32, Reject> {
 /// What a member is told who asks for a join code on a server whose host
 /// configured no public address.
 pub const NO_PUBLIC_ADDRESS: &str = "the server has no public address configured, so it cannot make join codes: its host sets `address` under `[public]` in server.toml";
+
+/// What a member is told who sets a minimum identity level above zero.
+pub const MIN_IDENTITY_LEVEL_UNSUPPORTED: &str =
+    "min_identity_level: a level above 0 is not supported yet: no client can meet one";
 
 /// How often the secret of a new join code is drawn again when its hash is
 /// taken. With fifty random bits a second draw is already not expected to
@@ -174,6 +179,13 @@ impl World {
         if let Some(value) = request.min_identity_level {
             if value > MAX_IDENTITY_LEVEL {
                 return Err(Reject::invalid("min_identity_level: more than 256"));
+            }
+            // No client computes the counter a level needs, so a level
+            // above zero would keep every new identity out and tell it
+            // nothing it can act on. The setting is refused until one
+            // does.
+            if value != 0 {
+                return Err(Reject::unsupported(MIN_IDENTITY_LEVEL_UNSUPPORTED));
             }
             next.min_identity_level = value;
         }
@@ -542,8 +554,9 @@ impl World {
     /// prints.
     ///
     /// It is for a server whose host names no owner key. Where the
-    /// configuration names one, the configuration decides at every start
-    /// (decision D-27), and no code makes an owner.
+    /// configuration names one that is in effect
+    /// ([`World::owner_key_in_effect`]), that key becomes the owner when
+    /// it signs in (decision D-27), and no code makes an owner.
     ///
     /// # Errors
     ///
@@ -558,7 +571,7 @@ impl World {
     }
 
     fn issue_owner_code_inner(&mut self) -> Result<JoinCode, HostError> {
-        if self.d.owner.is_some() || self.config.owner_key.is_some() {
+        if self.d.owner.is_some() || self.owner_key.is_some() {
             return Err(HostError::FailedPrecondition);
         }
         let (code, secret_hash) = self.draw_secret().ok_or(HostError::NoRandomness)?;
@@ -576,10 +589,16 @@ impl World {
     /// a change of owner without an actor, with `reason`. Returns the owner
     /// there was.
     ///
+    /// A reset is not undone by the configuration. The owner key the
+    /// configuration names (the one of this world, or else the one a world
+    /// was last opened with) is set aside in the database: for as long as
+    /// the configuration goes on naming that key it names nobody, and
+    /// every start says so ([`super::StartNotice::OwnerKeySetAside`]). It is in
+    /// effect again once the line names another key, and it is forgotten
+    /// when the server has an owner again.
+    ///
     /// # Errors
     ///
-    /// [`HostError::FailedPrecondition`] when the host's configuration
-    /// names the owner key (it decides again at every start, D-27),
     /// [`HostError::Storage`] when the database failed.
     pub fn reset_owner(
         &mut self,
@@ -592,18 +611,29 @@ impl World {
     }
 
     fn reset_owner_inner(&mut self, reason: &str) -> Result<Option<UserId>, HostError> {
-        if self.config.owner_key.is_some() {
-            return Err(HostError::FailedPrecondition);
-        }
         let previous = self.d.owner;
         let mut entry = self.owner_entry(None, None);
         reason.clone_into(&mut entry.reason);
+        // The key a start would read from the configuration: the one this
+        // world was given, or the one the server last ran with when the
+        // command was run without that configuration.
+        let marks = OwnerKeyMarks {
+            set_aside: self
+                .config
+                .owner_key
+                .or(self.owner_key_marks.seen)
+                .or(self.owner_key_marks.set_aside),
+            ..self.owner_key_marks
+        };
         self.persist(|tx| {
             tx.put_owner(None)?;
             tx.put_owner_code(None)?;
+            tx.put_owner_key_marks(&marks)?;
             tx.audit(&entry)
         })
         .map_err(|_| HostError::Storage)?;
+        self.owner_key_marks = marks;
+        self.owner_key = None;
         self.d.owner = None;
         self.d.owner_code = None;
         self.emit_owner();
@@ -645,13 +675,13 @@ impl World {
 
     /// Whether `secret` is the secret of the join code that makes its
     /// bearer the owner: the server has no owner, its configuration names
-    /// none, and the host issued this code and no other since. The
-    /// executable asks before it prints the code it kept from its last
-    /// start again.
+    /// none that is in effect, and the host issued this code and no other
+    /// since. The executable asks before it prints the code it kept from
+    /// its last start again.
     #[must_use]
     pub fn owner_code_is_open(&self, secret: &JoinCode) -> bool {
         self.d.owner.is_none()
-            && self.config.owner_key.is_none()
+            && self.owner_key.is_none()
             && self
                 .d
                 .owner_code

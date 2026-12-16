@@ -127,7 +127,7 @@ settings! {
     AfkChannel, afk_channel_id, Channel, "The voice channel idle participants are moved to";
     AfkTimeout, afk_timeout_seconds, Seconds, "Idle time after which a participant is moved to the AFK channel";
     JoinPolicy, join_policy, JoinPolicy, "How a new identity becomes a member";
-    MinIdentityLevel, min_identity_level, Number, "The identity level a new identity needs";
+    MinIdentityLevel, min_identity_level, Number, "The identity level a new identity needs; the server takes only 0 until a client can meet a level";
     MaxMembers, max_members, Number, "How many members the server admits; 0 for no limit";
     MaxSessions, max_sessions, Number, "How many sessions may be connected at once; 0 for the host's ceiling";
     MaxSessionsPerMember, max_sessions_per_member, Number, "How many sessions one member may have at once; 0 for no limit";
@@ -141,7 +141,7 @@ settings! {
     DefaultSlowMode, default_slow_mode_seconds, Seconds, "The slow mode a new text channel starts with; 0 for off";
     MessageRetentionDays, message_retention_days, Number, "Messages older than this many days are removed; 0 keeps them";
     FileRetentionDays, file_retention_days, Number, "Attachments older than this many days are removed; 0 keeps them";
-    FileStorageQuota, file_storage_quota, Number, "The size the file store is kept under, in MiB; 0 for no quota";
+    FileStorageQuota, file_storage_quota, Number, "The size the file store is kept under, in MiB: the oldest attachments are removed while it is over, and uploads beyond it are refused; 0 removes nothing";
     AuditRetentionDays, audit_retention_days, Number, "Audit entries older than this many days are removed; 0 keeps them";
 }
 

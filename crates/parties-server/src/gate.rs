@@ -195,7 +195,7 @@ const READ_CHAT: Permissions = Permissions::VIEW_CHANNEL.union(Permissions::READ
 /// | `Typing` | Channel | `SendMessages` | |
 /// | `BeginUpload` | Channel | `AttachFiles` | Role limits: upload size, daily quota; the file store's quota; ten uploads a member |
 /// | `KickMember` | Server | `KickMembers`, H5 | |
-/// | `BanMember` | Server | `BanMembers`; H5 when it names a member | |
+/// | `BanMember` | Server | `BanMembers`; H5 when it names a member | The handler asks for the standing of the owner when the ban names an address range |
 /// | `UnbanMember` | Server | `BanMembers` | |
 /// | `TimeoutMember` | Server | `TimeoutMembers`, H5 | At most 28 days |
 /// | `SetNickname` | Server | One's own: `ChangeNickname`. Someone else's: `ManageNicknames`, H5 | |

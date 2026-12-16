@@ -183,7 +183,21 @@ What the server checks about a verified login, and in which order, is
 written down with the code (`parties-server`, `src/world/admission.rs`). Two
 points go beyond the table above. A join code that can still be redeemed
 admits a new identity under every join policy: it is what vouches for a
-person, and the only credential that grants roles. And a member who is at
+person, and the only credential that grants roles. It grants the roles its
+creator can still assign at the moment it is redeemed (the others are
+dropped, and the code still admits), and a code whose creator is no longer
+a member is answered like a code that is not valid (`JOIN_REQUIRED`). A
+kick and a ban revoke the unused join codes of the member they remove.
+`revoke_join_codes` of `BanMember` stays on the wire and decides nothing
+any more: a ban revokes them whatever it says. `UpdateServerSettings` with
+a `min_identity_level` above 0 is refused with `UNSUPPORTED` until a client
+can raise the level of its key, and a stored value above 0 is treated as 0;
+so the server does not send `IDENTITY_LEVEL_TOO_LOW` for now. Only a
+refusal that says something about the peer (`BAD_SIGNATURE`, `BANNED`,
+`JOIN_REQUIRED`) delays the next attempt from its address
+([04](04-connection-security.md) section 6.1); `SERVER_FULL` and
+`SESSION_LIMIT` do not. The cap on sessions keeps one seat above it for the
+owner and for a local session. And a member who is at
 their session limit is admitted while their oldest session is closed with
 `SESSION_REPLACED`, as in 1.x. The 2.0 server sends the refusal
 `SESSION_LIMIT` in one case only: to a login without the local token whose

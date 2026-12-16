@@ -55,7 +55,7 @@ streams. Where one of them conflicts with an older rule, it is listed.
 - **Where:** `crates/parties-server/src/world/admission.rs:243-248`; `world/session.rs:203-221`; `world/mod.rs:356-387`; `apps/parties-serverd/src/serve.rs:177-180`; `apps/parties-serverd/src/owner.rs:136-138`.
 - **Conflict:** (a) the owner links a new key and unlinks the configured one because it leaked: whoever holds the old key signs in and is the owner, and after a restart the real owner is none. (b) Setting `[owner] key` to a key that has not signed in yet removes the current owner at the next start, and removing the line does not bring them back. (c) `owner reset` run without the same `--config` passes its guard and is undone at the next start.
 - **Decision:** the configuration names the owner once: at first adoption the server records the account, and from then on the recorded owner stands until `owner reset`. Unlinking the key the configuration names is refused, with the setting named. A configured key that no account holds changes nothing and is said at start.
-- **Checked:** twice. **State:** open.
+- **Checked:** twice. **State:** fixed.
 
 ### C-4. Restoring from a phrase accepts any twelve list words
 
@@ -85,14 +85,14 @@ streams. Where one of them conflicts with an older rule, it is listed.
 - **Where:** `04-connection-security.md:165-180`; `12-decisions.md` Q17; `crates/parties-core/src/connect.rs:245-254`; `crates/parties-store/src/parties.rs:588` (`repin_party` has no caller; here); `crates/parties-ui/src/components/trust_dialog.rs:5-8,371-385`; `apps/parties-serverd/src/data_dir.rs:247-252` (a missing `identity.key` is replaced by a new one, also beside an existing database).
 - **Conflict:** the operator restores a backup onto a new disk: the backup holds the database only, the server makes itself a new key without a word, and every member is locked out for good. A new join code is refused ("names another key than the one you trust"), the dialog has one button, "Disconnect", and the card cannot be removed (C-10).
 - **Decision:** the server refuses to start with a database and no key file unless a flag says so, and the backup holds the key. A join code pasted on purpose whose key differs from the pinned one offers "Trust the new key" after showing both fingerprints; a plain reconnect never does. This closes Q17.
-- **Checked:** here. **State:** open.
+- **Checked:** here. **State:** open. The server's half is done (a start with a database and no `identity.key` is refused without `--new-identity`; every backup holds the key); the client's half ("Trust the new key") is not.
 
 ### C-8. A join code outlives the rights of whoever made it
 
 - **Where:** `crates/parties-server/src/world/admission.rs:326-329` (here); `world/server.rs:362-376`; `world/moderation.rs:237-252,333-346`; `crates/parties-ui/src/live/route/mod.rs:690-696`.
 - **Conflict:** roles are checked when a code is made and never again. A demoted admin's "Moderator" codes keep working. A kick revokes nothing, a ban only with a flag the window never sends: a banned member comes back with a code of their own and a new identity.
 - **Decision:** a kick and a ban always revoke the member's unused codes. At redemption the roles the creator can no longer assign are dropped, and a code whose creator is gone is refused.
-- **Checked:** here. **State:** open.
+- **Checked:** here. **State:** fixed.
 
 ### C-9. Three of the four join policies cannot work
 
@@ -111,7 +111,7 @@ streams. Where one of them conflicts with an older rule, it is listed.
 
 - **Where:** `04-connection-security.md:403` ("Logs never contain keys, tokens, join codes"); `07-server-management.md:69-75`; `apps/parties-serverd/src/main.rs:17-25` (here).
 - **Decision:** the rule of 04 stands: the code goes to the console and to `first-join-code.txt`; the log says only where it is.
-- **Checked:** here. **State:** open.
+- **Checked:** here. **State:** fixed.
 
 ### C-12. Parties imported from 1.x have no key to pin
 
@@ -130,14 +130,14 @@ streams. Where one of them conflicts with an older rule, it is listed.
 - **Where:** `apps/parties-serverd/src/cli.rs:290-299`; `serve.rs:231-235`.
 - **Conflict:** every notice says "set it in server.toml"; without `--config` the configuration is empty.
 - **Decision:** `server.toml` in the data directory is read by default.
-- **Checked:** reviewer. **State:** open.
+- **Checked:** reviewer. **State:** fixed.
 
 ### C-15. The 1.x importer picks the wrong owner and describes a flow that is gone
 
 - **Where:** `crates/parties-server/src/import_v1/mapping.rs:424-427,455-466`; `import_v1/mod.rs:509-529`.
 - **Conflict:** the lowest-numbered Owner wins even when `root_fingerprints` names somebody else; the closing steps say "claim ownership" and "send a join link" and do not mention `[public] address`, without which no code can be made.
 - **Decision:** the member matched by the root key wins; with several the importer stops and asks. The steps are rewritten around `[public] address` and the first join code.
-- **Checked:** reviewer. **State:** open.
+- **Checked:** reviewer. **State:** fixed.
 
 ## 4. Moderation and limits on the server
 
@@ -146,46 +146,46 @@ streams. Where one of them conflicts with an older rule, it is listed.
 - **Where:** `crates/parties-server/src/gate.rs:291-298` (here: a ban without a user needs no rank); `model.rs:373-398` (here: prefix length 0 is accepted); `world/moderation.rs:418-427`; `net/mod.rs:859`; `net/admission.rs:269-271`; `world/admission.rs:254-261`.
 - **Conflict:** a moderator bans `0.0.0.0/0` and `::/0`. A banned address is dropped in the accept loop before any key is known, so the rule "the owner and the local console are never refused for a ban" is never reached. Nobody connects again, `partiesctl --local` included, and unbanning needs a connection.
 - **Decision:** a range ban needs the owner's rank and a least prefix length (`/16` for IPv4, `/32` for IPv6). Address bans never apply to loopback, and the key is looked at before the address for the owner. `parties-serverd` gets an offline `ban list` and `ban remove`.
-- **Checked:** here. **State:** open.
+- **Checked:** here. **State:** fixed.
 
 ### C-17. The session cap refuses the owner and the local console
 
 - **Where:** `crates/parties-server/src/world/admission.rs:263-270`.
 - **Decision:** one seat above the cap is kept for the owner and for a local session.
-- **Checked:** twice. **State:** open.
+- **Checked:** twice. **State:** fixed.
 
 ### C-18. A local session "stands where the owner stands" and can be kicked
 
 - **Where:** `07-server-management.md:248-254,285-286`; `crates/parties-server/src/world/moderation.rs` (`moderated()`).
 - **Decision:** the member of a live local session is protected as the owner is.
-- **Checked:** reviewer. **State:** open.
+- **Checked:** reviewer. **State:** fixed.
 
 ### C-19. The file quota deletes other people's oldest attachments
 
 - **Where:** `crates/parties-server/src/world/chat.rs:608-612,890-913` (here), `546-557,962-969`; `apps/parties-serverd/src/config.rs:105`; `apps/partiesctl/src/settings.rs:143-144`.
 - **Conflict:** announcing an upload trims the store to make room and persists the deletions before it may still refuse. A member with only "Attach files" announces uploads, sends nothing, and removes old files of others, with no audit entry. With the setting at 0 ("keeps them") the host ceiling of 50 GB is the quota: an imported server with 80 GB loses its oldest 30 GB after the first start.
 - **Decision:** a full store refuses the upload. Only an explicit retention setting deletes, with an audit entry. The importer stops when the files exceed the ceiling.
-- **Checked:** here. **State:** open.
+- **Checked:** here. **State:** fixed.
 
 ### C-20. `min_identity_level` is enforced and no client can meet it
 
 - **Where:** `crates/parties-server/src/world/admission.rs:296-299`; `crates/parties-core/src/session/link.rs:368-369`.
 - **Decision:** the server refuses a value above zero until a client computes and keeps a counter.
-- **Checked:** twice. **State:** open.
+- **Checked:** twice. **State:** fixed.
 
 ### C-21. After a dropped connection a member is refused their own seat
 
 - **Where:** `crates/parties-server/src/world/voice.rs:90-96`; `crates/parties-core/src/session/task.rs:1343-1347`.
 - **Conflict:** the room limit counts sessions; the dead one lives up to 30 s, the client is back after 0.5 s, is refused once and gives up.
 - **Decision:** `JoinVoice` ends the same member's older session in that room instead of counting it.
-- **Checked:** twice. **State:** open.
+- **Checked:** twice. **State:** fixed.
 
 ### C-22. "Full" counts as a failed sign-in and shuts out the whole address
 
 - **Where:** `crates/parties-transport/src/handshake/server.rs:309-311`; `crates/parties-server/src/net/admission.rs:345-351`; `crates/parties-core/src/reconnect.rs:291-294`.
 - **Conflict:** one client waiting for a seat doubles the per-address delay each time, and everybody behind the same address sees "nothing answers".
 - **Decision:** only bad signatures, bans and wrong credentials count toward the delay.
-- **Checked:** twice. **State:** open.
+- **Checked:** twice. **State:** fixed.
 
 ### C-23. Permissions that do not mean what they say, or mean nothing
 

@@ -18,8 +18,7 @@
 //! **Roles.** The 1.x role numbers become the roles of a new 2.0 server
 //! (`docs/rust-rewrite/05-permissions-and-roles.md` sections 9 and 12):
 //! Admin becomes the role "Admin", Moderator the role "Moderator", User
-//! and every other number a member with `@everyone` alone. The Owner with
-//! the lowest id is the owner; further Owners get "Admin". A user whose
+//! and every other number a member with `@everyone` alone. A user whose
 //! key has a configured root fingerprint counts as Owner, as 1.x would have
 //! made them at their next login. The fingerprint is computed here from
 //! the key of the row, as 1.x computed it from the key that signed in: all
@@ -28,6 +27,15 @@
 //! whole fingerprint names nobody. What the import writes is the owner's
 //! account, which is known by its key: nothing in 2.0 grants by
 //! fingerprint.
+//!
+//! **The owner.** A 2.0 server has one owner, and the import does not
+//! guess who it is ([`choose_owner`]). The user the host names is the
+//! owner. Otherwise the one user whose key has a root fingerprint is: the
+//! 1.x host named that key, and a row with the role Owner may be anybody
+//! an Owner promoted. Without a root fingerprint that matches, the one
+//! user with the role Owner is. Where several are left, the import stops
+//! with an [`OwnerQuestion`] and the host names one. Every other Owner
+//! gets "Admin".
 //!
 //! **Channel permissions.** A row of `channel_permissions` replaced the
 //! mask of one role in one voice channel, and the only bit the server ever
@@ -325,9 +333,121 @@ struct MemberDraft {
     name: String,
     key: PublicKey,
     target: RoleTarget,
+    /// The fingerprint of the key is one of the configured root
+    /// fingerprints.
+    rooted: bool,
     joined_at: Timestamp,
     last_seen_at: Option<Timestamp>,
     repairs: Vec<Reason>,
+}
+
+/// A 1.x user who could be the owner of the imported server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnerCandidate {
+    /// The 1.x id: what `--owner` takes.
+    pub v1_id: i64,
+    /// The name the member is imported with.
+    pub name: String,
+}
+
+/// Why the import cannot say who owns the server. The host answers on the
+/// command line (`--owner`), and the import is run again.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum OwnerQuestion {
+    /// Several users could be the owner, and nothing tells them apart.
+    #[error("{}", several(.candidates, *.by_root_fingerprint))]
+    Several {
+        /// The users, in the order of their 1.x ids.
+        candidates: Vec<OwnerCandidate>,
+        /// They are the users whose key has a root fingerprint; otherwise
+        /// the users with the role Owner.
+        by_root_fingerprint: bool,
+    },
+    /// The host named a user the import does not take.
+    #[error(
+        "`--owner` names the 1.x user {v1_id}, who is not imported: there is no such user, or \
+         the user has no key a 2.0 server accepts"
+    )]
+    NotImported {
+        /// The id the host named.
+        v1_id: i64,
+    },
+}
+
+/// What [`OwnerQuestion::Several`] says: who the candidates are, why they
+/// are, and how the host answers.
+fn several(candidates: &[OwnerCandidate], by_root_fingerprint: bool) -> String {
+    let listed = candidates
+        .iter()
+        .map(|candidate| format!("{} \"{}\"", candidate.v1_id, candidate.name))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let why = if by_root_fingerprint {
+        "have a key with a configured root fingerprint"
+    } else {
+        "have the role Owner"
+    };
+    format!(
+        "{} 1.x users {why}, and the import does not guess which of them owns the server: \
+         {listed}. Name the one who does with `--owner <1.x user id>`; the others get the role \
+         \"Admin\"",
+        candidates.len()
+    )
+}
+
+/// Settles who the owner is, and makes every other Owner an Admin. See the
+/// module documentation for the rule.
+fn choose_owner(drafts: &mut [MemberDraft], named: Option<i64>) -> Result<(), OwnerQuestion> {
+    let candidates = |drafts: &[MemberDraft], of: fn(&MemberDraft) -> bool| -> Vec<usize> {
+        drafts
+            .iter()
+            .enumerate()
+            .filter(|(_, draft)| of(draft))
+            .map(|(index, _)| index)
+            .collect()
+    };
+    let question =
+        |drafts: &[MemberDraft], indices: &[usize], by_root_fingerprint| OwnerQuestion::Several {
+            candidates: indices
+                .iter()
+                .map(|index| OwnerCandidate {
+                    v1_id: drafts[*index].v1_id,
+                    name: drafts[*index].name.clone(),
+                })
+                .collect(),
+            by_root_fingerprint,
+        };
+    let chosen = match named {
+        Some(v1_id) => Some(
+            drafts
+                .iter()
+                .position(|draft| draft.v1_id == v1_id)
+                .ok_or(OwnerQuestion::NotImported { v1_id })?,
+        ),
+        None => {
+            let rooted = candidates(drafts, |draft| draft.rooted);
+            let owners = candidates(drafts, |draft| draft.target == RoleTarget::Owner);
+            match (rooted.as_slice(), owners.as_slice()) {
+                ([one], _) | ([], [one]) => Some(*one),
+                ([], []) => None,
+                ([], several) => return Err(question(drafts, several, false)),
+                (several, _) => return Err(question(drafts, several, true)),
+            }
+        }
+    };
+    for (index, draft) in drafts.iter_mut().enumerate() {
+        if Some(index) == chosen {
+            if draft.target != RoleTarget::Owner {
+                draft.target = RoleTarget::Owner;
+                draft.repairs.push(Reason::NamedOwner);
+            }
+        } else if draft.target == RoleTarget::Owner {
+            // The others keep everything an Admin has.
+            draft.target = RoleTarget::Admin;
+            draft.repairs.push(Reason::SecondOwner);
+        }
+    }
+    Ok(())
 }
 
 struct ChannelDraft {
@@ -423,7 +543,8 @@ fn member_drafts(
             }
             Some(_) => {}
         }
-        if target != RoleTarget::Owner && roots.contains(&key.fingerprint()) {
+        let rooted = roots.contains(&key.fingerprint());
+        if rooted && target != RoleTarget::Owner {
             target = RoleTarget::Owner;
             repairs.push(Reason::RootFingerprint);
         }
@@ -449,21 +570,11 @@ fn member_drafts(
             name,
             key,
             target,
+            rooted,
             joined_at,
             last_seen_at,
             repairs,
         });
-    }
-    // One owner: the oldest. The others keep everything an Admin has.
-    let mut owner_found = false;
-    for draft in &mut drafts {
-        if draft.target == RoleTarget::Owner {
-            if owner_found {
-                draft.target = RoleTarget::Admin;
-                draft.repairs.push(Reason::SecondOwner);
-            }
-            owner_found = true;
-        }
     }
     drafts
 }
@@ -762,8 +873,8 @@ fn settings_from(
         "[chat] file_retention = \"ring\", max_total_file_storage",
         "file_storage_quota",
         match settings.file_storage_quota {
-            0 => "0: no quota".to_owned(),
-            quota => format!("{quota} MiB"),
+            0 => "0: no file is removed for the size of the store".to_owned(),
+            quota => format!("{quota} MiB: the oldest files go while the store is over it"),
         },
     );
     settings.message_retention_days = u32::try_from(chat.message_retention_days.max(0))
@@ -781,14 +892,22 @@ fn settings_from(
 }
 
 /// Maps everything but the chat, and records it in the report.
-#[must_use]
+/// `named_owner` is the 1.x user the host named as the owner, if it named
+/// one.
+///
+/// # Errors
+///
+/// An [`OwnerQuestion`] when the rows do not say who owns the server and
+/// the host did not, or when the host named a user that is not imported.
 pub fn structure(
     rows: &Rows,
     config: &v1::Config,
+    named_owner: Option<i64>,
     now: Timestamp,
     report: &mut Report,
-) -> Structure {
-    let members = member_drafts(&rows.users, config, now, report);
+) -> Result<Structure, OwnerQuestion> {
+    let mut members = member_drafts(&rows.users, config, now, report);
+    choose_owner(&mut members, named_owner)?;
     let mut channels = channel_drafts(rows, config, now, report);
     apply_channel_permissions(&rows.permissions, &mut channels, report);
     let defaults = ServerDefaults::new(Preset::Friends);
@@ -1006,7 +1125,7 @@ pub fn structure(
         .find(|channel| channel.kind == ChannelKind::Text)
         .map(|channel| channel.id);
 
-    Structure {
+    Ok(Structure {
         settings,
         owner,
         roles,
@@ -1015,7 +1134,7 @@ pub fn structure(
         users,
         text_channels,
         taken,
-    }
+    })
 }
 
 // ----------------------------------------------------------------------

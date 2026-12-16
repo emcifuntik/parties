@@ -85,6 +85,22 @@ impl Refusal {
         matches!(self, Self::JoinRequired)
     }
 
+    /// Whether this refusal is a failed authentication, which a server
+    /// counts against the address it came from
+    /// (`docs/rust-rewrite/04-connection-security.md` section 6.1): a
+    /// signature that does not verify, a ban, and a join credential that is
+    /// missing or wrong. The other refusals say how the server is, not who
+    /// the peer is: a full server, a member with too many sessions, a
+    /// request that waits for approval, an identity level, a version. They
+    /// must not delay everybody else behind the same address.
+    #[must_use]
+    pub const fn is_failed_authentication(self) -> bool {
+        matches!(
+            self,
+            Self::BadSignature | Self::Banned { .. } | Self::JoinRequired
+        )
+    }
+
     /// The refusal as the message that carries it.
     #[must_use]
     pub fn to_message(self) -> AuthRefusal {

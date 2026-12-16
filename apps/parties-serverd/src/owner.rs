@@ -4,14 +4,22 @@
 //!
 //! | Command | What it does | Audit |
 //! |---|---|---|
-//! | `owner show` | Says who owns the server, whether the configuration decides it, and whether the join code that makes an owner is open | Reads only: nothing to audit |
+//! | `owner show` | Says who owns the server, what decides who the next owner is, and whether the join code that makes an owner is open | Reads only: nothing to audit |
 //! | `owner reset` | Takes the ownership away and makes the join code that gives the server its next owner, as at the first start | One entry, a change of owner from the old one to none, with no actor and the reason "owner reset on the host" |
 //!
 //! Both take the lock of the data directory first ([`DataDir::lock`]), so
 //! they refuse to run while a server uses it, and a server refuses to
-//! start while they run. A server whose configuration names the owner key
-//! (`[owner] key`, `PARTIES_OWNER_KEY`) is not reset: the configuration
-//! decides at every start (D-27), so it is changed there.
+//! start while they run.
+//!
+//! A reset holds whatever the configuration says. The recorded owner
+//! stands at every start, and the owner key of the configuration
+//! (`[owner] key`, `PARTIES_OWNER_KEY`) names an owner only for a server
+//! that has none; so a reset of a server whose configuration names a key
+//! would be undone by that key's next sign-in. The reset therefore sets
+//! the key aside in the database ([`World::reset_owner`]): while the
+//! configuration goes on naming the same key, it names nobody, every
+//! start says so, and the first join code decides. A line that names
+//! another key is in effect again.
 
 use core::fmt::Write as _;
 
@@ -27,6 +35,10 @@ use crate::serve::{NO_PUBLIC_ADDRESS_NOTICE, first_code_text, world_config};
 /// The reason written into the audit entry of a reset.
 pub const RESET_REASON: &str = "owner reset on the host";
 
+/// What `owner reset` adds where the configuration names an owner key.
+pub const SET_ASIDE_NOTICE: &str = "The configuration names an owner key ([owner] key or PARTIES_OWNER_KEY). The reset has set it aside: while the configuration names that key, it names nobody, and every start says so.\n\
+     To make its holder the owner after all, let them join with the join code above. To name another owner by key, put that key into the configuration.";
+
 /// Why an ownership command could not run.
 #[derive(Debug, Error)]
 pub enum OwnerError {
@@ -36,11 +48,6 @@ pub enum OwnerError {
     /// The world could not be loaded from the database.
     #[error("the database cannot be loaded: {0}")]
     World(#[from] WorldError),
-    /// The configuration names the owner key.
-    #[error(
-        "the configuration names the owner key ([owner] key or PARTIES_OWNER_KEY): change the owner there"
-    )]
-    Configured,
     /// The world refused or failed.
     #[error("the ownership cannot be reset: {0}")]
     Reset(String),
@@ -56,7 +63,8 @@ fn open(config: &Config) -> Result<Opened, OwnerError> {
         return Err(DataError::NoDatabase(dir.root().to_path_buf()).into());
     }
     let lock = dir.lock()?;
-    let (key, _) = dir.identity()?;
+    // An offline command makes no key.
+    let (key, _) = dir.identity(false)?;
     let now = wall_clock();
     let storage = dir.open_database(now.0)?;
     let world = World::open(storage, world_config(config, &key), now)?;
@@ -82,20 +90,24 @@ pub fn show(config: &Config) -> Result<String, OwnerError> {
         }
         None => text.push_str("owner: none\n"),
     }
+    // The key of the configuration decides only while it is in effect: on
+    // a server without an owner, and not after a reset set it aside.
+    let configured = world.owner_key_in_effect().is_some();
     let _ = writeln!(
         text,
         "decided by: {}",
-        if config.owner_key.is_some() {
-            "the configuration ([owner] key)"
-        } else {
-            "the first join code"
+        match (durable.owner.is_some(), configured) {
+            (true, _) => "the record of the server: the owner stands until `owner reset`",
+            (false, true) => "the configuration ([owner] key), at that key's next sign-in",
+            (false, false) => "the first join code",
         }
     );
+    for notice in world.start_notices() {
+        let _ = writeln!(text, "note: {notice}");
+    }
     let first_code = match (durable.owner_code.is_some(), durable.owner.is_some()) {
-        (true, false) if config.owner_key.is_none() => {
-            "open (a start prints it again until it has been used)"
-        }
-        (false, false) if config.owner_key.is_none() => "none (a start makes one)",
+        (true, false) if !configured => "open (a start prints it again until it has been used)",
+        (false, false) if !configured => "none (a start makes one)",
         _ => "none",
     };
     let _ = writeln!(text, "first join code: {first_code}");
@@ -129,13 +141,13 @@ pub struct Reset {
 /// prints the same one. Without a configured public address no code is
 /// made here; the next start with one makes it.
 ///
+/// An owner key the configuration names is set aside by the reset (see
+/// the module documentation), and what is shown says so.
+///
 /// # Errors
 ///
 /// An [`OwnerError`].
 pub fn reset(config: &Config) -> Result<Reset, OwnerError> {
-    if config.owner_key.is_some() {
-        return Err(OwnerError::Configured);
-    }
     let (dir, _lock, mut world) = open(config)?;
     let now = wall_clock();
     let (previous, _) = world.reset_owner(RESET_REASON, now);
@@ -155,6 +167,11 @@ pub fn reset(config: &Config) -> Result<Reset, OwnerError> {
         text
     } else {
         Zeroizing::new(NO_PUBLIC_ADDRESS_NOTICE.to_owned())
+    };
+    let shown = if config.owner_key.is_some() {
+        Zeroizing::new(format!("{}\n{SET_ASIDE_NOTICE}", shown.as_str()))
+    } else {
+        shown
     };
     drop(world.into_storage());
     Ok(Reset {

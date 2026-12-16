@@ -181,11 +181,44 @@ async fn an_imported_server_serves_its_members_messages_and_files() {
     let none = |_: &str| None;
 
     // The dry run writes nothing.
-    let (_, plan) = import::import(&old, &new, true, none).expect("a plan");
+    let choices = import::Choices::default();
+    let (_, plan) = import::import(&old, &new, true, choices, none).expect("a plan");
     assert!(plan.dry_run);
     assert!(!new.exists());
+    // The host names an owner the 1.x data does not hold: the import
+    // stops with the question and writes nothing.
+    let nobody = import::Choices {
+        owner: Some(99),
+        ..choices
+    };
+    let Err(error) = import::import(&old, &new, false, nobody, none) else {
+        panic!("an owner that is not imported was accepted");
+    };
+    assert!(error.to_string().contains("--owner"), "{error}");
+    assert!(!new.exists(), "a refused import leaves nothing");
+    // The host names the other user: that one owns the new server, and
+    // the 1.x owner is an administrator of it.
+    let petr_owns = scratch.0.join("petr-owns");
+    let named = import::Choices {
+        owner: Some(2),
+        ..choices
+    };
+    import::import(&old, &petr_owns, false, named, none).expect("imported");
+    {
+        let mut config =
+            config::parse("", None, none, Some(petr_owns), None).expect("a configuration");
+        config.addresses = vec!["127.0.0.1".parse().expect("an address")];
+        let opened = serve::open(&config).expect("opened");
+        let owner = opened.world.durable().owner;
+        assert!(owner.is_some());
+        assert_eq!(owner, opened.world.user_of_key(&key(2).public_key()));
+        assert_ne!(owner, opened.world.user_of_key(&key(1).public_key()));
+        drop(opened.world.into_storage());
+        drop(opened.lock);
+    }
+
     // The import, through the subcommand's code.
-    let (read, report) = import::import(&old, &new, false, none).expect("imported");
+    let (read, report) = import::import(&old, &new, false, choices, none).expect("imported");
     assert!(!report.dry_run);
     assert!(read.fallbacks.is_empty());
     assert_eq!(read.source.config.server_name, "Old Den");
@@ -196,7 +229,10 @@ async fn an_imported_server_serves_its_members_messages_and_files() {
         config::parse("", None, none, Some(new.clone()), None).expect("a configuration");
     config.addresses = vec!["127.0.0.1".parse().expect("an address")];
     let opened = serve::open(&config).expect("opened");
-    assert!(opened.first_start, "the import made no identity key");
+    assert!(
+        !opened.first_start,
+        "the import made the identity key: a database without one is a server that lost it"
+    );
     assert!(
         matches!(opened.first_code, serve::FirstCode::NotNeeded),
         "the 1.x owner is the owner"

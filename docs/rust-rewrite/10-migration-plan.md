@@ -203,7 +203,7 @@ Exit: the launch checklist in section 8.
 | Server database | `parties-server import-v1`: users become members (same public keys), fixed roles map to generated roles, channels move under categories, messages and attachments are copied. Dry-run mode prints the mapping report |
 | User identity | The same recovery phrase or key yields the same public key (derivation v1), so memberships and roles carry over |
 | Client settings | Imported on first run; secrets move to the keystore |
-| Server trust | Not migrated. 2.0 servers have new identity keys; operators send members a 2.0 join link, which pins the new key |
+| Server trust | Not migrated. 2.0 servers have new identity keys; operators send members a 2.0 join code, which holds the address and pins the new key |
 
 The importer is the module `import_v1` of `parties-server` (2026-11-14):
 `plan` is the dry run, `run` the import, and both return the same mapping
@@ -233,6 +233,31 @@ report. What it decides beyond the table above:
   claimed. Detecting it from the content, as [03](03-protocol-v2.md)
   section 7 asks of an upload, needs the file store of the network part;
   until the importer calls it, the report tells the operator.
+- **The owner is the user with the root key.** The user whose key is one
+  of `root_fingerprints` of the 1.x configuration becomes the owner; where
+  no root key matches, the only user with the role Owner does. The other
+  Owners become administrators. With several candidates and nothing to
+  tell them apart (several root keys, or several Owners and no root key)
+  the import stops, lists them and writes nothing; `--owner <1.x user id>`
+  names the owner, and may name any imported user.
+- **The files must fit under the ceiling of the new server.** The file
+  store of 2.0 never removes a file to make room
+  ([06](06-server-design.md) section 7.2), so a server whose imported
+  files exceed `max_file_storage_gb` could take no upload at all. The
+  import stops before it writes anything and says so;
+  `--max-file-storage-gb` names the ceiling the server will be started
+  with (default 50, 0 for none). A 1.x quota is imported as the retention
+  setting `file_storage_quota`, the one thing that removes the oldest
+  files for size.
+- **The import makes the identity key of the new server**, so the first
+  start is not refused for a database without its key
+  ([07](07-server-management.md) section 11).
+- **Its closing instructions** name what is left to do: `address` under
+  `[public]` in `server.toml` of the new data directory, without which the
+  server makes no join codes; the start; and a join code for the members
+  (`parties-server owner show` prints the one without a secret, which
+  admits members only). The imported owner is the owner; where none was
+  imported, the first join code of the first start makes one.
 - **Not imported**, because 2.0 has no place for it: the name a sender had
   when they wrote, `server_meta` (which 1.x never used), the voice bitrate,
   and the bits of `channel_permissions` other than `JoinChannel`. Where the
@@ -248,7 +273,7 @@ report. What it decides beyond the table above:
    1.x-format "update required" error and closes, so an old client shows a
    meaningful message instead of a timeout.
 3. **Operators** upgrade by replacing the binary or image and running the
-   importer; the claim flow is skipped when an owner was imported.
+   importer; no first join code is made when an owner was imported.
 4. **1.x end of life** is announced with the 2.0 release; the C++ tree is
    removed from the main branch after the transition release, and stays
    reachable by tag.

@@ -49,11 +49,12 @@ pub enum RunError {
 }
 
 /// Starts logging to standard error. Log lines never carry message text,
-/// tokens or keys, with one exception the owner of the project decided on
-/// (decision D-34): the join code of a server without an owner is logged
-/// once at every start, at the level that is on by default, because it is
-/// what the operator of a container or a service needs to get in, and it
-/// is of no use to anyone once it has been used.
+/// tokens, keys or join codes. The join code of a server without an owner
+/// is no exception: it goes to the console and to `first-join-code.txt`,
+/// and the log gets one line that says where it is (finding C-11 of
+/// `docs/rust-rewrite/14-conflicts-review.md`, which takes back the
+/// exception of decision D-34: logs are shipped and kept where the code
+/// must not be).
 pub fn init_logging(config: &Config) {
     let level = match config.log_level {
         LogLevel::Error => tracing::Level::ERROR,
@@ -157,7 +158,7 @@ pub fn open(config: &Config) -> Result<Opened, RunError> {
     // The local token of a run that did not stop cleanly: no server
     // accepts it any more, and its file goes before anything else.
     dir.remove_local_token()?;
-    let (key, first_start) = dir.identity()?;
+    let (key, first_start) = dir.identity(config.new_identity)?;
     let now = wall_clock();
     let storage = dir.open_database(now.0)?;
     let mut world = World::open(storage, world_config(config, &key), now)?;
@@ -174,7 +175,10 @@ pub fn open(config: &Config) -> Result<Opened, RunError> {
 
 /// Settles the join code for the first owner at a start: see [`open`].
 fn first_code(dir: &DataDir, world: &mut World, config: &Config) -> Result<FirstCode, RunError> {
-    if world.has_owner() || config.owner_key.is_some() {
+    // The owner key of the configuration counts while it is in effect:
+    // one that `owner reset` set aside names nobody, and the first join
+    // code decides again.
+    if world.has_owner() || world.owner_key_in_effect().is_some() {
         dir.remove_owner_code()?;
         return Ok(FirstCode::NotNeeded);
     }
@@ -321,8 +325,8 @@ fn announce(dir: &DataDir, world: &World, first_code: &FirstCode, first_start: b
             }
             println!("{}", text.as_str());
             tracing::info!(
-                join_code = %code.to_code().as_str(),
-                "this server has no owner yet: whoever joins with this join code becomes its owner"
+                file = %dir.owner_code_file().display(),
+                "this server has no owner yet: the join code that makes one was printed to the console and is in this file"
             );
         }
         FirstCode::NoPublicAddress => {
@@ -365,8 +369,19 @@ pub fn run_until(config: &Config, stop: impl Future<Output = ()>) -> Result<(), 
         world,
         first_code,
     } = open(config)?;
+    match &config.file {
+        Some(file) => tracing::info!(file = %file.display(), "configuration read"),
+        None => tracing::info!(
+            "no configuration file: the defaults and the environment apply (server.toml in the data directory is read when there is one)"
+        ),
+    }
     if first_start {
         tracing::info!(directory = %dir.root().display(), "a new server identity was made");
+    }
+    // What the start has to say about the configuration and the stored
+    // settings: one line each.
+    for notice in world.start_notices() {
+        tracing::warn!("{notice}");
     }
     announce(&dir, &world, &first_code, first_start);
     drop(first_code);

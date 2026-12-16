@@ -9,10 +9,9 @@
 //! | Check | Refusal |
 //! |---|---|
 //! | The member has a local session, and this login is not one | `SESSION_LIMIT` |
-//! | The key or the address is banned | `BANNED`, with the end of the ban |
-//! | Every session the server allows is taken | `SERVER_FULL` |
+//! | The key or the address is banned, and the key is not the owner's | `BANNED`, with the end of the ban |
+//! | Every session the server allows is taken; for the owner and a local session, one more than that | `SERVER_FULL` |
 //! | A new identity, and the server takes no more members | `SERVER_FULL` |
-//! | A new identity below the minimum identity level | `IDENTITY_LEVEL_TOO_LOW` |
 //! | A new identity without what the join policy asks for | `JOIN_REQUIRED`; under the approval policy `PENDING_APPROVAL` when no credential was presented |
 //! | The state snapshot would be larger than a client accepts | `SERVER_FULL` |
 //! | The database cannot take the login | `SERVER_FULL`; the error is in the outcome, for the log |
@@ -22,8 +21,30 @@
 //! with a valid `password_proof`, and under every policy with a join code
 //! that can still be redeemed. A join code is what vouches for a person and
 //! the only credential that grants roles, so it is honoured whatever the
-//! policy. The key the host configured as the owner's is admitted without
-//! any of this and is never refused for a ban, a level or the member limit.
+//! policy. On a server without an owner, the key the host configured as
+//! the owner's is admitted without any of this, becomes the owner, and is
+//! never refused for a ban or the member limit. Once the server has an
+//! owner the configuration decides nothing more: the recorded owner stands
+//! (`World::open`).
+//!
+//! The owner is known by the key, and the key is looked at before the
+//! address: a ban of an address never keeps the owner out, and no ban of
+//! an address holds a loopback address (`Ban::covers`). The accept loop
+//! therefore lets a banned address through the handshake, and the refusal
+//! is made here, once the key is known.
+//!
+//! The cap on sessions keeps one seat above it for the owner and for a
+//! local session ([`RESERVED_SESSIONS`]): a full server must not shut out
+//! the one person who can make room.
+//!
+//! No identity level is asked of anyone: the server refuses to set a
+//! minimum above zero until a client can meet one
+//! (`UpdateServerSettings`).
+//!
+//! A join code is good for as long as its creator is a member, and grants
+//! the roles its creator can still assign: a role the creator may no
+//! longer give is dropped when the code is redeemed, and the code of
+//! someone who is no longer a member is no credential.
 //!
 //! On a server without an owner, the join code its host printed at its
 //! start is a join code like any other to whoever presents it, and more
@@ -55,7 +76,7 @@
 
 use parties_identity::JoinCode;
 use parties_identity::level::identity_level;
-use parties_perm::Timestamp;
+use parties_perm::{RoleId, Timestamp, UserId, check_assign_role};
 use parties_proto::codes::CloseCode;
 use parties_proto::ids::{JoinCodeId, SessionId};
 use parties_proto::snapshot::ReadyFrames;
@@ -65,15 +86,16 @@ use parties_transport::Refusal;
 use parties_transport::handshake::server::AdmissionRequest;
 use sha2::{Digest, Sha256};
 
+use super::access::Perm;
 use super::{Online, Scope, Session, World};
 use crate::audit::{AuditAction, AuditChanges, AuditTarget};
-use crate::bounds::MAX_MEMBERS;
+use crate::bounds::{MAX_MEMBERS, RESERVED_SESSIONS};
 use crate::model::{
     AccountKey, JoinCodeStatus, KeyAlgorithm, MemberState, PictureHash, canonical_ip,
 };
 use crate::outcome::{Admitted, Refused};
 use crate::settings::JoinPolicy;
-use crate::storage::SystemNotice;
+use crate::storage::{OwnerKeyMarks, SystemNotice};
 
 /// The domain label of the stored form of a join code.
 const JOIN_CODE_HASH_LABEL: &[u8] = b"parties-join-code-v1";
@@ -129,12 +151,12 @@ impl World {
     ///
     /// What the token grants, exactly:
     ///
-    /// 1. **The login is admitted**, whatever the join policy, the minimum
-    ///    identity level, the member limit or a ban say: the key of the
-    ///    login becomes a member if it is none, as the key the host
-    ///    configured as the owner's does. The bar is file access to the
-    ///    server, and whoever has it could change all of those. The cap on
-    ///    sessions still holds.
+    /// 1. **The login is admitted**, whatever the join policy, the member
+    ///    limit or a ban say: the key of the login becomes a member if it
+    ///    is none, as the key the host configured as the owner's does. The
+    ///    bar is file access to the server, and whoever has it could change
+    ///    all of those. The cap on sessions holds, with the one seat above
+    ///    it that is kept for the owner and for a local session.
     /// 2. **While the session lasts, its member stands where the owner
     ///    stands**: every permission, limit and hierarchy rule is answered
     ///    for them as for the owner (`access::server_view`), and the state
@@ -202,12 +224,46 @@ impl World {
         }
     }
 
-    /// The join code a text names, when it can be redeemed now.
+    /// The join code a text names, when it can be redeemed now. A code
+    /// whose creator is no longer a member is none: it vouched with a
+    /// standing that is gone. (A kick and a ban revoke the codes of the
+    /// member they remove; this holds for whatever else removes one.)
     fn redeemable_code(&self, text: &str) -> Option<JoinCodeId> {
         let code = JoinCode::parse(text).ok()?;
         let id = *self.codes.get(&join_code_hash(&code))?;
         let record = self.d.join_codes.get(&id)?;
-        (record.status(self.now) == JoinCodeStatus::Active).then_some(id)
+        (record.status(self.now) == JoinCodeStatus::Active
+            && self.d.members.contains_key(&record.creator))
+        .then_some(id)
+    }
+
+    /// The roles of a join code that its creator can still assign, in the
+    /// order the code names them. The roles were checked when the code was
+    /// made (`CreateJoinCode`); a creator who has since lost the standing
+    /// to give one, or a role that has since risen above them, no longer
+    /// passes it on. A role that was deleted is dropped as well.
+    fn grantable_roles(&self, creator: UserId, roles: &[RoleId]) -> Vec<RoleId> {
+        let Some(actor) = self.perm(creator) else {
+            return Vec::new();
+        };
+        // Whoever redeems the code is a new member without a role.
+        let newcomer = Perm::stranger(&self.d, self.everyone);
+        roles
+            .iter()
+            .copied()
+            .filter(|role| {
+                self.d.roles.get(role).is_some_and(|role| {
+                    check_assign_role(
+                        &actor.member(),
+                        &newcomer.member(),
+                        actor.server(),
+                        self.now,
+                        &role.role,
+                    )
+                    .is_ok()
+                })
+            })
+            .collect()
     }
 
     fn decide(
@@ -240,11 +296,15 @@ impl World {
             Some(JoinCredential::JoinCode(text)) => self.is_owner_code(text),
             _ => false,
         };
-        let configured_owner = self.config.owner_key == Some(key);
+        // The configuration names the owner once: its key decides only
+        // while the server has no owner, and only while `owner reset` has
+        // not set it aside.
+        let configured_owner = self.d.owner.is_none() && self.owner_key == Some(key);
         // Whoever the server takes as its owner from now on is not refused
-        // for a level or the member limit. A ban still refuses a claimant:
-        // only the host's configuration outranks one.
+        // for the member limit. A ban still refuses a claimant: only the
+        // host's configuration outranks one.
         let becomes_owner = configured_owner || claimed;
+        // The owner is known by the key, whatever address it comes from.
         let is_owner = configured_owner || existing.is_some_and(|user| self.d.owner == Some(user));
         // The host vouches for the key: by its configuration, by the join
         // code it printed, or by the local token, which only someone with file
@@ -265,7 +325,17 @@ impl World {
             0 => ceiling,
             setting => setting.min(ceiling),
         };
-        if self.sessions.len() >= usize::try_from(allowed).unwrap_or(usize::MAX) {
+        // One seat above the cap is kept for the owner and for a local
+        // session: when the server is full they still get in.
+        let reserved = if is_owner || local {
+            RESERVED_SESSIONS
+        } else {
+            0
+        };
+        let allowed = usize::try_from(allowed)
+            .unwrap_or(usize::MAX)
+            .saturating_add(reserved);
+        if self.sessions.len() >= allowed {
             return Err(Refusal::ServerFull);
         }
 
@@ -275,13 +345,9 @@ impl World {
         let mut member = match stored {
             Some(member) => member,
             None => {
-                let (max_members, min_level, policy) = {
+                let (max_members, policy) = {
                     let settings = &self.d.settings;
-                    (
-                        settings.max_members,
-                        settings.min_identity_level,
-                        settings.join_policy,
-                    )
+                    (settings.max_members, settings.join_policy)
                 };
                 let room = match max_members {
                     0 => MAX_MEMBERS,
@@ -293,10 +359,9 @@ impl World {
                 if self.d.members.len() >= room {
                     return Err(Refusal::ServerFull);
                 }
+                // The level is recorded and asked of nobody: the setting
+                // cannot be above zero until a client can meet one.
                 let level = identity_level(&key, login.identity_level_counter);
-                if !vouched && level < min_level {
-                    return Err(Refusal::IdentityLevelTooLow);
-                }
 
                 let code = match credential {
                     Some(JoinCredential::JoinCode(text)) => self.redeemable_code(text),
@@ -324,7 +389,10 @@ impl World {
                 }
 
                 let (roles, invited_by) = match code.and_then(|code| self.d.join_codes.get(&code)) {
-                    Some(record) => (record.roles.clone(), Some(record.creator)),
+                    Some(record) => (
+                        self.grantable_roles(record.creator, &record.roles),
+                        Some(record.creator),
+                    ),
                     None => (Vec::new(), None),
                 };
                 redeemed = code;
@@ -462,6 +530,10 @@ impl World {
             .filter(|old| member.picture != Some(*old))
             .filter(|old| !self.picture_in_use(old, user));
         let new_owner = self.d.owner;
+        let marks = OwnerKeyMarks {
+            set_aside: None,
+            ..self.owner_key_marks
+        };
         let written = self.persist(|tx| {
             tx.put_member(&member)?;
             if let Some(code) = &code {
@@ -475,6 +547,9 @@ impl World {
                 // A server with an owner has no join code that makes one:
                 // the code is spent.
                 tx.put_owner_code(None)?;
+                // And nothing is set aside any more: the server has the
+                // owner the reset made room for.
+                tx.put_owner_key_marks(&marks)?;
                 tx.audit(entry)?;
             }
             if let Some(hash) = &unreferenced {
@@ -510,6 +585,7 @@ impl World {
         }
         if owner_changed {
             self.d.owner_code = None;
+            self.owner_key_marks = marks;
             self.touch_perms(Scope::All, Scope::All);
         }
 

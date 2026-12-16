@@ -13,6 +13,7 @@ use parties_proto::limits::MAX_BULK_FRAME_LEN;
 use parties_proto::prost::Message as _;
 use parties_proto::v2::{self, StatusCode, client_frame::Body, event, response::Payload};
 use parties_server::audit::{AuditAction, AuditTarget};
+use parties_server::world::RETENTION_FIELD;
 
 const HOUR: u64 = 60 * 60 * SECOND;
 const DAY: u64 = 24 * HOUR;
@@ -1718,65 +1719,259 @@ fn old_files_go_and_leave_their_messages() {
     c.h.check();
 }
 
+/// A message with one file of `size` bytes.
+fn attach(c: &mut Chat, name: &str, size: u64) -> AttachmentId {
+    let file = c.h.upload(c.ada, c.general, name, size);
+    c.h.send_with(
+        c.ada,
+        v2::SendMessage {
+            channel_id: c.general.0,
+            attachment_ids: vec![file.id],
+            ..Default::default()
+        },
+    );
+    AttachmentId(file.id)
+}
+
+/// The audit entries of the retention steps, oldest first: the setting
+/// each carried out and what it removed.
+fn retention_log(h: &Harness) -> Vec<(String, Vec<(String, String)>)> {
+    let mut entries: Vec<_> = h
+        .world
+        .storage()
+        .audit_log(1000)
+        .expect("audit log")
+        .into_iter()
+        .filter(|entry| {
+            entry
+                .changes
+                .first()
+                .is_some_and(|change| change.field == RETENTION_FIELD)
+        })
+        .map(|entry| {
+            assert_eq!(
+                (entry.action, entry.actor),
+                (AuditAction::ServerUpdated, None),
+                "the server did it"
+            );
+            (
+                entry.changes[0].after.clone(),
+                entry.changes[1..]
+                    .iter()
+                    .map(|change| (change.field.clone(), change.after.clone()))
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    entries.reverse();
+    entries
+}
+
+/// Finding C-19: announcing an upload never removes anything. A file that
+/// does not fit under the quota is refused, and the files of others stay.
 #[test]
-fn the_file_store_is_kept_under_its_quota_by_removing_the_oldest_files() {
+fn a_full_file_store_refuses_the_upload_and_removes_nothing() {
     let mut c = chat();
     settings(&mut c.h, c.owner, |update| {
         update.file_storage_quota = Some(1);
     });
-    let attach = |c: &mut Chat, name: &str, size: u64| {
-        let file = c.h.upload(c.ada, c.general, name, size);
-        c.h.send_with(
-            c.ada,
-            v2::SendMessage {
-                channel_id: c.general.0,
-                attachment_ids: vec![file.id],
-                ..Default::default()
-            },
-        );
-        AttachmentId(file.id)
-    };
     let first = attach(&mut c, "first", 400 * 1024);
     let second = attach(&mut c, "second", 400 * 1024);
-    assert!(c.h.removed_attachments.is_empty());
-    // A third one does not fit: the oldest makes room.
-    let third = attach(&mut c, "third", 400 * 1024);
-    assert_eq!(c.h.removed_attachments, [first]);
-    // A file larger than the whole store is refused.
-    c.h.refused(
-        c.ada,
-        begin_upload(c.general, "too big", MIB + 1),
+    // A third one does not fit: it is refused, and nothing makes room.
+    let status = c.h.refused(
+        c.bob,
+        begin_upload(c.general, "third", 400 * 1024),
         StatusCode::LimitExceeded,
     );
-    // Uploads that no message names are not removed for anyone's sake:
-    // when they fill the store, nothing more fits.
-    c.h.ok(c.ada, begin_upload(c.general, "pending", 900 * 1024));
-    assert_eq!(c.h.removed_attachments, [first, second, third]);
+    assert!(status.message.contains("full"), "{}", status.message);
+    assert!(c.h.removed_attachments.is_empty());
+    for kept in [first, second] {
+        let (ticket, _) = c.h.world.download_ticket(c.bob.session, kept, c.h.now);
+        assert!(ticket.is_ok(), "the files of others are still there");
+    }
+    // Asking again and again changes nothing either.
+    for _ in 0..5 {
+        c.h.refused(
+            c.ada,
+            begin_upload(c.general, "again", MIB + 1),
+            StatusCode::LimitExceeded,
+        );
+    }
+    c.h.advance(HOUR);
+    assert!(
+        c.h.removed_attachments.is_empty(),
+        "a store that is at its quota, and not over it, loses nothing"
+    );
+    assert!(retention_log(&c.h).is_empty());
+    // What fits is taken, to the last byte and not one beyond.
+    c.h.ok(c.bob, begin_upload(c.general, "fits", 224 * 1024));
     c.h.refused(
         c.bob,
-        begin_upload(c.general, "no room", 200 * 1024),
+        begin_upload(c.general, "one byte", 1),
         StatusCode::LimitExceeded,
     );
+    c.h.check();
+}
 
-    // The host's ceiling bounds the setting.
+/// Finding C-19: the setting `file_storage_quota` is the one thing that
+/// removes files for the size of the store. It does so in the hourly
+/// retention step, the oldest first, and each step is on record.
+#[test]
+fn the_quota_setting_removes_the_oldest_files_and_records_each_step() {
+    let mut c = chat();
+    settings(&mut c.h, c.owner, |update| {
+        update.file_storage_quota = Some(2);
+    });
+    let first = attach(&mut c, "first", 400 * 1024);
+    let second = attach(&mut c, "second", 400 * 1024);
+    let third = attach(&mut c, "third", 400 * 1024);
+    c.h.advance(HOUR);
+    assert!(c.h.removed_attachments.is_empty(), "1.2 MiB under 2 MiB");
+
+    // The owner lowers the setting below what the store holds.
+    settings(&mut c.h, c.owner, |update| {
+        update.file_storage_quota = Some(1);
+    });
+    assert!(
+        c.h.removed_attachments.is_empty(),
+        "changing the setting removes nothing by itself"
+    );
+    let marks = [c.owner, c.ada, c.bob].map(|client| c.h.mark(client));
+    c.h.advance(HOUR);
+    assert_eq!(c.h.removed_attachments, [first], "the oldest goes");
+    assert_eq!(
+        retention_log(&c.h),
+        [(
+            "file_storage_quota".to_owned(),
+            vec![
+                ("removed_attachments".to_owned(), "1".to_owned()),
+                ("removed_bytes".to_owned(), (400 * 1024).to_string()),
+            ]
+        )]
+    );
+    for (client, mark) in [c.owner, c.ada, c.bob].into_iter().zip(marks) {
+        assert!(
+            c.h.mirror(client).kinds_since(mark).is_empty(),
+            "retention sends no events"
+        );
+    }
+    // Under the setting again: the next hours remove nothing and write
+    // nothing.
+    c.h.advance(3 * HOUR);
+    assert_eq!(c.h.removed_attachments, [first]);
+    assert_eq!(retention_log(&c.h).len(), 1);
+    let _ = (second, third);
+    c.h.check();
+}
+
+/// Finding C-19: with the setting at 0 nothing is ever removed, whatever
+/// the host's ceiling is. The ceiling refuses new uploads and that is all
+/// it does, also for a store that is already over it.
+#[test]
+fn the_ceiling_of_the_host_only_refuses_uploads_and_never_removes_a_file() {
+    let mut c = chat();
+    assert_eq!(c.h.durable().settings.file_storage_quota, 0);
+    let first = attach(&mut c, "first", 900 * 1024);
+    let second = attach(&mut c, "second", 900 * 1024);
+
+    // The host sets a ceiling the store is already over (as after an
+    // import, or after lowering it).
     let mut config = c.h.world.config().clone();
-    config.max_file_storage = 2;
+    config.max_file_storage = 1;
     let mut h = c.h.restart_with(config);
     let owner = h.join(common::OWNER_SEED, "Owner");
+    let ada = h.join(2, "Ada");
+    h.refused(
+        ada,
+        begin_upload(c.general, "no room", 1),
+        StatusCode::LimitExceeded,
+    );
+    // Hours and days pass: every file is still there, and nothing is on
+    // record because nothing happened.
+    h.advance(HOUR);
+    h.advance(30 * DAY);
+    assert!(h.removed_attachments.is_empty());
+    for kept in [first, second] {
+        let (ticket, _) = h.world.download_ticket(ada.session, kept, h.now);
+        assert!(ticket.is_ok(), "the ceiling removes nothing");
+    }
+    assert!(retention_log(&h).is_empty());
+
+    // The ceiling bounds the setting.
     let base_revision = h.durable().settings.revision;
     h.refused(
         owner,
         Body::UpdateServerSettings(v2::UpdateServerSettings {
             base_revision,
-            file_storage_quota: Some(3),
+            file_storage_quota: Some(2),
             ..Default::default()
         }),
         StatusCode::Invalid,
     );
+    // Only the setting removes, to the setting.
     settings(&mut h, owner, |update| {
-        update.file_storage_quota = Some(2);
+        update.file_storage_quota = Some(1);
     });
+    h.advance(HOUR);
+    assert_eq!(h.removed_attachments, [first]);
+    assert_eq!(retention_log(&h).len(), 1);
     h.check();
+}
+
+/// Finding C-19: every retention step that removed something writes an
+/// audit entry that names the setting and what went; a step that removed
+/// nothing writes none.
+#[test]
+fn every_retention_step_that_removes_something_is_on_record() {
+    let mut c = chat();
+    let file = c.h.upload(c.ada, c.general, "old.png", 1000);
+    c.h.send_with(
+        c.ada,
+        v2::SendMessage {
+            channel_id: c.general.0,
+            text: "old".to_owned(),
+            attachment_ids: vec![file.id],
+            ..Default::default()
+        },
+    );
+    settings(&mut c.h, c.owner, |update| {
+        update.message_retention_days = Some(2);
+        update.file_retention_days = Some(1);
+    });
+    c.h.advance(HOUR);
+    assert!(retention_log(&c.h).is_empty(), "nothing is old enough");
+
+    // A day on, the file goes and its message stays.
+    c.h.advance(DAY);
+    assert_eq!(c.h.removed_attachments, [AttachmentId(file.id)]);
+    assert_eq!(
+        retention_log(&c.h),
+        [(
+            "file_retention_days".to_owned(),
+            vec![("removed_attachments".to_owned(), "1".to_owned())]
+        )]
+    );
+    // Another day on, the messages go: the one that was written and the
+    // ones that say who joined.
+    let written = c.h.history(c.bob, c.general).len();
+    assert!(written >= 2);
+    c.h.advance(DAY);
+    assert!(c.h.history(c.bob, c.general).is_empty());
+    let log = retention_log(&c.h);
+    assert_eq!(log.len(), 2);
+    assert_eq!(
+        log[1],
+        (
+            "message_retention_days".to_owned(),
+            vec![
+                ("removed_messages".to_owned(), written.to_string()),
+                ("removed_attachments".to_owned(), "0".to_owned()),
+            ]
+        )
+    );
+    c.h.advance(3 * DAY);
+    assert_eq!(retention_log(&c.h).len(), 2, "nothing more went");
+    c.h.check();
 }
 
 #[test]
@@ -1820,10 +2015,20 @@ fn old_audit_entries_go_after_at_least_thirty_days() {
     c.h.create_role(c.owner, "Later", Permissions::EMPTY);
     c.h.advance(11 * DAY);
     let entries = c.h.world.storage().audit_log(100).expect("audit log");
+    // Newest first: the entry of the step that removed them, and what is
+    // not thirty days old yet.
     assert_eq!(
         entries.iter().map(|entry| entry.action).collect::<Vec<_>>(),
-        [AuditAction::RoleCreated],
+        [AuditAction::ServerUpdated, AuditAction::RoleCreated],
         "what is older than thirty days is gone"
+    );
+    assert_eq!(
+        retention_log(&c.h),
+        [(
+            "audit_retention_days".to_owned(),
+            vec![("removed_audit_entries".to_owned(), early.to_string())]
+        )],
+        "and the step that removed it is on record itself"
     );
     c.h.check();
 }

@@ -21,8 +21,8 @@ use parties_server::Storage;
 use parties_server::import_v1::report::{ItemKind, Reason, RoleTarget, ShapeNote};
 use parties_server::import_v1::v1::{self, permission};
 use parties_server::import_v1::{
-    self, ImportError, MESSAGE_BATCH, Options, Progress, Report, Source, default_file_path,
-    permissions_for,
+    self, ImportError, MESSAGE_BATCH, Options, OwnerQuestion, Progress, Report, Source,
+    default_file_path, permissions_for,
 };
 use parties_server::model::{ChannelKind, Durable};
 use parties_server::settings::{JoinPolicy, WorldConfig};
@@ -209,6 +209,8 @@ impl Scratch {
             database: self.database(),
             files: self.files(),
             config,
+            owner: None,
+            max_file_storage: None,
         }
     }
 
@@ -477,11 +479,14 @@ fn fill(scratch: &Scratch) -> (Vec<u8>, Vec<u8>) {
     (picture, notes)
 }
 
+/// The configuration of the big test. Two users have the role Owner; the
+/// root fingerprint names Olga, as a 1.x host named the key of its root.
 fn config() -> v1::Config {
     v1::Config {
         server_name: "The Den".to_owned(),
         server_password: PASSWORD.to_owned(),
         max_clients: 40,
+        root_fingerprints: vec![public_key(11).fingerprint().to_string()],
         ..v1::Config::default()
     }
 }
@@ -579,13 +584,21 @@ fn a_1x_server_becomes_a_2_0_server() {
         "Olga",
         "Staff",
         "The Den",
-        "join link",
+        "`address` under `[public]`",
+        "join code",
         "identity key",
         "deny Connect",
     ] {
         assert!(
             text.contains(expected),
             "the report says {expected:?}:\n{text}"
+        );
+    }
+    // The flows that are gone are not described any more.
+    for gone in ["join link", "claim ownership", "claims ownership"] {
+        assert!(
+            !text.contains(gone),
+            "the report does not say {gone:?}:\n{text}"
         );
     }
     for forbidden in [
@@ -1561,4 +1574,134 @@ fn a_long_history_is_imported_in_batches() {
     assert_eq!(copies, 20);
     // The member ids did not move.
     assert_eq!(d.members[&UserId(uma.user.0)].display_name, "Uma");
+}
+
+// ----------------------------------------------------------------------
+// What the host has to decide
+// ----------------------------------------------------------------------
+
+/// Two Owners and no root fingerprint that tells them apart: the import
+/// does not pick the one with the lower id. It stops before it writes
+/// anything, as the dry run does, and the host's answer decides.
+#[test]
+fn two_owners_without_a_root_key_stop_the_import_until_the_host_names_one() {
+    let scratch = Scratch::new("owners");
+    fill(&scratch);
+    let unrooted = v1::Config {
+        root_fingerprints: Vec::new(),
+        ..config()
+    };
+    let source = scratch.source(unrooted);
+    let before = snapshot(&scratch.root);
+
+    for attempt in [
+        import_v1::plan(&source, T0),
+        import_v1::run(&source, &scratch.target(), options()),
+    ] {
+        let Err(ImportError::Owner(question)) = attempt else {
+            panic!("the import asks: {attempt:?}");
+        };
+        let OwnerQuestion::Several {
+            candidates,
+            by_root_fingerprint: false,
+        } = &question
+        else {
+            panic!("{question:?}");
+        };
+        assert_eq!(
+            candidates
+                .iter()
+                .map(|candidate| (candidate.v1_id, candidate.name.as_str()))
+                .collect::<Vec<_>>(),
+            [(1, "Olga"), (5, "Otto")]
+        );
+        assert!(question.to_string().contains("--owner"));
+    }
+    assert!(!scratch.target().exists(), "nothing was written");
+    assert_eq!(snapshot(&scratch.root), before);
+
+    // The host names the one with the higher id.
+    let named = Source {
+        owner: Some(5),
+        ..source.clone()
+    };
+    let report = import_v1::run(&named, &scratch.target(), options()).expect("the import");
+    assert_eq!(
+        report.owner.as_ref().map(|owner| owner.name.as_str()),
+        Some("Otto")
+    );
+    assert!(report.repaired(ItemKind::User, 1, Reason::SecondOwner));
+    let h = open(&scratch.target());
+    let d = h.durable();
+    let otto = d.owner.expect("an owner");
+    assert_eq!(d.members[&otto].display_name, "Otto");
+    let admin = d
+        .roles
+        .values()
+        .find(|role| role.name == "Admin")
+        .expect("the generated role")
+        .role
+        .id;
+    let olga = d
+        .members
+        .values()
+        .find(|member| member.display_name == "Olga")
+        .expect("Olga");
+    assert_eq!(olga.roles, [admin], "the other Owner is an Admin");
+
+    // A name that is not imported is an error too, not a server without
+    // an owner: user 6 has no usable key.
+    let scratch = Scratch::new("owner-not-imported");
+    fill(&scratch);
+    let named = Source {
+        owner: Some(6),
+        ..scratch.source(config())
+    };
+    assert!(matches!(
+        import_v1::run(&named, &scratch.target(), options()),
+        Err(ImportError::Owner(OwnerQuestion::NotImported { v1_id: 6 }))
+    ));
+    assert!(!scratch.target().exists());
+}
+
+/// A server over the ceiling of its file store takes no upload, and no
+/// file is ever removed for the ceiling: so an import that would make one
+/// stops, before it copies a file, and says how the host goes on.
+#[test]
+fn an_import_over_the_ceiling_of_the_file_store_stops_before_anything_is_written() {
+    let scratch = Scratch::new("ceiling");
+    let (picture, notes) = fill(&scratch);
+    let imported = u64::try_from(picture.len() + notes.len()).expect("small");
+    let before = snapshot(&scratch.root);
+
+    let tight = Source {
+        max_file_storage: Some(imported - 1),
+        ..scratch.source(config())
+    };
+    for attempt in [
+        import_v1::plan(&tight, T0),
+        import_v1::run(&tight, &scratch.target(), options()),
+    ] {
+        let Err(error) = attempt else {
+            panic!("the files do not fit");
+        };
+        assert!(
+            matches!(error, ImportError::FilesExceedCeiling { ceiling } if ceiling == imported - 1),
+            "{error}"
+        );
+        let said = error.to_string();
+        assert!(said.contains("--max-file-storage-gb"), "{said}");
+        assert!(said.contains("max_file_storage_gb"), "{said}");
+    }
+    assert!(!scratch.target().exists(), "nothing was written");
+    assert_eq!(snapshot(&scratch.root), before);
+
+    // Exactly as much as the ceiling allows is imported, and so is
+    // anything under no ceiling.
+    let fits = Source {
+        max_file_storage: Some(imported),
+        ..scratch.source(config())
+    };
+    let report = import_v1::run(&fits, &scratch.target(), options()).expect("the import");
+    assert_eq!(report.tally(ItemKind::Attachment).imported, 2);
 }

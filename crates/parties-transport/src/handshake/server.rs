@@ -305,9 +305,25 @@ impl ServerHandshakeError {
 
     /// Whether this is a failed authentication, which counts against the
     /// source address (`docs/rust-rewrite/04-connection-security.md`
-    /// section 6.1).
+    /// section 6.1): a login that does not verify, and a refusal that says
+    /// the peer is not who or what the server lets in
+    /// ([`Refusal::is_failed_authentication`]). A refusal for a state of
+    /// the server ("full", "too many sessions") is none: the next peer
+    /// behind the same address has done nothing wrong.
     #[must_use]
     pub const fn is_failed_authentication(&self) -> bool {
+        match self {
+            Self::BadLogin(_) => true,
+            Self::Refused { refusal, .. } => refusal.is_failed_authentication(),
+            _ => false,
+        }
+    }
+
+    /// Whether a login was made and turned down, for whatever reason: one
+    /// that does not verify, or one the policy refused. The network part
+    /// counts these apart from handshakes that were given up.
+    #[must_use]
+    pub const fn is_refused_login(&self) -> bool {
         matches!(self, Self::BadLogin(_) | Self::Refused { .. })
     }
 }

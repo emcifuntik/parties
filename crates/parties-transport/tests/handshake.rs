@@ -504,13 +504,22 @@ async fn a_refusal_other_than_join_required_ends_the_connection_at_once() {
         };
         assert_eq!(refused.refusal, refusal);
         assert!(refused.retry.is_none(), "{refusal} ends the connection");
+        let error = served(task).await.expect_err("the handshake fails");
         assert_eq!(
-            served(task).await.expect_err("the handshake fails"),
+            error,
             ServerHandshakeError::Refused {
                 refusal,
                 user_key: key(USER).public_key(),
                 attempts: 1,
             }
+        );
+        // Every one of them is a login that was turned down, and only the
+        // ban is held against the address it came from.
+        assert!(error.is_refused_login(), "{refusal}");
+        assert_eq!(
+            error.is_failed_authentication(),
+            matches!(refusal, Refusal::Banned { .. }),
+            "{refusal}"
         );
 
         // A raw client sees the reason on the wire, then the close code.
@@ -558,6 +567,31 @@ async fn refusals_keep_their_meaning_across_the_wire() {
         Refusal::from_message(&Refusal::Unknown(0).to_message()),
         Refusal::Unknown(0)
     );
+}
+
+/// Only a refusal that says something about the peer counts against its
+/// address: one client waiting for a seat on a full server must not delay
+/// everybody else behind the same address.
+#[test]
+fn only_refusals_about_the_peer_are_failed_authentications() {
+    for refusal in [
+        Refusal::BadSignature,
+        Refusal::JoinRequired,
+        Refusal::Banned { expires_at_ms: 0 },
+        Refusal::Banned { expires_at_ms: 77 },
+    ] {
+        assert!(refusal.is_failed_authentication(), "{refusal}");
+    }
+    for refusal in [
+        Refusal::ServerFull,
+        Refusal::SessionLimit,
+        Refusal::PendingApproval,
+        Refusal::IdentityLevelTooLow,
+        Refusal::UnsupportedVersion,
+        Refusal::Unknown(99),
+    ] {
+        assert!(!refusal.is_failed_authentication(), "{refusal}");
+    }
 }
 
 // ---------------------------------------------------------------------------

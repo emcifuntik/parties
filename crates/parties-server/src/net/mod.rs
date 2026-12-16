@@ -196,7 +196,6 @@ pub(crate) struct Counters {
     /// Connection attempts refused before any state, by reason.
     pub admission_refused: [AtomicU64; admission::REFUSE_REASONS],
     pub admission_retried: AtomicU64,
-    pub admission_ignored: AtomicU64,
     pub admission_accepted: AtomicU64,
     /// Handshakes that ended in a session.
     pub sessions_admitted: AtomicU64,
@@ -856,6 +855,9 @@ impl Drop for Server {
 async fn accept_loop(endpoint: Arc<ServerEndpoint>, shared: Arc<Shared>) {
     while let Some(incoming) = endpoint.accept().await {
         let address = incoming.remote_address();
+        // A banned address is not dropped here: it proves itself and goes
+        // through the handshake, where the world refuses it unless the key
+        // is the owner's (`admission::AddressTable::attempt`).
         let banned = shared.bans().banned(address.ip(), wall_clock()).is_some();
         let attempt = shared.table().attempt(
             address.ip(),
@@ -868,7 +870,6 @@ async fn accept_loop(endpoint: Arc<ServerEndpoint>, shared: Arc<Shared>) {
             Attempt::Accept => Counters::add(&counters.admission_accepted),
             Attempt::Retry => Counters::add(&counters.admission_retried),
             Attempt::Refuse(reason) => Counters::add(&counters.admission_refused[reason.index()]),
-            Attempt::Ignore => Counters::add(&counters.admission_ignored),
         }
         match attempt {
             Attempt::Accept => {
@@ -888,7 +889,6 @@ async fn accept_loop(endpoint: Arc<ServerEndpoint>, shared: Arc<Shared>) {
                 tracing::debug!(?reason, "connection attempt refused");
                 incoming.refuse();
             }
-            Attempt::Ignore => incoming.ignore(),
         }
     }
 }

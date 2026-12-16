@@ -52,9 +52,10 @@ use parties_proto::text;
 use parties_proto::v2::{self, client_frame::Body, response::Payload};
 use thiserror::Error;
 
-pub use self::chat::{DownloadTicket, UploadTicket};
+pub use self::chat::{DownloadTicket, RETENTION_FIELD, UploadTicket};
 pub use self::moderation::{BanRequest, HostError};
-pub use self::server::NO_PUBLIC_ADDRESS;
+pub use self::server::{MIN_IDENTITY_LEVEL_UNSUPPORTED, NO_PUBLIC_ADDRESS};
+pub use self::session::CONFIGURED_OWNER_KEY;
 
 use self::access::{Authorized, Reject, Reply, field};
 use self::view::{Outbox, SessionView};
@@ -69,7 +70,7 @@ use crate::model::{
 use crate::outcome::{BulkHandled, Handled, HelloInfo, Outcome, SessionClose};
 use crate::routing::{AddressBans, RoutingTable, TrackKind};
 use crate::settings::{QueryVisibility, Settings, WorldConfig};
-use crate::storage::{Storage, StorageError, Tx};
+use crate::storage::{OwnerKeyMarks, Storage, StorageError, Tx};
 
 /// The owner of a server that has none: an identifier no member can have,
 /// so that nobody passes as the owner.
@@ -215,11 +216,74 @@ impl<T: Ord> Scope<T> {
 /// owner joined with the join code the server printed at its start.
 pub const OWNER_BY_JOIN_CODE: &str = "first join code";
 
+/// What [`World::open`] found that the host is told when the server
+/// starts, one line each ([`World::start_notices`]). None of them stops the
+/// server: each says that something the host set is not in effect, and
+/// what to do about it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartNotice {
+    /// The configuration names the owner key that `owner reset` set aside.
+    /// It names nobody until the line names another key.
+    OwnerKeySetAside,
+    /// The configuration names a key the recorded owner does not hold. The
+    /// recorded owner stands.
+    OwnerKeyNotTheOwners {
+        /// The recorded owner.
+        owner: UserId,
+    },
+    /// The server has no owner, and no account holds the key the
+    /// configuration names: that key becomes the owner when it signs in.
+    OwnerKeyHasNoAccount,
+    /// The database held a minimum identity level above zero, which no
+    /// client can meet yet. It was set to zero.
+    MinIdentityLevelDropped {
+        /// The level the database held.
+        stored: u32,
+    },
+}
+
+impl core::fmt::Display for StartNotice {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::OwnerKeySetAside => f.write_str(
+                "`key` under `[owner]` in server.toml (or PARTIES_OWNER_KEY) names the key that \
+                 `owner reset` set aside, so it names nobody: remove the line or name another \
+                 key. The first join code decides who owns the server",
+            ),
+            Self::OwnerKeyNotTheOwners { owner } => write!(
+                f,
+                "`key` under `[owner]` in server.toml (or PARTIES_OWNER_KEY) names a key the \
+                 owner (member {}) does not hold: the owner the server recorded stands and the \
+                 line changes nothing. `parties-server owner reset` takes the ownership away \
+                 first",
+                owner.0
+            ),
+            Self::OwnerKeyHasNoAccount => f.write_str(
+                "no account holds the key that `key` under `[owner]` in server.toml (or \
+                 PARTIES_OWNER_KEY) names: the server has no owner until that key signs in",
+            ),
+            Self::MinIdentityLevelDropped { stored } => write!(
+                f,
+                "the setting min_identity_level was {stored}, and no client can meet a level \
+                 above 0 yet: it is 0 now"
+            ),
+        }
+    }
+}
+
 /// The single writer of a server's state. See the crate documentation for
 /// how the network part uses it.
 #[derive(Debug)]
 pub struct World {
     config: WorldConfig,
+    /// `config.owner_key` while it is in effect: `None` when the
+    /// configuration names no key, or names the one `owner reset` set
+    /// aside. It decides who the owner is only while the server has none.
+    owner_key: Option<PublicKey>,
+    /// What the database remembers of the configured owner key.
+    owner_key_marks: OwnerKeyMarks,
+    /// What [`World::open`] found that the host is told at the start.
+    notices: Vec<StartNotice>,
     /// The port the network part was given, once it listens: what a join
     /// code names when the host configured a public address without a port.
     listen_port: Option<u16>,
@@ -295,11 +359,18 @@ impl World {
     /// without a cache key gets one ([`PictureCacheKey`]): the first
     /// start of a server makes it, and every later one reads it.
     ///
-    /// The owner is taken from the configuration (decision D-27): the
-    /// account that holds `config.owner_key`. When that key has not signed
-    /// in yet the server has no owner until it does; the key is admitted
-    /// whatever the join policy says. Without a configured key the owner
-    /// the database records stays.
+    /// The configuration names the owner once (decision D-27): a server
+    /// without an owner takes the account that holds `config.owner_key`
+    /// and records it, here or when that key first signs in, which it may
+    /// whatever the join policy says. From then on the recorded owner
+    /// stands, whatever the configuration names, until `owner reset`
+    /// ([`World::reset_owner`]) takes the ownership away. That sets the
+    /// configured key aside: while the configuration goes on naming it, it
+    /// names nobody, so a reset is not undone by the next start. What of
+    /// this the host should know is in [`World::start_notices`].
+    ///
+    /// A minimum identity level above zero in the database is set to zero:
+    /// no client can meet one yet ([`StartNotice::MinIdentityLevelDropped`]).
     ///
     /// # Errors
     ///
@@ -356,6 +427,9 @@ impl World {
             address_bans: Arc::new(AddressBans::default()),
             hello: hello_info(&d.settings),
             config,
+            owner_key: None,
+            owner_key_marks: OwnerKeyMarks::default(),
+            notices: Vec::new(),
             listen_port: None,
             storage,
             ids,
@@ -389,43 +463,128 @@ impl World {
             storage_error: None,
         };
         world.address_bans = Arc::new(world.compute_address_bans());
-        world.adopt_configured_owner()?;
+        world.settle_configured_owner()?;
+        world.drop_min_identity_level()?;
         Ok(world)
     }
 
-    /// Makes the account that holds the configured owner key the owner.
-    fn adopt_configured_owner(&mut self) -> Result<(), StorageError> {
-        let Some(key) = self.config.owner_key else {
-            // Without a configured key the recorded owner stays, as long
-            // as the account exists.
-            if self
-                .d
-                .owner
-                .is_some_and(|owner| !self.d.members.contains_key(&owner))
-            {
-                self.storage.write(|tx| tx.put_owner(None))?;
-                self.d.owner = None;
+    /// Settles what the owner key of the configuration means at this
+    /// start: nothing when `owner reset` set it aside, nothing when the
+    /// server has an owner, and otherwise the owner, now when an account
+    /// holds the key or at the first sign-in of the key.
+    fn settle_configured_owner(&mut self) -> Result<(), StorageError> {
+        // A recorded owner whose account is gone is no owner.
+        if self
+            .d
+            .owner
+            .is_some_and(|owner| !self.d.members.contains_key(&owner))
+        {
+            self.storage.write(|tx| tx.put_owner(None))?;
+            self.d.owner = None;
+        }
+
+        let stored = self.storage.owner_key_marks()?;
+        let mut marks = stored;
+        let configured = self.config.owner_key;
+        if configured.is_some() {
+            // `owner reset` learns the configured key from here, whatever
+            // configuration it is run with itself.
+            marks.seen = configured;
+        }
+        self.owner_key = match configured {
+            Some(key) if marks.set_aside == Some(key) => {
+                self.notices.push(StartNotice::OwnerKeySetAside);
+                None
             }
+            Some(key) => {
+                // The host names another key than the one that was set
+                // aside: that is a new decision.
+                marks.set_aside = None;
+                Some(key)
+            }
+            // What was set aside stays set aside while the line is gone:
+            // a tool run without the configuration must not undo it.
+            None => None,
+        };
+        if marks != stored {
+            self.storage.write(|tx| tx.put_owner_key_marks(&marks))?;
+        }
+        self.owner_key_marks = marks;
+
+        let Some(key) = self.owner_key else {
             return Ok(());
         };
-        let owner = self.keys.get(&key).copied();
-        if owner != self.d.owner {
-            let entry = self.owner_entry(None, owner);
-            self.storage.write(|tx| {
-                tx.put_owner(owner)?;
-                if owner.is_some() {
+        let holder = self.keys.get(&key).copied();
+        match (self.d.owner, holder) {
+            (Some(owner), holder) if holder == Some(owner) => {}
+            // The recorded owner stands: the configuration names the
+            // owner once, and a typing mistake in the line unmakes nobody.
+            (Some(owner), _) => self
+                .notices
+                .push(StartNotice::OwnerKeyNotTheOwners { owner }),
+            (None, Some(holder)) => {
+                let entry = self.owner_entry(None, Some(holder));
+                self.storage.write(|tx| {
+                    tx.put_owner(Some(holder))?;
                     // A server with an owner has no join code that makes
                     // one.
                     tx.put_owner_code(None)?;
-                }
-                tx.audit(&entry)
-            })?;
-            self.d.owner = owner;
-            if owner.is_some() {
+                    tx.audit(&entry)
+                })?;
+                self.d.owner = Some(holder);
                 self.d.owner_code = None;
             }
+            (None, None) => self.notices.push(StartNotice::OwnerKeyHasNoAccount),
         }
         Ok(())
+    }
+
+    /// Sets a stored minimum identity level above zero to zero, with an
+    /// audit entry of the server. No client computes the counter a level
+    /// needs yet, so a level above zero would admit no new identity at all;
+    /// `UpdateServerSettings` refuses one for the same reason.
+    fn drop_min_identity_level(&mut self) -> Result<(), StorageError> {
+        let stored = self.d.settings.min_identity_level;
+        if stored == 0 {
+            return Ok(());
+        }
+        let mut next = self.d.settings.clone();
+        next.min_identity_level = 0;
+        next.revision += 1;
+        let mut changes = AuditChanges::new();
+        changes.change("min_identity_level", &stored, &0u32);
+        let entry = self.audit_entry(
+            None,
+            AuditAction::ServerUpdated,
+            AuditTarget::Server,
+            changes,
+            "no client can meet an identity level above 0 yet",
+        );
+        self.storage.write(|tx| {
+            tx.put_settings(&next)?;
+            tx.audit(&entry)
+        })?;
+        self.d.settings = next;
+        self.hello = hello_info(&self.d.settings);
+        self.notices
+            .push(StartNotice::MinIdentityLevelDropped { stored });
+        Ok(())
+    }
+
+    /// What this start found that the host should be told, in the order
+    /// it was found. The executable logs one line for each.
+    #[must_use]
+    pub fn start_notices(&self) -> &[StartNotice] {
+        &self.notices
+    }
+
+    /// `[owner] key` of the configuration while it is in effect: `None`
+    /// when the configuration names no key, or names the one `owner reset`
+    /// set aside. While it is `Some` and the server has no owner, no join
+    /// code makes one: the key does, when it signs in.
+    #[must_use]
+    pub const fn owner_key_in_effect(&self) -> Option<PublicKey> {
+        self.owner_key
     }
 
     /// The audit entry for a change of owner: by the host's configuration

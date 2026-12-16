@@ -297,25 +297,127 @@ fn the_owner_is_out_of_reach_of_a_local_session_and_stays_the_owner() {
     assert_eq!(harness.durable().owner, Some(owner.user));
     assert_eq!(harness.mirror(operator).owner, owner.user.0);
 
-    // The other way round, a local session is a member like any other: the
-    // owner can remove it.
-    harness.ok(owner, kick(operator.user));
+    // The other way round (finding C-18): while the local session lasts
+    // its member is protected as the owner is, from the owner too. It
+    // stands where the owner stands, and that would be worth little if it
+    // could be thrown out meanwhile.
+    let status = harness.refused(owner, kick(operator.user), StatusCode::PermissionDenied);
     assert!(
-        harness
-            .closed
-            .contains(&(operator.session, CloseCode::Kicked))
+        status.message.contains("local session"),
+        "{}",
+        status.message
     );
+    assert!(harness.closed.is_empty());
+    assert!(harness.durable().members.contains_key(&operator.user));
+
+    // Once the session is over, its member is a member like any other:
+    // the owner can remove them, and the host lets the operator in again.
+    harness.disconnect(operator);
+    harness.ok(owner, kick(operator.user));
     assert!(!harness.durable().members.contains_key(&operator.user));
     harness.check();
-    // And the host lets the operator in again.
     let back = harness
         .login_local(OPERATOR, &local("Operator"))
         .expect("admitted");
     assert_ne!(back.user, operator.user, "a new member");
 }
 
+/// Finding C-18: every action on another member is refused while that
+/// member has a live local session, for a moderator, for the owner and
+/// for the host; and none of them is refused once the session is over.
 #[test]
-fn a_ban_a_level_and_the_member_limit_do_not_refuse_a_local_login() {
+fn the_member_of_a_live_local_session_is_protected_as_the_owner_is() {
+    let (mut harness, owner) = server();
+    harness.ok(
+        owner,
+        Body::UpdateServerSettings(v2::UpdateServerSettings {
+            base_revision: harness.durable().settings.revision,
+            join_policy: Some(v2::JoinPolicy::Open as i32),
+            ..Default::default()
+        }),
+    );
+    let moderator_role = harness.create_role(
+        owner,
+        "Enforcer",
+        Permissions::KICK_MEMBERS
+            .union(Permissions::BAN_MEMBERS)
+            .union(Permissions::TIMEOUT_MEMBERS)
+            .union(Permissions::MOVE_MEMBERS),
+    );
+    let mia = harness.join(3, "Mia");
+    harness.assign(owner, mia, moderator_role);
+    // The operator is an ordinary member first, below the moderator.
+    let member = harness.join(OPERATOR, "Operator");
+    harness.disconnect(member);
+    let operator = harness
+        .login_local(OPERATOR, &local("Operator"))
+        .expect("admitted");
+    assert_eq!(operator.user, member.user);
+    let voice = harness.channel("General");
+    let other = harness.create_channel(owner, v2::ChannelKind::Voice, "Other", None);
+    harness.join_voice(operator, voice);
+
+    let actions = || {
+        [
+            kick(operator.user),
+            Body::BanMember(v2::BanMember {
+                user_id: operator.user.0,
+                ..Default::default()
+            }),
+            Body::TimeoutMember(v2::TimeoutMember {
+                user_id: operator.user.0,
+                duration_seconds: 60,
+            }),
+            Body::MoveMember(v2::MoveMember {
+                user_id: operator.user.0,
+                channel_id: other.0,
+                session_id: 0,
+            }),
+        ]
+    };
+    for by in [mia, owner] {
+        for body in actions() {
+            let status = harness.refused(by, body, StatusCode::PermissionDenied);
+            assert!(
+                status.message.contains("local session"),
+                "{}",
+                status.message
+            );
+        }
+    }
+    // The host's own calls are held to it as well, as they are for the
+    // owner.
+    let (kicked, _) = harness.world.kick(operator.user, "", harness.now);
+    assert_eq!(kicked, Err(parties_server::world::HostError::OwnerIsTarget));
+    let (banned, _) = harness.world.ban(
+        BanRequest {
+            user: Some(operator.user),
+            ..BanRequest::default()
+        },
+        harness.now,
+    );
+    assert_eq!(banned, Err(parties_server::world::HostError::OwnerIsTarget));
+    assert!(harness.closed.is_empty());
+    assert!(harness.durable().bans.is_empty());
+    assert!(
+        harness.durable().members[&operator.user]
+            .timeout_until
+            .is_none()
+    );
+    assert_eq!(
+        harness.world.session_voice_channel(operator.session),
+        Some(voice)
+    );
+
+    // The session ends, and the moderator may act on the member again.
+    harness.disconnect(operator);
+    harness.ok(mia, kick(operator.user));
+    assert!(!harness.durable().members.contains_key(&operator.user));
+    harness.check();
+}
+
+#[test]
+fn a_ban_and_the_member_limit_do_not_refuse_a_local_login() {
     let (mut harness, owner) = Harness::open();
     let banned = harness.join(OPERATOR, "Operator");
     // The key is banned, with the address it comes from.
@@ -333,14 +435,12 @@ fn a_ban_a_level_and_the_member_limit_do_not_refuse_a_local_login() {
         harness.login(OPERATOR, &Login::named("Operator")),
         Err(Refusal::Banned { .. })
     ));
-    // The server takes no more members, and none below a level no key of
-    // these tests has.
+    // The server takes no more members.
     harness.ok(
         owner,
         Body::UpdateServerSettings(v2::UpdateServerSettings {
             base_revision: harness.durable().settings.revision,
             max_members: Some(1),
-            min_identity_level: Some(20),
             ..Default::default()
         }),
     );
@@ -349,14 +449,16 @@ fn a_ban_a_level_and_the_member_limit_do_not_refuse_a_local_login() {
         Err(Refusal::ServerFull)
     );
 
-    // File access to the server outranks all three.
+    // File access to the server outranks both.
     let operator = harness
         .login_local(OPERATOR, &local("Operator"))
         .expect("the host vouches for the key");
     assert_ne!(operator.user, banned.user, "the banned account is gone");
     harness.ok(operator, create_channel("ops"));
 
-    // The cap on sessions is the one thing that still holds.
+    // The cap on sessions is the one thing that still holds, with the one
+    // seat above it that is kept for the owner and for a local session
+    // (finding C-17).
     harness.ok(
         owner,
         Body::UpdateServerSettings(v2::UpdateServerSettings {
@@ -365,8 +467,11 @@ fn a_ban_a_level_and_the_member_limit_do_not_refuse_a_local_login() {
             ..Default::default()
         }),
     );
+    harness
+        .login_local(11, &local("Second operator"))
+        .expect("the seat above the cap");
     assert_eq!(
-        harness.login_local(11, &local("Second operator")),
+        harness.login_local(12, &local("Third operator")),
         Err(Refusal::ServerFull)
     );
 }

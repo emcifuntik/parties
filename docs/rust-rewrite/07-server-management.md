@@ -29,7 +29,7 @@ sequenceDiagram
     participant C as Client
 
     Op->>S: writes the public address into server.toml, starts for the first time
-    S->>Op: prints a join code (console, log, first-join-code.txt)
+    S->>Op: prints a join code (console, first-join-code.txt)
     Op->>C: pastes the code into "Add a party"
     Note over C: The code carries the address and the server key, so first contact is pinned
     C->>S: connect, authenticate with the secret of the code
@@ -40,11 +40,22 @@ sequenceDiagram
 
 | Situation | Path |
 |---|---|
-| Normal first run | The join code from the console, the log or `first-join-code.txt` |
-| Unattended deployment | `[owner] key` in `server.toml` (or `PARTIES_OWNER_KEY=<identity key>`) pre-assigns the owner, as `root_fingerprints` does today. It is the whole public key, never a fingerprint. Such a server makes no first join code: at its first start it prints a code without a secret, which says where the server is and which key it has and admits nobody but the owner and members |
-| Owner lost their identity | `parties-server owner reset`, run locally against the data directory while the server is stopped (it takes `server.lock`), removes the owner, records it in the audit log, and makes and prints a new first join code (also written to `first-join-code.txt`). It needs file access to the server, which is the correct bar. `parties-server owner show` prints the owner, whether a first join code is open, and the public address |
-| Handing over | On the host only: set `[owner] key` in `server.toml` to the new owner's identity key and restart, or run `parties-server owner reset` for a new first join code. No request transfers ownership (D-27) |
+| Normal first run | The join code from the console or `first-join-code.txt` |
+| Unattended deployment | `[owner] key` in `server.toml` (or `PARTIES_OWNER_KEY=<identity key>`) pre-assigns the owner, as `root_fingerprints` does today. It is the whole public key, never a fingerprint. It names the owner once (see "The owner key of the configuration" below). Such a server makes no first join code: at its first start it prints a code without a secret, which says where the server is and which key it has and admits nobody but the owner and members |
+| Owner lost their identity | `parties-server owner reset`, run locally against the data directory while the server is stopped (it takes `server.lock`), removes the owner, records it in the audit log, and makes and prints a new first join code (also written to `first-join-code.txt`). An owner key the configuration names is set aside by it. It needs file access to the server, which is the correct bar. `parties-server owner show` prints the owner, what decides the next one, what the next start will say about the owner key, whether a first join code is open, and the public address |
+| Handing over | On the host only: run `parties-server owner reset`, and give the new owner the join code it prints, or set `[owner] key` in `server.toml` to the new owner's identity key before the next start. Changing `[owner] key` alone hands nothing over: the recorded owner stands until the reset. No request transfers ownership (D-27) |
+| A ban keeps out who could lift it | `parties-server ban list` and `parties-server ban remove <id>`, run as `owner reset` is: locally, against the data directory, while the server is stopped. The list shows every ban with its id, the member or the addresses it names, when it ends and why; removing one writes the audit entry of an unban, with no actor and the reason "ban removed on the host" |
 | Removing the server | On the host only: stop the process and delete the data directory. No request deletes a server (D-27) |
+
+**The owner key of the configuration.** `[owner] key` names the owner once.
+
+| Rule | What it means |
+|---|---|
+| It adopts, it does not appoint | The key decides only while the server has no owner: at the start when an account already holds the key, otherwise at that key's first sign-in. The server then records the account as the owner |
+| The recorded owner stands | From then on the record decides, until `owner reset`. A line that later names another key, or a key that no account holds, changes nothing; the start says so in one line of the log, and `owner show` says the same. A typing mistake in the line unmakes nobody |
+| The key cannot be unlinked | `UnlinkKey` of the key the configuration names is refused with `FAILED_PRECONDITION` and a message that names `key` under `[owner]` and `PARTIES_OWNER_KEY`: remove or change the line first. Otherwise the owner could remove the key and the configuration would make an owner of whoever enrols it next |
+| `owner reset` sets the key aside | The reset records the configured key as set aside. While the configuration names that same key, it names nobody: every start says so in one line, the first join code decides, and the holder of the key is a member like any other. So the next start cannot silently undo the reset. The reset learns the key from the configuration it is run with or, run without it, from what the last start recorded |
+| What ends the setting aside | The line naming another key (a new decision of the host, in effect at once), or an owner being recorded again (then the record decides anyway). Removing the line does not end it: putting the same key back later still names nobody |
 
 **The public address.** A join code holds the address people reach the server
 at, and only the operator knows it: `address` under `[public]` in
@@ -66,13 +77,14 @@ differences:
 |---|---|
 | What it grants | Its bearer becomes a member and the owner, whatever the join policy. Once: the secret is spent with the login that used it, and a second login with it is one without a credential |
 | Lifetime | None. It is valid until it is used, until the server gets an owner another way (`[owner] key`), or until `owner reset` makes a new one. A code that expired on its own would leave a server that nobody can enter without the host |
-| Where it is printed | On standard output, and once per start in the log at the default level (`info`), with the sentence that whoever joins with it becomes the owner. Every start prints it again, the same code, for as long as it is unused and the server has no owner. Once it was used no start prints it, and the audit log has the entry `owner changed` with `by: first join code` |
+| Where it is printed | On standard output only. The log gets one line per start at the default level (`info`) that says that the server has no owner and names the file the code is in, and never the code. Every start prints it again, the same code, for as long as it is unused and the server has no owner. Once it was used no start prints it, and the audit log has the entry `owner changed` with `by: first join code` |
 | Where it is kept | Its secret hashed in the database, as every join code's. The code itself in `first-join-code.txt` in the data directory, written with the permissions of the server identity key (the account of the server only; made so before a byte of it is written) so that the next start can print the same code. If those permissions cannot be set the file is not written, and the next start makes and prints a new code, which ends the old one |
 | A changed address or key | The code is made anew: one that names another address or another key than the server has now is of no use |
 
-The log gets the code on purpose: on a headless host the log is where the
-operator looks. A log that others read should not be at the default level
-during the first start, or `[owner] key` should be used.
+The log does not get the code: logs are shipped, kept and read where the
+file is not, and whoever reads the code first owns the server. On a headless
+host the operator reads `first-join-code.txt`, which the line in the log
+names.
 
 ## 3. Management surface
 
@@ -253,10 +265,17 @@ key belongs to.
 1. The login is admitted, whatever the join policy, the minimum identity
    level, the member limit or a ban say: its key becomes a member if it is
    none, as the key of `[owner] key` does. Whoever can read the token could
-   change all of those on the host. The cap on sessions still holds.
+   change all of those on the host. The cap on sessions still holds, with
+   the one seat above it that is kept for the owner and for a local session
+   ([06](06-server-design.md) section 3).
 2. While that session lasts, its member stands where the owner stands: every
    permission, role limit and hierarchy rule is answered for it as for the
-   owner, and its state snapshot shows every channel.
+   owner, and its state snapshot shows every channel. It is protected as
+   the owner is, too: no kick, ban, timeout, mute, deafen, move, rename,
+   removal of its picture or disconnect of that member while the session
+   lasts, from a moderator, from the owner or from the host's own calls
+   (`PERMISSION_DENIED`). Standing where the owner stands would be worth
+   little to whoever could be thrown out meanwhile.
 
 And no more:
 
@@ -354,7 +373,9 @@ permission checks are final from step A, so the UI is purely additive.
 |---|---|
 | Scheduled backup | A task of the server writes a consistent database copy (SQLite's online backup) to `backups/scheduled-<ms>.db` every `[backup] interval_hours` of `server.toml` (default 24, 0 turns it off) and keeps the newest `[backup] keep` (default 7). The schedule is a host setting, not a runtime setting: it decides what is written to the host's disk |
 | Backup on demand | `parties-server backup` writes `backups/manual-<ms>.db`, also while the server runs; manual and pre-migration copies are never removed by the server |
-| Restore | Stop the server, move `parties.db`, `-wal` and `-shm` aside, copy a backup to `parties.db`, keep `identity.key`, start. An older backup is migrated as any old database is |
+| What a backup holds | The database, and beside it a copy of the server's identity key under the same name ending in `.key`, with the permissions of `identity.key`. Members know the server by that key, so a backup without it restores a server nobody can reach. `backups/` is therefore as secret as `identity.key`. A backup made where the key is missing still copies the database and then fails, saying so |
+| Restore | Stop the server, move `parties.db`, `-wal` and `-shm` aside, copy a backup to `parties.db`, keep `identity.key` or, where it is gone, copy the backup's `.key` file to `identity.key`, start. An older backup is migrated as any old database is |
+| A database without its key | The server refuses to start in a data directory that holds `parties.db` and no `identity.key`, and says why: with a new key it is another server to every member, and each of them needs a new join code to find it. `parties-server --new-identity` starts it with a new key all the same; the flag never replaces a key that is there, and the offline commands (`owner`, `ban`) never make one |
 | Full export | `parties-server export <dir>` locally: database copy plus the file store |
 | Import from 1.4 | `parties-server import-v1 <parties.db> <files dir>`; mapping in [05](05-permissions-and-roles.md) section 12 |
 | Member data request | A member can export their own messages and delete their account from the client; deletion removes the identity mapping and anonymises authored messages |

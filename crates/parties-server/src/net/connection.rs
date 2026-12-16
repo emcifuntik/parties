@@ -87,7 +87,9 @@ pub(super) async fn serve(
     let session = match result {
         Ok(session) => session,
         Err(error) => {
-            if error.is_failed_authentication() {
+            // A login that was turned down is counted as one whatever the
+            // reason; only some reasons are held against the address.
+            if error.is_refused_login() {
                 Counters::add(&shared.counters.auth_failed);
             } else {
                 Counters::add(&shared.counters.handshakes_abandoned);

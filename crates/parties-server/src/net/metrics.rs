@@ -14,7 +14,7 @@
 //! | `parties_connections` | gauge | QUIC connections open, authenticated or not |
 //! | `parties_unauthenticated_connections` | gauge | Connections that have not authenticated |
 //! | `parties_sessions` | gauge | Sessions signed in |
-//! | `parties_admission_total{decision}` | counter | Connection attempts: `accepted`, `retried`, `ignored`, and `refused_<reason>` |
+//! | `parties_admission_total{decision}` | counter | Connection attempts: `accepted`, `retried`, and `refused_<reason>` |
 //! | `parties_handshakes_total{result}` | counter | Accepted attempts that became a session, failed to authenticate, or were abandoned |
 //! | `parties_requests_total{kind,status}` | counter | Requests answered by the world, by kind and status class (`ok`, `refused`, `rate_limited`, `error`) |
 //! | `parties_requests_rate_limited_total` | counter | Requests refused by the connection for their rate class |
@@ -219,7 +219,6 @@ pub(crate) fn render(shared: &Shared, gauges: &Gauges, queries: &QueryStats) -> 
     for (decision, counter) in [
         ("accepted", &counters.admission_accepted),
         ("retried", &counters.admission_retried),
-        ("ignored", &counters.admission_ignored),
     ] {
         text.value(
             "parties_admission_total",

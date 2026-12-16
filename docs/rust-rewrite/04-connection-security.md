@@ -276,12 +276,12 @@ Join codes are single-use by default and are specified in
 
 | Control | Rule |
 |---|---|
-| Banned source address | Packet ignored, no reply |
+| Banned source address | Not turned away before the handshake: the owner and a local session are admitted from a banned address, and who the peer is, is known only once its key has signed. The address must answer a QUIC Retry, is held to the caps and the delay of any address, and is refused with `BANNED` by the admission decision ([06](06-server-design.md) section 3), which counts as a failed authentication. A ban on addresses never applies to a loopback address |
 | Address validation | QUIC Retry when the source is not validated and the server is under load, or always if the operator enables it |
 | Connection caps | Global cap on unauthenticated connections; per-address caps on unauthenticated and total connections; IPv6 counted per /64 |
 | Deadline | 10 s to authenticate, independent of keep-alives |
 | Budget | One stream, 4 KiB frames, no datagrams, no file or media streams |
-| Failed authentication | The connection is closed; the address gets an exponential delay before its next attempt |
+| Failed authentication | The connection is closed; the address gets an exponential delay before its next attempt. What counts is what says something about the peer: a login that does not verify, `BAD_SIGNATURE`, `BANNED`, and `JOIN_REQUIRED` (no valid credential). A refusal for a state of the server (`SERVER_FULL`, `SESSION_LIMIT`, `PENDING_APPROVAL`, `IDENTITY_LEVEL_TOO_LOW`, `UNSUPPORTED_VERSION`) delays nobody: the next member behind the same address has done nothing wrong |
 | Join credential failures | Counted per address and globally; lockout and an audit entry on a burst. The global lockout applies to the join password only: the secret of a join code (50 bits) cannot be guessed over the network, so their failures lock out the address that made them and nobody else, and a flood from many addresses cannot lock members out of joining |
 | Local token ([07](07-server-management.md) section 7) | Accepted from a loopback address only and compared in constant time. A wrong one, or the right one from another address, counts as a wrong join credential of that address (256 bits: the lockout of the address, never of everyone), is answered like a wrong join code whatever was wrong with it, and a connection that uses up its three attempts that way is a failed authentication, with the delay of a failed authentication. A login that presents one is a local session or is refused: it is never admitted as the member its key belongs to |
 
@@ -310,7 +310,7 @@ stops honest users. Four mechanisms give bans teeth; operators combine them:
 |---|---|
 | Join policy other than open | A new identity needs a join code, the password or approval |
 | Address bans and per-address registration limits | Limits how many new identities one address can enrol per day |
-| Identity level | A proof of work attached to the public key (leading zero bits of a hash over key and counter). The server sets a minimum. Computed once, reusable on every server, the same idea as TeamSpeak's security level |
+| Identity level | A proof of work attached to the public key (leading zero bits of a hash over key and counter). The server sets a minimum. Computed once, reusable on every server, the same idea as TeamSpeak's security level. Not in force yet: no client computes the counter, so the server refuses a minimum above 0 (`UNSUPPORTED`) and treats a stored one as 0, saying so at the start |
 | New-member restrictions | Members younger than N minutes, or without a role, cannot speak, send or stream |
 
 The identity level of a key and a counter is the number of leading zero bits

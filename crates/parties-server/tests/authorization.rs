@@ -1096,6 +1096,89 @@ fn a_full_voice_channel_takes_only_members_who_may_bypass_the_limit() {
     f.h.check();
 }
 
+/// Finding C-21: a member whose connection dropped signs in again before
+/// the server gave the dead session up, and joins the room they were in.
+/// The seat the older session still holds is their own: it is ended, not
+/// counted against the limit of the room.
+#[test]
+fn a_member_takes_over_the_seat_of_their_older_session_in_a_full_room() {
+    let mut f = fixture();
+    let base_revision = f.h.revision(f.voice);
+    f.h.ok(
+        f.owner,
+        Body::UpdateChannel(v2::UpdateChannel {
+            channel_id: f.voice.0,
+            base_revision,
+            user_limit: Some(2),
+            ..Default::default()
+        }),
+    );
+    let join = || {
+        Body::JoinVoice(v2::JoinVoice {
+            channel_id: f.voice.0,
+            ..Default::default()
+        })
+    };
+    f.h.join_voice(f.target, f.voice);
+    f.h.join_voice(f.actor, f.voice);
+    f.h.publish(f.actor, v2::TrackKind::Camera, None);
+    // The room is full. The actor's connection is gone, the server does
+    // not know it yet, and the actor is back.
+    f.h.advance(common::SECOND);
+    let back = f.h.join(2, "Actor");
+    assert_eq!(back.user, f.actor.user);
+    f.h.ok(back, join());
+
+    assert_eq!(f.h.world.session_voice_channel(back.session), Some(f.voice));
+    assert_eq!(
+        f.h.world.session_voice_channel(f.actor.session),
+        None,
+        "the older session lost its seat"
+    );
+    assert_eq!(
+        f.h.world.session_voice_channel(f.target.session),
+        Some(f.voice)
+    );
+    // The older session is still connected: it lost a seat, not its
+    // connection, and what it published is over.
+    assert!(
+        f.h.world
+            .sessions()
+            .any(|session| session == f.actor.session)
+    );
+    assert!(f.h.closed.is_empty());
+    assert!(f.h.mirror(f.target).tracks.is_empty());
+    assert_eq!(f.h.mirror(f.target).voice.len(), 2, "two seats, as before");
+    f.h.check();
+
+    // The older session cannot take the seat back from the newer one, and
+    // a seat of somebody else is nobody's to take.
+    f.h.refused(f.actor, join(), StatusCode::LimitExceeded);
+    let other = f.h.join(40, "Other");
+    f.h.refused(other, join(), StatusCode::LimitExceeded);
+    f.h.check();
+
+    // In a room with space the same member sits twice, as before: two
+    // devices are two seats.
+    let base_revision = f.h.revision(f.voice);
+    f.h.ok(
+        f.owner,
+        Body::UpdateChannel(v2::UpdateChannel {
+            channel_id: f.voice.0,
+            base_revision,
+            user_limit: Some(3),
+            ..Default::default()
+        }),
+    );
+    f.h.ok(f.actor, join());
+    assert_eq!(f.h.world.session_voice_channel(back.session), Some(f.voice));
+    assert_eq!(
+        f.h.world.session_voice_channel(f.actor.session),
+        Some(f.voice)
+    );
+    f.h.check();
+}
+
 #[test]
 fn role_limits_bound_video_tracks_and_their_height() {
     let mut f = fixture();
@@ -1698,6 +1781,48 @@ fn a_key_is_linked_with_a_proof_for_this_connection_and_the_last_key_stays() {
         StatusCode::NotFound,
     );
     f.h.check();
+}
+
+/// Finding C-3: the key the configuration names as the owner's cannot be
+/// unlinked, and the refusal names the setting the host changes first.
+/// Where the configuration names no key, the same key goes as any other.
+#[test]
+fn the_key_the_configuration_names_cannot_be_unlinked() {
+    let mut f = fixture();
+    // The owner links a second key, so that the configured one is not the
+    // last of the account.
+    let owner = f.owner;
+    f.actor = owner;
+    let link = f.link_key_request(SPARE_KEY);
+    f.h.ok(owner, link);
+
+    let configured = Body::UnlinkKey(v2::UnlinkKey {
+        key: Some(identity_key(common::OWNER_SEED)),
+    });
+    let status =
+        f.h.refused(owner, configured.clone(), StatusCode::FailedPrecondition);
+    assert_eq!(status.message, parties_server::world::CONFIGURED_OWNER_KEY);
+    assert!(
+        status.message.contains("`key` under `[owner]`")
+            && status.message.contains("PARTIES_OWNER_KEY"),
+        "the refusal names the setting: {}",
+        status.message
+    );
+    assert_eq!(
+        f.h.world.user_of_key(&public_key(common::OWNER_SEED)),
+        Some(owner.user)
+    );
+    f.h.check();
+
+    // The host removes the line: the key is a key like any other.
+    let mut config = f.h.world.config().clone();
+    config.owner_key = None;
+    let mut h = f.h.restart_with(config);
+    let owner = h.join(SPARE_KEY, "Owner");
+    assert_eq!(h.durable().owner, Some(owner.user));
+    h.ok(owner, configured);
+    assert_eq!(h.world.user_of_key(&public_key(common::OWNER_SEED)), None);
+    h.check();
 }
 
 // ----------------------------------------------------------------------

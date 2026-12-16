@@ -215,7 +215,9 @@ pub struct Settings {
     /// Attachments older than this many days are removed; 0 keeps them.
     pub file_retention_days: u32,
     /// The size the file store is kept under, in MiB: the oldest attachments
-    /// are removed first. 0 for no quota besides the host's ceiling.
+    /// are removed while it is over, and an upload that would take it over
+    /// is refused. 0 removes nothing, ever: the host's ceiling then only
+    /// refuses new uploads.
     pub file_storage_quota: u32,
     /// Audit entries older than this many days are removed; 0 keeps them.
     /// The floor is 30 days.
@@ -401,8 +403,9 @@ pub struct WorldConfig {
     /// shown read-only on the statistics page.
     pub max_unauthenticated: u32,
     /// `[ceilings] max_file_storage_gb`, in MiB: the most the file store
-    /// may hold. The runtime setting `file_storage_quota` cannot exceed it;
-    /// 0 for no ceiling.
+    /// may hold. An upload that would take the store over it is refused;
+    /// no file is ever removed for it. The runtime setting
+    /// `file_storage_quota` cannot exceed it; 0 for no ceiling.
     pub max_file_storage: u32,
     /// `[listen] addresses`, as text. Shown read-only on the statistics
     /// page.

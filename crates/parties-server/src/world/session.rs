@@ -22,6 +22,11 @@ use super::view::wire_key;
 use crate::bounds::MAX_KEYS_PER_ACCOUNT;
 use crate::model::{AccountKey, KeyAlgorithm, MemberState, PictureHash};
 
+/// What a member is told who unlinks the key the host's configuration
+/// names as the owner's. It names the setting, so that they know what to
+/// change.
+pub const CONFIGURED_OWNER_KEY: &str = "the key is the one `key` under `[owner]` in the server's server.toml (or PARTIES_OWNER_KEY) names: the host changes or removes that setting first";
+
 /// Reads the key of a request. Only software Ed25519 keys can be linked
 /// today.
 fn ed25519_key(key: Option<&v2::IdentityKey>) -> Result<PublicKey, Reject> {
@@ -197,9 +202,14 @@ impl World {
         Ok(None)
     }
 
-    /// `UnlinkKey`: removes a key from the account. The last key stays.
-    /// Other sessions that signed in with the key are closed: whoever
-    /// holds a key that was removed is no longer the member.
+    /// `UnlinkKey`: removes a key from the account. The last key stays, and
+    /// so does the key the host's configuration names as the owner's
+    /// (`[owner] key`): that line would go on naming a key no account
+    /// holds, and whoever still has the key could present it as the
+    /// owner's wherever the configuration is believed again. The host
+    /// changes or removes the line first. Other sessions that signed in
+    /// with the key are closed: whoever holds a key that was removed is no
+    /// longer the member.
     pub(super) fn unlink_key(
         &mut self,
         auth: &Authorized,
@@ -214,6 +224,9 @@ impl World {
             return Err(Reject::precondition(
                 "the last key of an account cannot be removed",
             ));
+        }
+        if self.config.owner_key == Some(key) {
+            return Err(Reject::precondition(CONFIGURED_OWNER_KEY));
         }
         member.keys.retain(|held| held.key != key);
         self.store_member(member, None)?;

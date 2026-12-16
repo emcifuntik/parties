@@ -43,20 +43,43 @@ exists:
 
 ```mermaid
 flowchart TD
-    A[Incoming] --> B{Source address banned?}
-    B -- yes --> I[ignore]
-    B -- no --> C{Global or per-address cap reached?}
+    A[Incoming] --> C{Global or per-address cap reached, or inside a delay?}
     C -- yes --> R[refuse]
     C -- no --> D{Address validated?}
     D -- yes --> ACC[accept]
-    D -- no --> E{Under load, or always-validate set?}
+    D -- no --> E{Under load, always-validate set, or the address is banned?}
     E -- yes --> RT[retry]
     E -- no --> ACC
 ```
 
 Counters are kept per address (per /64 for IPv6) in a fixed-size table.
 Addresses with recent authentication failures are delayed here, before a
-handshake costs any CPU.
+handshake costs any CPU. Only what says something about the peer is such a
+failure: a login that does not verify, a ban, a missing or wrong join
+credential. "Server full" and "too many sessions" delay nobody.
+
+A banned address is not turned away here. Who the peer is, is known only
+once its key has signed, and the owner and a local session are admitted
+whatever is banned: the key is looked at before the address. So a banned
+address must prove itself with a Retry and then gets its handshake, where
+the admission decision refuses it with `BANNED`. That costs the server one
+handshake and one signature check per attempt, and the refusal is a failed
+authentication, so the attempts of a banned address are spaced out by the
+exponential delay and bounded by the caps of any address. The price is that
+a banned peer learns that it is banned, and that an owner behind the same
+address as a banned peer who keeps trying waits out that delay too.
+
+Bans on addresses have two more bounds, so that one request cannot shut a
+server: a ban that names a range needs the standing of the owner (the owner
+or a local session), whatever the role, and no range is wider than a /16 of
+IPv4 or a /32 of IPv6 (`MIN_BAN_PREFIX_V4`, `MIN_BAN_PREFIX_V6`), for the
+host's own calls as well; and no ban on addresses applies to a loopback
+address. `parties-server ban list` and `ban remove` undo a ban on a stopped
+server ([07](07-server-management.md) section 2).
+
+The cap on sessions (`max_sessions`) has one seat above it
+(`RESERVED_SESSIONS`) for the owner and for a local session, so that a full
+server does not refuse who can make room. It is one seat in all.
 
 ## 4. Connection task
 
@@ -366,7 +389,13 @@ Attachments are stored under `files/` by a server-generated key, in
 subdirectories by key prefix. Uploads go to `tmp/` and are renamed into place
 when complete and verified. The server detects the media type from content.
 Retention ("keep N days", "keep under a size quota") runs in the maintenance
-task and removes rows and files together.
+task and removes rows and files together. Nothing else removes a file for
+the size of the store: an upload that does not fit is refused, never made
+room for, and the host's ceiling (`max_file_storage_gb`) only refuses
+uploads. Only the retention settings delete, each step that removed
+something writes an audit entry (`server updated`, no actor, the setting
+and what went), and with `file_storage_quota` at 0 nothing is deleted for
+size.
 
 ### 7.3 Data directory
 
@@ -378,7 +407,8 @@ task and removes rows and files together.
   parties.db            plus -wal and -shm; holds the cache key (section 7.1)
   files/                attachments
   tmp/                  uploads in progress
-  backups/              pre-migration and scheduled backups
+  backups/              pre-migration, scheduled and manual backups: each database with a copy of identity.key beside it (.key)
+  server.toml           optional: the configuration, read when no --config names another
   tls/                  optional CA-issued certificate chain and key
   server.lock           locked while a server or an offline command uses the directory
 ```
@@ -408,7 +438,12 @@ Two layers, on purpose.
 
 **Bootstrap file** (`server.toml`, plus `PARTIES_*` environment overrides for
 containers). Only what the process needs before it can open the database or
-what must not be changeable remotely:
+what must not be changeable remotely. `--config` names the file; without
+it, `server.toml` in the data directory (`--data-dir`, `PARTIES_DATA_DIR`,
+or the default) is read when there is one, and the defaults hold when there
+is none. A file found that way which names another `data_dir` is an error.
+`parties-server check-config` and the first lines of the log say which file
+was read:
 
 ```toml
 [listen]
@@ -436,7 +471,7 @@ cert_chain = "tls/fullchain.pem"
 private_key = "tls/privkey.pem"
 
 [owner]                  # optional: without it the first join code decides
-key = "<identity key>"   # changing the owner later is done here, never remotely
+key = "<identity key>"   # names the owner once; the recorded owner then stands until `owner reset`
 ```
 
 The owner and the existence of the server belong to this layer: no request

@@ -11,14 +11,13 @@ use common::{
     whole_code,
 };
 use parties_identity::handshake::PasswordKey;
-use parties_identity::level::identity_level;
 use parties_perm::{Permissions, Timestamp};
 use parties_proto::bytes::Bytes;
 use parties_proto::codes::CloseCode;
 use parties_proto::v2::{self, HierarchyRule, StatusCode, client_frame::Body, event};
 use parties_server::audit::{AuditAction, AuditTarget};
 use parties_server::model::{IpRange, JoinCodeStatus};
-use parties_server::world::{BanRequest, HostError};
+use parties_server::world::{BanRequest, HostError, StartNotice};
 use parties_transport::Refusal;
 
 fn set_policy(harness: &mut Harness, owner: common::Client, policy: v2::JoinPolicy) {
@@ -75,35 +74,209 @@ fn the_configured_owner_key_is_admitted_whatever_the_policy_and_becomes_the_owne
     assert_eq!(entries[0].actor, None, "the host's configuration did it");
 }
 
+/// The configuration names the owner once (finding C-3): the server
+/// records the account, and from then on the record stands. A line that
+/// names another key, or a key nobody holds, changes nothing and is said
+/// at the start.
 #[test]
-fn the_owner_follows_the_configuration_across_restarts() {
-    let (mut harness, owner) = Harness::open();
+fn the_recorded_owner_stands_whatever_the_configuration_names_afterwards() {
+    let mut harness = Harness::new();
+    // The first start: the line names a key that has not signed in yet.
+    assert_eq!(
+        harness.world.start_notices(),
+        [StartNotice::OwnerKeyHasNoAccount]
+    );
+    let owner = harness.join(OWNER_SEED, "Owner");
+    set_policy(&mut harness, owner, v2::JoinPolicy::Open);
     let other = harness.join(2, "Other");
     harness.check();
 
-    // The same configuration: the owner stays.
+    // The same configuration: the owner stays, and there is nothing to say.
     let harness = harness.restart();
     assert_eq!(harness.durable().owner, Some(owner.user));
+    assert!(harness.world.start_notices().is_empty());
 
-    // The host names another key: its account is the owner at once.
+    // The host names the key of another member: the owner stays, and the
+    // start says that the line changes nothing.
     let mut config = harness.world.config().clone();
     config.owner_key = Some(public_key(2));
-    let storage = harness.world.into_storage();
-    let world = parties_server::World::open(storage, config.clone(), common::T0).expect("opens");
-    assert_eq!(world.durable().owner, Some(other.user));
+    let mut harness = harness.restart_with(config.clone());
+    assert_eq!(harness.durable().owner, Some(owner.user));
+    assert_eq!(
+        harness.world.start_notices(),
+        [StartNotice::OwnerKeyNotTheOwners { owner: owner.user }]
+    );
+    assert_eq!(harness.world.owner_key_in_effect(), Some(public_key(2)));
+    // Signing in with that key makes nobody the owner either.
+    let other_again = harness.join(2, "Other");
+    assert_eq!(other_again.user, other.user);
+    assert_eq!(harness.durable().owner, Some(owner.user));
+    assert_eq!(harness.mirror(other_again).owner, owner.user.0);
 
-    // A key that has no account yet: nobody is the owner until it signs
-    // in.
+    // A key that has no account: the same.
     config.owner_key = Some(public_key(77));
-    let world = parties_server::World::open(world.into_storage(), config.clone(), common::T0)
-        .expect("opens");
-    assert_eq!(world.durable().owner, None);
+    let harness = harness.restart_with(config.clone());
+    assert_eq!(harness.durable().owner, Some(owner.user));
+    assert_eq!(
+        harness.world.start_notices(),
+        [StartNotice::OwnerKeyNotTheOwners { owner: owner.user }]
+    );
 
     // No configured key: what the database records stays.
     config.owner_key = None;
-    let world =
-        parties_server::World::open(world.into_storage(), config, common::T0).expect("opens");
-    assert_eq!(world.durable().owner, None);
+    let harness = harness.restart_with(config);
+    assert_eq!(harness.durable().owner, Some(owner.user));
+    assert!(harness.world.start_notices().is_empty());
+    harness.check();
+}
+
+/// On a server without an owner the configured key decides: at the start
+/// when an account holds it, else when it signs in, which the start says
+/// in one line.
+#[test]
+fn the_configured_key_names_the_owner_of_a_server_that_has_none() {
+    // A server whose host named nobody, with two members.
+    let mut unowned = common::config();
+    unowned.owner_key = None;
+    let mut harness = Harness::with(unowned.clone());
+    let secret = harness.issue_owner_code();
+    let first = harness
+        .login(5, &Login::named("First").with_code(&secret))
+        .expect("the first join code admits");
+    set_policy(&mut harness, first, v2::JoinPolicy::Open);
+    let ada = harness.join(2, "Ada");
+    let (previous, outcome) = harness.world.reset_owner("handing over", harness.now);
+    harness.absorb(outcome);
+    assert_eq!(previous, Ok(Some(first.user)));
+
+    // The host names Ada's key: her account is the owner at the start.
+    let mut named = unowned.clone();
+    named.owner_key = Some(public_key(2));
+    let harness = harness.restart_with(named);
+    assert_eq!(harness.durable().owner, Some(ada.user));
+    assert!(harness.world.start_notices().is_empty());
+    let entry = &harness.world.storage().audit_log(1).expect("audit log")[0];
+    assert_eq!(
+        (entry.action, entry.actor),
+        (AuditAction::OwnershipClaimed, None)
+    );
+
+    // A new server, and a key nobody holds yet: said at the start, and
+    // the key becomes the owner when it signs in.
+    let mut named = unowned;
+    named.owner_key = Some(public_key(77));
+    let mut harness = Harness::with(named);
+    assert_eq!(harness.durable().owner, None);
+    assert_eq!(
+        harness.world.start_notices(),
+        [StartNotice::OwnerKeyHasNoAccount]
+    );
+    assert!(
+        harness.world.start_notices()[0]
+            .to_string()
+            .contains("`key` under `[owner]`")
+    );
+    let owner = harness.join(77, "Named");
+    assert_eq!(harness.durable().owner, Some(owner.user));
+    harness.check();
+}
+
+/// `owner reset` is not undone by the configuration at the next start
+/// (finding C-3): the key the configuration names is set aside, names
+/// nobody while the line stays as it is, and is in effect again when the
+/// line names another key.
+#[test]
+fn an_owner_reset_is_not_undone_by_the_configured_key_at_the_next_start() {
+    let (mut harness, owner) = Harness::open();
+    let ada = harness.join(2, "Ada");
+    let configured = harness.world.config().clone();
+    assert_eq!(configured.owner_key, Some(public_key(OWNER_SEED)));
+
+    let (previous, outcome) = harness.world.reset_owner("lost trust", harness.now);
+    harness.absorb(outcome);
+    assert_eq!(previous, Ok(Some(owner.user)));
+    assert_eq!(harness.durable().owner, None);
+    assert_eq!(harness.world.owner_key_in_effect(), None);
+
+    // The start after it, with the configuration as it was: the key names
+    // nobody, the start says so, and the first join code can be made.
+    let mut harness = harness.restart();
+    assert_eq!(harness.durable().owner, None, "the reset stands");
+    assert_eq!(
+        harness.world.start_notices(),
+        [StartNotice::OwnerKeySetAside]
+    );
+    assert_eq!(harness.world.owner_key_in_effect(), None);
+    // The former owner signs in as the member they are, and owns nothing.
+    let former = harness.join(OWNER_SEED, "Owner");
+    assert_eq!(former.user, owner.user);
+    assert_eq!(harness.durable().owner, None);
+    harness.disconnect(former);
+    // Another start says the same again: the mark is not spent by a start.
+    let harness = harness.restart();
+    assert_eq!(harness.durable().owner, None);
+    assert_eq!(
+        harness.world.start_notices(),
+        [StartNotice::OwnerKeySetAside]
+    );
+
+    // A command run without the configuration (as `owner show` without
+    // `--config`) does not forget what was set aside.
+    let mut bare = configured.clone();
+    bare.owner_key = None;
+    let harness = harness.restart_with(bare).restart_with(configured.clone());
+    assert_eq!(harness.durable().owner, None);
+    assert_eq!(
+        harness.world.start_notices(),
+        [StartNotice::OwnerKeySetAside]
+    );
+
+    // The first join code decides now, also for the holder of the key
+    // that was set aside.
+    let mut harness = harness;
+    let secret = harness.issue_owner_code();
+    let ada_again = harness
+        .login(2, &Login::named("Ada").with_code(&secret))
+        .expect("the first join code admits");
+    assert_eq!(ada_again.user, ada.user);
+    assert_eq!(harness.durable().owner, Some(ada.user));
+    // With an owner recorded, nothing is set aside any more, and the line
+    // is what it is on any server with an owner: without effect.
+    let harness = harness.restart();
+    assert_eq!(harness.durable().owner, Some(ada.user));
+    assert_eq!(
+        harness.world.start_notices(),
+        [StartNotice::OwnerKeyNotTheOwners { owner: ada.user }]
+    );
+    harness.check();
+}
+
+/// The way back for a host who reset by mistake: a line that names
+/// another key is in effect, and so is the old line after it.
+#[test]
+fn a_key_that_was_set_aside_is_in_effect_again_once_the_line_named_another() {
+    let (mut harness, owner) = Harness::open();
+    let ada = harness.join(2, "Ada");
+    let configured = harness.world.config().clone();
+    let (_, outcome) = harness.world.reset_owner("", harness.now);
+    harness.absorb(outcome);
+
+    // The line names Ada's key: she is the owner at the start.
+    let mut other = configured.clone();
+    other.owner_key = Some(public_key(2));
+    let mut harness = harness.restart_with(other.clone());
+    assert_eq!(harness.durable().owner, Some(ada.user));
+    assert!(harness.world.start_notices().is_empty());
+
+    // A second reset sets Ada's key aside, and the first key, named
+    // again, is in effect: its holder is the owner at the start.
+    let (_, outcome) = harness.world.reset_owner("", harness.now);
+    harness.absorb(outcome);
+    let harness = harness.restart_with(other);
+    assert_eq!(harness.durable().owner, None);
+    let harness = harness.restart_with(configured);
+    assert_eq!(harness.durable().owner, Some(owner.user));
+    harness.check();
 }
 
 #[test]
@@ -656,41 +829,40 @@ fn revoking_someone_elses_code_needs_manage_join_codes() {
 // Identity level, member limit, session limits
 // ----------------------------------------------------------------------
 
+/// Finding C-20: no client can raise an identity level yet, so a minimum
+/// above zero would shut every newcomer out with nothing they could do.
+/// The server refuses to set one.
 #[test]
-fn a_new_identity_needs_the_minimum_identity_level() {
+fn a_minimum_identity_level_above_zero_cannot_be_set() {
     let (mut harness, owner) = Harness::open();
     let base_revision = harness.durable().settings.revision;
+    let status = harness.refused(
+        owner,
+        Body::UpdateServerSettings(v2::UpdateServerSettings {
+            base_revision,
+            min_identity_level: Some(1),
+            ..Default::default()
+        }),
+        StatusCode::Unsupported,
+    );
+    assert_eq!(
+        status.message,
+        parties_server::world::MIN_IDENTITY_LEVEL_UNSUPPORTED
+    );
+    assert_eq!(harness.durable().settings.min_identity_level, 0);
+    assert_eq!(harness.durable().settings.revision, base_revision);
+    assert_eq!(harness.world.hello_info().join.min_identity_level, 0);
+    // Zero is what it is, and setting it is no error.
     harness.ok(
         owner,
         Body::UpdateServerSettings(v2::UpdateServerSettings {
             base_revision,
-            min_identity_level: Some(6),
+            min_identity_level: Some(0),
             ..Default::default()
         }),
     );
-    assert_eq!(harness.world.hello_info().join.min_identity_level, 6);
-
-    let key = public_key(2);
-    let weak = (0..)
-        .find(|counter| identity_level(&key, *counter) < 6)
-        .expect("a counter");
-    let strong = (0..)
-        .find(|counter| identity_level(&key, *counter) >= 6)
-        .expect("a counter");
-    let login = |counter| Login {
-        level_counter: counter,
-        ..Login::named("Worker")
-    };
-    assert_eq!(
-        harness.login(2, &login(weak)),
-        Err(Refusal::IdentityLevelTooLow)
-    );
-    let member = harness.login(2, &login(strong)).expect("admitted");
-    assert!(harness.durable().members[&member.user].identity_level >= 6);
-
-    // A member is a member: the level is asked of new identities only.
-    harness.disconnect(member);
-    harness.login(2, &login(weak)).expect("the key is enough");
+    // A newcomer whose key has no level at all gets in.
+    harness.join(2, "Worker");
     harness.check();
 }
 
@@ -908,8 +1080,12 @@ fn a_ban_with_the_address_covers_where_the_member_came_from() {
     harness.check();
 }
 
+/// Finding C-8: a ban revokes the join codes the member still holds,
+/// whatever `revoke_join_codes` says. The flag stays on the wire and
+/// decides nothing: a banned member does not come back with a code of
+/// their own and a new identity.
 #[test]
-fn a_ban_can_revoke_the_join_codes_the_member_still_holds() {
+fn a_ban_always_revokes_the_join_codes_the_member_still_holds() {
     let (mut harness, owner) = Harness::open();
     let ada = harness.join(2, "Ada");
     let (_, unused) = harness.create_code(ada, single_use("unused"));
@@ -920,7 +1096,7 @@ fn a_ban_can_revoke_the_join_codes_the_member_still_holds() {
     let (result, outcome) = harness.world.ban(
         BanRequest {
             user: Some(ada.user),
-            revoke_join_codes: true,
+            revoke_join_codes: false,
             ..Default::default()
         },
         harness.now,
@@ -1191,5 +1367,261 @@ fn a_snapshot_too_large_to_send_refuses_the_login_before_anything_is_committed()
     harness
         .login(2, &Login::named("Ada").with_code(&text))
         .expect("the snapshot fits now");
+    harness.check();
+}
+
+// ----------------------------------------------------------------------
+// What the review of conflicting decisions settled
+// (docs/rust-rewrite/14-conflicts-review.md)
+// ----------------------------------------------------------------------
+
+fn range(network: &str, prefix_len: u8) -> IpRange {
+    IpRange::new(network.parse().expect("an address"), prefix_len).expect("a range")
+}
+
+/// Finding C-16, the case itself: the owner bans a /16, and then the
+/// owner from an address inside it and a local session still get in,
+/// while an ordinary member from it does not. The key is looked at before
+/// the address for the owner; for everyone else the address decides.
+#[test]
+fn a_banned_range_keeps_out_members_and_never_the_owner_or_a_local_session() {
+    let mut harness = Harness::new();
+    let owner = harness
+        .login(
+            OWNER_SEED,
+            &Login::named("Owner").at_address("203.0.113.1:4000"),
+        )
+        .expect("the owner");
+    set_policy(&mut harness, owner, v2::JoinPolicy::Open);
+    let ada = harness
+        .login(2, &Login::named("Ada").at_address("203.0.113.7:5000"))
+        .expect("in");
+    let bob = harness
+        .login(3, &Login::named("Bob").at_address("192.0.2.1:5000"))
+        .expect("in");
+
+    let response = harness.request(
+        owner,
+        Body::BanMember(v2::BanMember {
+            address_range: Some(range("203.0.0.0", 16).to_wire()),
+            ..Default::default()
+        }),
+    );
+    assert_eq!(common::code(&response), StatusCode::Ok);
+    // Ada is closed. The owner, who sits in the same range, is not, and
+    // neither is Bob, who is elsewhere.
+    assert_eq!(harness.closed, [(ada.session, CloseCode::Banned)]);
+
+    // An ordinary member from the range, and a newcomer: refused.
+    assert_eq!(
+        harness.login(2, &Login::named("Ada").at_address("203.0.113.7:5001")),
+        Err(Refusal::Banned { expires_at_ms: 0 })
+    );
+    assert_eq!(
+        harness.login(9, &Login::named("New").at_address("203.0.200.200:1")),
+        Err(Refusal::Banned { expires_at_ms: 0 })
+    );
+    // The same member from elsewhere is a member: the ban is on addresses.
+    harness
+        .login(2, &Login::named("Ada").at_address("192.0.2.9:1"))
+        .expect("another address");
+
+    // The owner from inside the range: admitted, at a new connection too.
+    harness.disconnect(owner);
+    let owner = harness
+        .login(
+            OWNER_SEED,
+            &Login::named("Owner").at_address("203.0.113.1:4001"),
+        )
+        .expect("a banned address never keeps the owner out");
+    assert_eq!(harness.durable().owner, Some(owner.user));
+
+    // A local session is admitted whatever is banned.
+    let operator = harness
+        .login_local(20, &Login::named("Operator").at_address("127.0.0.1:6000"))
+        .expect("the local console gets in");
+    harness.disconnect(operator);
+    let _ = bob;
+    harness.check();
+}
+
+/// Finding C-16: a ban on addresses never holds a loopback address, in
+/// the world and in what the accept loop is given. A ban of a key holds
+/// there as anywhere.
+#[test]
+fn a_ban_on_addresses_never_holds_a_loopback_address() {
+    let (mut harness, owner) = Harness::open();
+    for wide in [range("127.0.0.0", 16), range("::", 32)] {
+        let (result, outcome) = harness.world.ban(
+            BanRequest {
+                address_range: Some(wide),
+                ..Default::default()
+            },
+            harness.now,
+        );
+        result.expect("banned");
+        if let Some(published) = &outcome.address_bans {
+            for loopback in ["127.0.0.1", "::1", "::ffff:127.0.0.1"] {
+                assert_eq!(
+                    published.banned(loopback.parse().expect("an address"), harness.now),
+                    None,
+                    "{loopback} under {wide}"
+                );
+            }
+        }
+        harness.absorb(outcome);
+    }
+    assert!(harness.closed.is_empty());
+    let ada = harness
+        .login(2, &Login::named("Ada").at_address("127.0.0.1:5000"))
+        .expect("loopback is never banned by address");
+    harness
+        .login(3, &Login::named("Bob").at_address("[::1]:5000"))
+        .expect("nor is the IPv6 loopback");
+    assert_eq!(harness.durable().bans.len(), 2, "the bans are on record");
+
+    // A ban of the member, with the address: the key is refused on
+    // loopback too, and loopback itself is not banned with it.
+    let (result, outcome) = harness.world.ban(
+        BanRequest {
+            user: Some(ada.user),
+            with_address: true,
+            ..Default::default()
+        },
+        harness.now,
+    );
+    result.expect("banned");
+    harness.absorb(outcome);
+    assert_eq!(
+        harness.login(2, &Login::named("Ada").at_address("127.0.0.1:5001")),
+        Err(Refusal::Banned { expires_at_ms: 0 })
+    );
+    harness
+        .login(5, &Login::named("Dee").at_address("127.0.0.1:5002"))
+        .expect("the address of a banned member is no ban of loopback");
+    let _ = owner;
+    harness.check();
+}
+
+/// Finding C-17: one seat above the cap on sessions is kept for the owner
+/// and for a local session, so that a full server does not shut out who
+/// can make room. Nobody else gets it, and there is one.
+#[test]
+fn a_full_server_keeps_one_seat_for_the_owner_and_for_a_local_session() {
+    let (mut harness, owner) = Harness::open();
+    let ada = harness.join(2, "Ada");
+    let base_revision = harness.durable().settings.revision;
+    harness.ok(
+        owner,
+        Body::UpdateServerSettings(v2::UpdateServerSettings {
+            base_revision,
+            max_sessions: Some(2),
+            ..Default::default()
+        }),
+    );
+    // The server is full: the owner and Ada.
+    assert_eq!(
+        harness.login(3, &Login::named("Bob")),
+        Err(Refusal::ServerFull)
+    );
+    assert_eq!(
+        harness.login(2, &Login::named("Ada")),
+        Err(Refusal::ServerFull),
+        "a member's second device is a session like any other"
+    );
+
+    // The owner, from a second device (or back before the server gave up
+    // the connection that dropped): admitted on the seat that is kept.
+    let second = harness
+        .login(OWNER_SEED, &Login::named("Owner"))
+        .expect("the owner gets in when the server is full");
+    // It is one seat: with it taken, the local console is refused too.
+    assert_eq!(
+        harness.login_local(20, &Login::named("Operator")),
+        Err(Refusal::ServerFull)
+    );
+    assert_eq!(
+        harness.login(OWNER_SEED, &Login::named("Owner")),
+        Err(Refusal::ServerFull)
+    );
+
+    // And the other way round: the local console takes the seat.
+    harness.disconnect(second);
+    let operator = harness
+        .login_local(20, &Login::named("Operator"))
+        .expect("the local console gets in when the server is full");
+    assert_eq!(
+        harness.login(OWNER_SEED, &Login::named("Owner")),
+        Err(Refusal::ServerFull)
+    );
+    harness.disconnect(operator);
+    let _ = ada;
+    harness.check();
+}
+
+/// Finding C-8: at redemption a join code grants the roles its creator
+/// can still assign. A role the creator lost the standing to give is
+/// dropped; the code still admits.
+#[test]
+fn a_join_code_grants_only_the_roles_its_creator_can_still_assign() {
+    let (mut harness, owner) = Harness::open();
+    // "Staff" may manage roles and join codes; "Helper" and "Guest" are
+    // below it.
+    let staff = harness.create_role(
+        owner,
+        "Staff",
+        Permissions::MANAGE_ROLES.union(Permissions::CREATE_JOIN_CODES),
+    );
+    let helper = harness.create_role(owner, "Helper", Permissions::EMPTY);
+    let guest = harness.create_role(owner, "Guest", Permissions::EMPTY);
+    let mia = harness.join(2, "Mia");
+    harness.assign(owner, mia, staff);
+    set_policy(&mut harness, owner, v2::JoinPolicy::JoinCode);
+
+    let with_roles = |label: &str| v2::CreateJoinCode {
+        label: label.to_owned(),
+        role_ids: vec![helper.0, guest.0],
+        ..Default::default()
+    };
+    let (_, while_staff) = harness.create_code(mia, with_roles("while staff"));
+    let (_, after_demotion) = harness.create_code(mia, with_roles("after demotion"));
+    let (_, after_deletion) = harness.create_code(mia, with_roles("after deletion"));
+
+    // As things are, the code grants what it names.
+    let first = harness
+        .login(3, &Login::named("First").with_code(&while_staff))
+        .expect("in");
+    assert_eq!(
+        harness.durable().members[&first.user].roles,
+        [helper, guest]
+    );
+
+    // Mia loses "Staff": she can assign nothing any more, and her code
+    // grants nothing. It still admits.
+    harness.ok(
+        owner,
+        Body::RevokeRole(v2::RevokeRole {
+            user_id: mia.user.0,
+            role_id: staff.0,
+        }),
+    );
+    let second = harness
+        .login(4, &Login::named("Second").with_code(&after_demotion))
+        .expect("the code still admits");
+    assert_eq!(harness.durable().members[&second.user].roles, []);
+    assert_eq!(
+        harness.durable().members[&second.user].invited_by,
+        Some(mia.user),
+        "who invited is still recorded"
+    );
+
+    // Mia is staff again, and one of the two roles is deleted: the other
+    // is granted.
+    harness.assign(owner, mia, staff);
+    harness.ok(owner, Body::DeleteRole(v2::DeleteRole { role_id: guest.0 }));
+    let third = harness
+        .login(5, &Login::named("Third").with_code(&after_deletion))
+        .expect("in");
+    assert_eq!(harness.durable().members[&third.user].roles, [helper]);
     harness.check();
 }

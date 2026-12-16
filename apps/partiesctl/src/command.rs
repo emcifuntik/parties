@@ -274,7 +274,8 @@ pub struct NewBan {
     pub duration: u32,
     /// Also the address the member last connected from.
     pub with_address: bool,
-    /// Also revoke the member's unused join codes.
+    /// Sent as given and decides nothing: the server always revokes the
+    /// unused join codes of a member it bans.
     pub revoke_join_codes: bool,
 }
 

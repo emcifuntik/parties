@@ -249,6 +249,7 @@ Let `top(m)` be the highest position among a member's roles (0 with only
 | H8 | `@everyone` cannot be deleted, moved, assigned or revoked, and no other role can be created at or moved to position 0. Its permissions can be edited under H4 by any member who has at least one role (H2: position 0 is strictly below theirs) |
 | H9 | `Administrator` holders are still bound by H2, H3, H5 and the rank rule of H6. Only position decides who outranks whom |
 | H10 | The owner cannot leave the server or be removed; ownership changes only on the host |
+| H11 | The member of a live local session ([07](07-server-management.md) section 7.1) is protected as the owner is under H1, for as long as that session lasts: no kick, ban, timeout, mute, deafen, move, rename, removal of its picture or disconnect, from a moderator, from the owner or from the host's own calls. When the session has ended the member is what its roles make it |
 
 What a member **holds**, for H4, is their effective permission set at the
 time of the request (section 4), implied restrictions included. A timed-out
@@ -353,7 +354,7 @@ checks do not need the request types and live in `parties-perm`.
 
 | Request | Scope | Permission | Hierarchy / extra |
 |---|---|---|---|
-| `JoinVoice` | Channel | `ViewChannel`, `Connect` | User limit unless `BypassUserLimit` |
+| `JoinVoice` | Channel | `ViewChannel`, `Connect` | User limit unless `BypassUserLimit`. In a full room, a seat an older session of the same member still holds is ended and not counted: a member who is back after a dropped connection is not refused their own seat |
 | `PublishTrack` (screen) | Current voice channel | `StreamScreen` | Role limits |
 | `SendMessage` | Channel | `SendMessages` | Attachments need `AttachFiles`; slow mode unless `BypassSlowMode` |
 | `FetchHistory`, `SearchMessages`, download | Channel | `ViewChannel`, `ReadMessageHistory` | |
@@ -365,8 +366,8 @@ checks do not need the request types and live in `parties-perm`.
 | `DeleteRole`, `ReorderRoles` | Server | `ManageRoles` | H2, H8 |
 | `AssignRole` | Server | `ManageRoles` | H3, H4 |
 | `RevokeRole` | Server | `ManageRoles` | H3 |
-| `KickMember` | Server | `KickMembers` | H5 |
-| `BanMember` | Server | `BanMembers` | H5 |
+| `KickMember` | Server | `KickMembers` | H5, H11. The member's unused join codes are revoked with it |
+| `BanMember` | Server | `BanMembers` | H5, H11. The member's unused join codes are revoked with it, whatever `revoke_join_codes` says. Naming an `address_range` needs the standing of the owner (the owner or a local session) and a prefix of at least /16 (IPv4) or /32 (IPv6); banning a member with the address they came from (`with_address`) needs only `BanMembers`. A ban on addresses never applies to a loopback address, and never keeps out the owner or a local session |
 | `ServerMute` | Target's voice channel | `MuteMembers` | H5 |
 | `MoveMember` | Source and destination channel | `MoveMembers` in source, `Connect` in destination | H5 |
 | `UpdateServerSettings` | Server | `ManageServer` | |
@@ -410,7 +411,7 @@ new snapshot.
 | Server-muted | `MuteMembers` | Voice not forwarded, in every channel, until cleared |
 | Server-deafened | `DeafenMembers` | Receives no audio |
 | Temporary speak grant | `MuteMembers` in a moderated channel | Lets a member who raised a hand speak until they leave the channel |
-| Ban | `BanMembers` | Identity and/or address range; optional expiry; see [04](04-connection-security.md) §6.3 |
+| Ban | `BanMembers`; an address range: the owner | Identity and/or address range; optional expiry; see [04](04-connection-security.md) §6.3 |
 
 Timeout, new-member restriction and the temporary speak grant are inputs of
 resolution (section 4). Server mute and server deafen are not: `effective()`
@@ -518,7 +519,7 @@ is rebuilt from these tables on start. The remaining tables are in
 
 | 1.4 | 2.0 |
 |---|---|
-| User with role Owner (from `root_fingerprints`) | Server owner. If several, the oldest becomes owner and the rest get Admin |
+| User with role Owner (from `root_fingerprints`) | Server owner: the user whose key is a root key of the 1.x configuration; where no root key matches, the only user with the role Owner. The other Owners get Admin. With several candidates and nothing to tell them apart (several root keys, or several Owners and no root key) the import stops and asks; `--owner <1.x user id>` names the owner |
 | Admin | Member with the Admin role |
 | Moderator | Member with the Moderator role |
 | User, and any role number 1.4 had no name for | Member with no extra role |

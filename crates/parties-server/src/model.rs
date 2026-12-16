@@ -28,6 +28,7 @@ use parties_proto::limits::{
 };
 use parties_proto::v2;
 
+use crate::bounds::{MIN_BAN_PREFIX_V4, MIN_BAN_PREFIX_V6};
 use crate::ids::BanId;
 use crate::settings::Settings;
 
@@ -364,6 +365,17 @@ pub fn canonical_ip(address: IpAddr) -> IpAddr {
     }
 }
 
+/// Whether a ban of an address can apply to `address`: never to a loopback
+/// address (`127.0.0.0/8`, `::1`). A peer there is on the server's own
+/// machine, where the local console connects from
+/// (`docs/rust-rewrite/07-server-management.md` section 7): a ban that held
+/// it would shut out the one way to lift the ban. A ban of a key still
+/// refuses that key from a loopback address.
+#[must_use]
+pub fn address_can_be_banned(address: IpAddr) -> bool {
+    !canonical_ip(address).is_loopback()
+}
+
 impl IpRange {
     /// The range of the addresses that share the first `prefix_len` bits of
     /// `address`. The bits after the prefix are cleared.
@@ -423,6 +435,19 @@ impl IpRange {
     #[must_use]
     pub const fn prefix_len(&self) -> u8 {
         self.prefix_len
+    }
+
+    /// Whether the range is narrow enough to be banned: at least
+    /// [`MIN_BAN_PREFIX_V4`] leading bits of an IPv4 address,
+    /// [`MIN_BAN_PREFIX_V6`] of an IPv6 address. A wider one would shut out
+    /// whole providers, or with a prefix of 0 everybody.
+    #[must_use]
+    pub const fn is_bannable(&self) -> bool {
+        self.prefix_len
+            >= match self.network {
+                IpAddr::V4(_) => MIN_BAN_PREFIX_V4,
+                IpAddr::V6(_) => MIN_BAN_PREFIX_V6,
+            }
     }
 
     /// The range the address of a member is banned as: the address itself
@@ -541,11 +566,14 @@ impl Ban {
     /// Whether the ban covers a login with this key from this address.
     #[must_use]
     pub fn covers(&self, key: &PublicKey, address: IpAddr) -> bool {
-        self.keys.binary_search(key).is_ok()
-            || [self.address_range, self.member_address]
-                .iter()
-                .flatten()
-                .any(|range| range.contains(address))
+        self.keys.binary_search(key).is_ok() || self.covers_address(address)
+    }
+
+    /// Whether the address ranges of the ban hold `address`. Never a
+    /// loopback address ([`address_can_be_banned`]).
+    #[must_use]
+    pub fn covers_address(&self, address: IpAddr) -> bool {
+        address_can_be_banned(address) && self.ranges().any(|range| range.contains(address))
     }
 
     /// The address ranges of the ban.
@@ -834,6 +862,61 @@ mod tests {
         let text = limits_to_json(&caps, u32::MAX);
         assert_eq!(text, r#"{"max_video_height":720}"#);
         assert_eq!(limits_from_json(&text, u32::MAX), Some(caps));
+    }
+
+    #[test]
+    fn a_range_is_bannable_from_the_least_prefix_on() {
+        let range = |text: &str, prefix| {
+            IpRange::new(text.parse().expect("address"), prefix).expect("range")
+        };
+        assert!(!range("0.0.0.0", 0).is_bannable());
+        assert!(!range("10.0.0.0", 8).is_bannable());
+        assert!(!range("10.20.0.0", 15).is_bannable());
+        assert!(range("10.20.0.0", 16).is_bannable());
+        assert!(range("10.20.30.40", 32).is_bannable());
+        assert!(!range("::", 0).is_bannable());
+        assert!(!range("2001:db8::", 31).is_bannable());
+        assert!(range("2001:db8::", 32).is_bannable());
+        assert!(range("2001:db8::1", 128).is_bannable());
+        // An IPv4-mapped address is the IPv4 address it carries, and its
+        // prefix counts as one of an IPv4 address.
+        assert!(
+            IpRange::new("::ffff:10.20.0.0".parse().expect("address"), 16)
+                .is_ok_and(|range| range.is_bannable())
+        );
+    }
+
+    #[test]
+    fn a_ban_of_an_address_never_covers_a_loopback_address() {
+        let key = |seed: u8| parties_identity::SigningKey::from_seed(&[seed; 32]).public_key();
+        let range = |text: &str, prefix| {
+            IpRange::new(text.parse().expect("address"), prefix).expect("range")
+        };
+        let ban = Ban {
+            id: BanId(1),
+            user: None,
+            display_name: String::new(),
+            keys: vec![key(7)],
+            address_range: Some(range("127.0.0.0", 16)),
+            member_address: Some(range("::1", 128)),
+            reason: String::new(),
+            actor: None,
+            created_at: Timestamp(0),
+            expires_at: None,
+        };
+        let address = |text: &str| text.parse::<IpAddr>().expect("address");
+        for loopback in ["127.0.0.1", "::1", "::ffff:127.0.0.1"] {
+            assert!(!ban.covers_address(address(loopback)), "{loopback}");
+            assert!(!ban.covers(&key(1), address(loopback)), "{loopback}");
+            // The ban of a key holds wherever the key comes from.
+            assert!(ban.covers(&key(7), address(loopback)), "{loopback}");
+        }
+        let outside = Ban {
+            address_range: Some(range("192.0.2.0", 24)),
+            ..ban
+        };
+        assert!(outside.covers(&key(1), address("192.0.2.9")));
+        assert!(!outside.covers(&key(1), address("192.0.3.9")));
     }
 
     #[test]

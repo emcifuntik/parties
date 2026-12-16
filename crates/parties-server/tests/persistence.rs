@@ -940,3 +940,141 @@ fn pictures_can_be_switched_off_and_have_a_size_bound() {
     assert_eq!(h.world.picture_wanted(bob.session), None);
     h.check();
 }
+
+// ----------------------------------------------------------------------
+// What a database may hold that this build no longer writes
+// (docs/rust-rewrite/14-conflicts-review.md)
+// ----------------------------------------------------------------------
+
+fn set_policy(h: &mut Harness, owner: Client, policy: v2::JoinPolicy) {
+    let base_revision = h.durable().settings.revision;
+    h.ok(
+        owner,
+        Body::UpdateServerSettings(v2::UpdateServerSettings {
+            base_revision,
+            join_policy: Some(policy as i32),
+            ..Default::default()
+        }),
+    );
+}
+
+/// Finding C-8: a join code whose creator is no longer a member is no
+/// credential, and the answer is the one of a code that is not valid. A
+/// kick and a ban revoke the codes of the member they remove, so the
+/// state is written here as a build before that rule left it: an active
+/// code of an account that is gone.
+#[test]
+fn a_join_code_whose_creator_is_no_longer_a_member_is_refused() {
+    let file = TempDatabase::new("creator-gone");
+    let mut h = Harness::over(file.open(), config());
+    let owner = h.join(common::OWNER_SEED, "Owner");
+    set_policy(&mut h, owner, v2::JoinPolicy::Open);
+    let ada = h.join(2, "Ada");
+    set_policy(&mut h, owner, v2::JoinPolicy::JoinCode);
+    let from_ada = |label: &str| v2::CreateJoinCode {
+        label: label.to_owned(),
+        ..Default::default()
+    };
+    let (_, early) = h.create_code(ada, from_ada("early"));
+    let (record, text) = h.create_code(ada, from_ada("late"));
+    // While Ada is a member her code admits.
+    h.login(4, &Login::named("Early").with_code(&early))
+        .expect("the code of a member admits");
+    drop(h);
+
+    {
+        let other = rusqlite::Connection::open(&file.0).expect("a second connection");
+        let changed = other
+            .execute(
+                "UPDATE join_codes SET creator_id = 987654321 WHERE id = ?1",
+                [i64::try_from(record.id).expect("an id")],
+            )
+            .expect("the row is rewritten");
+        assert_eq!(changed, 1);
+    }
+
+    let mut h = Harness::over(file.open(), config());
+    let stored = h
+        .durable()
+        .join_codes
+        .values()
+        .find(|code| code.id.0 == record.id)
+        .expect("the code is still recorded");
+    assert_eq!(
+        stored.status(h.now),
+        parties_server::model::JoinCodeStatus::Active,
+        "nothing revoked it"
+    );
+    assert_eq!(
+        h.login(5, &Login::named("Late").with_code(&text)),
+        Err(parties_transport::Refusal::JoinRequired)
+    );
+    assert_eq!(
+        h.login(5, &Login::named("Late").with_code("00000-00000")),
+        Err(parties_transport::Refusal::JoinRequired),
+        "the same answer as for a code that never was"
+    );
+}
+
+/// Finding C-20: a minimum identity level above zero that a database
+/// holds (an import, an older build) is treated as zero. The start
+/// rewrites it, records that in the audit log and says it in one line;
+/// newcomers are not refused for a level no client can raise.
+#[test]
+fn a_stored_minimum_identity_level_is_dropped_at_the_start_and_said() {
+    let file = TempDatabase::new("stored-level");
+    let mut h = Harness::over(file.open(), config());
+    let owner = h.join(common::OWNER_SEED, "Owner");
+    set_policy(&mut h, owner, v2::JoinPolicy::Open);
+    let revision = h.durable().settings.revision;
+    drop(h);
+
+    {
+        let other = rusqlite::Connection::open(&file.0).expect("a second connection");
+        let changed = other
+            .execute(
+                "UPDATE server_settings SET value = 6 WHERE key = 'min_identity_level'",
+                [],
+            )
+            .expect("the setting is rewritten");
+        assert_eq!(changed, 1);
+    }
+
+    let mut h = Harness::over(file.open(), config());
+    assert_eq!(
+        h.world.start_notices(),
+        [parties_server::world::StartNotice::MinIdentityLevelDropped { stored: 6 }]
+    );
+    assert!(
+        h.world.start_notices()[0]
+            .to_string()
+            .contains("min_identity_level was 6")
+    );
+    assert_eq!(h.durable().settings.min_identity_level, 0);
+    assert_eq!(h.durable().settings.revision, revision + 1);
+    assert_eq!(h.world.hello_info().join.min_identity_level, 0);
+    let entry = &h.world.storage().audit_log(1).expect("audit log")[0];
+    assert_eq!(
+        (entry.action, entry.actor),
+        (AuditAction::ServerUpdated, None),
+        "the server did it, and it is on record"
+    );
+    assert!(
+        entry
+            .changes
+            .iter()
+            .any(|change| change.field == "min_identity_level"
+                && change.before == "6"
+                && change.after == "0"),
+        "{:?}",
+        entry.changes
+    );
+    // A key without any level is admitted as a newcomer.
+    h.login(9, &Login::named("Newcomer"))
+        .expect("no level is asked");
+    h.check();
+
+    // The next start has nothing to say.
+    let h = h.restart();
+    assert!(h.world.start_notices().is_empty());
+}

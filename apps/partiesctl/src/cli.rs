@@ -642,7 +642,7 @@ fn ban_args(grammar: Grammar) -> Grammar {
         ))
         .arg(switch(
             "revoke-join-codes",
-            "Also revoke the member's unused join codes",
+            "Has no effect any more: a ban always revokes the member's unused join codes",
         ))
 }
 

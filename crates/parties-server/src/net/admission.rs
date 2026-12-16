@@ -11,11 +11,21 @@
 //!
 //! | Question | Answer |
 //! |---|---|
-//! | Address banned by the world | [`Attempt::Ignore`]: no reply at all |
 //! | Inside the delay after a failed authentication | [`Attempt::Refuse`] |
 //! | Global or per-address cap reached | [`Attempt::Refuse`] |
-//! | Not validated, and under load or always-retry | [`Attempt::Retry`] |
+//! | Not validated, and under load, always-retry, or the address is banned | [`Attempt::Retry`] |
 //! | Otherwise | [`Attempt::Accept`], counted until [`AddressTable::handshake_ended`] |
+//!
+//! A banned address is not dropped here. Who is behind an address is known
+//! only once the login is verified, and the owner of the server is never
+//! kept out by a ban of an address: the world refuses a banned address
+//! after the handshake, unless the key is the owner's
+//! (`World::admit`). What that costs is bounded by what bounds every other
+//! address: a banned address proves that it is not spoofed before the
+//! server keeps any state for it, it holds no more unauthenticated
+//! connections than any address may, and the refusal it gets is a failed
+//! authentication, so its next attempts wait out the delay, which doubles
+//! up to its maximum.
 //!
 //! Join credentials are a separate count. A wrong one (a login of a new
 //! identity that carried a credential and was told `JOIN_REQUIRED`) is
@@ -51,8 +61,6 @@ pub enum Attempt {
     Retry,
     /// Refuse it: the client learns at once.
     Refuse(RefuseReason),
-    /// Drop it without an answer: the address is banned.
-    Ignore,
 }
 
 /// Why an attempt was refused.
@@ -259,6 +267,10 @@ impl AddressTable {
     /// address bans say about the address; `validated` whether the client
     /// answered a Retry. An accepted attempt is counted until
     /// [`AddressTable::handshake_ended`].
+    ///
+    /// A banned address is asked to prove itself and is then treated as
+    /// any other: the world refuses it once the key is known, unless the
+    /// key is the owner's (see the module documentation).
     pub fn attempt(
         &mut self,
         address: IpAddr,
@@ -266,9 +278,6 @@ impl AddressTable {
         banned: bool,
         now_us: i64,
     ) -> Attempt {
-        if banned {
-            return Attempt::Ignore;
-        }
         let key = AddressKey::of(address);
         if let Some(entry) = self.entries.get(&key) {
             if entry.backoff_until_us.is_some_and(|until| now_us < until) {
@@ -285,7 +294,7 @@ impl AddressTable {
             return Attempt::Refuse(RefuseReason::GlobalUnauthenticated);
         }
         let under_load = self.unauthenticated >= self.limits.max_unauthenticated / 2;
-        if !validated && (self.limits.always_retry || under_load) {
+        if !validated && (self.limits.always_retry || under_load || banned) {
             return Attempt::Retry;
         }
         let Some(entry) = self.entry(key, now_us) else {
@@ -449,14 +458,68 @@ mod tests {
     }
 
     #[test]
-    fn a_banned_address_is_ignored_before_anything_is_counted() {
+    fn a_banned_address_proves_itself_and_then_reaches_the_handshake() {
         let mut table = table();
-        assert_eq!(
-            table.attempt(ip("192.0.2.1"), true, true, 0),
-            Attempt::Ignore
-        );
+        let banned = ip("192.0.2.1");
+        // Nothing is kept for it before it has answered a Retry.
+        assert_eq!(table.attempt(banned, false, true, 0), Attempt::Retry);
         assert_eq!(table.unauthenticated(), 0);
         assert!(table.is_empty());
+        // Then it is let through: the owner may be behind it, and only the
+        // handshake says who is.
+        assert_eq!(table.attempt(banned, true, true, 0), Attempt::Accept);
+        assert_eq!(table.unauthenticated(), 1);
+    }
+
+    #[test]
+    fn a_banned_address_is_held_by_the_delay_and_the_caps_of_any_address() {
+        let mut table = table();
+        let banned = ip("192.0.2.1");
+        let base = micros(table.limits.auth_backoff_base);
+        // The world told it `BANNED`: a failed authentication.
+        assert_eq!(table.attempt(banned, true, true, 0), Attempt::Accept);
+        table.handshake_ended(banned, false, true, 0);
+        assert_eq!(
+            table.attempt(banned, true, true, base - 1),
+            Attempt::Refuse(RefuseReason::Backoff)
+        );
+        assert_eq!(table.attempt(banned, true, true, base), Attempt::Accept);
+        table.handshake_ended(banned, false, true, base);
+        // The delay doubles.
+        assert_eq!(
+            table.attempt(banned, true, true, base * 3 - 1),
+            Attempt::Refuse(RefuseReason::Backoff)
+        );
+        // The owner behind the same address gets in once the delay is
+        // over, and that clears it.
+        assert_eq!(table.attempt(banned, true, true, base * 3), Attempt::Accept);
+        table.handshake_ended(banned, true, false, base * 3);
+        assert_eq!(
+            table.attempt(banned, true, true, base * 3 + 1),
+            Attempt::Accept
+        );
+
+        // No more unauthenticated connections than any address may hold.
+        let mut table = self::table();
+        assert_eq!(table.attempt(banned, true, true, 0), Attempt::Accept);
+        assert_eq!(table.attempt(banned, true, true, 0), Attempt::Accept);
+        assert_eq!(
+            table.attempt(banned, true, true, 0),
+            Attempt::Refuse(RefuseReason::AddressUnauthenticated)
+        );
+    }
+
+    #[test]
+    fn a_refusal_for_a_state_of_the_server_delays_nobody() {
+        let mut table = table();
+        let a = ip("192.0.2.1");
+        // "Full", "too many sessions": the handshake ended without a
+        // session and without a failed authentication.
+        for now in 0..5 {
+            assert_eq!(table.attempt(a, true, false, now), Attempt::Accept);
+            table.handshake_ended(a, false, false, now);
+        }
+        assert_eq!(table.attempt(a, true, false, 5), Attempt::Accept);
     }
 
     #[test]

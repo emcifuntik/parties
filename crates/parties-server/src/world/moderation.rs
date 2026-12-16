@@ -11,12 +11,15 @@
 //! that passes the gate as the owner does: its entries name the member and
 //! carry the mark of a local action. Rule H1 holds for the host and for a
 //! local session too: the owner is never kicked, banned, timed out, muted,
-//! deafened, moved or renamed by someone else.
+//! deafened, moved or renamed by someone else. The member of a live local
+//! session is protected in the same way for as long as that session lasts:
+//! whoever sits at the server's own machine is not removed from it by a
+//! moderator.
 //!
 //! | Request | What it does |
 //! |---|---|
-//! | `KickMember` | Removes the member: the account, its keys and roles, the overwrites that name it. Their sessions get `Removed` and are closed with `KICKED`; everyone else gets `MemberLeft`. They may join again as any new identity may |
-//! | `BanMember` | Removes the member as a kick does, closing with `BANNED`, and keeps a ban that refuses every key their account held; with `with_address` also the address they last connected from (its /64 for IPv6). A ban of an address range alone removes nobody and closes the sessions that come from it |
+//! | `KickMember` | Removes the member: the account, its keys and roles, the overwrites that name it. Their sessions get `Removed` and are closed with `KICKED`; everyone else gets `MemberLeft`. The join codes they made that are still unused are revoked. They may join again as any new identity may |
+//! | `BanMember` | Removes the member as a kick does, closing with `BANNED`, and keeps a ban that refuses every key their account held; with `with_address` also the address they last connected from (its /64 for IPv6). The join codes they made that are still unused are revoked, whatever `revoke_join_codes` says. A ban that names an address range needs the standing of the owner and a range no wider than a /16 of IPv4 or a /32 of IPv6; alone it removes nobody and closes the sessions that come from it. No ban of an address holds a loopback address, the owner or a local session |
 //! | `UnbanMember` | Deletes the ban. A ban with an end is deleted when it ends |
 //! | `TimeoutMember` | Sets or lifts a timeout of at most 28 days. While it lasts the member can only read, so they leave voice at once |
 //! | `SetNickname` | The name on this server; empty restores the display name |
@@ -45,8 +48,8 @@ use crate::audit::{AuditAction, AuditChanges, AuditEntry, AuditTarget};
 use crate::bounds::{JOIN_CODE_RETENTION_MS, MAX_BANS};
 use crate::ids::BanId;
 use crate::model::{
-    Ban, ChannelKind, ChannelState, IpRange, JoinCodeStatus, MemberState, PictureHash, PictureInfo,
-    PictureType,
+    Ban, ChannelKind, ChannelState, IpRange, JoinCodeRecord, JoinCodeStatus, MemberState,
+    PictureHash, PictureInfo, PictureType,
 };
 use crate::outcome::Outcome;
 use crate::storage::{StorageError, Tx};
@@ -65,7 +68,10 @@ pub struct BanRequest {
     pub expires_at: Option<Timestamp>,
     /// Why, for the audit log and for the list of bans.
     pub reason: String,
-    /// Also revoke the join codes of the member that are still unused.
+    /// What the request carried as `revoke_join_codes`. It decides
+    /// nothing any more: a ban of a member always revokes the join codes
+    /// of the member that are still unused, so that a banned member does
+    /// not come back with a code of their own and a new identity.
     pub revoke_join_codes: bool,
 }
 
@@ -113,6 +119,17 @@ impl From<Reject> for HostError {
     }
 }
 
+/// What a member is told who acts on the member of a live local session.
+const LOCAL_SESSION_IS_TARGET: &str = "the member is signed in at the server's own machine (a local session) and is protected as the owner is while that lasts";
+
+/// What a member who is not the owner is told who names an address range
+/// in a ban.
+const RANGE_NEEDS_OWNER: &str = "address_range: only the owner bans a range of addresses";
+
+/// What anyone is told who names a range wider than the least prefix.
+const RANGE_TOO_WIDE: &str =
+    "address_range: wider than a /16 of IPv4 addresses or a /32 of IPv6 addresses";
+
 /// What removing a member takes with it.
 struct Removal {
     member: MemberState,
@@ -131,13 +148,55 @@ impl World {
 
     /// The member a moderation action is about. The gate has applied rule
     /// H5 for a member who acts; rule H1 is applied here, for the host
-    /// too.
+    /// too. The member of a live local session is protected as the owner
+    /// is: they stand where the owner stands while it lasts
+    /// (`access::server_view`), and that would be worth little if a
+    /// moderator could kick, ban, time out or move them meanwhile.
     fn moderated(&self, user: UserId) -> Result<MemberState, Reject> {
         let member = self.d.members.get(&user).ok_or_else(Reject::not_found)?;
         if self.d.owner == Some(user) {
             return Err(parties_perm::Denied::OwnerIsTarget.into());
         }
+        if self.local.contains(&user) {
+            return Err(Reject::not_allowed(LOCAL_SESSION_IS_TARGET));
+        }
         Ok(member.clone())
+    }
+
+    /// The join codes `user` made that can still be redeemed, as they are
+    /// once revoked, and the audit entry of each revocation. A member who
+    /// is removed takes their unused codes with them.
+    fn revoked_codes_of(
+        &mut self,
+        actor: Option<UserId>,
+        user: UserId,
+        reason: &str,
+    ) -> (Vec<JoinCodeRecord>, Vec<AuditEntry>) {
+        let now = self.now;
+        let revoked: Vec<JoinCodeRecord> = self
+            .d
+            .join_codes
+            .values()
+            .filter(|code| code.creator == user && code.status(now) == JoinCodeStatus::Active)
+            .cloned()
+            .map(|mut code| {
+                code.revoked_at = Some(now);
+                code
+            })
+            .collect();
+        let entries = revoked
+            .iter()
+            .map(|code| {
+                self.audit_entry(
+                    actor,
+                    AuditAction::JoinCodeRevoked,
+                    AuditTarget::JoinCode(code.id),
+                    AuditChanges::new(),
+                    reason,
+                )
+            })
+            .collect();
+        (revoked, entries)
     }
 
     fn removal(&self, user: UserId) -> Result<Removal, Reject> {
@@ -243,11 +302,23 @@ impl World {
             AuditChanges::new(),
             reason,
         );
+        // A code outlives nobody's membership: what the member made and
+        // nobody used goes with them.
+        let (revoked, revocations) = self.revoked_codes_of(actor, user, reason);
         self.persist(|tx| {
             Self::write_removal(tx, &removal)?;
-            tx.audit(&entry)
+            tx.audit(&entry)?;
+            for code in &revoked {
+                tx.put_join_code(code)?;
+            }
+            revocations.iter().try_for_each(|entry| tx.audit(entry))
         })?;
         self.apply_removal(removal, v2::RemovalKind::Kicked, reason, None);
+        for code in revoked {
+            let id = code.id;
+            self.d.join_codes.insert(id, code);
+            self.emit_join_code(id);
+        }
         Ok(())
     }
 
@@ -293,11 +364,19 @@ impl World {
                 "a ban names a member, an address range, or both",
             ));
         }
-        if request.user.is_none() && (request.with_address || request.revoke_join_codes) {
+        if request.user.is_none() && request.with_address {
             return Err(Reject::invalid("user_id: needed for what the ban asks"));
         }
         if request.expires_at.is_some_and(|until| until <= now) {
             return Err(Reject::invalid("the end of the ban is not in the future"));
+        }
+        // For the host too: a range of everything, or of a whole provider,
+        // is a way to lock a server and not a ban.
+        if request
+            .address_range
+            .is_some_and(|range| !range.is_bannable())
+        {
+            return Err(Reject::invalid(RANGE_TOO_WIDE));
         }
         if self.d.bans.len() >= MAX_BANS {
             return Err(Reject::limit("the server keeps no more bans"));
@@ -329,22 +408,6 @@ impl World {
             expires_at: request.expires_at,
         };
 
-        // The join codes of the member that are still unused.
-        let revoked: Vec<_> = match request.user {
-            Some(user) if request.revoke_join_codes => self
-                .d
-                .join_codes
-                .values()
-                .filter(|code| code.creator == user && code.status(now) == JoinCodeStatus::Active)
-                .cloned()
-                .map(|mut code| {
-                    code.revoked_at = Some(now);
-                    code
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
-
         let mut changes = AuditChanges::new();
         if let Some(range) = ban.address_range {
             changes.set("address_range", range);
@@ -372,16 +435,17 @@ impl World {
                 .map(|range| range.to_string())
                 .unwrap_or_default();
         }
-        for code in &revoked {
-            let entry = self.audit_entry(
-                actor,
-                AuditAction::JoinCodeRevoked,
-                AuditTarget::JoinCode(code.id),
-                AuditChanges::new(),
-                &ban.reason,
-            );
-            entries.push(entry);
-        }
+        // The join codes of the member that are still unused: always, not
+        // only when the request asks. A banned member must not come back
+        // with a code of their own and a new identity.
+        let revoked = match request.user {
+            Some(user) => {
+                let (revoked, revocations) = self.revoked_codes_of(actor, user, &ban.reason);
+                entries.extend(revocations);
+                revoked
+            }
+            None => Vec::new(),
+        };
         self.persist(|tx| {
             if let Some(removal) = &removal {
                 Self::write_removal(tx, removal)?;
@@ -412,11 +476,13 @@ impl World {
             self.emit_join_code(id);
         }
         // Whoever else comes from a banned address is closed, not removed.
+        // Not the owner and not a local session, whom no ban of an address
+        // holds, and nobody on a loopback address, which none covers.
         let covered: Vec<SessionId> = self
             .sessions
             .iter()
-            .filter(|(_, session)| self.d.owner != Some(session.user))
-            .filter(|(_, session)| ban.ranges().any(|range| range.contains(session.address)))
+            .filter(|(_, session)| self.d.owner != Some(session.user) && !session.local)
+            .filter(|(_, session)| ban.covers_address(session.address))
             .map(|(id, _)| *id)
             .collect();
         for session in covered {
@@ -439,6 +505,14 @@ impl World {
             ),
             None => None,
         };
+        // A range can hold many people who did nothing. Naming one takes
+        // the standing of the owner (the owner, or a local session); the
+        // gate has asked for `BanMembers` only, which a moderator holds.
+        // The address of the member who is banned (`with_address`) is one
+        // address, or one /64, and stays with `BanMembers`.
+        if address_range.is_some() && !self.stands_as_owner(auth.user()) {
+            return Err(Reject::not_allowed(RANGE_NEEDS_OWNER));
+        }
         let expires_at = (request.duration_seconds != 0).then(|| {
             Timestamp(
                 self.now
@@ -463,7 +537,7 @@ impl World {
     }
 
     /// Bans a member, a range of addresses, or both, with the authority of
-    /// the host.
+    /// the host. The least prefix of a range holds for the host too.
     pub fn ban(
         &mut self,
         mut request: BanRequest,

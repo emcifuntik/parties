@@ -12,11 +12,25 @@
 //!   parties.db            plus -wal and -shm
 //!   files/                attachments
 //!   tmp/                  uploads in progress
-//!   backups/              pre-migration, scheduled and manual backups
+//!   backups/              pre-migration, scheduled and manual backups:
+//!                         each a database and a copy of the identity key
+//!   server.toml           the configuration, read from here when
+//!                         `--config` names no other file (the host writes
+//!                         it; the server never does)
 //! ```
 //!
 //! The identity key is the 32-byte Ed25519 seed, nothing else. It is made
 //! at the first start and never printed or logged.
+//!
+//! The key is the server to its members: their clients hold its public
+//! half and take nothing else for this server. So a key is made only where
+//! there is no server yet. A data directory with a database and no
+//! `identity.key` is a server that lost its key (a restore of the database
+//! alone, a file removed by hand), and making a new one in silence would
+//! shut every member out. [`DataDir::identity`] refuses there
+//! ([`DataError::NoIdentityKey`]) unless the host said `--new-identity`.
+//! Every backup holds a copy of the key for that reason
+//! ([`DataDir::copy_key`], [`crate::backup`]).
 //!
 //! Who may read it: on Unix the directory is made `0700` and the key and
 //! file `0600`. On Windows, a directory this program makes and the key
@@ -53,6 +67,10 @@ use zeroize::Zeroizing;
 /// The length of the identity key file.
 const SEED_LEN: usize = 32;
 
+/// The extension of the copy of the identity key a backup holds beside
+/// its database: `scheduled-<ms>.db` and `scheduled-<ms>.key`.
+pub const KEY_COPY_EXTENSION: &str = "key";
+
 /// The name of the file that holds the join code of a server without an
 /// owner.
 pub const OWNER_CODE_FILE: &str = "first-join-code.txt";
@@ -82,6 +100,16 @@ pub enum DataError {
     /// The key file does not hold a key.
     #[error("{0}: not an identity key file (it must hold exactly 32 bytes)")]
     KeyFile(PathBuf),
+    /// The data directory holds the database of a server and not its
+    /// identity key.
+    #[error(
+        "{0}: the identity key of this server is missing, and its database is here. Members \
+         know the server by that key. Put the file back: every backup in backups/ has a copy \
+         beside its database (the file ending in .key). To go on without it, start the server \
+         once with --new-identity: it makes a new key, the server is then another server to \
+         every member, and each of them needs a new join code to find it again"
+    )]
+    NoIdentityKey(PathBuf),
     /// A file that must be readable by the server's account only could not
     /// be restricted to it, and was not written.
     #[error(
@@ -92,6 +120,18 @@ pub enum DataError {
         path: PathBuf,
         /// What the system said.
         problem: String,
+    },
+    /// A backup was made of a data directory that has no identity key.
+    #[error(
+        "the database was copied to {backup}, and the backup holds no identity key: {key} is \
+         missing. Restored, this backup starts only with --new-identity, as a server its \
+         members do not know"
+    )]
+    BackupWithoutKey {
+        /// The copy of the database.
+        backup: PathBuf,
+        /// The key file that is not there.
+        key: PathBuf,
     },
     /// The operating system gave no random bytes.
     #[error("the operating system gave no random bytes for a new identity key")]
@@ -225,14 +265,22 @@ impl DataDir {
         Ok(())
     }
 
-    /// The server's identity key, made now when there is none; and whether
-    /// it was made now (the first start).
+    /// The server's identity key, and whether it was made now.
+    ///
+    /// A key is made where there is none and no database either: the
+    /// first start. Beside a database a missing key is the key of a
+    /// running server that was lost, and one is made only with
+    /// `new_identity` (`--new-identity`): members need new join codes
+    /// then. A key that is there is never replaced, whatever the flag
+    /// says.
     ///
     /// # Errors
     ///
-    /// A [`DataError`]: the file cannot be read or written, does not hold
-    /// a key, or there is no randomness.
-    pub fn identity(&self) -> Result<(SigningKey, bool), DataError> {
+    /// [`DataError::NoIdentityKey`] when the key is missing beside a
+    /// database and `new_identity` is not set; otherwise a [`DataError`]:
+    /// the file cannot be read or written, does not hold a key, or there
+    /// is no randomness.
+    pub fn identity(&self, new_identity: bool) -> Result<(SigningKey, bool), DataError> {
         let path = self.key_file();
         match fs::read(&path) {
             Ok(bytes) => {
@@ -245,6 +293,9 @@ impl DataDir {
                 Ok((SigningKey::from_seed(seed), false))
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if !new_identity && self.database().exists() {
+                    return Err(DataError::NoIdentityKey(path));
+                }
                 let mut seed = Zeroizing::new([0_u8; SEED_LEN]);
                 getrandom::fill(seed.as_mut_slice()).map_err(|_| DataError::NoRandomness)?;
                 write_private(&path, seed.as_slice(), true)?;
@@ -254,8 +305,33 @@ impl DataDir {
         }
     }
 
+    /// Copies the identity key to the new file `target`, which gets the
+    /// protection of the key file itself: what a backup holds beside its
+    /// database. A file that is there already is an error, not written
+    /// over.
+    ///
+    /// # Errors
+    ///
+    /// [`DataError::NoIdentityKey`] when there is no key to copy,
+    /// [`DataError::KeyFile`] when the file does not hold one,
+    /// [`DataError::Io`] when the copy cannot be written.
+    pub fn copy_key(&self, target: &Path) -> Result<(), DataError> {
+        let path = self.key_file();
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => Zeroizing::new(bytes),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Err(DataError::NoIdentityKey(path));
+            }
+            Err(source) => return Err(DataError::Io { path, source }),
+        };
+        if bytes.len() != SEED_LEN {
+            return Err(DataError::KeyFile(path));
+        }
+        write_private(target, &bytes, true)
+    }
+
     /// Opens the database, migrating it; an existing database is copied to
-    /// `backups/` first.
+    /// `backups/` first, with the identity key beside it.
     ///
     /// # Errors
     ///
@@ -292,6 +368,13 @@ impl DataDir {
         if wal.exists() {
             let target = self.backups().join(format!("{name}-wal"));
             fs::copy(&wal, &target).map_err(io_error(&target))?;
+        }
+        // The key beside it, as for every backup. A directory without one
+        // has none to copy, and the start says so where it matters.
+        let key = target.with_extension(KEY_COPY_EXTENSION);
+        match self.copy_key(&key) {
+            Ok(()) | Err(DataError::NoIdentityKey(_)) => {}
+            Err(error) => return Err(error),
         }
         tracing::info!(backup = %name, "database backed up before its migration");
         Ok(())
@@ -548,10 +631,10 @@ mod tests {
         for sub in ["files", "tmp", "backups"] {
             assert!(temp.0.join(sub).is_dir(), "{sub}");
         }
-        let (key, first) = dir.identity().expect("made");
+        let (key, first) = dir.identity(false).expect("made");
         assert!(first);
         assert_eq!(fs::read(dir.key_file()).expect("written").len(), SEED_LEN);
-        let (again, first) = dir.identity().expect("read");
+        let (again, first) = dir.identity(false).expect("read");
         assert!(!first);
         assert_eq!(again.public_key(), key.public_key());
         #[cfg(unix)]
@@ -582,7 +665,7 @@ mod tests {
         let temp = Temp::new("acl");
         let dir = DataDir::new(temp.0.clone());
         dir.prepare().expect("made");
-        let _ = dir.identity().expect("made");
+        let _ = dir.identity(false).expect("made");
         for path in [dir.root().to_path_buf(), dir.key_file()] {
             let list = windows_acl::show(&path).expect("icacls runs");
             // "(I)" marks an inherited entry; none is left.
@@ -663,7 +746,68 @@ mod tests {
         let dir = DataDir::new(temp.0.clone());
         dir.prepare().expect("made");
         fs::write(dir.key_file(), b"short").expect("written");
-        assert!(matches!(dir.identity(), Err(DataError::KeyFile(_))));
+        assert!(matches!(dir.identity(false), Err(DataError::KeyFile(_))));
+        assert!(matches!(
+            dir.copy_key(&temp.0.join("copy.key")),
+            Err(DataError::KeyFile(_))
+        ));
+    }
+
+    /// A database without its key is a server that lost its identity: no
+    /// new one is made in silence, and the flag that allows it never
+    /// replaces a key that is there.
+    #[test]
+    fn a_missing_key_beside_a_database_is_refused_without_the_flag() {
+        let temp = Temp::new("lost-key");
+        let dir = DataDir::new(temp.0.clone());
+        dir.prepare().expect("made");
+        let (first_key, _) = dir.identity(false).expect("the first start makes one");
+        drop(dir.open_database(1).expect("a database"));
+        fs::remove_file(dir.key_file()).expect("the key is lost");
+
+        let Err(error) = dir.identity(false) else {
+            panic!("no key is made in silence");
+        };
+        assert!(matches!(error, DataError::NoIdentityKey(_)), "{error}");
+        let said = error.to_string();
+        assert!(said.contains("--new-identity"), "{said}");
+        assert!(said.contains("new join code"), "{said}");
+        assert!(said.contains("identity.key"), "{said}");
+        assert!(!dir.key_file().exists(), "nothing was written");
+
+        let (new_key, made) = dir.identity(true).expect("the host said so");
+        assert!(made);
+        assert_ne!(new_key.public_key(), first_key.public_key());
+        // With a key in place the flag does nothing.
+        let (kept, made) = dir.identity(true).expect("read");
+        assert!(!made);
+        assert_eq!(kept.public_key(), new_key.public_key());
+    }
+
+    #[test]
+    fn the_key_is_copied_whole_and_never_written_over() {
+        let temp = Temp::new("key-copy");
+        let dir = DataDir::new(temp.0.clone());
+        dir.prepare().expect("made");
+        let copy = dir.backups().join("a.key");
+        assert!(matches!(
+            dir.copy_key(&copy),
+            Err(DataError::NoIdentityKey(_))
+        ));
+        assert!(!copy.exists());
+        let _ = dir.identity(false).expect("made");
+        dir.copy_key(&copy).expect("copied");
+        assert_eq!(
+            fs::read(&copy).expect("the copy"),
+            fs::read(dir.key_file()).expect("the key")
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = fs::metadata(&copy).expect("there").permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        assert!(matches!(dir.copy_key(&copy), Err(DataError::Io { .. })));
     }
 
     #[test]

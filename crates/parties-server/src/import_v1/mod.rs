@@ -22,7 +22,7 @@
 //! | 1.x | 2.0 |
 //! |---|---|
 //! | User with a 32-byte key | Member with the same key, the same name by the 2.0 rules, `joined_at` from `created_at`, `last_seen_at` from `last_login` |
-//! | Role Owner (0), or a configured root fingerprint | The owner; when there are several, the one with the lowest id, and the others get "Admin" |
+//! | Role Owner (0), or a configured root fingerprint | The owner: the user the host names ([`Source::owner`]), else the one user whose key has a root fingerprint, else the one user with the role Owner. The other Owners get "Admin". When several are left the import stops and asks ([`OwnerQuestion`]) |
 //! | Role Admin (1) | The generated role "Admin": `Administrator` |
 //! | Role Moderator (2) | The generated role "Moderator", as a new 2.0 server has it |
 //! | Role User (3), any other number | No role besides `@everyone`, as a new 2.0 server has it |
@@ -71,6 +71,9 @@
 //!     files: "old/files".into(),
 //!     // What the executable read from the 1.x `server.toml`.
 //!     config: v1::Config { server_name: "The Den".to_owned(), ..v1::Config::default() },
+//!     // The rows say who the owner is, and the new server has no ceiling.
+//!     owner: None,
+//!     max_file_storage: None,
 //! };
 //! let now = Timestamp(1_790_000_000_000);
 //! // The dry run: nothing is written.
@@ -98,7 +101,8 @@ use parties_proto::text;
 use thiserror::Error;
 
 pub use self::mapping::{
-    GENERAL_CHANNEL, TEXT_CATEGORY, UNKNOWN_MEDIA_TYPE, VOICE_CATEGORY, permissions_for,
+    GENERAL_CHANNEL, OwnerCandidate, OwnerQuestion, TEXT_CATEGORY, UNKNOWN_MEDIA_TYPE,
+    VOICE_CATEGORY, permissions_for,
 };
 pub use self::report::Report;
 
@@ -152,6 +156,24 @@ pub enum ImportError {
     /// Reading the 1.x database failed.
     #[error("reading the 1.x database failed: {0}")]
     SourceRead(rusqlite::Error),
+    /// The rows do not say who owns the server, or the host named a user
+    /// that is not imported. Nothing was written.
+    #[error(transparent)]
+    Owner(#[from] OwnerQuestion),
+    /// The files of the 1.x server are more than the file store of the
+    /// 2.0 server may hold. A server over its ceiling takes no upload, so
+    /// the import stops instead of making one. Nothing was written.
+    #[error(
+        "the uploaded files of the 1.x server take more than {ceiling} bytes, the most the file \
+         store of the 2.0 server may hold: a server over its ceiling refuses every upload. \
+         Import again with `--max-file-storage-gb <GiB>` (0 for no ceiling), and set the same \
+         number as `max_file_storage_gb` under `[ceilings]` in the server.toml of the new \
+         server. No file is ever removed for the ceiling"
+    )]
+    FilesExceedCeiling {
+        /// The ceiling, in bytes.
+        ceiling: u64,
+    },
     /// The target exists and is not an empty directory. It was not touched.
     #[error("the target {0} exists and is not an empty directory; nothing was written")]
     TargetNotEmpty(PathBuf),
@@ -193,7 +215,8 @@ pub enum ImportError {
     },
 }
 
-/// Where the data of a 1.x server is, and how the server was configured.
+/// Where the data of a 1.x server is, how the server was configured, and
+/// what the host decided for the import.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Source {
     /// The database file: `[database] path` of the 1.x `server.toml`,
@@ -204,6 +227,16 @@ pub struct Source {
     pub files: PathBuf,
     /// The settings the 1.x server ran with.
     pub config: v1::Config,
+    /// `--owner`: the 1.x user the host names as the owner, by 1.x id.
+    /// `None` when the rows are to say: see [`OwnerQuestion`] for when
+    /// they do not.
+    pub owner: Option<i64>,
+    /// The most the file store of the 2.0 server may hold, in bytes: its
+    /// `[ceilings] max_file_storage_gb`, which the host gives the import
+    /// as `--max-file-storage-gb`. `None` for no ceiling. An import
+    /// whose files take more stops ([`ImportError::FilesExceedCeiling`]),
+    /// before it copies one.
+    pub max_file_storage: Option<u64>,
 }
 
 /// What one batch of the chat held, for a progress display.
@@ -383,7 +416,7 @@ fn import(
     }
 
     let rows = database.rows(&mut report)?;
-    let structure = mapping::structure(&rows, &source.config, now, &mut report);
+    let structure = mapping::structure(&rows, &source.config, source.owner, now, &mut report)?;
     drop(rows);
     sink.structure(&structure)?;
 
@@ -397,6 +430,9 @@ fn import(
     let mut clock = MessageClock::default();
     let mut batch: Vec<PlannedMessage> = Vec::with_capacity(MESSAGE_BATCH);
     let mut read = 0usize;
+    // How much the files that are imported take, against the ceiling of
+    // the new server.
+    let mut file_bytes = 0u64;
     let mut flush = |batch: &mut Vec<PlannedMessage>,
                      read: &mut usize,
                      sink: &mut dyn Sink|
@@ -425,13 +461,17 @@ fn import(
                         .iter()
                         .map(|attachment| uploads.find(&attachment.path))
                         .collect::<Result<Vec<_>, _>>()?;
-                    batch.extend(mapping::finish_message(
-                        draft,
-                        found,
-                        &context,
-                        &mut clock,
-                        &mut report,
-                    ));
+                    let planned =
+                        mapping::finish_message(draft, found, &context, &mut clock, &mut report);
+                    for attachment in planned.iter().flat_map(|message| &message.attachments) {
+                        file_bytes = file_bytes.saturating_add(attachment.size);
+                    }
+                    if let Some(ceiling) = source.max_file_storage
+                        && file_bytes > ceiling
+                    {
+                        return Err(ImportError::FilesExceedCeiling { ceiling });
+                    }
+                    batch.extend(planned);
                 }
                 if read >= MESSAGE_BATCH {
                     flush(&mut batch, &mut read, sink)?;
@@ -485,7 +525,7 @@ fn describe_rest(source: &Source, meta_rows: u64, report: &mut Report) {
          channel",
         "the 1.x full-text index: 2.0 builds its own while the messages are written",
         "[identity] root_fingerprints: used here once, to find the owner by the fingerprint of \
-         each user's key; a 2.0 host names the owner by key, with `[owner] key` in server.toml",
+         each user's key; a 2.0 server records its owner, and the import has recorded this one",
         "[voice] default_bitrate: 2.0 has no server-wide voice bitrate",
         "[server] listen_ip and port, [tls] cert_file and key_file, [logging] level, \
          [auth] allow_legacy_auth: a 2.0 host sets its own in server.toml, and a 2.0 server has \
@@ -508,24 +548,35 @@ fn describe_rest(source: &Source, meta_rows: u64, report: &mut Report) {
     report.not_imported = not_imported;
 
     let mut steps = vec![
-        "Point `[storage] data_dir` of the 2.0 server.toml at the target directory and start the \
-         server. It creates its identity key there at its first start."
+        "Write the server.toml of the 2.0 server: put it into the target directory, where the \
+         server reads it by default, or name it with `--config` and point `data_dir` under \
+         `[storage]` at the target directory. Set `address` under `[public]` to the address \
+         people reach the server at: every join code carries it, and without it the server \
+         makes none."
             .to_owned(),
-        "Send every member a 2.0 join link. A 2.0 server has a new identity key, and the link \
-         pins it; the certificate their 1.x client trusted is not used any more. Members keep \
-         their identity: the same recovery phrase gives the same key, and the server knows them \
-         by it, with their role and their messages."
+        "Start the server. A 2.0 server has an identity key in place of the 1.x certificate, \
+         which is not used any more: identity.key in the data directory, which \
+         `parties-server import-v1` makes. Members know the server by it; \
+         `parties-server backup` copies it with the database."
+            .to_owned(),
+        "Give every member a join code of the new server: it says where the server is and which \
+         key it has, and their 2.0 client needs one to find it. `parties-server owner show` \
+         prints a code that says only that; a member can also make one. Members keep their \
+         identity: the same recovery phrase gives the same key, and the server knows them by \
+         it, with their role and their messages."
             .to_owned(),
     ];
     steps.push(match &report.owner {
         Some(owner) => format!(
-            "The owner is \"{}\"; the claim of ownership is skipped. Leave `[owner] key` out of \
-             server.toml, or set it to that member's key: a key set there that belongs to \
-             someone else makes that account the owner instead.",
+            "The owner is \"{}\", and the server prints no first join code. Leave `key` under \
+             `[owner]` out of server.toml: the owner the import recorded stands whatever that \
+             line names.",
             owner.name
         ),
-        None => "No owner was imported. Set `[owner] key` in server.toml to the key of the \
-                 member who is to own the server, or claim ownership at the first start."
+        None => "No owner was imported. The server prints a join code at its start and keeps it \
+                 in first-join-code.txt in the data directory: whoever joins with it becomes \
+                 the owner, a member who was imported too. To name the owner by key instead, \
+                 set `key` under `[owner]` in server.toml."
             .to_owned(),
     });
     if source.config.server_password.is_empty() {
@@ -659,6 +710,11 @@ fn write(
 /// parent must exist. See the module documentation for what is written and
 /// for what a failure leaves.
 ///
+/// What would stop the import is found before anything is written: who
+/// owns the server ([`ImportError::Owner`]), and, where the new server has
+/// a ceiling on its file store, whether the files fit under it
+/// ([`ImportError::FilesExceedCeiling`]).
+///
 /// # Errors
 ///
 /// [`ImportError::TargetNotEmpty`] before anything is touched; otherwise
@@ -677,6 +733,12 @@ pub fn run(source: &Source, target: &Path, options: Options<'_>) -> Result<Repor
             options.password_kdf.clone(),
         )?)
     };
+    // With a ceiling the files are counted first, as a dry run counts
+    // them: a store that would be over it is not copied halfway. The owner
+    // is settled on the way.
+    if source.max_file_storage.is_some() {
+        import(source, &database, &uploads, options.now, &mut DryRun, None)?;
+    }
     let target = Target::prepare(target)?;
     // The database is closed when `write` returns, which a directory that
     // is to be removed needs.

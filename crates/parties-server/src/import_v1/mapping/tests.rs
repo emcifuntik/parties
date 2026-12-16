@@ -53,7 +53,8 @@ fn text_channel(id: i64, name: &str) -> v1::Channel {
 
 fn map(rows: &Rows) -> (Structure, Report) {
     let mut report = Report::default();
-    let structure = structure(rows, &v1::Config::default(), NOW, &mut report);
+    let structure = structure(rows, &v1::Config::default(), None, NOW, &mut report)
+        .expect("the rows say who the owner is");
     (structure, report)
 }
 
@@ -298,8 +299,22 @@ fn fingerprint_of(seed: u8) -> String {
         .to_string()
 }
 
+/// The roles of the member a 1.x user became.
+fn roles_of(structure: &Structure, id: i64) -> Vec<RoleId> {
+    structure
+        .members
+        .iter()
+        .find(|member| member.id == structure.users[&id])
+        .expect("the member")
+        .roles
+        .clone()
+}
+
+/// The 1.x host named the root key in its configuration; a row with the
+/// role Owner may be anybody an Owner promoted. The root key wins, also
+/// over an Owner with a lower id.
 #[test]
-fn the_oldest_owner_is_the_owner_and_the_others_are_admins() {
+fn the_user_with_the_root_key_is_the_owner_and_the_others_are_admins() {
     let rooted = user(4, v1::ROLE_USER);
     let rows = Rows {
         // Not in the order of their ids.
@@ -312,27 +327,22 @@ fn the_oldest_owner_is_the_owner_and_the_others_are_admins() {
         ..v1::Config::default()
     };
     let mut report = Report::default();
-    let structure = structure(&rows, &config, NOW, &mut report);
+    let structure = structure(&rows, &config, None, NOW, &mut report).expect("one root key");
 
-    assert_eq!(structure.owner, Some(structure.users[&2]));
+    assert_eq!(structure.owner, Some(structure.users[&4]));
     let admin = structure.roles[2].role.id;
-    let roles_of = |id: i64| {
-        structure
-            .members
-            .iter()
-            .find(|member| member.id == structure.users[&id])
-            .expect("the member")
-            .roles
-            .clone()
-    };
-    assert_eq!(roles_of(2), []);
-    assert_eq!(roles_of(4), [admin], "a root fingerprint counts as Owner");
-    assert_eq!(roles_of(7), [admin]);
-    assert_eq!(roles_of(5), []);
+    assert_eq!(roles_of(&structure, 4), []);
+    assert_eq!(
+        roles_of(&structure, 2),
+        [admin],
+        "an Owner without the root key"
+    );
+    assert_eq!(roles_of(&structure, 7), [admin]);
+    assert_eq!(roles_of(&structure, 5), []);
     assert!(report.repaired(ItemKind::User, 4, Reason::RootFingerprint));
-    assert!(report.repaired(ItemKind::User, 4, Reason::SecondOwner));
+    assert!(!report.repaired(ItemKind::User, 4, Reason::SecondOwner));
+    assert!(report.repaired(ItemKind::User, 2, Reason::SecondOwner));
     assert!(report.repaired(ItemKind::User, 7, Reason::SecondOwner));
-    assert!(report.notes_about(ItemKind::User, 2).next().is_none());
     let targets: Vec<(RoleTarget, u64)> = report
         .roles
         .iter()
@@ -346,7 +356,141 @@ fn the_oldest_owner_is_the_owner_and_the_others_are_admins() {
             (RoleTarget::Member, 1)
         ]
     );
-    assert_eq!(report.roles[1].names, ["User4", "User7"]);
+    assert_eq!(report.roles[1].names, ["User2", "User7"]);
+}
+
+/// Without a root key, the one Owner is the owner, and nobody is asked.
+#[test]
+fn the_only_owner_is_the_owner() {
+    let rows = Rows {
+        users: vec![user(7, 1), user(3, 0), user(5, 3)],
+        ..Rows::default()
+    };
+    let (structure, report) = map(&rows);
+    assert_eq!(structure.owner, Some(structure.users[&3]));
+    assert!(report.notes_about(ItemKind::User, 3).next().is_none());
+}
+
+/// Several Owners and no root key: the lowest id is no answer. The import
+/// stops, names the candidates and says how the host answers.
+#[test]
+fn several_owners_without_a_root_key_stop_the_import_with_a_question() {
+    let rows = Rows {
+        users: vec![user(7, 0), user(2, 0), user(5, 3)],
+        ..Rows::default()
+    };
+    let mut report = Report::default();
+    let question = structure(&rows, &v1::Config::default(), None, NOW, &mut report)
+        .expect_err("nothing tells the two apart");
+    assert_eq!(
+        question,
+        OwnerQuestion::Several {
+            candidates: vec![
+                OwnerCandidate {
+                    v1_id: 2,
+                    name: "User2".to_owned()
+                },
+                OwnerCandidate {
+                    v1_id: 7,
+                    name: "User7".to_owned()
+                },
+            ],
+            by_root_fingerprint: false,
+        }
+    );
+    let said = question.to_string();
+    assert!(said.contains("--owner"), "{said}");
+    assert!(said.contains("2 \"User2\", 7 \"User7\""), "{said}");
+
+    // A root key that matches nobody changes nothing about that.
+    let config = v1::Config {
+        root_fingerprints: vec![fingerprint_of(9)],
+        ..v1::Config::default()
+    };
+    assert!(structure(&rows, &config, None, NOW, &mut Report::default()).is_err());
+}
+
+/// Two root keys are two candidates as well, whatever their roles.
+#[test]
+fn several_root_keys_stop_the_import_with_a_question() {
+    let rows = Rows {
+        users: vec![user(2, 0), user(4, 3), user(6, 2)],
+        ..Rows::default()
+    };
+    let config = v1::Config {
+        root_fingerprints: vec![fingerprint_of(4), fingerprint_of(6)],
+        ..v1::Config::default()
+    };
+    let question =
+        structure(&rows, &config, None, NOW, &mut Report::default()).expect_err("two root keys");
+    let OwnerQuestion::Several {
+        candidates,
+        by_root_fingerprint,
+    } = question
+    else {
+        panic!("{question:?}");
+    };
+    assert!(by_root_fingerprint);
+    assert_eq!(
+        candidates.iter().map(|c| c.v1_id).collect::<Vec<_>>(),
+        [4, 6],
+        "the Owner without a root key is no candidate"
+    );
+}
+
+/// The host's answer decides: the named user is the owner, whatever role
+/// and key they have, and every Owner beside them is an Admin.
+#[test]
+fn the_user_the_host_names_is_the_owner() {
+    let rows = Rows {
+        users: vec![user(7, 0), user(2, 0), user(5, 3)],
+        ..Rows::default()
+    };
+    let config = v1::Config {
+        root_fingerprints: vec![fingerprint_of(2)],
+        ..v1::Config::default()
+    };
+    for named in [7, 5] {
+        let mut report = Report::default();
+        let structure =
+            structure(&rows, &config, Some(named), NOW, &mut report).expect("the host named one");
+        assert_eq!(structure.owner, Some(structure.users[&named]));
+        let admin = structure.roles[2].role.id;
+        assert_eq!(roles_of(&structure, named), []);
+        assert_eq!(roles_of(&structure, 2), [admin], "the root key, not named");
+        assert!(report.repaired(ItemKind::User, 2, Reason::SecondOwner));
+        assert_eq!(
+            report.repaired(ItemKind::User, named, Reason::NamedOwner),
+            named == 5,
+            "said of a user who was no Owner in 1.x"
+        );
+    }
+}
+
+/// A name the import does not take is an error, not a server without an
+/// owner: a user that is not there, and one that is left out for its key.
+#[test]
+fn naming_a_user_that_is_not_imported_stops_the_import() {
+    let keyless = v1::User {
+        public_key: None,
+        ..user(3, 0)
+    };
+    let rows = Rows {
+        users: vec![user(2, 0), keyless],
+        ..Rows::default()
+    };
+    for named in [3, 99] {
+        let question = structure(
+            &rows,
+            &v1::Config::default(),
+            Some(named),
+            NOW,
+            &mut Report::default(),
+        )
+        .expect_err("not imported");
+        assert_eq!(question, OwnerQuestion::NotImported { v1_id: named });
+        assert!(question.to_string().contains("--owner"));
+    }
 }
 
 // ----------------------------------------------------------------------
@@ -375,7 +519,7 @@ fn a_root_fingerprint_names_the_key_and_not_the_stored_text() {
         ..v1::Config::default()
     };
     let mut report = Report::default();
-    let structure = structure(&rows, &config, NOW, &mut report);
+    let structure = structure(&rows, &config, None, NOW, &mut report).expect("an owner or none");
     assert_eq!(structure.owner, Some(structure.users[&4]));
     assert!(report.repaired(ItemKind::User, 4, Reason::RootFingerprint));
     assert!(!report.repaired(ItemKind::User, 3, Reason::RootFingerprint));
@@ -407,7 +551,8 @@ fn a_shortened_root_fingerprint_names_nobody() {
             ..v1::Config::default()
         };
         let mut report = Report::default();
-        let structure = structure(&rows, &config, NOW, &mut report);
+        let structure =
+            structure(&rows, &config, None, NOW, &mut report).expect("an owner or none");
         assert_eq!(structure.owner, None, "{root:?}");
         assert!(!report.repaired(ItemKind::User, 4, Reason::RootFingerprint));
     }
@@ -689,7 +834,7 @@ fn channels_keep_their_order_their_limit_and_their_parent() {
         permissions: Vec::new(),
     };
     let mut report = Report::default();
-    let structure = structure(&rows, &config, NOW, &mut report);
+    let structure = structure(&rows, &config, None, NOW, &mut report).expect("an owner or none");
     let children = |category: &str| -> Vec<(&str, u32, u32)> {
         let parent = structure
             .channels
@@ -934,9 +1079,11 @@ fn the_configuration_becomes_runtime_settings() {
             ..Rows::default()
         },
         &config,
+        None,
         NOW,
         &mut report,
-    );
+    )
+    .expect("no owner to choose");
     let settings = &structure.settings;
     assert_eq!(settings.name.chars().count(), 64);
     assert!(settings.name.starts_with("The Den !"));

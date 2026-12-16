@@ -135,8 +135,10 @@ pub enum Reason {
     /// The role is missing; the user becomes a member without an extra
     /// role.
     NoRole,
-    /// There is an older Owner; this one gets the Admin role.
+    /// Another user is the owner; this Owner gets the Admin role.
     SecondOwner,
+    /// The host named this user as the owner on the command line.
+    NamedOwner,
     /// The fingerprint of the user's key is one of the configured root
     /// fingerprints, which 1.x would have made Owner at the next login;
     /// treated as Owner.
@@ -242,6 +244,7 @@ impl Reason {
             Self::UnknownRole { .. } => "unknown role number, now a member without an extra role",
             Self::NoRole => "no role, now a member without an extra role",
             Self::SecondOwner => "a second Owner, now Admin",
+            Self::NamedOwner => "named as the owner by the host, now the owner",
             Self::RootFingerprint => "a configured root fingerprint, treated as Owner",
             Self::CreatedAtUnreadable => "created_at is not a time, the import time is used",
             Self::LastLoginUnreadable => "last_login is not a time, counts as never seen",
@@ -669,7 +672,7 @@ impl fmt::Display for Report {
                 role.name, role.position, role.permissions
             )?;
         }
-        writeln!(f, "  1.x Owner (0), the oldest  -> {}", RoleTarget::Owner)?;
+        writeln!(f, "  1.x Owner (0), the one     -> {}", RoleTarget::Owner)?;
         writeln!(f, "  1.x Owner (0), any other   -> {}", RoleTarget::Admin)?;
         writeln!(f, "  1.x Admin (1)              -> {}", RoleTarget::Admin)?;
         writeln!(

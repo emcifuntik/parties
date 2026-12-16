@@ -118,12 +118,16 @@ fn setup_with(root: &Path, name: &str, public: &str) -> Setup {
 }
 
 fn command(args: &[&str], config: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_parties-server"));
+    let mut command = bare_command(args);
+    command.arg("--config").arg(config);
     command
-        .args(args)
-        .arg("--config")
-        .arg(config)
-        .stdin(Stdio::null());
+}
+
+/// The executable with `args` and nothing else: no configuration file is
+/// named, and none of the environment of whoever runs the tests is read.
+fn bare_command(args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_parties-server"));
+    command.args(args).stdin(Stdio::null());
     for name in ENVIRONMENT {
         command.env_remove(name);
     }
@@ -157,7 +161,12 @@ struct Process {
 
 impl Process {
     fn start(setup: &Setup) -> Self {
-        let mut child = command(&[], &setup.config)
+        Self::start_with(setup, &[])
+    }
+
+    /// A start with flags of its own.
+    fn start_with(setup: &Setup, args: &[&str]) -> Self {
+        let mut child = command(args, &setup.config)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -269,6 +278,37 @@ impl Process {
     }
 }
 
+/// A start that must be refused: what the executable said before it
+/// exited with a failure. A server that starts after all is stopped, and
+/// the test fails.
+fn refused_start(setup: &Setup) -> String {
+    let mut child = command(&[], &setup.config)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the executable runs");
+    let mut stderr = child.stderr.take().expect("piped");
+    let reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = stderr.read_to_string(&mut text);
+        text
+    });
+    let deadline = Instant::now() + PROCESS_STEP;
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("waitable") {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the server started where it had to refuse");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(!status.success(), "a refused start exits with a failure");
+    reader.join().expect("the reader ends")
+}
+
 impl Drop for Process {
     fn drop(&mut self) {
         // A test that failed leaves no server behind.
@@ -365,8 +405,10 @@ fn metrics(address: SocketAddr) -> String {
     text
 }
 
-/// What the server logs about its first join code, by the message.
-const LOGGED_CODE: &str = "whoever joins with this join code becomes its owner";
+/// What the server logs about its first join code, by the message: where
+/// the code is, and never the code (finding C-11).
+const LOGGED_CODE: &str =
+    "the join code that makes one was printed to the console and is in this file";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_executable_gets_its_owner_and_is_stopped_restarted_backed_up_restored_and_reset() {
@@ -374,9 +416,10 @@ async fn the_executable_gets_its_owner_and_is_stopped_restarted_backed_up_restor
     let first = setup(&root.0, "server");
     let owner = SigningKey::from_seed(&[11; 32]);
 
-    // The first start: a join code on the console, the same one once in
-    // the log (at the level that is on unless the host says otherwise),
-    // and the same one in a file for the next start.
+    // The first start: a join code on the console and in a file for the
+    // next start, and nowhere else. The log has one line that says where
+    // the code is (at the level that is on unless the host says
+    // otherwise): logs are shipped and kept where the file is not.
     let mut process = Process::start(&first);
     let notice = process.line_with("no owner yet");
     assert!(notice.contains("becomes its owner"), "{notice}");
@@ -402,18 +445,42 @@ async fn the_executable_gets_its_owner_and_is_stopped_restarted_backed_up_restor
     let code_text = code.to_code();
     let logged = process.logged(LOGGED_CODE);
     assert_eq!(logged.len(), 1, "logged once: {logged:?}");
-    assert!(logged[0].contains(code_text.as_str()), "{logged:?}");
+    assert!(logged[0].contains("first-join-code.txt"), "{logged:?}");
     assert!(
         logged[0].contains("INFO"),
         "at the default level: {logged:?}"
     );
+    assert!(
+        process.logged(code_text.as_str()).is_empty(),
+        "the log does not hold the join code"
+    );
+    assert!(
+        process
+            .logged(secret(&code).expose_compact().as_str())
+            .is_empty(),
+        "nor its secret"
+    );
     assert_eq!(kept_code(&first.data_dir), Some(code.clone()));
 
     // While it runs, the offline commands are refused.
-    let (ok, _, error) = run(&["owner", "show"], &first.config);
-    assert!(!ok);
-    assert!(error.contains("another parties-server process"), "{error}");
+    for offline in [
+        &["owner", "show"][..],
+        &["ban", "list"],
+        &["ban", "remove", "1"],
+    ] {
+        let (ok, _, error) = run(offline, &first.config);
+        assert!(!ok, "{offline:?}");
+        assert!(error.contains("another parties-server process"), "{error}");
+    }
     process.stop();
+
+    // Stopped: the bans are listed and lifted without a connection.
+    let (ok, said, error) = run(&["ban", "list"], &first.config);
+    assert!(ok, "{error}");
+    assert_eq!(said, "no bans\n");
+    let (ok, _, error) = run(&["ban", "remove", "1"], &first.config);
+    assert!(!ok);
+    assert!(error.contains("there is no ban 1"), "{error}");
 
     // Nobody used it: the next start prints the same code again, and
     // `owner show` says that it is open.
@@ -434,6 +501,7 @@ async fn the_executable_gets_its_owner_and_is_stopped_restarted_backed_up_restor
         "an unused code survives a restart"
     );
     assert_eq!(process.logged(LOGGED_CODE).len(), 1);
+    assert!(process.logged(code_text.as_str()).is_empty());
 
     // Whoever joins with it becomes the owner.
     let (endpoint, session) = sign_in(first.address, &key, &owner, Some(secret(&code))).await;
@@ -490,15 +558,25 @@ async fn the_executable_gets_its_owner_and_is_stopped_restarted_backed_up_restor
     drop(endpoint);
     process.stop();
 
-    // A restore: the backup and the identity key in a new directory.
+    // A restore: the backup in a new directory. The database alone is a
+    // server that lost its identity key, and a start refuses it: it says
+    // what a new key would mean for the members, and makes none.
     let restored = setup(&root.0, "restored");
     std::fs::create_dir_all(&restored.data_dir).expect("made");
     std::fs::copy(&backup, restored.data_dir.join("parties.db")).expect("copied");
-    std::fs::copy(
-        first.data_dir.join("identity.key"),
-        restored.data_dir.join("identity.key"),
-    )
-    .expect("copied");
+    let refusal = refused_start(&restored);
+    for said in ["identity.key", "--new-identity", "new join code"] {
+        assert!(
+            refusal.contains(said),
+            "the refusal says {said:?}: {refusal}"
+        );
+    }
+    assert!(!restored.data_dir.join("identity.key").exists());
+    // The backup holds the key beside the database: with it put back,
+    // the restored server is the same server.
+    let backup_key = backup.with_extension("key");
+    assert!(backup_key.is_file(), "{}", backup_key.display());
+    std::fs::copy(&backup_key, restored.data_dir.join("identity.key")).expect("copied");
     let mut process = Process::start(&restored);
     process.healthy(&restored);
     let (endpoint, session) = sign_in(restored.address, &key, &owner, None).await;
@@ -506,6 +584,22 @@ async fn the_executable_gets_its_owner_and_is_stopped_restarted_backed_up_restor
         session.ready.owner_id, me,
         "the restored server has its owner"
     );
+    drop(session);
+    drop(endpoint);
+    process.stop();
+
+    // The host has no copy of the key and says so: the server gets a new
+    // identity. Its members are still its members, under a key no client
+    // of theirs knows.
+    let anew = setup(&root.0, "anew");
+    std::fs::create_dir_all(&anew.data_dir).expect("made");
+    std::fs::copy(&backup, anew.data_dir.join("parties.db")).expect("copied");
+    let mut process = Process::start_with(&anew, &["--new-identity"]);
+    process.healthy(&anew);
+    let new_key = server_key(&anew.data_dir);
+    assert_ne!(new_key, key, "a new identity");
+    let (endpoint, session) = sign_in(anew.address, &new_key, &owner, None).await;
+    assert_eq!(session.ready.owner_id, me);
     drop(session);
     drop(endpoint);
     process.stop();
@@ -627,5 +721,64 @@ fn with_a_configured_owner_the_first_start_prints_the_address_code_only() {
     assert!(
         shown.contains(&format!("address code: {}", code.to_code().as_str())),
         "{shown}"
+    );
+}
+
+/// Finding C-14: `server.toml` in the data directory is the configuration
+/// when no `--config` names another. A host who edits it and restarts is
+/// not left wondering why nothing changed.
+#[test]
+fn server_toml_in_the_data_directory_is_read_without_a_flag() {
+    let root = TempDir::new("default-config");
+    let data_dir = root.0.join("data");
+    std::fs::create_dir_all(&data_dir).expect("made");
+    let file = data_dir.join("server.toml");
+    std::fs::write(
+        &file,
+        "[listen]\naddresses = [\"127.0.0.1\"]\nport = 7911\n\n[public]\naddress = \"203.0.113.9\"\n",
+    )
+    .expect("the configuration is written");
+    let dir_text = data_dir.to_str().expect("a path");
+
+    let output = bare_command(&["check-config", "--data-dir", dir_text])
+        .output()
+        .expect("the command runs");
+    let described = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        described.contains(&format!("configuration file: {}", file.display())),
+        "{described}"
+    );
+    assert!(described.contains("port 7911"), "{described}");
+    assert!(
+        described.contains("public address: 203.0.113.9"),
+        "{described}"
+    );
+
+    // A mistake in that file is an error that names it, not a silent
+    // start with the defaults.
+    std::fs::write(&file, "[listen]\nprot = 7911\n").expect("written");
+    let output = bare_command(&["check-config", "--data-dir", dir_text])
+        .output()
+        .expect("the command runs");
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(error.contains("server.toml"), "{error}");
+
+    // Without the file the defaults hold, and the output says that no
+    // file was read.
+    std::fs::remove_file(&file).expect("removed");
+    let output = bare_command(&["check-config", "--data-dir", dir_text])
+        .output()
+        .expect("the command runs");
+    let described = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert!(output.status.success());
+    assert!(
+        described.contains("configuration file: none"),
+        "{described}"
     );
 }

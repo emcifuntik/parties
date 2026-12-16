@@ -13,7 +13,9 @@ use parties_proto::codes::CloseCode;
 use parties_proto::v2::{self, HierarchyRule, StatusCode, client_frame::Body, response::Payload};
 use parties_server::audit::{AuditAction, AuditEntry, AuditTarget};
 use parties_server::ids::BanId;
-use parties_server::world::HostError;
+use parties_server::model::{IpRange, JoinCodeStatus};
+use parties_server::world::{BanRequest, HostError};
+use parties_transport::Refusal;
 
 /// Everything a moderator can be allowed to do to a member.
 const ENFORCE: Permissions = Permissions::KICK_MEMBERS
@@ -347,8 +349,19 @@ fn a_ban_by_request_answers_with_the_ban() {
             ..Default::default()
         })
     };
-    // Max connects from 198.51.100.3.
-    let response = s.h.request(s.mia, range(&[198, 51, 100, 3], 32));
+    // Max connects from 198.51.100.3. A range is the owner's to ban
+    // (finding C-16): a moderator bans members, with their address.
+    let status = s.h.refused(
+        s.mia,
+        range(&[198, 51, 100, 3], 32),
+        StatusCode::PermissionDenied,
+    );
+    assert!(
+        status.message.contains("address_range"),
+        "{}",
+        status.message
+    );
+    let response = s.h.request(s.owner, range(&[198, 51, 100, 3], 32));
     assert_eq!(code(&response), StatusCode::Ok);
     assert_eq!(s.h.closed.last(), Some(&(s.max.session, CloseCode::Banned)));
     assert!(s.h.durable().members.contains_key(&s.max.user));
@@ -359,17 +372,20 @@ fn a_ban_by_request_answers_with_the_ban() {
         "a ban that names no member is known by its range"
     );
 
-    // What names nothing, or no range, is refused.
-    for bad in [
-        Body::BanMember(v2::BanMember::default()),
-        range(&[1, 2, 3], 24),
-        range(&[1, 2, 3, 4], 33),
-        Body::BanMember(v2::BanMember {
-            with_address: true,
-            ..Default::default()
-        }),
-    ] {
-        s.h.refused(s.mia, bad, StatusCode::Invalid);
+    // What names nothing, or no range, is refused, whoever asks.
+    for by in [s.mia, s.owner] {
+        for bad in [
+            Body::BanMember(v2::BanMember::default()),
+            Body::BanMember(v2::BanMember {
+                with_address: true,
+                ..Default::default()
+            }),
+        ] {
+            s.h.refused(by, bad, StatusCode::Invalid);
+        }
+    }
+    for bad in [range(&[1, 2, 3], 24), range(&[1, 2, 3, 4], 33)] {
+        s.h.refused(s.owner, bad, StatusCode::Invalid);
     }
 
     // The list of bans, newest first, for whoever may ban.
@@ -917,5 +933,197 @@ fn the_host_does_the_same_things_without_being_a_member() {
     result.expect("deafened");
     s.h.absorb(outcome);
     assert!(s.h.mirror(s.owner).members[&s.mia.user.0].server_deafened);
+    s.h.check();
+}
+
+// ----------------------------------------------------------------------
+// What the review of conflicting decisions settled
+// (docs/rust-rewrite/14-conflicts-review.md)
+// ----------------------------------------------------------------------
+
+fn ban_range(address: &[u8], prefix_len: u32) -> Body {
+    Body::BanMember(v2::BanMember {
+        address_range: Some(v2::AddressRange {
+            address: Bytes::copy_from_slice(address),
+            prefix_len,
+        }),
+        ..Default::default()
+    })
+}
+
+/// Finding C-16, the destructive case: a moderator bans `0.0.0.0/0` and
+/// `::/0` and is refused, because a range is the owner's to ban; and the
+/// owner is refused too, because no range is wider than a /16 of IPv4 or
+/// a /32 of IPv6. The host's own call is held to the least prefix as
+/// well. Nothing is banned by any of it.
+#[test]
+fn nobody_bans_every_address_and_only_the_owner_bans_a_range() {
+    let mut s = staffed();
+    let everything_v4 = || ban_range(&[0, 0, 0, 0], 0);
+    let everything_v6 = || ban_range(&[0; 16], 0);
+
+    for all in [everything_v4(), everything_v6()] {
+        let status = s.h.refused(s.mia, all, StatusCode::PermissionDenied);
+        assert!(
+            status.message.contains("only the owner"),
+            "{}",
+            status.message
+        );
+    }
+    // Also a range the owner could ban, and a range beside a member.
+    s.h.refused(
+        s.mia,
+        ban_range(&[203, 0, 113, 0], 24),
+        StatusCode::PermissionDenied,
+    );
+    s.h.refused(
+        s.mia,
+        Body::BanMember(v2::BanMember {
+            user_id: s.ada.user.0,
+            address_range: Some(v2::AddressRange {
+                address: Bytes::copy_from_slice(&[203, 0, 113, 0]),
+                prefix_len: 24,
+            }),
+            ..Default::default()
+        }),
+        StatusCode::PermissionDenied,
+    );
+
+    for too_wide in [
+        everything_v4(),
+        everything_v6(),
+        ban_range(&[10, 0, 0, 0], 8),
+        ban_range(&[10, 0, 0, 0], 15),
+        ban_range(
+            &[0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            31,
+        ),
+    ] {
+        let status = s.h.refused(s.owner, too_wide, StatusCode::Invalid);
+        assert!(status.message.contains("/16"), "{}", status.message);
+    }
+    for wide in [
+        IpRange::new("0.0.0.0".parse().expect("an address"), 0).expect("a range"),
+        IpRange::new("::".parse().expect("an address"), 0).expect("a range"),
+        IpRange::new("10.0.0.0".parse().expect("an address"), 15).expect("a range"),
+    ] {
+        let (result, _) = s.h.world.ban(
+            BanRequest {
+                address_range: Some(wide),
+                ..Default::default()
+            },
+            s.h.now,
+        );
+        assert_eq!(result, Err(HostError::Invalid), "{wide}");
+    }
+    assert!(s.h.durable().bans.is_empty(), "nothing was banned");
+    assert!(s.h.closed.is_empty());
+    assert!(s.h.durable().members.contains_key(&s.ada.user));
+
+    // The least prefixes themselves are the owner's to ban.
+    for least in [
+        ban_range(&[203, 0, 0, 0], 16),
+        ban_range(
+            &[0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            32,
+        ),
+    ] {
+        let response = s.h.request(s.owner, least);
+        assert_eq!(code(&response), StatusCode::Ok);
+    }
+    assert_eq!(s.h.durable().bans.len(), 2);
+    // A moderator still bans a member with the address they came from.
+    let response = s.h.request(
+        s.mia,
+        Body::BanMember(v2::BanMember {
+            user_id: s.ada.user.0,
+            with_address: true,
+            ..Default::default()
+        }),
+    );
+    assert_eq!(code(&response), StatusCode::Ok);
+    s.h.check();
+}
+
+/// Finding C-8: a kick revokes the unused join codes of the member it
+/// removes, each with an audit entry, and tells whoever lists the codes.
+/// A kicked member does not come back as someone new with a code of
+/// their own.
+#[test]
+fn a_kick_revokes_the_join_codes_the_member_still_holds() {
+    let mut s = staffed();
+    let (unused, unused_text) = s.h.create_code(
+        s.ada,
+        v2::CreateJoinCode {
+            label: "unused".to_owned(),
+            ..Default::default()
+        },
+    );
+    let (spent, spent_text) = s.h.create_code(
+        s.ada,
+        v2::CreateJoinCode {
+            label: "spent".to_owned(),
+            ..Default::default()
+        },
+    );
+    let friend =
+        s.h.login(7, &Login::named("Friend").with_code(&spent_text))
+            .expect("in");
+    let (other, other_text) = s.h.create_code(
+        s.max,
+        v2::CreateJoinCode {
+            label: "of Max".to_owned(),
+            ..Default::default()
+        },
+    );
+    let base_revision = s.h.durable().settings.revision;
+    s.h.ok(
+        s.owner,
+        Body::UpdateServerSettings(v2::UpdateServerSettings {
+            base_revision,
+            join_policy: Some(v2::JoinPolicy::JoinCode as i32),
+            ..Default::default()
+        }),
+    );
+
+    let before = audit_len(&s.h);
+    let response = s.h.request_with_reason(s.mia, kick(s.ada.user), "spam");
+    assert_eq!(code(&response), StatusCode::Ok);
+    let status_of = |h: &Harness, id: u64| {
+        h.durable()
+            .join_codes
+            .values()
+            .find(|code| code.id.0 == id)
+            .expect("the code")
+            .status(h.now)
+    };
+    assert_eq!(status_of(&s.h, unused.id), JoinCodeStatus::Revoked);
+    assert_eq!(status_of(&s.h, spent.id), JoinCodeStatus::Spent);
+    assert_eq!(
+        status_of(&s.h, other.id),
+        JoinCodeStatus::Active,
+        "the codes of others are theirs"
+    );
+    // The kick and the revocation, each on record under the moderator.
+    assert_eq!(audit_len(&s.h), before + 2);
+    let entries = s.h.world.storage().audit_log(2).expect("audit log");
+    let actions: Vec<AuditAction> = entries.iter().map(|entry| entry.action).collect();
+    assert!(actions.contains(&AuditAction::MemberKicked), "{actions:?}");
+    assert!(
+        actions.contains(&AuditAction::JoinCodeRevoked),
+        "{actions:?}"
+    );
+    assert!(entries.iter().all(|entry| entry.actor == Some(s.mia.user)));
+
+    // Ada, as someone new, with the code she kept: not admitted.
+    assert_eq!(
+        s.h.login(40, &Login::named("Ada again").with_code(&unused_text)),
+        Err(Refusal::JoinRequired)
+    );
+    // Whoever came in with a code of hers stays, and a code of somebody
+    // else admits as before.
+    assert!(s.h.durable().members.contains_key(&friend.user));
+    s.h.login(41, &Login::named("Guest").with_code(&other_text))
+        .expect("the code of a member admits");
     s.h.check();
 }

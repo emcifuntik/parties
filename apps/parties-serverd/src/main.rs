@@ -1,13 +1,19 @@
 //! `parties-server`: the Parties 2.0 server.
 //!
 //! ```text
-//! parties-server [--config <server.toml>] [--data-dir <dir>]
+//! parties-server [--config <server.toml>] [--data-dir <dir>] [--new-identity]
 //! parties-server check-config [--config <server.toml>] [--data-dir <dir>]
 //! parties-server import-v1 --from <1.x dir or server.toml> --data-dir <dir> [--dry-run]
+//!                          [--owner <1.x user id>] [--max-file-storage-gb <GiB>]
 //! parties-server backup [--config <server.toml>] [--data-dir <dir>]
 //! parties-server owner show|reset [--config <server.toml>] [--data-dir <dir>]
+//! parties-server ban list [--config <server.toml>] [--data-dir <dir>]
+//! parties-server ban remove <id> [--config <server.toml>] [--data-dir <dir>]
 //! parties-server healthcheck [--config <server.toml>] [--data-dir <dir>]
 //! ```
+//!
+//! Without `--config`, `server.toml` in the data directory is read when
+//! there is one.
 //!
 //! Reads the bootstrap configuration (`docs/rust-rewrite/06-server-design.md`
 //! section 8), prepares the data directory (section 7.3), and serves until
@@ -15,9 +21,10 @@
 //! `SERVER_SHUTDOWN` and the database is closed cleanly.
 //!
 //! At the first start, and at every start while the server has no owner and
-//! the configuration names none, it prints a join code, to the console and
-//! once to its log: whoever joins with it becomes the owner (decision D-34
-//! of `docs/rust-rewrite/12-decisions.md`). The code holds the public
+//! the configuration names none, it prints a join code to the console:
+//! whoever joins with it becomes the owner (decision D-34 of
+//! `docs/rust-rewrite/12-decisions.md`). The log gets one line that says
+//! where the code is, and never the code. The code holds the public
 //! address of the configuration (`[public] address`); without one, no join
 //! code can be made, and the server says so instead. An unused code is kept
 //! in `first-join-code.txt`, which only the account of the server reads,
@@ -36,7 +43,7 @@
 
 use std::process::ExitCode;
 
-use parties_serverd::{backup, cli, http, import, owner, serve};
+use parties_serverd::{backup, ban, cli, http, import, owner, serve};
 
 /// How long `healthcheck` waits for the server.
 const HEALTHCHECK_TIMEOUT: core::time::Duration = core::time::Duration::from_secs(5);
@@ -138,11 +145,44 @@ fn main() -> ExitCode {
                 Err(error) => failed(&error),
             }
         }
+        cli::Command::Ban(action, options) => {
+            let config = match cli::load(&options) {
+                Ok(config) => config,
+                Err(error) => return failed(&error),
+            };
+            match action {
+                cli::BanAction::List => match ban::list(&config) {
+                    Ok(text) => {
+                        print!("{text}");
+                        ExitCode::SUCCESS
+                    }
+                    Err(error) => failed(&error),
+                },
+                cli::BanAction::Remove(id) => match ban::remove(&config, id) {
+                    Ok(removed) => {
+                        println!("The ban was removed: {removed}");
+                        ExitCode::SUCCESS
+                    }
+                    Err(error) => failed(&error),
+                },
+            }
+        }
         cli::Command::ImportV1 {
             from,
             data_dir,
             dry_run,
-        } => match import::import(&from, &data_dir, dry_run, |name| std::env::var(name).ok()) {
+            owner,
+            max_file_storage_gb,
+        } => match import::import(
+            &from,
+            &data_dir,
+            dry_run,
+            import::Choices {
+                owner,
+                max_file_storage_gb,
+            },
+            |name| std::env::var(name).ok(),
+        ) {
             Ok((server, report)) => {
                 for fallback in &server.fallbacks {
                     println!("note: {fallback}");

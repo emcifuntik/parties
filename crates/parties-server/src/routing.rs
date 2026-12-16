@@ -22,7 +22,7 @@
 //! is never among the recipients of their own track.
 //!
 //! [`AddressBans`] is the same idea for the accept loop: the address bans
-//! as an immutable value, so that a banned address is ignored before any
+//! as an immutable value, so that a banned address is known before any
 //! state exists for it.
 
 use core::net::IpAddr;
@@ -33,7 +33,7 @@ use parties_perm::{ChannelId, Timestamp, UserId};
 use parties_proto::ids::{SessionId, TrackId};
 use parties_proto::v2;
 
-use crate::model::IpRange;
+use crate::model::{IpRange, address_can_be_banned};
 
 /// What a track carries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -229,9 +229,14 @@ impl AddressBans {
 
     /// Whether `address` is banned at `now`. `Some` holds the instant the
     /// ban ends, `None` inside for a ban that does not end; when several
-    /// bans cover the address, the one that lasts longest is reported.
+    /// bans cover the address, the one that lasts longest is reported. A
+    /// loopback address is never banned
+    /// ([`crate::model::address_can_be_banned`]).
     #[must_use]
     pub fn banned(&self, address: IpAddr, now: Timestamp) -> Option<Option<Timestamp>> {
+        if !address_can_be_banned(address) {
+            return None;
+        }
         let mut found: Option<Option<Timestamp>> = None;
         for (range, expires_at) in &self.ranges {
             let active = expires_at.is_none_or(|until| now < until);
@@ -289,6 +294,35 @@ mod tests {
             Some(None)
         );
         assert_eq!(bans.banned(address("203.0.113.1"), Timestamp(0)), None);
+    }
+
+    #[test]
+    fn a_loopback_address_is_never_banned() {
+        let range = |text: &str, prefix| {
+            IpRange::new(text.parse().expect("address"), prefix).expect("range")
+        };
+        // Whatever is in the table: ranges that hold the loopback
+        // addresses, and the ranges of everything, which a database of
+        // before the least prefix may still hold.
+        let bans = AddressBans::new(vec![
+            (range("127.0.0.0", 16), None),
+            (range("0.0.0.0", 0), None),
+            (range("::", 0), None),
+            (range("::1", 128), None),
+        ]);
+        let address = |text: &str| text.parse::<IpAddr>().expect("address");
+        for loopback in ["127.0.0.1", "127.0.200.9", "::1", "::ffff:127.0.0.1"] {
+            assert_eq!(
+                bans.banned(address(loopback), Timestamp(0)),
+                None,
+                "{loopback}"
+            );
+        }
+        assert_eq!(bans.banned(address("192.0.2.1"), Timestamp(0)), Some(None));
+        assert_eq!(
+            bans.banned(address("2001:db8::1"), Timestamp(0)),
+            Some(None)
+        );
     }
 
     #[test]

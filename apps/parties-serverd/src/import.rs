@@ -16,11 +16,27 @@
 //!
 //! The 1.x password is read into the configuration the importer hashes and
 //! is never printed or logged.
+//!
+//! Two things the 1.x data cannot say are the host's to say on the command
+//! line ([`Choices`]): who the owner is, where the rows leave it open
+//! (`--owner`), and how much the file store of the new server may hold
+//! (`--max-file-storage-gb`, as `max_file_storage_gb` under `[ceilings]`
+//! of its `server.toml`). The import stops with a question for the first
+//! and a refusal for the second instead of guessing or of making a server
+//! that is over its ceiling.
+//!
+//! The import makes the identity key of the new server, where the server
+//! would otherwise make it at its first start: a data directory with a
+//! database and no key is, to the server, one that lost its key, and it
+//! does not start there ([`DataError::NoIdentityKey`]).
 
 use core::fmt;
 use std::path::{Path, PathBuf};
 
 use parties_server::import_v1::{self, ImportError, Options, Report, Source, v1};
+
+use crate::config::DEFAULT_MAX_FILE_STORAGE_GB;
+use crate::data_dir::{DataDir, DataError};
 use parties_server::net::files::attachment_path_in_data_dir;
 use parties_server::net::wall_clock;
 use thiserror::Error;
@@ -53,6 +69,38 @@ pub enum ImportCommandError {
     /// The import itself.
     #[error(transparent)]
     Import(#[from] ImportError),
+    /// The data was imported, and the identity key of the new server
+    /// could not be made.
+    #[error(
+        "the data was imported, but the identity key of the new server could not be made \
+         ({0}). Start the server once with --new-identity to make it"
+    )]
+    Identity(DataError),
+}
+
+/// What the host decides for an import on the command line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Choices {
+    /// `--owner`: the 1.x id of the user who owns the server. `None` where
+    /// the 1.x data is to say.
+    pub owner: Option<i64>,
+    /// `--max-file-storage-gb`: the ceiling of the new server's file
+    /// store, in GiB; 0 for none. `None` for the default of `server.toml`.
+    pub max_file_storage_gb: Option<u32>,
+}
+
+impl Choices {
+    /// The ceiling in bytes; `None` for no ceiling.
+    fn max_file_storage(self) -> Option<u64> {
+        const GIB: u64 = 1024 * 1024 * 1024;
+        match self
+            .max_file_storage_gb
+            .unwrap_or(DEFAULT_MAX_FILE_STORAGE_GB)
+        {
+            0 => None,
+            gb => Some(u64::from(gb).saturating_mul(GIB)),
+        }
+    }
 }
 
 /// A value 1.x would have ignored for its default.
@@ -237,6 +285,9 @@ pub fn parse_v1(
             database: working_dir.join(db_path),
             files: working_dir.join(file_storage_path),
             config,
+            // The host's, not the 1.x server's: `import` sets them.
+            owner: None,
+            max_file_storage: None,
         },
         fallbacks,
     })
@@ -316,31 +367,42 @@ impl Reader<'_> {
 }
 
 /// Runs the import (or its dry run) of the 1.x server at `from` into
-/// `data_dir`; the report.
+/// `data_dir`; the report. After an import the new data directory holds
+/// the identity key of the new server as well.
 ///
 /// # Errors
 ///
 /// An [`ImportCommandError`]; nothing is left in `data_dir` then (the
-/// importer's own guarantee).
+/// importer's own guarantee), but for [`ImportCommandError::Identity`],
+/// where the imported data is there and only the key is not.
 pub fn import(
     from: &Path,
     data_dir: &Path,
     dry_run: bool,
+    choices: Choices,
     env: impl Fn(&str) -> Option<String>,
 ) -> Result<(V1Server, Report), ImportCommandError> {
-    let server = read_v1(from, env)?;
+    let mut server = read_v1(from, env)?;
+    server.source.owner = choices.owner;
+    server.source.max_file_storage = choices.max_file_storage();
     let now = wall_clock();
     let report = if dry_run {
         import_v1::plan(&server.source, now)?
     } else {
-        import_v1::run(
+        let report = import_v1::run(
             &server.source,
             data_dir,
             Options {
                 file_path: attachment_path_in_data_dir,
                 ..Options::new(now)
             },
-        )?
+        )?;
+        // The key of the server the import made: there was none, so this
+        // is no new identity for anybody.
+        DataDir::new(data_dir.to_path_buf())
+            .identity(true)
+            .map_err(ImportCommandError::Identity)?;
+        report
     };
     Ok((server, report))
 }
@@ -351,6 +413,34 @@ mod tests {
 
     fn none(_: &str) -> Option<String> {
         None
+    }
+
+    /// The ceiling the import checks the imported files against is the
+    /// one the new server starts with: the default of `server.toml` unless
+    /// the host names another, and none at all for 0.
+    #[test]
+    fn the_ceiling_of_the_import_is_the_default_unless_the_host_names_one() {
+        const GIB: u64 = 1024 * 1024 * 1024;
+        let default = Choices::default();
+        assert_eq!(
+            default.max_file_storage(),
+            Some(u64::from(DEFAULT_MAX_FILE_STORAGE_GB) * GIB)
+        );
+        let named = Choices {
+            max_file_storage_gb: Some(3),
+            ..default
+        };
+        assert_eq!(named.max_file_storage(), Some(3 * GIB));
+        let none = Choices {
+            max_file_storage_gb: Some(0),
+            ..default
+        };
+        assert_eq!(none.max_file_storage(), None);
+        let huge = Choices {
+            max_file_storage_gb: Some(u32::MAX),
+            ..default
+        };
+        assert_eq!(huge.max_file_storage(), Some(u64::from(u32::MAX) * GIB));
     }
 
     #[test]

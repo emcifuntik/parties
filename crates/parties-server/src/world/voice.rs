@@ -12,7 +12,7 @@
 //! | `JoinVoice` | `NOT_FOUND` | The channel does not exist or is hidden |
 //! | | `INVALID` | It is not a voice channel, or a codec is unknown |
 //! | | `PERMISSION_DENIED` | `Connect` is missing |
-//! | | `LIMIT_EXCEEDED` | The channel is full and the member lacks `BypassUserLimit` |
+//! | | `LIMIT_EXCEEDED` | The channel is full and the member lacks `BypassUserLimit`. A seat an older session of the same member holds there does not count: that session leaves the channel and this one takes the seat |
 //! | `PublishTrack` | `FAILED_PRECONDITION` | The session is in no voice channel |
 //! | | `PERMISSION_DENIED` | The permission of the kind is missing |
 //! | | `LIMIT_EXCEEDED` | A role limit: video tracks, frame height; or the bound on tracks of one session |
@@ -119,7 +119,17 @@ impl World {
             let limit = usize::try_from(state.user_limit).unwrap_or(usize::MAX);
             if limit > 0 && taken >= limit && !auth.held().contains(Permissions::BYPASS_USER_LIMIT)
             {
-                return Err(Reject::limit("the voice channel is full"));
+                // A member whose connection dropped is back before the
+                // server has given the dead session up, and the seat that
+                // session still holds is their own. It is ended instead of
+                // counted: the member is not refused the room they sit in.
+                let own = self.older_seats(id, channel);
+                if own.is_empty() {
+                    return Err(Reject::limit("the voice channel is full"));
+                }
+                for older in own {
+                    self.leave_voice(older);
+                }
             }
             // A move: the tracks and subscriptions of the old channel end,
             // and the others see one change of the voice state.
@@ -137,6 +147,27 @@ impl World {
         self.routing_dirty = true;
         self.emit_voice(id, current, Some(channel));
         Ok(None)
+    }
+
+    /// The other sessions of the member of `id` that sit in `channel` and
+    /// connected before `id` did.
+    fn older_seats(&self, id: SessionId, channel: parties_perm::ChannelId) -> Vec<SessionId> {
+        let Some(newer) = self.sessions.get(&id) else {
+            return Vec::new();
+        };
+        self.rooms
+            .get(&channel)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|other| {
+                *other != id
+                    && self.sessions.get(other).is_some_and(|older| {
+                        older.user == newer.user
+                            && (older.connected_at, *other) < (newer.connected_at, id)
+                    })
+            })
+            .collect()
     }
 
     /// Takes a session out of its voice channel without announcing the

@@ -18,7 +18,7 @@
 //! | `PinMessage`, `UnpinMessage` | At most 50 pins a channel |
 //! | `AckRead` | Moves the member's marker forward, never back, and not past the newest message |
 //! | `Typing` | An event for the other sessions that see the channel; nothing is kept |
-//! | `BeginUpload` | Reserves an attachment: the record with its token, counted against the member's limits and the file store's quota |
+//! | `BeginUpload` | Reserves an attachment: the record with its token, counted against the member's limits and the file store's quota. A full store refuses the upload; announcing one never removes anything |
 //!
 //! # Files
 //!
@@ -38,9 +38,17 @@
 //! steps of a bounded number of rows: messages older than
 //! `message_retention_days` go with their attachments, attachments older
 //! than `file_retention_days` go and leave their messages, the oldest
-//! attachments go while the file store is over its quota, and audit entries
-//! older than `audit_retention_days` go. No event is sent for any of it: a
-//! client learns of it when it reads history again.
+//! attachments go while the file store is over the setting
+//! `file_storage_quota`, and audit entries older than
+//! `audit_retention_days` go. No event is sent for any of it: a client
+//! learns of it when it reads history again.
+//!
+//! Nothing is removed that no setting asks for. A setting at 0 removes
+//! nothing, and the host's ceiling on the file store
+//! (`[ceilings] max_file_storage_gb`) is no setting: it refuses new uploads
+//! and never removes a file, however far over it a store is. Every step
+//! that removed something writes an audit entry of the server, in the
+//! transaction that removes: which setting, and how much went.
 
 use std::collections::BTreeSet;
 
@@ -57,13 +65,27 @@ use parties_proto::v2::{self, response::Payload};
 use super::World;
 use super::access::{Authorized, Reject, Reply, field};
 use super::view::{wire_attachment, wire_mentions};
-use crate::audit::{AuditAction, AuditChanges, AuditTarget};
+use crate::audit::{AuditAction, AuditChanges, AuditEntry, AuditTarget};
 use crate::bounds::{DAY_MS, MIB, RETENTION_BATCH, RETENTION_CATCH_UP_MS, RETENTION_INTERVAL_MS};
 use crate::model::{ChannelKind, ChannelState, PendingUpload};
 use crate::outcome::Outcome;
 use crate::storage::{
     Mentions, MessageHead, NewMessage, StoredAttachment, StoredMessage, SystemNotice, first_id_at,
 };
+
+/// The field of the audit entry of a retention step that names the setting
+/// the step carried out.
+pub const RETENTION_FIELD: &str = "retention";
+
+/// The audit entry of a retention step with what the step removed.
+fn counted(mut entry: AuditEntry, removed: &[(&str, u64)]) -> AuditEntry {
+    let mut changes = AuditChanges::new();
+    for (field, count) in removed {
+        changes.set(field, count);
+    }
+    entry.changes.extend(changes.into_vec());
+    entry
+}
 
 /// The media type of a file whose uploader named none, and of one in whose
 /// content the network part found none.
@@ -542,8 +564,9 @@ impl World {
     // Uploads
     // ------------------------------------------------------------------
 
-    /// The size the file store is kept under, in bytes: the smaller of
-    /// the setting and the host's ceiling. `None` when neither is set.
+    /// The most the file store may hold before a new upload is refused,
+    /// in bytes: the smaller of the setting and the host's ceiling. `None`
+    /// when neither is set.
     fn file_quota(&self) -> Option<u64> {
         match (
             self.d.settings.file_storage_quota,
@@ -559,7 +582,9 @@ impl World {
     /// `BeginUpload`: reserves an attachment. The size is counted against
     /// the member's upload limit and daily quota in that channel, against
     /// the uploads the member has under way, and against the file store's
-    /// quota, where the oldest attachments make room first.
+    /// quota. A store without room refuses the upload: announcing one
+    /// removes nothing, so no member makes room for a file of theirs with
+    /// the files of others.
     pub(super) fn begin_upload(
         &mut self,
         auth: &Authorized,
@@ -605,10 +630,11 @@ impl World {
         if today.saturating_add(request.size) > mib(limits.daily_upload_quota) {
             return Err(Reject::limit("size: above the member's daily upload quota"));
         }
-        if let Some(quota) = self.file_quota()
-            && (request.size > quota || self.trim_file_store(quota - request.size)?)
-        {
-            return Err(Reject::limit("the file store is full"));
+        if let Some(quota) = self.file_quota() {
+            let held = self.read(|storage| storage.file_bytes())?;
+            if held.saturating_add(request.size) > quota {
+                return Err(Reject::limit("the file store is full"));
+            }
         }
 
         let mut token = [0; UPLOAD_TOKEN_LEN];
@@ -878,15 +904,33 @@ impl World {
     // Retention
     // ------------------------------------------------------------------
 
-    /// Whether the server has something to remove by age or by size.
+    /// Whether the server has something to remove by age or by size: a
+    /// retention setting that is not 0. The host's ceiling on the file
+    /// store is none: it only refuses uploads.
     pub(super) fn has_retention(&self) -> bool {
-        self.d.settings.has_retention() || self.config.max_file_storage != 0
+        self.d.settings.has_retention()
+    }
+
+    /// The audit entry of one retention step: an action of the server on
+    /// itself, which names the setting that asked for it. What the step
+    /// removed is added once it is known ([`counted`]).
+    fn retention_entry(&mut self, setting: &str) -> AuditEntry {
+        let mut changes = AuditChanges::new();
+        changes.set(RETENTION_FIELD, setting);
+        self.audit_entry(
+            None,
+            AuditAction::ServerUpdated,
+            AuditTarget::Server,
+            changes,
+            "",
+        )
     }
 
     /// Removes the oldest attachments that messages name until the file
-    /// store holds at most `target` bytes. Returns whether it is still
-    /// over: what is left are uploads no message names yet, or the step
-    /// reached its bound.
+    /// store holds at most `target` bytes, which is the setting
+    /// `file_storage_quota`, and records what it removed in the audit log.
+    /// Returns whether it is still over: what is left are uploads no
+    /// message names yet, or the step reached its bound.
     fn trim_file_store(&mut self, target: u64) -> Result<bool, Reject> {
         let mut held = self.read(|storage| storage.file_bytes())?;
         if held <= target {
@@ -894,18 +938,28 @@ impl World {
         }
         let oldest = self.read(|storage| storage.oldest_attachments(RETENTION_BATCH))?;
         let mut removed = Vec::new();
+        let mut freed = 0u64;
         for (attachment, size) in oldest {
             if held <= target {
                 break;
             }
             held = held.saturating_sub(size);
+            freed = freed.saturating_add(size);
             removed.push(attachment);
         }
         if !removed.is_empty() {
+            let entry = counted(
+                self.retention_entry("file_storage_quota"),
+                &[
+                    ("removed_attachments", removed.len() as u64),
+                    ("removed_bytes", freed),
+                ],
+            );
             self.persist(|tx| {
                 removed
                     .iter()
-                    .try_for_each(|attachment| tx.delete_attachment(*attachment))
+                    .try_for_each(|attachment| tx.delete_attachment(*attachment))?;
+                tx.audit(&entry)
             })?;
             self.removed_attachments.extend(removed);
         }
@@ -915,7 +969,8 @@ impl World {
     /// Carries the retention settings out, one bounded step of each. A
     /// step that reached its bound is followed by the next one a second
     /// later; otherwise the settings are carried out again in an hour. A
-    /// failure is in the outcome and the step is tried again then.
+    /// failure is in the outcome and the step is tried again then. A step
+    /// that removed something writes an audit entry with what it removed.
     pub(super) fn run_retention(&mut self) {
         let now = self.now;
         let settings = self.d.settings.clone();
@@ -924,11 +979,23 @@ impl World {
 
         if settings.message_retention_days != 0 {
             let before = before(settings.message_retention_days);
+            let entry = self.retention_entry("message_retention_days");
             let step = self
                 .read(|storage| storage.attachments_of_messages_before(before, RETENTION_BATCH))
                 .and_then(|files| {
-                    let removed =
-                        self.persist(|tx| tx.delete_messages_before(before, RETENTION_BATCH))?;
+                    let removed = self.persist(|tx| {
+                        let removed = tx.delete_messages_before(before, RETENTION_BATCH)?;
+                        if removed > 0 {
+                            tx.audit(&counted(
+                                entry,
+                                &[
+                                    ("removed_messages", removed as u64),
+                                    ("removed_attachments", files.len() as u64),
+                                ],
+                            ))?;
+                        }
+                        Ok(removed)
+                    })?;
                     Ok((files, removed))
                 });
             if let Ok((files, removed)) = step {
@@ -944,13 +1011,19 @@ impl World {
         }
         if settings.file_retention_days != 0 {
             let before = before(settings.file_retention_days);
+            let entry = self.retention_entry("file_retention_days");
             let step = self
                 .read(|storage| storage.attachments_before(before, RETENTION_BATCH))
                 .and_then(|files| {
+                    if files.is_empty() {
+                        return Ok(files);
+                    }
+                    let entry = counted(entry, &[("removed_attachments", files.len() as u64)]);
                     self.persist(|tx| {
                         files
                             .iter()
-                            .try_for_each(|attachment| tx.delete_attachment(*attachment))
+                            .try_for_each(|attachment| tx.delete_attachment(*attachment))?;
+                        tx.audit(&entry)
                     })?;
                     Ok(files)
                 });
@@ -959,19 +1032,35 @@ impl World {
                 self.removed_attachments.extend(files);
             }
         }
-        if let Some(quota) = self.file_quota() {
+        // The setting, and only the setting: the host's ceiling refuses
+        // uploads and removes nothing, so a store that is over it (after
+        // an import, or after the host lowered it) keeps every file.
+        if settings.file_storage_quota != 0 {
             // Still over after a step: either the step reached its bound,
             // or what is left are uploads under way, which run out by
             // themselves. Only the first is worth another step.
             let before = self.removed_attachments.len();
-            if self.trim_file_store(quota).unwrap_or(false) {
+            if self
+                .trim_file_store(mib(settings.file_storage_quota))
+                .unwrap_or(false)
+            {
                 more |= self.removed_attachments.len() - before >= RETENTION_BATCH;
             }
         }
         if settings.audit_retention_days != 0 {
             let before = before(settings.audit_retention_days);
-            if let Ok(removed) = self.persist(|tx| tx.delete_audit_before(before, RETENTION_BATCH))
-            {
+            let entry = self.retention_entry("audit_retention_days");
+            let step = self.persist(|tx| {
+                let removed = tx.delete_audit_before(before, RETENTION_BATCH)?;
+                if removed > 0 {
+                    tx.audit(&counted(
+                        entry,
+                        &[("removed_audit_entries", removed as u64)],
+                    ))?;
+                }
+                Ok(removed)
+            });
+            if let Ok(removed) = step {
                 more |= removed >= RETENTION_BATCH;
             }
         }

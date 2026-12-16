@@ -124,6 +124,17 @@ const OWNER_CODE_KEY: &str = "owner_code_hash";
 /// the server ([`PictureCacheKey`]): 32 bytes.
 const PICTURE_CACHE_KEY: &str = "picture_cache_key";
 
+/// The key of the row of `server_settings` that holds the owner key the
+/// configuration named when a world was last opened with one: 32 bytes.
+/// `owner reset` reads it, so that it knows the key whatever configuration
+/// it was itself run with.
+const OWNER_KEY_SEEN: &str = "owner_key_seen";
+
+/// The key of the row of `server_settings` that holds the configured owner
+/// key `owner reset` set aside: 32 bytes. While the configuration names
+/// this key it names nobody ([`crate::World::open`]).
+const OWNER_KEY_SET_ASIDE: &str = "owner_key_set_aside";
+
 /// An address as the 4 or 16 bytes the database stores.
 fn stored_address(address: IpAddr) -> Vec<u8> {
     match canonical_ip(address) {
@@ -197,6 +208,20 @@ fn loaded_permissions(
     value: i64,
 ) -> Result<Permissions, StorageError> {
     Permissions::from_i64(value).ok_or_else(|| corrupt(table, format!("{column} is negative")))
+}
+
+/// What the database remembers of the owner key of the configuration
+/// (`[owner] key`), beside who the owner is. Neither is a setting, and
+/// neither is part of [`Durable`]: they say nothing about the server as
+/// its members see it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OwnerKeyMarks {
+    /// The key the configuration named when a world was last opened with
+    /// one. A world opened without a configured key leaves it as it is.
+    pub seen: Option<PublicKey>,
+    /// The configured key `owner reset` set aside: while the configuration
+    /// names this key, it names nobody.
+    pub set_aside: Option<PublicKey>,
 }
 
 /// The database of one server.
@@ -413,6 +438,37 @@ impl Storage {
                 "picture_cache_key is not a blob",
             )),
         }
+    }
+
+    /// The owner key the configuration named when a world was last opened
+    /// with one, and the configured owner key `owner reset` set aside
+    /// ([`crate::World::open`] says what each is for).
+    ///
+    /// # Errors
+    ///
+    /// [`StorageError::Corrupt`] when a row does not hold a public key.
+    pub fn owner_key_marks(&self) -> Result<OwnerKeyMarks, StorageError> {
+        let read = |name: &'static str| -> Result<Option<PublicKey>, StorageError> {
+            let value: Option<Value> = self
+                .connection
+                .query_row(
+                    "SELECT value FROM server_settings WHERE key = ?1",
+                    [name],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            match value {
+                None => Ok(None),
+                Some(Value::Blob(bytes)) => PublicKey::from_slice(&bytes).map(Some).map_err(|_| {
+                    corrupt(SettingRows::TABLE, format!("{name} is not a public key"))
+                }),
+                Some(_) => Err(corrupt(SettingRows::TABLE, format!("{name} is not a blob"))),
+            }
+        };
+        Ok(OwnerKeyMarks {
+            seen: read(OWNER_KEY_SEEN)?,
+            set_aside: read(OWNER_KEY_SET_ASIDE)?,
+        })
     }
 
     /// Reads everything the server remembers. `None` for a database that
@@ -1054,11 +1110,18 @@ pub(crate) struct Tx<'a> {
 impl Tx<'_> {
     /// Writes all runtime settings.
     pub(crate) fn put_settings(&self, settings: &Settings) -> Result<(), StorageError> {
-        // The owner, the owner's join code and the cache key share the
-        // table and are not settings.
+        // The owner, the owner's join code, the cache key and what is
+        // remembered of the configured owner key share the table and are
+        // not settings.
         self.tx.execute(
-            "DELETE FROM server_settings WHERE key NOT IN (?1, ?2, ?3)",
-            [OWNER_KEY, OWNER_CODE_KEY, PICTURE_CACHE_KEY],
+            "DELETE FROM server_settings WHERE key NOT IN (?1, ?2, ?3, ?4, ?5)",
+            [
+                OWNER_KEY,
+                OWNER_CODE_KEY,
+                PICTURE_CACHE_KEY,
+                OWNER_KEY_SEEN,
+                OWNER_KEY_SET_ASIDE,
+            ],
         )?;
         let mut rows: Vec<(&str, Value)> = vec![
             ("revision", Value::Integer(stored(settings.revision))),
@@ -1204,6 +1267,25 @@ impl Tx<'_> {
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![PICTURE_CACHE_KEY, key.expose().as_slice()],
         )?;
+        Ok(())
+    }
+
+    /// Records what is remembered of the configured owner key
+    /// ([`Storage::owner_key_marks`]).
+    pub(crate) fn put_owner_key_marks(&self, marks: &OwnerKeyMarks) -> Result<(), StorageError> {
+        for (name, key) in [
+            (OWNER_KEY_SEEN, marks.seen),
+            (OWNER_KEY_SET_ASIDE, marks.set_aside),
+        ] {
+            self.tx
+                .execute("DELETE FROM server_settings WHERE key = ?1", [name])?;
+            if let Some(key) = key {
+                self.tx.execute(
+                    "INSERT INTO server_settings (key, value) VALUES (?1, ?2)",
+                    params![name, key.as_bytes().as_slice()],
+                )?;
+            }
+        }
         Ok(())
     }
 
