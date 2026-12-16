@@ -12,8 +12,8 @@ use parties_ui::{
     },
     model::{
         AppSwitch, CenterView, CodecChoice, HotkeyAction, InputMode, JoinHolds, JoinServer,
-        ListField, PartyLink, Presence, SettingsPage, StreamSource, View, VoiceBlockMenu,
-        VoiceSettings,
+        ListField, PartyLink, Presence, SettingsPage, StreamSource, TrustDialog, TrustKind, View,
+        VoiceBlockMenu, VoiceSettings,
     },
     theme::{LightId, Tokens},
 };
@@ -1890,7 +1890,56 @@ fn a_changed_key_can_only_be_refused() {
     // No way on from here: the connect path never accepts a changed key.
     assert!(!shell.exists("trust-join"));
 
+    // The way back is a new join code from the party's owner.
+    assert_eq!(
+        shell.text("trust-warning-text"),
+        "This can mean someone is intercepting the connection. To trust a new key, ask the party's owner for a new join code."
+    );
+
     shell.click("trust-disconnect");
     assert_eq!(shell.model.snapshot().trust, None);
     assert_eq!(shell.model.snapshot().switcher.view, View::Home);
+}
+
+/// A join code that names another key than the one this device trusts for
+/// the party: both keys, one line of what trusting it means, and "Trust the
+/// new key" beside Cancel.
+#[test]
+fn a_code_that_names_a_new_key_shows_both_keys_and_asks() {
+    let mut state = fixtures::glass_home(&Pictures::none());
+    state.trust = Some(TrustDialog {
+        party_name: "Night Shift".to_owned(),
+        address: "night.example.org:7800".to_owned(),
+        kind: TrustKind::NewKeyInCode {
+            known: "71:08:BB:6E:20:91:4F:3A".to_owned(),
+            named: "q8C5vX0aZ2nRcM4tYb7Lw1eKd9HfJsUpG3iOaQxNz6E".to_owned(),
+        },
+    });
+    let mut shell = Harness::with(state);
+
+    assert_eq!(shell.bounds("trust-dialog"), (480.0, 201.0, 480.0, 458.0));
+    assert_eq!(
+        shell.text("trust-title"),
+        "Trust a new key for Night Shift?"
+    );
+    assert_eq!(shell.text("trust-known"), "71:08:BB:6E:20:91:4F:3A");
+    assert_eq!(
+        shell.text("trust-named"),
+        "q8C5vX0aZ2nRcM4tYb7Lw1eKd9HfJsUpG3iOaQxNz6E"
+    );
+    // The whole hash fits its box.
+    let (x, _, width, _) = shell.bounds("trust-named");
+    assert!(
+        x >= 480.0 + 24.0 && x + width <= 960.0 - 24.0,
+        "{x} {width}"
+    );
+    assert_eq!(
+        shell.text("trust-warning-text"),
+        "Trust it only if the party's owner gave you this code. Otherwise someone may be posing as the party."
+    );
+    assert!(shell.exists("trust-new-key"));
+    assert!(!shell.exists("trust-disconnect"));
+
+    shell.click("trust-cancel");
+    assert_eq!(shell.model.snapshot().trust, None);
 }

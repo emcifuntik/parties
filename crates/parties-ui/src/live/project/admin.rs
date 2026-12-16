@@ -454,6 +454,7 @@ fn member_rows(party: &PartyView<'_>, pages: &PartyPages) -> Vec<MemberRow> {
                 key: MemberKey::Software,
                 fingerprint: String::new(),
                 server_muted: member.server_muted,
+                actions: data.actions_on(member),
             }
         })
         .collect()
@@ -595,6 +596,7 @@ fn audit_words(action: Result<AuditAction, ()>, target: &str) -> (String, AuditC
         Ok(A::RoleAssigned) => (named("gave a role to", "a member"), C::Roles),
         Ok(A::RoleRevoked) => (named("took a role from", "a member"), C::Roles),
         Ok(A::MemberKicked) => (named("kicked", "a member"), C::Members),
+        Ok(A::MemberLeft) => ("left the party".to_owned(), C::Members),
         Ok(A::MemberBanned) => (named("banned", "a member"), C::Members),
         Ok(A::MemberUnbanned) => (named("unbanned", "a member"), C::Members),
         Ok(A::MemberTimedOut) => (named("timed out", "a member"), C::Members),

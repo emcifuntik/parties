@@ -901,7 +901,6 @@ mod tests {
         assert_eq!(settings["revision"], 4);
         assert_eq!(settings["name"], "Night Shift");
         assert_eq!(settings["default_channel_id"], BIG.to_string());
-        assert_eq!(settings["afk_channel_id"], Value::Null);
         assert_eq!(settings["join_policy"], "join_code");
         assert_eq!(settings["query_visibility"], "basic");
         assert_eq!(settings["pictures_enabled"], true);

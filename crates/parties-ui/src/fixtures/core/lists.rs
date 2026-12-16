@@ -2,8 +2,7 @@
 //! the party of the design, and where a choice goes.
 
 use crate::model::{
-    JoinPolicy, ListField, NewJoinCode, OpenList, Prompt, RoleId, RoleKind, ShellState,
-    StorageSettings,
+    JoinPolicy, ListField, OpenList, Prompt, RoleId, RoleKind, ShellState, StorageSettings,
 };
 
 const FRAME_RATES: &[&str] = &["15 fps", "30 fps", "60 fps"];
@@ -103,9 +102,9 @@ fn choices(state: &ShellState, field: ListField) -> Vec<String> {
             .map(|policy| policy.label().to_owned())
             .collect(),
         ListField::DefaultChannel => state
-            .voice_rooms
+            .text_channels
             .iter()
-            .map(|room| room.name.clone())
+            .map(|channel| channel.name.clone())
             .collect(),
         ListField::ChannelBitrate => {
             owned(&["32 kbps", "64 kbps", "96 kbps", "128 kbps", "256 kbps"])
@@ -133,10 +132,16 @@ fn choices(state: &ShellState, field: ListField) -> Vec<String> {
 /// What the field shows now; `None` when what it belongs to is not open.
 fn current(state: &ShellState, field: ListField) -> Option<String> {
     let admin = &state.party_admin;
+    // A code that was made is no longer chosen for: its lists do not open.
     let prompt_code = match &state.prompt {
-        Some(Prompt::JoinCode(code)) => Some(code),
+        Some(Prompt::JoinCode(code)) if !code.is_made() => Some(code),
         _ => None,
     };
+    let page_code = admin
+        .join_codes
+        .created
+        .as_ref()
+        .filter(|code| !code.is_made());
     Some(match field {
         ListField::InputDevice => state.voice.input_device.clone(),
         ListField::OutputDevice => state.voice.output_device.clone(),
@@ -164,8 +169,8 @@ fn current(state: &ShellState, field: ListField) -> Option<String> {
         ListField::ChannelUserLimit => admin.channels.user_limit.clone(),
         ListField::CodeDefaultExpiry => admin.join_codes.default_expiry.clone(),
         ListField::CodesPerMember => admin.join_codes.unused_per_member.clone(),
-        ListField::NewCodeRole => role_name(state, admin.join_codes.created.as_ref()?.role),
-        ListField::NewCodeExpires => admin.join_codes.created.as_ref()?.expires.clone(),
+        ListField::NewCodeRole => role_name(state, page_code?.role),
+        ListField::NewCodeExpires => page_code?.expires.clone(),
         ListField::NewRoomUserLimit => match &state.prompt {
             Some(Prompt::CreateChannel(create)) if create.voice => create.user_limit.clone(),
             _ => return None,
@@ -228,7 +233,6 @@ fn set(state: &mut ShellState, field: ListField, index: usize, label: String) {
         }
         ListField::NewCodeExpires => {
             if let Some(created) = &mut admin.join_codes.created {
-                created.validity = NewJoinCode::validity_text(1, &format!("within {label}"));
                 created.expires = label;
             }
         }
@@ -244,7 +248,6 @@ fn set(state: &mut ShellState, field: ListField, index: usize, label: String) {
         }
         ListField::PromptCodeExpires => {
             if let Some(Prompt::JoinCode(code)) = &mut state.prompt {
-                code.validity = NewJoinCode::validity_text(1, &format!("within {label}"));
                 code.expires = label;
             }
         }

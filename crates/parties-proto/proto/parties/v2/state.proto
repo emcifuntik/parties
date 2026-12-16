@@ -167,12 +167,8 @@ message ServerSettings {
   uint64 revision = 1;
   string name = 2;
   string description = 3;
-  // The channel a new member lands in; 0 for none.
+  // The text channel where the server says who joined; 0 for none.
   uint64 default_channel_id = 4;
-  // The voice channel idle participants are moved to; 0 for none.
-  uint64 afk_channel_id = 5;
-  // Idle time after which a participant is moved to the AFK channel.
-  uint32 afk_timeout_seconds = 6;
   JoinPolicy join_policy = 7;
   // Whether a join password is set. The password and its verifier are never
   // sent to members.

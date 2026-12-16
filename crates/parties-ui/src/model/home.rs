@@ -191,12 +191,23 @@ pub enum TrustKind {
         remember: bool,
     },
     /// The party presents another key than the one the client trusts. The
-    /// connection is refused.
+    /// connection is refused; a new join code from the party's owner is
+    /// the way back.
     KeyChanged {
         known: String,
         /// Since when the known key is trusted, ready to show: "14 Mar 2026".
         trusted_since: String,
         presented: String,
+    },
+    /// A join code the user pasted names another key than the one this
+    /// device trusts for the party at its address. Nothing was sent; the
+    /// user may trust the code's key instead ("Trust the new key").
+    NewKeyInCode {
+        /// The six words of the key this device trusts.
+        known: String,
+        /// The hash the code names the key by: a code carries no more of
+        /// it, so it has no words.
+        named: String,
     },
 }
 

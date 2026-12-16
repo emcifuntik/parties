@@ -59,7 +59,6 @@ pub const EVERYONE_PERMISSIONS: Permissions = Permissions::VIEW_CHANNEL
     .union(Permissions::ADD_REACTIONS)
     .union(Permissions::CONNECT)
     .union(Permissions::SPEAK)
-    .union(Permissions::USE_VOICE_ACTIVITY)
     .union(Permissions::STREAM_SCREEN)
     .union(Permissions::STREAM_CAMERA)
     .union(Permissions::USE_AUX_AUDIO)

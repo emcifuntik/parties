@@ -5,11 +5,10 @@ use core::net::SocketAddr;
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use parties_identity::PublicKey;
 use parties_proto::query::{QueryFlags, TOKEN_LEN};
 use parties_proto::version::PROTOCOL_MAJOR;
 use parties_store::PartyAddress;
-use parties_transport::{QueryAnswer, ServerQueryError, query_server};
+use parties_transport::{QueryAnswer, QueryKey, ServerQueryError, query_server};
 use tokio::runtime::Handle;
 use tokio::sync::OwnedSemaphorePermit;
 use tokio::time::Instant;
@@ -92,8 +91,8 @@ enum Unanswered {
     Query(ServerQueryError),
 }
 
-/// Asks the server at `address` once. With `key`, only an answer that key
-/// signed counts.
+/// Asks the server at `address` once. With a `key` (a pin, or the hash of a
+/// join code), only an answer signed by that key counts.
 ///
 /// The addresses of a name are asked in turn with a stagger, as a connect
 /// tries them ([`resolve::staggered`]): the first at once, each next one
@@ -116,7 +115,7 @@ pub(crate) async fn ask(
     policy: &QueryPolicy,
     resolver: &Resolver,
     address: &PartyAddress,
-    key: Option<&PublicKey>,
+    key: QueryKey<'_>,
     place: OwnedSemaphorePermit,
     counters: &QueryService,
 ) -> Result<ServerAnswer, QueryFailure> {
@@ -314,6 +313,7 @@ mod tests {
 
     fn info(name: &str, flags: QueryFlags) -> QueryInfo {
         QueryInfo {
+            server_key: [7; 32],
             flags,
             protocol_major: 2,
             protocol_minor_min: 0,

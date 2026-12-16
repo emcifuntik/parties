@@ -649,7 +649,7 @@ fn settings_commands() {
             "Night Shift",
             "join_policy",
             "join_code",
-            "afk_timeout_seconds",
+            "default_slow_mode_seconds",
             "5m",
             "pictures_enabled",
             "false",
@@ -665,7 +665,7 @@ fn settings_commands() {
                     SettingKey::JoinPolicy,
                     SettingValue::JoinPolicy(v2::JoinPolicy::JoinCode)
                 ),
-                (SettingKey::AfkTimeout, SettingValue::Number(300)),
+                (SettingKey::DefaultSlowMode, SettingValue::Number(300)),
                 (SettingKey::PicturesEnabled, SettingValue::Flag(false)),
                 (SettingKey::DefaultChannel, SettingValue::Channel(0)),
             ],

@@ -71,7 +71,7 @@ stay or be removed.
 | 2 | `ManageRoles` | C | Server-wide: create and edit roles below one's own. In a channel: edit its overwrites |
 | 3 | `ManageServer` | S | Edit server settings |
 | 4 | `ViewAuditLog` | S | Read the audit log |
-| 5 | `CreateJoinCodes` | C | Create join codes |
+| 5 | `CreateJoinCodes` | S | Create join codes |
 | 6 | `ManageJoinCodes` | S | List and revoke others' join codes |
 | 7 | `KickMembers` | S | Remove a member |
 | 8 | `BanMembers` | S | Ban and unban |
@@ -101,7 +101,7 @@ stay or be removed.
 |---|---|---|---|
 | 32 | `Connect` | C | Join the voice channel |
 | 33 | `Speak` | C | Have one's voice forwarded |
-| 34 | `UseVoiceActivity` | C | Transmit without push-to-talk |
+| 34 | (reserved) | — | Was `UseVoiceActivity`, which nothing enforced; not given out again |
 | 35 | `PrioritySpeaker` | C | Others are attenuated while this member speaks |
 | 36 | `StreamScreen` | C | Publish a screen share and its audio |
 | 37 | `StreamCamera` | C | Publish a camera |
@@ -120,12 +120,20 @@ stay or be removed.
 |---|---|---|---|
 | 62 | `Administrator` | S | Every permission, in every channel; overwrites do not apply |
 
-Bits 14–15, 25–31, 46–61 are reserved. Unknown bits are stored and passed
+Bits 14–15, 25–31, 34, 46–61 are reserved. Unknown bits are stored and passed
 through unchanged, so an older client can edit a role without erasing bits a
 newer server understands. In resolution and under rule H4 a reserved bit
 behaves like a scope-C bit: overwrites apply to it, and a member can change
 it only if they hold it. "All permissions", the result for the owner and for
 administrators, is every bit from 0 to 62, reserved bits included.
+
+Six bits belong to features that are planned and not built
+([09](09-feature-parity.md)): `ManageExpressions` (custom emoji),
+`ApproveMembers` (the join policy "approval"), `EmbedLinks` (link previews),
+`PrioritySpeaker`, `RequestToSpeak` (moderated channels) and
+`SetChannelStatus`. Nothing enforces them yet; the role and overwrite
+editors do not offer them, and a role keeps what it holds of them
+(`Permissions::PLANNED` in `parties-perm`).
 
 The bit values, names, groups and scopes never change once released.
 `parties-perm` pins every one of them in a test and keeps the same table as
@@ -443,7 +451,7 @@ entry: actor, action, target, before and after values, optional reason.
 
 | Role | Position | Permissions |
 |---|---|---|
-| `@everyone` | 0 | `ViewChannel`, `CreateJoinCodes`, `ChangeNickname`, `SendMessages`, `ReadMessageHistory`, `AttachFiles`, `EmbedLinks`, `AddReactions`, `Connect`, `Speak`, `UseVoiceActivity`, `StreamScreen`, `StreamCamera`, `UseAuxAudio`, `RequestToSpeak` |
+| `@everyone` | 0 | `ViewChannel`, `CreateJoinCodes`, `ChangeNickname`, `SendMessages`, `ReadMessageHistory`, `AttachFiles`, `EmbedLinks`, `AddReactions`, `Connect`, `Speak`, `StreamScreen`, `StreamCamera`, `UseAuxAudio`, `RequestToSpeak` |
 | Moderator | 1 | Adds `KickMembers`, `TimeoutMembers`, `ManageNicknames`, `ManageMessages`, `PinMessages`, `MuteMembers`, `DeafenMembers`, `MoveMembers`, `DisconnectMembers`, `ViewAuditLog`, `ApproveMembers` |
 | Admin | 2 | `Administrator` |
 
@@ -529,7 +537,7 @@ its members join it again with join codes.
 | Channel permission overwrite | Channel group, channel-specific permission | Overwrite on role or member |
 | Category with synced permissions | Parent channel with inherited settings | Category, `SyncChannelPermissions` |
 | `ADMINISTRATOR` | Server Admin group | `Administrator` |
-| Server owner | ServerAdmin privilege key holder | Owner, claimed with a one-time token ([07](07-server-management.md)) |
+| Server owner | ServerAdmin privilege key holder | Owner: whoever joins with the first join code (D-34), bound to their public key ([07](07-server-management.md)) |
 | Timeout | — | Timeout |
 | Stage channel, request to speak | Talk power, talk request | Moderated channel, `RequestToSpeak` |
 | Nitro stream quality | Numeric permissions such as maximum bitrate | Role limits |

@@ -45,9 +45,8 @@ use super::moderation::HostError;
 use super::{Scope, World};
 use crate::audit::{AuditAction, AuditChanges, AuditTarget};
 use crate::bounds::{
-    MAX_AFK_TIMEOUT_SECONDS, MAX_JOIN_CODE_LIFETIME_SECONDS, MAX_JOIN_CODE_ROLES, MAX_JOIN_CODES,
-    MAX_NEW_MEMBER_PERIOD_MS, MAX_RETENTION_DAYS, MAX_SLOW_MODE_SECONDS,
-    MIN_JOIN_CODE_LIFETIME_SECONDS,
+    MAX_JOIN_CODE_LIFETIME_SECONDS, MAX_JOIN_CODE_ROLES, MAX_JOIN_CODES, MAX_NEW_MEMBER_PERIOD_MS,
+    MAX_RETENTION_DAYS, MAX_SLOW_MODE_SECONDS, MIN_JOIN_CODE_LIFETIME_SECONDS,
 };
 use crate::model::{ChannelKind, JoinCodeRecord, JoinCodeStatus, OwnerCode, limits_to_json};
 use crate::outcome::Outcome;
@@ -83,14 +82,13 @@ pub const MIN_IDENTITY_LEVEL_UNSUPPORTED: &str =
 const JOIN_CODE_DRAWS: usize = 4;
 
 impl World {
-    /// A channel a setting may name: one the member who asks can see, of
-    /// the kind the setting needs. 0 stands for none.
+    /// A channel a setting may name: a text channel the member who asks can
+    /// see. 0 stands for none.
     fn setting_channel(
         &self,
         auth: &Authorized,
         id: u64,
         field: &str,
-        voice_only: bool,
     ) -> Result<Option<ChannelId>, Reject> {
         if id == 0 {
             return Ok(None);
@@ -102,15 +100,8 @@ impl World {
             .get(&id)
             .filter(|_| self.session_sees(auth.session(), id))
             .ok_or_else(Reject::not_found)?;
-        let fits = match channel.kind {
-            ChannelKind::Category => false,
-            ChannelKind::Voice => true,
-            ChannelKind::Text => !voice_only,
-        };
-        if !fits {
-            return Err(Reject::invalid(&format!(
-                "{field}: not a channel of the kind this setting needs"
-            )));
+        if channel.kind != ChannelKind::Text {
+            return Err(Reject::invalid(&format!("{field}: not a text channel")));
         }
         Ok(Some(id))
     }
@@ -141,17 +132,7 @@ impl World {
             next.description = field("description", text::description(value))?;
         }
         if let Some(value) = request.default_channel_id {
-            next.default_channel =
-                self.setting_channel(auth, value, "default_channel_id", false)?;
-        }
-        if let Some(value) = request.afk_channel_id {
-            next.afk_channel = self.setting_channel(auth, value, "afk_channel_id", true)?;
-        }
-        if let Some(value) = request.afk_timeout_seconds {
-            if value > MAX_AFK_TIMEOUT_SECONDS {
-                return Err(Reject::invalid("afk_timeout_seconds: more than a day"));
-            }
-            next.afk_timeout_seconds = value;
+            next.default_channel = self.setting_channel(auth, value, "default_channel_id")?;
         }
         if let Some(value) = request.join_policy {
             next.join_policy = JoinPolicy::from_wire(value)
@@ -765,16 +746,6 @@ fn record_settings(changes: &mut AuditChanges, before: &Settings, after: &Settin
         "default_channel_id",
         &channel(before.default_channel),
         &channel(after.default_channel),
-    );
-    changes.change(
-        "afk_channel_id",
-        &channel(before.afk_channel),
-        &channel(after.afk_channel),
-    );
-    changes.change(
-        "afk_timeout_seconds",
-        &before.afk_timeout_seconds,
-        &after.afk_timeout_seconds,
     );
     changes.change(
         "join_policy",

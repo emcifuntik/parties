@@ -163,10 +163,17 @@ impl Stage {
         .await;
         // She makes a join code, and Jonas joins with it.
         mila.dispatch(Command::CreatePartyJoinCode);
+        mila.until(
+            "the dialog of a new join code",
+            |state| matches!(&state.prompt, Some(Prompt::JoinCode(code)) if !code.is_made()),
+        )
+        .await;
+        mila.dispatch(Command::AcceptPrompt);
         let state = mila
-            .until("the new join code", |state| {
-                matches!(state.prompt, Some(Prompt::JoinCode(_)))
-            })
+            .until(
+                "the new join code",
+                |state| matches!(&state.prompt, Some(Prompt::JoinCode(code)) if code.is_made()),
+            )
             .await;
         let Some(Prompt::JoinCode(code)) = state.prompt else {
             unreachable!("the dialog shows the code");

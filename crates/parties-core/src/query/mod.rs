@@ -24,10 +24,9 @@
 //!   answered could be verified.
 //! - **An address with a key** (a caller that has the whole key passes
 //!   it, and the address of a saved party has its pin) is verified the
-//!   same way. A join code names its key by a hash, which is no key to
-//!   verify a signature with: the answer does not carry the key, so the
-//!   address of a code that is not yet a saved party is an address
-//!   without a key.
+//!   same way. **An address with the hash of a key**, as a join code names
+//!   it, is verified too: an answer names the key it is signed with, and
+//!   counts when that key has the hash and the signature holds under it.
 //! - **An address without a key** gets an answer nobody vouches for:
 //!   [`ServerAnswer::verified`] is `false`, and anyone who can answer from
 //!   that address could have written it. It is good for one thing, a line
@@ -72,7 +71,6 @@ use core::time::Duration;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
-use parties_identity::PublicKey;
 use parties_store::{PartyAddress, PartyId};
 use thiserror::Error;
 use tokio::sync::watch;
@@ -80,6 +78,7 @@ use tokio::time::Instant;
 
 pub(crate) use self::service::QueryService;
 use crate::engine::Shared;
+use crate::error::NamedKey;
 use crate::limits::{
     MAX_LOOKUPS_PER_MINUTE, QUERY_ANSWER_LIFETIME, QUERY_BACKOFF_MAX, QUERY_PERIOD,
     QUERY_RESOLVE_TIMEOUT, QUERY_SILENCE_LIFETIME, QUERY_TIMEOUT,
@@ -385,8 +384,10 @@ impl Lookups {
     /// answer at most [`QueryPolicy::timeout`] (and
     /// [`QueryPolicy::resolve_timeout`] for its name).
     ///
-    /// With `key` (a whole key the caller holds) the answer counts only
-    /// when that key signed it. When the address is that of a saved party,
+    /// With `key` (a whole key the caller holds, or the hash a join code
+    /// names a key by) the answer counts only when that key signed it: an
+    /// answer names the key it is signed with, and with a hash that key must
+    /// have the hash. When the address is that of a saved party,
     /// the party's pin is the key, whatever `key` says: the record is not
     /// overruled. Without either, the answer is unverified
     /// ([`ServerAnswer::verified`]); see the [module documentation](self)
@@ -402,7 +403,7 @@ impl Lookups {
     pub async fn ask(
         &mut self,
         address: PartyAddress,
-        key: Option<PublicKey>,
+        key: Option<NamedKey>,
     ) -> Result<ServerAnswer, QueryFailure> {
         let policy = self.engine.config.queries;
         // The budget first: a query over it waits its turn.

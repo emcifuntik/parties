@@ -15,7 +15,9 @@
 //!
 //! A pin is only ever written for a key the caller vouched for or the user
 //! accepted, and only after the server proved that it holds the key and
-//! admitted the session. The connect path never replaces a pin.
+//! admitted the session. The connect path replaces a pin only when the
+//! user asked for it ([`ServerRef::replacing_pin`]): a join code that names
+//! another key than the pin, and the user's yes to "Trust the new key".
 //!
 //! A name may resolve to several addresses. They are tried in order with a
 //! stagger ([`Resolver`](crate::Resolver), [`limits`](crate::limits)), each
@@ -36,7 +38,7 @@ use parties_transport::{
 };
 use tokio::sync::{broadcast, mpsc, watch};
 
-use crate::cache::seal::CacheSecret;
+use crate::cache::seal::{CacheSecret, ServerFolder};
 use crate::chat::ChatDiagnostics;
 use crate::engine::{SessionId, SessionSummary, Shared};
 use crate::error::{ConnectError, KeyChange, NamedKey};
@@ -52,6 +54,8 @@ pub struct ServerRef {
     target: Target,
     server_key: Option<NamedKey>,
     credentials: Credentials,
+    /// The user trusts the named key in place of the pin.
+    repin: bool,
 }
 
 #[derive(Clone)]
@@ -82,6 +86,7 @@ impl ServerRef {
             target: Target::Party(id),
             server_key: None,
             credentials: Credentials::default(),
+            repin: false,
         }
     }
 
@@ -93,6 +98,7 @@ impl ServerRef {
             target: Target::Address(address),
             server_key: None,
             credentials: Credentials::default(),
+            repin: false,
         }
     }
 
@@ -198,6 +204,20 @@ impl ServerRef {
         self
     }
 
+    /// The user's "Trust the new key": the key named here (by a join code
+    /// the user pasted on purpose) is trusted in place of the party's pin,
+    /// which [`ConnectError::LinkContradictsPin`] showed them. The pin is
+    /// set aside for this sign-in only. The server must present the named
+    /// key in the TLS handshake, as for any code; once it has proved that
+    /// it holds it and admitted the session, the pin is replaced by it
+    /// ([`Store::repin_party`]) and what the cache kept for the old key is
+    /// removed. Without a named key this changes nothing.
+    #[must_use]
+    pub const fn replacing_pin(mut self) -> Self {
+        self.repin = true;
+        self
+    }
+
     /// Signs in with this display name instead of the one in the client
     /// database: the name typed into the join dialog.
     #[must_use]
@@ -231,6 +251,9 @@ struct Plan {
     /// Whether the key is written to the party's record once the session
     /// is admitted.
     remember: bool,
+    /// The pin the user chose to replace: the record is pinned to the key
+    /// the server proved instead, once it admitted the session.
+    replaced: Option<PublicKey>,
     credentials: Credentials,
 }
 
@@ -240,6 +263,7 @@ fn plan(store: &Store, server: ServerRef) -> Result<Plan, ConnectError> {
         target,
         server_key,
         credentials,
+        repin,
     } = server;
     let (mut party, address) = match target {
         Target::Party(id) => {
@@ -260,6 +284,19 @@ fn plan(store: &Store, server: ServerRef) -> Result<Plan, ConnectError> {
 
     if let Some(named) = server_key {
         match party.as_ref().and_then(|party| party.pin) {
+            // The user chose the named key over the pin: the pin is set
+            // aside, and replaced once the server proved the named key.
+            Some(pin) if repin && !named.is(&pin.key) => {
+                return Ok(Plan {
+                    party,
+                    address,
+                    expected: Some(named),
+                    pinned_at: None,
+                    remember: true,
+                    replaced: Some(pin.key),
+                    credentials,
+                });
+            }
             // The caller vouches for another key than the one on record:
             // one of the two is wrong, and the record is not overruled.
             Some(pin) if !named.is(&pin.key) => {
@@ -286,6 +323,7 @@ fn plan(store: &Store, server: ServerRef) -> Result<Plan, ConnectError> {
         expected: record.map(|pin| NamedKey::Key(pin.key)).or(server_key),
         pinned_at: record.map(|pin| pin.pinned_at),
         remember: true,
+        replaced: None,
         credentials,
     })
 }
@@ -421,13 +459,21 @@ async fn admitted(
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| session.server.server_name.clone());
     let address = plan.address.clone();
+    let replaced = plan.replaced;
     let recorded = shared
         .with_store(move |store, platform| {
             record(store, platform.now(), &plan, &server_key, key, &name)
         })
         .await;
     let party = match recorded {
-        Some(Ok(party)) => party,
+        Some(Ok(party)) => {
+            // The old key is no longer pinned: what the cache kept of its
+            // server goes, as when the list stops pinning it elsewhere.
+            if let (Some(old), Some(disk)) = (replaced, shared.pictures.disk.as_ref()) {
+                disk.remove_server(&ServerFolder::of(&old));
+            }
+            party
+        }
         // A party whose pin could not be written must not look trusted:
         // the session ends before it began. Dropping it closes the
         // connection with `NORMAL`.
@@ -449,7 +495,11 @@ fn record(
 ) -> Result<PartyId, StoreError> {
     let party = match &plan.party {
         Some(party) => {
-            if party.pin.is_none() && plan.remember {
+            if plan.replaced.is_some() {
+                // The user's "Trust the new key", now that the server
+                // proved it.
+                store.repin_party(party.id, server_key, now)?;
+            } else if party.pin.is_none() && plan.remember {
                 store.pin_party(party.id, server_key, now)?;
             }
             if party.address != plan.address

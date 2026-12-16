@@ -3,10 +3,12 @@
 
 use core::time::Duration;
 
-use parties_core::{ConnectionState, DisconnectReason, KeyChange, RequestError, VideoError};
-use parties_identity::JoinLink;
+use parties_core::{
+    ConnectionState, DisconnectReason, KeyChange, NamedKey, RequestError, VideoError,
+};
+use parties_identity::{JoinLink, KeyHash};
 use parties_perm::Permissions;
-use parties_proto::v2::{self, ChannelKind, overwrite::Target};
+use parties_proto::v2::{self, ChannelKind};
 
 use super::super::effect::{
     Answer, Connected, Effect, Outcome, Page, PageKind, PartyRequest, Rows, Then,
@@ -18,8 +20,8 @@ use super::super::text;
 use super::super::view::{JoinLine, PartyPages, ViewState};
 use super::{ask, chat, lookup, show_party, stream_on_show, video};
 use crate::model::{
-    AdminChannel, ChannelId, JoinDialog, JoinHolds, JoinServer, NewJoinCode, Onboarding, PartyId,
-    Prompt, Role, RoleId, RoleKind, RoomId, TrustDialog, TrustKind, View,
+    AdminChannel, ChannelId, CheckedPhrase, JoinDialog, JoinHolds, JoinServer, NewJoinCode,
+    Onboarding, PartyId, Prompt, Role, RoleId, RoleKind, RoomId, TrustDialog, TrustKind, View,
 };
 
 /// The first page of a list.
@@ -140,32 +142,6 @@ fn answered(
             }
             vec![fetch(PageKind::JoinCodes)]
         }
-        (Then::ReplaceCode { old, in_prompt }, Answer::JoinCode(result)) => {
-            let pages = view.admin.pages.entry(party).or_default();
-            let listed = pages.codes_loaded;
-            if let Some(code) = new_code(data, pages, &result, now_ms)
-                && view.front == Some(party)
-            {
-                // The new code takes the place of the one it replaces,
-                // where that one is still shown.
-                match (&mut view.prompt, in_prompt) {
-                    (Some(Prompt::JoinCode(shown)), true) => *shown = code,
-                    (_, false) if view.admin.created.is_some() => view.admin.created = Some(code),
-                    _ => {}
-                }
-            }
-            vec![ask(
-                party,
-                session,
-                PartyRequest::RevokeJoinCode(v2::RevokeJoinCode { join_code_id: old }),
-                "revoke the join code that was replaced",
-                if listed {
-                    Then::Refetch(PageKind::JoinCodes)
-                } else {
-                    Then::Nothing
-                },
-            )]
-        }
         (Then::EditNewRole, Answer::Role(role)) => {
             if view.front == Some(party) {
                 view.admin.role_draft = Some(edited_role(data, &role));
@@ -173,7 +149,7 @@ fn answered(
             }
             Vec::new()
         }
-        (Then::NewChannel { private }, Answer::Channel(channel)) => {
+        (Then::NewChannel, Answer::Channel(channel)) => {
             if view.front == Some(party) {
                 let created = if channel.kind == ChannelKind::Voice as i32 {
                     AdminChannel::Voice(RoomId(channel.id))
@@ -186,26 +162,7 @@ fn answered(
                 view.admin.channel_name.clone_from(&channel.name);
                 view.admin.channel_topic.clone_from(&channel.topic);
             }
-            if !private {
-                return Vec::new();
-            }
-            // Only chosen roles read a private channel: `everyone` does not
-            // see it.
-            vec![ask(
-                party,
-                session,
-                PartyRequest::SetOverwrite(v2::SetOverwrite {
-                    channel_id: channel.id,
-                    base_revision: channel.revision,
-                    overwrite: Some(v2::Overwrite {
-                        target: Some(Target::RoleId(data.everyone_role_id)),
-                        allow: 0,
-                        deny: Permissions::VIEW_CHANNEL.bits(),
-                    }),
-                }),
-                "make the channel private",
-                Then::Nothing,
-            )]
+            Vec::new()
         }
         (Then::KeepStats, Answer::Stats(stats)) => {
             view.admin.pages.entry(party).or_default().stats = Some(stats);
@@ -227,7 +184,7 @@ fn keep_rows(view: &mut ViewState, party: u64, rows: Rows) {
             } else {
                 page.members.iter().map(|member| member.user_id).max()
             };
-            pages.members_loaded = true;
+            (pages.members_loaded, pages.members_refused) = (true, false);
             for member in page.members {
                 pages.members.insert(member.user_id, member);
             }
@@ -235,12 +192,12 @@ fn keep_rows(view: &mut ViewState, party: u64, rows: Rows) {
         Rows::JoinCodes(page) => {
             pages.codes = page.join_codes;
             pages.codes.sort_by_key(|code| core::cmp::Reverse(code.id));
-            pages.codes_loaded = true;
+            (pages.codes_loaded, pages.codes_refused) = (true, false);
         }
         Rows::Bans(page) => {
             pages.bans = page.bans;
             pages.bans.sort_by_key(|ban| core::cmp::Reverse(ban.id));
-            pages.bans_loaded = true;
+            (pages.bans_loaded, pages.bans_refused) = (true, false);
         }
         Rows::Audit { before, page } => {
             if before == 0 {
@@ -255,7 +212,7 @@ fn keep_rows(view: &mut ViewState, party: u64, rows: Rows) {
                 .audit
                 .sort_by_key(|entry| core::cmp::Reverse(entry.id));
             pages.audit_has_older = !page.reached_end;
-            pages.audit_loaded = true;
+            (pages.audit_loaded, pages.audit_refused) = (true, false);
         }
     }
     pages.bound();
@@ -371,6 +328,35 @@ fn joined(view: &mut ViewState, sources: &Sources, result: Connected) -> Vec<Eff
             };
             view.trust = Some(key_changed(address.clone(), address, &change));
         }
+        // The code names another key than the one this device trusts for
+        // the party at its address. Nothing was sent. The user is shown
+        // both and may trust the code's key; the join dialog stays under
+        // the question, to go on with.
+        Connected::CodeNamesNewKey { known, named } => {
+            let dialog = join_dialog(view, sources);
+            let address = match &dialog.holds {
+                JoinHolds::Party { address, .. } => address.clone(),
+                _ => String::new(),
+            };
+            let party_name = sources
+                .client
+                .parties
+                .iter()
+                .find(|party| party.address == address)
+                .map_or_else(|| address.clone(), |party| party.name.clone());
+            view.trust = Some(TrustDialog {
+                party_name,
+                address,
+                kind: TrustKind::NewKeyInCode {
+                    known: known.words().to_string(),
+                    named: match named {
+                        NamedKey::Key(key) => KeyHash::of(&key).to_string(),
+                        NamedKey::Hash(hash) => hash.to_string(),
+                    },
+                },
+            });
+            view.join = Some(dialog);
+        }
         Connected::JoinRequired { name, .. } => {
             let mut dialog = join_dialog(view, sources);
             let admits = matches!(dialog.holds, JoinHolds::Party { admits: true, .. });
@@ -440,6 +426,16 @@ fn connected(view: &mut ViewState, sources: &Sources, party: u64, result: Connec
             view.unreachable.insert(party);
             view.trust = Some(key_changed(name, address, &change));
         }
+        // A party of the list is connected without a code: there is no
+        // code to name another key. Should it come all the same, it is a
+        // connect that failed.
+        Connected::CodeNamesNewKey { .. } => {
+            view.unreachable.insert(party);
+            view.failed(
+                format!("Could not connect to {name}. Its key is not the one this device trusts."),
+                now_ms,
+            );
+        }
         Connected::JoinRequired { .. } => {
             view.unreachable.insert(party);
             view.failed(
@@ -499,15 +495,19 @@ pub fn settle(
         } => {
             match result {
                 Ok(rows) => keep_rows(view, party, rows),
-                // A list the user may not read is empty, not an error.
+                // A list the user may not read is not an error: its page
+                // says so.
                 Err(RequestError::PermissionDenied { .. }) => {
                     let pages = view.admin.pages.entry(party).or_default();
-                    match kind {
-                        PageKind::Members => pages.members_loaded = true,
-                        PageKind::JoinCodes => pages.codes_loaded = true,
-                        PageKind::Bans => pages.bans_loaded = true,
-                        PageKind::Audit => pages.audit_loaded = true,
-                    }
+                    let (loaded, refused) = match kind {
+                        PageKind::Members => {
+                            (&mut pages.members_loaded, &mut pages.members_refused)
+                        }
+                        PageKind::JoinCodes => (&mut pages.codes_loaded, &mut pages.codes_refused),
+                        PageKind::Bans => (&mut pages.bans_loaded, &mut pages.bans_refused),
+                        PageKind::Audit => (&mut pages.audit_loaded, &mut pages.audit_refused),
+                    };
+                    (*loaded, *refused) = (true, true);
                 }
                 Err(error) => {
                     let list = match kind {
@@ -548,6 +548,37 @@ pub fn settle(
             }
             Vec::new()
         }
+        Outcome::PhraseChecked { words, read } => {
+            if let Some(Onboarding::Restore(restore)) = &mut view.onboarding {
+                match read {
+                    // The step shows the key and asks; a phrase edited in
+                    // the meantime is not the one that was read, and
+                    // `found` says nothing for it.
+                    Ok(fingerprint) => {
+                        restore.checked = Some(CheckedPhrase { words, fingerprint });
+                    }
+                    Err(text) => restore.error = Some(text),
+                }
+            }
+            Vec::new()
+        }
+        Outcome::IdentityRemoved(Ok(())) => {
+            // The first run again, as on a device that never had a key.
+            // The parties stay in the list: another identity may join them
+            // with a join code.
+            view.leave_party_view();
+            view.front = None;
+            view.view = View::Home;
+            view.prompt = None;
+            view.trust = None;
+            view.join = None;
+            view.onboarding = Some(super::first_step());
+            Vec::new()
+        }
+        Outcome::IdentityRemoved(Err(text)) => {
+            view.failed(text, now_ms);
+            Vec::new()
+        }
         Outcome::NotSaved(text) => {
             view.failed(text, now_ms);
             Vec::new()
@@ -563,6 +594,11 @@ pub fn settle(
             if view.view == View::Party(PartyId(party)) {
                 view.view = View::Home;
             }
+            Vec::new()
+        }
+        Outcome::LeaveRefused { party, error } => {
+            let doing = format!("leave {}", sources.party_name(party));
+            view.failed(text::refused(&doing, &error), now_ms);
             Vec::new()
         }
         Outcome::Copied { said } => {

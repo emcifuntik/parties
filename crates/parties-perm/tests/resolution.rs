@@ -24,7 +24,6 @@ const MANAGE_MESSAGES: Permissions = Permissions::MANAGE_MESSAGES;
 const PIN: Permissions = Permissions::PIN_MESSAGES;
 const CONNECT: Permissions = Permissions::CONNECT;
 const SPEAK: Permissions = Permissions::SPEAK;
-const VAD: Permissions = Permissions::USE_VOICE_ACTIVITY;
 const PRIORITY: Permissions = Permissions::PRIORITY_SPEAKER;
 const SCREEN: Permissions = Permissions::STREAM_SCREEN;
 const CAMERA: Permissions = Permissions::STREAM_CAMERA;
@@ -63,7 +62,7 @@ struct Roles {
 
 /// What `@everyone` holds in the fixture.
 fn everyone_mask() -> Permissions {
-    VIEW | NICK | SEND | HISTORY | ATTACH | EMBED | REACT | CONNECT | SPEAK | VAD
+    VIEW | NICK | SEND | HISTORY | ATTACH | EMBED | REACT | CONNECT | SPEAK
 }
 
 fn streamer_mask() -> Permissions {
@@ -888,7 +887,7 @@ fn implied_restrictions_through_effective() {
         (
             "Connect denied",
             &[on_everyone(NONE, CONNECT)],
-            base - CONNECT - SPEAK - VAD - SCREEN - CAMERA - MUTE,
+            base - CONNECT - SPEAK - SCREEN - CAMERA - MUTE,
         ),
         (
             "SendMessages denied",
@@ -898,7 +897,7 @@ fn implied_restrictions_through_effective() {
         (
             "an allowed bit does not survive its missing anchor",
             &[on_member(SCREEN | ATTACH, CONNECT | SEND)],
-            base - CONNECT - SPEAK - VAD - SCREEN - CAMERA - MUTE - SEND - ATTACH - EMBED - MENTION,
+            base - CONNECT - SPEAK - SCREEN - CAMERA - MUTE - SEND - ATTACH - EMBED - MENTION,
         ),
     ];
     for &(name, overwrites, expected) in cases {
@@ -1286,7 +1285,7 @@ fn a_speak_grant_lets_a_member_speak_in_one_moderated_channel() {
             timeout: false,
             channel: Some(CHANNEL),
             overwrites: &[on_everyone(NONE, SPEAK | CONNECT)],
-            expect: base - SPEAK - CONNECT - VAD,
+            expect: base - SPEAK - CONNECT,
         },
         Case {
             name: "no ViewChannel, nothing",
@@ -1309,8 +1308,8 @@ fn a_speak_grant_lets_a_member_speak_in_one_moderated_channel() {
             grant: Some(CHANNEL),
             timeout: false,
             channel: Some(CHANNEL),
-            overwrites: &[on_everyone(NONE, SPEAK | VAD | SEND)],
-            expect: base - VAD - SEND - ATTACH - EMBED,
+            overwrites: &[on_everyone(NONE, SPEAK | SEND)],
+            expect: base - SEND - ATTACH - EMBED,
         },
     ];
     for case in cases {

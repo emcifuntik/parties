@@ -113,7 +113,7 @@ catalogue! {
     2, MANAGE_ROLES, "ManageRoles", General, Channel, "Server-wide: create and edit roles below one's own. In a channel: edit its overwrites";
     3, MANAGE_SERVER, "ManageServer", General, Server, "Edit server settings";
     4, VIEW_AUDIT_LOG, "ViewAuditLog", General, Server, "Read the audit log";
-    5, CREATE_JOIN_CODES, "CreateJoinCodes", General, Channel, "Create join codes";
+    5, CREATE_JOIN_CODES, "CreateJoinCodes", General, Server, "Create join codes";
     6, MANAGE_JOIN_CODES, "ManageJoinCodes", General, Server, "List and revoke others' join codes";
     7, KICK_MEMBERS, "KickMembers", General, Server, "Remove a member";
     8, BAN_MEMBERS, "BanMembers", General, Server, "Ban and unban";
@@ -135,7 +135,6 @@ catalogue! {
     // Voice and video
     32, CONNECT, "Connect", VoiceVideo, Channel, "Join the voice channel";
     33, SPEAK, "Speak", VoiceVideo, Channel, "Have one's voice forwarded";
-    34, USE_VOICE_ACTIVITY, "UseVoiceActivity", VoiceVideo, Channel, "Transmit without push-to-talk";
     35, PRIORITY_SPEAKER, "PrioritySpeaker", VoiceVideo, Channel, "Others are attenuated while this member speaks";
     36, STREAM_SCREEN, "StreamScreen", VoiceVideo, Channel, "Publish a screen share and its audio";
     37, STREAM_CAMERA, "StreamCamera", VoiceVideo, Channel, "Publish a camera";
@@ -191,9 +190,26 @@ impl Permissions {
     /// Every permission the catalogue defines.
     pub const KNOWN: Self = Self(mask_of_scope(true) | mask_of_scope(false));
 
-    /// The reserved bits (14 to 15, 25 to 31, 46 to 61). They are stored and
-    /// passed through unchanged.
+    /// The reserved bits (14 to 15, 25 to 31, 34, 46 to 61). They are stored
+    /// and passed through unchanged. Bit 34 was "use voice activity", which
+    /// nothing enforced; it is not given out again.
     pub const RESERVED: Self = Self(Self::ALL.0 & !Self::KNOWN.0);
+
+    /// The defined permissions of features that are planned and not built
+    /// yet (`docs/rust-rewrite/09-feature-parity.md`): `ManageExpressions`
+    /// (custom emoji), `ApproveMembers` (the join policy "approval"),
+    /// `EmbedLinks` (link previews), `PrioritySpeaker`, `RequestToSpeak`
+    /// (moderated channels) and `SetChannelStatus` (the status line of a
+    /// voice channel). Nothing reads them yet: a role editor does not offer
+    /// them, and a role keeps what it holds of them.
+    pub const PLANNED: Self = Self(
+        Self::MANAGE_EXPRESSIONS.0
+            | Self::APPROVE_MEMBERS.0
+            | Self::EMBED_LINKS.0
+            | Self::PRIORITY_SPEAKER.0
+            | Self::REQUEST_TO_SPEAK.0
+            | Self::SET_CHANNEL_STATUS.0,
+    );
 
     /// The permissions of scope **S**. Channel overwrites cannot grant or
     /// remove them.

@@ -62,14 +62,14 @@ streams. Where one of them conflicts with an older rule, it is listed.
 - **Where:** `crates/parties-identity/src/phrase.rs:696-711` (here); `crates/parties-ui/src/live/driver.rs:1887-1897`; `crates/parties-store/src/identity.rs:664` (`remove_identity` has no caller).
 - **Conflict:** a 2.0 phrase with two words swapped fails its checksum and is then read as a 1.x phrase: another key, stored and reported as "restored". The window takes the first reading and cannot remove or replace an identity.
 - **Decision:** after parsing, the window shows the fingerprint and which kind of phrase it was read as, and asks; with two readings it asks which. Settings gets "Use another identity".
-- **Checked:** here. **State:** the second reading is withdrawn by D-37: a 1.x phrase is no longer read, so a 2.0 phrase with two words swapped is refused by its checksum. Open: the window cannot remove or replace an identity ("Use another identity").
+- **Checked:** here. **State:** fixed. The second reading is withdrawn by D-37: a 1.x phrase is no longer read, so a 2.0 phrase with two words swapped is refused by its checksum, except for the one swap in sixteen the checksum lets through. "Restore" therefore shows the fingerprint of the key the words make and stores it only on a second press; Settings, Keys has "Use another identity", which asks first and says what is lost.
 
 ### C-5. An identity whose secret is missing from the keystore is a dead end
 
 - **Where:** `crates/parties-core/src/session/link.rs:288-296`; `crates/parties-ui/src/live/text.rs:119-121,183-185`; `live/view.rs:587`; `crates/parties-store/src/identity.rs:748` (`restore_secret` has no caller).
 - **Conflict:** the data directory is copied to another computer, or the system credential is gone: every connect fails with "Your key could not be read from this device's keystore", "Show recovery phrase" says there is none, and no screen takes the phrase again.
 - **Decision:** a missing secret opens "Enter your recovery phrase", which calls `restore_secret`; "Use another identity" (C-4) is beside it.
-- **Checked:** twice. **State:** open.
+- **Checked:** twice. **State:** fixed. The step opens at the start when the keystore has no entry for the key on record; the phrase of another key is refused and the step says so.
 
 ### C-6. One key on every device, and no way to shut one device out
 
@@ -85,7 +85,7 @@ streams. Where one of them conflicts with an older rule, it is listed.
 - **Where:** `04-connection-security.md:165-180`; `12-decisions.md` Q17; `crates/parties-core/src/connect.rs:245-254`; `crates/parties-store/src/parties.rs:588` (`repin_party` has no caller; here); `crates/parties-ui/src/components/trust_dialog.rs:5-8,371-385`; `apps/parties-serverd/src/data_dir.rs:247-252` (a missing `identity.key` is replaced by a new one, also beside an existing database).
 - **Conflict:** the operator restores a backup onto a new disk: the backup holds the database only, the server makes itself a new key without a word, and every member is locked out for good. A new join code is refused ("names another key than the one you trust"), the dialog has one button, "Disconnect", and the card cannot be removed (C-10).
 - **Decision:** the server refuses to start with a database and no key file unless a flag says so, and the backup holds the key. A join code pasted on purpose whose key differs from the pinned one offers "Trust the new key" after showing both fingerprints; a plain reconnect never does. This closes Q17.
-- **Checked:** here. **State:** open. The server's half is replaced by D-38: the key is in the database, so a backup holds it and a restore cannot lose it, and the refusal and `--new-identity` are gone. The client's half ("Trust the new key") is not done.
+- **Checked:** here. **State:** fixed. The server's half is replaced by D-38: the key is in the database, so a backup holds it and a restore cannot lose it, and the refusal and `--new-identity` are gone. The client's half is built: a pasted join code whose key differs from the pin shows both and offers "Trust the new key"; the pin is replaced once the server proved the code's key (`ServerRef::replacing_pin`). A reconnect never offers it, and its dialog says that a new join code from the owner is the way back.
 
 ### C-8. A join code outlives the rights of whoever made it
 
@@ -105,7 +105,7 @@ streams. Where one of them conflicts with an older rule, it is listed.
 - **Where:** `crates/parties-ui/src/live/route/mod.rs:766-777`; `live/driver.rs:2013-2046`; `crates/parties-server/src/world/admission.rs:273-276`; `components/home.rs:296-375`; `07-server-management.md:355`; `09-feature-parity.md:105`.
 - **Conflict:** the text says "You will need a new join code to come back"; the member stays on the server with roles and name, and is let back in without a credential. A party that cannot be connected (banned, gone, key changed) stays on Home for ever, and an owner can never remove their card. "Delete their account" is a launch feature with no request.
 - **Decision:** a `LeaveServer` request ends the membership as a kick does (messages stay). Every card on Home, connected or not, has "Remove from this device". "Export their messages" moves to "Soon".
-- **Checked:** twice. **State:** open.
+- **Checked:** twice. **State:** fixed. `LeaveServer` ends the membership as a kick does (roles, seats, sessions and unused join codes go; messages stay; audited as `MEMBER_LEFT` with the reason of the request); the owner cannot leave. Every card on Home has "Remove from this device". "Export their messages" is "Soon" in `09`.
 
 ### C-11. The owner's join code is written to the log
 
@@ -192,14 +192,14 @@ streams. Where one of them conflicts with an older rule, it is listed.
 - **Where:** `05-permissions-and-roles.md:74-75,82,114`; `crates/parties-server/src/gate.rs:379`; `crates/parties-perm/src/permissions.rs:123-149`; `crates/parties-ui/src/model/permission_copy.rs:117-266`.
 - **Conflict:** `CreateJoinCodes` is documented per channel and checked for the server. Seven bits (`MANAGE_EXPRESSIONS`, `APPROVE_MEMBERS`, `EMBED_LINKS`, `USE_VOICE_ACTIVITY`, `PRIORITY_SPEAKER`, `REQUEST_TO_SPEAK`, `SET_CHANNEL_STATUS`) and the AFK settings are saved, shown as changed and read by nothing: an admin denies "Use voice activity" to force push to talk and nothing changes.
 - **Decision:** `CreateJoinCodes` is of the server in the catalogue. The seven bits are hidden in the editors and the AFK settings answer "unsupported" until each is built; `09` marks them "Soon". `SET_CHANNEL_STATUS` stays reserved for D-35.
-- **Checked:** twice. **State:** open.
+- **Checked:** twice. **State:** fixed. `CreateJoinCodes` is of the server. `UseVoiceActivity` (bit 34) is removed and reserved, as nothing could enforce it; the AFK settings are removed from the protocol, the server, the window and `partiesctl`. The other six bits are hidden from the editors (`Permissions::PLANNED`) and kept in a role; `09` marks their features "Soon". `SetChannelStatus` is one of them.
 
 ### C-24. "Private channel" is public first
 
 - **Where:** `crates/parties-ui/src/live/route/settle.rs:176-208`; `crates/parties-server/src/gate.rs:205,207`.
 - **Conflict:** the channel is created, then hidden by a second request under another permission. With "Manage channels" only, or a connection lost between the two, it stays public; a creator who is no administrator hides it from themself.
 - **Decision:** `CreateChannel` carries the overwrites: one transaction, one permission, the creator's own role allowed.
-- **Checked:** twice. **State:** open.
+- **Checked:** twice. **State:** fixed. `CreateChannel` carries the overwrites; the window sends the private channel's in it.
 
 ## 5. The client
 
@@ -236,20 +236,20 @@ streams. Where one of them conflicts with an older rule, it is listed.
 - **Where:** `crates/parties-ui/src/live/route/settle.rs:143-167`; `live/route/admin.rs:637-643`; `crates/parties-server/src/world/server.rs:378-390`.
 - **Conflict:** a code is made with defaults at once; choosing a role or a lifetime makes a second and revokes the first, which may already be copied. With a cap of one code, a code with a role can never be made.
 - **Decision:** role, lifetime and note are asked first; one `CreateJoinCode`.
-- **Checked:** twice. **State:** open.
+- **Checked:** twice. **State:** fixed. The dialog and the Join codes page ask role, lifetime and note, and "Create code" sends one `CreateJoinCode`; nothing is revoked. The lifetime list follows the server's maximum.
 
 ### C-30. "Default channel" lists voice rooms and is a text channel
 
 - **Where:** `crates/parties-ui/src/live/lists.rs:298-309`; `crates/parties-server/src/world/mod.rs:1413-1418`.
 - **Decision:** the list shows text channels, and the setting reads "Where the party says who joined".
-- **Checked:** twice. **State:** open.
+- **Checked:** twice. **State:** fixed.
 
 ### C-31. Party settings show every page and action to every member
 
 - **Where:** `crates/parties-ui/src/components/party_settings.rs:425-427`; `live/route/settle.rs:496-505`; `live/project/party.rs:397-404`.
 - **Conflict:** a member opens Bans or Audit log and reads "nothing", as if there were none. A moderator without "Ban" sees "Ban" on every card and is refused after confirming.
 - **Decision:** pages and buttons follow the permission and rank the session mirrors; a refused list says "You may not see this".
-- **Checked:** twice. **State:** open.
+- **Checked:** twice. **State:** fixed. Pages, menu rows and buttons follow the mirrored permissions and rank (no action on the owner, oneself, or an equal or higher rank); a list the party refused says "You may not see this".
 
 ### C-32. "Screen sharing defaults" changes the share that is running
 
@@ -282,7 +282,7 @@ Each read once by the reviewing pass; all decided as written.
 - A shortcut cannot be unset, and two actions can share a chord.
 - Timeout, move, server deafen, and a ban with a reason or a duration have no control in the window.
 
-Fixed in the client: the popped-out stream stays; the draft, the answer and the mentions are kept per channel, the attached files while the engine keeps the chat open (eight chats); the share grid lists every source and scrolls; frame rates above the limit are marked in their lists and the bitrate says the limit; a shortcut can be unset, and a chord another action has is asked about. The rest is open.
+Fixed in the client: the description limit is `MAX_DESCRIPTION_CHARS` of `parties-proto` (1024); the lifetime list of a code follows the server's maximum; the reason of a kick or ban is shown to the member removed; the popped-out stream stays; the draft, the answer and the mentions are kept per channel, the attached files while the engine keeps the chat open (eight chats); the share grid lists every source and scrolls; frame rates above the limit are marked in their lists and the bitrate says the limit; a shortcut can be unset, and a chord another action has is asked about. The rest is open.
 
 ## 6. The decisions of 2026-12-16 against older rules
 
@@ -315,23 +315,24 @@ Fixed in the client: the popped-out stream stays; the draft, the answer and the 
 
 ## 7. Statements an owner's decision has overtaken
 
-To be corrected with the fixes above; no decision is needed.
+To be corrected with the fixes above; no decision is needed. **State** says
+whether the place was corrected; line numbers are those after the
+correction.
 
-| Place | Says | Overtaken by |
-| --- | --- | --- |
-| `05-permissions-and-roles.md:543` | "Owner, claimed with a one-time token" | D-34 |
-| `07-server-management.md:340` | step A "ownership claim" | D-34 |
-| `10-migration-plan.md:250-251` | "the claim flow is skipped when an owner was imported" | D-34; the line went with the import (D-37) |
-| `13-profiles-access-and-hardware-keys.md:523,540` | "after claiming a server"; "address or link, join code, trust the server's key" | D-34 |
-| `08-client-design.md:443-460,903-921,1205-1209,1284-1285` | an address typed by the user; the ten boxes of the join code; an unverified answer | D-34 |
-| `08-client-design.md:1242-1245` | "screens, windows and cameras in tabs" | the camera is its own stream |
-| `README.md:150,156`; `09-feature-parity.md:26,177` | "join links"; "the server remembers its fingerprint" | D-34 |
-| `04-connection-security.md:182-183` | a moved server "keeps its identity" | D-34 |
-| `06-server-design.md:433`; `07-server-management.md:113` | statistics from `ListSessions` | D-30 |
-| `06-server-design.md:311` | `join_requests` among the tables | not built (C-9) |
-| `02-architecture.md:226` | the bootstrap file holds three settings | D-34 |
-| `crates/parties-ui/src/live/mod.rs:150-152,488-497` | the ownership claim; an address field | D-34 |
-
+| Place | Says | Overtaken by | State |
+| --- | --- | --- | --- |
+| `05-permissions-and-roles.md:532` | "Owner, claimed with a one-time token" | D-34 | corrected |
+| `07-server-management.md:361` | step A "ownership claim" | D-34 | corrected |
+| `10-migration-plan.md` | "the claim flow is skipped when an owner was imported" | D-34; the line went with the import (D-37) | corrected: the line is gone |
+| `13-profiles-access-and-hardware-keys.md:583,600` | "after claiming a server"; "address or link, join code, trust the server's key" | D-34 | corrected |
+| `08-client-design.md` section 6.4 and the Glass frames of section 6 | an address typed by the user; the ten boxes of the join code; an unverified answer | D-34 | corrected |
+| `08-client-design.md:1354` | "screens, windows and cameras in tabs" | the camera is its own stream | open |
+| `README.md:151,157`; `09-feature-parity.md:26` | "join links"; "the server remembers its fingerprint" | D-34 | corrected |
+| `04-connection-security.md:197` | a moved server "keeps its identity" | D-34 | corrected: it does, through a join code with the new address |
+| `06-server-design.md:489`; `07-server-management.md:124` | statistics from `ListSessions` | D-30 | open |
+| `06-server-design.md:333` | `join_requests` among the tables | not built (C-9) | open |
+| `02-target-architecture.md:227` | the bootstrap file holds three settings | D-34 | open |
+| `crates/parties-ui/src/live/mod.rs` (the module documentation) | the ownership claim; an address field | D-34 | corrected |
 ## 8. What the review did not cover
 
 - No signer for hardware keys or passkeys exists and no PIN is asked anywhere, so "losing the hardware key" and "forgetting the PIN" were judged from the server's key rules and the stubs only. `apps/parties-desktop/src/keystore_file.rs` and `parties-identity/src/passkey.rs` were not read.

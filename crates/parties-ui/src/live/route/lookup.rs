@@ -27,14 +27,14 @@
 //!   text it held before is asked about again.
 //!
 //! What an answer is worth is the engine's to say (`parties_core::query`).
-//! A join code names the party's key by a hash, and an answer does not
-//! carry the key that signed it: the hash cannot check the signature. So
-//! for the code of a party that is not saved nobody vouches for the
-//! answer, and the line says only that a server answers at the address:
-//! no name, no count ([`JoinServer::Answers`]). At the address of a saved
-//! party the engine checks the answer against the party's pin: then the
-//! party's name is shown, and how many are there, and an answer the pin
-//! did not sign is "No party with this key answers at this address". The
+//! A join code names the party's key by a hash, and an answer names the
+//! key it is signed with: the engine takes the answer when that key has
+//! the hash of the code and the signature holds under it (at the address
+//! of a saved party, when the party's pin signed it). Then the party's
+//! name is shown, and how many are there. An answer of another key, or
+//! with a signature that does not hold, is shown as nothing but that a
+//! server answers at the address ([`JoinServer::Answers`]), and nothing
+//! answering is "No party with this key answers at this address". The
 //! answer is not stored and pins nothing, and "Join" does the same
 //! whatever the line says: the server must present a key with the hash of
 //! the code before anything is sent to it.
@@ -156,10 +156,11 @@ pub(super) fn looked(view: &mut ViewState, address: String, found: Looked) {
     let admits = matches!(dialog.holds, JoinHolds::Party { admits: true, .. });
     dialog.server = match found {
         Looked::Looking => JoinServer::Looking,
-        // The engine says whether a key the client has pinned for that
-        // address signed the answer. One that nobody vouches for says
-        // that somebody is there, and nothing else of it is shown.
+        // The engine took the answer only if the key the code names
+        // signed it. One that nobody vouches for says that somebody is
+        // there, and nothing else of it is shown.
         Looked::Found(answer) if !answer.verified => JoinServer::Answers,
+        Looked::OtherKey => JoinServer::Answers,
         Looked::Found(answer) => {
             let told = answer.details;
             JoinServer::Found {

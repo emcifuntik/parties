@@ -733,16 +733,20 @@ fn query_info() -> impl Strategy<Value = QueryInfo> {
         any::<[u16; 2]>(),
         any::<[u32; 2]>(),
         vec(any::<char>(), 0..=64),
+        any::<[u8; 32]>(),
     )
-        .prop_map(|(flags, major, minors, counts, name)| QueryInfo {
-            flags: QueryFlags::from_bits_truncate(flags),
-            protocol_major: major,
-            protocol_minor_min: minors[0],
-            protocol_minor_max: minors[1],
-            users: counts[0],
-            capacity: counts[1],
-            name: name.into_iter().collect(),
-        })
+        .prop_map(
+            |(flags, major, minors, counts, name, server_key)| QueryInfo {
+                server_key,
+                flags: QueryFlags::from_bits_truncate(flags),
+                protocol_major: major,
+                protocol_minor_min: minors[0],
+                protocol_minor_max: minors[1],
+                users: counts[0],
+                capacity: counts[1],
+                name: name.into_iter().collect(),
+            },
+        )
 }
 
 proptest! {

@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 
 use parties_core::limits::{ADDRESS_STAGGER, MAX_ADDRESSES_PER_NAME};
 use parties_core::{
-    Connect, ConnectError, EngineConfig, QueryFailure, QueryPolicy, Resolver, ServerRef,
+    Connect, ConnectError, EngineConfig, NamedKey, QueryFailure, QueryPolicy, Resolver, ServerRef,
 };
 use parties_identity::Host;
 use parties_proto::codes::CloseCode;
@@ -436,7 +436,8 @@ async fn the_query_answers_through_the_second_address() {
     );
     let mut lookups = asker.engine.queries().lookups();
     let key = peer.public_key();
-    let asking = tokio::spawn(async move { lookups.ask(named(port), Some(key)).await });
+    let asking =
+        tokio::spawn(async move { lookups.ask(named(port), Some(NamedKey::Key(key))).await });
     let asked = peer.asked().await;
     peer.answer(&asked, &info("Friday Night", 5)).await;
     let answer = soon(asking)
@@ -461,7 +462,8 @@ async fn the_query_answers_through_the_second_address_the_other_way_round() {
     );
     let mut lookups = asker.engine.queries().lookups();
     let key = peer.public_key();
-    let asking = tokio::spawn(async move { lookups.ask(named(port), Some(key)).await });
+    let asking =
+        tokio::spawn(async move { lookups.ask(named(port), Some(NamedKey::Key(key))).await });
     let asked = peer.asked().await;
     peer.answer(&asked, &info("Friday Night", 5)).await;
     let answer = soon(asking)
@@ -479,7 +481,8 @@ async fn with_a_key_only_its_answer_counts_from_whichever_address() {
     let mut lookups = asker.engine.queries().lookups();
     let key = right.public_key();
     let port = right.address.port();
-    let asking = tokio::spawn(async move { lookups.ask(named(port), Some(key)).await });
+    let asking =
+        tokio::spawn(async move { lookups.ask(named(port), Some(NamedKey::Key(key))).await });
     // The first address answers at once, signed with its own key.
     let asked = hostile.asked().await;
     hostile.answer(&asked, &info("Not The Party", 1)).await;
@@ -497,7 +500,8 @@ async fn with_a_key_only_its_answer_counts_from_whichever_address() {
     let asker = query_client(vec![hostile.address], Duration::from_millis(400));
     let mut lookups = asker.engine.queries().lookups();
     let port = hostile.address.port();
-    let asking = tokio::spawn(async move { lookups.ask(named(port), Some(key)).await });
+    let asking =
+        tokio::spawn(async move { lookups.ask(named(port), Some(NamedKey::Key(key))).await });
     let asked = hostile.asked().await;
     hostile.answer(&asked, &info("Not The Party", 1)).await;
     assert_eq!(
@@ -586,7 +590,8 @@ async fn nothing_is_sent_to_an_address_that_names_no_single_host() {
     let asker = query_client(addresses, Duration::from_secs(2));
     let mut lookups = asker.engine.queries().lookups();
     let key = peer.public_key();
-    let asking = tokio::spawn(async move { lookups.ask(named(port), Some(key)).await });
+    let asking =
+        tokio::spawn(async move { lookups.ask(named(port), Some(NamedKey::Key(key))).await });
     let asked = peer.asked().await;
     peer.answer(&asked, &info("Friday Night", 5)).await;
     assert!(soon(asking).await.expect("the query ends").is_ok());

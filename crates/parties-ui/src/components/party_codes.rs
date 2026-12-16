@@ -393,32 +393,100 @@ fn new_code_panel(
     )
     .flex(1.0)
     .height(FIELD);
+    let fields = Row::new()
+        .width(FILL)
+        .height(FIELD)
+        .spacing(10.0)
+        .child(role)
+        .child(expires);
+    let labels = Row::new()
+        .width(FILL)
+        .height(16.0)
+        .spacing(10.0)
+        .child(Row::new().flex(1.0).child(field_label(tokens, "Role")))
+        .child(Row::new().flex(1.0).child(field_label(tokens, "Expires")));
+    let note_box = surfaced!(
+        Row::new()
+            .id("new-code-note")
+            .width(FILL)
+            .height(FIELD)
+            .padding_horizontal(12.0)
+            .align_items(Alignment::Center),
+        tokens.field
+    );
+    let heading = Row::new()
+        .width(FILL)
+        .height(24.0)
+        .spacing(9.0)
+        .align_items(Alignment::Center)
+        .child(icon(Icon::CheckCircle, 17.0, tokens.accent))
+        .child(text(TextRole::HeadingPage, tokens.text, "New join code"))
+        .child(Spacer::new().flex(1.0))
+        .child(
+            icon_button(
+                Icon::Close,
+                13.0,
+                tokens.text_muted,
+                (28.0, 28.0),
+                RADIUS_CHIP,
+                tokens.row_hover.fill,
+            )
+            .id("new-code-close")
+            .on_click(model.admin(AdminCommand::CloseNewJoinCode)),
+        );
+
+    // Before it is made: who it is for and how long it lives, and the
+    // button that makes it. Nothing is sent before.
+    if !created.is_made() {
+        let content = Tall::new()
+            .push(heading, 24.0)
+            .gap(11.0)
+            .push(
+                paragraph(
+                    TextRole::Caption,
+                    tokens.text_secondary,
+                    "Choose who it is for. It is made when you press Create code.",
+                )
+                .id("new-code-hint")
+                .width(FILL)
+                .height(32.0),
+                32.0,
+            )
+            .gap(17.0)
+            .push(labels, 16.0)
+            .gap(9.0)
+            .push(fields, FIELD)
+            .gap(12.0)
+            .push(field_label(tokens, "Note"), 16.0)
+            .gap(9.0)
+            .push(
+                note_box.child(
+                    text_input(
+                        TextRole::Body,
+                        tokens.text,
+                        tokens.text_muted,
+                        model.admin_texts().code_note.clone(),
+                    )
+                    .placeholder("Who this code is for")
+                    .caret_color(tokens.accent)
+                    .selection_color(tokens.accent_line)
+                    .flex(1.0),
+                ),
+                FIELD,
+            )
+            .gap(20.0)
+            .push(
+                primary_button(tokens, "new-code-make", None, "Create code")
+                    .width(FILL)
+                    .on_click(model.admin(AdminCommand::MakeJoinCode)),
+                40.0,
+            );
+        return panel(tokens, content);
+    }
 
     let content = Tall::new()
         .gap(2.0)
-        .push(
-            Row::new()
-                .width(FILL)
-                .height(24.0)
-                .spacing(9.0)
-                .align_items(Alignment::Center)
-                .child(icon(Icon::CheckCircle, 17.0, tokens.accent))
-                .child(text(TextRole::HeadingPage, tokens.text, "New join code"))
-                .child(Spacer::new().flex(1.0))
-                .child(
-                    icon_button(
-                        Icon::Close,
-                        13.0,
-                        tokens.text_muted,
-                        (28.0, 28.0),
-                        RADIUS_CHIP,
-                        tokens.row_hover.fill,
-                    )
-                    .id("new-code-close")
-                    .on_click(model.admin(AdminCommand::CloseNewJoinCode)),
-                ),
-            24.0,
-        )
+        .push(heading, 24.0)
         .gap(11.0)
         .push(
             paragraph(
@@ -499,50 +567,19 @@ fn new_code_panel(
             16.0,
         )
         .gap(12.0)
-        .push(
-            Row::new()
-                .width(FILL)
-                .height(16.0)
-                .spacing(10.0)
-                .child(Row::new().flex(1.0).child(field_label(tokens, "Role")))
-                .child(Row::new().flex(1.0).child(field_label(tokens, "Expires"))),
-            16.0,
-        )
+        .push(labels, 16.0)
         .gap(9.0)
-        .push(
-            Row::new()
-                .width(FILL)
-                .height(FIELD)
-                .spacing(10.0)
-                .child(role)
-                .child(expires),
-            FIELD,
-        )
+        .push(fields, FIELD)
         .gap(12.0)
         .push(field_label(tokens, "Note"), 16.0)
         .gap(9.0)
+        // The note it was made with: a code cannot be changed.
         .push(
-            surfaced!(
-                Row::new()
-                    .id("new-code-note")
-                    .width(FILL)
-                    .height(FIELD)
-                    .padding_horizontal(12.0)
-                    .align_items(Alignment::Center),
-                tokens.field
-            )
-            .child(
-                text_input(
-                    TextRole::Body,
-                    tokens.text,
-                    tokens.text_muted,
-                    model.admin_texts().code_note.clone(),
-                )
-                .placeholder("Who this code is for")
-                .caret_color(tokens.accent)
-                .selection_color(tokens.accent_line)
-                .flex(1.0),
-            ),
+            note_box.child(if created.note.is_empty() {
+                text(TextRole::Body, tokens.text_muted, "No note")
+            } else {
+                text(TextRole::Body, tokens.text, &created.note)
+            }),
             FIELD,
         )
         .gap(20.0)
@@ -560,6 +597,11 @@ fn new_code_panel(
             16.0,
         );
 
+    panel(tokens, content)
+}
+
+/// The glass of the panel of a new code around `content`.
+fn panel(tokens: &Tokens, content: Tall) -> Stack {
     let (column, height) = content.finish();
     glass(
         &tokens.panel_reading,

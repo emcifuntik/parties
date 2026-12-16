@@ -1,6 +1,7 @@
 //! The small dialogs in the fixture core: what opens one, and what going
 //! through with one does.
 
+use super::code_draft;
 use super::{
     super::leave_room, AdminCore, ban_member, delete_role, log, lowest_role, remove_member,
     role_name,
@@ -17,17 +18,8 @@ impl AdminCore {
     /// Opens the dialog `command` asks for.
     pub(in crate::fixtures::core) fn ask(&mut self, state: &mut ShellState, command: Command) {
         state.prompt = match command {
-            // The code is in the list of the Join codes page from now on;
-            // its full text is in the dialog and nowhere else.
-            Command::CreatePartyJoinCode => {
-                self.create_code(state);
-                state
-                    .party_admin
-                    .join_codes
-                    .created
-                    .take()
-                    .map(Prompt::JoinCode)
-            }
+            // The dialog asks what the code is to be; nothing is made yet.
+            Command::CreatePartyJoinCode => Some(Prompt::JoinCode(code_draft(state))),
             Command::AskCreateChannel { voice } => {
                 Some(Prompt::CreateChannel(CreateChannel::new(voice)))
             }
@@ -48,15 +40,17 @@ impl AdminCore {
                 };
                 confirm(ConfirmAction::DeleteChannel(channel), title, body, "Delete")
             }),
-            // An owner cannot leave a party.
-            Command::AskLeaveParty => (!state.party.owned).then(|| {
-                confirm(
-                    ConfirmAction::LeaveParty,
-                    format!("Leave {}?", state.party.name),
-                    "You will need a new join code to come back. What you wrote stays.",
-                    "Leave",
-                )
-            }),
+            // An owner cannot leave a party. The fixture's party can always
+            // be reached.
+            Command::AskLeaveParty => {
+                (!state.party.owned).then(|| Prompt::Confirm(Confirm::leave(&state.party.name)))
+            }
+            Command::AskForgetParty(party) => state
+                .home
+                .parties
+                .iter()
+                .find(|card| card.id == party)
+                .map(|card| Prompt::Confirm(Confirm::forget(party, &card.name))),
             _ => return,
         };
     }
@@ -88,6 +82,18 @@ impl AdminCore {
                 }
                 None
             }
+            // The code is in the list of the Join codes page from now on;
+            // its full text is in the dialog and nowhere else.
+            Prompt::JoinCode(draft) if !draft.is_made() => {
+                self.create_code(state, &draft);
+                state.prompt = state
+                    .party_admin
+                    .join_codes
+                    .created
+                    .take()
+                    .map(Prompt::JoinCode);
+                None
+            }
             // The code was shown; closing the dialog is all that is left.
             Prompt::JoinCode(_) | Prompt::JoinQr(_) => None,
             Prompt::Pick(picker) => {
@@ -101,6 +107,19 @@ impl AdminCore {
             Prompt::Confirm(confirm) => match confirm.action {
                 ConfirmAction::LeaveParty => {
                     leave_party(state);
+                    None
+                }
+                ConfirmAction::RemoveIdentity => {
+                    state.onboarding = Some(crate::fixtures::core::first_step());
+                    None
+                }
+                ConfirmAction::ForgetParty(party) => {
+                    if state.switcher.connected == Some(party) {
+                        leave_party(state);
+                    } else {
+                        state.switcher.parties.retain(|tab| tab.id != party);
+                        state.home.parties.retain(|card| card.id != party);
+                    }
                     None
                 }
                 ConfirmAction::Kick(user) => {

@@ -16,7 +16,7 @@ const PINNED: &[(&str, Permissions, u8, u64, PermissionGroup, PermissionScope)] 
     ("ManageRoles",        Permissions::MANAGE_ROLES,          2, 0x0000_0000_0000_0004, General,    Channel),
     ("ManageServer",       Permissions::MANAGE_SERVER,         3, 0x0000_0000_0000_0008, General,    Server),
     ("ViewAuditLog",       Permissions::VIEW_AUDIT_LOG,        4, 0x0000_0000_0000_0010, General,    Server),
-    ("CreateJoinCodes",    Permissions::CREATE_JOIN_CODES,     5, 0x0000_0000_0000_0020, General,    Channel),
+    ("CreateJoinCodes",    Permissions::CREATE_JOIN_CODES,     5, 0x0000_0000_0000_0020, General,    Server),
     ("ManageJoinCodes",    Permissions::MANAGE_JOIN_CODES,     6, 0x0000_0000_0000_0040, General,    Server),
     ("KickMembers",        Permissions::KICK_MEMBERS,          7, 0x0000_0000_0000_0080, General,    Server),
     ("BanMembers",         Permissions::BAN_MEMBERS,           8, 0x0000_0000_0000_0100, General,    Server),
@@ -36,7 +36,6 @@ const PINNED: &[(&str, Permissions, u8, u64, PermissionGroup, PermissionScope)] 
     ("BypassSlowMode",     Permissions::BYPASS_SLOW_MODE,     24, 0x0000_0000_0100_0000, Text,       Channel),
     ("Connect",            Permissions::CONNECT,              32, 0x0000_0001_0000_0000, VoiceVideo, Channel),
     ("Speak",              Permissions::SPEAK,                33, 0x0000_0002_0000_0000, VoiceVideo, Channel),
-    ("UseVoiceActivity",   Permissions::USE_VOICE_ACTIVITY,   34, 0x0000_0004_0000_0000, VoiceVideo, Channel),
     ("PrioritySpeaker",    Permissions::PRIORITY_SPEAKER,     35, 0x0000_0008_0000_0000, VoiceVideo, Channel),
     ("StreamScreen",       Permissions::STREAM_SCREEN,        36, 0x0000_0010_0000_0000, VoiceVideo, Channel),
     ("StreamCamera",       Permissions::STREAM_CAMERA,        37, 0x0000_0020_0000_0000, VoiceVideo, Channel),
@@ -53,7 +52,7 @@ const PINNED: &[(&str, Permissions, u8, u64, PermissionGroup, PermissionScope)] 
 
 #[test]
 fn every_bit_value_is_pinned() {
-    assert_eq!(PINNED.len(), 38);
+    assert_eq!(PINNED.len(), 37);
     assert_eq!(
         CATALOGUE.len(),
         PINNED.len(),
@@ -110,18 +109,22 @@ fn catalogue_is_sorted_and_unambiguous() {
 fn derived_masks_are_pinned() {
     assert_eq!(Permissions::EMPTY.bits(), 0);
     assert_eq!(Permissions::ALL.bits(), 0x7FFF_FFFF_FFFF_FFFF);
-    assert_eq!(Permissions::KNOWN.bits(), 0x4000_3FFF_01FF_3FFF);
-    assert_eq!(Permissions::RESERVED.bits(), 0x3FFF_C000_FE00_C000);
-    assert_eq!(Permissions::SERVER_SCOPE.bits(), 0x4000_0000_0000_3FD8);
-    assert_eq!(Permissions::CHANNEL_SCOPE.bits(), 0x0000_3FFF_01FF_0027);
+    assert_eq!(Permissions::KNOWN.bits(), 0x4000_3FFB_01FF_3FFF);
+    assert_eq!(Permissions::RESERVED.bits(), 0x3FFF_C004_FE00_C000);
+    assert_eq!(Permissions::SERVER_SCOPE.bits(), 0x4000_0000_0000_3FF8);
+    assert_eq!(Permissions::CHANNEL_SCOPE.bits(), 0x0000_3FFB_01FF_0007);
     assert_eq!(Permissions::GENERAL.bits(), 0x0000_0000_0000_3FFF);
     assert_eq!(Permissions::TEXT.bits(), 0x0000_0000_01FF_0000);
-    assert_eq!(Permissions::VOICE_VIDEO.bits(), 0x0000_3FFF_0000_0000);
+    assert_eq!(Permissions::VOICE_VIDEO.bits(), 0x0000_3FFB_0000_0000);
     assert_eq!(
         Permissions::REQUIRES_SEND_MESSAGES.bits(),
         0x0000_0000_002C_0000
     );
     assert_eq!(Permissions::KEPT_IN_TIMEOUT.bits(), 0x0000_0000_0002_0001);
+    // ManageExpressions, ApproveMembers, EmbedLinks, PrioritySpeaker,
+    // RequestToSpeak, SetChannelStatus: defined, and not offered yet.
+    assert_eq!(Permissions::PLANNED.bits(), 0x0000_3008_0008_3000);
+    assert!(Permissions::KNOWN.contains(Permissions::PLANNED));
 }
 
 #[test]
@@ -160,7 +163,8 @@ fn groups_cover_the_catalogue() {
 
 #[test]
 fn reserved_bits_are_exactly_the_documented_ranges() {
-    let documented = (14..=15).chain(25..=31).chain(46..=61);
+    // Bit 34 was "use voice activity", which nothing enforced.
+    let documented = (14..=15).chain(25..=31).chain(34..=34).chain(46..=61);
     let reserved = documented.fold(0u64, |mask, bit| mask | 1u64 << bit);
     assert_eq!(Permissions::RESERVED.bits(), reserved);
     for bit in 0..63 {

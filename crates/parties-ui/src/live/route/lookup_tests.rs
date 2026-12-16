@@ -280,14 +280,19 @@ fn the_line_goes_from_looking_to_found_and_says_what_the_party_told() {
     assert_eq!(shown.join.expect("the dialog").server, found);
 }
 
-/// A join code names its key by a hash, which no signature can be checked
-/// against. What somebody at the address of the code says when no pinned
-/// key signed it is nobody's word: the line says that a server answers,
-/// and shows neither the name nor the count it was told.
+/// What somebody at the address of the code says when the key the code
+/// names did not sign it (another key, or a signature that does not hold)
+/// is nobody's word: the line says that a server answers, and shows
+/// neither the name nor the count it was told.
 #[test]
 fn an_answer_nobody_vouches_for_says_that_somebody_is_there_and_no_more() {
     let (mut view, sources) = dialog_with(&night());
     let wish = turn(&mut view).expect("a party is named");
+    // The wish carries the hash the code names the key by.
+    let code = JoinLink::read(&night()).expect("a join code");
+    assert_eq!(&wish.key_hash, code.key_hash());
+    looked(&mut view, &sources, &wish.text, Looked::OtherKey);
+    assert_eq!(server(&view), &JoinServer::Answers);
     looked(
         &mut view,
         &sources,

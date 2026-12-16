@@ -169,9 +169,17 @@ known key nothing tells the addresses apart: the first that completes a
 handshake is the one whose words the user is shown.
 
 A pinned server that presents a different key is a hard failure. The connect
-path offers no "accept anyway" button. Re-pinning is a deliberate action in
-the server's entry in the client, or happens automatically when the server
-presents a valid **rotation statement**: the new key signed by the old key.
+path offers no "accept anyway" button, and a reconnect never re-pins: its
+dialog says that a new join code from the party's owner is the way back.
+Re-pinning is a deliberate action: a join code the user pastes that names
+another key than the pin of the party at its address shows the trusted
+fingerprint and the key the code names and offers "Trust the new key". On
+yes the client connects with the code's key in place of the pin; the server
+must present that key in the TLS handshake, and the pin is replaced only
+once it has and the session was admitted (C-7 of
+[14](14-conflicts-review.md)). A pin is also replaced automatically when the
+server presents a valid **rotation statement**: the new key signed by the
+old key.
 
 ```
 rotation = Sign(old_key, "parties-server-rotation-v1" || 0x00 || old_key || new_key)
@@ -186,7 +194,9 @@ reach the client another way. Which way is open; until it is settled a client
 follows only the statements it holds before it connects.
 
 Pins are stored per server record, keyed by the identity key, not by host
-name; a server that moves to a new address keeps its identity.
+name; a server that moves to a new address keeps its identity: a join code
+with the new address names the same key, and the client knows the party by
+it.
 
 ## 5. User identity and authentication
 

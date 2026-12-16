@@ -67,16 +67,16 @@ pub fn holds(text: &str) -> JoinHolds {
 }
 
 /// The party the field names, once it holds a whole join code or its
-/// link: where it is. `None` while the field holds less than that: nothing
-/// is asked about half a code, and nothing at all about a code with a
-/// typing mistake. No key goes along: the code names its key by a hash,
-/// and that is checked where it can be, in the handshake of "Join".
+/// link: where it is, and the hash it names the party's key by. `None`
+/// while the field holds less than that: nothing is asked about half a
+/// code, and nothing at all about a code with a typing mistake.
 pub fn lookup(text: &str) -> Option<Lookup> {
     let text = text.trim();
     let code = JoinLink::read(text).ok()?;
     Some(Lookup {
         text: text.to_owned(),
         address: PartyAddress::new(code.host().clone(), code.port()).ok()?,
+        key_hash: *code.key_hash(),
         serial: 0,
     })
 }
@@ -97,6 +97,9 @@ pub fn server_ref(target: &JoinTarget) -> Result<ServerRef, String> {
     if let Some(name) = &target.name {
         server = server.with_display_name(name.clone());
     }
+    if target.new_key {
+        server = server.replacing_pin();
+    }
     Ok(server)
 }
 
@@ -110,6 +113,7 @@ mod tests {
         JoinTarget {
             code: code.to_owned(),
             name: None,
+            new_key: false,
         }
     }
 

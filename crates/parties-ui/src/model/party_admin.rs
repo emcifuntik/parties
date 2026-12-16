@@ -101,7 +101,7 @@ pub struct PartyAdmin {
     /// The short form of the fingerprint of the party's key.
     pub fingerprint: String,
     pub join_policy: JoinPolicy,
-    /// The name of the channel new members land in first.
+    /// The name of the text channel where the party says who joined.
     pub default_channel: String,
     pub roles: Roles,
     pub members: PartyMembers,
@@ -113,7 +113,7 @@ pub struct PartyAdmin {
 
 impl PartyAdmin {
     /// The longest description a party may have, in characters.
-    pub const DESCRIPTION_MAX: usize = 240;
+    pub const DESCRIPTION_MAX: usize = parties_proto::limits::MAX_DESCRIPTION_CHARS;
 }
 
 // --- Overview ---
@@ -434,6 +434,98 @@ pub struct MemberRow {
     pub fingerprint: String,
     /// A moderator muted them for everyone.
     pub server_muted: bool,
+    /// What the user may do to them.
+    pub actions: MemberActions,
+}
+
+/// What the user may do to one member, as far as the permissions and the
+/// rank the session mirrors tell: nothing to the owner, nor to a member of
+/// the same rank or a higher one. The party checks again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MemberActions {
+    pub roles: bool,
+    pub nickname: bool,
+    pub mute: bool,
+    pub kick: bool,
+    pub ban: bool,
+}
+
+impl MemberActions {
+    /// Everything: what an owner may do to anybody else.
+    pub const ALL: Self = Self {
+        roles: true,
+        nickname: true,
+        mute: true,
+        kick: true,
+        ban: true,
+    };
+
+    /// Whether there is anything to offer: a menu with no row is no menu.
+    pub const fn any(self) -> bool {
+        self.roles || self.nickname || self.mute || self.kick || self.ban
+    }
+
+    /// Whether any of the moderation, which removes or silences, is
+    /// offered.
+    pub const fn moderates(self) -> bool {
+        self.mute || self.kick || self.ban
+    }
+}
+
+/// What the user may see and do in the settings of the party in view, as
+/// the session mirrors the permissions: a page without its permission is
+/// not offered, and a list the party refused says so.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Access {
+    /// The pages the user may open, in the order of the navigation. None:
+    /// the party menu offers no settings.
+    pub pages: Vec<PartySettingsPage>,
+    /// Whether the user may create join codes.
+    pub create_codes: bool,
+    /// Whether the user may add, rename, move and delete channels.
+    pub manage_channels: bool,
+    /// The pages whose list the party refused to send.
+    pub refused: Vec<PartySettingsPage>,
+}
+
+impl Access {
+    /// Every page and every action, nothing refused: an owner's.
+    pub fn all() -> Self {
+        Self {
+            pages: PartySettingsPage::ALL.to_vec(),
+            create_codes: true,
+            manage_channels: true,
+            refused: Vec::new(),
+        }
+    }
+
+    /// Nothing: a member without a permission of the settings.
+    pub const fn none() -> Self {
+        Self {
+            pages: Vec::new(),
+            create_codes: false,
+            manage_channels: false,
+            refused: Vec::new(),
+        }
+    }
+
+    pub fn opens(&self, page: PartySettingsPage) -> bool {
+        self.pages.contains(&page)
+    }
+
+    /// Whether the party refused the list of `page`.
+    pub fn refused(&self, page: PartySettingsPage) -> bool {
+        self.refused.contains(&page)
+    }
+
+    /// `page` when the user may open it, else the first page they may.
+    pub fn page_or_first(&self, page: PartySettingsPage) -> Option<PartySettingsPage> {
+        if self.opens(page) {
+            Some(page)
+        } else {
+            self.pages.first().copied()
+        }
+    }
 }
 
 /// Where a member keeps the key they sign in with.
@@ -565,13 +657,17 @@ impl CodeStatus {
     }
 }
 
-/// A join code right after it was created.
+/// A join code: first what it is to be (its role, its lifetime and its
+/// note, which the dialog asks before anything is sent), then, once the
+/// party made it, the code itself. A code cannot be changed once it
+/// exists; another role or lifetime is another code, made on purpose.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NewJoinCode {
-    /// The row it became in the list.
+    /// The row it became in the list; 0 before it was made.
     pub id: u32,
     /// The whole code, in one piece: the party's address, the hash of its
     /// key and the secret that admits. This is what "Copy code" copies.
+    /// Empty while the dialog asks how the code is to be made.
     pub code: String,
     /// The same as a `parties://` link: what the QR code holds.
     pub link: String,
@@ -586,6 +682,26 @@ pub struct NewJoinCode {
 }
 
 impl NewJoinCode {
+    /// A code the dialog asks about before it is made: for `role`, to live
+    /// `expires` ("7 days").
+    pub fn draft(role: RoleId, expires: impl Into<String>) -> Self {
+        Self {
+            id: 0,
+            code: String::new(),
+            link: String::new(),
+            role,
+            expires: expires.into(),
+            note: String::new(),
+            validity: String::new(),
+        }
+    }
+
+    /// Whether the party made the code: then it is shown, and its role and
+    /// lifetime are what it was made with.
+    pub fn is_made(&self) -> bool {
+        !self.code.is_empty()
+    }
+
     /// The most characters of the code on one line where the views show
     /// it: what fits their box in the code face.
     pub const LINE: usize = 30;

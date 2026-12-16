@@ -4,8 +4,9 @@
 //!
 //! A changed key has no "trust it anyway" here: the connection is refused and
 //! the only way on is Disconnect, as `docs/rust-rewrite/04-connection-security.md`
-//! section 4 asks. Trusting a new key is a deliberate act on the party's
-//! entry, which is not built yet.
+//! section 4 asks. Trusting a new key is a deliberate act: a new join code
+//! from the party's owner, pasted into the join dialog, which then asks
+//! whether to trust the key it names (the third form of this dialog).
 
 use lurq::{
     components::{Column, Row, Spacer},
@@ -31,7 +32,8 @@ use crate::{
 /// Width of the dialog, and its height in each of its two forms.
 const WIDTH: f32 = 480.0;
 const FIRST_CONTACT_HEIGHT: f32 = 432.0;
-const KEY_CHANGED_HEIGHT: f32 = 458.0;
+/// Both forms with two keys.
+const TWO_KEYS_HEIGHT: f32 = 458.0;
 /// Padding inside the dialog.
 const PADDING: f32 = 24.0;
 /// Side of the tile next to the title.
@@ -47,7 +49,7 @@ const BUTTON: f32 = 36.0;
 pub(crate) const fn size(trust: &TrustDialog) -> (f32, f32) {
     match trust.kind {
         TrustKind::FirstContact { .. } => (WIDTH, FIRST_CONTACT_HEIGHT),
-        TrustKind::KeyChanged { .. } => (WIDTH, KEY_CHANGED_HEIGHT),
+        TrustKind::KeyChanged { .. } | TrustKind::NewKeyInCode { .. } => (WIDTH, TWO_KEYS_HEIGHT),
     }
 }
 
@@ -94,6 +96,12 @@ fn label_line(tokens: &Tokens, label: &str, note: impl Into<Element>) -> Row {
 
 /// A fingerprint in its box.
 fn key_box(surface: Surface, color: Color, id: &'static str, fingerprint: &str) -> Row {
+    key_box_in(surface, color, TextRole::CodeLarge, id, fingerprint)
+}
+
+/// A key in its box, in `role`: the hash of a key is longer than the
+/// words of a fingerprint.
+fn key_box_in(surface: Surface, color: Color, role: TextRole, id: &'static str, key: &str) -> Row {
     surfaced!(
         Row::new()
             .width(FILL)
@@ -102,7 +110,7 @@ fn key_box(surface: Surface, color: Color, id: &'static str, fingerprint: &str) 
             .justify(Justify::Center),
         surface
     )
-    .child(text(TextRole::CodeLarge, color, fingerprint).id(id))
+    .child(text(role, color, key).id(id))
 }
 
 /// A button that takes the accent: the one the dialog recommends.
@@ -148,6 +156,9 @@ pub(crate) fn content(tokens: &Tokens, model: &ShellModel, trust: &TrustDialog) 
             trusted_since,
             presented,
         ),
+        TrustKind::NewKeyInCode { known, named } => {
+            new_key_in_code(tokens, model, trust, column, known, named)
+        }
     }
 }
 
@@ -368,8 +379,9 @@ fn key_changed(
                 paragraph(
                     TextRole::Detail,
                     tokens.text,
-                    "This can mean someone is intercepting the connection. The connection is refused until an owner confirms the new key.",
+                    "This can mean someone is intercepting the connection. To trust a new key, ask the party's owner for a new join code.",
                 )
+                .id("trust-warning-text")
                 .flex(1.0),
             ),
         )
@@ -382,6 +394,107 @@ fn key_changed(
                 .child(
                     primary(tokens, "trust-disconnect", "Disconnect")
                         .on_click(model.command(Command::CancelTrust)),
+                ),
+        )
+}
+
+/// A join code the user pasted names another key than the one this device
+/// trusts for the party at its address. Nothing was sent; the user may
+/// trust the code's key instead.
+fn new_key_in_code(
+    tokens: &Tokens,
+    model: &ShellModel,
+    trust: &TrustDialog,
+    column: Column,
+    known: &str,
+    named: &str,
+) -> Column {
+    let hover = tokens.control_hover.fill;
+    column
+        .child(header(
+            tokens,
+            tokens.control_danger,
+            Icon::ShieldWarning,
+            tokens.danger_icon,
+            &format!("Trust a new key for {}?", trust.party_name),
+        ))
+        .child(Spacer::new().height(15.0))
+        .child(two_lines(
+            tokens,
+            &format!(
+                "This join code names another key than the one this device trusts for {}. Nothing was sent.",
+                trust.address
+            ),
+        ))
+        .child(Spacer::new().height(16.0))
+        .child(label_line(tokens, "Trusted key", Spacer::new()))
+        .child(Spacer::new().height(7.0))
+        .child(key_box(
+            tokens.field,
+            tokens.text_secondary,
+            "trust-known",
+            known,
+        ))
+        .child(Spacer::new().height(17.0))
+        .child(label_line(
+            tokens,
+            "In the join code",
+            text(TextRole::Control, tokens.danger_label, "Does not match"),
+        ))
+        .child(Spacer::new().height(7.0))
+        .child(key_box_in(
+            tokens.control_danger,
+            tokens.danger_label,
+            TextRole::CodeBody,
+            "trust-named",
+            named,
+        ))
+        .child(Spacer::new().height(17.0))
+        .child(
+            surfaced!(
+                Row::new()
+                    .id("trust-warning")
+                    .width(FILL)
+                    .height(64.0)
+                    .padding_horizontal(14.0)
+                    .spacing(10.0)
+                    .align_items(Alignment::Center),
+                tokens.control_danger
+            )
+            .child(icon(Icon::Warning, 16.0, tokens.danger_icon))
+            .child(
+                paragraph(
+                    TextRole::Detail,
+                    tokens.text,
+                    "Trust it only if the party's owner gave you this code. Otherwise someone may be posing as the party.",
+                )
+                .id("trust-warning-text")
+                .flex(1.0),
+            ),
+        )
+        .child(Spacer::new().height(20.0))
+        .child(
+            Row::new()
+                .width(FILL)
+                .spacing(8.0)
+                .justify(Justify::End)
+                .child(
+                    surfaced!(
+                        Row::new()
+                            .id("trust-cancel")
+                            .height(BUTTON)
+                            .padding_horizontal(14.0)
+                            .align_items(Alignment::Center)
+                            .cursor(CursorIcon::Pointer)
+                            .hovered(move |style| style.background(hover))
+                            .on_click(model.command(Command::CancelTrust)),
+                        tokens.control
+                    )
+                    .child(text(TextRole::LabelStrong, tokens.text, "Cancel")),
+                )
+                .child(
+                    primary(tokens, "trust-new-key", "Trust the new key")
+                        .on_click(model.command(Command::TrustParty)),
                 ),
         )
 }

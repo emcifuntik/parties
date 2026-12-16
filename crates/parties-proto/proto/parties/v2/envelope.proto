@@ -57,6 +57,7 @@ message ClientFrame {
     ListKeys list_keys = 19;
     LinkKey link_key = 20;
     UnlinkKey unlink_key = 21;
+    LeaveServer leave_server = 22;
 
     // Voice, 32 to 63.
     JoinVoice join_voice = 32;

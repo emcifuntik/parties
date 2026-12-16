@@ -460,6 +460,7 @@ const REQUESTS: &[&str] = &[
     "list_keys",
     "link_key",
     "unlink_key",
+    "leave_server",
     // Voice
     "join_voice",
     "leave_voice",

@@ -17,7 +17,8 @@ use std::sync::{Arc, Mutex};
 
 use parties_core::limits::{MAX_QUERIES_IN_FLIGHT, QUERY_REPLY_BYTES};
 use parties_core::{
-    Connect, EngineConfig, QueryFailure, QueryPolicy, QueryState, Reach, ServerRef, SessionId,
+    Connect, EngineConfig, NamedKey, QueryFailure, QueryPolicy, QueryState, Reach, ServerRef,
+    SessionId,
 };
 use parties_identity::{Host, PublicKey};
 use parties_proto::query::{
@@ -314,7 +315,11 @@ async fn an_answer_signed_by_another_key_is_not_shown_as_the_partys() {
     let typed = soon(lookups.ask(address_of(&server), None)).await;
     assert_eq!(typed, Err(QueryFailure::WrongKey));
     tokio::time::sleep(PERIOD).await;
-    let linked = soon(lookups.ask(address_of(&server), Some(server.key.public_key()))).await;
+    let linked = soon(lookups.ask(
+        address_of(&server),
+        Some(NamedKey::Key(server.key.public_key())),
+    ))
+    .await;
     assert_eq!(linked, Err(QueryFailure::WrongKey));
 
     // A client that has nothing saved: a link's key verifies the answer,
@@ -322,13 +327,16 @@ async fn an_answer_signed_by_another_key_is_not_shown_as_the_partys() {
     let stranger = client(10);
     let mut lookups = stranger.engine.queries().lookups();
     tokio::time::sleep(PERIOD).await;
-    let verified = soon(lookups.ask(address_of(&server), Some(server.key.public_key())))
-        .await
-        .expect("answered");
+    let verified = soon(lookups.ask(
+        address_of(&server),
+        Some(NamedKey::Key(server.key.public_key())),
+    ))
+    .await
+    .expect("answered");
     assert!(verified.verified);
     assert_eq!(verified.name, "Parties");
     tokio::time::sleep(PERIOD).await;
-    let forged = soon(lookups.ask(address_of(&server), Some(pinned))).await;
+    let forged = soon(lookups.ask(address_of(&server), Some(NamedKey::Key(pinned)))).await;
     assert_eq!(forged, Err(QueryFailure::WrongKey));
     tokio::time::sleep(PERIOD).await;
     let unverified = soon(lookups.ask(address_of(&server), None))
@@ -388,7 +396,7 @@ async fn the_request_is_padded_and_only_the_address_asked_may_answer() {
     let asker = client(9);
     let mut lookups = asker.engine.queries().lookups();
     let (address, key) = (peer.party_address(), peer.public_key());
-    let asking = tokio::spawn(async move { lookups.ask(address, Some(key)).await });
+    let asking = tokio::spawn(async move { lookups.ask(address, Some(NamedKey::Key(key))).await });
 
     // The request is the protocol's: the magic, a token, and zeros up to
     // 512 bytes, so that no answer is longer than what was sent.
@@ -492,7 +500,7 @@ async fn a_name_no_server_has_and_a_reply_that_is_too_long_are_not_shown() {
     // the right key: the answer counts, the name is left out.
     let mut lookups = asker.engine.queries().lookups();
     let (to, with) = (address.clone(), key);
-    let asking = tokio::spawn(async move { lookups.ask(to, Some(with)).await });
+    let asking = tokio::spawn(async move { lookups.ask(to, Some(NamedKey::Key(with))).await });
     let asked = peer.asked().await;
     peer.answer(&asked, &info("Friday\u{202e}thgiN \u{200b}", 3))
         .await;
@@ -507,7 +515,8 @@ async fn a_name_no_server_has_and_a_reply_that_is_too_long_are_not_shown() {
     // does not know, under the signature. There is room for them up to the
     // bound, and what is read up to there is an answer.
     let later = |token: [u8; TOKEN_LEN], len: usize| {
-        let told = info("Friday Night", 3);
+        let mut told = info("Friday Night", 3);
+        told.server_key = *peer.key.public_key().as_bytes();
         let mut signed = told.signed_bytes(token).expect("the name fits");
         let fields = signed.len() - SIGNATURE_LABEL.len() - 1 - TOKEN_LEN;
         let known = REPLY_MARKER.len() + TOKEN_LEN + fields + 64;
@@ -522,7 +531,7 @@ async fn a_name_no_server_has_and_a_reply_that_is_too_long_are_not_shown() {
     assert_eq!(QUERY_REPLY_BYTES, 2 * MAX_REPLY_LEN);
     let mut lookups = asker.engine.queries().lookups();
     let (to, with) = (address.clone(), key);
-    let asking = tokio::spawn(async move { lookups.ask(to, Some(with)).await });
+    let asking = tokio::spawn(async move { lookups.ask(to, Some(NamedKey::Key(with))).await });
     let asked = peer.asked().await;
     peer.send(&later(asked.token, QUERY_REPLY_BYTES), asked.from)
         .await;
@@ -537,7 +546,7 @@ async fn a_name_no_server_has_and_a_reply_that_is_too_long_are_not_shown() {
     // well as the one before: the rest of a longer datagram is never
     // looked at.
     let mut lookups = asker.engine.queries().lookups();
-    let asking = tokio::spawn(async move { lookups.ask(address, Some(key)).await });
+    let asking = tokio::spawn(async move { lookups.ask(address, Some(NamedKey::Key(key))).await });
     let asked = peer.asked().await;
     peer.send(&later(asked.token, QUERY_REPLY_BYTES + 1), asked.from)
         .await;
@@ -806,7 +815,7 @@ async fn a_name_is_resolved_and_the_party_behind_it_asked() {
     let named =
         PartyAddress::new(Host::parse("localhost").expect("a host"), at.port()).expect("a port");
     let key = peer.public_key();
-    let asking = tokio::spawn(async move { lookups.ask(named, Some(key)).await });
+    let asking = tokio::spawn(async move { lookups.ask(named, Some(NamedKey::Key(key))).await });
     let asked = peer.asked().await;
     peer.answer(&asked, &info("Friday Night", 5)).await;
     let answer = soon(asking)

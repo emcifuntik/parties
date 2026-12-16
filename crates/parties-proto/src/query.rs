@@ -17,15 +17,16 @@
 //! offset  length
 //!      0       4  marker 'P' 'Q' 'R' '2'
 //!      4       4  token, as received
-//!      8       1  flags: bit 0 FULL, bit 1 REQUIRES_JOIN_CREDENTIAL
-//!      9       1  protocol major version
-//!     10       2  lowest protocol minor version the server serves
-//!     12       2  highest protocol minor version the server speaks
-//!     14       4  user count: sessions signed in        (0 without FULL)
-//!     18       4  capacity: sessions admitted, 0 for no limit (0 without FULL)
-//!     22       2  n, the length of the name in bytes, at most 256
-//!     24       n  name, UTF-8
-//!   24+n     ...  fields of a later minor version; ignored, but signed
+//!      8      32  the server's public key (Ed25519)
+//!     40       1  flags: bit 0 FULL, bit 1 REQUIRES_JOIN_CREDENTIAL
+//!     41       1  protocol major version
+//!     42       2  lowest protocol minor version the server serves
+//!     44       2  highest protocol minor version the server speaks
+//!     46       4  user count: sessions signed in        (0 without FULL)
+//!     50       4  capacity: sessions admitted, 0 for no limit (0 without FULL)
+//!     54       2  n, the length of the name in bytes, at most 256
+//!     56       n  name, UTF-8
+//!   56+n     ...  fields of a later minor version; ignored, but signed
 //!    end      64  Ed25519 signature
 //! ```
 //!
@@ -33,9 +34,13 @@
 //! [`SIGNATURE_LABEL`], a zero byte, the token and the fields: everything
 //! between the marker and the signature. [`QueryInfo::signed_bytes`] and
 //! [`QueryReply::signed_bytes`] give exactly those bytes; this crate does
-//! not sign or verify. A client that has pinned the server's key verifies
-//! the signature, so a third party cannot make up lobby information for a
-//! server the client knows.
+//! not sign or verify. The reply names the key it is signed with, so that a
+//! client which knows the key only by the hash a join code carries can
+//! check both: that the key has that hash, and that the signature holds
+//! under it. A client that has pinned the server's key checks that the
+//! reply names that key and that the signature holds. Either way a third
+//! party cannot make up lobby information for a server the client knows by
+//! its key or by its hash.
 //!
 //! Rules:
 //!
@@ -59,6 +64,7 @@
 //! // The server: read the request, fill in the reply, sign it.
 //! let received = QueryRequest::decode(&datagram)?;
 //! let info = QueryInfo {
+//!     server_key: [9; 32],
 //!     flags: QueryFlags::FULL,
 //!     protocol_major: 2,
 //!     protocol_minor_min: 0,
@@ -112,8 +118,11 @@ pub const SIGNATURE_LABEL: &[u8] = b"parties-server-query-v2";
 /// bytes each.
 pub const MAX_NAME_LEN: usize = 256;
 
+/// The length of the server's public key in a reply.
+pub const SERVER_KEY_LEN: usize = 32;
+
 /// The length of the fields of a reply before the name.
-const FIXED_FIELDS_LEN: usize = 16;
+const FIXED_FIELDS_LEN: usize = SERVER_KEY_LEN + 16;
 
 /// The offset of the fields in a reply: after the marker and the token.
 const FIELDS_AT: usize = REPLY_MARKER.len() + TOKEN_LEN;
@@ -218,6 +227,10 @@ flags_type! {
 /// What a reply says about the server: its fields.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct QueryInfo {
+    /// The public key of the server: the key the reply is signed with.
+    /// Nothing vouches for it by itself: a client holds it against a pin or
+    /// against the hash of a join code before it believes the reply.
+    pub server_key: [u8; SERVER_KEY_LEN],
     /// The flags.
     pub flags: QueryFlags,
     /// The major version of the protocol the server speaks: the one its
@@ -270,6 +283,7 @@ impl QueryInfo {
             .ok_or(QueryError::NameTooLong {
                 len: self.name.len(),
             })?;
+        dst.extend_from_slice(&self.server_key);
         dst.push(self.flags.bits());
         dst.push(self.protocol_major);
         dst.extend_from_slice(&self.protocol_minor_min.to_le_bytes());
@@ -354,8 +368,11 @@ impl<'a> QueryReply<'a> {
         let (token, fields) = covered
             .split_first_chunk::<TOKEN_LEN>()
             .ok_or(QueryError::Truncated)?;
+        let (server_key, fields) = fields
+            .split_first_chunk::<SERVER_KEY_LEN>()
+            .ok_or(QueryError::Truncated)?;
         let (fixed, rest) = fields
-            .split_first_chunk::<FIXED_FIELDS_LEN>()
+            .split_first_chunk::<{ FIXED_FIELDS_LEN - SERVER_KEY_LEN }>()
             .ok_or(QueryError::Truncated)?;
         let [
             flags,
@@ -384,6 +401,7 @@ impl<'a> QueryReply<'a> {
         Ok(Self {
             token: *token,
             info: QueryInfo {
+                server_key: *server_key,
                 flags: QueryFlags::from_bits_truncate(flags),
                 protocol_major: major,
                 protocol_minor_min: u16::from_le_bytes([min0, min1]),

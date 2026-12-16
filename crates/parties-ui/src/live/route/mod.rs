@@ -48,9 +48,9 @@ use crate::commands::Command;
 use crate::model::{
     AdminChannel, AppSwitch, CenterView, ChannelId, CodecChoice, Confirm, ConfirmAction,
     CreateChannel, CreateIdentity, HotkeyClash, InputMode, JoinDialog, JoinServer, KeyDialog,
-    KeyHome, KeyProblem, ListField, Nickname, NicknameOf, Onboarding, PHRASE_WORDS, PartyId,
-    PartySettingsPage, PictureCrop, Presence, Prompt, RenameChannel, RestoreIdentity,
-    RestoreMethod, RoomId, SettingsPage, TrustDialog, TrustKind, View, VoiceBlockMenu,
+    KeyHome, KeyProblem, ListField, NewJoinCode, Nickname, NicknameOf, Onboarding, PHRASE_WORDS,
+    PartyId, PartySettingsPage, PictureCrop, Presence, Prompt, RenameChannel, RestoreIdentity,
+    RestoreMethod, RoleId, RoomId, SettingsPage, TrustDialog, TrustKind, View, VoiceBlockMenu,
 };
 
 /// The first step of the first run. The key lives on this device: the
@@ -392,7 +392,10 @@ fn open_join(view: &mut ViewState, sources: &Sources, code: String) {
 /// "Join" of the join dialog: connect to the party its code names, with
 /// the hash of the code as what the server's key must have and the secret
 /// of the code as what admits.
-fn continue_join(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
+/// Joins with the code in the join dialog; with `new_key`, the user
+/// chose the key the code names over the one this device trusts for the
+/// party at its address.
+fn continue_join(view: &mut ViewState, sources: &Sources, new_key: bool) -> Vec<Effect> {
     if view.joining {
         // One attempt at a time. The line of the dialog does not say so:
         // it also reads "looking" while the party is only asked about,
@@ -419,6 +422,7 @@ fn continue_join(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
         name: Some(name.to_owned()).filter(|name| {
             !name.is_empty() && *name != sources.client.settings.account.display_name
         }),
+        new_key,
     })]
 }
 
@@ -505,7 +509,15 @@ fn set_nickname(view: &ViewState, sources: &Sources, nickname: Nickname) -> Vec<
             if wanted == current {
                 return Vec::new();
             }
-            match sources.session_of(party) {
+            // A session that has ended is nobody to tell either: it stays
+            // in the sources until the engine drops it.
+            let live = sources.session_of(party).filter(|session| {
+                !matches!(
+                    session.data.connection,
+                    parties_core::ConnectionState::Disconnected(_)
+                )
+            });
+            match live {
                 Some(session) => vec![ask(
                     party,
                     session,
@@ -626,7 +638,17 @@ fn accept_prompt(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
     let prompt = match prompt {
         Prompt::Nickname(nickname) => return set_nickname(view, sources, nickname),
         // The code was shown; closing the dialog is all that is left.
-        Prompt::JoinCode(_) | Prompt::JoinQr(_) => return Vec::new(),
+        Prompt::JoinCode(code) if code.is_made() => return Vec::new(),
+        Prompt::JoinQr(_) => return Vec::new(),
+        // A party of the list, connected or not.
+        Prompt::Confirm(Confirm {
+            action: ConfirmAction::ForgetParty(PartyId(party)),
+            ..
+        }) => return forget(view, sources, party),
+        Prompt::Confirm(Confirm {
+            action: ConfirmAction::RemoveIdentity,
+            ..
+        }) => return vec![Effect::RemoveIdentity],
         other => other,
     };
     let Some((party, session)) = front(view, sources) else {
@@ -646,6 +668,18 @@ fn accept_prompt(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
             } else {
                 (ChannelKind::Text, "create the channel")
             };
+            // A private channel is hidden from `everyone` in the request that
+            // makes it: no member sees it for a moment. The party lets the
+            // creator's own highest role see it.
+            let overwrites = if create.private && !create.voice {
+                vec![v2::Overwrite {
+                    target: Some(v2::overwrite::Target::RoleId(data.everyone_role_id)),
+                    allow: 0,
+                    deny: parties_perm::Permissions::VIEW_CHANNEL.bits(),
+                }]
+            } else {
+                Vec::new()
+            };
             vec![ask(
                 party,
                 session,
@@ -658,12 +692,11 @@ fn accept_prompt(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
                     } else {
                         0
                     },
+                    overwrites,
                     ..v2::CreateChannel::default()
                 }),
                 doing,
-                Then::NewChannel {
-                    private: create.private && !create.voice,
-                },
+                Then::NewChannel,
             )]
         }
         Prompt::RenameChannel(rename) => {
@@ -693,7 +726,10 @@ fn accept_prompt(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
                 _ => Vec::new(),
             }
         }
-        Prompt::JoinCode(_) | Prompt::JoinQr(_) | Prompt::Nickname(_) => Vec::new(),
+        // One request makes the code the dialog asked about. The dialog
+        // opens again with the code once the party made it.
+        Prompt::JoinCode(code) => vec![make_code(party, session, &code, Then::ShowCodeInPrompt)],
+        Prompt::JoinQr(_) | Prompt::Nickname(_) => Vec::new(),
         Prompt::Pick(picker) => picks::accept(view, party, session, picker),
         Prompt::Confirm(confirm) => match confirm.action {
             ConfirmAction::LeaveParty => {
@@ -702,9 +738,11 @@ fn accept_prompt(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
                 view.view = View::Home;
                 vec![Effect::LeaveParty {
                     party,
-                    session: Some(session.key),
+                    session: session.key,
                 }]
             }
+            // Handled before the party in front was looked for.
+            ConfirmAction::ForgetParty(_) | ConfirmAction::RemoveIdentity => Vec::new(),
             ConfirmAction::Kick(user) => vec![ask(
                 party,
                 session,
@@ -749,19 +787,21 @@ fn ask_prompt(view: &mut ViewState, sources: &Sources, command: &Command) -> Vec
         return Vec::new();
     };
     let data = &session.data;
-    let name_of = |channel: AdminChannel| channel_row(data, channel).map(|row| row.name.clone());
+    // A channel is added, renamed or deleted only by whom may manage
+    // channels.
+    let manage = data.may(parties_perm::Permissions::MANAGE_CHANNELS);
+    let name_of = |channel: AdminChannel| {
+        channel_row(data, channel)
+            .filter(|_| manage)
+            .map(|row| row.name.clone())
+    };
     view.prompt = match command {
-        Command::CreatePartyJoinCode => {
-            return vec![ask(
-                party,
-                session,
-                PartyRequest::CreateJoinCode(v2::CreateJoinCode::default()),
-                "create a join code",
-                Then::ShowCodeInPrompt,
-            )];
-        }
+        // The dialog asks what the code is to be; nothing is made yet.
+        Command::CreatePartyJoinCode => data
+            .may(parties_perm::Permissions::CREATE_JOIN_CODES)
+            .then(|| Prompt::JoinCode(new_code(data))),
         Command::AskCreateChannel { voice } => {
-            Some(Prompt::CreateChannel(CreateChannel::new(*voice)))
+            manage.then(|| Prompt::CreateChannel(CreateChannel::new(*voice)))
         }
         Command::AskRenameChannel(channel) => name_of(*channel).map(|name| {
             Prompt::RenameChannel(RenameChannel {
@@ -788,21 +828,74 @@ fn ask_prompt(view: &mut ViewState, sources: &Sources, command: &Command) -> Vec
                 "Delete",
             )
         }),
-        // An owner cannot leave a party.
+        // An owner cannot leave a party. A party that cannot be reached
+        // cannot end the membership: then the dialog says that only this
+        // device forgets it.
         Command::AskLeaveParty => {
             let owned = data.owner_id != 0 && data.owner_id == data.user_id;
+            let name = sources.party_name(party);
             (!owned).then(|| {
-                confirm(
-                    ConfirmAction::LeaveParty,
-                    format!("Leave {}?", sources.party_name(party)),
-                    "You will need a new join code to come back. What you wrote stays.",
-                    "Leave",
-                )
+                Prompt::Confirm(if data.connection.is_connected() {
+                    Confirm::leave(&name)
+                } else {
+                    Confirm::leave_unreachable(PartyId(party), &name)
+                })
             })
         }
         _ => return Vec::new(),
     };
     Vec::new()
+}
+
+/// A join code the dialog asks about: for `everyone`, for the lifetime the
+/// party gives a code by default, without a note.
+pub(super) fn new_code(data: &PartyData) -> NewJoinCode {
+    NewJoinCode::draft(RoleId(data.everyone_role_id), lists::default_lifetime(data))
+}
+
+/// Asks the party to make the join code the dialog asked about: one
+/// request, with the role, the lifetime and the note that were chosen.
+pub(super) fn make_code(
+    party: u64,
+    session: &SessionSource,
+    code: &NewJoinCode,
+    then: Then,
+) -> Effect {
+    let data = &session.data;
+    ask(
+        party,
+        session,
+        PartyRequest::CreateJoinCode(v2::CreateJoinCode {
+            label: code.note.trim().to_owned(),
+            lifetime_seconds: lists::lifetime_of(data, &code.expires),
+            role_ids: Some(code.role.0)
+                .filter(|role| *role != data.everyone_role_id)
+                .into_iter()
+                .collect(),
+            ..v2::CreateJoinCode::default()
+        }),
+        "create a join code",
+        then,
+    )
+}
+
+/// Takes a party off this device's list, and out of view. Nothing is sent
+/// to the party: the membership stays.
+fn forget(view: &mut ViewState, sources: &Sources, party: u64) -> Vec<Effect> {
+    if sources.party(party).is_none() {
+        return Vec::new();
+    }
+    if view.front == Some(party) {
+        view.leave_party_view();
+        view.front = None;
+    }
+    if view.view == View::Party(PartyId(party)) {
+        view.view = View::Home;
+    }
+    vec![Effect::ForgetParty {
+        party,
+        session: sources.session_of(party).map(|session| session.key),
+    }]
 }
 
 /// What opening a page of the party settings loads.
@@ -863,6 +956,16 @@ fn show_party_settings(
         return Vec::new();
     }
     let Some((party, session)) = front(view, sources) else {
+        return Vec::new();
+    };
+    // Only a page the permissions open: another opens the first that is,
+    // and a member who may open none has no settings.
+    let pages = session.data.settings_pages();
+    let Some(page) = pages
+        .contains(&page)
+        .then_some(page)
+        .or(pages.first().copied())
+    else {
         return Vec::new();
     };
     if view.party_settings.is_none() {
@@ -929,8 +1032,16 @@ fn restore_identity(view: &mut ViewState) -> Vec<Effect> {
         return Vec::new();
     }
     restore.error = None;
-    vec![Effect::RestoreIdentity {
-        phrase: restore.phrase.clone(),
+    let phrase = restore.phrase.clone();
+    vec![if restore.missing.is_some() {
+        // The key on record says which phrase is the right one: nothing
+        // else is taken.
+        Effect::RestoreSecret { phrase }
+    } else if restore.found().is_some() {
+        // The user saw the key of these words, and says it is theirs.
+        Effect::RestoreIdentity { phrase }
+    } else {
+        Effect::CheckPhrase { phrase }
     }]
 }
 
@@ -1108,6 +1219,22 @@ pub fn route(
             view.close_menus();
             Vec::new()
         }
+        Command::ToggleHomeMenu(PartyId(party)) => {
+            let open = view.home_menu != Some(party);
+            view.close_menus();
+            view.home_menu = open.then_some(party);
+            Vec::new()
+        }
+        Command::AskForgetParty(PartyId(party)) => {
+            view.close_menus();
+            if sources.party(party).is_some() {
+                view.prompt = Some(Prompt::Confirm(Confirm::forget(
+                    PartyId(party),
+                    &sources.party_name(party),
+                )));
+            }
+            Vec::new()
+        }
         Command::TogglePartyMenu => {
             let open = !view.party_menu_open;
             view.close_menus();
@@ -1158,11 +1285,7 @@ pub fn route(
         Command::CreateIdentity => create_identity(view),
         Command::ShowRestore => {
             if view.onboarding.is_some() {
-                view.onboarding = Some(Onboarding::Restore(RestoreIdentity {
-                    method: RestoreMethod::Phrase,
-                    phrase: String::new(),
-                    error: None,
-                }));
+                view.onboarding = Some(Onboarding::Restore(RestoreIdentity::new()));
             }
             Vec::new()
         }
@@ -1180,6 +1303,12 @@ pub fn route(
             Vec::new()
         }
         Command::RestoreIdentity => restore_identity(view),
+        Command::UseAnotherIdentity => {
+            if sources.client.identity.is_some() {
+                view.prompt = Some(Prompt::Confirm(Confirm::use_another_identity()));
+            }
+            Vec::new()
+        }
         Command::SetPhraseWritten(written) => {
             if let Some(Onboarding::Backup(backup)) = &mut view.onboarding {
                 backup.written = written;
@@ -1559,7 +1688,7 @@ pub fn route(
             view.join = None;
             Vec::new()
         }
-        Command::ContinueJoin => continue_join(view, sources),
+        Command::ContinueJoin => continue_join(view, sources, false),
         Command::TrustParty => match view.trust.take() {
             Some(TrustDialog {
                 kind: TrustKind::FirstContact { remember, .. },
@@ -1571,7 +1700,14 @@ pub fn route(
                     remember,
                 }]
             }
-            // A changed key has no "trust it anyway".
+            // "Trust the new key": the code is joined with again, and the
+            // pin gives way to its key once the server proved it.
+            Some(TrustDialog {
+                kind: TrustKind::NewKeyInCode { .. },
+                ..
+            }) => continue_join(view, sources, true),
+            // A changed key has no "trust it anyway": a new join code from
+            // the party's owner is the way back.
             other => {
                 view.trust = other;
                 Vec::new()
@@ -1613,7 +1749,8 @@ pub fn route(
                 ..
             }) => copy(fingerprint.clone(), "Party key copied"),
             Some(TrustDialog {
-                kind: TrustKind::KeyChanged { presented, .. },
+                kind:
+                    TrustKind::KeyChanged { presented, .. } | TrustKind::NewKeyInCode { named: presented, .. },
                 ..
             }) => copy(presented.clone(), "Party key copied"),
             None => Vec::new(),

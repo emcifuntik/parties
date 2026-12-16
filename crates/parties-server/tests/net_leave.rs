@@ -136,6 +136,76 @@ async fn a_leave_ends_the_session_before_it_is_answered() {
     soon(server.server.shutdown()).await.expect("stopped");
 }
 
+/// `LeaveServer` (finding C-10 of `docs/rust-rewrite/14-conflicts-review.md`):
+/// the member hears `Removed` with the kind `LEFT` and the answer, and then
+/// the connection closes. The server keeps no such member, and the code
+/// they came in with, spent, does not bring them back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_member_who_leaves_is_gone_and_their_spent_code_does_not_bring_them_back() {
+    let dir = TempDir::new("leave-server");
+    let server = start(dir.path(), test_limits());
+    let mut owner = claim(&server, 1).await;
+    let text = match owner
+        .ok(Body::CreateJoinCode(v2::CreateJoinCode {
+            label: "one guest".to_owned(),
+            max_uses: 1,
+            ..v2::CreateJoinCode::default()
+        }))
+        .await
+    {
+        Some(v2::response::Payload::CreateJoinCode(result)) => result.code,
+        other => panic!("a join code: {other:?}"),
+    };
+    let mut guest = sign_in(&server, 2, Some(code(&text)))
+        .await
+        .expect("admitted");
+    let user = guest.me();
+
+    let response = guest.request(Body::LeaveServer(v2::LeaveServer {})).await;
+    assert!(response.status.is_none(), "{:?}", response.status);
+    assert!(
+        guest.events.iter().any(|event| matches!(
+            &event.body,
+            Some(event::Body::Removed(removed)) if removed.kind == v2::RemovalKind::Left as i32
+        )),
+        "the member is told before the answer"
+    );
+    assert_eq!(
+        soon(guest.session.connection.closed()).await,
+        ConnectionLost::ClosedByPeer(CloseCode::Kicked)
+    );
+    owner
+        .event(|event| {
+            matches!(&event.body, Some(event::Body::MemberLeft(left)) if left.user_id == user)
+        })
+        .await;
+    let member = server
+        .server
+        .with_world(move |world, _| {
+            (
+                world
+                    .durable()
+                    .members
+                    .contains_key(&parties_perm::UserId(user)),
+                Outcome::default(),
+            )
+        })
+        .await
+        .expect("the world answers");
+    assert!(!member, "the server keeps no such member");
+
+    // The spent code does not let them in again, and neither does their key.
+    assert_eq!(
+        sign_in(&server, 2, Some(code(&text))).await.err(),
+        Some(parties_transport::Refusal::JoinRequired)
+    );
+    assert_eq!(
+        sign_in(&server, 2, None).await.err(),
+        Some(parties_transport::Refusal::JoinRequired)
+    );
+    soon(server.server.shutdown()).await.expect("stopped");
+}
+
 /// A client that finishes its control stream and then keeps sending voice
 /// and opening streams: nothing of it is served, and it is cut off.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

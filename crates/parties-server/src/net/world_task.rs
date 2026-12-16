@@ -263,7 +263,16 @@ impl WorldTask {
             } => {
                 let handled = self.world.handle(session, *frame, now);
                 let mut response = handled.response;
-                self.apply(handled.outcome);
+                let mut outcome = handled.outcome;
+                // A request that ends its own session (`LeaveServer`) is
+                // answered before the session closes: the close goes out
+                // after the response.
+                let own_close = outcome
+                    .closes
+                    .iter()
+                    .position(|close| close.session == session)
+                    .map(|index| outcome.closes.remove(index));
+                self.apply(outcome);
                 if kind == Some(RequestKind::FetchServerStats) {
                     self.complete_stats(&mut response);
                 }
@@ -275,6 +284,12 @@ impl WorldTask {
                         kind: Some(Kind::Response(response)),
                     },
                 );
+                if let Some(close) = own_close {
+                    self.apply(Outcome {
+                        closes: vec![close],
+                        ..Outcome::default()
+                    });
+                }
             }
             Command::Bulk {
                 session,

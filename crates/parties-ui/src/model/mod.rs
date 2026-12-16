@@ -53,15 +53,15 @@ pub use self::{
     list::{ListField, ListOption, OpenList},
     notice::{MAX_TOASTS, Reconnecting, Toast, ToastKind},
     onboarding::{
-        BackupPhrase, CreateIdentity, KeyHome, Onboarding, PHRASE_WORDS, RestoreIdentity,
-        RestoreMethod,
+        BackupPhrase, CheckedPhrase, CreateIdentity, KeyHome, Onboarding, PHRASE_WORDS,
+        RestoreIdentity, RestoreMethod,
     },
     party_admin::{
-        AdminChannel, AuditActor, AuditCategory, AuditEntry, AuditFilter, AuditLog, AuditPart, Ban,
-        ChannelOverride, ChannelSettings, CodeFilter, CodeStatus, EffectiveCheck, JoinCodeRow,
-        JoinCodes, JoinPolicy, MemberFilter, MemberKey, MemberRow, NewJoinCode, OverrideState,
-        PartyAdmin, PartyMembers, PartySettingsPage, PartyStats, Role, RoleColor, RoleHolder,
-        RoleId, RoleKind, Roles,
+        Access, AdminChannel, AuditActor, AuditCategory, AuditEntry, AuditFilter, AuditLog,
+        AuditPart, Ban, ChannelOverride, ChannelSettings, CodeFilter, CodeStatus, EffectiveCheck,
+        JoinCodeRow, JoinCodes, JoinPolicy, MemberActions, MemberFilter, MemberKey, MemberRow,
+        NewJoinCode, OverrideState, PartyAdmin, PartyMembers, PartySettingsPage, PartyStats, Role,
+        RoleColor, RoleHolder, RoleId, RoleKind, Roles,
     },
     picker::{PickMark, PickPurpose, PickRow, Picker},
     picture::{Avatar, Picture},
@@ -187,6 +187,9 @@ pub struct ShellState {
     /// The channel whose menu is open in the channel list. Never together
     /// with another menu.
     pub channel_menu: Option<AdminChannel>,
+    /// The party card of Home whose menu is open. Never together with
+    /// another menu.
+    pub home_menu: Option<PartyId>,
     /// The text of the field that renames the user in this party, while
     /// their own name is being edited in the channel list.
     pub renaming: Option<String>,
@@ -255,6 +258,8 @@ pub struct PartyHeader {
     pub locked: bool,
     /// The user owns the party. An owner cannot leave it.
     pub owned: bool,
+    /// What the user may see and do in its settings.
+    pub access: Access,
     pub online: u32,
     pub capacity: u32,
 }

@@ -331,6 +331,7 @@ pub fn sources(parties: Vec<(u64, &str, Option<PartyData>)>) -> Sources {
         client: ClientData {
             identity: Some(IdentityData {
                 fingerprint: Some(key(9).fingerprint()),
+                secret_missing: false,
                 storage: KeyStorage::Device,
                 keys: Vec::new(),
             }),

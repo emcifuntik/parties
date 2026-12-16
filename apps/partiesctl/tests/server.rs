@@ -784,7 +784,7 @@ fn settings_join_codes_and_statistics() {
             "Night Shift",
             "description",
             "after hours",
-            "afk_timeout_seconds",
+            "default_slow_mode_seconds",
             "10m",
             "max_members",
             "50",
@@ -796,7 +796,7 @@ fn settings_join_codes_and_statistics() {
     );
     assert_eq!(changed["settings"]["name"], "Night Shift");
     assert_eq!(changed["settings"]["description"], "after hours");
-    assert_eq!(changed["settings"]["afk_timeout_seconds"], 600);
+    assert_eq!(changed["settings"]["default_slow_mode_seconds"], 600);
     assert_eq!(changed["settings"]["max_members"], 50);
     assert_eq!(changed["settings"]["show_last_seen"], true);
     assert!(changed["settings"]["revision"].as_u64() > Some(revision));

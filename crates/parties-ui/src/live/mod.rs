@@ -150,9 +150,20 @@
 //!   ([`source::Pictures`]), and a picture that arrives later starts a
 //!   turn. The user's own picture is cut and encoded here
 //!   ([`picture`]).
-//! - **The ownership claim** of a new server is typed where a join code
-//!   is. It goes with one connect ([`effect::ClaimSecret`]), leaves the
-//!   field with that attempt, and is in no state and no `Debug` output.
+//! - **The first join code** of a new server is a join code like any
+//!   other: whoever joins with it becomes the owner (decision D-34). It is
+//!   typed into the field of the join dialog, goes with one connect
+//!   ([`effect::JoinTarget`]), and is in no `Debug` output.
+//! - **Who the user is.** A phrase is read as a key before anything is
+//!   stored: "Restore" shows the fingerprint of the key the words make,
+//!   and a second press stores it ([`effect::Effect::CheckPhrase`]); a
+//!   phrase with a word out of place that is still a phrase makes another
+//!   key, and the user sees so. An identity whose key the keystore no
+//!   longer has opens "Enter your recovery phrase" at the start, which
+//!   takes the phrase of that key only (`Store::restore_secret`). "Use
+//!   another identity" (Settings, and beside that step) asks first, ends
+//!   the sessions and removes the key from this device
+//!   (`Store::remove_identity`); the parties stay in the list.
 //! - **A mention is written with the list of the composer.** A mention is
 //!   what the lists of a message say; in the text the protocol writes its
 //!   place `<@id>` for a member and `<@&id>` for a role
@@ -507,40 +518,47 @@
 //!   connects, and the connect shows the two keys and refuses. On any
 //!   other view, and in a window in the tray or minimised, nothing is
 //!   asked, and what was known runs out.
-//! - **The join dialog.** The line under the address field says what the
-//!   address answered: looking, found with its name (and its count and
-//!   "needs a join code" when it tells), or that no party answers there.
-//!   The field is asked about only once it holds a whole address or a
-//!   whole join link and has been left alone for
+//! - **The join dialog** has one field, for a join code or its link. The
+//!   line under it says what the party the code names answered: looking,
+//!   found with its name (and its count and "needs a join code" when it
+//!   tells), or that no party answers there. The field is asked about
+//!   only once it holds a whole join code or its link and has been left
+//!   alone for
 //!   [`limits::LOOKUP_STILL`]: no keystroke sends anything, and the engine
 //!   holds the dialog to a number of queries a minute. Like the chat on
 //!   show, the party asked about is a wish the driver follows
 //!   ([`route::wanted_lookup`]); a query for a text that is gone, or for a
 //!   dialog that closed, is dropped where it stands.
 //! - **What the line may say, and what it is worth.** A join code names
-//!   the party's key by a hash, and the answer to a query does not carry
-//!   the key that signed it: for the code of a party that is not saved
-//!   nobody vouches for the answer (`ServerAnswer::verified`). Its name,
-//!   its count and its join requirement are then what whoever answers at
-//!   that address says about itself, and none of them is shown: the line
-//!   says "A server answers at this address. Its key is checked when you
-//!   join.", with an amber dot in place of the green one
-//!   (`JoinServer::Answers`). Nothing is stored or pinned for such an
-//!   answer, no command is refused or allowed because of it, and "Join"
-//!   checks the key in the handshake as if no answer had come. The
-//!   address of a saved party has its pin: then only an answer that key
-//!   signed is shown, with the party's name (only what is a server's name
-//!   by the rules of the protocol; anything else is "A party"), and
-//!   anything else is "No party with this key answers at this address".
-//!   What a connect found out (the party asked
-//!   for a join code, said in the handshake) is not asked about again; it
-//!   was said by a party whose key was checked, and has no note either.
-//! - **A join link with a code** fills the boxes of the code as soon as
-//!   the address field holds the whole link, without waiting for the field
-//!   to be still and without "Continue": the link the user pasted, and the
-//!   link the shell puts there for one opened from outside
-//!   ([`route::join_upkeep`]). Once for each link: what the user types
-//!   into the boxes afterwards stays.
+//!   the party's key by a hash, and the answer to a query carries the key
+//!   that signed it: the engine takes the answer only when that key has
+//!   the hash of the code and the signature holds under it (at the
+//!   address of a saved party, when its pin signed it). Then the party's
+//!   name is shown (only what is a server's name by the rules of the
+//!   protocol; anything else is "A party"), with its count and its join
+//!   requirement when it tells them. An answer of another key, or one
+//!   whose signature does not hold, is shown only as "A server answers at
+//!   this address. Its key is checked when you join.", with an amber dot
+//!   in place of the green one (`JoinServer::Answers`), and nothing
+//!   answering is "No party with this key answers at this address".
+//!   Nothing is stored or pinned for an answer, no command is refused or
+//!   allowed because of it, and "Join" checks the key in the handshake as
+//!   if no answer had come. What a connect found out (the party asked for
+//!   a join code, said in the handshake) is not asked about again; it was
+//!   said by a party whose key was checked.
+//! - **A link opened from outside the window** fills the field, and
+//!   nothing is sent to the host it names before the user acts
+//!   ([`route::join_upkeep`], `JoinServer::NotAsked`).
+//! - **A party whose key changed.** A reconnect to a party that presents
+//!   another key than its pin is refused, and its dialog says that a new
+//!   join code from the party's owner is the way back; it has no "trust it
+//!   anyway". A join code pasted on purpose that names another key than
+//!   the pin of the party at its address is refused by the engine too
+//!   (`ConnectError::LinkContradictsPin`); the window shows the trusted
+//!   key and the one the code names and offers "Trust the new key". On yes
+//!   the code is joined with again, letting the pin give way
+//!   (`ServerRef::replacing_pin`): the server must still present the
+//!   code's key in the handshake, and the pin is replaced once it has.
 //! - **Failures are lines, not dialogs.** A name that does not resolve, a
 //!   party that is silent, a network that is down: the card is offline,
 //!   the line says that no party answers. No notice, no error.
@@ -605,6 +623,7 @@
 //! | Push to talk: the key itself | No command of the window carries a key going down or up. The input mode is the engine's; the shell calls [`LiveCore::set_talking`] for the key | Nothing: the key is the shell's |
 //! | `Keys::keys` beyond what the database lists; `AddPasskey`, `AddHardwareKey`, `KeyDialogAccept`, `RemoveKey`, `CreateIdentity` with a passkey or a hardware key, `RestoreIdentity` by anything but the phrase | The dialog that says it cannot be done | Passkeys and hardware keys in the shell |
 //! | `ShowRecoveryPhrase` with an identity behind a passkey or a hardware key | A notice that the phrase cannot be shown | The same |
+//! | A key that goes missing from the keystore while the client runs | Every connect fails with "Your key could not be read from this device's keystore."; the next start asks for the recovery phrase | A check of the keystore when a connect fails for it |
 //! | The Updates card of the App page | "Updates are not built into this version." beside the version that runs, and no control | An updater |
 //! | `OpenLogsFolder`, `ChooseKeyFile`, `SaveRecoveryPhrase` | Nothing in the window. A shell sees them ([`LiveOptions::observe`]), carries them out and says what came of it ([`LiveCore::notice`]) | Nothing: they are the shell's |
 //! | `AppSettings::language`; the list `Language` | "English"; the list has that one choice | Translations |
@@ -652,6 +671,7 @@ pub use self::view::ViewState;
 use crate::Command;
 #[cfg(doc)]
 use crate::ShellState;
+use crate::model::{Onboarding, RestoreIdentity};
 use crate::view_model::ShellModel;
 
 /// Which thread gives the view model its state.
@@ -810,15 +830,32 @@ impl LiveCore {
         platform: Arc<dyn PlatformServices>,
         options: LiveOptions,
     ) -> Result<Self, LiveError> {
+        let keystore = Arc::clone(&platform);
         let client = engine
-            .with_store(|store| ClientData::load(store))
+            .with_store(move |store| ClientData::load(store, keystore.keystore()))
             .await
             .ok_or(LiveError::ShuttingDown)?
             .map_err(LiveError::Store)?;
-        let view = ViewState::new(
+        let mut view = ViewState::new(
             client.identity.is_some(),
             &client.settings.account.display_name,
         );
+        // The identity is on record and its key is not in the keystore:
+        // the data was copied from another computer, or the system's
+        // credential is gone. Its recovery phrase brings it back.
+        if let Some(identity) = client
+            .identity
+            .as_ref()
+            .filter(|identity| identity.secret_missing)
+        {
+            view.onboarding = Some(Onboarding::Restore(RestoreIdentity::missing(
+                identity
+                    .fingerprint
+                    .as_ref()
+                    .map(text::short_fingerprint)
+                    .unwrap_or_default(),
+            )));
+        }
         // The first use of the engine's audio lists the devices; none is
         // opened for it.
         let audio = AudioData::of(&engine.audio().state(), 0.0);

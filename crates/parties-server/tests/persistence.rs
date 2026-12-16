@@ -139,7 +139,6 @@ fn busy_server(mut h: Harness, owner: Client) -> Harness {
             name: Some("Friday Night".to_owned()),
             description: Some("Games and talk".to_owned()),
             default_channel_id: Some(h.channel("general").0),
-            afk_channel_id: Some(inside.0),
             join_password: Some(v2::JoinPassword {
                 kdf: Some(v2::PasswordKdf {
                     algorithm: v2::KdfAlgorithm::Argon2id as i32,

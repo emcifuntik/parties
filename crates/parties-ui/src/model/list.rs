@@ -23,7 +23,7 @@ pub enum ListField {
     /// How much room the pictures kept on this computer may take, on the
     /// Storage page.
     PictureCacheLimit,
-    /// Who can join, and the room new members land in, on the Overview
+    /// Who can join, and the text channel where the party says who joined, on the Overview
     /// page of a party's settings.
     JoinPolicy,
     DefaultChannel,

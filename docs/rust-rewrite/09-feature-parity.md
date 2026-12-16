@@ -23,7 +23,7 @@ Each feature gets a tier:
 |---|---|---|---|---|---|
 | Roles with hierarchy and per-channel overrides | Yes | Yes (server and channel groups) | Four fixed roles | Launch | [05](05-permissions-and-roles.md) |
 | Categories / channel tree | Categories | Nested channels | Flat lists | Launch | One level of categories; deeper nesting is Later |
-| Join codes: single-use codes that admit a new identity | Invites | Privilege keys, temporary passwords | No | Launch | A join link also carries the server key, which fixes first-contact trust. [13](13-profiles-access-and-hardware-keys.md) §5 |
+| Join codes: single-use codes that admit a new identity | Invites | Privilege keys, temporary passwords | No | Launch | A join code also carries the address and names the server key, which fixes first-contact trust (D-34). [13](13-profiles-access-and-hardware-keys.md) §5 |
 | Join codes that grant roles | Via onboarding | Privilege keys | No | Launch | Cheap once join codes exist |
 | Join policy: open, password, join code, approval | Screening, verification levels | Passwords, security level | Password only | Launch | [04](04-connection-security.md) §5.3 |
 | First-run wizard and server templates | Templates | — | No | Launch (wizard), Later (templates) | |
@@ -46,14 +46,14 @@ Each feature gets a tier:
 | Microphone test, input level meter | Yes | Yes | Level meter | Launch | Add loopback test |
 | Server mute, deafen, move, disconnect | Yes | Yes | Kick only | Launch | |
 | Channel user limit and bitrate | Yes | Yes (codec quality) | Limit yes | Launch | |
-| AFK channel with idle auto-move | Yes | Via idle time | No | Launch | |
+| AFK channel with idle auto-move | Yes | Via idle time | No | Later | Not in 2.0: no setting and no move (C-23 of [14](14-conflicts-review.md)) |
 | Speaking indicators without decoding | Yes | Yes | Client-side | Launch | From the level byte |
 | Large rooms (loudest-N forwarding) | Yes | — | No | Launch | Needed before a public server fills a room |
-| Priority speaker | Yes | Channel commander | No | Soon | Permission bit is reserved |
-| Moderated channels, request to speak | Stage channels | Talk power | No | Soon | [05](05-permissions-and-roles.md) §8 |
+| Priority speaker | Yes | Channel commander | No | Soon | `PrioritySpeaker` is defined and hidden from the editors until this is built |
+| Moderated channels, request to speak | Stage channels | Talk power | No | Soon | [05](05-permissions-and-roles.md) §8; `RequestToSpeak` is hidden from the editors until this is built |
 | Soundboard | Yes | Via plugins | Auxiliary stream exists | Soon | Add clip management UI |
 | Whisper to selected users or channels | No | Yes | No | Later | Needs a routing rule and a hotkey UI |
-| Voice channel status line | Yes | Channel description | No | Soon | |
+| Voice channel status line | Yes | Channel description | No | Soon | `SetChannelStatus` is hidden from the editors until this is built |
 | Recording with a visible indicator | No | Yes | No | Later | Consent and legal questions. The first plugin (D-35) writes down what is said in a channel, which is a recording as far as consent goes |
 | Positional audio | No | Yes | No | No | |
 
@@ -86,9 +86,9 @@ Each feature gets a tier:
 | Desktop notifications with per-channel settings | Yes | Yes | Sounds | Launch | |
 | Text chat inside voice channels | Yes | Channel chat | Separate text channels | Launch | A voice channel is also a text channel |
 | Slow mode | Yes | Anti-flood | No | Launch | Also an abuse control |
-| Link previews | Yes | — | No | Soon | Privacy and SSRF trade-off, section 9 |
+| Link previews | Yes | — | No | Soon | Privacy and SSRF trade-off, section 9; `EmbedLinks` is hidden from the editors until this is built |
 | Direct messages between members of a server | Global DMs | Private messages | No | Later | Left out of the first version (D-30). Within one server; global DMs are further out still |
-| Custom emoji | Yes | Icons | No | Soon | |
+| Custom emoji | Yes | Icons | No | Soon | `ManageExpressions` is hidden from the editors until this is built |
 | Threads | Yes | — | No | Later | |
 | Polls, stickers, voice messages, forum channels | Yes | — | No | Later | |
 
@@ -102,7 +102,8 @@ Each feature gets a tier:
 | Rate limits and anti-spam | AutoMod | Anti-flood | Keyframe requests only | Launch | Rate classes |
 | Member reports to moderators | Yes | Complaints | No | Soon | |
 | Word filters, auto-moderation rules | Yes | — | No | Later | |
-| Member data export and account deletion | Yes | — | No | Launch | Expected of a public product |
+| Leaving a server: the membership ends, the messages stay | Yes | Yes | No | Launch | `LeaveServer` ([03](03-protocol-v2.md) §5.4) |
+| Member data export | Yes | — | No | Soon | |
 | Honest statement of what the operator can see | — | — | README overstates it | Launch | [04](04-connection-security.md) §10 |
 | End-to-end encrypted voice and video | Yes (DAVE) | — | No | Soon | D-11 |
 
@@ -179,7 +180,7 @@ incumbents, and the rewrite should protect them:
 3. All connection-security work in [04](04-connection-security.md), signed
    updates, an honest privacy statement.
 4. Voice: push-to-talk on macOS, better voice detection, echo cancellation
-   upgrade, server mute/deafen/move, AFK channel, large-room forwarding.
+   upgrade, server mute/deafen/move, large-room forwarding.
 5. Video: camera and multi-stream grid on every desktop platform, role-based
    quality limits.
 6. Chat: edit, reply, reactions, mentions and unread state, Markdown, emoji,

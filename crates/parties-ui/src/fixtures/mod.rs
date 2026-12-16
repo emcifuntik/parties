@@ -17,19 +17,19 @@ pub use self::{
 };
 use crate::{
     model::{
-        AppSettings, AppSwitch, Attachment, Avatar, BackupPhrase, CameraChoice, CameraInset,
-        CameraMenu, CenterView, ChannelId, Chat, ChatItem, CodecChoice, Corner, CreateIdentity,
-        Delivery, FileKind, HardwareKeyName, Home, HotkeyAction, Hotkeys, IdentityCard, InputMode,
-        JoinDialog, JoinHolds, JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind, KeyLinkState,
-        KeyPin, KeyProblem, KeyStorage, KeyWait, Keys, Member, MemberGroup, MemberList, Message,
-        MessageId, Onboarding, PHRASE_WORDS, PartyCard, PartyHeader, PartyIcon, PartyId, PartyLink,
-        PartyLinkLine, PartyName, PartySettingsPage, PartyTab, Picture, PictureCrop, Presence,
-        Profile, Reaction, ReactionKind, Reconnecting, ReplyReference, RestoreIdentity,
-        RestoreMethod, RoomActivity, RoomId, RoomMember, RoomPreview, RoomRef, RoomStream,
-        SelfState, SettingsPage, ShareKind, SharePicker, ShareSource, ShellState, StorageSettings,
-        StreamSource, StreamStats, StreamView, Streams, Switcher, SystemLine, SystemPart,
-        TextChannel, Toast, ToastKind, Transfer, TrustDialog, TrustKind, UserId, VideoSettings,
-        View, VoiceRoom, VoiceSettings,
+        Access, AppSettings, AppSwitch, Attachment, Avatar, BackupPhrase, CameraChoice,
+        CameraInset, CameraMenu, CenterView, ChannelId, Chat, ChatItem, CodecChoice, Corner,
+        CreateIdentity, Delivery, FileKind, HardwareKeyName, Home, HotkeyAction, Hotkeys,
+        IdentityCard, InputMode, JoinDialog, JoinHolds, JoinServer, KeyDialog, KeyEntry, KeyHome,
+        KeyKind, KeyLinkState, KeyPin, KeyProblem, KeyStorage, KeyWait, Keys, Member, MemberGroup,
+        MemberList, Message, MessageId, Onboarding, PHRASE_WORDS, PartyCard, PartyHeader,
+        PartyIcon, PartyId, PartyLink, PartyLinkLine, PartyName, PartySettingsPage, PartyTab,
+        Picture, PictureCrop, Presence, Profile, Reaction, ReactionKind, Reconnecting,
+        ReplyReference, RestoreIdentity, RoomActivity, RoomId, RoomMember, RoomPreview, RoomRef,
+        RoomStream, SelfState, SettingsPage, ShareKind, SharePicker, ShareSource, ShellState,
+        StorageSettings, StreamSource, StreamStats, StreamView, Streams, Switcher, SystemLine,
+        SystemPart, TextChannel, Toast, ToastKind, Transfer, TrustDialog, TrustKind, UserId,
+        VideoSettings, View, VoiceRoom, VoiceSettings,
     },
     theme::LightId,
 };
@@ -200,7 +200,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
                 ),
             ],
             identity: IdentityCard {
-                fingerprint: "5E:7A:91:C2:4D:3F:08:B1".to_owned(),
+                fingerprint: FIXTURE_FINGERPRINT.to_owned(),
                 key: KeyStorage::HardwareKey,
             },
             join_code: String::new(),
@@ -305,6 +305,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
             icon: PartyIcon::Moon,
             locked: true,
             owned: true,
+            access: Access::all(),
             online: 12,
             capacity: 64,
         },
@@ -440,6 +441,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
         share: None,
         camera_menu: None,
         channel_menu: None,
+        home_menu: None,
         renaming: None,
         profile_card: None,
         reconnecting: None,
@@ -793,6 +795,9 @@ pub fn glass_party_settings(pictures: &Pictures, page: PartySettingsPage) -> She
     state
 }
 
+/// The fingerprint of the fixture's identity, as Settings shows it.
+pub const FIXTURE_FINGERPRINT: &str = "5E:7A:91:C2:4D:3F:08:B1";
+
 /// The recovery phrase of the fixture's identity, as the frames draw it.
 pub const FIXTURE_PHRASE: [&str; PHRASE_WORDS] = [
     "amber", "vessel", "orbit", "meadow", "copper", "velvet", "island", "echo", "marble", "lunar",
@@ -816,9 +821,8 @@ pub fn glass_welcome(pictures: &Pictures) -> ShellState {
 pub fn glass_restore(pictures: &Pictures) -> ShellState {
     let mut state = glass_welcome(pictures);
     state.onboarding = Some(Onboarding::Restore(RestoreIdentity {
-        method: RestoreMethod::Phrase,
         phrase: format!("{} ec", FIXTURE_PHRASE[..7].join(" ")),
-        error: None,
+        ..RestoreIdentity::new()
     }));
     state
 }

@@ -276,11 +276,11 @@ second preimage of a truncated SHA-256, about 2^128 work for one code, and
 with 2^t codes to aim at about 2^(128 - t). Collisions (2^64 work) are of
 no use to anybody but the server that makes the code, which gains nothing
 by two keys of its own. The whole key was 52 symbols of the earlier form;
-the hash is 128 bits of this one. One thing the hash cannot do: the answer
-to the server query is signed and does not carry the key, so before the
-handshake a code of a party that is not saved yet verifies no answer, and
-the join dialog shows no name for it ([08](08-client-design.md) section
-6.4).
+the hash is 128 bits of this one. The answer to the server query names the
+key it is signed with ([03](03-protocol-v2.md) section 8), so before the
+handshake a code verifies the answer too: the named key must have the
+code's hash and the signature must hold under it, and the join dialog then
+shows the party's name ([08](08-client-design.md) section 6.4).
 
 **The check.** The last three bytes are a CRC-24, the one of OpenPGP's
 ASCII armor (RFC 4880 section 6.1: polynomial `0x864CFB`, start value
@@ -580,7 +580,7 @@ Offered for the redesign and the roadmap; none is decided.
 | Per-channel notification levels and favourites | Needed once there are many channels |
 | Quick switcher | Jump to a server, channel or member from the keyboard |
 | Speaking and sharing indicators on pictures | The picture ring shows speaking; a badge shows sharing or camera |
-| Owner checklist | First steps after claiming a server: name, first channel, first join code, roles |
+| Owner checklist | First steps after joining a new server with its first join code: name, first channel, join codes, roles |
 
 ## 10. What this adds to the redesign
 
@@ -597,7 +597,7 @@ drawn before that decision, so its frame names in the table below still say
 | Profile card popover | New | Desktop · Profile card, rename and presence; Mobile · Profile sheet |
 | Picture: picker, crop, remove | New, in onboarding and in account settings | Desktop · Profile picture · Crop, Settings · Profile, Onboarding · Create identity; Mobile · You |
 | In-place rename of your own name | New behaviour on three existing elements | Desktop · Profile card, rename and presence (the hint is also on your own tile in Voice room) |
-| "Join a server" flow: address or link, join code, trust the server's key | Changed (replaces the password prompt as the main path) | Desktop · Join · Enter a join code, Join · Verify the space key; Mobile · Join with a code, Verify space key |
+| "Join a server" flow: one field for a join code or its link, which names the server's key | Changed (replaces the password prompt as the main path) | Desktop · Join · Enter a join code, Join · Verify the space key; Mobile · Join with a code, Verify space key |
 | Join codes page: list, create, show once, revoke | New, in server settings | Desktop · Space · Join codes; the quick dialog is on Dialogs and system states |
 | Sign-in method: software key or hardware key; enrol, touch prompt, PIN prompt | New, in onboarding and account settings | Desktop · Hardware key · Sign in and add, Onboarding · Create identity; Mobile · Hardware key |
 | Keys page (the sessions list is left out, D-30) | New, in account settings | Desktop · Settings · Keys and devices; Mobile · Keys and devices (in the Glass frames: Settings · Keys) |

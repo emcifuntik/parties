@@ -78,6 +78,10 @@ pub(crate) fn size(prompt: &Prompt) -> (f32, f32) {
         Prompt::RenameChannel(_) | Prompt::Nickname(_) => {
             frame + 16.0 + LABELLED + 6.0 + 16.0 + 20.0 + BUTTON
         }
+        // What the code is to be: its role and lifetime, and its note.
+        Prompt::JoinCode(code) if !code.is_made() => {
+            frame + 6.0 + EXPLANATION + 16.0 + LABELLED + 14.0 + LABELLED + 20.0 + BUTTON
+        }
         Prompt::JoinCode(code) => {
             frame
                 + 5.0
@@ -117,6 +121,7 @@ pub(crate) fn content(
     match prompt {
         Prompt::CreateChannel(create) => create_channel(tokens, model, column, create),
         Prompt::RenameChannel(rename) => rename_channel(tokens, model, column, rename),
+        Prompt::JoinCode(code) if !code.is_made() => code_draft(tokens, model, column, code, roles),
         Prompt::JoinCode(code) => join_code(tokens, model, column, code, roles),
         Prompt::Confirm(confirm) => question(tokens, model, column, confirm),
         Prompt::Pick(picker) => pick(tokens, model, column, picker),
@@ -303,6 +308,87 @@ fn code_box_height(code: &NewJoinCode) -> f32 {
     code.lines().len() as f32 * CODE_LINE + 2.0 * CODE_BOX_PADDING
 }
 
+/// The role and the lifetime of a new join code, side by side: lists while
+/// the code is asked about, what it was made with once it is.
+fn code_fields(tokens: &Tokens, model: &ShellModel, code: &NewJoinCode, roles: &[Role]) -> Row {
+    let role = roles
+        .iter()
+        .find(|role| role.id == code.role)
+        .map_or("", |role| role.name.as_str());
+    Row::new()
+        .width(FILL)
+        .spacing(8.0)
+        .child(
+            labelled(
+                tokens,
+                "Role",
+                opens_list(
+                    model,
+                    ListField::PromptCodeRole,
+                    list_field(tokens, "prompt-code-role", None, role),
+                )
+                .width(FILL)
+                .height(FIELD),
+            )
+            .flex(1.0),
+        )
+        .child(
+            labelled(
+                tokens,
+                "Expires in",
+                opens_list(
+                    model,
+                    ListField::PromptCodeExpires,
+                    list_field(tokens, "prompt-code-expires", None, &code.expires),
+                )
+                .width(FILL)
+                .height(FIELD),
+            )
+            .flex(1.0),
+        )
+}
+
+/// A new join code before it is made: who it is for and how long it lives.
+/// Nothing is sent until "Create code" is pressed, and then once.
+fn code_draft(
+    tokens: &Tokens,
+    model: &ShellModel,
+    column: Column,
+    code: &NewJoinCode,
+    roles: &[Role],
+) -> Column {
+    column
+        .child(title(tokens, "New join code"))
+        .child(Spacer::new().height(6.0))
+        .child(
+            Row::new()
+                .height(EXPLANATION)
+                .align_items(Alignment::Center)
+                .child(
+                    text(
+                        TextRole::Detail,
+                        tokens.text_muted,
+                        "Choose who it is for. It is made when you press Create code.",
+                    )
+                    .id("prompt-code-hint"),
+                ),
+        )
+        .child(Spacer::new().height(16.0))
+        .child(code_fields(tokens, model, code, roles))
+        .child(Spacer::new().height(14.0))
+        .child(labelled(
+            tokens,
+            "Note",
+            name_field(tokens, model, Icon::Ticket, "Who this code is for"),
+        ))
+        .child(Spacer::new().height(20.0))
+        .child(buttons(
+            tokens,
+            model,
+            accept_button(tokens, model, "Create code"),
+        ))
+}
+
 /// The join code the party menu created: shown once, whole, with the way
 /// to hand it over. The code names the party's address and key, so there
 /// is nothing else to send along.
@@ -313,10 +399,6 @@ fn join_code(
     code: &NewJoinCode,
     roles: &[Role],
 ) -> Column {
-    let role = roles
-        .iter()
-        .find(|role| role.id == code.role)
-        .map_or("", |role| role.name.as_str());
     let mut shown = Column::new()
         .id("prompt-code-text")
         .align_items(Alignment::Center);
@@ -397,39 +479,8 @@ fn join_code(
             ),
         )
         .child(Spacer::new().height(14.0))
-        .child(
-            Row::new()
-                .width(FILL)
-                .spacing(8.0)
-                .child(
-                    labelled(
-                        tokens,
-                        "Role",
-                        opens_list(
-                            model,
-                            ListField::PromptCodeRole,
-                            list_field(tokens, "prompt-code-role", None, role),
-                        )
-                        .width(FILL)
-                        .height(FIELD),
-                    )
-                    .flex(1.0),
-                )
-                .child(
-                    labelled(
-                        tokens,
-                        "Expires in",
-                        opens_list(
-                            model,
-                            ListField::PromptCodeExpires,
-                            list_field(tokens, "prompt-code-expires", None, &code.expires),
-                        )
-                        .width(FILL)
-                        .height(FIELD),
-                    )
-                    .flex(1.0),
-                ),
-        )
+        // What it was made with.
+        .child(code_fields(tokens, model, code, roles))
         .child(Spacer::new().height(14.0))
         // How often the code works and until when, in plain words.
         .child(

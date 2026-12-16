@@ -130,6 +130,7 @@ impl SessionState {
                     kind: match WireRemovalKind::try_from(removed.kind) {
                         Ok(WireRemovalKind::Kicked) => RemovalKind::Kicked,
                         Ok(WireRemovalKind::Banned) => RemovalKind::Banned,
+                        Ok(WireRemovalKind::Left) => RemovalKind::Left,
                         Ok(WireRemovalKind::Unspecified) | Err(_) => RemovalKind::Other,
                     },
                     reason: removed.reason,

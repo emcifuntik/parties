@@ -4,6 +4,9 @@
 //! documents; a person reads these instead. The sections are the headings of
 //! the role editor; the channel overrides show the channel-scoped part of
 //! the same sections.
+//!
+//! The planned permissions ([`Permissions::PLANNED`]) have no words here:
+//! nothing carries them out yet, so no editor offers them.
 
 use parties_perm::{PermissionScope, Permissions};
 
@@ -113,11 +116,6 @@ const GENERAL: &[PermissionCopy] = &[
         "View audit log",
         "Read what changed and who changed it",
     ),
-    PermissionCopy::new(
-        Permissions::MANAGE_EXPRESSIONS,
-        "Manage emoji and sounds",
-        "Add and remove custom emoji and soundboard clips",
-    ),
 ];
 
 const MEMBERSHIP: &[PermissionCopy] = &[
@@ -135,11 +133,6 @@ const MEMBERSHIP: &[PermissionCopy] = &[
         Permissions::TIMEOUT_MEMBERS,
         "Time out members",
         "Silence a member for a while",
-    ),
-    PermissionCopy::new(
-        Permissions::APPROVE_MEMBERS,
-        "Approve members",
-        "Let in or turn away people who ask to join",
     ),
     PermissionCopy::new(
         Permissions::CREATE_JOIN_CODES,
@@ -178,11 +171,6 @@ const TEXT: &[PermissionCopy] = &[
     ),
     PermissionCopy::new(Permissions::ATTACH_FILES, "Attach files", "Upload files"),
     PermissionCopy::new(
-        Permissions::EMBED_LINKS,
-        "Embed links",
-        "Have links shown with a preview",
-    ),
-    PermissionCopy::new(
         Permissions::ADD_REACTIONS,
         "Add reactions",
         "Add new reactions to messages",
@@ -218,16 +206,6 @@ const VOICE: &[PermissionCopy] = &[
         "Have their voice forwarded to the room",
     ),
     PermissionCopy::new(
-        Permissions::USE_VOICE_ACTIVITY,
-        "Use voice activity",
-        "Transmit without push to talk",
-    ),
-    PermissionCopy::new(
-        Permissions::PRIORITY_SPEAKER,
-        "Priority speaker",
-        "Others get quieter while they speak",
-    ),
-    PermissionCopy::new(
         Permissions::MUTE_MEMBERS,
         "Mute members",
         "Server-mute others in voice",
@@ -257,17 +235,6 @@ const VOICE: &[PermissionCopy] = &[
         "Join a room that is full",
     )
     .in_channel("Bypass user limit", "Join this room when it is full"),
-    PermissionCopy::new(
-        Permissions::REQUEST_TO_SPEAK,
-        "Request to speak",
-        "Raise a hand in a moderated room",
-    ),
-    PermissionCopy::new(
-        Permissions::SET_CHANNEL_STATUS,
-        "Set room status",
-        "Set the status line of a voice room",
-    )
-    .in_channel("Set room status", "Set the status line of this room"),
 ];
 
 const STREAMING: &[PermissionCopy] = &[
@@ -372,13 +339,20 @@ mod tests {
     }
 
     #[test]
-    fn the_role_editor_names_every_permission_once() {
+    fn the_role_editor_names_every_permission_but_the_planned_ones_once() {
         let entries = role_entries();
-        assert_eq!(entries.len(), CATALOGUE.len());
         for info in CATALOGUE {
-            let named = entries.iter().filter(|entry| entry.flag == info.flag);
-            assert_eq!(named.count(), 1, "{} is named once", info.name);
+            let named = entries
+                .iter()
+                .filter(|entry| entry.flag == info.flag)
+                .count();
+            let expected = usize::from(!Permissions::PLANNED.contains(info.flag));
+            assert_eq!(named, expected, "{}", info.name);
         }
+        assert_eq!(
+            entries.len(),
+            CATALOGUE.len() - Permissions::PLANNED.iter().count()
+        );
     }
 
     #[test]
@@ -386,6 +360,10 @@ mod tests {
         let voice = channel_entries(&VOICE_ROOM_COLUMNS);
         let text = channel_entries(&TEXT_CHANNEL_COLUMNS);
         for info in CATALOGUE {
+            if Permissions::PLANNED.contains(info.flag) {
+                assert!(copy_of(info.flag).is_none(), "{}", info.name);
+                continue;
+            }
             if info.scope != PermissionScope::Channel {
                 assert!(voice.iter().all(|entry| entry.flag != info.flag));
                 assert!(text.iter().all(|entry| entry.flag != info.flag));
@@ -408,6 +386,6 @@ mod tests {
         let mut slugs: Vec<_> = role_entries().iter().map(PermissionCopy::slug).collect();
         slugs.sort_unstable();
         slugs.dedup();
-        assert_eq!(slugs.len(), CATALOGUE.len());
+        assert_eq!(slugs.len(), role_entries().len());
     }
 }

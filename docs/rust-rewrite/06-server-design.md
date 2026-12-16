@@ -475,7 +475,7 @@ Unknown keys are an error, so a stale or misspelled option is noticed
 **Runtime settings** live in the database and are edited from the client or
 `partiesctl`: server name, description and icon; join policy, password,
 minimum identity level, new-member restrictions; member and session limits;
-default and AFK channels; voice and video caps; chat limits and slow-mode
+default channel; voice and video caps; chat limits and slow-mode
 default; file size, quota and retention; message retention; server-query
 visibility; speaker limit. See [07](07-server-management.md).
 

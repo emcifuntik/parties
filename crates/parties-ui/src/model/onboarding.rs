@@ -77,7 +77,8 @@ impl KeyHome {
     }
 }
 
-/// "Restore your identity".
+/// "Restore your identity", or "Enter your recovery phrase" for an
+/// identity whose key is missing from this device's keystore.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RestoreIdentity {
     pub method: RestoreMethod,
@@ -86,9 +87,60 @@ pub struct RestoreIdentity {
     pub phrase: String,
     /// Why the last attempt was refused.
     pub error: Option<String>,
+    /// The key the phrase was read as. Nothing is stored before the user
+    /// saw its fingerprint and said that it is theirs: a phrase with a
+    /// word out of place can still be a phrase, of another key.
+    pub checked: Option<CheckedPhrase>,
+    /// The fingerprint of the identity on record whose key the keystore
+    /// no longer has: the step takes the phrase of that key only.
+    pub missing: Option<String>,
+}
+
+impl Default for RestoreIdentity {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// A phrase that was read as a key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckedPhrase {
+    /// The words that were read, as [`RestoreIdentity::words`] gives them.
+    pub words: Vec<String>,
+    /// The fingerprint of the key they make, as Settings shows one.
+    pub fingerprint: String,
 }
 
 impl RestoreIdentity {
+    /// The step with nothing typed yet, the phrase chosen.
+    pub const fn new() -> Self {
+        Self {
+            method: RestoreMethod::Phrase,
+            phrase: String::new(),
+            error: None,
+            checked: None,
+            missing: None,
+        }
+    }
+
+    /// "Enter your recovery phrase" for the identity of `fingerprint`,
+    /// whose key the keystore no longer has.
+    pub fn missing(fingerprint: String) -> Self {
+        Self {
+            missing: Some(fingerprint),
+            ..Self::new()
+        }
+    }
+
+    /// The fingerprint of the key the phrase in the boxes makes, once it
+    /// was read; `None` while it was not, or after a word changed.
+    pub fn found(&self) -> Option<&str> {
+        self.checked
+            .as_ref()
+            .filter(|checked| checked.words == self.words())
+            .map(|checked| checked.fingerprint.as_str())
+    }
+
     /// The words typed so far, in lower case, at most a whole phrase.
     pub fn words(&self) -> Vec<String> {
         self.phrase
@@ -185,10 +237,26 @@ mod tests {
 
     fn restore(phrase: &str) -> RestoreIdentity {
         RestoreIdentity {
-            method: RestoreMethod::Phrase,
             phrase: phrase.to_owned(),
-            error: None,
+            ..RestoreIdentity::new()
         }
+    }
+
+    #[test]
+    fn a_key_found_for_a_phrase_holds_only_while_its_words_stay() {
+        let mut step = restore("a b c d e f g h i j k l");
+        assert_eq!(step.found(), None);
+        step.checked = Some(CheckedPhrase {
+            words: step.words(),
+            fingerprint: "71:08:BB:6E:20:91:4F:3A".to_owned(),
+        });
+        assert_eq!(step.found(), Some("71:08:BB:6E:20:91:4F:3A"));
+        // Spaces and case are not words.
+        step.phrase = " A b c d e f g h i j k l ".to_owned();
+        assert_eq!(step.found(), Some("71:08:BB:6E:20:91:4F:3A"));
+        // Two words swapped are another phrase.
+        step.phrase = "b a c d e f g h i j k l".to_owned();
+        assert_eq!(step.found(), None);
     }
 
     #[test]

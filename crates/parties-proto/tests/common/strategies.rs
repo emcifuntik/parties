@@ -347,7 +347,7 @@ fn channel_permissions() -> BoxedStrategy<ChannelPermissions> {
 
 fn server_settings() -> BoxedStrategy<ServerSettings> {
     (
-        (id(), text(64), text(120), id(), id(), any::<u32>()),
+        (id(), text(64), text(120), id()),
         (
             enumeration(),
             any::<bool>(),
@@ -368,7 +368,7 @@ fn server_settings() -> BoxedStrategy<ServerSettings> {
     )
         .prop_map(
             |(
-                (revision, name, description, default_channel_id, afk_channel_id, afk_timeout),
+                (revision, name, description, default_channel_id),
                 (join_policy, join_password_set, min_identity_level, maxima),
                 (new_members, query_visibility, limit_caps),
                 (speaker_limit, flags, join_codes, chat),
@@ -377,8 +377,6 @@ fn server_settings() -> BoxedStrategy<ServerSettings> {
                 name,
                 description,
                 default_channel_id,
-                afk_channel_id,
-                afk_timeout_seconds: afk_timeout,
                 join_policy,
                 join_password_set,
                 min_identity_level,

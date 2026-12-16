@@ -369,8 +369,8 @@ impl World {
     }
 
     /// The settings as one receiver sees them. The join password is never
-    /// part of them, and the default and the AFK channel are named only to
-    /// a receiver that sees them.
+    /// part of them, and the default channel is named only to a receiver
+    /// that sees it.
     fn wire_settings(&self, view: &SessionView) -> v2::ServerSettings {
         let settings = &self.d.settings;
         v2::ServerSettings {
@@ -378,8 +378,6 @@ impl World {
             name: settings.name.clone(),
             description: settings.description.clone(),
             default_channel_id: view.reference(settings.default_channel),
-            afk_channel_id: view.reference(settings.afk_channel),
-            afk_timeout_seconds: settings.afk_timeout_seconds,
             join_policy: settings.join_policy.to_wire() as i32,
             join_password_set: settings.join_password.is_some(),
             min_identity_level: settings.min_identity_level,
@@ -1338,11 +1336,11 @@ impl World {
                     Body::ChannelUpdated(v2::ChannelUpdated { channels: inside }),
                 );
             }
-            let named = [self.d.settings.default_channel, self.d.settings.afk_channel];
-            if named
-                .iter()
-                .flatten()
-                .any(|channel| turned.contains(channel))
+            if self
+                .d
+                .settings
+                .default_channel
+                .is_some_and(|channel| turned.contains(&channel))
             {
                 settings.add(
                     difference.session,

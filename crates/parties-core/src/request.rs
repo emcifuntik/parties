@@ -160,6 +160,7 @@ request!(LinkReport => v2::LinkReportResult);
 request!(ListKeys => v2::ListKeysResult, or default);
 request!(LinkKey);
 request!(UnlinkKey);
+request!(LeaveServer);
 
 // Voice.
 request!(JoinVoice);
@@ -237,13 +238,13 @@ const TYPED: &[RequestKind] = {
         AckRead, AddReaction, AssignRole, BanMember, BeginUpload, CreateChannel, CreateJoinCode,
         CreateRole, DeleteChannel, DeleteMessage, DeleteOverwrite, DeleteRole, DisconnectMember,
         EditMessage, FetchAuditLog, FetchHistory, FetchPicture, FetchPins, FetchServerStats,
-        FetchTrackPreview, JoinVoice, KickMember, LeaveVoice, LinkKey, LinkReport, ListBans,
-        ListJoinCodes, ListKeys, ListMembers, MoveMember, PinMessage, PublishTrack, RemovePicture,
-        RemoveReaction, ReorderChannels, ReorderRoles, RevokeJoinCode, RevokeRole, SearchMessages,
-        SendMessage, ServerDeafen, ServerMute, SetNickname, SetOverwrite, SetPresence,
-        SetVoiceState, Subscribe, SyncChannelPermissions, TimeoutMember, Typing, UnbanMember,
-        UnlinkKey, UnpinMessage, UnpublishTrack, Unsubscribe, UpdateChannel, UpdateProfile,
-        UpdateRole, UpdateServerSettings, UpdateTrack,
+        FetchTrackPreview, JoinVoice, KickMember, LeaveServer, LeaveVoice, LinkKey, LinkReport,
+        ListBans, ListJoinCodes, ListKeys, ListMembers, MoveMember, PinMessage, PublishTrack,
+        RemovePicture, RemoveReaction, ReorderChannels, ReorderRoles, RevokeJoinCode, RevokeRole,
+        SearchMessages, SendMessage, ServerDeafen, ServerMute, SetNickname, SetOverwrite,
+        SetPresence, SetVoiceState, Subscribe, SyncChannelPermissions, TimeoutMember, Typing,
+        UnbanMember, UnlinkKey, UnpinMessage, UnpublishTrack, Unsubscribe, UpdateChannel,
+        UpdateProfile, UpdateRole, UpdateServerSettings, UpdateTrack,
     };
     &[
         <SendMessage as Request>::KIND,
@@ -267,6 +268,7 @@ const TYPED: &[RequestKind] = {
         <ListKeys as Request>::KIND,
         <LinkKey as Request>::KIND,
         <UnlinkKey as Request>::KIND,
+        <LeaveServer as Request>::KIND,
         <JoinVoice as Request>::KIND,
         <LeaveVoice as Request>::KIND,
         <SetVoiceState as Request>::KIND,

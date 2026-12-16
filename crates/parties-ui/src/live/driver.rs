@@ -122,9 +122,10 @@ use std::time::{Duration, Instant};
 
 use parties_core::{
     Change, ChatError, Connect, ConnectError, DeviceChoice, DeviceId, Engine, InlineLookup,
-    MessageKey, NewMessage, NewUpload, PictureHash, PictureLookup, PlatformServices, RequestError,
-    SearchQuery, SessionHandle, SessionId, SessionState, ShareKind as VideoKind, TransferId,
-    TrustPrompt, Update, VideoDiagnostics, VideoError, VideoFrames,
+    MessageKey, NamedKey, NewMessage, NewUpload, PictureHash, PictureLookup, PlatformServices,
+    QueryFailure, RequestError, SearchQuery, SessionHandle, SessionId, SessionState,
+    ShareKind as VideoKind, TransferId, TrustPrompt, Update, VideoDiagnostics, VideoError,
+    VideoFrames,
 };
 use parties_identity::PhraseV2;
 use parties_proto::bytes::Bytes;
@@ -1772,7 +1773,11 @@ impl Shared {
                 // Counted under the lock of the database: a later number is
                 // a later read.
                 let seq = shared.row_reads.fetch_add(1, Ordering::AcqRel) + 1;
-                (result, seq, ClientData::load(store))
+                (
+                    result,
+                    seq,
+                    ClientData::load(store, shared.platform.keystore()),
+                )
             })
             .await
     }
@@ -1836,6 +1841,12 @@ impl Shared {
                 return shown;
             }
             Err(ConnectError::KeyChanged(change)) => return Connected::KeyChanged(change),
+            Err(ConnectError::LinkContradictsPin { pinned, link }) => {
+                return Connected::CodeNamesNewKey {
+                    known: pinned,
+                    named: link,
+                };
+            }
             Err(ConnectError::Refused {
                 refusal: Refusal::JoinRequired,
                 server,
@@ -2031,8 +2042,90 @@ impl Shared {
         }
     }
 
-    /// Runs one effect to its end. Returns what it led to, when the window
-    /// has something to do about it.
+    /// Puts the key of the identity on record back into the keystore from
+    /// its recovery phrase: "Enter your recovery phrase". The phrase of
+    /// another key is refused, and the step says so.
+    async fn restore_secret(self: &Arc<Self>, model: &ShellModel, phrase: String) -> Outcome {
+        let stored = self
+            .with_rows(move |store, platform| -> Result<(), String> {
+                let phrase = PhraseV2::parse(&phrase).map_err(text::phrase_error_text)?;
+                let secret = IdentitySecret::from_phrase(phrase);
+                let key = store
+                    .identity()
+                    .map_err(|error| text::store_error_text(&error))?
+                    .ok_or_else(|| "There is no identity on this device.".to_owned())?
+                    .primary;
+                store
+                    .restore_secret(platform.keystore(), key.id, &secret)
+                    .map_err(|error| match error {
+                        StoreError::KeyMismatch => {
+                            "This phrase is of another key, not of your identity. Check the words, or use another identity.".to_owned()
+                        }
+                        other => text::store_error_text(&other),
+                    })
+            })
+            .await;
+        let Some((result, seq, rows)) = stored else {
+            return Outcome::IdentityFailed("The client is closing.".to_owned());
+        };
+        if let Ok(rows) = rows {
+            self.background(
+                model,
+                Input::Rows {
+                    seq,
+                    rows: Box::new(rows),
+                    settings: false,
+                },
+            );
+        }
+        match result {
+            Ok(()) => Outcome::IdentityRestored,
+            Err(text) => Outcome::IdentityFailed(text),
+        }
+    }
+
+    /// Disconnects from a party and takes its record out of the list.
+    async fn forget(
+        self: &Arc<Self>,
+        engine: &Engine,
+        model: &ShellModel,
+        party: u64,
+        session: Option<SessionKey>,
+    ) -> Option<Outcome> {
+        if let Some(session) = session.and_then(|key| Self::session_id(engine, key)) {
+            engine.disconnect(session).await;
+        }
+        self.refresh_sessions(model);
+        let removed = self
+            .with_rows(move |store, _| {
+                let id = store
+                    .parties()?
+                    .into_iter()
+                    .map(|record| record.id)
+                    .find(|id| party_id(*id) == Some(party));
+                match id {
+                    Some(id) => store.remove_party(id).map(|_| ()),
+                    None => Ok(()),
+                }
+            })
+            .await?;
+        let (result, seq, rows) = removed;
+        if let Ok(rows) = rows {
+            self.background(
+                model,
+                Input::Rows {
+                    seq,
+                    rows: Box::new(rows),
+                    settings: false,
+                },
+            );
+        }
+        Some(match result {
+            Ok(()) => Outcome::PartyLeft { party },
+            Err(error) => Outcome::NotSaved(text::store_error_text(&error)),
+        })
+    }
+
     async fn run(self: &Arc<Self>, model: &ShellModel, effect: Effect) -> Option<Outcome> {
         let engine = self.engine()?;
         match effect {
@@ -2093,38 +2186,19 @@ impl Shared {
                 None
             }
             Effect::LeaveParty { party, session } => {
-                if let Some(session) = session.and_then(|key| Self::session_id(&engine, key)) {
-                    engine.disconnect(session).await;
+                // The membership ends first: a refusal (an owner, a party
+                // that dropped the connection meanwhile) forgets nothing.
+                let left = match Self::session_id(&engine, session) {
+                    Some(id) => engine.request(id, v2::LeaveServer {}).await,
+                    None => Err(RequestError::NoSuchSession),
+                };
+                if let Err(error) = left {
+                    return Some(Outcome::LeaveRefused { party, error });
                 }
-                self.refresh_sessions(model);
-                let removed = self
-                    .with_rows(move |store, _| {
-                        let id = store
-                            .parties()?
-                            .into_iter()
-                            .map(|record| record.id)
-                            .find(|id| party_id(*id) == Some(party));
-                        match id {
-                            Some(id) => store.remove_party(id).map(|_| ()),
-                            None => Ok(()),
-                        }
-                    })
-                    .await?;
-                let (result, seq, rows) = removed;
-                if let Ok(rows) = rows {
-                    self.background(
-                        model,
-                        Input::Rows {
-                            seq,
-                            rows: Box::new(rows),
-                            settings: false,
-                        },
-                    );
-                }
-                Some(match result {
-                    Ok(()) => Outcome::PartyLeft { party },
-                    Err(error) => Outcome::NotSaved(text::store_error_text(&error)),
-                })
+                self.forget(&engine, model, party, Some(session)).await
+            }
+            Effect::ForgetParty { party, session } => {
+                self.forget(&engine, model, party, session).await
             }
             Effect::Request(ask) => {
                 let ask = *ask;
@@ -2345,8 +2419,55 @@ impl Shared {
             Effect::CreateIdentity { name } => {
                 Some(self.store_identity(model, Some(name), None).await)
             }
+            Effect::CheckPhrase { phrase } => {
+                // The key is derived from the words; nothing is stored.
+                let read = tokio::task::spawn_blocking(move || {
+                    let words = phrase.split_whitespace().map(str::to_lowercase).collect();
+                    let read = PhraseV2::parse(&phrase)
+                        .map(|phrase| {
+                            text::short_fingerprint(
+                                &IdentitySecret::from_phrase(phrase)
+                                    .public_key()
+                                    .fingerprint(),
+                            )
+                        })
+                        .map_err(text::phrase_error_text);
+                    (words, read)
+                })
+                .await
+                .ok()?;
+                Some(Outcome::PhraseChecked {
+                    words: read.0,
+                    read: read.1,
+                })
+            }
             Effect::RestoreIdentity { phrase } => {
                 Some(self.store_identity(model, None, Some(phrase)).await)
+            }
+            Effect::RestoreSecret { phrase } => Some(self.restore_secret(model, phrase).await),
+            Effect::RemoveIdentity => {
+                // No session goes on with a key that is about to be gone.
+                for session in engine.sessions() {
+                    engine.disconnect(session).await;
+                }
+                self.refresh_sessions(model);
+                let removed = self
+                    .with_rows(|store, platform| store.remove_identity(platform.keystore()))
+                    .await?;
+                let (result, seq, rows) = removed;
+                if let Ok(rows) = rows {
+                    self.background(
+                        model,
+                        Input::Rows {
+                            seq,
+                            rows: Box::new(rows),
+                            settings: false,
+                        },
+                    );
+                }
+                Some(Outcome::IdentityRemoved(
+                    result.map_err(|error| text::store_error_text(&error)),
+                ))
             }
             Effect::Copy { text, said } => {
                 let clipboard = self.options.clipboard.as_ref()?;
@@ -2836,11 +2957,19 @@ pub(super) async fn keep_lookup(shared: Arc<Shared>, model: ShellModel) {
                         asked = None;
                         continue;
                     }
-                    answer = lookups.ask(lookup.address.clone(), None) => answer,
+                    answer = lookups.ask(
+                        lookup.address.clone(),
+                        Some(NamedKey::Hash(lookup.key_hash)),
+                    ) => answer,
                 };
-                // Why nothing answered is not the user's concern here: the
-                // line says that nothing did, and they may still connect.
-                let found = answer.map_or(Looked::Nobody, Looked::Found);
+                // An answer of another key says nothing of the party; why
+                // nothing answered is not the user's concern here: the line
+                // says that nothing did, and they may still connect.
+                let found = match answer {
+                    Ok(answer) => Looked::Found(answer),
+                    Err(QueryFailure::WrongKey) => Looked::OtherKey,
+                    Err(_) => Looked::Nobody,
+                };
                 shared.background(&model, looked(&lookup, found));
             }
         }

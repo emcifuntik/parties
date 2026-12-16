@@ -18,14 +18,16 @@
 //! window too low for the two cards beside the list.
 
 use lurq::{
-    app::{component::Component, ctx::Ctx},
-    components::{Column, Rect, Row, ScrollVertical, Spacer, Stack},
+    app::{component::Component, ctx::Ctx, events::MouseEvent},
+    components::{Column, Placement, Popup, Rect, Row, ScrollVertical, Spacer, Stack},
+    core::ElementRef,
     layout::{Alignment, layout_kind::Justify},
     node::{CursorIcon, Element, color::Color, padding::Padding},
 };
 
 use super::{
     avatar::{AvatarLook, avatar},
+    channel_list::{MENU_PADDING, MENU_ROW, menu_row},
     icon::{Icon, icon},
     icon_button,
     surface::{FILL, glass, scrollbar, surfaced},
@@ -33,7 +35,10 @@ use super::{
 };
 use crate::{
     commands::Command,
-    model::{Avatar, IdentityCard, PartyCard, PartyIcon, PartyLink, RoomPreview, SelfState, View},
+    model::{
+        Avatar, IdentityCard, PartyCard, PartyIcon, PartyId, PartyLink, RoomPreview, SelfState,
+        View,
+    },
     theme::{
         Surface, TextRole, Tokens,
         metrics::{PANEL_GAP, TITLE_BAR_HEIGHT},
@@ -86,6 +91,8 @@ const ROOM_NAME_WIDTH: f32 = 84.0;
 const ROOM_PICTURES_WIDTH: f32 = 88.0;
 /// Side of the user's picture on the identity card.
 const PROFILE_AVATAR: f32 = 52.0;
+/// Width of the menu of a party row.
+const MENU_WIDTH: f32 = 230.0;
 
 /// How the list of parties sits in its card.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -144,13 +151,18 @@ fn row_height(party: &PartyCard) -> f32 {
     }
 }
 
-pub(crate) struct Home;
+pub(crate) struct Home {
+    /// The button of the row whose menu is open: the anchor of the menu.
+    menu: ElementRef,
+}
 
 impl Component for Home {
     type Props = ShellModel;
 
     fn create(_ctx: &mut Ctx) -> Self {
-        Self
+        Self {
+            menu: ElementRef::new(),
+        }
     }
 
     fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
@@ -172,9 +184,11 @@ impl Component for Home {
             room,
             IDENTITY_HEIGHT + PANEL_GAP + ADD_PARTY_HEIGHT,
         );
+        let menu_of = model.home_menu();
         let mut rows = Column::new().width(FILL).spacing(ROW_GAP);
         for party in &parties {
-            rows = rows.child(party_row(&tokens, &model, party));
+            let anchor = (menu_of == Some(party.id)).then_some(&self.menu);
+            rows = rows.child(party_row(&tokens, &model, party, anchor));
         }
         // The padding of the card stays where it is while the rows move:
         // they are cut along a straight line inside the card, not by its
@@ -236,6 +250,16 @@ impl Component for Home {
             )
             .child(Spacer::new().height(HEADING_GAP))
             .child(cards);
+        // The menu of a row hangs under its button.
+        let page = match menu_of {
+            Some(party) => page.child(
+                Popup::new(self.menu.clone(), party_menu(&tokens, &model, party))
+                    .open_signal(model.home_menu_signal())
+                    .placement(Placement::BottomEnd)
+                    .offset(0.0, 4.0),
+            ),
+            None => page,
+        };
 
         ScrollVertical::new(
             Row::new()
@@ -285,7 +309,12 @@ fn row_button(surface: Surface, label: &str, glyph: Icon, color: Color, label_co
 /// One party: tile, name and address, state, and what can be done about it.
 /// The party the client is connected to is a lit block that also lists its
 /// voice rooms.
-fn party_row(tokens: &Tokens, model: &ShellModel, party: &PartyCard) -> Column {
+fn party_row(
+    tokens: &Tokens,
+    model: &ShellModel,
+    party: &PartyCard,
+    menu: Option<&ElementRef>,
+) -> Column {
     let connected = party.link.is_connected();
     // A party that does not answer, and one at whose address somebody else
     // does: neither is there.
@@ -393,7 +422,8 @@ fn party_row(tokens: &Tokens, model: &ShellModel, party: &PartyCard) -> Column {
                 .child(text(TextRole::Detail, tokens.text_muted, &party.address)),
         )
         .child(link_state(tokens, party))
-        .child(button);
+        .child(button)
+        .child(more_button(tokens, model, party.id, menu));
 
     let mut row = Column::new()
         .id(format!("party-{}", party.id.0))
@@ -428,6 +458,55 @@ fn party_row(tokens: &Tokens, model: &ShellModel, party: &PartyCard) -> Column {
     } else {
         row
     }
+}
+
+/// The button that opens the menu of a row. A press on it is not a press
+/// on the row, which opens the party.
+fn more_button(
+    tokens: &Tokens,
+    model: &ShellModel,
+    party: PartyId,
+    menu: Option<&ElementRef>,
+) -> Row {
+    let model = model.clone();
+    let mut button = icon_button(
+        Icon::More,
+        16.0,
+        tokens.text_muted,
+        (28.0, 28.0),
+        RADIUS_CONTROL,
+        tokens.row_hover.fill,
+    )
+    .id(format!("party-menu-{}", party.0))
+    .on_click(move |event: MouseEvent| {
+        event.stop_propagation();
+        model.dispatch(Command::ToggleHomeMenu(party));
+    });
+    if let Some(menu) = menu {
+        button = button.ref_element(menu.clone());
+    }
+    button
+}
+
+/// The menu of a party row: the party goes from this device's list, and
+/// the membership stays. Every row has it, connected or not.
+fn party_menu(tokens: &Tokens, model: &ShellModel, party: PartyId) -> Stack {
+    let rows = Column::new()
+        .width(FILL)
+        .padding(MENU_PADDING)
+        .child(menu_row(
+            tokens,
+            model,
+            ("party-menu-forget", Icon::Trash, "Remove from this device"),
+            Command::AskForgetParty(party),
+            true,
+        ));
+    // A popup is measured without a height limit, so the glass needs its
+    // height spelled out.
+    glass(&tokens.menu, rows)
+        .id("home-party-menu")
+        .width(MENU_WIDTH)
+        .height(MENU_PADDING * 2.0 + MENU_ROW)
 }
 
 /// The state column of a party row: a dot, the state and one detail.

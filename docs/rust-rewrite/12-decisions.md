@@ -591,9 +591,11 @@ decision.
 2. **"Add by address" goes.** The window adds a party with a join code and
    in no other way: one field, which says what the code holds before
    anything is sent, and then the party's name once the server answered
-   (with the hash of point 1, only for a party that is saved already:
-   [08](08-client-design.md) section 6.4, "The server query: the join
-   dialog").
+   ([08](08-client-design.md) section 6.4, "The server query: the join
+   dialog"). Chosen (C-7 and the join-dialog finding of
+   [14](14-conflicts-review.md)): the answer to the server query names the
+   key it is signed with, so the name is shown for any code whose hash
+   that key has, and no longer only for a party that is saved already.
    The first contact by address, with six words to compare (Q15), is
    therefore no longer reachable from the join dialog. Chosen: a party that
    needs no code is added with a code without a secret, which is not

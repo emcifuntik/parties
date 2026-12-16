@@ -220,8 +220,7 @@
 //!   new identity is told that it waits, and nothing records it.
 //! - Hardware keys: only software Ed25519 keys sign in and are linked, and
 //!   the role flag "requires a hardware key" cannot be set.
-//! - Temporary speak grants, and moving idle participants to the AFK
-//!   channel.
+//! - Temporary speak grants.
 
 #![warn(missing_docs)]
 

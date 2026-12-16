@@ -224,6 +224,11 @@ pub enum Command {
     SendDraft,
     /// Try again to reach a party that is offline.
     RetryParty(PartyId),
+    /// Open the menu of a party card of Home, or close it when it is open.
+    ToggleHomeMenu(PartyId),
+    /// Ask before a party is taken off this device's list. The membership
+    /// stays: nothing is sent to the party.
+    AskForgetParty(PartyId),
     /// Open the join dialog with the code in Home's join code field. A
     /// join code names the party's address and key: there is no other way
     /// to add a party, and none is needed.
@@ -248,7 +253,8 @@ pub enum Command {
     ClosePartySettings,
     /// Open the menu of the party, or close it when it is open.
     TogglePartyMenu,
-    /// Create a join code from the party menu and show it once.
+    /// Open the dialog of a new join code from the party menu: it asks the
+    /// role, the lifetime and the note, makes the code, and shows it once.
     CreatePartyJoinCode,
     /// Ask for the name of a new voice room (`true`) or text channel.
     AskCreateChannel {
@@ -313,8 +319,13 @@ pub enum Command {
     ChooseKeyFile,
     /// Go back from restoring to creating an identity.
     BackToCreate,
-    /// Bring the identity back with what the step holds.
+    /// Bring the identity back with what the step holds: read the phrase
+    /// and show the fingerprint of its key first, then store it once the
+    /// user says it is theirs.
     RestoreIdentity,
+    /// Ask whether to remove the identity from this device, to make or
+    /// bring back another.
+    UseAnotherIdentity,
     /// Copy the recovery phrase.
     CopyRecoveryPhrase,
     /// Save the recovery phrase as a file.
@@ -416,8 +427,11 @@ pub enum AdminCommand {
     LoadMoreMembers,
     /// Choose which join codes the Join codes page lists.
     SetCodeFilter(CodeFilter),
-    /// Create a join code with the defaults.
+    /// Open the panel of a new join code, which asks its role, its lifetime
+    /// and its note before it is made.
     CreateJoinCode,
+    /// Make the join code the panel asked about.
+    MakeJoinCode,
     /// Make an unused join code useless.
     RevokeJoinCode(u32),
     /// Copy the join code that was just created.

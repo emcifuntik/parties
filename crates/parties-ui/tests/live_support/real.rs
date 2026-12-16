@@ -63,7 +63,8 @@ pub struct RealServer {
     pub server: Server,
     pub address: SocketAddr,
     pub key: Arc<SigningKey>,
-    /// The secret of the first join code of a server without an owner.
+    /// The secret of the first join code of a server without an owner;
+    /// `None` once it has one.
     pub claim: Option<JoinCode>,
     _dir: TempDir,
 }
@@ -79,7 +80,29 @@ impl RealServer {
     /// The same with other limits than a server starts with: a test
     /// that cannot wait for what a limit is there to slow down.
     pub fn start_with_limits(seed: u8, limits: NetLimits) -> Self {
-        let dir = TempDir::new("server");
+        Self::open(
+            TempDir::new("server"),
+            seed,
+            limits,
+            "127.0.0.1:0".parse().expect("an address"),
+        )
+    }
+
+    /// Stops the server and starts it again at the same address, over the
+    /// same database, with the identity key of `seed`: a party whose key
+    /// changed.
+    pub async fn restart_with_key(self, seed: u8) -> Self {
+        let Self {
+            server,
+            address,
+            _dir: dir,
+            ..
+        } = self;
+        soon(server.shutdown()).await.expect("stopped");
+        Self::open(dir, seed, NetLimits::default(), address)
+    }
+
+    fn open(dir: TempDir, seed: u8, limits: NetLimits, listen: SocketAddr) -> Self {
         let key = Arc::new(key(seed));
         let mut storage =
             Storage::open(&dir.path().join("parties.db")).expect("the database opens");
@@ -96,13 +119,13 @@ impl RealServer {
             port: None,
         });
         let mut world = World::open(storage, config, wall_clock()).expect("the world opens");
-        let (secret, _) = world.issue_owner_code(wall_clock());
-        let claim = Some(secret.expect("a first join code"));
+        // A server that has an owner already issues no first code.
+        let claim = world.issue_owner_code(wall_clock()).0.ok();
         let server = Server::start(
             world,
             Arc::clone(&key),
             NetConfig {
-                listen: vec!["127.0.0.1:0".parse().expect("an address")],
+                listen: vec![listen],
                 transport: server_transport(CongestionControl::default()),
                 limits,
                 files_dir: dir.path().join("files"),

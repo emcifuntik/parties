@@ -148,13 +148,13 @@ the work, then the topic documents as needed.
 | Strategy | Build in parallel, freeze C++, cut over once; protocol 2.0 breaks compatibility with 1.4, and nothing of 1.x is migrated (decided, D-37) |
 | Transport | `quinn` + `rustls`, confirmed by a spike that must pass the existing network-impairment tests |
 | Protocol | Typed streams, Protocol Buffers for control, fixed headers for media, authentication bound to the TLS session |
-| Trust | Server identity keys pinned through join links; no silent trust on first use |
+| Trust | Server identity keys pinned through join codes, which name the key; no silent trust on first use |
 | Permissions | Discord's model plus numeric role limits; one authorization gate that every request must pass |
 | Management | Same connection, same permission gate; client UI and a CLI over the same requests |
 | Client | Headless core, thin UI built with lurq (decided); zero-copy video display, an iOS shell and accessibility are work items in lurq |
 | Codecs | Rust wrappers for AMF and NVIDIA's codec SDK, and a full port of `encdec` on top of them (decided); no C++ bridge |
 | Performance | A requirement (decided): zero-copy media paths, no leaks, memory ceilings, all checked in CI |
-| Access | Single-use join codes admit a new identity; the server remembers its fingerprint (decided) |
+| Access | Single-use join codes admit a new identity; access is bound to the member's public key (D-34) |
 | Profiles | Members shown online and offline, pictures synchronised by SHA-512, rename yourself in place (decided) |
 | Hardware keys | Optional sign-in with a YubiKey (decided); FIDO2 proposed as the mechanism |
 | Passkeys | The identity key can be kept in a passkey (decided); proposed mechanism: the key is derived from the passkey, so servers and the protocol do not change |

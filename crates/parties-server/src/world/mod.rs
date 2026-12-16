@@ -626,6 +626,7 @@ impl World {
         }
         let minor = u16::try_from(PROTOCOL_MINOR).unwrap_or(u16::MAX);
         let info = QueryInfo {
+            server_key: *self.config.server_identity.as_bytes(),
             flags,
             protocol_major: u8::try_from(PROTOCOL_MAJOR).unwrap_or(u8::MAX),
             protocol_minor_min: 0,
@@ -902,6 +903,7 @@ impl World {
             Body::ListKeys(_) => Ok(self.list_keys(auth).into()),
             Body::LinkKey(request) => self.link_key(auth, &request).map(Reply::from),
             Body::UnlinkKey(request) => self.unlink_key(auth, &request).map(Reply::from),
+            Body::LeaveServer(_) => self.leave_server(auth, reason),
 
             Body::JoinVoice(request) => self.join_voice(auth, &request).map(Reply::from),
             Body::LeaveVoice(_) => {

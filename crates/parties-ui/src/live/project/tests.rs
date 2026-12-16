@@ -18,9 +18,9 @@ use super::super::testing::{
 use super::super::view::ViewState;
 use super::*;
 use crate::model::{
-    AdminChannel, AuditActor, AuditCategory, AuditPart, CodeStatus, CodecChoice, MemberFilter,
-    OverrideState, RoleColor, RoleId, RoleKind, RoomActivity, RoomId, SettingsPage, StreamSource,
-    ToastKind,
+    Access, AdminChannel, AuditActor, AuditCategory, AuditPart, CodeStatus, CodecChoice,
+    MemberActions, MemberFilter, OverrideState, PartySettingsPage, RoleColor, RoleId, RoleKind,
+    RoomActivity, RoomId, SettingsPage, StreamSource, ToastKind, UserId,
 };
 
 /// The window on the party with the id 1.
@@ -869,7 +869,8 @@ fn the_card_of_a_member_says_who_they_are_here() {
     assert_eq!(card.member_since, "9 Oct 2025");
     assert_eq!((card.volume, card.muted_for_me), (140, true));
     assert!(card.server_muted);
-    assert!(card.can_moderate);
+    // Jonas outranks Mila: she may kick, but not him.
+    assert_eq!(card.actions, MemberActions::default());
     // What a member's record does not carry is empty, not made up.
     assert_eq!(card.fingerprint, "");
     assert_eq!(card.joined_with, "");
@@ -877,7 +878,7 @@ fn the_card_of_a_member_says_who_they_are_here() {
     // Nobody moderates themself, and a card of someone who is gone closes.
     view.profile_card = Some(ME);
     let own = project(&sources, &view, NOW).profile_card.unwrap();
-    assert!(own.is_self && !own.can_moderate);
+    assert!(own.is_self && !own.actions.moderates());
     view.profile_card = Some(4242);
     assert_eq!(project(&sources, &view, NOW).profile_card, None);
 }
@@ -1692,4 +1693,89 @@ fn a_device_field_names_the_device_or_the_systems_default() {
     assert_eq!(sensitivity_db(1.0), 0);
     assert_eq!(volume_percent(1.0), 100);
     assert_eq!(volume_percent(1.4), 140);
+}
+
+#[test]
+fn moderation_is_offered_only_below_the_users_rank_and_only_what_they_may() {
+    let mut sources = one_party();
+    let party = data(&mut sources);
+    party.roles = table(
+        vec![
+            role(EVERYONE, "everyone", 0, Permissions::EMPTY),
+            role(101, "Moderator", 2, Permissions::EMPTY),
+            role(102, "Regular", 1, Permissions::EMPTY),
+        ],
+        |role| role.id,
+    );
+    // Mila is a moderator; Jonas holds `roles`.
+    let members = |roles: Vec<u64>| {
+        let mut mila = member(ME, "Mila");
+        mila.role_ids = vec![101];
+        let mut jonas = member(JONAS, "Jonas");
+        jonas.role_ids = roles;
+        table(vec![mila, jonas], |member| member.user_id)
+    };
+    party.members = members(vec![102]);
+    // A moderator who may kick and mute, but not ban.
+    party.server_permissions = Permissions::KICK_MEMBERS | Permissions::MUTE_MEMBERS;
+    let mut view = on_party();
+    view.profile_card = Some(JONAS);
+    let actions = |sources: &Sources, view: &ViewState| {
+        project(sources, view, NOW).profile_card.unwrap().actions
+    };
+    assert_eq!(
+        actions(&sources, &view),
+        MemberActions {
+            mute: true,
+            kick: true,
+            ..MemberActions::default()
+        },
+        "no Ban without the permission"
+    );
+    // The same rows on the Members page.
+    let rows = project(&sources, &view, NOW).party_admin.members.rows;
+    let row = rows.iter().find(|row| row.user == UserId(JONAS)).unwrap();
+    assert_eq!(row.actions, actions(&sources, &view));
+
+    // The same rank: nothing.
+    data(&mut sources).members = members(vec![101]);
+    assert_eq!(actions(&sources, &view), MemberActions::default());
+    // The owner: nothing, whatever the ranks.
+    let party = data(&mut sources);
+    party.members = members(Vec::new());
+    party.owner_id = JONAS;
+    assert_eq!(actions(&sources, &view), MemberActions::default());
+    // An administrator is bound by the rank too.
+    let party = data(&mut sources);
+    party.owner_id = 0;
+    party.server_permissions = Permissions::ADMINISTRATOR;
+    party.members = members(vec![101]);
+    assert_eq!(actions(&sources, &view), MemberActions::default());
+    data(&mut sources).members = members(vec![102]);
+    assert_eq!(actions(&sources, &view), MemberActions::ALL);
+}
+
+#[test]
+fn the_settings_offer_only_the_pages_the_permissions_open() {
+    let mut sources = one_party();
+    let party = data(&mut sources);
+    party.owner_id = 0;
+    party.server_permissions = Permissions::EMPTY;
+    let view = on_party();
+    let access = |sources: &Sources| project(sources, &view, NOW).party.access;
+    assert_eq!(access(&sources), Access::none());
+
+    // A moderator who may kick and see the log, nothing else.
+    data(&mut sources).server_permissions = Permissions::KICK_MEMBERS | Permissions::VIEW_AUDIT_LOG;
+    assert_eq!(
+        access(&sources).pages,
+        [PartySettingsPage::Members, PartySettingsPage::AuditLog]
+    );
+    assert!(!access(&sources).create_codes);
+    data(&mut sources).server_permissions = Permissions::CREATE_JOIN_CODES;
+    assert_eq!(access(&sources).pages, [PartySettingsPage::JoinCodes]);
+    assert!(access(&sources).create_codes);
+    // The owner sees everything.
+    data(&mut sources).owner_id = ME;
+    assert_eq!(access(&sources), Access::all());
 }

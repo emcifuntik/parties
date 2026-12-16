@@ -183,6 +183,7 @@ requests! {
         ListKeys = 19, Pages;
         LinkKey = 20, Admin;
         UnlinkKey = 21, Admin;
+        LeaveServer = 22, Admin;
     }
     Voice {
         JoinVoice = 32, Join;

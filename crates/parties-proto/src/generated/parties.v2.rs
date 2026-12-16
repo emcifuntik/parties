@@ -510,6 +510,9 @@ pub enum RemovalKind {
     Kicked = 1,
     /// The member was banned; the close code `BANNED` follows.
     Banned = 2,
+    /// The member left by themself with `LeaveServer`; the close code `KICKED`
+    /// follows.
+    Left = 3,
 }
 impl RemovalKind {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -521,6 +524,7 @@ impl RemovalKind {
             Self::Unspecified => "REMOVAL_KIND_UNSPECIFIED",
             Self::Kicked => "REMOVAL_KIND_KICKED",
             Self::Banned => "REMOVAL_KIND_BANNED",
+            Self::Left => "REMOVAL_KIND_LEFT",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -529,6 +533,7 @@ impl RemovalKind {
             "REMOVAL_KIND_UNSPECIFIED" => Some(Self::Unspecified),
             "REMOVAL_KIND_KICKED" => Some(Self::Kicked),
             "REMOVAL_KIND_BANNED" => Some(Self::Banned),
+            "REMOVAL_KIND_LEFT" => Some(Self::Left),
             _ => None,
         }
     }
@@ -624,15 +629,9 @@ pub struct ServerSettings {
     pub name: ::prost::alloc::string::String,
     #[prost(string, tag = "3")]
     pub description: ::prost::alloc::string::String,
-    /// The channel a new member lands in; 0 for none.
+    /// The text channel where the server says who joined; 0 for none.
     #[prost(uint64, tag = "4")]
     pub default_channel_id: u64,
-    /// The voice channel idle participants are moved to; 0 for none.
-    #[prost(uint64, tag = "5")]
-    pub afk_channel_id: u64,
-    /// Idle time after which a participant is moved to the AFK channel.
-    #[prost(uint32, tag = "6")]
-    pub afk_timeout_seconds: u32,
     #[prost(enumeration = "JoinPolicy", tag = "7")]
     pub join_policy: i32,
     /// Whether a join password is set. The password and its verifier are never
@@ -1288,10 +1287,6 @@ pub struct UpdateServerSettings {
     pub description: ::core::option::Option<::prost::alloc::string::String>,
     #[prost(uint64, optional, tag = "4")]
     pub default_channel_id: ::core::option::Option<u64>,
-    #[prost(uint64, optional, tag = "5")]
-    pub afk_channel_id: ::core::option::Option<u64>,
-    #[prost(uint32, optional, tag = "6")]
-    pub afk_timeout_seconds: ::core::option::Option<u32>,
     #[prost(enumeration = "JoinPolicy", optional, tag = "7")]
     pub join_policy: ::core::option::Option<i32>,
     /// Sets or replaces the join password.
@@ -1919,6 +1914,9 @@ pub enum AuditAction {
     MemberServerDeafened = 38,
     MemberMoved = 39,
     MemberDisconnected = 40,
+    /// A member ended their own membership with `LeaveServer`; the actor is
+    /// the member.
+    MemberLeft = 41,
     /// Someone deleted another member's message.
     MessageDeleted = 50,
     MessagePinned = 51,
@@ -1964,6 +1962,7 @@ impl AuditAction {
             Self::MemberServerDeafened => "AUDIT_ACTION_MEMBER_SERVER_DEAFENED",
             Self::MemberMoved => "AUDIT_ACTION_MEMBER_MOVED",
             Self::MemberDisconnected => "AUDIT_ACTION_MEMBER_DISCONNECTED",
+            Self::MemberLeft => "AUDIT_ACTION_MEMBER_LEFT",
             Self::MessageDeleted => "AUDIT_ACTION_MESSAGE_DELETED",
             Self::MessagePinned => "AUDIT_ACTION_MESSAGE_PINNED",
             Self::MessageUnpinned => "AUDIT_ACTION_MESSAGE_UNPINNED",
@@ -2005,6 +2004,7 @@ impl AuditAction {
             "AUDIT_ACTION_MEMBER_SERVER_DEAFENED" => Some(Self::MemberServerDeafened),
             "AUDIT_ACTION_MEMBER_MOVED" => Some(Self::MemberMoved),
             "AUDIT_ACTION_MEMBER_DISCONNECTED" => Some(Self::MemberDisconnected),
+            "AUDIT_ACTION_MEMBER_LEFT" => Some(Self::MemberLeft),
             "AUDIT_ACTION_MESSAGE_DELETED" => Some(Self::MessageDeleted),
             "AUDIT_ACTION_MESSAGE_PINNED" => Some(Self::MessagePinned),
             "AUDIT_ACTION_MESSAGE_UNPINNED" => Some(Self::MessageUnpinned),
@@ -2210,6 +2210,17 @@ pub struct LinkReportResult {
     #[prost(uint64, tag = "6")]
     pub video_streams_reset: u64,
 }
+/// Ends the member's own membership of the server, as a kick ends it: the
+/// roles, the seats in voice channels and every session of the member go,
+/// and the join codes they made that are still unused are revoked. The
+/// messages they wrote stay. Every session of the member receives `Removed`
+/// with the kind `LEFT`; the session the request came on gets its response
+/// after that and is then closed, the others are closed at once, all with
+/// `KICKED`. The owner cannot leave while they are the owner: the status is
+/// FAILED_PRECONDITION and nothing changes. A member who left needs a join
+/// credential to come back, like anybody else.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct LeaveServer {}
 /// Lists the keys of the member's account
 /// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 6.4).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -2307,7 +2318,18 @@ pub struct PermissionsUpdated {
 }
 /// Creates a channel or a category, after its siblings. A channel created
 /// inside a category starts with a copy of the category's overwrites.
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+///
+/// `overwrites` are set in the same step, so that a channel that is to be
+/// private is never visible to anybody else: there is no moment between the
+/// channel and its overwrites, and a connection that drops after the request
+/// leaves either no channel or the private one. They need no permission
+/// beyond the one that creates the channel as long as their masks hold
+/// nothing but `ViewChannel`; any other bit needs what `SetOverwrite` needs.
+/// When they take `ViewChannel` from the creator, and the creator is neither
+/// the owner nor an administrator, the server allows `ViewChannel` to the
+/// creator's highest role (to the creator alone when they have no role), so
+/// that nobody hides a channel from themself.
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct CreateChannel {
     #[prost(enumeration = "ChannelKind", tag = "1")]
     pub kind: i32,
@@ -2324,6 +2346,10 @@ pub struct CreateChannel {
     pub limit_caps: ::core::option::Option<LimitCaps>,
     #[prost(uint32, tag = "7")]
     pub slow_mode_seconds: u32,
+    /// The overwrites the channel starts with. An entry replaces the one the
+    /// category gave for the same target. At most one entry for a target.
+    #[prost(message, repeated, tag = "8")]
+    pub overwrites: ::prost::alloc::vec::Vec<Overwrite>,
 }
 /// Changes a channel. A field that is not set stays as it is.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -2642,7 +2668,7 @@ impl FrameRefusalReason {
     }
 }
 /// One request from the client.
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ClientFrame {
     /// Chosen by the client, unique among its requests in flight on the
     /// control stream. On a bulk stream the stream itself tells the answers
@@ -2656,13 +2682,13 @@ pub struct ClientFrame {
     pub reason: ::prost::alloc::string::String,
     #[prost(
         oneof = "client_frame::Body",
-        tags = "16, 17, 18, 19, 20, 21, 32, 33, 34, 35, 36, 37, 38, 39, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 128, 129, 130, 131, 132, 133, 134, 160, 161, 162, 163, 164, 165, 192, 193, 194, 196, 224, 225, 226, 227, 228, 229, 230, 231, 232"
+        tags = "16, 17, 18, 19, 20, 21, 22, 32, 33, 34, 35, 36, 37, 38, 39, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 128, 129, 130, 131, 132, 133, 134, 160, 161, 162, 163, 164, 165, 192, 193, 194, 196, 224, 225, 226, 227, 228, 229, 230, 231, 232"
     )]
     pub body: ::core::option::Option<client_frame::Body>,
 }
 /// Nested message and enum types in `ClientFrame`.
 pub mod client_frame {
-    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
     pub enum Body {
         /// Session, 16 to 31.
         #[prost(message, tag = "16")]
@@ -2677,6 +2703,8 @@ pub mod client_frame {
         LinkKey(super::LinkKey),
         #[prost(message, tag = "21")]
         UnlinkKey(super::UnlinkKey),
+        #[prost(message, tag = "22")]
+        LeaveServer(super::LeaveServer),
         /// Voice, 32 to 63.
         #[prost(message, tag = "32")]
         JoinVoice(super::JoinVoice),

@@ -34,6 +34,9 @@ pub use parties_proto::request::{Area, RequestKind};
 /// the audit log, with the reason of its frame
 /// (`docs/rust-rewrite/07-server-management.md` sections 5 and 6).
 ///
+/// `LeaveServer` is administrative although it is the member's own: a member who
+/// leaves is on record, as one who is removed is.
+///
 /// Two requests are administrative only when they act on someone else, as
 /// the wire schema's audit actions say: `SetNickname` (one's own nickname
 /// is not logged) and `DeleteMessage` (one's own message is not). A request
@@ -44,7 +47,8 @@ pub const fn is_administrative(kind: RequestKind) -> bool {
         RequestKind::DeleteMessage | RequestKind::PinMessage | RequestKind::UnpinMessage => true,
         RequestKind::UpdateServerSettings
         | RequestKind::CreateJoinCode
-        | RequestKind::RevokeJoinCode => true,
+        | RequestKind::RevokeJoinCode
+        | RequestKind::LeaveServer => true,
         RequestKind::FetchServerStats => false,
         _ => matches!(
             kind.area(),
@@ -179,6 +183,7 @@ const READ_CHAT: Permissions = Permissions::VIEW_CHANNEL.union(Permissions::READ
 /// | Request | Place | Permissions | Applied by the handler |
 /// |---|---|---|---|
 /// | `UpdateProfile`, `SetPresence`, `ListKeys`, `LinkKey`, `UnlinkKey` | Server | none: the member's own profile and keys | Proof of the new key; the last key stays |
+/// | `LeaveServer` | Server | none: the member's own membership | The owner cannot leave while owner |
 /// | `LinkReport` | Server | none | Answered by the connection task |
 /// | `JoinVoice` | Channel | `ViewChannel`, `Connect` | User limit unless `BypassUserLimit` |
 /// | `LeaveVoice`, `SetVoiceState` | Server | none | Needs a voice channel where it says so |
@@ -202,7 +207,8 @@ const READ_CHAT: Permissions = Permissions::VIEW_CHANNEL.union(Permissions::READ
 /// | `RemovePicture` | Server | `ManageNicknames`, H5 | |
 /// | `ServerMute`, `ServerDeafen`, `DisconnectMember` | The member's voice channels | `MuteMembers`, `DeafenMembers`, `DisconnectMembers`; H5 | |
 /// | `MoveMember` | The member's voice channels | `MoveMembers`, H5 | `ViewChannel` and `Connect` in the destination, for the actor and for the member |
-/// | `CreateChannel`, `ReorderChannels` | Parent category, or server | `ManageChannels` | |
+/// | `CreateChannel` | Parent category, or server | `ManageChannels` | The overwrites it carries: what `SetOverwrite` needs, but for masks of `ViewChannel` alone |
+/// | `ReorderChannels` | Parent category, or server | `ManageChannels` | |
 /// | `UpdateChannel`, `DeleteChannel` | Channel | `ManageChannels` | Moving: `ManageChannels` in the destination too |
 /// | `SetOverwrite`, `DeleteOverwrite`, `SyncChannelPermissions` | Channel | `ManageRoles` | H1, H4, H6, H7 through `check_set_overwrite` |
 /// | `CreateRole` | Server | `ManageRoles` | H2, H4, H8 |
@@ -232,6 +238,7 @@ pub fn requirement(body: &Body) -> Requirement {
         Body::ListKeys(_) => server(K::ListKeys, Permissions::EMPTY),
         Body::LinkKey(_) => server(K::LinkKey, Permissions::EMPTY),
         Body::UnlinkKey(_) => server(K::UnlinkKey, Permissions::EMPTY),
+        Body::LeaveServer(_) => server(K::LeaveServer, Permissions::EMPTY),
 
         Body::JoinVoice(request) => channel(
             K::JoinVoice,
@@ -460,8 +467,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_catalogue_has_fifty_nine_requests_and_the_bulk_ones_are_never_audited() {
-        assert_eq!(RequestKind::ALL.len(), 60);
+    fn the_catalogue_has_sixty_one_requests_and_the_bulk_ones_are_never_audited() {
+        assert_eq!(RequestKind::ALL.len(), 61);
         for &kind in RequestKind::ALL {
             if kind.is_bulk() {
                 assert!(!is_administrative(kind), "{}", kind.name());
@@ -473,7 +480,12 @@ mod tests {
                 assert!(is_administrative(kind), "{}", kind.name());
             }
             if matches!(kind.area(), Area::Session | Area::Voice) {
-                assert!(!is_administrative(kind), "{}", kind.name());
+                assert_eq!(
+                    is_administrative(kind),
+                    kind == RequestKind::LeaveServer,
+                    "{}",
+                    kind.name()
+                );
             }
         }
         assert!(served_by_connection(RequestKind::LinkReport));

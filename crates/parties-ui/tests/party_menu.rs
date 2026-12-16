@@ -214,6 +214,39 @@ fn the_menu_creates_a_join_code_and_shows_it_once() {
     shell.click("party-menu");
     shell.click("party-menu-code");
 
+    // The dialog asks first: who the code is for, how long it lives, and
+    // a note. Nothing is made yet, so there is no code to show.
+    let Some(Prompt::JoinCode(asked)) = shell.model.snapshot().prompt else {
+        panic!("the dialog asks about the new code");
+    };
+    assert!(!asked.is_made());
+    assert_eq!(shell.model.snapshot().party_admin.join_codes.codes.len(), 7);
+    assert!(!shell.exists("prompt-code-line-0") && !shell.exists("prompt-copy-code"));
+    assert_eq!(
+        shell.text("prompt-code-hint"),
+        "Choose who it is for. It is made when you press Create code."
+    );
+    let dialog = shell.bounds("prompt");
+    for id in [
+        "prompt-code-hint",
+        "prompt-code-role",
+        "prompt-code-expires",
+        "prompt-name",
+        "prompt-accept",
+    ] {
+        let (x, y, width, height) = shell.bounds(id);
+        assert!(
+            x >= dialog.0 && x + width <= dialog.0 + dialog.2 + 0.5,
+            "{id} is inside the dialog"
+        );
+        assert!(
+            y >= dialog.1 && y + height <= dialog.1 + dialog.3 + 0.5,
+            "{id} is inside the dialog"
+        );
+    }
+    // "Create code" makes it, with one request.
+    shell.click("prompt-accept");
+
     // The dialog sits in the middle of the window, a little above it.
     assert_eq!(shell.bounds("prompt"), PROMPT_OF_TWO_LINES);
     let state = shell.model.snapshot();

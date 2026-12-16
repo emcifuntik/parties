@@ -991,3 +991,90 @@ fn a_kick_revokes_the_join_codes_the_member_still_holds() {
         .expect("the code of a member admits");
     s.h.check();
 }
+
+/// Finding C-10: a member ends their own membership with `LeaveServer`, as
+/// a kick ends it. The roles, the sessions and the unused join codes go,
+/// the messages stay, and the audit log says that they left. The owner
+/// cannot leave while they are the owner, and nothing changes then.
+#[test]
+fn leaving_ends_the_membership_as_a_kick_does_and_the_owner_cannot_leave() {
+    let mut s = staffed();
+    let message = s.h.send(s.mia, s.general, "goodbye");
+    let (unused, unused_text) = s.h.create_code(
+        s.mia,
+        v2::CreateJoinCode {
+            label: "unused".to_owned(),
+            ..Default::default()
+        },
+    );
+    let base_revision = s.h.durable().settings.revision;
+    s.h.ok(
+        s.owner,
+        Body::UpdateServerSettings(v2::UpdateServerSettings {
+            base_revision,
+            join_policy: Some(v2::JoinPolicy::JoinCode as i32),
+            ..Default::default()
+        }),
+    );
+
+    // The owner is told why, and stays.
+    let before = audit_len(&s.h);
+    let status = s.h.refused(
+        s.owner,
+        Body::LeaveServer(v2::LeaveServer {}),
+        StatusCode::FailedPrecondition,
+    );
+    assert!(status.message.contains("owner"), "{status:?}");
+    assert!(s.h.durable().members.contains_key(&s.owner.user));
+    assert_eq!(audit_len(&s.h), before);
+
+    let mark = s.h.mark(s.owner);
+    let response = s.h.request(s.mia, Body::LeaveServer(v2::LeaveServer {}));
+    assert_eq!(code(&response), StatusCode::Ok);
+    assert_eq!(s.h.closed, [(s.mia.session, CloseCode::Kicked)]);
+    assert_eq!(
+        s.h.removals,
+        [(
+            s.mia.session,
+            v2::Removed {
+                kind: v2::RemovalKind::Left as i32,
+                reason: String::new(),
+                ban_expires_at_ms: 0,
+            }
+        )]
+    );
+    assert!(
+        s.h.mirror(s.owner)
+            .kinds_since(mark)
+            .contains(&"MemberLeft")
+    );
+    assert!(!s.h.durable().members.contains_key(&s.mia.user));
+    assert_eq!(s.h.world.user_of_key(&public_key(2)), None);
+    let status =
+        s.h.durable()
+            .join_codes
+            .values()
+            .find(|code| code.id.0 == unused.id)
+            .expect("the code")
+            .status(s.h.now);
+    assert_eq!(status, JoinCodeStatus::Revoked);
+    let read = s.h.history(s.owner, s.general).pop().expect("her message");
+    assert_eq!((read.id, read.text.as_str()), (message.id, "goodbye"));
+
+    // On record: she left, and her code went with her; she is the actor.
+    let entries = s.h.world.storage().audit_log(2).expect("audit log");
+    let actions: Vec<AuditAction> = entries.iter().map(|entry| entry.action).collect();
+    assert!(actions.contains(&AuditAction::MemberLeft), "{actions:?}");
+    assert!(
+        actions.contains(&AuditAction::JoinCodeRevoked),
+        "{actions:?}"
+    );
+    assert!(entries.iter().all(|entry| entry.actor == Some(s.mia.user)));
+
+    // Her own code does not bring her back.
+    assert_eq!(
+        s.h.login(2, &Login::named("Mia").with_code(&unused_text)),
+        Err(Refusal::JoinRequired)
+    );
+    s.h.check();
+}

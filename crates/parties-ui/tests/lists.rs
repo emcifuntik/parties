@@ -8,7 +8,10 @@ use parties_ui::{
     Command,
     commands::AdminCommand,
     fixtures::{self, Pictures, ROLE_MEMBER},
-    model::{JoinPolicy, ListField, OpenList, PartySettingsPage, Prompt, SettingsPage, ShellState},
+    model::{
+        JoinPolicy, ListField, NewJoinCode, OpenList, PartySettingsPage, Prompt, SettingsPage,
+        ShellState,
+    },
 };
 
 /// The fields of the pages of Settings.
@@ -244,13 +247,13 @@ fn the_overview_of_a_party_chooses_who_joins_and_where_they_land() {
         JoinPolicy::Open
     );
 
-    // The rooms of the party are what a new member can land in.
+    // The text channels of the party are where it says who joined.
     let rooms: Vec<_> = shell
         .model
         .snapshot()
-        .voice_rooms
+        .text_channels
         .iter()
-        .map(|room| room.name.clone())
+        .map(|channel| channel.name.clone())
         .collect();
     let chosen = choose(
         &mut shell,
@@ -299,13 +302,17 @@ fn the_join_codes_page_chooses_its_defaults_and_what_a_new_code_gives() {
         (expiry, per_member)
     );
 
-    // The code that was just created: its role and how long it lives.
-    if codes.created.is_none() {
-        shell
-            .model
-            .dispatch(Command::Admin(AdminCommand::CreateJoinCode));
-        shell.pass();
+    // A code that was made is shown as it was made: its lists do not open.
+    if codes.created.as_ref().is_some_and(NewJoinCode::is_made) {
+        shell.click("new-code-role");
+        assert_eq!(open(&shell), None, "a made code has no list");
     }
+
+    // A new code is asked about first: its role and how long it lives.
+    shell
+        .model
+        .dispatch(Command::Admin(AdminCommand::CreateJoinCode));
+    shell.pass();
     let created = |shell: &Harness| {
         shell
             .model
@@ -313,16 +320,24 @@ fn the_join_codes_page_chooses_its_defaults_and_what_a_new_code_gives() {
             .party_admin
             .join_codes
             .created
-            .expect("a code was just created")
+            .expect("the panel of a new code")
     };
+    assert!(!created(&shell).is_made());
     let before = created(&shell).role;
     let role = choose(&mut shell, "new-code-role", ListField::NewCodeRole, 0);
     let after = created(&shell);
     assert_ne!(after.role, before, "{role} is another role");
     let lifetime = choose(&mut shell, "new-code-expires", ListField::NewCodeExpires, 2);
-    let after = created(&shell);
     assert_eq!(lifetime, "7 days");
-    assert_eq!(after.expires, lifetime);
+    assert_eq!(created(&shell).expires, lifetime);
+    assert!(!created(&shell).is_made(), "nothing is made by a choice");
+
+    // "Create code" makes it with what was chosen.
+    shell.click("new-code-make");
+    let after = created(&shell);
+    assert!(after.is_made());
+    assert_ne!(after.role, before);
+    assert_eq!(after.expires, "7 days");
     assert_eq!(after.validity, "Works once, within 7 days.");
 }
 
@@ -352,6 +367,7 @@ fn the_small_dialogs_open_their_lists_over_themselves() {
         other => panic!("the join code dialog is open, not {other:?}"),
     };
     let before = code(&shell);
+    assert!(!before.is_made(), "the dialog asks first");
     assert_eq!(before.role, ROLE_MEMBER);
     choose(&mut shell, "prompt-code-role", ListField::PromptCodeRole, 0);
     assert_ne!(code(&shell).role, before.role);
@@ -362,8 +378,16 @@ fn the_small_dialogs_open_their_lists_over_themselves() {
         0,
     );
     assert_eq!(code(&shell).expires, lifetime);
-    // The code itself is the same code.
-    assert_eq!(code(&shell).code, before.code);
+    assert!(!code(&shell).is_made(), "nothing is made by a choice");
+
+    // "Create code" makes it with what was chosen; then the lists are shut.
+    shell.click("prompt-accept");
+    let made = code(&shell);
+    assert!(made.is_made());
+    assert_eq!(made.expires, lifetime);
+    assert_ne!(made.role, before.role);
+    shell.click("prompt-code-role");
+    assert_eq!(open(&shell), None, "a made code has no list");
 }
 
 #[test]

@@ -23,7 +23,6 @@ live = [
     "dep:parties-core",
     "dep:parties-store",
     "dep:parties-identity",
-    "dep:parties-proto",
     "dep:parties-transport",
     "dep:tokio",
     "dep:image",
@@ -52,9 +51,10 @@ parties-store = { path = "../parties-store", optional = true }
 # `live`: a new identity and its recovery phrase, join links and codes, the
 # six words of a server key.
 parties-identity = { path = "../parties-identity", optional = true }
-# `live`: the messages of the wire schema, which the rows of a session's
-# state and the requests are.
-parties-proto = { path = "../parties-proto", optional = true }
+# The bounds of the wire schema that the views check too (the length of a
+# party's description), and, for `live`, its messages: the rows of a
+# session's state and the requests.
+parties-proto = { path = "../parties-proto" }
 # `live`: the reasons a server refuses a sign-in with, to put them into
 # words.
 parties-transport = { path = "../parties-transport", optional = true }

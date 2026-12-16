@@ -378,6 +378,7 @@ const REQUESTS: &[(RequestKind, u32, Area, RateClass)] = &[
     (RequestKind::ListKeys,               19,  Area::Session,    RateClass::Pages),
     (RequestKind::LinkKey,                20,  Area::Session,    RateClass::Admin),
     (RequestKind::UnlinkKey,              21,  Area::Session,    RateClass::Admin),
+    (RequestKind::LeaveServer,            22,  Area::Session,    RateClass::Admin),
     (RequestKind::JoinVoice,              32,  Area::Voice,      RateClass::Join),
     (RequestKind::LeaveVoice,             33,  Area::Voice,      RateClass::Join),
     (RequestKind::SetVoiceState,          34,  Area::Voice,      RateClass::Presence),
@@ -437,7 +438,7 @@ const REQUESTS: &[(RequestKind, u32, Area, RateClass)] = &[
 #[test]
 fn every_request_has_its_number_and_its_rate_class() {
     assert_eq!(RequestKind::ALL.len(), REQUESTS.len());
-    assert_eq!(REQUESTS.len(), 60);
+    assert_eq!(REQUESTS.len(), 61);
     for (&(kind, number, area, class), listed) in REQUESTS.iter().zip(RequestKind::ALL) {
         assert_eq!(*listed, kind);
         assert_eq!(kind.field_number(), number, "{kind:?}");

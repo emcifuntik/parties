@@ -11,9 +11,9 @@ use crate::{
     fixtures::party_admin::{FIXTURE_NEW_CODE, effective_check, new_join_code},
     model::{
         AdminChannel, AuditActor, AuditCategory, AuditEntry, AuditPart, Avatar, Ban, ChannelId,
-        ChannelOverride, CodeStatus, JoinCodeRow, JoinQr, PartyAdmin, Presence, ProfileCard,
-        Prompt, Role, RoleColor, RoleId, RoleKind, RoomId, ShellState, TextChannel, ToastKind,
-        UserId, VoiceRoom,
+        ChannelOverride, CodeStatus, JoinCodeRow, JoinQr, NewJoinCode, PartyAdmin, Presence,
+        ProfileCard, Prompt, Role, RoleColor, RoleId, RoleKind, RoomId, ShellState, TextChannel,
+        ToastKind, UserId, VoiceRoom,
     },
 };
 
@@ -127,7 +127,20 @@ impl AdminCore {
             AdminCommand::LoadMoreMembers => {}
 
             AdminCommand::SetCodeFilter(filter) => state.party_admin.join_codes.filter = filter,
-            AdminCommand::CreateJoinCode => self.create_code(state),
+            // The panel asks first; the code is made on purpose.
+            AdminCommand::CreateJoinCode => {
+                state.party_admin.join_codes.created = Some(code_draft(state));
+            }
+            AdminCommand::MakeJoinCode => {
+                if let Some(draft) = state
+                    .party_admin
+                    .join_codes
+                    .created
+                    .take_if(|code| !code.is_made())
+                {
+                    self.create_code(state, &draft);
+                }
+            }
             AdminCommand::RevokeJoinCode(code) => revoke_code(state, code),
             AdminCommand::CloseNewJoinCode => state.party_admin.join_codes.created = None,
 
@@ -226,7 +239,7 @@ impl AdminCore {
             volume,
             muted_for_me,
             server_muted: row.server_muted,
-            can_moderate: state.party.owned,
+            actions: row.actions,
         })
     }
 
@@ -259,13 +272,16 @@ impl AdminCore {
         roles.draft = role;
     }
 
-    fn create_code(&mut self, state: &mut ShellState) {
+    /// Makes the code `draft` asked for, and shows it.
+    pub(in crate::fixtures::core) fn create_code(
+        &mut self,
+        state: &mut ShellState,
+        draft: &NewJoinCode,
+    ) {
         let n = self.next();
         let codes = &mut state.party_admin.join_codes;
         let id = codes.codes.iter().map(|code| code.id).max().unwrap_or(0) + 1;
-        // The role a new member gets when nobody chooses: the lowest one a
-        // party made for itself, else `everyone`.
-        let role = lowest_role(&state.party_admin.roles.list);
+        let role = draft.role;
         // The code of the frame first, when the list does not hold it yet.
         let taken = codes
             .codes
@@ -277,7 +293,11 @@ impl AdminCore {
             FIXTURE_NEW_CODE
         };
         let mut created = new_join_code(id, role, code);
-        created.note.clear();
+        created.note.clone_from(&draft.note);
+        if created.expires != draft.expires {
+            created.validity = NewJoinCode::validity_text(1, &format!("within {}", draft.expires));
+            created.expires.clone_from(&draft.expires);
+        }
         // A row shows the first half of the secret, as the party does.
         let prefix: String = code.chars().take(5).collect();
         codes.codes.insert(
@@ -818,4 +838,11 @@ fn commit_channel(state: &mut ShellState) {
     }
     // The answer of the fixture does not depend on the channel.
     channels.effective = effective_check(channels.effective.avatar.clone());
+}
+
+/// A join code the dialog asks about: for the role a new member gets when
+/// nobody chooses (the lowest one the party made for itself, else
+/// `everyone`), for 24 hours, without a note.
+pub(in crate::fixtures::core) fn code_draft(state: &ShellState) -> NewJoinCode {
+    NewJoinCode::draft(lowest_role(&state.party_admin.roles.list), "24 hours")
 }

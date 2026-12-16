@@ -297,6 +297,57 @@ async fn a_link_does_not_overrule_a_pin() {
     assert!(server.no_peer());
 }
 
+/// "Trust the new key": a join code the user pasted on purpose names
+/// another key than the pin, and the user chose it. The pin gives way only
+/// to a server that proves the named key, and only once it admitted the
+/// session.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_code_the_user_trusts_over_the_pin_replaces_it_once_the_server_proves_its_key() {
+    let mut server = TestServer::start(1, snapshot("Night Shift"));
+    let client = Client::new(9);
+    // The party at this address is pinned to a key the server no longer
+    // holds: the key of seed 3.
+    let address = server.party_address();
+    let old = key(3).public_key();
+    client
+        .store(move |store| {
+            let mut party = parties_store::NewParty::new(address, "Night Shift");
+            party.server_key = Some(old);
+            store
+                .add_party(&party, parties_store::Timestamp::from_unix_millis(1))
+                .expect("the party is added");
+        })
+        .await;
+    let code = ServerRef::address(server.party_address()).with_key_hash(KeyHash::of(&server.key));
+
+    // A plain code is refused: the record is not overruled.
+    let refused = soon(client.engine.connect(code.clone())).await;
+    assert!(
+        matches!(refused, Err(ConnectError::LinkContradictsPin { .. })),
+        "{refused:?}"
+    );
+    // The user's yes to a code whose key the server does not hold changes
+    // nothing either: it is refused in the handshake, and the pin stays.
+    let wrong = ServerRef::address(server.party_address())
+        .with_key_hash(KeyHash::of(&key(4).public_key()))
+        .replacing_pin();
+    let refused = soon(client.engine.connect(wrong)).await;
+    assert!(
+        matches!(refused, Err(ConnectError::KeyChanged(_))),
+        "{refused:?}"
+    );
+    assert_eq!(parties(&client).await[0].pin.map(|pin| pin.key), Some(old));
+    assert!(server.no_peer());
+
+    // The user's yes to the code of the server: it signs in, and the pin
+    // is the key the server proved.
+    let session = connected(&client, code.replacing_pin()).await;
+    server.peer().await;
+    assert_eq!(client.state(session).server_key, server.key);
+    let list = parties(&client).await;
+    assert_eq!(list.len(), 1, "the same party, not a second one");
+    assert_eq!(list[0].pin.map(|pin| pin.key), Some(server.key));
+}
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_server_that_moved_is_known_by_its_key() {
     let mut old = TestServer::start(1, snapshot("Night Shift"));

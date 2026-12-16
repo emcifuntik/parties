@@ -187,7 +187,6 @@ impl Mirror {
             self.known_or_none(channel.parent_id, "the parent of a channel");
         }
         self.known_or_none(self.settings.default_channel_id, "the default channel");
-        self.known_or_none(self.settings.afk_channel_id, "the AFK channel");
         for state in self.voice.values() {
             self.known(state.channel_id, "the channel of a voice state");
         }
@@ -1544,10 +1543,7 @@ pub fn check_durable(d: &Durable) {
         }
         assert!(code.uses() <= code.max_uses);
     }
-    for channel in [d.settings.default_channel, d.settings.afk_channel]
-        .into_iter()
-        .flatten()
-    {
+    if let Some(channel) = d.settings.default_channel {
         assert!(
             d.channels.contains_key(&channel),
             "the settings name channels there are"

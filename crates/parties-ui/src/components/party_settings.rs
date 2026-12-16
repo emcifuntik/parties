@@ -250,8 +250,15 @@ impl Component for PartySettings {
             .overflow_visible()
             .child(page_header(&tokens, page));
         let admin = model.party_admin();
+        let access = model.party().access;
         let mut bar: Option<Stack> = None;
         match page {
+            // A list the party refused says so, in place of the list.
+            PartySettingsPage::Members | PartySettingsPage::JoinCodes | PartySettingsPage::Bans
+                if access.refused(page) =>
+            {
+                content = content.child(refused(&tokens, page));
+            }
             PartySettingsPage::Overview => {
                 content = content.child(stat_tiles(&tokens, &admin.stats)).child(
                     Row::new()
@@ -292,9 +299,18 @@ impl Component for PartySettings {
             }
             // The log, and under it the bans it keeps mentioning.
             PartySettingsPage::AuditLog => {
-                content = content
-                    .child(party_audit::audit_card(&tokens, &model, &admin.audit))
-                    .child(party_audit::bans_card(&tokens, &model, &admin.bans));
+                content = content.child(if access.refused(PartySettingsPage::AuditLog) {
+                    refused(&tokens, PartySettingsPage::AuditLog)
+                } else {
+                    party_audit::audit_card(&tokens, &model, &admin.audit)
+                });
+                if access.opens(PartySettingsPage::Bans) {
+                    content = content.child(if access.refused(PartySettingsPage::Bans) {
+                        refused(&tokens, PartySettingsPage::Bans)
+                    } else {
+                        party_audit::bans_card(&tokens, &model, &admin.bans)
+                    });
+                }
             }
             PartySettingsPage::Channels => {
                 content = content.child(party_channels::page(
@@ -422,11 +438,34 @@ fn navigation(
                 .padding_custom(Padding::new().top(6.0).bottom(7.0))
                 .child(Rect::new(FILL, 1.0).background(tokens.hairline)),
         );
-    for page in PartySettingsPage::ALL {
+    // Only the pages the permissions open.
+    for page in party.access.pages.iter().copied() {
         list = list.child(nav_row(tokens, model, page, page == current));
     }
     list
 }
+
+/// The card of a list the party refused to send: the user may not see it.
+fn refused(tokens: &Tokens, page: PartySettingsPage) -> Stack {
+    glass(
+        &tokens.panel_reading,
+        Row::new()
+            .width(FILL)
+            .height(REFUSED)
+            .padding_horizontal(24.0)
+            .align_items(Alignment::Center)
+            .child(
+                text(TextRole::Body, tokens.text_muted, "You may not see this")
+                    .id(format!("{}-refused-text", page.slug())),
+            ),
+    )
+    .id(format!("{}-refused", page.slug()))
+    .width(FILL)
+    .height(REFUSED)
+}
+
+/// The height of the card of a refused list.
+const REFUSED: f32 = 72.0;
 
 fn nav_row(tokens: &Tokens, model: &ShellModel, page: PartySettingsPage, current: bool) -> Row {
     let (icon_color, label_color) = if current {
@@ -894,7 +933,10 @@ fn access_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Stack
             .child(divider(tokens, DIVIDER_GAP))
             .child(setting(
                 tokens,
-                ("Default channel", "Where new members land first"),
+                (
+                    "Where the party says who joined",
+                    "A text channel; new members are greeted there",
+                ),
                 default_channel,
                 TALL_ROW,
             )),

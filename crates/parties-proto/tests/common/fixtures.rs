@@ -37,7 +37,6 @@ pub mod bit {
     pub const PIN_MESSAGES: u32 = 23;
     pub const CONNECT: u32 = 32;
     pub const SPEAK: u32 = 33;
-    pub const USE_VOICE_ACTIVITY: u32 = 34;
     pub const STREAM_SCREEN: u32 = 36;
     pub const STREAM_CAMERA: u32 = 37;
     pub const USE_AUX_AUDIO: u32 = 38;
@@ -67,7 +66,6 @@ pub fn everyone_permissions() -> u64 {
         bit::ADD_REACTIONS,
         bit::CONNECT,
         bit::SPEAK,
-        bit::USE_VOICE_ACTIVITY,
         bit::STREAM_SCREEN,
         bit::STREAM_CAMERA,
         bit::USE_AUX_AUDIO,
@@ -131,7 +129,7 @@ const ADMIN: u32 = 3;
 const VOICE_CATEGORY: u32 = 0;
 const LOBBY: u32 = 1;
 const STAGE: u32 = 2;
-const AFK: u32 = 3;
+const QUIET: u32 = 3;
 const TEXT_CATEGORY: u32 = 4;
 const GENERAL: u32 = 5;
 const MODS: u32 = 6;
@@ -261,7 +259,7 @@ fn channels() -> Vec<Channel> {
             }),
             ..channel(STAGE, ChannelKind::Voice, Some(VOICE_CATEGORY), 1, "Stage")
         },
-        channel(AFK, ChannelKind::Voice, Some(VOICE_CATEGORY), 2, "AFK"),
+        channel(QUIET, ChannelKind::Voice, Some(VOICE_CATEGORY), 2, "Quiet"),
         channel(TEXT_CATEGORY, ChannelKind::Category, None, 1, "Text"),
         Channel {
             topic: "Anything goes. Be kind.".to_owned(),
@@ -418,8 +416,6 @@ fn settings() -> ServerSettings {
         name: "Friday Night".to_owned(),
         description: "Games, films and whatever else comes up.".to_owned(),
         default_channel_id: channel_id(GENERAL),
-        afk_channel_id: channel_id(AFK),
-        afk_timeout_seconds: 600,
         join_policy: JoinPolicy::JoinCode.into(),
         join_password_set: false,
         min_identity_level: 8,
@@ -472,7 +468,7 @@ fn channel_permissions() -> Vec<ChannelPermissions> {
         VOICE_CATEGORY,
         LOBBY,
         STAGE,
-        AFK,
+        QUIET,
         TEXT_CATEGORY,
         GENERAL,
         MODS,

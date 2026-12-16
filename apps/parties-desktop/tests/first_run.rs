@@ -197,6 +197,15 @@ async fn an_identity_comes_back_from_the_file_the_backup_saves() {
         )
     })
     .await;
+    // The first press shows the key of the words; the second restores it.
+    model.dispatch(Command::RestoreIdentity);
+    shows(&model, "the key of the phrase", |state| {
+        matches!(
+            state.onboarding,
+            Some(Onboarding::Restore(ref restore)) if restore.found().is_some()
+        )
+    })
+    .await;
     model.dispatch(Command::RestoreIdentity);
     let restored = shows(&model, "the identity is back", |state| {
         state.onboarding.is_none() && !state.home.identity.fingerprint.is_empty()

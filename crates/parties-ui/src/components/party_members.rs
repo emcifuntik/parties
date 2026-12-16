@@ -105,6 +105,7 @@ pub(crate) fn page(
     if let Some(row) = members
         .menu
         .and_then(|user| members.rows.iter().find(|row| row.user == user))
+        .filter(|row| row.actions.any())
     {
         column = column.child(
             Popup::new(anchor.clone(), member_menu(tokens, model, row))
@@ -301,6 +302,13 @@ fn member_row(
             .ref_element(anchor.clone()),
         None => more,
     };
+    // A member the user may do nothing to has no menu: the space stays,
+    // so that the columns line up.
+    let more: Element = if row.actions.any() {
+        more.into()
+    } else {
+        Spacer::new().width(MORE).height(MORE).into()
+    };
 
     Column::new()
         .width(FILL)
@@ -402,13 +410,14 @@ fn menu_row(tokens: &Tokens, id: String, glyph: Icon, label: &str, danger: bool)
         .child(text(TextRole::Label, label_color, label))
 }
 
-/// What a moderator can do to `row`. The user's own row offers only what
-/// one does to oneself.
+/// What the user may do to `row`: only what their permissions and their
+/// rank allow. The user's own row offers only what one does to oneself.
 fn member_menu(tokens: &Tokens, model: &ShellModel, row: &MemberRow) -> Stack {
     let user = row.user;
+    let actions = row.actions;
     let mut rows = Column::new().width(FILL).padding(MENU_PADDING);
     let mut height = MENU_PADDING * 2.0;
-    if !row.is_self {
+    if actions.roles {
         rows = rows.child(
             menu_row(
                 tokens,
@@ -421,42 +430,52 @@ fn member_menu(tokens: &Tokens, model: &ShellModel, row: &MemberRow) -> Stack {
         );
         height += MENU_ROW;
     }
-    rows = rows.child(
-        menu_row(
-            tokens,
-            "member-menu-nickname".to_owned(),
-            Icon::Edit,
-            "Change nickname",
-            false,
-        )
-        .on_click(model.admin(AdminCommand::ChangeMemberNickname(user))),
-    );
-    height += MENU_ROW;
-    if !row.is_self {
+    if actions.nickname {
+        rows = rows.child(
+            menu_row(
+                tokens,
+                "member-menu-nickname".to_owned(),
+                Icon::Edit,
+                "Change nickname",
+                false,
+            )
+            .on_click(model.admin(AdminCommand::ChangeMemberNickname(user))),
+        );
+        height += MENU_ROW;
+    }
+    if actions.mute {
         let (label, mute) = if row.server_muted {
             ("Remove server mute", false)
         } else {
             ("Server mute", true)
         };
-        rows = rows
-            .child(
-                menu_row(
-                    tokens,
-                    "member-menu-mute".to_owned(),
-                    Icon::MicOff,
-                    label,
-                    false,
-                )
-                .on_click(model.admin(AdminCommand::SetServerMute(user, mute))),
+        rows = rows.child(
+            menu_row(
+                tokens,
+                "member-menu-mute".to_owned(),
+                Icon::MicOff,
+                label,
+                false,
             )
-            .child(
+            .on_click(model.admin(AdminCommand::SetServerMute(user, mute))),
+        );
+        height += MENU_ROW;
+    }
+    if actions.kick || actions.ban {
+        // The rule parts what removes a member from the rest, when there
+        // is a rest.
+        if actions.roles || actions.nickname || actions.mute {
+            rows = rows.child(
                 Row::new()
                     .width(FILL)
                     .height(MENU_RULE)
                     .padding_custom(Padding::new().top(4.0).right(4.0).left(4.0))
                     .child(Rect::new(FILL, 1.0).background(tokens.hairline)),
-            )
-            .child(
+            );
+            height += MENU_RULE;
+        }
+        if actions.kick {
+            rows = rows.child(
                 menu_row(
                     tokens,
                     "member-menu-kick".to_owned(),
@@ -465,14 +484,17 @@ fn member_menu(tokens: &Tokens, model: &ShellModel, row: &MemberRow) -> Stack {
                     false,
                 )
                 .on_click(model.admin(AdminCommand::KickMember(user))),
-            )
-            .child(
+            );
+            height += MENU_ROW;
+        }
+        if actions.ban {
+            rows = rows.child(
                 menu_row(tokens, "member-menu-ban".to_owned(), Icon::Ban, "Ban", true)
                     .on_click(model.admin(AdminCommand::BanMember(user))),
             );
-        height += MENU_ROW * 3.0 + MENU_RULE;
-    }
-    // A popup is measured without a height limit, so the glass needs its
+            height += MENU_ROW;
+        }
+    } // A popup is measured without a height limit, so the glass needs its
     // height spelled out.
     glass(&tokens.menu, rows)
         .id("member-menu")

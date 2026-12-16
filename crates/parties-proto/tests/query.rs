@@ -19,8 +19,12 @@ fn signature(seed: u8) -> [u8; SIGNATURE_LEN] {
     core::array::from_fn(|index| seed.wrapping_add(u8::try_from(index).expect("below 64")))
 }
 
+/// The key a reply names, as it would be the server's public key.
+const KEY: [u8; 32] = [0x5A; 32];
+
 fn info() -> QueryInfo {
     QueryInfo {
+        server_key: KEY,
         flags: QueryFlags::FULL | QueryFlags::REQUIRES_JOIN_CREDENTIAL,
         protocol_major: 2,
         protocol_minor_min: 0,
@@ -44,7 +48,7 @@ fn the_constants_are_pinned() {
     assert_eq!(SIGNATURE_LEN, 64);
     assert_eq!(SIGNATURE_LABEL, b"parties-server-query-v2");
     assert_eq!(MAX_NAME_LEN, 256);
-    assert_eq!(MAX_REPLY_LEN, 4 + 4 + 16 + 256 + 64);
+    assert_eq!(MAX_REPLY_LEN, 4 + 4 + 32 + 16 + 256 + 64);
     // A reply is never longer than the request it answers.
     const { assert!(MAX_REPLY_LEN <= MIN_REQUEST_LEN) };
     // The first byte has the long-header form of QUIC, and the four bytes
@@ -119,6 +123,8 @@ fn reply_golden_bytes() {
     let reply = info.encode_reply(TOKEN, &signature).expect("a short name");
 
     let fields = [
+        // The server's key.
+        &KEY[..],
         // flags 3: FULL and REQUIRES_JOIN_CREDENTIAL; major 2; minors 0
         // and 1; 12 users; capacity 500; a name of 12 bytes.
         &hex("03 02 0000 0100 0c000000 f4010000 0c00")[..],
@@ -127,7 +133,7 @@ fn reply_golden_bytes() {
     .concat();
     let golden = [&b"PQR2"[..], &TOKEN, &fields, &signature].concat();
     assert_eq!(reply, golden);
-    assert_eq!(reply.len(), 8 + 16 + 12 + 64);
+    assert_eq!(reply.len(), 8 + 32 + 16 + 12 + 64);
     assert!(reply.len() <= MIN_REQUEST_LEN);
 
     // What the server signs: the label, a zero byte, the token, the
@@ -135,7 +141,7 @@ fn reply_golden_bytes() {
     let signed = info.signed_bytes(TOKEN).expect("a short name");
     let expected = [&b"parties-server-query-v2"[..], &[0], &TOKEN, &fields].concat();
     assert_eq!(signed, expected);
-    assert_eq!(signed.len(), 23 + 1 + 4 + 28);
+    assert_eq!(signed.len(), 23 + 1 + 4 + 32 + 28);
 
     // The client reads the same values back and verifies over the same
     // bytes.
@@ -151,7 +157,8 @@ fn reply_golden_bytes() {
 fn the_signed_bytes_depend_on_every_field_and_on_the_token() {
     let base = info();
     let signed = base.signed_bytes(TOKEN).expect("fits");
-    let changes: [fn(&mut QueryInfo); 7] = [
+    let changes: [fn(&mut QueryInfo); 8] = [
+        |info| info.server_key[31] ^= 1,
         |info| info.flags = QueryFlags::FULL,
         |info| info.protocol_major = 3,
         |info| info.protocol_minor_min = 1,
@@ -247,7 +254,7 @@ fn the_name_is_bounded() {
         ..info()
     };
     let reply = hidden.encode_reply(TOKEN, &signature(1)).expect("fits");
-    assert_eq!(reply.len(), 8 + 16 + 64);
+    assert_eq!(reply.len(), 8 + 32 + 16 + 64);
     assert_eq!(QueryReply::decode(&reply).expect("decodes").info, hidden);
 }
 
@@ -273,7 +280,7 @@ fn fields_of_a_later_version_are_skipped_and_stay_signed() {
 
     // Reserved flag bits are ignored.
     let mut flagged = reply.clone();
-    flagged[8] |= 0xF0;
+    flagged[40] |= 0xF0;
     assert_eq!(QueryReply::decode(&flagged).expect("decodes").info, info);
 }
 
@@ -298,9 +305,9 @@ fn a_malformed_reply_is_an_error() {
 
     // A name length that points past the fields.
     let mut long_name = reply.clone();
-    long_name[22] = 0xFF;
+    long_name[54] = 0xFF;
     assert_eq!(QueryReply::decode(&long_name), Err(QueryError::Truncated));
-    long_name[23] = 0x01;
+    long_name[55] = 0x01;
     assert_eq!(
         QueryReply::decode(&long_name),
         Err(QueryError::NameTooLong { len: 511 })
@@ -308,7 +315,7 @@ fn a_malformed_reply_is_an_error() {
 
     // A name that is not UTF-8.
     let mut bad_name = reply;
-    bad_name[24] = 0xFF;
+    bad_name[56] = 0xFF;
     assert_eq!(QueryReply::decode(&bad_name), Err(QueryError::NameNotUtf8));
 }
 
@@ -316,6 +323,7 @@ fn a_malformed_reply_is_an_error() {
 fn the_reply_names_the_versions_of_this_crate() {
     // What a 2.0 server puts into its reply.
     let info = QueryInfo {
+        server_key: KEY,
         flags: QueryFlags::EMPTY,
         protocol_major: u8::try_from(version::PROTOCOL_MAJOR).expect("one byte"),
         protocol_minor_min: 0,
@@ -325,5 +333,6 @@ fn the_reply_names_the_versions_of_this_crate() {
         name: String::new(),
     };
     let reply = info.encode_reply(TOKEN, &signature(0)).expect("fits");
-    assert_eq!(&reply[8..14], hex("00 02 0000 0000"));
+    assert_eq!(&reply[8..40], KEY);
+    assert_eq!(&reply[40..46], hex("00 02 0000 0000"));
 }

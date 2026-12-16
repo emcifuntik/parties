@@ -178,6 +178,7 @@ fn prepare(f: &mut Fixture, kind: RequestKind) -> Body {
                 key: Some(identity_key(SPARE_KEY)),
             })
         }
+        RequestKind::LeaveServer => Body::LeaveServer(v2::LeaveServer {}),
         RequestKind::JoinVoice => Body::JoinVoice(v2::JoinVoice {
             channel_id: f.voice.0,
             ..Default::default()
@@ -526,7 +527,7 @@ fn audit_len(h: &Harness) -> u64 {
 
 #[test]
 fn every_request_is_refused_without_its_permission_and_carried_out_with_it() {
-    assert_eq!(RequestKind::ALL.len(), 60, "the whole catalogue");
+    assert_eq!(RequestKind::ALL.len(), 61, "the whole catalogue");
     let mut answered_by_the_world = 0;
     for &kind in RequestKind::ALL {
         let mut f = fixture();
@@ -635,7 +636,7 @@ fn every_request_is_refused_without_its_permission_and_carried_out_with_it() {
         f.h.check();
         f.h.check_chat();
     }
-    assert_eq!(answered_by_the_world, 59, "all but `LinkReport`");
+    assert_eq!(answered_by_the_world, 60, "all but `LinkReport`");
 }
 
 #[test]
@@ -1569,10 +1570,11 @@ fn values_that_fail_validation_are_refused_as_invalid_and_name_the_field() {
         (
             Body::UpdateServerSettings(v2::UpdateServerSettings {
                 base_revision: f.h.durable().settings.revision,
-                afk_channel_id: Some(f.text.0),
+                // Where the server says who joined: a text channel.
+                default_channel_id: Some(f.voice.0),
                 ..Default::default()
             }),
-            "afk_channel_id",
+            "default_channel_id",
         ),
         (
             Body::UpdateServerSettings(v2::UpdateServerSettings {

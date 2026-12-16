@@ -277,6 +277,7 @@ fn the_join_dialog_takes_one_code_and_joins_with_it_alone() {
         [Effect::Join(JoinTarget {
             code: wrapped,
             name: None,
+            new_key: false,
         })]
     );
     let dialog = view.join.as_ref().unwrap();
@@ -419,6 +420,71 @@ fn a_server_with_another_key_than_the_code_names_is_refused_in_words() {
     );
     assert_eq!(trust.address, "night.example.org:7800");
     assert_eq!(view.join, None);
+}
+
+/// A join code pasted on purpose names another key than the one this
+/// device trusts for the party at its address: both keys are shown, and
+/// "Trust the new key" joins with the code again, letting the pin give
+/// way. Cancel leaves the pin and the dialog as they were.
+#[test]
+fn a_code_that_names_a_new_key_offers_to_trust_it() {
+    let (mut view, _) = joining();
+    let sources = sources(vec![(1, "Night", None)]);
+    let named = KeyHash::of(&key(2));
+    let effects = settle(
+        &mut view,
+        &sources,
+        Outcome::Join {
+            result: Connected::CodeNamesNewKey {
+                known: key(1).fingerprint(),
+                named: NamedKey::Hash(named),
+            },
+        },
+        NOW,
+    );
+    assert!(effects.is_empty(), "nothing is trusted without the user");
+    let trust = view.trust.clone().expect("the question");
+    assert_eq!(trust.party_name, "Night");
+    assert_eq!(trust.address, "night.example.org:7800");
+    assert_eq!(
+        trust.kind,
+        TrustKind::NewKeyInCode {
+            known: key(1).fingerprint().words().to_string(),
+            named: named.to_string(),
+        }
+    );
+    assert!(view.join.is_some(), "the join dialog stays under it");
+    assert!(!view.joining);
+
+    // Cancel: nothing is sent, and the code stays in the dialog.
+    assert!(go(&mut view, &sources, Command::CancelTrust).is_empty());
+    assert_eq!(view.trust, None);
+    assert_eq!(view.join.as_ref().unwrap().code, night_code());
+
+    // "Join" again, and yes: the same code, this time letting the pin
+    // give way.
+    assert_eq!(go(&mut view, &sources, Command::ContinueJoin).len(), 1);
+    settle(
+        &mut view,
+        &sources,
+        Outcome::Join {
+            result: Connected::CodeNamesNewKey {
+                known: key(1).fingerprint(),
+                named: NamedKey::Hash(named),
+            },
+        },
+        NOW,
+    );
+    assert_eq!(
+        go(&mut view, &sources, Command::TrustParty),
+        [Effect::Join(JoinTarget {
+            code: night_code(),
+            name: None,
+            new_key: true,
+        })]
+    );
+    assert_eq!(view.trust, None);
+    assert!(view.joining);
 }
 
 /// A join code never leaves a key for the user to judge. Should the engine
@@ -939,9 +1005,31 @@ fn the_card_keeps_how_a_member_is_heard() {
 
 // --- Prompts ---
 
+/// The party of [`one_party`], where the user may manage channels.
+fn managing() -> Sources {
+    let mut sources = one_party();
+    data(&mut sources).server_permissions = Permissions::MANAGE_CHANNELS;
+    sources
+}
+
+#[test]
+fn without_the_permission_no_channel_is_added_renamed_or_deleted() {
+    let sources = one_party();
+    let mut view = on_party();
+    for command in [
+        Command::AskCreateChannel { voice: true },
+        Command::AskCreateChannel { voice: false },
+        Command::AskRenameChannel(AdminChannel::Text(ChannelId(GENERAL))),
+        Command::AskDeleteChannel(AdminChannel::Text(ChannelId(GENERAL))),
+    ] {
+        go(&mut view, &sources, command.clone());
+        assert_eq!(view.prompt, None, "{command:?}");
+    }
+}
+
 #[test]
 fn creating_a_channel_asks_for_a_name_and_sends_it_clean() {
-    let sources = one_party();
+    let sources = managing();
     let mut view = on_party();
     view.party_menu_open = true;
     assert!(
@@ -971,15 +1059,23 @@ fn creating_a_channel_asks_for_a_name_and_sends_it_clean() {
         PartyRequest::CreateChannel(v2::CreateChannel {
             kind: ChannelKind::Text as i32,
             name: "movie-night".to_owned(),
+            // Private from its first moment: the request that makes it
+            // hides it from everyone.
+            overwrites: vec![v2::Overwrite {
+                target: Some(Target::RoleId(EVERYONE)),
+                allow: 0,
+                deny: Permissions::VIEW_CHANNEL.bits(),
+            }],
             ..v2::CreateChannel::default()
         })
     );
-    assert_eq!(ask.then, Then::NewChannel { private: true });
+    assert_eq!(ask.then, Then::NewChannel);
     assert_eq!((ask.session, ask.party), (SessionKey(1), 1));
     assert_eq!(view.prompt, None, "the dialog closes at once");
 
-    // The party made it: it goes into the editor, and a private one is
-    // hidden from everyone.
+    // The party made it: it goes into the editor, and nothing else is
+    // asked.
+
     let mut created = channel(77, ChannelKind::Text, "movie-night");
     created.revision = 4;
     let more = settle(
@@ -995,23 +1091,12 @@ fn creating_a_channel_asks_for_a_name_and_sends_it_clean() {
     );
     assert_eq!(view.admin.channel, Some(AdminChannel::Text(ChannelId(77))));
     assert_eq!(view.admin.channel_name, "movie-night");
-    assert_eq!(
-        request(&more).request,
-        PartyRequest::SetOverwrite(v2::SetOverwrite {
-            channel_id: 77,
-            base_revision: 4,
-            overwrite: Some(v2::Overwrite {
-                target: Some(Target::RoleId(EVERYONE)),
-                allow: 0,
-                deny: Permissions::VIEW_CHANNEL.bits(),
-            }),
-        })
-    );
+    assert!(more.is_empty(), "{more:?}");
 }
 
 #[test]
 fn a_voice_room_keeps_its_name_as_typed() {
-    let sources = one_party();
+    let sources = managing();
     let mut view = on_party();
     go(
         &mut view,
@@ -1032,7 +1117,7 @@ fn a_voice_room_keeps_its_name_as_typed() {
         other => panic!("a new channel was expected, not {other:?}"),
     }
     assert_eq!(ask.doing, "create the room");
-    assert_eq!(ask.then, Then::NewChannel { private: false });
+    assert_eq!(ask.then, Then::NewChannel);
 }
 
 #[test]
@@ -1045,7 +1130,7 @@ fn a_refused_request_becomes_a_notice_with_what_was_tried() {
         Outcome::Request {
             party: 1,
             doing: "create the channel".to_owned(),
-            then: Then::NewChannel { private: false },
+            then: Then::NewChannel,
             result: Err(denied()),
         },
         NOW,
@@ -1073,7 +1158,7 @@ fn a_refused_request_becomes_a_notice_with_what_was_tried() {
 
 #[test]
 fn renaming_a_channel_names_the_revision_it_was_based_on() {
-    let mut sources = one_party();
+    let mut sources = managing();
     let mut general = channel(GENERAL, ChannelKind::Text, "general");
     general.revision = 9;
     data(&mut sources).channels = table(vec![general], |channel| channel.id);
@@ -1111,7 +1196,7 @@ fn renaming_a_channel_names_the_revision_it_was_based_on() {
 
 #[test]
 fn deleting_a_channel_asks_first() {
-    let sources = one_party();
+    let sources = managing();
     let mut view = on_party();
     go(
         &mut view,
@@ -1156,20 +1241,119 @@ fn an_owner_cannot_leave_and_a_member_leaves_to_home() {
         Some(Prompt::Confirm(confirm)) => assert_eq!(confirm.title, "Leave Night Shift?"),
         other => panic!("a question was expected, not {other:?}"),
     }
+    let confirm = match &view.prompt {
+        Some(Prompt::Confirm(confirm)) => confirm.clone(),
+        other => panic!("a question was expected, not {other:?}"),
+    };
+    assert_eq!(confirm.action, ConfirmAction::LeaveParty);
+    assert!(
+        confirm.body.contains("ends your membership"),
+        "{}",
+        confirm.body
+    );
+    assert_eq!(confirm.accept, "Leave");
+    // The party ends the membership: the effect asks it to.
     let effects = go(&mut view, &sources, Command::AcceptPrompt);
     assert_eq!(
         effects,
         [Effect::LeaveParty {
             party: 1,
-            session: Some(SessionKey(1))
+            session: SessionKey(1)
         }]
     );
     assert_eq!((view.view, view.front), (View::Home, None));
+
+    // A refusal says so and forgets nothing.
+    settle(
+        &mut view,
+        &sources,
+        Outcome::LeaveRefused {
+            party: 1,
+            error: denied(),
+        },
+        NOW,
+    );
+    assert!(
+        texts(&view)[0]
+            .0
+            .starts_with("Could not leave Night Shift.")
+    );
 
     view.admin.pages.entry(1).or_default();
     view.selected_channel.insert(1, GENERAL);
     settle(&mut view, &sources, Outcome::PartyLeft { party: 1 }, NOW);
     assert!(view.admin.pages.is_empty() && view.selected_channel.is_empty());
+}
+
+#[test]
+fn a_party_that_cannot_be_reached_is_only_forgotten_and_the_dialog_says_so() {
+    let mut sources = one_party();
+    let mut view = on_party();
+    data(&mut sources).owner_id = 1;
+    data(&mut sources).connection = ConnectionState::Reconnecting {
+        attempt: 2,
+        retry_in: Duration::from_secs(4),
+    };
+    go(&mut view, &sources, Command::AskLeaveParty);
+    let confirm = match &view.prompt {
+        Some(Prompt::Confirm(confirm)) => confirm.clone(),
+        other => panic!("a question was expected, not {other:?}"),
+    };
+    assert_eq!(confirm.action, ConfirmAction::ForgetParty(PartyId(1)));
+    assert_eq!(
+        confirm.body,
+        "Night Shift cannot be reached, so you stay a member there. The party is only \
+         removed from this device."
+    );
+    assert_eq!(confirm.accept, "Remove from this device");
+    // Nothing goes to the party.
+    let effects = go(&mut view, &sources, Command::AcceptPrompt);
+    assert_eq!(
+        effects,
+        [Effect::ForgetParty {
+            party: 1,
+            session: Some(SessionKey(1))
+        }]
+    );
+    assert_eq!((view.view, view.front), (View::Home, None));
+}
+
+#[test]
+fn every_card_of_home_can_be_removed_from_this_device_alone() {
+    let sources = one_party();
+    let mut view = ViewState::new(true, "Mila");
+    view.view = View::Home;
+    go(&mut view, &sources, Command::ToggleHomeMenu(PartyId(1)));
+    assert_eq!(view.home_menu, Some(1));
+    assert_eq!(project(&sources, &view, NOW).home_menu, Some(PartyId(1)));
+    go(&mut view, &sources, Command::ToggleHomeMenu(PartyId(1)));
+    assert_eq!(view.home_menu, None, "a second press closes it");
+
+    go(&mut view, &sources, Command::ToggleHomeMenu(PartyId(1)));
+    go(&mut view, &sources, Command::AskForgetParty(PartyId(1)));
+    assert_eq!(view.home_menu, None);
+    let confirm = match &view.prompt {
+        Some(Prompt::Confirm(confirm)) => confirm.clone(),
+        other => panic!("a question was expected, not {other:?}"),
+    };
+    assert_eq!(confirm.title, "Remove Night Shift from this device?");
+    assert_eq!(
+        confirm.body,
+        "You stay a member of Night Shift: only this device forgets it. A join code brings \
+         it back."
+    );
+    assert_eq!(confirm.accept, "Remove");
+    // Connected or not, nothing is sent to the party.
+    assert_eq!(
+        go(&mut view, &sources, Command::AcceptPrompt),
+        [Effect::ForgetParty {
+            party: 1,
+            session: Some(SessionKey(1))
+        }]
+    );
+    // A party that is not on the list has no card to remove.
+    go(&mut view, &sources, Command::AskForgetParty(PartyId(9)));
+    assert_eq!(view.prompt, None);
 }
 
 #[test]
@@ -1213,13 +1397,14 @@ fn kicking_and_banning_ask_first_and_never_about_oneself() {
 
 #[test]
 fn the_party_menu_shows_a_new_join_code_once_it_exists() {
-    let sources = one_party();
+    let sources = with_roles();
     let mut view = on_party();
     view.party_menu_open = true;
-    let effects = go(&mut view, &sources, Command::CreatePartyJoinCode);
+    assert!(go(&mut view, &sources, Command::CreatePartyJoinCode).is_empty());
+    assert!(!view.party_menu_open);
+    let effects = go(&mut view, &sources, Command::AcceptPrompt);
     let ask = request(&effects);
     assert_eq!(ask.then, Then::ShowCodeInPrompt);
-    assert!(!view.party_menu_open);
     assert_eq!(view.prompt, None, "there is no code to show yet");
 
     let big = u64::from(u32::MAX) + 9;
@@ -1775,17 +1960,19 @@ fn the_party_profile_sends_only_what_changed() {
     assert!(admin(&mut view, &sources, AdminCommand::CommitPartyProfile).is_empty());
     assert_eq!(view.admin.name, "Night Shift");
 
-    view.admin.description = "x".repeat(300);
+    // The bound is the protocol's: what the party takes is what is sent.
+    let longest = parties_proto::limits::MAX_DESCRIPTION_CHARS;
+    view.admin.description = "x".repeat(longest + 60);
     let effects = admin(&mut view, &sources, AdminCommand::CommitPartyProfile);
     match &request(&effects).request {
         PartyRequest::UpdateServerSettings(update) => {
             assert_eq!(update.base_revision, 3);
             assert_eq!(update.name, None);
-            assert_eq!(update.description.as_ref().map(String::len), Some(240));
+            assert_eq!(update.description.as_ref().map(String::len), Some(longest));
         }
         other => panic!("an update of the settings was expected, not {other:?}"),
     }
-    assert_eq!(view.admin.description.len(), 240);
+    assert_eq!(view.admin.description.len(), longest);
 }
 
 #[test]
@@ -2055,6 +2242,59 @@ fn members_are_loaded_page_by_page() {
 }
 
 #[test]
+fn a_list_the_party_refused_is_said_to_be_refused_until_it_comes() {
+    let sources = with_roles();
+    let mut view = on_party();
+    let refused = |view: &ViewState| project(&sources, view, NOW).party.access.refused;
+    settle(
+        &mut view,
+        &sources,
+        Outcome::Fetched {
+            party: 1,
+            kind: PageKind::Bans,
+            result: Err(denied()),
+        },
+        NOW,
+    );
+    assert_eq!(refused(&view), [PartySettingsPage::Bans]);
+    assert!(view.toasts.is_empty(), "a refused list is no error");
+    settle(
+        &mut view,
+        &sources,
+        Outcome::Fetched {
+            party: 1,
+            kind: PageKind::Bans,
+            result: Ok(Rows::Bans(v2::BanPage::default())),
+        },
+        NOW,
+    );
+    assert!(refused(&view).is_empty());
+}
+
+#[test]
+fn the_settings_open_only_a_page_the_permissions_open() {
+    let mut sources = with_roles();
+    data(&mut sources).server_permissions = Permissions::VIEW_AUDIT_LOG;
+    let mut view = on_party();
+    go(
+        &mut view,
+        &sources,
+        Command::ShowPartySettings(PartySettingsPage::Roles),
+    );
+    assert_eq!(view.party_settings, Some(PartySettingsPage::AuditLog));
+    // A page whose permission goes while it is open gives way.
+    data(&mut sources).server_permissions = Permissions::EMPTY;
+    assert_eq!(project(&sources, &view, NOW).party_settings, None);
+    // Without a page there are no settings.
+    let mut view = on_party();
+    go(
+        &mut view,
+        &sources,
+        Command::ShowPartySettings(PartySettingsPage::Overview),
+    );
+    assert_eq!(view.party_settings, None);
+}
+#[test]
 fn a_join_code_is_revoked_by_the_identifier_its_handle_stands_for() {
     let sources = with_roles();
     let mut view = on_party();
@@ -2122,7 +2362,8 @@ fn a_join_code_is_revoked_by_the_identifier_its_handle_stands_for() {
 fn a_code_made_on_the_page_is_shown_in_its_panel() {
     let sources = with_roles();
     let mut view = on_party();
-    let effects = admin(&mut view, &sources, AdminCommand::CreateJoinCode);
+    admin(&mut view, &sources, AdminCommand::CreateJoinCode);
+    let effects = admin(&mut view, &sources, AdminCommand::MakeJoinCode);
     let ask = request(&effects);
     let more = settle(
         &mut view,
@@ -2430,7 +2671,11 @@ fn a_session_the_party_ended_is_said_once_and_the_window_goes_home() {
     );
     assert_eq!(
         texts(&view),
-        [("You were removed from Night Shift.", ToastKind::Failed)]
+        // The reason the party gave is said to the member it removed.
+        [(
+            "You were removed from Night Shift. Reason: bye",
+            ToastKind::Failed
+        )]
     );
     assert_eq!((view.view, view.front), (View::Home, None));
     assert_eq!(view.party_settings, None);
@@ -2608,17 +2853,22 @@ fn an_identity_comes_back_from_its_phrase() {
         unreachable!();
     };
     restore.phrase = phrase.to_owned();
+    // The phrase is read first; nothing is stored.
     assert_eq!(
         go(&mut view, &sources, Command::RestoreIdentity),
-        [Effect::RestoreIdentity {
+        [Effect::CheckPhrase {
             phrase: phrase.to_owned()
         }]
     );
     // The words are not a key: the step says so.
+    let words: Vec<String> = phrase.split(' ').map(str::to_owned).collect();
     settle(
         &mut view,
         &sources,
-        Outcome::IdentityFailed("Word 1 is not a word of a recovery phrase.".to_owned()),
+        Outcome::PhraseChecked {
+            words: words.clone(),
+            read: Err("Word 1 is not a word of a recovery phrase.".to_owned()),
+        },
         NOW,
     );
     assert!(matches!(
@@ -2640,6 +2890,38 @@ fn an_identity_comes_back_from_its_phrase() {
         Command::SetRestoreMethod(RestoreMethod::Phrase),
     );
 
+    // The words make a key: its fingerprint is shown, and the next press
+    // stores it.
+    settle(
+        &mut view,
+        &sources,
+        Outcome::PhraseChecked {
+            words,
+            read: Ok("71:08:BB:6E:20:91:4F:3A".to_owned()),
+        },
+        NOW,
+    );
+    let Some(Onboarding::Restore(restore)) = &mut view.onboarding else {
+        unreachable!();
+    };
+    assert_eq!(restore.found(), Some("71:08:BB:6E:20:91:4F:3A"));
+    // Two words swapped are another phrase: it is read again.
+    restore.phrase = "b a c d e f g h i j k l".to_owned();
+    assert!(matches!(
+        go(&mut view, &sources, Command::RestoreIdentity).as_slice(),
+        [Effect::CheckPhrase { .. }]
+    ));
+    let Some(Onboarding::Restore(restore)) = &mut view.onboarding else {
+        unreachable!();
+    };
+    restore.phrase = phrase.to_owned();
+    assert_eq!(
+        go(&mut view, &sources, Command::RestoreIdentity),
+        [Effect::RestoreIdentity {
+            phrase: phrase.to_owned()
+        }]
+    );
+
     settle(&mut view, &sources, Outcome::IdentityRestored, NOW);
     assert_eq!((view.onboarding.as_ref(), view.view), (None, View::Home));
     // Back and forth between the two first steps.
@@ -2647,6 +2929,65 @@ fn an_identity_comes_back_from_its_phrase() {
     go(&mut view, &sources, Command::ShowRestore);
     go(&mut view, &sources, Command::BackToCreate);
     assert_eq!(view.onboarding, Some(first_step()));
+}
+
+/// "Enter your recovery phrase": the key on record is missing from the
+/// keystore. The phrase goes to the key on record, with no other question;
+/// "Use another identity" asks first and says what is lost.
+#[test]
+fn a_missing_key_takes_its_phrase_and_another_identity_asks_first() {
+    let sources = one_party();
+    let mut view = on_party();
+    view.onboarding = Some(Onboarding::Restore(RestoreIdentity::missing(
+        "71:08:BB:6E:20:91:4F:3A".to_owned(),
+    )));
+    let phrase = "a b c d e f g h i j k l";
+    let Some(Onboarding::Restore(restore)) = &mut view.onboarding else {
+        unreachable!();
+    };
+    restore.phrase = phrase.to_owned();
+    assert_eq!(
+        go(&mut view, &sources, Command::RestoreIdentity),
+        [Effect::RestoreSecret {
+            phrase: phrase.to_owned()
+        }]
+    );
+    settle(
+        &mut view,
+        &sources,
+        Outcome::IdentityFailed("This phrase is of another key.".to_owned()),
+        NOW,
+    );
+    assert!(matches!(
+        &view.onboarding,
+        Some(Onboarding::Restore(restore)) if restore.error.as_deref() == Some("This phrase is of another key.")
+    ));
+
+    // "Use another identity" asks, and says what is lost.
+    assert!(go(&mut view, &sources, Command::UseAnotherIdentity).is_empty());
+    let Some(Prompt::Confirm(confirm)) = view.prompt.clone() else {
+        panic!("a question, not {:?}", view.prompt);
+    };
+    assert_eq!(confirm.action, ConfirmAction::RemoveIdentity);
+    assert_eq!(confirm.title, "Use another identity?");
+    assert!(confirm.body.contains("removed from this device"));
+    assert!(confirm.body.contains("membership of every party"));
+    assert!(confirm.body.contains("recovery phrase"));
+    assert_eq!(confirm.accept, "Remove my key");
+    assert_eq!(
+        go(&mut view, &sources, Command::AcceptPrompt),
+        [Effect::RemoveIdentity]
+    );
+    settle(&mut view, &sources, Outcome::IdentityRemoved(Ok(())), NOW);
+    assert_eq!(view.onboarding, Some(first_step()));
+    assert_eq!((view.view, view.front), (View::Home, None));
+
+    // Without an identity there is nothing to remove.
+    let mut view = ViewState::new(false, "");
+    let mut none = one_party();
+    none.client.identity = None;
+    assert!(go(&mut view, &none, Command::UseAnotherIdentity).is_empty());
+    assert_eq!(view.prompt, None);
 }
 
 // --- What the toolkit holds ---
@@ -2710,7 +3051,7 @@ fn a_popup_the_toolkit_closed_is_closed() {
 
 #[test]
 fn the_fields_of_a_dialog_are_taken_while_it_is_open() {
-    let sources = one_party();
+    let sources = managing();
     let mut view = on_party();
     go(
         &mut view,
@@ -3262,6 +3603,24 @@ fn the_users_name_in_a_party_goes_to_its_session_or_to_its_record() {
     write_through(&mut sources, &effects);
     assert_eq!(sources.client.parties[1].nickname, None);
 
+    // A session that has ended, before the engine drops it, is nobody to
+    // tell either: the record keeps the name.
+    sources.sessions[0].data.connection =
+        parties_core::ConnectionState::Disconnected(parties_core::DisconnectReason::Local);
+    go(&mut view, &sources, Command::EditPartyName(PartyId(1)));
+    view.prompt
+        .as_mut()
+        .unwrap()
+        .set_name("Night Owl".to_owned());
+    let effects = go(&mut view, &sources, Command::AcceptPrompt);
+    assert_eq!(
+        effects,
+        [Effect::SaveNickname {
+            party: 1,
+            nickname: Some("Night Owl".to_owned())
+        }]
+    );
+
     // A party that is not in the list has no name to change.
     go(&mut view, &sources, Command::EditPartyName(PartyId(9)));
     assert_eq!(view.prompt, None);
@@ -3644,6 +4003,7 @@ fn the_lists_of_a_partys_settings_are_requests() {
             channel(LOBBY, ChannelKind::Voice, "Lobby"),
             channel(52, ChannelKind::Voice, "Quiet"),
             channel(GENERAL, ChannelKind::Text, "general"),
+            channel(56, ChannelKind::Text, "welcome"),
         ],
         |channel| channel.id,
     );
@@ -3676,9 +4036,10 @@ fn the_lists_of_a_partys_settings_are_requests() {
         &sources,
         Command::OpenList(ListField::DefaultChannel),
     );
-    assert_eq!(options(&sources, &view), ["Lobby", "Quiet"]);
+    // The text channels: where the party says who joined.
+    assert_eq!(options(&sources, &view), ["general", "welcome"]);
     let sent = update(&go(&mut view, &sources, Command::ChooseListOption(1)));
-    assert_eq!(sent.default_channel_id, Some(52));
+    assert_eq!(sent.default_channel_id, Some(56));
 
     go(
         &mut view,
@@ -3728,7 +4089,7 @@ fn the_lists_of_a_partys_settings_are_requests() {
 
 #[test]
 fn a_new_room_takes_the_limit_its_dialog_lists() {
-    let sources = one_party();
+    let sources = managing();
     let mut view = on_party();
     go(
         &mut view,
@@ -3773,7 +4134,8 @@ fn a_new_room_takes_the_limit_its_dialog_lists() {
 fn with_new_code(sources: &Sources) -> (ViewState, u64) {
     let mut view = on_party();
     let old = u64::from(u32::MAX) + 40;
-    let effects = admin(&mut view, sources, AdminCommand::CreateJoinCode);
+    assert!(admin(&mut view, sources, AdminCommand::CreateJoinCode).is_empty());
+    let effects = admin(&mut view, sources, AdminCommand::MakeJoinCode);
     let ask = request(&effects);
     settle(
         &mut view,
@@ -3798,14 +4160,20 @@ fn with_new_code(sources: &Sources) -> (ViewState, u64) {
 }
 
 #[test]
-fn another_role_or_lifetime_for_a_new_code_is_another_code() {
-    let sources = with_roles();
-    let (mut view, old) = with_new_code(&sources);
-    let created = view.admin.created.clone().expect("the panel is open");
-    // The party made it a moment ago for seven days.
-    assert_eq!(created.expires, "7 days");
-    assert_eq!(created.role, RoleId(EVERYONE));
+fn a_code_is_asked_about_first_and_made_with_one_request() {
+    let mut sources = with_roles();
+    let mut view = on_party();
 
+    // The panel asks; nothing goes to the party yet.
+    assert!(admin(&mut view, &sources, AdminCommand::CreateJoinCode).is_empty());
+    let draft = view.admin.created.clone().expect("the panel is open");
+    assert!(!draft.is_made());
+    assert_eq!(
+        (draft.role, draft.expires.as_str()),
+        (RoleId(EVERYONE), "7 days")
+    );
+
+    // The role and the lifetime are chosen without a request.
     go(
         &mut view,
         &sources,
@@ -3815,64 +4183,7 @@ fn another_role_or_lifetime_for_a_new_code_is_another_code() {
         options(&sources, &view),
         ["Moderator", "Regular", "everyone"]
     );
-    // The role it has asks for nothing.
-    assert!(go(&mut view, &sources, Command::ChooseListOption(2)).is_empty());
-
-    go(
-        &mut view,
-        &sources,
-        Command::OpenList(ListField::NewCodeRole),
-    );
-    let effects = go(&mut view, &sources, Command::ChooseListOption(1));
-    let ask = request(&effects);
-    assert_eq!(
-        ask.request,
-        PartyRequest::CreateJoinCode(v2::CreateJoinCode {
-            label: "For Nadia".to_owned(),
-            max_uses: 0,
-            lifetime_seconds: 7 * 86_400,
-            role_ids: vec![102],
-        })
-    );
-    assert_eq!(
-        ask.then,
-        Then::ReplaceCode {
-            old,
-            in_prompt: false
-        }
-    );
-    // Until the party has made it, the first code is the one on show.
-    assert_eq!(view.admin.created.as_ref(), Some(&created));
-
-    let more = settle(
-        &mut view,
-        &sources,
-        Outcome::Request {
-            party: 1,
-            doing: ask.doing.clone(),
-            then: ask.then.clone(),
-            result: Ok(Answer::JoinCode(v2::CreateJoinCodeResult {
-                join_code: Some(v2::JoinCode {
-                    id: old + 1,
-                    role_ids: vec![102],
-                    expires_at_ms: u64::try_from(NOW + 7 * 86_400_000).unwrap(),
-                    ..v2::JoinCode::default()
-                }),
-                code: created_code("B9RLC-5WD7N"),
-            })),
-        },
-        NOW,
-    );
-    let replaced = view.admin.created.clone().expect("the panel stays open");
-    assert_eq!(replaced.code, created_code("B9RLC-5WD7N"));
-    assert_eq!(replaced.role, RoleId(102));
-    // The code it replaces is revoked, by its identifier.
-    assert_eq!(
-        request(&more).request,
-        PartyRequest::RevokeJoinCode(v2::RevokeJoinCode { join_code_id: old })
-    );
-
-    // Another lifetime, the same way.
+    assert!(go(&mut view, &sources, Command::ChooseListOption(1)).is_empty());
     go(
         &mut view,
         &sources,
@@ -3882,34 +4193,87 @@ fn another_role_or_lifetime_for_a_new_code_is_another_code() {
         options(&sources, &view),
         ["1 hour", "24 hours", "7 days", "30 days"]
     );
-    let effects = go(&mut view, &sources, Command::ChooseListOption(1));
+    assert!(go(&mut view, &sources, Command::ChooseListOption(1)).is_empty());
+    view.admin.created.as_mut().unwrap().note = " For Nadia ".to_owned();
+
+    // One request, with what was chosen.
+    let effects = admin(&mut view, &sources, AdminCommand::MakeJoinCode);
+    assert_eq!(effects.len(), 1);
+    let ask = request(&effects);
+    assert_eq!(
+        ask.request,
+        PartyRequest::CreateJoinCode(v2::CreateJoinCode {
+            label: "For Nadia".to_owned(),
+            max_uses: 0,
+            lifetime_seconds: 86_400,
+            role_ids: vec![102],
+        })
+    );
+    assert_eq!(ask.then, Then::ShowCodeOnPage);
+    assert_eq!(view.admin.created, None, "the panel waits for the code");
+
+    // Once made, the code is shown and its lists do not open: another
+    // role or lifetime is another code, made on purpose. Nothing is
+    // revoked behind the user's back.
+    let (mut view, _) = with_new_code(&sources);
+    assert!(view.admin.created.as_ref().unwrap().is_made());
+    for field in [ListField::NewCodeRole, ListField::NewCodeExpires] {
+        go(&mut view, &sources, Command::OpenList(field));
+        assert_eq!(view.open_list, None, "{field:?}");
+    }
+    assert!(admin(&mut view, &sources, AdminCommand::MakeJoinCode).is_empty());
+
+    // The lifetimes follow the party's longest: what is longer is not
+    // offered, and the longest itself is.
+    Arc::make_mut(&mut data(&mut sources).settings).max_join_code_lifetime_seconds = 3 * 86_400;
+    let mut view = on_party();
+    admin(&mut view, &sources, AdminCommand::CreateJoinCode);
+    assert_eq!(view.admin.created.as_ref().unwrap().expires, "3 days");
+    go(
+        &mut view,
+        &sources,
+        Command::OpenList(ListField::NewCodeExpires),
+    );
+    assert_eq!(options(&sources, &view), ["1 hour", "24 hours", "3 days"]);
+    go(&mut view, &sources, Command::ChooseListOption(2));
+    match &request(&admin(&mut view, &sources, AdminCommand::MakeJoinCode)).request {
+        PartyRequest::CreateJoinCode(create) => assert_eq!(create.lifetime_seconds, 3 * 86_400),
+        other => panic!("a new code was expected, not {other:?}"),
+    }
+}
+
+#[test]
+fn the_party_menu_asks_before_it_makes_a_code_and_needs_the_permission() {
+    let mut sources = with_roles();
+    let mut view = on_party();
+    assert!(go(&mut view, &sources, Command::CreatePartyJoinCode).is_empty());
+    let Some(Prompt::JoinCode(draft)) = view.prompt.clone() else {
+        panic!("the dialog asks about the code");
+    };
+    assert!(!draft.is_made());
+    // Its field is the note.
+    view.prompt
+        .as_mut()
+        .unwrap()
+        .set_name("for the band".to_owned());
+    let effects = go(&mut view, &sources, Command::AcceptPrompt);
     match &request(&effects).request {
         PartyRequest::CreateJoinCode(create) => {
-            assert_eq!(create.lifetime_seconds, 86_400);
-            assert_eq!(create.role_ids, [102]);
+            assert_eq!(create.label, "for the band");
+            assert_eq!(create.lifetime_seconds, 7 * 86_400);
+            assert!(create.role_ids.is_empty());
         }
         other => panic!("a new code was expected, not {other:?}"),
     }
+    assert_eq!(request(&effects).then, Then::ShowCodeInPrompt);
 
-    // A refusal leaves the code that is shown as it is, and valid.
-    let before = view.admin.created.clone();
-    let ask = request(&effects);
-    let more = settle(
-        &mut view,
-        &sources,
-        Outcome::Request {
-            party: 1,
-            doing: ask.doing.clone(),
-            then: ask.then.clone(),
-            result: Err(denied()),
-        },
-        NOW,
-    );
-    assert!(more.is_empty(), "nothing is revoked");
-    assert_eq!(view.admin.created, before);
-    assert_eq!(view.toasts.len(), 1);
+    // Without the permission there is no dialog.
+    data(&mut sources).server_permissions =
+        Permissions::ALL - Permissions::CREATE_JOIN_CODES - Permissions::ADMINISTRATOR;
+    let mut view = on_party();
+    go(&mut view, &sources, Command::CreatePartyJoinCode);
+    assert_eq!(view.prompt, None);
 }
-
 #[test]
 fn the_link_of_a_new_code_is_shown_as_a_picture() {
     let sources = with_roles();

@@ -375,3 +375,49 @@ fn a_window_that_is_made_higher_shows_more_rows() {
     }
     assert!(before > 7);
 }
+
+#[test]
+fn every_card_has_a_menu_that_removes_the_party_from_this_device_only() {
+    let mut shell = home(3, SIZES[0]);
+    let parties = ids(&shell);
+    let snapshot = shell.model.snapshot();
+    let first = &snapshot.home.parties[0];
+    let (first_id, first_name) = (first.id, first.name.clone());
+    // Connected or not: every row has the button.
+    assert!(
+        snapshot
+            .home
+            .parties
+            .iter()
+            .any(|party| !party.link.is_connected()),
+        "the fixture has a party that is not connected"
+    );
+    for party in &parties {
+        assert!(
+            shell.exists(&format!("party-menu-{}", party.0)),
+            "{party:?}"
+        );
+    }
+
+    // The button opens the menu and not the party.
+    let view = shell.model.snapshot().switcher.view;
+    shell.click(&format!("party-menu-{}", first_id.0));
+    assert_eq!(shell.model.home_menu(), Some(first_id));
+    assert_eq!(shell.model.snapshot().switcher.view, view);
+    assert!(shell.exists("party-menu-forget"));
+
+    shell.click("party-menu-forget");
+    assert_eq!(shell.model.home_menu(), None);
+    assert_eq!(
+        shell.text("prompt-body"),
+        format!(
+            "You stay a member of {first_name}: only this device forgets it. A join code \
+             brings it back."
+        )
+    );
+    shell.click("prompt-accept");
+    assert!(!ids(&shell).contains(&first_id));
+    assert_eq!(ids(&shell).len(), parties.len() - 1);
+    // The view did not change.
+    assert_eq!(shell.model.snapshot().switcher.view, View::Home);
+}

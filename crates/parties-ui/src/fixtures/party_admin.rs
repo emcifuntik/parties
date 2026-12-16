@@ -6,9 +6,9 @@ use super::{FIXTURE_PARTY_ADDRESS, Pictures, ROOM_GENERAL};
 use crate::model::{
     AdminChannel, AuditActor, AuditCategory, AuditEntry, AuditFilter, AuditLog, AuditPart, Avatar,
     Ban, ChannelOverride, ChannelSettings, CodeFilter, CodeStatus, EffectiveCheck, JoinCodeRow,
-    JoinCodes, JoinPolicy, MemberFilter, MemberKey, MemberRow, NewJoinCode, PartyAdmin,
-    PartyMembers, PartyStats, Presence, Role, RoleColor, RoleHolder, RoleId, RoleKind, Roles,
-    UserId,
+    JoinCodes, JoinPolicy, MemberActions, MemberFilter, MemberKey, MemberRow, NewJoinCode,
+    PartyAdmin, PartyMembers, PartyStats, Presence, Role, RoleColor, RoleHolder, RoleId, RoleKind,
+    Roles, UserId,
 };
 
 pub const ROLE_OWNER: RoleId = RoleId(1);
@@ -67,7 +67,7 @@ pub(crate) fn party_admin(pictures: &Pictures) -> PartyAdmin {
         address: FIXTURE_PARTY_ADDRESS.to_owned(),
         fingerprint: FIXTURE_PARTY_FINGERPRINT.to_owned(),
         join_policy: JoinPolicy::JoinCode,
-        default_channel: "General".to_owned(),
+        default_channel: "general".to_owned(),
         roles: Roles { list: roles, draft },
         members: members(pictures),
         join_codes: join_codes(pictures),
@@ -210,6 +210,16 @@ fn member_row(
         key,
         fingerprint: fingerprint.to_owned(),
         server_muted: false,
+        // The fixture's user owns the party: everybody else is theirs to
+        // moderate, and their own row offers their nickname.
+        actions: if user == 1 {
+            MemberActions {
+                nickname: true,
+                ..MemberActions::default()
+            }
+        } else {
+            MemberActions::ALL
+        },
     }
 }
 
@@ -550,7 +560,7 @@ fn bans() -> Vec<Ban> {
 }
 
 /// The overrides of General: `everyone` may connect, speak and share a
-/// screen, but not transmit on voice activity or play sounds.
+/// screen, but not show a camera or play sounds.
 fn channels(pictures: &Pictures) -> ChannelSettings {
     ChannelSettings {
         selected: AdminChannel::Voice(ROOM_GENERAL),
@@ -563,11 +573,11 @@ fn channels(pictures: &Pictures) -> ChannelSettings {
             ChannelOverride {
                 role: ROLE_EVERYONE,
                 allow: Permissions::STREAM_SCREEN | Permissions::CONNECT | Permissions::SPEAK,
-                deny: Permissions::USE_AUX_AUDIO | Permissions::USE_VOICE_ACTIVITY,
+                deny: Permissions::USE_AUX_AUDIO | Permissions::STREAM_CAMERA,
             },
             ChannelOverride {
                 role: ROLE_MODERATOR,
-                allow: Permissions::PRIORITY_SPEAKER | Permissions::MUTE_MEMBERS,
+                allow: Permissions::MOVE_MEMBERS | Permissions::MUTE_MEMBERS,
                 deny: Permissions::EMPTY,
             },
             ChannelOverride {

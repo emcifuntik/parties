@@ -9,7 +9,8 @@ pub enum Prompt {
     /// "Create a voice room" or "Create a text channel".
     CreateChannel(CreateChannel),
     RenameChannel(RenameChannel),
-    /// The join code the party menu created, shown in full this once.
+    /// A join code from the party menu: what it is to be, then, once the
+    /// party made it, the code in full this once.
     JoinCode(NewJoinCode),
     Confirm(Confirm),
     /// People or roles to pick from: who gets a role, which roles a member
@@ -30,6 +31,8 @@ impl Prompt {
             Self::Nickname(nickname) => Some(&nickname.name),
             // The search field of a list of people.
             Self::Pick(picker) if picker.searchable() => Some(&picker.search),
+            // The note of a join code that is not made yet.
+            Self::JoinCode(code) if !code.is_made() => Some(&code.note),
             Self::JoinCode(_) | Self::Confirm(_) | Self::Pick(_) | Self::JoinQr(_) => None,
         }
     }
@@ -41,6 +44,7 @@ impl Prompt {
             Self::RenameChannel(rename) => rename.name = name,
             Self::Nickname(nickname) => nickname.name = name,
             Self::Pick(picker) if picker.searchable() => picker.search = name,
+            Self::JoinCode(code) if !code.is_made() => code.note = name,
             Self::JoinCode(_) | Self::Confirm(_) | Self::Pick(_) | Self::JoinQr(_) => {}
         }
     }
@@ -136,11 +140,74 @@ pub struct Confirm {
     pub accept: String,
 }
 
+impl Confirm {
+    /// "Leave party" while the party can be reached: the party ends the
+    /// membership, then this device forgets the party.
+    pub fn leave(party: &str) -> Self {
+        Self {
+            action: ConfirmAction::LeaveParty,
+            title: format!("Leave {party}?"),
+            body: format!(
+                "{party} ends your membership: your roles go, and you need a new join code \
+                 to come back. Your messages stay."
+            ),
+            accept: "Leave".to_owned(),
+        }
+    }
+
+    /// "Leave party" while the party cannot be reached: nothing can end the
+    /// membership, so only this device forgets the party.
+    pub fn leave_unreachable(id: PartyId, party: &str) -> Self {
+        Self {
+            action: ConfirmAction::ForgetParty(id),
+            title: format!("Leave {party}?"),
+            body: format!(
+                "{party} cannot be reached, so you stay a member there. The party is only \
+                 removed from this device."
+            ),
+            accept: "Remove from this device".to_owned(),
+        }
+    }
+
+    /// "Remove from this device" of a card of Home.
+    pub fn forget(id: PartyId, party: &str) -> Self {
+        Self {
+            action: ConfirmAction::ForgetParty(id),
+            title: format!("Remove {party} from this device?"),
+            body: format!(
+                "You stay a member of {party}: only this device forgets it. A join code \
+                 brings it back."
+            ),
+            accept: "Remove".to_owned(),
+        }
+    }
+}
+
+impl Confirm {
+    /// "Use another identity": the key leaves this device, and with it
+    /// every membership unless its recovery phrase is kept.
+    pub fn use_another_identity() -> Self {
+        Self {
+            action: ConfirmAction::RemoveIdentity,
+            title: "Use another identity?".to_owned(),
+            body: "Your key is removed from this device. Unless you keep its recovery \
+                   phrase, it is lost, and with it your membership of every party."
+                .to_owned(),
+            accept: "Remove my key".to_owned(),
+        }
+    }
+}
+
 /// What a [`Confirm`] goes through with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConfirmAction {
-    /// Leave the party in view.
+    /// Remove the identity from this device: "Use another identity".
+    RemoveIdentity,
+    /// Leave the party in view: the party ends the membership, and the
+    /// party is taken off this device's list.
     LeaveParty,
+    /// Take a party off this device's list only. The membership stays.
+    ForgetParty(PartyId),
     Kick(UserId),
     Ban(UserId),
     /// Delete the role in the role editor.

@@ -23,8 +23,8 @@ use super::{
 use crate::{
     commands::{AdminCommand, Command},
     model::{
-        AdminChannel, CenterView, PartyHeader, PartyIcon, PartySettingsPage, RoomActivity, RoomId,
-        RoomMember, TextChannel, UserId, VoiceRoom,
+        AdminChannel, CenterView, PartyHeader, PartyIcon, RoomActivity, RoomId, RoomMember,
+        TextChannel, UserId, VoiceRoom,
     },
     theme::{
         TextRole, Tokens,
@@ -81,10 +81,11 @@ impl Component for ChannelList {
         // No channel is marked while the middle panel shows the voice room.
         let selected = (model.center() == CenterView::Chat).then(|| model.selected_channel());
 
+        let manage = party.access.manage_channels;
         let mut list = Column::new().width(FILL).spacing(2.0).child(group_header(
             &tokens,
             &model,
-            ("Voice rooms", true),
+            ("Voice rooms", true, manage),
             8.0,
         ));
 
@@ -111,7 +112,7 @@ impl Component for ChannelList {
         list = list.child(group_header(
             &tokens,
             &model,
-            ("Text channels", false),
+            ("Text channels", false, manage),
             14.0,
         ));
         for channel in model.text_channels() {
@@ -130,7 +131,7 @@ impl Component for ChannelList {
         let channel_popup = menu_of.map(|channel| {
             Popup::new(
                 self.channel_menu.clone(),
-                channel_menu(&tokens, &model, channel, own_room),
+                channel_menu(&tokens, &model, channel, (own_room, manage)),
             )
             .open_signal(model.channel_menu_signal())
             .placement(Placement::BottomStart)
@@ -265,33 +266,40 @@ pub(crate) fn menu_row(
 }
 
 /// The menu of the party: a join code, its settings, its address, and
-/// the way out. An owner cannot leave, so their menu ends before that.
+/// the way out. A join code and the settings are there only for whom the
+/// permissions allow them; an owner cannot leave, so their menu ends
+/// before that.
 fn party_menu(tokens: &Tokens, model: &ShellModel, party: &PartyHeader) -> Stack {
-    let mut rows = Column::new()
-        .width(FILL)
-        .padding(MENU_PADDING)
-        .child(menu_row(
+    let mut rows = Column::new().width(FILL).padding(MENU_PADDING);
+    let mut height = MENU_PADDING * 2.0;
+    if party.access.create_codes {
+        rows = rows.child(menu_row(
             tokens,
             model,
             ("party-menu-code", Icon::Ticket, "Create a join code"),
             Command::CreatePartyJoinCode,
             false,
-        ))
-        .child(menu_row(
+        ));
+        height += MENU_ROW;
+    }
+    if let Some(page) = party.access.pages.first() {
+        rows = rows.child(menu_row(
             tokens,
             model,
             ("party-menu-settings", Icon::Settings, "Party settings"),
-            Command::ShowPartySettings(PartySettingsPage::Overview),
-            false,
-        ))
-        .child(menu_row(
-            tokens,
-            model,
-            ("party-menu-address", Icon::Copy, "Copy address"),
-            Command::Admin(AdminCommand::CopyPartyAddress),
+            Command::ShowPartySettings(*page),
             false,
         ));
-    let mut height = MENU_PADDING * 2.0 + MENU_ROW * 3.0;
+        height += MENU_ROW;
+    }
+    rows = rows.child(menu_row(
+        tokens,
+        model,
+        ("party-menu-address", Icon::Copy, "Copy address"),
+        Command::Admin(AdminCommand::CopyPartyAddress),
+        false,
+    ));
+    height += MENU_ROW;
     if !party.owned {
         rows = rows
             .child(
@@ -318,14 +326,17 @@ fn party_menu(tokens: &Tokens, model: &ShellModel, party: &PartyHeader) -> Stack
         .height(height)
 }
 
+/// The title of a group of channels, and the button that adds one where
+/// the user may manage channels.
 fn group_header(
     tokens: &Tokens,
     model: &ShellModel,
-    (title, voice): (&str, bool),
+    (title, voice, manage): (&str, bool, bool),
     padding_top: f32,
 ) -> Row {
-    Row::new()
+    let header = Row::new()
         .width(FILL)
+        .height(padding_top + 24.0)
         .padding_custom(
             Padding::new()
                 .top(padding_top)
@@ -335,29 +346,33 @@ fn group_header(
         )
         .align_items(Alignment::Center)
         .justify(Justify::SpaceBetween)
-        .child(text(TextRole::Control, tokens.text_muted, title))
-        .child(
-            icon_button(
-                Icon::Plus,
-                14.0,
-                tokens.text_muted,
-                (20.0, 20.0),
-                6.0,
-                tokens.row_hover.fill,
-            )
-            .id(if voice { "add-room" } else { "add-channel" })
-            .on_click(model.command(Command::AskCreateChannel { voice })),
+        .child(text(TextRole::Control, tokens.text_muted, title));
+    if !manage {
+        return header;
+    }
+    header.child(
+        icon_button(
+            Icon::Plus,
+            14.0,
+            tokens.text_muted,
+            (20.0, 20.0),
+            6.0,
+            tokens.row_hover.fill,
         )
+        .id(if voice { "add-room" } else { "add-channel" })
+        .on_click(model.command(Command::AskCreateChannel { voice })),
+    )
 }
 
 /// A room row and the rows of its members. The room the user is in is drawn
 /// as a lit block around both.
-/// The menu of a channel: go to it, rename it, its settings, delete it.
+/// The menu of a channel: go to it, and where the user may manage
+/// channels, rename it, its settings, move it, delete it.
 fn channel_menu(
     tokens: &Tokens,
     model: &ShellModel,
     channel: AdminChannel,
-    own_room: Option<RoomId>,
+    (own_room, manage): (Option<RoomId>, bool),
 ) -> Stack {
     let go = match channel {
         AdminChannel::Voice(room) if own_room == Some(room) => (
@@ -376,7 +391,14 @@ fn channel_menu(
     let rows = Column::new()
         .width(FILL)
         .padding(MENU_PADDING)
-        .child(menu_row(tokens, model, go.0, go.1, false))
+        .child(menu_row(tokens, model, go.0, go.1, false));
+    if !manage {
+        return glass(&tokens.menu, rows)
+            .id("channel-menu")
+            .width(CHANNEL_MENU_WIDTH)
+            .height(MENU_PADDING * 2.0 + MENU_ROW);
+    }
+    let rows = rows
         .child(menu_row(
             tokens,
             model,

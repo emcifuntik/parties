@@ -1099,9 +1099,6 @@ impl SettingRows {
             name: self.text_or("name", &defaults.name)?,
             description: self.text_or("description", &defaults.description)?,
             default_channel: self.channel("default_channel")?,
-            afk_channel: self.channel("afk_channel")?,
-            afk_timeout_seconds: self
-                .u32_or("afk_timeout_seconds", defaults.afk_timeout_seconds)?,
             join_policy,
             join_password,
             min_identity_level: self.u32_or("min_identity_level", defaults.min_identity_level)?,
@@ -1177,14 +1174,6 @@ impl Tx<'_> {
             (
                 "default_channel",
                 Value::Integer(stored(settings.default_channel.map_or(0, |id| id.0))),
-            ),
-            (
-                "afk_channel",
-                Value::Integer(stored(settings.afk_channel.map_or(0, |id| id.0))),
-            ),
-            (
-                "afk_timeout_seconds",
-                Value::Integer(settings.afk_timeout_seconds.into()),
             ),
             (
                 "join_policy",

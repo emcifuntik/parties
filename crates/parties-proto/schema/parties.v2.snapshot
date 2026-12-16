@@ -32,6 +32,7 @@ enum parties.v2.AuditAction
   38 AUDIT_ACTION_MEMBER_SERVER_DEAFENED
   39 AUDIT_ACTION_MEMBER_MOVED
   40 AUDIT_ACTION_MEMBER_DISCONNECTED
+  41 AUDIT_ACTION_MEMBER_LEFT
   50 AUDIT_ACTION_MESSAGE_DELETED
   51 AUDIT_ACTION_MESSAGE_PINNED
   52 AUDIT_ACTION_MESSAGE_UNPINNED
@@ -132,6 +133,7 @@ enum parties.v2.RemovalKind
   0 REMOVAL_KIND_UNSPECIFIED
   1 REMOVAL_KIND_KICKED
   2 REMOVAL_KIND_BANNED
+  3 REMOVAL_KIND_LEFT
 
 enum parties.v2.StatusCode
   0 STATUS_CODE_OK
@@ -304,6 +306,7 @@ message parties.v2.ClientFrame
   19 list_keys: message parties.v2.ListKeys (oneof body)
   20 link_key: message parties.v2.LinkKey (oneof body)
   21 unlink_key: message parties.v2.UnlinkKey (oneof body)
+  22 leave_server: message parties.v2.LeaveServer (oneof body)
   32 join_voice: message parties.v2.JoinVoice (oneof body)
   33 leave_voice: message parties.v2.LeaveVoice (oneof body)
   34 set_voice_state: message parties.v2.SetVoiceState (oneof body)
@@ -373,6 +376,7 @@ message parties.v2.CreateChannel
   5 user_limit: uint32
   6 limit_caps: message parties.v2.LimitCaps
   7 slow_mode_seconds: uint32
+  8 overwrites: repeated message parties.v2.Overwrite
 
 message parties.v2.CreateJoinCode
   1 label: string
@@ -580,6 +584,8 @@ message parties.v2.JoinVoice
 
 message parties.v2.KickMember
   1 user_id: uint64
+
+message parties.v2.LeaveServer
 
 message parties.v2.LeaveVoice
 
@@ -944,8 +950,6 @@ message parties.v2.ServerSettings
   2 name: string
   3 description: string
   4 default_channel_id: uint64
-  5 afk_channel_id: uint64
-  6 afk_timeout_seconds: uint32
   7 join_policy: enum parties.v2.JoinPolicy
   8 join_password_set: bool
   9 min_identity_level: uint32
@@ -1102,8 +1106,6 @@ message parties.v2.UpdateServerSettings
   2 name: optional string
   3 description: optional string
   4 default_channel_id: optional uint64
-  5 afk_channel_id: optional uint64
-  6 afk_timeout_seconds: optional uint32
   7 join_policy: optional enum parties.v2.JoinPolicy
   8 join_password: message parties.v2.JoinPassword
   9 min_identity_level: optional uint32

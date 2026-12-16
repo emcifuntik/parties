@@ -46,7 +46,7 @@ use std::io::{self, IoSliceMut};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use parties_identity::{PublicKey, Signature};
+use parties_identity::{KeyHash, PublicKey, Signature};
 use parties_proto::query::{
     MAX_REPLY_LEN, QueryInfo, QueryReply, QueryRequest, TOKEN_LEN, is_request,
 };
@@ -391,6 +391,21 @@ impl AsyncUdpSocket for QuerySocket {
     }
 }
 
+/// What the client knows of the key of the server it asks, and so what a
+/// reply has to be signed with to count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueryKey<'a> {
+    /// Nothing: a reply counts whoever signed it, and is unverified.
+    Unknown,
+    /// The key pinned for the server: a reply counts when it names this key
+    /// and the signature holds under it.
+    Pinned(&'a PublicKey),
+    /// The hash of the key, as a join code names it: a reply counts when
+    /// the key it names has this hash and the signature holds under that
+    /// key.
+    Hash(&'a KeyHash),
+}
+
 /// What a server answered to [`query_server`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QueryAnswer {
@@ -398,9 +413,9 @@ pub struct QueryAnswer {
     pub info: QueryInfo,
     /// From the request to the reply.
     pub round_trip: Duration,
-    /// Whether the signature was verified with a pinned key. Without a pin
-    /// the reply is unauthenticated: anyone on the path could have written
-    /// it.
+    /// Whether the reply was signed by the key the caller knew, whole or by
+    /// its hash. With [`QueryKey::Unknown`] it is not: anyone on the path
+    /// could have written the reply, key and signature included.
     pub verified: bool,
 }
 
@@ -412,9 +427,10 @@ pub enum ServerQueryError {
     /// is not there look the same.
     #[error("the server did not answer the query in time")]
     Timeout,
-    /// Replies with the token arrived, but none was signed by the pinned
-    /// key: someone else answered for the server.
-    #[error("a reply arrived that the pinned key did not sign")]
+    /// Replies with the token arrived, but none was signed by the key the
+    /// caller knew, whole or by its hash: someone else answered for the
+    /// server.
+    #[error("a reply arrived that the expected key did not sign")]
     BadSignature,
     /// The operating system reported that nothing listens at the address.
     #[error("nothing listens at the server's address")]
@@ -426,11 +442,13 @@ pub enum ServerQueryError {
 
 /// Sends one query to `server` and waits at most `timeout` for its reply.
 ///
-/// `token` ties the reply to this request: choose it at random. With
-/// `pinned`, a reply counts only when that key signed it, and replies that
-/// it did not sign are skipped. The request is padded to the protocol's
-/// 512 bytes. Every datagram that is not a reply with the token is
-/// ignored; the wait ends at `timeout` whatever arrives.
+/// `token` ties the reply to this request: choose it at random. A reply
+/// names the key it is signed with; one whose signature does not hold
+/// under that key is skipped. With `key` other than [`QueryKey::Unknown`]
+/// a reply counts only when the key it names is the pinned one, or has the
+/// hash, and replies of another key are skipped. The request is padded to
+/// the protocol's 512 bytes. Every datagram that is not a reply with the
+/// token is ignored; the wait ends at `timeout` whatever arrives.
 ///
 /// # Errors
 ///
@@ -438,7 +456,7 @@ pub enum ServerQueryError {
 pub async fn query_server(
     server: SocketAddr,
     token: [u8; TOKEN_LEN],
-    pinned: Option<&PublicKey>,
+    key: QueryKey<'_>,
     timeout: Duration,
 ) -> Result<QueryAnswer, ServerQueryError> {
     let local = if server.is_ipv4() {
@@ -480,17 +498,25 @@ pub async fn query_server(
         if reply.token != token {
             continue;
         }
-        let verified = match pinned {
-            None => false,
-            Some(key) => {
-                let signature = Signature::from_bytes(reply.signature);
-                if key.verify(&reply.signed_bytes(), &signature).is_err() {
-                    forged = true;
-                    continue;
-                }
-                true
-            }
+        // The signature holds under the key the reply names, or the reply
+        // says nothing.
+        let signer = PublicKey::from_bytes(&reply.info.server_key).ok();
+        let signature = Signature::from_bytes(reply.signature);
+        let Some(signer) =
+            signer.filter(|signer| signer.verify(&reply.signed_bytes(), &signature).is_ok())
+        else {
+            forged |= key != QueryKey::Unknown;
+            continue;
         };
+        let verified = match key {
+            QueryKey::Unknown => false,
+            QueryKey::Pinned(pinned) => *pinned == signer,
+            QueryKey::Hash(hash) => hash.matches(&signer),
+        };
+        if key != QueryKey::Unknown && !verified {
+            forged = true;
+            continue;
+        }
         return Ok(QueryAnswer {
             info: reply.info,
             round_trip: started.elapsed(),

@@ -368,7 +368,12 @@ fn identity_card(tokens: &Tokens, model: &ShellModel, identity: &IdentityCard) -
         Some(
             "Each party knows you by your key. This is its fingerprint: compare it with a friend to check it is really you.",
         ),
-        None,
+        Some(
+            button(tokens, "Use another identity")
+                .id("keys-use-another-identity")
+                .on_click(model.command(Command::UseAnotherIdentity))
+                .into(),
+        ),
         LABEL + LABEL_GAP + FIELD,
         Row::new()
             .width(FILL)

@@ -35,9 +35,11 @@ pub struct Asked {
 }
 
 /// What a server that shows everything says: `users` signed in, room for
-/// 32, no join credential needed.
+/// 32, no join credential needed. The key it names is the one that signs
+/// it ([`signed_reply`]).
 pub fn info(name: &str, users: u32) -> QueryInfo {
     QueryInfo {
+        server_key: [0; 32],
         flags: QueryFlags::FULL,
         protocol_major: 2,
         protocol_minor_min: 0,
@@ -135,8 +137,12 @@ impl QueryPeer {
     }
 }
 
-/// A reply signed with `key`.
+/// A reply signed with `key`, which names that key as the server's.
 pub fn signed_reply(key: &SigningKey, token: [u8; TOKEN_LEN], info: &QueryInfo) -> Vec<u8> {
+    let info = QueryInfo {
+        server_key: *key.public_key().as_bytes(),
+        ..info.clone()
+    };
     let signed = info.signed_bytes(token).expect("the name fits");
     info.encode_reply(token, &key.sign(&signed).to_bytes())
         .expect("the name fits")

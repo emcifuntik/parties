@@ -21,11 +21,11 @@ use crate::{
         AdminChannel, AppSettings, CameraMenu, CenterView, ChannelId, Chat, ChatDrawer,
         CreateIdentity, Diagnostics, Home, Hotkeys, IdentityCard, JoinDialog, JoinHolds,
         JoinServer, KeyDialog, Keys, ListField, MemberList, MentionPicker, Onboarding, OpenList,
-        PartyAdmin, PartyCard, PartyHeader, PartySettingsPage, PictureCrop, PopOutPlace, Profile,
-        ProfileCard, Prompt, Reconnecting, ReplyDraft, RestoreIdentity, SelfState, SettingsPage,
-        SharePicker, ShellState, StorageSettings, StreamSource, StreamView, Switcher, TextChannel,
-        Toast, TrustDialog, Upload, UserId, VideoSettings, View, VoiceBlockMenu, VoiceRoom,
-        VoiceSettings,
+        PartyAdmin, PartyCard, PartyHeader, PartyId, PartySettingsPage, PictureCrop, PopOutPlace,
+        Profile, ProfileCard, Prompt, Reconnecting, ReplyDraft, RestoreIdentity, SelfState,
+        SettingsPage, SharePicker, ShellState, StorageSettings, StreamSource, StreamView, Switcher,
+        TextChannel, Toast, TrustDialog, Upload, UserId, VideoSettings, View, VoiceBlockMenu,
+        VoiceRoom, VoiceSettings,
     },
     theme::LightId,
 };
@@ -114,6 +114,9 @@ struct Signals {
     /// closes by writing `false`.
     channel_menu: Signal<Option<AdminChannel>>,
     channel_menu_open: Signal<bool>,
+    /// The party card of Home whose menu is open, and whether it still is.
+    home_menu: Signal<Option<PartyId>>,
+    home_menu_open: Signal<bool>,
     /// The card of a member; its volume is stale here, the slider owns it.
     profile_card: Signal<Option<ProfileCard>>,
     card_volume: Signal<i32>,
@@ -522,6 +525,8 @@ impl ShellModel {
             party_menu_open: Signal::new(state.party_menu_open),
             channel_menu_open: Signal::new(state.channel_menu.is_some()),
             channel_menu: Signal::new(state.channel_menu),
+            home_menu_open: Signal::new(state.home_menu.is_some()),
+            home_menu: Signal::new(state.home_menu),
             card_volume: Signal::new(state.profile_card.as_ref().map_or(100, |card| card.volume)),
             profile_card: Signal::new(state.profile_card),
             renaming: Signal::new(state.renaming.is_some()),
@@ -687,6 +692,10 @@ impl ShellModel {
                 .channel_menu
                 .get_untracked()
                 .filter(|_| signals.channel_menu_open.get_untracked()),
+            home_menu: signals
+                .home_menu
+                .get_untracked()
+                .filter(|_| signals.home_menu_open.get_untracked()),
             profile_card: card_now(
                 signals.profile_card.get_untracked(),
                 signals.card_volume.get_untracked(),
@@ -827,6 +836,12 @@ impl ShellModel {
         }
         set_if_changed(&signals.channel_menu, state.channel_menu);
         set_if_changed(&signals.channel_menu_open, channel_menu_open);
+        let home_menu_open = state.home_menu.is_some();
+        if !home_menu_open {
+            set_if_changed(&signals.home_menu_open, false);
+        }
+        set_if_changed(&signals.home_menu, state.home_menu);
+        set_if_changed(&signals.home_menu_open, home_menu_open);
         if let Some(card) = &state.profile_card {
             set_if_changed(&signals.card_volume, card.volume);
         }
@@ -1353,6 +1368,21 @@ impl ShellModel {
         self.inner.signals.prompt_name.clone()
     }
 
+    /// The party card of Home whose menu is open, if any.
+    pub fn home_menu(&self) -> Option<PartyId> {
+        let signals = &self.inner.signals;
+        signals
+            .home_menu
+            .get()
+            .filter(|_| signals.home_menu_open.get())
+    }
+
+    /// Whether the menu of a party card of Home is open; a popup closes
+    /// it by writing `false`.
+    pub fn home_menu_signal(&self) -> Signal<bool> {
+        self.inner.signals.home_menu_open.clone()
+    }
+
     /// The channel whose menu is open in the channel list, if any.
     pub fn channel_menu(&self) -> Option<AdminChannel> {
         let signals = &self.inner.signals;
@@ -1686,6 +1716,8 @@ impl ShellModel {
         let presence_kept = presence == (base.open_menu == Some(VoiceBlockMenu::Presence));
         let channel_menu_open = state.channel_menu.is_some();
         let channel_menu_kept = channel_menu_open == base.channel_menu.is_some();
+        let home_menu_open = state.home_menu.is_some();
+        let home_menu_kept = home_menu_open == base.home_menu.is_some();
         let message_menu_open = state.chat.menu.is_some();
         let message_menu_kept = message_menu_open == base.chat.menu.is_some();
         let list_open = state.open_list.is_some();
@@ -1744,6 +1776,7 @@ impl ShellModel {
         set_if_changed(&signals.members_panel_open, state.members_panel_open);
         set_if_changed(&signals.me, state.me);
         set_if_changed(&signals.channel_menu, state.channel_menu);
+        set_if_changed(&signals.home_menu, state.home_menu);
         set_if_changed(&signals.profile_card, state.profile_card);
         set_if_changed(&signals.renaming, state.renaming.is_some());
         set_if_changed(&signals.reconnecting, state.reconnecting);
@@ -1775,6 +1808,7 @@ impl ShellModel {
             channel_menu_open,
             channel_menu_kept,
         );
+        set_unless_kept(&signals.home_menu_open, home_menu_open, home_menu_kept);
     }
 }
 

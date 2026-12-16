@@ -53,6 +53,17 @@ message LinkReportResult {
   uint64 video_streams_reset = 6;
 }
 
+// Ends the member's own membership of the server, as a kick ends it: the
+// roles, the seats in voice channels and every session of the member go,
+// and the join codes they made that are still unused are revoked. The
+// messages they wrote stay. Every session of the member receives `Removed`
+// with the kind `LEFT`; the session the request came on gets its response
+// after that and is then closed, the others are closed at once, all with
+// `KICKED`. The owner cannot leave while they are the owner: the status is
+// FAILED_PRECONDITION and nothing changes. A member who left needs a join
+// credential to come back, like anybody else.
+message LeaveServer {}
+
 // Lists the keys of the member's account
 // (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 6.4).
 message ListKeys {}

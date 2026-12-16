@@ -35,11 +35,11 @@ use super::source::{PartyData, SessionSource, Sources};
 use super::text;
 use super::view::ViewState;
 use crate::model::{
-    AppSettings, AppSwitch, Avatar, CenterView, ChannelId, Chat, Home, IdentityCard, InputMode,
-    KeyStorage, Keys, MemberList, Onboarding, PartyCard, PartyHeader, PartyIcon, PartyId,
-    PartyLink, PartyName, PartyTab, PictureCrop, Presence, Profile, Reconnecting, RoomPreview,
-    RoomRef, SelfState, ShellState, StorageSettings, Streams, Switcher, UserId, VideoSettings,
-    View, VoiceSettings,
+    Access, AppSettings, AppSwitch, Avatar, CenterView, ChannelId, Chat, Home, IdentityCard,
+    InputMode, KeyStorage, Keys, MemberList, Onboarding, PartyCard, PartyHeader, PartyIcon,
+    PartyId, PartyLink, PartyName, PartyTab, PictureCrop, Presence, Profile, Reconnecting,
+    RoomPreview, RoomRef, SelfState, ShellState, StorageSettings, Streams, Switcher, UserId,
+    VideoSettings, View, VoiceSettings,
 };
 use crate::theme::LightId;
 
@@ -100,7 +100,15 @@ pub fn project(sources: &Sources, view: &ViewState, now_ms: i64) -> ShellState {
         app: app_settings(&settings.app),
         storage: storage_settings(&settings.storage, sources.kept),
         party: party.as_ref().map_or_else(no_party, PartyView::header),
-        party_settings: view.party_settings.filter(|_| party.is_some()),
+        // A page whose permission went while it was open gives way to the
+        // first the user may open, or to the channels when there is none.
+        party_settings: view.party_settings.and_then(|page| {
+            let pages = party.as_ref()?.data.settings_pages();
+            pages
+                .contains(&page)
+                .then_some(page)
+                .or(pages.first().copied())
+        }),
         party_admin: admin::party_admin(party.as_ref(), view, now_ms),
         voice_rooms: party.as_ref().map_or_else(Vec::new, PartyView::voice_rooms),
         text_channels: party
@@ -141,6 +149,11 @@ pub fn project(sources: &Sources, view: &ViewState, now_ms: i64) -> ShellState {
         channel_menu: view
             .channel_menu
             .filter(|channel| party.as_ref().is_some_and(|party| party.has(*channel))),
+        // The menu of a card, while Home shows the card.
+        home_menu: view
+            .home_menu
+            .filter(|party| view.view == View::Home && sources.party(*party).is_some())
+            .map(PartyId),
         renaming: view.renaming.clone().filter(|_| party.is_some()),
         profile_card: view
             .profile_card
@@ -423,6 +436,7 @@ fn no_party() -> PartyHeader {
         icon: PartyIcon::Server,
         locked: false,
         owned: false,
+        access: Access::none(),
         online: 0,
         capacity: 0,
     }

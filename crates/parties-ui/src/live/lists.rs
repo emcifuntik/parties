@@ -41,7 +41,8 @@ const USER_LIMITS: [(&str, u32); 6] = [
 ];
 
 /// How long a new join code can live, as the lists offer it, with the
-/// lifetime in seconds.
+/// lifetime in seconds, up to the longest the party allows
+/// ([`code_lifetimes`]).
 const CODE_LIFETIMES: [(&str, u32); 4] = [
     ("1 hour", 3600),
     ("24 hours", 86_400),
@@ -226,17 +227,63 @@ fn code_roles(data: &PartyData) -> Vec<Role> {
         .collect()
 }
 
-/// The join code that was just created, as the field `field` shows it:
-/// the one of the Join codes page, or the one of the party menu's dialog.
+/// The lifetimes a new join code can be given in data, shortest first:
+/// those of the list the party allows, and the longest it allows when that
+/// is none of them. A party that does not say allows the list.
+pub fn code_lifetimes(data: &PartyData) -> Vec<(String, u32)> {
+    let longest = data.settings.max_join_code_lifetime_seconds;
+    let mut offered: Vec<(String, u32)> = CODE_LIFETIMES
+        .iter()
+        .filter(|(_, seconds)| longest == 0 || *seconds <= longest)
+        .map(|(label, seconds)| ((*label).to_owned(), *seconds))
+        .collect();
+    if longest != 0 && offered.last().is_none_or(|(_, seconds)| *seconds < longest) {
+        offered.push((
+            super::text::span(Duration::from_secs(longest.into())),
+            longest,
+        ));
+    }
+    offered
+}
+
+/// The lifetime a new join code starts with: the protocol's seven days
+/// where the party allows them, else the longest it allows.
+pub fn default_lifetime(data: &PartyData) -> String {
+    let offered = code_lifetimes(data);
+    offered
+        .iter()
+        .find(|(_, seconds)| *seconds == 7 * 86_400)
+        .or(offered.last())
+        .map(|(label, _)| label.clone())
+        .unwrap_or_default()
+}
+
+/// The join code being asked about, as the field `field` shows it: the one
+/// of the Join codes page, or the one of the party menu's dialog. A code
+/// that was made is no longer chosen for: its lists do not open.
 fn new_code(view: &ViewState, field: ListField) -> Option<&NewJoinCode> {
-    match field {
+    let code = match field {
         ListField::NewCodeRole | ListField::NewCodeExpires => view.admin.created.as_ref(),
         ListField::PromptCodeRole | ListField::PromptCodeExpires => match &view.prompt {
             Some(Prompt::JoinCode(code)) => Some(code),
             _ => None,
         },
         _ => None,
-    }
+    }?;
+    (!code.is_made()).then_some(code)
+}
+
+/// The same, to change.
+fn new_code_mut(view: &mut ViewState, field: ListField) -> Option<&mut NewJoinCode> {
+    let code = match field {
+        ListField::NewCodeRole | ListField::NewCodeExpires => view.admin.created.as_mut(),
+        ListField::PromptCodeRole | ListField::PromptCodeExpires => match &mut view.prompt {
+            Some(Prompt::JoinCode(code)) => Some(code),
+            _ => None,
+        },
+        _ => None,
+    }?;
+    (!code.is_made()).then_some(code)
 }
 
 /// The voice room in the editor of the Channels page.
@@ -350,10 +397,11 @@ pub fn listed(field: ListField, sources: &Sources, view: &ViewState) -> Option<L
                 current.label(),
             )
         }
+        // The text channel where the party says who joined.
         ListField::DefaultChannel => {
             let data = party?;
             of(
-                data.channels_of(ChannelKind::Voice)
+                data.channels_of(ChannelKind::Text)
                     .into_iter()
                     .map(|room| room.name.clone()),
                 data.channels
@@ -380,10 +428,13 @@ pub fn listed(field: ListField, sources: &Sources, view: &ViewState) -> Option<L
                 .unwrap_or_default();
             of(roles.into_iter().map(|role| role.name), current)
         }
-        ListField::NewCodeExpires | ListField::PromptCodeExpires => of(
-            CODE_LIFETIMES.iter().map(|(label, _)| *label),
-            new_code(view, field)?.expires.clone(),
-        ),
+        ListField::NewCodeExpires | ListField::PromptCodeExpires => {
+            let current = new_code(view, field)?.expires.clone();
+            of(
+                code_lifetimes(party?).into_iter().map(|(label, _)| label),
+                current,
+            )
+        }
         ListField::NewRoomUserLimit => match &view.prompt {
             Some(Prompt::CreateChannel(create)) if create.voice => of(
                 USER_LIMITS.iter().map(|(label, _)| *label),
@@ -410,66 +461,13 @@ pub fn user_limit_of(label: &str) -> u32 {
         .map_or(0, |(_, limit)| *limit)
 }
 
-/// The lifetime in seconds a label of the lists stands for; 0, the
-/// party's own default, for a text that is not one of them.
-fn lifetime_of(label: &str) -> u32 {
-    CODE_LIFETIMES
-        .iter()
-        .find(|(known, _)| *known == label)
-        .map_or(0, |(_, seconds)| *seconds)
-}
-
-/// A join code cannot be changed once it exists. Another role or another
-/// lifetime for the code that was just created is another code: the party
-/// makes it, and when it has, the first one is revoked.
-fn replace_code(
-    view: &ViewState,
-    sources: &Sources,
-    field: ListField,
-    change: impl FnOnce(&mut v2::CreateJoinCode, &PartyData),
-) -> Vec<Effect> {
-    let Some((party, session)) = front(view, sources) else {
-        return Vec::new();
-    };
-    let Some(code) = new_code(view, field) else {
-        return Vec::new();
-    };
-    let Some(old) = view
-        .admin
-        .pages
-        .get(&party)
-        .and_then(|pages| pages.handles.id(code.id))
-    else {
-        return Vec::new();
-    };
-    let data = &session.data;
-    let mut create = v2::CreateJoinCode {
-        label: code.note.clone(),
-        lifetime_seconds: lifetime_of(&code.expires),
-        role_ids: Some(code.role.0)
-            .filter(|role| *role != data.everyone_role_id)
-            .into_iter()
-            .collect(),
-        ..v2::CreateJoinCode::default()
-    };
-    let before = create.clone();
-    change(&mut create, data);
-    if create == before {
-        return Vec::new();
-    }
-    vec![ask(
-        party,
-        session,
-        PartyRequest::CreateJoinCode(create),
-        "change the join code",
-        Then::ReplaceCode {
-            old,
-            in_prompt: matches!(
-                field,
-                ListField::PromptCodeRole | ListField::PromptCodeExpires
-            ),
-        },
-    )]
+/// The lifetime in seconds a label of the lists stands for in `data`; 0,
+/// the party's own default, for a text that is not one of them.
+pub fn lifetime_of(data: &PartyData, label: &str) -> u32 {
+    code_lifetimes(data)
+        .into_iter()
+        .find(|(known, _)| known == label)
+        .map_or(0, |(_, seconds)| seconds)
 }
 
 /// Takes the choice at `index` of the open list, and closes the list. A
@@ -552,12 +550,12 @@ pub fn choose(view: &mut ViewState, sources: &Sources, index: usize) -> Vec<Effe
             let room = front(view, sources).and_then(|(_, session)| {
                 session
                     .data
-                    .channels_of(ChannelKind::Voice)
+                    .channels_of(ChannelKind::Text)
                     .get(index)
-                    .map(|room| room.id)
+                    .map(|channel| channel.id)
             });
             match room {
-                Some(room) => update("change where new members land", &|update| {
+                Some(room) => update("change where the party says who joined", &|update| {
                     update.default_channel_id = Some(room);
                 }),
                 None => Vec::new(),
@@ -593,20 +591,20 @@ pub fn choose(view: &mut ViewState, sources: &Sources, index: usize) -> Vec<Effe
                 Then::Nothing,
             )]
         }
+        // The dialog keeps the choice until it makes the code.
         ListField::NewCodeRole | ListField::PromptCodeRole => {
-            replace_code(view, sources, field, |create, data| {
-                if let Some(role) = code_roles(data).get(index) {
-                    create.role_ids = Some(role.id.0)
-                        .filter(|role| *role != data.everyone_role_id)
-                        .into_iter()
-                        .collect();
-                }
-            })
+            let role = front(view, sources)
+                .and_then(|(_, session)| code_roles(&session.data).get(index).map(|role| role.id));
+            if let (Some(role), Some(code)) = (role, new_code_mut(view, field)) {
+                code.role = role;
+            }
+            Vec::new()
         }
         ListField::NewCodeExpires | ListField::PromptCodeExpires => {
-            replace_code(view, sources, field, |create, _| {
-                create.lifetime_seconds = lifetime_of(&label);
-            })
+            if let Some(code) = new_code_mut(view, field) {
+                code.expires = label;
+            }
+            Vec::new()
         }
         // The dialog keeps the choice until it creates the room.
         ListField::NewRoomUserLimit => {

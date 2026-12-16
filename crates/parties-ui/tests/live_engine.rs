@@ -13,7 +13,7 @@ use live_support::{
     GENERAL, LOBBY, Live, ME, Peer, Setup, TestServer, channel, key, member, phrase_of, snapshot,
     soon,
 };
-use parties_identity::JoinLink;
+use parties_identity::{JoinLink, PhraseV2};
 use parties_perm::Permissions;
 use parties_proto::bulk;
 use parties_proto::codes::CloseCode;
@@ -21,12 +21,12 @@ use parties_proto::v2::client_frame::Body;
 use parties_proto::v2::response::Payload;
 use parties_proto::v2::{self, ChannelKind, StatusCode, event};
 use parties_store::settings::Light;
-use parties_store::{NewParty, Timestamp};
+use parties_store::{IdentitySecret, NewParty, Timestamp};
 use parties_ui::Command;
 use parties_ui::commands::AdminCommand;
 use parties_ui::live::{ApplyOn, LiveOptions};
 use parties_ui::model::{
-    AdminChannel, CodeStatus, JoinHolds, JoinServer, Onboarding, PartyId, PartyLink,
+    AdminChannel, CodeStatus, JoinHolds, JoinServer, NewJoinCode, Onboarding, PartyId, PartyLink,
     PartySettingsPage, Presence, Prompt, RoleId, RoomId, ToastKind, View,
 };
 use parties_ui::theme::LightId;
@@ -293,7 +293,8 @@ async fn an_event_that_changes_a_channel_changes_the_list() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_refused_request_becomes_a_toast() {
-    let (_server, live, mut peer) = joined().await;
+    // The owner's window offers the dialog; the party decides.
+    let (_server, live, mut peer) = joined_with(owned_party()).await;
     live.dispatch(Command::AskCreateChannel { voice: true });
     live.model.prompt_name_signal().set("Late Night".to_owned());
     live.dispatch(Command::AcceptPrompt);
@@ -341,7 +342,8 @@ async fn a_refused_request_becomes_a_toast() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_channel_is_created_renamed_and_deleted() {
-    let (_server, live, mut peer) = joined().await;
+    // The owner's window offers the dialog; the party decides.
+    let (_server, live, mut peer) = joined_with(owned_party()).await;
     live.dispatch(Command::AskCreateChannel { voice: false });
     live.model
         .prompt_name_signal()
@@ -658,6 +660,16 @@ async fn the_join_codes_page_lists_creates_and_revokes() {
     // holds its address and its key, and the link that spells the same.
     let whole = server.link(Some("7KQ2M-9X01T"));
     live.dispatch(Command::Admin(AdminCommand::CreateJoinCode));
+    live.until("the panel that asks about the code", |state| {
+        state
+            .party_admin
+            .join_codes
+            .created
+            .as_ref()
+            .is_some_and(|code| !code.is_made())
+    })
+    .await;
+    live.dispatch(Command::Admin(AdminCommand::MakeJoinCode));
     let (id, _) = peer
         .expect(|body| match body {
             Body::CreateJoinCode(create) => Some(create),
@@ -681,7 +693,12 @@ async fn the_join_codes_page_lists_creates_and_revokes() {
     answer_list(vec![made, listed.clone()])(peer.bulk().await).await;
     let state = live
         .until("the new code", |state| {
-            state.party_admin.join_codes.created.is_some()
+            state
+                .party_admin
+                .join_codes
+                .created
+                .as_ref()
+                .is_some_and(NewJoinCode::is_made)
                 && state.party_admin.join_codes.codes.len() == 2
         })
         .await;
@@ -858,7 +875,7 @@ async fn a_member_is_kicked_after_a_question() {
     live.dispatch(Command::ToggleProfileCard(parties_ui::model::UserId(8)));
     let card = live.state().profile_card.expect("the card is open");
     assert_eq!(card.name, "Jonas");
-    assert!(card.can_moderate);
+    assert!(card.actions.kick, "the owner may kick anybody else");
 
     live.dispatch(Command::Admin(AdminCommand::KickMember(
         parties_ui::model::UserId(8),
@@ -895,10 +912,23 @@ async fn a_member_is_kicked_after_a_question() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn leaving_a_party_takes_it_out_of_the_list() {
-    let (_server, live, peer) = joined().await;
+    let (_server, live, mut peer) = joined().await;
     live.dispatch(Command::AskLeaveParty);
     assert!(matches!(live.state().prompt, Some(Prompt::Confirm(_))));
     live.dispatch(Command::AcceptPrompt);
+    // The party is told first: the membership ends there, not only here.
+    let (id, _) = peer
+        .expect(|body| match body {
+            Body::LeaveServer(leave) => Some(leave),
+            _ => None,
+        })
+        .await;
+    assert!(
+        live.store(|store| store.parties().expect("the list").len() == 1)
+            .await,
+        "nothing is forgotten before the party answers"
+    );
+    peer.ok(id, None).await;
     let state = live
         .until("Home without the party", |state| {
             state.home.parties.is_empty() && state.switcher.view == View::Home
@@ -1072,11 +1102,197 @@ async fn the_first_run_makes_an_identity_and_a_second_device_restores_it() {
         .model
         .onboarding_phrase_signal()
         .set(backup.words.join(" "));
+    // The key of the words is shown before anything is stored.
+    assert_eq!(found_key(&second).await, fingerprint);
     second.dispatch(Command::RestoreIdentity);
     let state = second
         .until("the identity restored", |state| state.onboarding.is_none())
         .await;
     assert_eq!(state.home.identity.fingerprint, fingerprint);
+}
+
+/// The fingerprint of the key `phrase` makes, as Settings shows it.
+fn short_fingerprint(phrase: &str) -> String {
+    let key = IdentitySecret::from_phrase(PhraseV2::parse(phrase).expect("a phrase")).public_key();
+    key.fingerprint().as_bytes()[..8]
+        .iter()
+        .map(|byte| format!("{byte:02X}"))
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
+/// Presses "Restore" and waits for the fingerprint of the key the phrase
+/// makes. Asserts that nothing was stored meanwhile.
+async fn found_key(live: &Live) -> String {
+    live.dispatch(Command::RestoreIdentity);
+    let state = live
+        .until("the key of the phrase", |state| {
+            matches!(&state.onboarding, Some(Onboarding::Restore(restore)) if restore.found().is_some())
+        })
+        .await;
+    assert!(
+        live.store(|store| store.keys().expect("the keys").is_empty())
+            .await,
+        "nothing is stored before the user said the key is theirs"
+    );
+    let Some(Onboarding::Restore(restore)) = state.onboarding else {
+        unreachable!();
+    };
+    restore.found().expect("found").to_owned()
+}
+
+/// A phrase with two words swapped can still be a phrase, of another key:
+/// the step shows that key's fingerprint and stores nothing until the
+/// user says it is theirs (C-4).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_phrase_with_two_words_swapped_is_not_stored_without_the_question() {
+    let live = Live::with(Setup {
+        identity: None,
+        ..Setup::default()
+    })
+    .await;
+    live.dispatch(Command::ShowRestore);
+    let words: Vec<String> = phrase_of(3).split(' ').map(str::to_owned).collect();
+    // Two words swapped that the checksum of the phrase does not catch.
+    let swapped = (0..words.len())
+        .flat_map(|i| (i + 1..words.len()).map(move |j| (i, j)))
+        .map(|(i, j)| {
+            let mut swapped = words.clone();
+            swapped.swap(i, j);
+            swapped.join(" ")
+        })
+        .find(|swapped| *swapped != phrase_of(3) && PhraseV2::parse(swapped).is_ok())
+        .expect("a swap the checksum lets through");
+    live.model.onboarding_phrase_signal().set(swapped.clone());
+    // The fingerprint is the one of the key the swapped words make, as
+    // Settings shows one: the user can see that it is not theirs.
+    assert_eq!(found_key(&live).await, short_fingerprint(&swapped));
+
+    // The user puts the words right: the question comes again, for the
+    // right key, and only then is it stored.
+    live.model.onboarding_phrase_signal().set(phrase_of(3));
+    let fixed = found_key(&live).await;
+    assert_eq!(fixed, short_fingerprint(&phrase_of(3)));
+    assert_ne!(fixed, short_fingerprint(&swapped));
+    live.dispatch(Command::RestoreIdentity);
+    let state = live
+        .until("the identity restored", |state| state.onboarding.is_none())
+        .await;
+    assert_eq!(state.home.identity.fingerprint, fixed);
+}
+
+/// The identity is on record and its key is not in the keystore (the data
+/// was copied to another computer): the window opens "Enter your recovery
+/// phrase", refuses the phrase of another key and says so, and the right
+/// phrase brings the key back (C-5).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_key_missing_from_the_keystore_is_brought_back_by_its_phrase() {
+    let live = Live::with(Setup {
+        identity: None,
+        // The key went into another keystore than the one the client has.
+        prepare: Box::new(|store| {
+            let secret =
+                IdentitySecret::from_phrase(PhraseV2::parse(&phrase_of(9)).expect("a phrase"));
+            store
+                .add_key(
+                    &parties_store::MemoryKeystore::new(),
+                    parties_store::NewKey::Device {
+                        secret: &secret,
+                        label: "This device",
+                    },
+                    Timestamp::from_unix_millis(1_760_000_000_000),
+                )
+                .expect("the identity is stored");
+        }),
+        ..Setup::default()
+    })
+    .await;
+    let state = live.state();
+    let Some(Onboarding::Restore(restore)) = &state.onboarding else {
+        panic!("the phrase is asked for, not {:?}", state.onboarding);
+    };
+    assert_eq!(
+        restore.missing.as_deref(),
+        Some(short_fingerprint(&phrase_of(9)).as_str())
+    );
+
+    // The phrase of another key is refused, and the step says so.
+    live.model.onboarding_phrase_signal().set(phrase_of(4));
+    live.dispatch(Command::RestoreIdentity);
+    let state = live
+        .until("the refusal", |state| {
+            matches!(&state.onboarding, Some(Onboarding::Restore(restore)) if restore.error.is_some())
+        })
+        .await;
+    let Some(Onboarding::Restore(restore)) = state.onboarding else {
+        unreachable!();
+    };
+    assert_eq!(
+        restore.error.as_deref(),
+        Some(
+            "This phrase is of another key, not of your identity. Check the words, or use another identity."
+        )
+    );
+
+    // The right phrase puts the key back: the client signs in with it.
+    live.model.onboarding_phrase_signal().set(phrase_of(9));
+    live.dispatch(Command::RestoreIdentity);
+    let state = live
+        .until("the key back", |state| state.onboarding.is_none())
+        .await;
+    assert_eq!(
+        state.home.identity.fingerprint,
+        short_fingerprint(&phrase_of(9))
+    );
+    let mut server = TestServer::start(1, snapshot("Night Shift"));
+    live.join(&server).await;
+    let peer = server.peer().await;
+    let key =
+        IdentitySecret::from_phrase(PhraseV2::parse(&phrase_of(9)).expect("a phrase")).public_key();
+    assert_eq!(
+        peer.authenticate
+            .user_key
+            .as_ref()
+            .map(|user_key| user_key.public_key.as_ref()),
+        Some(key.as_bytes().as_slice())
+    );
+}
+
+/// "Use another identity" in Settings asks first, ends the sessions,
+/// removes the key from this device and opens the first run (C-4).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn another_identity_removes_the_key_after_a_question() {
+    let (_server, live, _peer) = joined().await;
+    live.dispatch(Command::UseAnotherIdentity);
+    let state = live.state();
+    let Some(Prompt::Confirm(confirm)) = state.prompt else {
+        panic!("a question first");
+    };
+    assert_eq!(confirm.title, "Use another identity?");
+    assert_eq!(
+        confirm.body,
+        "Your key is removed from this device. Unless you keep its recovery phrase, it is lost, and with it your membership of every party."
+    );
+    assert_eq!(
+        live.store(|store| store.keys().expect("the keys").len())
+            .await,
+        1,
+        "nothing is removed before the answer"
+    );
+    live.dispatch(Command::AcceptPrompt);
+    let state = live
+        .until("the first run", |state| {
+            matches!(state.onboarding, Some(Onboarding::Create(_)))
+        })
+        .await;
+    assert_eq!(state.switcher.view, View::Home);
+    live.settled().await;
+    assert!(
+        live.store(|store| store.keys().expect("the keys").is_empty())
+            .await
+    );
+    // The session ended before the key went.
+    assert!(live.reader.engine().sessions.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1111,6 +1327,7 @@ async fn words_that_are_no_phrase_are_refused_in_the_step() {
 
     // The right words bring the identity of that phrase.
     live.model.onboarding_phrase_signal().set(phrase_of(3));
+    found_key(&live).await;
     live.dispatch(Command::RestoreIdentity);
     live.until("the identity restored", |state| state.onboarding.is_none())
         .await;

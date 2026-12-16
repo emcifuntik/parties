@@ -294,7 +294,7 @@ version.
 Visibility is enforced in the snapshot and in events: a member never receives
 the name, members or activity of a channel it cannot view. Nor its
 identifier: a reference to such a channel (the category a channel is in, the
-default and the AFK channel of the settings, the channel of a voice state) is
+default channel of the settings, the channel of a voice state) is
 sent as 0, and sent again with its value once the member can view the
 channel.
 
@@ -302,7 +302,7 @@ channel.
 
 | Area | Requests |
 |---|---|
-| Session | `UpdateProfile`, `SetPresence`, `LinkReport`, `ListKeys`, `LinkKey`, `UnlinkKey` |
+| Session | `UpdateProfile`, `SetPresence`, `LinkReport`, `ListKeys`, `LinkKey`, `UnlinkKey`, `LeaveServer` |
 | Voice | `JoinVoice`, `LeaveVoice`, `SetVoiceState`, `PublishTrack`, `UpdateTrack`, `UnpublishTrack`, `Subscribe`, `Unsubscribe` |
 | Chat | `SendMessage`, `EditMessage`, `DeleteMessage`, `AddReaction`, `RemoveReaction`, `PinMessage`, `UnpinMessage`, `AckRead`, `Typing`, `BeginUpload` |
 | Bulk (own stream) | `FetchHistory`, `SearchMessages`, `FetchPins`, `ListMembers`, `ListBans`, `ListJoinCodes`, `FetchAuditLog`, `FetchPicture`, `FetchTrackPreview` |
@@ -326,7 +326,17 @@ whose host configured no public address refuses the request with
 `HostConfiguration` (in the statistics) tells the address and the port it
 uses. `SetNickname` without a member
 renames oneself ([13](13-profiles-access-and-hardware-keys.md) section 4), and
-`RemovePicture` is the moderation of section 3.4 of the same document. A
+`RemovePicture` is the moderation of section 3.4 of the same document.
+`LeaveServer` ends the member's own membership as a kick ends it: roles,
+seats and sessions go, the member's unused join codes are revoked, and the
+messages stay. Every session of the member receives `Removed` with the kind
+`LEFT` and is closed with `KICKED`; the session that asked gets its response
+first. The owner cannot leave (`FAILED_PRECONDITION`), and the audit log
+records `MEMBER_LEFT` with the member as the actor. A member who left needs
+a join credential to come back. `CreateChannel` carries the overwrites the
+channel starts with, so that a private channel is never visible for a
+moment; overwrites that hold nothing but `ViewChannel` need no permission
+beyond the one that creates the channel. A
 request names a time span in seconds, counted by the server's clock (a
 timeout, a ban, the lifetime of a join code), never an instant of the
 client's clock.
@@ -340,8 +350,8 @@ client's clock.
 `SubscriberChanged`, `FramesRefused`
 (section 6.3; to the publisher of the track only), `MessageCreated`,
 `MessageUpdated`, `MessageDeleted`, `ReactionChanged`, `TypingStarted`,
-`PermissionsUpdated`, `JoinCodeChanged`, `Removed` (kick or ban, sent just
-before the server closes the connection).
+`PermissionsUpdated`, `JoinCodeChanged`, `Removed` (kick, ban or
+`LeaveServer`, sent just before the server closes the connection).
 
 ### 5.6 Chat
 
@@ -669,13 +679,17 @@ by patching the QUIC library.
 | Item | Rule |
 |---|---|
 | Request | 8-byte magic `C0 'P' 'A' 'R' 'T' 'Y' 'Q' '2'`, 4-byte token, padding to at least 512 bytes |
-| Reply | `'PQR2'`, echoed token, fields (protocol versions, name, user count, capacity, flags), Ed25519 signature by the server identity key over token and fields |
+| Reply | `'PQR2'`, echoed token, fields (the server's public key, protocol versions, name, user count, capacity, flags), Ed25519 signature by the server identity key over token and fields |
 | Size | The reply is never longer than the request |
 | Rate | Token bucket per source address and a global cap, in fixed memory |
 | Privacy | Operator setting: `off`, `basic` (name and versions) or `full` (adds counts and the "requires join credential" flag) |
 
-A client that has pinned the server's key verifies the signature, so a third
-party cannot spoof lobby information for a known server. A client asks the
+The reply names the key it is signed with. A client that has pinned the
+server's key checks that the reply names that key and that the signature
+holds; a client that knows the key only by the hash a join code carries
+checks that the named key has that hash and that the signature holds under
+it. Either way a third party cannot spoof lobby information for a server the
+client knows by its key or by its hash. A client asks the
 addresses of a name as it connects to them, one request each with a token
 each, within the one timeout of its query; with a pinned key only a reply
 that key signed counts, from whichever address.
@@ -686,22 +700,23 @@ The reply, integers little-endian:
 offset  length
      0       4  marker 'P' 'Q' 'R' '2'
      4       4  token, as received
-     8       1  flags: bit 0 FULL, bit 1 REQUIRES_JOIN_CREDENTIAL
-     9       1  protocol major version
-    10       2  lowest protocol minor version the server serves
-    12       2  highest protocol minor version the server speaks
-    14       4  user count: sessions signed in              (0 without FULL)
-    18       4  capacity: sessions admitted, 0 for no limit (0 without FULL)
-    22       2  n, the length of the name in bytes, at most 256
-    24       n  name, UTF-8
-  24+n     ...  fields of a later minor version: ignored, but signed
+     8      32  the server's public key (Ed25519)
+    40       1  flags: bit 0 FULL, bit 1 REQUIRES_JOIN_CREDENTIAL
+    41       1  protocol major version
+    42       2  lowest protocol minor version the server serves
+    44       2  highest protocol minor version the server speaks
+    46       4  user count: sessions signed in              (0 without FULL)
+    50       4  capacity: sessions admitted, 0 for no limit (0 without FULL)
+    54       2  n, the length of the name in bytes, at most 256
+    56       n  name, UTF-8
+  56+n     ...  fields of a later minor version: ignored, but signed
    end      64  Ed25519 signature
 ```
 
 The signature is over `"parties-server-query-v2" || 0x00 || token || fields`,
 where the fields are everything between the token and the signature. With
 privacy `basic` the flags and both counts are zero; `FULL` says that they
-mean what they say. The reply is at most 344 bytes, so it is shorter than
+mean what they say. The reply is at most 376 bytes, so it is shorter than
 any request that is answered: a request under 512 bytes gets no reply. The
 magic cannot start a QUIC packet the server would accept: its first byte has
 the long-header form, and the four bytes after it are not a QUIC version.

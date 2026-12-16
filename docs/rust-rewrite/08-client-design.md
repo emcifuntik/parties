@@ -94,7 +94,11 @@ somebody looks. What the documents left open and the crate settles:
   key from a join link connects without a prompt. A server that presents a
   key some party of the list is pinned to is that party, whatever address
   was typed. The pin and the party's record are written once the server has
-  admitted the session, never before. The secret of a join code or the join
+  admitted the session, never before. A join code that names another key
+  than the pin of the party at its address is refused before anything is
+  sent (`LinkContradictsPin`, both keys); only the user's "Trust the new
+  key" (`ServerRef::replacing_pin`) sets the pin aside for that sign-in, and
+  the pin is replaced once the server proved the code's key. The secret of a join code or the join
   password goes with one sign-in and is never stored; a wrong one of either
   is the same refusal. The first join code of a new server is a join code
   like any other to the client: the server makes its bearer the owner
@@ -516,13 +520,14 @@ somebody looks. What the documents left open and the crate settles:
   shown as the party's, and it is not "online". A party without a pin (its
   key was accepted for one session) is not asked: nothing it answered
   could be verified. A lookup of an address that a saved party has is
-  verified with that party's pin, and one of a join link with the link's
-  key. A lookup of a bare address has no key: its answer is marked
-  unverified, anybody who can answer from that address could have written
-  it, and it is good for one line of text before the user connects, which
-  asks about the server's key as if no answer had come. The reply carries
-  no key, so an unverified answer cannot be checked later against the key
-  the user accepts: the transport would have to hand out the signature.
+  verified with that party's pin. The reply names the key it is signed
+  with ([03](03-protocol-v2.md) section 8), so a lookup of a join code is
+  verified with the code's hash: the named key must have that hash and the
+  signature must hold under it. A lookup of a bare address (`partiesctl`)
+  has no key: its answer is marked unverified, anybody who can answer from
+  that address could have written it, and it is good for one line of text
+  before the user connects, which asks about the server's key as if no
+  answer had come.
 - **The name in an answer** is a server's text. It is handed out only when
   it is a server's name by the text rules of [03](03-protocol-v2.md)
   section 9 (at most 64 characters, none invisible or changing how the text
@@ -1308,11 +1313,11 @@ panel, where a click watches a stream and the header says what is live), with th
 (the stream over the panel, its diagnostics card and bar of controls, the
 people in a strip under it; on fixture data the picture is a still, and fed
 by the engine it is the live picture of the stream, section 6.4).
-Home's two buttons open the "Join a party" dialog over a scrim (address, the
-ten boxes of the join code filled through one invisible text input, the name
-in the party, the refusal of a code), and Continue leads to the check of the
-party's key in its two forms (a first contact; a key that changed, which can
-only be refused, as [04](04-connection-security.md) section 4 asks). The switcher in the title bar moves
+Home's two buttons open the "Join a party" dialog over a scrim (one field
+for the join code or its link, the name in the party, the refusal of a
+code), and a key that changed can only be refused, as
+[04](04-connection-security.md) section 4 asks, unless a join code the user
+pasted names the new key and the user trusts it. The switcher in the title bar moves
 between Home, Settings and the party. The settings of a party (2026-11-14)
 take the place of its channels and chat, with their own navigation above the
 voice block: Overview (the numbers of the party, its name, picture and
@@ -1617,7 +1622,9 @@ has four parts, three of them pure:
   mistake is told by the check of the code). The code names the key the
   server must present, so no key is shown to compare: a server with
   another key is refused before anything was sent, and the dialog says
-  that it was the key. The field is emptied when the dialog closes, and
+  that it was the key. A code that names another key than the pin of a
+  saved party at its address asks whether to trust the new key (C-7). The
+  field is emptied when the dialog closes, and
   the code is kept in no state after that.
 - **Mentions.** The text of the composer shows names; what goes out holds
   the places the protocol writes ([03](03-protocol-v2.md) section 5.6) and
@@ -2048,23 +2055,42 @@ has four parts, three of them pure:
 - **The server query: the join dialog.** The line under what the code
   holds says what the party of the code answered: looking, found (its
   name, and how many are there when it tells), that a server answers
-  there, or that no party with that key answers at the address. Like the chat on show it is a wish a task of
+  there, or that no party with that key answers at the address. Like the
+  chat on show it is a wish a task of
   the driver follows. The field is the toolkit's, so an effect of the
   toolkit tells that task that it was written; that turn sends nothing.
   Nothing is asked before the field holds a whole join code (or its link)
   and has been left alone for 700 ms, a keystroke ends a query that is
   under way, and the engine holds the dialog to its queries a minute. A
   code names the party's key by a 128-bit hash (D-34), and the answer to
-  the query is signed but does not carry the key
-  ([03](03-protocol-v2.md) section 8): a hash verifies no signature. So
-  the name and the count are shown only for a party that is saved
-  already, whose pin signed the answer. For any other the line says "A
-  server answers at this address. Its key is checked when you join." and
-  nothing of what was answered, which anyone who can answer from that
-  address could have written. Open: the key among the signed fields of
-  the answer would let the dialog check it against the hash and show the
-  name again. A link the shell put there for a link from outside is
-  not asked about until the user acts.
+  the query names the key it is signed with ([03](03-protocol-v2.md)
+  section 8): the engine takes it when that key has the hash of the code
+  and the signature holds under it (at the address of a saved party, when
+  its pin signed it), and then the name and the count are shown. An
+  answer of another key, or one whose signature does not hold, is shown
+  only as "A server answers at this address. Its key is checked when you
+  join." A link the shell put there for a link from outside is not asked
+  about until the user acts.
+- **A key that changed.** A reconnect to a party that presents another
+  key than its pin is refused; its dialog shows both keys and says that a
+  new join code from the party's owner is the way back. A join code pasted
+  on purpose that names another key than the pin of the party at its
+  address opens "Trust a new key for {party}?" with the trusted key, the
+  hash the code names and one line of what trusting it means; "Trust the
+  new key" joins with the code again, and the pin is replaced once the
+  server proved that key in the handshake and admitted the session
+  ([04](04-connection-security.md) section 4).
+- **Who the user is.** "Restore" reads a recovery phrase as a key and
+  shows the fingerprint of that key before anything is stored; a second
+  press stores it. A phrase with a word out of place that still passes its
+  checksum makes another key, and the user sees so. An identity whose key
+  is missing from the keystore (the data was copied to another computer,
+  or the system credential is gone) opens "Enter your recovery phrase" at
+  the start, which takes the phrase of that key only and says so for the
+  phrase of another. "Use another identity" (Settings, Keys, and beside
+  that step) asks first, saying that the key leaves the device and with it
+  every membership unless the phrase is kept; it ends the sessions and
+  removes the key. The parties stay in the list.
 - **No source yet.** What the window shows that nothing can give yet
   (pictures on the graphics card, a preview of a camera before it is
   shared, the still of a stream in a room the user is not in, the

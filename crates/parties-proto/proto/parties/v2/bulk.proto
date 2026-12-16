@@ -211,6 +211,9 @@ enum AuditAction {
   AUDIT_ACTION_MEMBER_SERVER_DEAFENED = 38;
   AUDIT_ACTION_MEMBER_MOVED = 39;
   AUDIT_ACTION_MEMBER_DISCONNECTED = 40;
+  // A member ended their own membership with `LeaveServer`; the actor is
+  // the member.
+  AUDIT_ACTION_MEMBER_LEFT = 41;
 
   // Someone deleted another member's message.
   AUDIT_ACTION_MESSAGE_DELETED = 50;

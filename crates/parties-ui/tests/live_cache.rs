@@ -73,10 +73,18 @@ async fn claim(live: &Live, server: &RealServer) {
 /// The owner makes a join code through the party menu; this is its link.
 async fn invite(owner: &Live) -> JoinLink {
     owner.dispatch(Command::CreatePartyJoinCode);
+    owner
+        .until(
+            "the dialog of a new join code",
+            |state| matches!(&state.prompt, Some(Prompt::JoinCode(code)) if !code.is_made()),
+        )
+        .await;
+    owner.dispatch(Command::AcceptPrompt);
     let state = owner
-        .until("the new join code", |state| {
-            matches!(state.prompt, Some(Prompt::JoinCode(_)))
-        })
+        .until(
+            "the new join code",
+            |state| matches!(&state.prompt, Some(Prompt::JoinCode(code)) if code.is_made()),
+        )
         .await;
     let Some(Prompt::JoinCode(code)) = state.prompt else {
         unreachable!("the dialog shows the code");

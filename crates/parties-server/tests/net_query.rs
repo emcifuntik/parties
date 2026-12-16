@@ -12,10 +12,11 @@ use core::time::Duration;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use parties_identity::KeyHash;
 use parties_proto::query::{QueryRequest, REQUEST_MAGIC};
 use parties_proto::v2::{self, client_frame::Body, response::Payload};
 use parties_server::net::query::{QUERY_RATE_GLOBAL, QUERY_RATE_PER_SOURCE};
-use parties_transport::{ServerQueryError, query_server};
+use parties_transport::{QueryKey, ServerQueryError, query_server};
 use wire::{Raw, TempDir, claim, soon, start, test_limits};
 
 const OWNER: u8 = 1;
@@ -45,7 +46,7 @@ async fn a_query_gets_a_signed_reply_with_the_public_facts() {
     let answer = soon(query_server(
         server.address,
         [1, 2, 3, 4],
-        Some(&pin),
+        QueryKey::Pinned(&pin),
         Duration::from_secs(2),
     ))
     .await
@@ -54,13 +55,26 @@ async fn a_query_gets_a_signed_reply_with_the_public_facts() {
     assert!(!answer.info.name.is_empty());
     // `Basic` by default: the counts are not told.
     assert_eq!((answer.info.users, answer.info.capacity), (0, 0));
+    // The reply names the server's key: a client that knows the key only
+    // by the hash in a join code checks it all the same.
+    assert_eq!(answer.info.server_key, *pin.as_bytes());
+    let hashed = soon(query_server(
+        server.address,
+        [2; 4],
+        QueryKey::Hash(&KeyHash::of(&pin)),
+        Duration::from_secs(2),
+    ))
+    .await
+    .expect("answered");
+    assert!(hashed.verified);
+    assert_eq!(hashed.info.name, answer.info.name);
 
     // Another key pinned: the reply does not verify.
     let other = wire::key(9).public_key();
     let forged = soon(query_server(
         server.address,
         [5; 4],
-        Some(&other),
+        QueryKey::Pinned(&other),
         Duration::from_millis(500),
     ))
     .await;
@@ -83,7 +97,7 @@ async fn a_query_gets_a_signed_reply_with_the_public_facts() {
         if let Ok(answer) = query_server(
             server.address,
             [token; 4],
-            Some(&pin),
+            QueryKey::Pinned(&pin),
             Duration::from_millis(500),
         )
         .await
@@ -103,7 +117,7 @@ async fn a_query_gets_a_signed_reply_with_the_public_facts() {
     let off = soon(query_server(
         server.address,
         [40; 4],
-        Some(&pin),
+        QueryKey::Pinned(&pin),
         Duration::from_millis(500),
     ))
     .await;

@@ -82,6 +82,71 @@ fn sent_text(mirror: &Mirror, from: usize, text: &str) -> bool {
         .any(|event| contains(&event.encode_to_vec(), text.as_bytes()))
 }
 
+/// A member with "Manage channels" and nothing else makes a private
+/// channel in one request: nobody else is ever told of it, and the creator,
+/// who is no administrator, sees it through their own role.
+#[test]
+fn a_private_channel_is_private_from_its_first_moment() {
+    const NAME: &str = "plans-4c1d";
+    let (mut h, owner) = Harness::open();
+    let builders = h.create_role(owner, "Builders", Permissions::MANAGE_CHANNELS);
+    let builder = h.join(2, "Builder");
+    let other = h.join(3, "Other");
+    h.assign(owner, builder, builders);
+    let everyone = h.everyone();
+    let mark = h.mark(other);
+    let hidden_from = |role: RoleId, deny: Permissions| v2::Overwrite {
+        target: Some(v2::overwrite::Target::RoleId(role.0)),
+        allow: 0,
+        deny: deny.bits(),
+    };
+    h.ok(
+        builder,
+        Body::CreateChannel(v2::CreateChannel {
+            kind: v2::ChannelKind::Text as i32,
+            name: NAME.to_owned(),
+            overwrites: vec![hidden_from(everyone, Permissions::VIEW_CHANNEL)],
+            ..Default::default()
+        }),
+    );
+    let channel = h.channel(NAME);
+    assert!(!sent_text(h.mirror(other), mark, NAME), "never told of it");
+    assert!(!h.mirror(other).channels.contains_key(&channel.0));
+    assert!(h.mirror(builder).channels.contains_key(&channel.0));
+    let stored = &h.durable().channels[&channel];
+    let masks = |target| {
+        stored
+            .overwrite_for(target)
+            .map(|overwrite| (overwrite.allow(), overwrite.deny()))
+    };
+    assert_eq!(
+        masks(parties_perm::OverwriteTarget::Role(builders)),
+        Some((Permissions::VIEW_CHANNEL, Permissions::EMPTY)),
+        "the creator's highest role is allowed to see it"
+    );
+    assert_eq!(
+        masks(parties_perm::OverwriteTarget::Role(everyone)),
+        Some((Permissions::EMPTY, Permissions::VIEW_CHANNEL))
+    );
+    h.check();
+
+    // Any other bit needs what `SetOverwrite` needs, "Manage roles" among
+    // it: the request is refused and nothing is made.
+    let channels = h.durable().channels.len();
+    h.refused(
+        builder,
+        Body::CreateChannel(v2::CreateChannel {
+            kind: v2::ChannelKind::Text as i32,
+            name: "quiet".to_owned(),
+            overwrites: vec![hidden_from(everyone, Permissions::SEND_MESSAGES)],
+            ..Default::default()
+        }),
+        StatusCode::PermissionDenied,
+    );
+    assert_eq!(h.durable().channels.len(), channels);
+    h.check();
+}
+
 #[test]
 fn a_snapshot_holds_nothing_of_a_channel_the_member_may_not_view() {
     let mut p = private();
@@ -525,23 +590,28 @@ fn a_hidden_category_is_not_named_as_the_parent_of_a_channel_inside_it() {
 #[test]
 fn the_settings_name_a_channel_only_to_members_who_see_it() {
     let mut p = private();
+    // A private text channel: where the server says who joined.
+    let backroom =
+        p.h.create_channel(p.owner, v2::ChannelKind::Text, "backroom", None);
+    hide(&mut p.h, p.owner, backroom, p.staff);
     let base_revision = p.h.durable().settings.revision;
     p.h.ok(
         p.owner,
         Body::UpdateServerSettings(v2::UpdateServerSettings {
             base_revision,
-            afk_channel_id: Some(p.secret.0),
-            default_channel_id: Some(p.h.channel("general").0),
+            default_channel_id: Some(backroom.0),
             ..Default::default()
         }),
     );
-    assert_eq!(p.h.mirror(p.insider).settings.afk_channel_id, p.secret.0);
-    assert_eq!(p.h.mirror(p.outsider).settings.afk_channel_id, 0);
-    assert_ne!(p.h.mirror(p.outsider).settings.default_channel_id, 0);
+    assert_eq!(
+        p.h.mirror(p.insider).settings.default_channel_id,
+        backroom.0
+    );
+    assert_eq!(p.h.mirror(p.outsider).settings.default_channel_id, 0);
 
     // A new session of the outsider is told the same.
     let late = p.h.join(3, "Outsider");
-    assert_eq!(p.h.mirror(late).settings.afk_channel_id, 0);
+    assert_eq!(p.h.mirror(late).settings.default_channel_id, 0);
 
     // When the channel becomes visible, so does the reference.
     let mark = p.h.mark(p.outsider);
@@ -551,7 +621,10 @@ fn the_settings_name_a_channel_only_to_members_who_see_it() {
             .kinds_since(mark)
             .contains(&"ServerUpdated")
     );
-    assert_eq!(p.h.mirror(p.outsider).settings.afk_channel_id, p.secret.0);
+    assert_eq!(
+        p.h.mirror(p.outsider).settings.default_channel_id,
+        backroom.0
+    );
 
     // A member cannot make the settings point at a channel they cannot
     // see: that would be a way to ask whether it exists.
@@ -574,11 +647,11 @@ fn the_settings_name_a_channel_only_to_members_who_see_it() {
     p.h.ok(
         p.owner,
         Body::DeleteChannel(v2::DeleteChannel {
-            channel_id: p.secret.0,
+            channel_id: backroom.0,
         }),
     );
-    assert_eq!(p.h.durable().settings.afk_channel, None);
-    assert_eq!(p.h.mirror(p.insider).settings.afk_channel_id, 0);
+    assert_eq!(p.h.durable().settings.default_channel, None);
+    assert_eq!(p.h.mirror(p.insider).settings.default_channel_id, 0);
     p.h.check();
 }
 

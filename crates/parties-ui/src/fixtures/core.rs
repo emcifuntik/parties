@@ -8,19 +8,20 @@ use std::collections::HashMap;
 
 use self::admin::AdminCore;
 use super::{
-    FIXTURE_PHRASE, Pictures, camera_menu, crop_of, hardware_key_wait, other_chat, passkey_links,
-    sample_picture, share_picker,
+    FIXTURE_FINGERPRINT, FIXTURE_PHRASE, Pictures, camera_menu, crop_of, hardware_key_wait,
+    other_chat, passkey_links, sample_picture, share_picker,
 };
 use crate::{
     commands::{AdminCommand, Command},
     model::{
         AdminChannel, Avatar, BackupPhrase, CameraInset, CenterView, ChannelId, Chat, ChatItem,
-        Corner, CreateIdentity, HardwareKeyName, HotkeyClash, Hotkeys, JoinDialog, JoinHolds,
-        JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind, KeyProblem, MAX_TOASTS, MessageId,
-        Nickname, NicknameOf, Onboarding, PHRASE_WORDS, PartyId, PartyLink, PartySettingsPage,
-        PictureCrop, Presence, Prompt, RestoreIdentity, RestoreMethod, RoomActivity, RoomId,
-        RoomMember, RoomRef, ShareKind, ShellState, StorageSettings, StreamSource, StreamView,
-        Streams, Toast, ToastKind, TrustDialog, TrustKind, UserId, View, VoiceBlockMenu,
+        CheckedPhrase, Confirm, Corner, CreateIdentity, HardwareKeyName, HotkeyClash, Hotkeys,
+        JoinDialog, JoinHolds, JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind, KeyProblem,
+        MAX_TOASTS, MessageId, Nickname, NicknameOf, Onboarding, PHRASE_WORDS, PartyId, PartyLink,
+        PartySettingsPage, PictureCrop, Presence, Prompt, RestoreIdentity, RestoreMethod,
+        RoomActivity, RoomId, RoomMember, RoomRef, ShareKind, ShellState, StorageSettings,
+        StreamSource, StreamView, Streams, Toast, ToastKind, TrustDialog, TrustKind, UserId, View,
+        VoiceBlockMenu,
     },
 };
 
@@ -176,6 +177,11 @@ impl FixtureCore {
                 close_menus(state);
                 state.channel_menu = Some(channel);
             }
+            Command::ToggleHomeMenu(party) => {
+                let open = state.home_menu != Some(party);
+                close_menus(state);
+                state.home_menu = open.then_some(party);
+            }
             Command::ShowChannelSettings(channel) => {
                 close_menus(state);
                 if matches!(state.switcher.view, View::Party(_)) {
@@ -212,21 +218,16 @@ impl FixtureCore {
             Command::CreateIdentity => create_identity(state),
             Command::ShowRestore => {
                 if state.onboarding.is_some() {
-                    state.onboarding = Some(Onboarding::Restore(RestoreIdentity {
-                        method: RestoreMethod::Phrase,
-                        phrase: String::new(),
-                        error: None,
-                    }));
+                    state.onboarding = Some(Onboarding::Restore(RestoreIdentity::new()));
                 }
             }
             Command::BackToCreate => {
                 if state.onboarding.is_some() {
-                    state.onboarding = Some(Onboarding::Create(CreateIdentity {
-                        name: String::new(),
-                        picture: None,
-                        home: KeyHome::Passkey,
-                    }));
+                    state.onboarding = Some(first_step());
                 }
+            }
+            Command::UseAnotherIdentity => {
+                state.prompt = Some(Prompt::Confirm(Confirm::use_another_identity()));
             }
             Command::SetRestoreMethod(method) => {
                 if let Some(Onboarding::Restore(restore)) = &mut state.onboarding {
@@ -311,7 +312,8 @@ impl FixtureCore {
             | Command::AskCreateChannel { .. }
             | Command::AskRenameChannel(_)
             | Command::AskDeleteChannel(_)
-            | Command::AskLeaveParty => {
+            | Command::AskLeaveParty
+            | Command::AskForgetParty(_) => {
                 close_menus(state);
                 self.admin.ask(state, command);
             }
@@ -679,9 +681,24 @@ fn restore_identity(state: &mut ShellState) {
     } else if words != FIXTURE_PHRASE {
         restore.error =
             Some("These words do not make a key. Check their order and spelling.".to_owned());
+    } else if restore.found().is_none() && restore.missing.is_none() {
+        // The key of the words is shown first, as the live core does.
+        restore.checked = Some(CheckedPhrase {
+            words,
+            fingerprint: FIXTURE_FINGERPRINT.to_owned(),
+        });
     } else {
         enter(state);
     }
+}
+
+/// The step that makes an identity: what the first run opens with.
+pub(super) fn first_step() -> Onboarding {
+    Onboarding::Create(CreateIdentity {
+        name: String::new(),
+        picture: None,
+        home: KeyHome::Passkey,
+    })
 }
 
 /// The row of the Stream menu for `source`: stop it when it is live; else
@@ -777,6 +794,7 @@ fn close_menus(state: &mut ShellState) {
     state.open_list = None;
     state.party_menu_open = false;
     state.channel_menu = None;
+    state.home_menu = None;
     state.profile_card = None;
 }
 
@@ -796,6 +814,7 @@ fn toast(state: &mut ShellState, kind: ToastKind, text: &str) {
 fn toggle_menu(state: &mut ShellState, menu: VoiceBlockMenu) {
     state.party_menu_open = false;
     state.channel_menu = None;
+    state.home_menu = None;
     state.profile_card = None;
     state.open_menu = if state.open_menu == Some(menu) {
         None

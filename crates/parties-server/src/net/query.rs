@@ -185,6 +185,7 @@ mod tests {
 
     fn info() -> QueryInfo {
         QueryInfo {
+            server_key: *SigningKey::from_seed(&[5; 32]).public_key().as_bytes(),
             flags: QueryFlags::EMPTY,
             protocol_major: 2,
             protocol_minor_min: 0,

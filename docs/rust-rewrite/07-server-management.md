@@ -89,7 +89,7 @@ names.
 
 | Area | Operations | Permission |
 |---|---|---|
-| Overview | Name, description, icon, default channel, AFK channel and timeout | `ManageServer` |
+| Overview | Name, description, icon, default channel | `ManageServer` |
 | Access | Join policy, password, minimum identity level, new-member restrictions, member and session limits, server-query visibility | `ManageServer` |
 | Channels | Create, rename, reorder, move between categories, delete; topic, user limit, bitrate, slow mode; overwrites; sync with category | `ManageChannels`; overwrites need `ManageRoles` in the channel |
 | Roles | Create, rename, colour, reorder, permissions, limits, delete; assign and revoke | `ManageRoles`, hierarchy rules H2–H4 |
@@ -358,7 +358,7 @@ Management lands in two steps, matching "later in the client":
 
 | Step | Phase | Content |
 |---|---|---|
-| A | With the server core (Phase 1) | All management requests implemented and tested; `partiesctl`; ownership claim |
+| A | With the server core (Phase 1) | All management requests implemented and tested; `partiesctl`; the first join code makes the owner (D-34) |
 | B | Management UI (Phase 5) | The settings view in the desktop client, then iOS |
 
 Until step B ships, operators manage with `partiesctl`. The requests and

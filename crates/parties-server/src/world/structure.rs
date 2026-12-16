@@ -20,8 +20,8 @@
 use std::collections::BTreeSet;
 
 use parties_perm::{
-    ChannelId, OverwriteSubject, OverwriteTarget, Permissions, RoleId, RoleLimits, UserId,
-    check_set_overwrite, masks_for, overwrites_synced, require,
+    ChannelId, Overwrite, OverwriteSubject, OverwriteTarget, Permissions, RoleId, RoleLimits,
+    UserId, check_set_overwrite, masks_for, overwrites_synced, require,
 };
 use parties_proto::text;
 use parties_proto::v2::{self, response::Payload};
@@ -111,8 +111,9 @@ impl World {
 
     /// `CreateChannel`: a channel or a category, after its siblings. A
     /// channel created inside a category starts with a copy of the
-    /// category's overwrites, and a text channel that asks for no slow
-    /// mode starts with the server's default.
+    /// category's overwrites and the ones the request carries, in one
+    /// transaction; a text channel that asks for no slow mode starts with
+    /// the server's default.
     pub(super) fn create_channel(
         &mut self,
         auth: &Authorized,
@@ -144,7 +145,7 @@ impl World {
         }
 
         let position = u32::try_from(self.children(parent).len()).unwrap_or(u32::MAX);
-        let channel = ChannelState {
+        let mut channel = ChannelState {
             id: ChannelId(self.next_id()),
             revision: 1,
             kind,
@@ -169,6 +170,15 @@ impl World {
         if let Some(parent) = parent {
             changes.set("parent", parent.0);
         }
+        self.overwrites_of_new_channel(auth, &mut channel, &request.overwrites)?;
+        for overwrite in &channel.overwrites {
+            let field = match overwrite.target() {
+                OverwriteTarget::Role(role) => format!("overwrite.role.{}", role.0),
+                OverwriteTarget::Member(user) => format!("overwrite.member.{}", user.0),
+            };
+            changes.set(&format!("{field}.allow"), overwrite.allow().bits());
+            changes.set(&format!("{field}.deny"), overwrite.deny().bits());
+        }
         let mut entry = self.audit_by(
             auth,
             AuditAction::ChannelCreated,
@@ -184,6 +194,123 @@ impl World {
         self.d.channels.insert(id, channel);
         self.emit_channel_created(id);
         Ok(Reply::Channel(id, Payload::CreateChannel))
+    }
+
+    /// The overwrites `CreateChannel` carries, put over the ones the new
+    /// channel took from its category: an entry replaces the category's for
+    /// the same target. Masks of `ViewChannel` alone need nothing beyond
+    /// creating the channel; any other bit needs what `SetOverwrite` needs.
+    /// When the result takes `ViewChannel` from the creator (who is then
+    /// neither the owner nor an administrator), the creator's highest role
+    /// is allowed it, or the creator alone when they have no role: whoever
+    /// makes a private channel sees it.
+    fn overwrites_of_new_channel(
+        &self,
+        auth: &Authorized,
+        channel: &mut ChannelState,
+        requested: &[v2::Overwrite],
+    ) -> Result<(), Reject> {
+        if requested.is_empty() {
+            return Ok(());
+        }
+        let now = self.now;
+        let perm = self
+            .perm(auth.user())
+            .ok_or_else(|| Reject::precondition("the session has no member"))?;
+        let mut targets = BTreeSet::new();
+        let mut entries = Vec::with_capacity(requested.len());
+        for overwrite in requested {
+            let target = match overwrite.target {
+                Some(v2::overwrite::Target::RoleId(role)) => OverwriteTarget::Role(RoleId(role)),
+                Some(v2::overwrite::Target::UserId(user)) => OverwriteTarget::Member(UserId(user)),
+                None => return Err(Reject::invalid("overwrites: no target")),
+            };
+            if !targets.insert(target) {
+                return Err(Reject::invalid("overwrites: two entries for one target"));
+            }
+            let (allow, deny) = (mask(overwrite.allow)?, mask(overwrite.deny)?);
+            let view = channel_view(channel);
+            let view_only = (allow | deny)
+                .difference(Permissions::VIEW_CHANNEL)
+                .is_empty();
+            let entry = match target {
+                OverwriteTarget::Role(role) => {
+                    let role = self.d.roles.get(&role).ok_or_else(Reject::not_found)?;
+                    if view_only {
+                        Overwrite::new(target, allow, deny)
+                            .map_err(|error| Reject::invalid(&format!("overwrites: {error}")))?
+                    } else {
+                        check_set_overwrite(
+                            &perm.member(),
+                            perm.server(),
+                            &view,
+                            now,
+                            OverwriteSubject::Role(&role.role),
+                            allow,
+                            deny,
+                        )?
+                    }
+                }
+                OverwriteTarget::Member(user) => {
+                    let subject = self.perm(user).ok_or_else(Reject::not_found)?;
+                    if view_only {
+                        Overwrite::new(target, allow, deny)
+                            .map_err(|error| Reject::invalid(&format!("overwrites: {error}")))?
+                    } else {
+                        check_set_overwrite(
+                            &perm.member(),
+                            perm.server(),
+                            &view,
+                            now,
+                            OverwriteSubject::Member(&subject.member()),
+                            allow,
+                            deny,
+                        )?
+                    }
+                }
+            };
+            entries.push(entry);
+        }
+        channel
+            .overwrites
+            .retain(|overwrite| !targets.contains(&overwrite.target()));
+        channel
+            .overwrites
+            .extend(entries.into_iter().filter(|entry| !entry.is_empty()));
+
+        // The creator sees the channel they made.
+        if !perm
+            .in_channel(channel, now)
+            .contains(Permissions::VIEW_CHANNEL)
+        {
+            let highest = self
+                .d
+                .members
+                .get(&auth.user())
+                .into_iter()
+                .flat_map(|member| &member.roles)
+                .filter_map(|role| self.d.roles.get(role))
+                .max_by_key(|role| role.role.position)
+                .map(|role| role.role.id);
+            let target =
+                highest.map_or(OverwriteTarget::Member(auth.user()), OverwriteTarget::Role);
+            let (allow, deny) = masks_for(&channel.overwrites, target);
+            let entry = Overwrite::new(
+                target,
+                allow | Permissions::VIEW_CHANNEL,
+                deny - Permissions::VIEW_CHANNEL,
+            )
+            .map_err(|error| Reject::invalid(&format!("overwrites: {error}")))?;
+            channel
+                .overwrites
+                .retain(|overwrite| overwrite.target() != target);
+            channel.overwrites.push(entry);
+        }
+        if channel.overwrites.len() > MAX_OVERWRITES_PER_CHANNEL {
+            return Err(Reject::limit("a channel has as many overwrites as it can"));
+        }
+        channel.overwrites.sort_by_key(Overwrite::target);
+        Ok(())
     }
 
     /// `UpdateChannel`: name, topic, parent and the channel's settings.
@@ -340,9 +467,6 @@ impl World {
         let mut settings = self.d.settings.clone();
         if settings.default_channel == Some(id) {
             settings.default_channel = None;
-        }
-        if settings.afk_channel == Some(id) {
-            settings.afk_channel = None;
         }
         let settings_changed = settings != self.d.settings;
         if settings_changed {

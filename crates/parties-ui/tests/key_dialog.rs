@@ -6,7 +6,7 @@ use common::{Harness, close};
 use parties_ui::{
     Command,
     fixtures::{self, Pictures, WRONG_PIN},
-    model::{KeyDialog, KeyKind, KeyLinkState, KeyProblem, SettingsPage, ToastKind},
+    model::{KeyDialog, KeyKind, KeyLinkState, KeyProblem, Prompt, SettingsPage, ToastKind},
 };
 
 fn dialog_of(name: &str) -> Harness {
@@ -199,6 +199,29 @@ fn a_problem_offers_another_try_and_a_way_around() {
     );
     shell.click("key-dialog-alternative");
     assert_eq!(open(&shell), None);
+}
+
+/// "Use another identity" sits on the card of the identity and asks first,
+/// saying what is lost.
+#[test]
+fn another_identity_is_offered_on_the_keys_page_and_asks_first() {
+    let mut shell = Harness::settings(SettingsPage::Keys);
+    let card = shell.bounds("settings-identity");
+    let button = shell.bounds("keys-use-another-identity");
+    assert!(button.0 + button.2 <= card.0 + card.2 && button.1 >= card.1);
+    shell.click("keys-use-another-identity");
+    let Some(Prompt::Confirm(confirm)) = shell.model.snapshot().prompt else {
+        panic!("a question first");
+    };
+    assert_eq!(confirm.title, "Use another identity?");
+    assert_eq!(
+        confirm.body,
+        "Your key is removed from this device. Unless you keep its recovery phrase, it is lost, and with it your membership of every party."
+    );
+    assert_eq!(confirm.accept, "Remove my key");
+    shell.click("prompt-cancel");
+    assert_eq!(shell.model.snapshot().prompt, None);
+    assert_eq!(shell.model.snapshot().onboarding, None);
 }
 
 #[test]

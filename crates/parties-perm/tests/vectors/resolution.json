@@ -17,7 +17,7 @@
       "owner_id": 1,
       "everyone": {
         "id": 10,
-        "permissions": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "UseVoiceActivity"]
+        "permissions": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak"]
       },
       "roles": [
         { "id": 20, "position": 1, "permissions": ["StreamScreen", "StreamCamera", "MentionEveryone"] },
@@ -32,7 +32,7 @@
       "owner_id": 1,
       "everyone": {
         "id": 10,
-        "permissions": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "UseVoiceActivity"]
+        "permissions": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak"]
       },
       "roles": [
         { "id": 20, "position": 1, "permissions": ["StreamScreen", "StreamCamera", "MentionEveryone"] },
@@ -44,7 +44,7 @@
       "owner_id": 1,
       "everyone": {
         "id": 10,
-        "permissions": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "UseVoiceActivity"]
+        "permissions": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak"]
       },
       "roles": [
         { "id": 30, "position": 2, "permissions": [] }
@@ -55,7 +55,7 @@
       "owner_id": 1,
       "everyone": {
         "id": 10,
-        "permissions": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "UseVoiceActivity"]
+        "permissions": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak"]
       },
       "roles": [],
       "new_members": { "period_ms": 600000, "require_role": false, "restricted": ["ViewChannel"] }
@@ -88,19 +88,19 @@
       "name": "member with only the everyone role, server-wide",
       "server": "plain", "now": 1000000,
       "member": { "user_id": 2, "roles": [] },
-      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "UseVoiceActivity"]
+      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak"]
     },
     {
       "name": "a role adds to the everyone role",
       "server": "plain", "now": 1000000,
       "member": { "user_id": 2, "roles": [20] },
-      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "UseVoiceActivity", "StreamScreen", "StreamCamera", "MentionEveryone"]
+      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "StreamScreen", "StreamCamera", "MentionEveryone"]
     },
     {
       "name": "several roles unite",
       "server": "plain", "now": 1000000,
       "member": { "user_id": 2, "roles": [20, 40] },
-      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "UseVoiceActivity", "StreamScreen", "StreamCamera", "MentionEveryone", "KickMembers", "ManageMessages", "MuteMembers", "ManageRoles"]
+      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "StreamScreen", "StreamCamera", "MentionEveryone", "KickMembers", "ManageMessages", "MuteMembers", "ManageRoles"]
     },
     {
       "name": "administrator resolves to all",
@@ -132,7 +132,7 @@
       "channel": { "id": 100, "overwrites": [
         { "role": 10, "deny": ["SendMessages", "Speak"] }
       ] },
-      "expect": ["ViewChannel", "ChangeNickname", "ReadMessageHistory", "AddReactions", "Connect", "UseVoiceActivity"]
+      "expect": ["ViewChannel", "ChangeNickname", "ReadMessageHistory", "AddReactions", "Connect"]
     },
     {
       "name": "the everyone overwrite allows",
@@ -141,7 +141,7 @@
       "channel": { "id": 100, "overwrites": [
         { "role": 10, "allow": ["StreamScreen", "PinMessages"] }
       ] },
-      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "UseVoiceActivity", "StreamScreen", "PinMessages"]
+      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "StreamScreen", "PinMessages"]
     },
     {
       "name": "a role overwrite allow beats the everyone overwrite deny",
@@ -151,7 +151,7 @@
         { "role": 10, "deny": ["Speak"] },
         { "role": 20, "allow": ["Speak"] }
       ] },
-      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "UseVoiceActivity", "StreamScreen", "StreamCamera", "MentionEveryone"]
+      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "StreamScreen", "StreamCamera", "MentionEveryone"]
     },
     {
       "name": "a role overwrite deny beats the everyone overwrite allow",
@@ -161,7 +161,7 @@
         { "role": 10, "allow": ["PinMessages"] },
         { "role": 30, "deny": ["PinMessages", "Speak"] }
       ] },
-      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "UseVoiceActivity"]
+      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect"]
     },
     {
       "name": "among role overwrites allow wins over deny",
@@ -171,7 +171,7 @@
         { "role": 30, "deny": ["Speak", "SendMessages"] },
         { "role": 20, "allow": ["Speak"] }
       ] },
-      "expect": ["ViewChannel", "ChangeNickname", "ReadMessageHistory", "AddReactions", "Connect", "Speak", "UseVoiceActivity", "StreamScreen", "StreamCamera"]
+      "expect": ["ViewChannel", "ChangeNickname", "ReadMessageHistory", "AddReactions", "Connect", "Speak", "StreamScreen", "StreamCamera"]
     },
     {
       "name": "an overwrite for a role the member does not have is ignored",
@@ -181,7 +181,7 @@
         { "role": 30, "deny": ["ViewChannel", "Speak"] },
         { "role": 40, "allow": ["ManageChannels"] }
       ] },
-      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "UseVoiceActivity", "StreamScreen", "StreamCamera", "MentionEveryone"]
+      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "StreamScreen", "StreamCamera", "MentionEveryone"]
     },
     {
       "name": "the member overwrite deny beats a role overwrite allow",
@@ -191,7 +191,7 @@
         { "role": 20, "allow": ["PrioritySpeaker"] },
         { "member": 2, "deny": ["PrioritySpeaker", "StreamScreen"] }
       ] },
-      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "UseVoiceActivity", "StreamCamera", "MentionEveryone"]
+      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "StreamCamera", "MentionEveryone"]
     },
     {
       "name": "the member overwrite allow beats role and everyone denies",
@@ -202,7 +202,7 @@
         { "role": 30, "deny": ["Speak", "SendMessages"] },
         { "member": 2, "allow": ["Speak", "SendMessages"] }
       ] },
-      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "UseVoiceActivity"]
+      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak"]
     },
     {
       "name": "an overwrite for another member is ignored",
@@ -211,7 +211,7 @@
       "channel": { "id": 100, "overwrites": [
         { "member": 3, "allow": ["ManageChannels"], "deny": ["ViewChannel"] }
       ] },
-      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "UseVoiceActivity"]
+      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak"]
     },
     {
       "name": "overwrites cannot grant a server-scope bit",
@@ -221,7 +221,7 @@
         { "role": 10, "allow": ["KickMembers", "ManageServer"] },
         { "member": 2, "allow": ["BanMembers", "Administrator"] }
       ] },
-      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "UseVoiceActivity"]
+      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak"]
     },
     {
       "name": "overwrites cannot remove a server-scope bit",
@@ -232,7 +232,7 @@
         { "role": 40, "deny": ["KickMembers"] },
         { "member": 2, "deny": ["KickMembers", "ChangeNickname"] }
       ] },
-      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "UseVoiceActivity", "KickMembers", "ManageMessages", "MuteMembers", "ManageRoles"]
+      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "KickMembers", "ManageMessages", "MuteMembers", "ManageRoles"]
     },
     {
       "name": "implied: no ViewChannel in the channel leaves no permission at all",
@@ -251,7 +251,7 @@
         { "role": 10, "deny": ["ViewChannel"] },
         { "role": 40, "allow": ["ViewChannel"] }
       ] },
-      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "UseVoiceActivity", "KickMembers", "ManageMessages", "MuteMembers", "ManageRoles"]
+      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "KickMembers", "ManageMessages", "MuteMembers", "ManageRoles"]
     },
     {
       "name": "implied: no Connect removes every voice and video permission",
@@ -269,7 +269,7 @@
       "channel": { "id": 100, "overwrites": [
         { "member": 2, "deny": ["SendMessages"] }
       ] },
-      "expect": ["ViewChannel", "ChangeNickname", "ReadMessageHistory", "AddReactions", "Connect", "Speak", "UseVoiceActivity", "StreamScreen", "StreamCamera", "KickMembers", "ManageMessages", "MuteMembers", "ManageRoles"]
+      "expect": ["ViewChannel", "ChangeNickname", "ReadMessageHistory", "AddReactions", "Connect", "Speak", "StreamScreen", "StreamCamera", "KickMembers", "ManageMessages", "MuteMembers", "ManageRoles"]
     },
     {
       "name": "implied: a timed-out member keeps only ViewChannel and ReadMessageHistory, server-wide",
@@ -309,7 +309,7 @@
       "name": "a timeout has ended at its end instant",
       "server": "plain", "now": 1000000,
       "member": { "user_id": 2, "roles": [40], "timeout_until": 1000000 },
-      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "UseVoiceActivity", "KickMembers", "ManageMessages", "MuteMembers", "ManageRoles"]
+      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "KickMembers", "ManageMessages", "MuteMembers", "ManageRoles"]
     },
     {
       "name": "a timeout still holds one millisecond before its end",
@@ -321,25 +321,25 @@
       "name": "implied: a new member loses the restricted bits and what depends on them",
       "server": "community", "now": 1000000,
       "member": { "user_id": 2, "roles": [20], "joined_at": 900000 },
-      "expect": ["ViewChannel", "ChangeNickname", "ReadMessageHistory", "AddReactions", "Connect", "UseVoiceActivity", "StreamCamera"]
+      "expect": ["ViewChannel", "ChangeNickname", "ReadMessageHistory", "AddReactions", "Connect", "StreamCamera"]
     },
     {
       "name": "the new-member period is over at exactly its length",
       "server": "community", "now": 1000000,
       "member": { "user_id": 2, "roles": [20], "joined_at": 400000 },
-      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "UseVoiceActivity", "StreamScreen", "StreamCamera", "MentionEveryone"]
+      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "StreamScreen", "StreamCamera", "MentionEveryone"]
     },
     {
       "name": "the new-member period still holds one millisecond before its end",
       "server": "community", "now": 1000000,
       "member": { "user_id": 2, "roles": [20], "joined_at": 400001 },
-      "expect": ["ViewChannel", "ChangeNickname", "ReadMessageHistory", "AddReactions", "Connect", "UseVoiceActivity", "StreamCamera"]
+      "expect": ["ViewChannel", "ChangeNickname", "ReadMessageHistory", "AddReactions", "Connect", "StreamCamera"]
     },
     {
       "name": "a join time in the future counts as a new member",
       "server": "community", "now": 1000000,
       "member": { "user_id": 2, "roles": [20], "joined_at": 1500000 },
-      "expect": ["ViewChannel", "ChangeNickname", "ReadMessageHistory", "AddReactions", "Connect", "UseVoiceActivity", "StreamCamera"]
+      "expect": ["ViewChannel", "ChangeNickname", "ReadMessageHistory", "AddReactions", "Connect", "StreamCamera"]
     },
     {
       "name": "an administrator is not restricted as a new member",
@@ -355,7 +355,7 @@
         { "role": 20, "allow": ["PrioritySpeaker"] },
         { "member": 2, "allow": ["Speak"] }
       ] },
-      "expect": ["ViewChannel", "ChangeNickname", "ReadMessageHistory", "AddReactions", "Connect", "UseVoiceActivity", "StreamCamera", "PrioritySpeaker"]
+      "expect": ["ViewChannel", "ChangeNickname", "ReadMessageHistory", "AddReactions", "Connect", "StreamCamera", "PrioritySpeaker"]
     },
     {
       "name": "a member without a role is restricted when a role is required",
@@ -373,7 +373,7 @@
       "name": "a member with a role is not restricted when a role is required",
       "server": "gated", "now": 1000000,
       "member": { "user_id": 2, "roles": [30] },
-      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "UseVoiceActivity"]
+      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak"]
     },
     {
       "name": "a restriction that removes ViewChannel hides every channel",
@@ -386,7 +386,7 @@
       "name": "a restriction that removes ViewChannel, server-wide: the other bits stay",
       "server": "lockdown", "now": 1000000,
       "member": { "user_id": 2, "roles": [], "joined_at": 900000 },
-      "expect": ["ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "UseVoiceActivity"]
+      "expect": ["ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak"]
     },
     {
       "name": "a temporary speak grant in a moderated channel",
@@ -395,7 +395,7 @@
       "channel": { "id": 100, "overwrites": [
         { "role": 10, "deny": ["Speak"] }
       ] },
-      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "UseVoiceActivity"]
+      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak"]
     },
     {
       "name": "a speak grant for another channel does nothing",
@@ -404,7 +404,7 @@
       "channel": { "id": 100, "overwrites": [
         { "role": 10, "deny": ["Speak"] }
       ] },
-      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "UseVoiceActivity"]
+      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect"]
     },
     {
       "name": "a member overwrite that denies Speak beats the speak grant",
@@ -414,7 +414,7 @@
         { "role": 10, "deny": ["Speak"] },
         { "member": 2, "deny": ["Speak"] }
       ] },
-      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "UseVoiceActivity"]
+      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect"]
     },
     {
       "name": "a speak grant does not help without Connect",
@@ -438,7 +438,7 @@
       "name": "a reserved bit is granted by a role",
       "server": "plain", "now": 1000000,
       "member": { "user_id": 2, "roles": [60] },
-      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "UseVoiceActivity", "#46"]
+      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "#46"]
     },
     {
       "name": "a reserved bit follows overwrites like a channel-scope bit",
@@ -448,7 +448,7 @@
         { "role": 10, "allow": ["#47"] },
         { "member": 2, "deny": ["#46"] }
       ] },
-      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "UseVoiceActivity", "#47"]
+      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "#47"]
     },
     {
       "name": "listing the everyone role among the member's roles does not lift its overwrite to the role level",
@@ -458,7 +458,7 @@
         { "role": 10, "allow": ["PinMessages"] },
         { "role": 30, "deny": ["PinMessages"] }
       ] },
-      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak", "UseVoiceActivity"]
+      "expect": ["ViewChannel", "ChangeNickname", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks", "AddReactions", "Connect", "Speak"]
     }
   ]
 }

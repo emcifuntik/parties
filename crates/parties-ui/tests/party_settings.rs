@@ -110,7 +110,7 @@ fn overview_sits_where_the_design_draws_it() {
 
     assert_eq!(shell.text("party-address"), "night.example.org:7800");
     assert_eq!(shell.text("party-fingerprint"), "71:08:BB:6E:20:91:4F:3A");
-    assert_eq!(shell.text("party-description-count"), "67 / 240");
+    assert_eq!(shell.text("party-description-count"), "67 / 1024");
 
     // The used share of the storage is drawn on its bar.
     let bar = shell.bounds("party-storage-bar");
@@ -156,13 +156,13 @@ fn a_description_over_the_limit_is_counted_and_cut_when_committed() {
     let long = "x".repeat(PartyAdmin::DESCRIPTION_MAX + 10);
     shell.model.admin_texts().description.set(long);
     shell.pass();
-    assert_eq!(shell.text("party-description-count"), "250 / 240");
+    assert_eq!(shell.text("party-description-count"), "1034 / 1024");
 
     shell
         .model
         .dispatch(Command::Admin(AdminCommand::CommitPartyProfile));
     shell.pass();
-    assert_eq!(shell.text("party-description-count"), "240 / 240");
+    assert_eq!(shell.text("party-description-count"), "1024 / 1024");
 }
 
 // --- Roles ---
@@ -637,7 +637,14 @@ fn a_code_is_revoked_and_a_new_one_is_created() {
     shell.click("code-7-revoke");
     assert!(!shell.exists("new-code"));
 
+    // A new code is asked about first: nothing is made until "Create
+    // code".
     shell.click("codes-create");
+    let asked = codes(&shell);
+    assert_eq!(asked.codes.len(), 7);
+    assert!(asked.created.as_ref().is_some_and(|code| !code.is_made()));
+    assert!(shell.exists("new-code-make") && !shell.exists("new-code-line-0"));
+    shell.click("new-code-make");
     let now = codes(&shell);
     assert_eq!(now.codes.len(), 8);
     assert_eq!(now.codes[0].id, 8);
@@ -726,10 +733,10 @@ fn the_channels_page_shows_the_overrides_of_the_room_in_the_editor() {
     assert!(shell.has_class("override-role-5", "current"));
     assert_eq!(
         shell.text("override-count"),
-        "5 of 18 overridden for everyone"
+        "5 of 13 overridden for everyone"
     );
     assert!(shell.has_class("override-connect-allow", "current"));
-    assert!(shell.has_class("override-usevoiceactivity-deny", "current"));
+    assert!(shell.has_class("override-streamcamera-deny", "current"));
     assert!(shell.has_class("override-viewchannel-inherit", "current"));
 }
 
@@ -741,12 +748,12 @@ fn an_override_takes_one_of_three_states() {
     assert!(!shell.has_class("override-connect-allow", "current"));
     assert_eq!(
         shell.text("override-count"),
-        "5 of 18 overridden for everyone"
+        "5 of 13 overridden for everyone"
     );
     shell.click("override-viewchannel-allow");
     assert_eq!(
         shell.text("override-count"),
-        "6 of 18 overridden for everyone"
+        "6 of 13 overridden for everyone"
     );
     shell.click("override-connect-inherit");
     let current = *channel_settings(&shell).current().unwrap();
@@ -764,7 +771,7 @@ fn the_overrides_are_shown_role_by_role() {
     assert!(shell.has_class("override-role-3", "current"));
     assert_eq!(
         shell.text("override-count"),
-        "2 of 18 overridden for Moderator"
+        "2 of 13 overridden for Moderator"
     );
     assert!(shell.has_class("override-mutemembers-allow", "current"));
 
@@ -774,7 +781,7 @@ fn the_overrides_are_shown_role_by_role() {
     shell.click("override-add-role");
     shell.click("pick-row-2");
     assert!(shell.has_class("override-role-2", "current"));
-    assert_eq!(shell.text("override-count"), "0 of 18 overridden for Admin");
+    assert_eq!(shell.text("override-count"), "0 of 13 overridden for Admin");
     assert!(
         !shell.exists("override-add-role"),
         "every role has overrides now"
@@ -795,14 +802,14 @@ fn another_channel_comes_into_the_editor_with_its_own_overrides() {
     assert!(!shell.exists("override-connect"));
     assert_eq!(
         shell.text("override-count"),
-        "0 of 13 overridden for everyone"
+        "0 of 11 overridden for everyone"
     );
 
     // The room keeps what was set for it.
     shell.click("admin-room-1");
     assert_eq!(
         shell.text("override-count"),
-        "6 of 18 overridden for everyone"
+        "6 of 13 overridden for everyone"
     );
     assert!(shell.has_class("override-viewchannel-deny", "current"));
 }

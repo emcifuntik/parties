@@ -315,8 +315,40 @@ fn card(
             .push(if muted { mute.class("on") } else { mute }, BUTTON);
     }
 
-    if card.can_moderate && !card.is_self {
+    // Only what the user may do to this member: nothing to the owner or to
+    // anybody of the same rank or higher.
+    let actions = card.actions;
+    if actions.moderates() && !card.is_self {
         let server_muted = card.server_muted;
+        let mut buttons = Row::new().width(FILL).height(BUTTON).spacing(8.0);
+        if actions.mute {
+            buttons = buttons.child(
+                action(
+                    tokens,
+                    "profile-card-server-mute",
+                    Icon::MicOff,
+                    if server_muted {
+                        "Unmute"
+                    } else {
+                        "Server mute"
+                    },
+                    false,
+                )
+                .on_click(model.admin(AdminCommand::SetServerMute(user, !server_muted))),
+            );
+        }
+        if actions.kick {
+            buttons = buttons.child(
+                action(tokens, "profile-card-kick", Icon::Kick, "Kick", true)
+                    .on_click(model.admin(AdminCommand::KickMember(user))),
+            );
+        }
+        if actions.ban {
+            buttons = buttons.child(
+                action(tokens, "profile-card-ban", Icon::Ban, "Ban", true)
+                    .on_click(model.admin(AdminCommand::BanMember(user))),
+            );
+        }
         content = rule(content, tokens, 15.0, 14.0)
             .push(
                 Row::new()
@@ -326,35 +358,7 @@ fn card(
                 16.0,
             )
             .gap(7.0)
-            .push(
-                Row::new()
-                    .width(FILL)
-                    .height(BUTTON)
-                    .spacing(8.0)
-                    .child(
-                        action(
-                            tokens,
-                            "profile-card-server-mute",
-                            Icon::MicOff,
-                            if server_muted {
-                                "Unmute"
-                            } else {
-                                "Server mute"
-                            },
-                            false,
-                        )
-                        .on_click(model.admin(AdminCommand::SetServerMute(user, !server_muted))),
-                    )
-                    .child(
-                        action(tokens, "profile-card-kick", Icon::Kick, "Kick", true)
-                            .on_click(model.admin(AdminCommand::KickMember(user))),
-                    )
-                    .child(
-                        action(tokens, "profile-card-ban", Icon::Ban, "Ban", true)
-                            .on_click(model.admin(AdminCommand::BanMember(user))),
-                    ),
-                BUTTON,
-            );
+            .push(buttons, BUTTON);
     }
 
     let (column, height) = content.finish();

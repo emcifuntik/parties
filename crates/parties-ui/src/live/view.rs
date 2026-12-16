@@ -269,6 +269,8 @@ pub struct ViewState {
     pub open_menu: Option<VoiceBlockMenu>,
     pub party_menu_open: bool,
     pub channel_menu: Option<AdminChannel>,
+    /// The party of Home whose card has its menu open.
+    pub home_menu: Option<u64>,
     /// The member whose card is open.
     pub profile_card: Option<u64>,
     /// The text in Home's join code field.
@@ -468,16 +470,21 @@ pub struct PartyPages {
     /// has arrived.
     pub members_after: Option<u64>,
     pub members_loaded: bool,
+    /// The party refused the list: the user may not see it.
+    pub members_refused: bool,
     /// Newest first.
     pub codes: Vec<v2::JoinCode>,
     pub codes_loaded: bool,
+    pub codes_refused: bool,
     /// Newest first.
     pub bans: Vec<v2::Ban>,
     pub bans_loaded: bool,
+    pub bans_refused: bool,
     /// Newest first.
     pub audit: Vec<v2::AuditEntry>,
     pub audit_has_older: bool,
     pub audit_loaded: bool,
+    pub audit_refused: bool,
     pub stats: Option<v2::FetchServerStatsResult>,
     /// The small numbers the window's rows are known by, for rows whose
     /// identifier does not fit the model's `u32`: join codes and bans.
@@ -582,6 +589,7 @@ impl ViewState {
             open_menu: None,
             party_menu_open: false,
             channel_menu: None,
+            home_menu: None,
             profile_card: None,
             home_join_code: String::new(),
             join: None,
@@ -673,6 +681,7 @@ impl ViewState {
         self.open_list = None;
         self.party_menu_open = false;
         self.channel_menu = None;
+        self.home_menu = None;
         self.profile_card = None;
         self.message_menu = None;
     }
@@ -814,6 +823,9 @@ impl ViewState {
         if seen.channel_menu_open && !now.channel_menu_open {
             self.channel_menu = None;
         }
+        if seen.home_menu_open && !now.home_menu_open {
+            self.home_menu = None;
+        }
         if seen.member_menu_open && !now.member_menu_open {
             self.admin.member_menu = None;
         }
@@ -901,6 +913,7 @@ pub struct Owned {
     pub open_menu: Option<VoiceBlockMenu>,
     pub party_menu_open: bool,
     pub channel_menu_open: bool,
+    pub home_menu_open: bool,
     pub member_menu_open: bool,
     pub list_open: bool,
     pub message_menu_open: bool,
@@ -946,6 +959,7 @@ impl Owned {
             open_menu: state.open_menu,
             party_menu_open: state.party_menu_open,
             channel_menu_open: state.channel_menu.is_some(),
+            home_menu_open: state.home_menu.is_some(),
             member_menu_open: state.party_admin.members.menu.is_some(),
             list_open: state.open_list.is_some(),
             message_menu_open: state.chat.menu.is_some(),

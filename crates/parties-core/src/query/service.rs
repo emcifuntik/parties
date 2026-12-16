@@ -17,8 +17,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use parties_identity::PublicKey;
 use parties_store::{PartyAddress, PartyId};
+use parties_transport::QueryKey;
 use tokio::sync::{Semaphore, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::Instant;
@@ -27,6 +27,7 @@ use super::ask::ask;
 use super::schedule::{Schedule, Target};
 use super::{QueryCounters, QueryFailure, QueryPolicy, QueryState, Reach, ServerAnswer};
 use crate::engine::Shared;
+use crate::error::NamedKey;
 use crate::limits::MAX_QUERIES_IN_FLIGHT;
 
 /// The shortest period the task works with, whatever the policy says: a
@@ -126,12 +127,13 @@ impl QueryService {
     }
 
     /// One query for an address the user named. The pin of a saved party
-    /// at that address is the key the answer is verified with; `key` is
-    /// for an address nothing is saved for.
+    /// at that address is the key the answer is verified with; `key` (a
+    /// whole key, or the hash of a join code) is for an address nothing is
+    /// saved for.
     pub(crate) async fn lookup(
         shared: &Arc<Shared>,
         address: PartyAddress,
-        key: Option<PublicKey>,
+        key: Option<NamedKey>,
     ) -> Result<ServerAnswer, QueryFailure> {
         if *shared.shutdown().borrow() {
             return Err(QueryFailure::Stopped);
@@ -150,7 +152,7 @@ impl QueryService {
                 .await
                 .ok_or(QueryFailure::Stopped)?
         };
-        let key = pinned.or(key);
+        let key = pinned.map(NamedKey::Key).or(key);
         // The query opens a socket, so it runs on the engine's runtime,
         // whichever runtime asks; and it ends with the caller.
         let engine = Arc::clone(shared);
@@ -165,7 +167,11 @@ impl QueryService {
                 &engine.config.queries,
                 &engine.config.resolver,
                 &address,
-                key.as_ref(),
+                match &key {
+                    None => QueryKey::Unknown,
+                    Some(NamedKey::Key(key)) => QueryKey::Pinned(key),
+                    Some(NamedKey::Hash(hash)) => QueryKey::Hash(hash),
+                },
                 place,
                 service,
             )
@@ -301,7 +307,7 @@ async fn poll(shared: Arc<Shared>) {
                         &policy,
                         &engine.config.resolver,
                         &due.target.address,
-                        Some(&due.target.key),
+                        QueryKey::Pinned(&due.target.key),
                         place,
                         service,
                     )

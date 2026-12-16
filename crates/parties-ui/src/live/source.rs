@@ -42,11 +42,14 @@ use parties_identity::{Fingerprint, PublicKey};
 use parties_perm::{Permissions, RoleLimits};
 use parties_proto::v2::{self, ChannelKind};
 use parties_store::{
-    KeyHome, PartyAddress, PartyIcon as StoredIcon, Settings, Store, StoreError, Timestamp,
+    KeyHome, Keystore, PartyAddress, PartyIcon as StoredIcon, Settings, Store, StoreError,
+    Timestamp,
 };
 
 use super::diagnostics::DiagnosticsData;
-use crate::model::{Avatar, KeyEntry, KeyKind, KeyStorage, PartyIcon, Picture};
+use crate::model::{
+    Avatar, KeyEntry, KeyKind, KeyStorage, MemberActions, PartyIcon, PartySettingsPage, Picture,
+};
 
 /// The profile pictures the engine has handed out, by their hash.
 pub type Pictures = Arc<BTreeMap<PictureHash, Picture>>;
@@ -728,6 +731,76 @@ impl PartyData {
             || (self.owner_id != 0 && self.owner_id == self.user_id)
     }
 
+    /// Whether the user is the owner of the party.
+    pub fn owned(&self) -> bool {
+        self.owner_id != 0 && self.owner_id == self.user_id
+    }
+
+    /// The rank of a member among those who are not the owner: the highest
+    /// position among their roles, 0 with only `everyone`.
+    fn rank(&self, member: Option<&v2::Member>) -> u32 {
+        member
+            .and_then(|member| self.top_role(member))
+            .map_or(0, |role| role.position)
+    }
+
+    /// Whether the user outranks `member` (rules H1, H5 and H7 of the
+    /// permissions): nobody outranks the owner or themselves, the owner
+    /// outranks everybody else, and anybody else needs a strictly higher
+    /// rank. Administrators are bound by it too.
+    pub fn outranks(&self, member: &v2::Member) -> bool {
+        if member.user_id == self.owner_id || member.user_id == self.user_id {
+            return false;
+        }
+        self.owned() || self.rank(self.member(self.user_id)) > self.rank(Some(member))
+    }
+
+    /// What the user may do to `member`, as far as the session can tell:
+    /// to themselves, change their own nickname; to anybody they outrank,
+    /// what their permissions allow. The party checks again.
+    pub fn actions_on(&self, member: &v2::Member) -> MemberActions {
+        if member.user_id == self.user_id {
+            return MemberActions {
+                nickname: self.may(Permissions::CHANGE_NICKNAME),
+                ..MemberActions::default()
+            };
+        }
+        let below = self.outranks(member);
+        MemberActions {
+            roles: below && self.may(Permissions::MANAGE_ROLES),
+            nickname: below && self.may(Permissions::MANAGE_NICKNAMES),
+            mute: below && self.may(Permissions::MUTE_MEMBERS),
+            kick: below && self.may(Permissions::KICK_MEMBERS),
+            ban: below && self.may(Permissions::BAN_MEMBERS),
+        }
+    }
+
+    /// The pages of the party settings the user may open: each needs the
+    /// permission its changes need, or its list does.
+    pub fn settings_pages(&self) -> Vec<PartySettingsPage> {
+        let needs = |page: PartySettingsPage| match page {
+            PartySettingsPage::Overview => Permissions::MANAGE_SERVER,
+            PartySettingsPage::Channels => {
+                Permissions::MANAGE_CHANNELS.union(Permissions::MANAGE_ROLES)
+            }
+            PartySettingsPage::Roles => Permissions::MANAGE_ROLES,
+            PartySettingsPage::Members => Permissions::MANAGE_ROLES
+                .union(Permissions::MANAGE_NICKNAMES)
+                .union(Permissions::MUTE_MEMBERS)
+                .union(Permissions::KICK_MEMBERS)
+                .union(Permissions::BAN_MEMBERS),
+            PartySettingsPage::JoinCodes => {
+                Permissions::CREATE_JOIN_CODES.union(Permissions::MANAGE_JOIN_CODES)
+            }
+            PartySettingsPage::Bans => Permissions::BAN_MEMBERS,
+            PartySettingsPage::AuditLog => Permissions::VIEW_AUDIT_LOG,
+        };
+        PartySettingsPage::ALL
+            .into_iter()
+            .filter(|page| needs(*page).iter().any(|permission| self.may(permission)))
+            .collect()
+    }
+
     /// The roles in the order the role list shows them: highest position
     /// first, `everyone` last.
     pub fn roles_by_rank(&self) -> Vec<&v2::Role> {
@@ -786,14 +859,20 @@ impl ClientData {
         }
     }
 
-    /// Reads the rows.
+    /// Reads the rows, and whether `keystore` has the key of the identity.
     ///
     /// # Errors
     ///
     /// A [`StoreError`] when a row cannot be read.
-    pub fn load(store: &Store) -> Result<Self, StoreError> {
+    pub fn load(store: &Store, keystore: &dyn Keystore) -> Result<Self, StoreError> {
         let identity = store.identity()?.map(|identity| IdentityData {
             fingerprint: identity.primary.fingerprint(),
+            // Only a key of this device is brought back by its phrase.
+            secret_missing: identity.primary.home == KeyHome::Device
+                && matches!(
+                    store.secret(keystore, identity.primary.id),
+                    Err(StoreError::SecretMissing)
+                ),
             storage: match identity.primary.home {
                 KeyHome::Device => KeyStorage::Device,
                 KeyHome::Passkey => KeyStorage::Passkey,
@@ -870,6 +949,8 @@ pub struct IdentityData {
     /// The fingerprint of the key the client signs in with; `None` for a
     /// key whose fingerprint this version cannot compute (a hardware key).
     pub fingerprint: Option<Fingerprint>,
+    /// The key lives on this device and the keystore has no entry for it.
+    pub secret_missing: bool,
     pub storage: KeyStorage,
     /// The passkeys and hardware keys of the identity.
     pub keys: Vec<StoredKey>,

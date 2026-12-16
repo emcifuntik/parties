@@ -185,6 +185,12 @@ impl World {
 
     fn removal(&self, user: UserId) -> Result<Removal, Reject> {
         let member = self.moderated(user)?;
+        Ok(self.removal_of(member))
+    }
+
+    /// What removing `member` takes with it, whoever removes them.
+    fn removal_of(&self, member: MemberState) -> Removal {
+        let user = member.id;
         let target = parties_perm::OverwriteTarget::Member(user);
         let channels = self
             .d
@@ -210,12 +216,12 @@ impl World {
             .filter(|upload| upload.uploader == user)
             .map(|upload| upload.id)
             .collect();
-        Ok(Removal {
+        Removal {
             member,
             channels,
             picture,
             uploads,
-        })
+        }
     }
 
     fn write_removal(tx: &Tx<'_>, removal: &Removal) -> Result<(), StorageError> {
@@ -258,7 +264,9 @@ impl World {
         }
         let code = match kind {
             v2::RemovalKind::Banned => CloseCode::Banned,
-            v2::RemovalKind::Kicked | v2::RemovalKind::Unspecified => CloseCode::Kicked,
+            v2::RemovalKind::Kicked | v2::RemovalKind::Left | v2::RemovalKind::Unspecified => {
+                CloseCode::Kicked
+            }
         };
         for session in self.sessions_of(user) {
             self.close_session(session, code);
@@ -330,6 +338,55 @@ impl World {
             .host_reason(reason)
             .and_then(|reason| self.do_kick(None, user, &reason));
         (result.map_err(HostError::from), self.finish())
+    }
+
+    // ------------------------------------------------------------------
+    // Leaving
+    // ------------------------------------------------------------------
+
+    /// `LeaveServer`: the member ends their own membership, as a kick ends
+    /// it. The owner cannot leave while they are the owner.
+    pub(super) fn leave_server(
+        &mut self,
+        auth: &Authorized,
+        reason: &str,
+    ) -> Result<Reply, Reject> {
+        let user = auth.user();
+        if self.d.owner == Some(user) {
+            return Err(Reject::precondition(
+                "the owner cannot leave; give the ownership to someone else first",
+            ));
+        }
+        let member = self
+            .d
+            .members
+            .get(&user)
+            .cloned()
+            .ok_or_else(Reject::not_found)?;
+        let removal = self.removal_of(member);
+        let entry = self.audit_entry(
+            Some(user),
+            AuditAction::MemberLeft,
+            AuditTarget::Member(user),
+            AuditChanges::new(),
+            reason,
+        );
+        let (revoked, revocations) = self.revoked_codes_of(Some(user), user, reason);
+        self.persist(|tx| {
+            Self::write_removal(tx, &removal)?;
+            tx.audit(&entry)?;
+            for code in &revoked {
+                tx.put_join_code(code)?;
+            }
+            revocations.iter().try_for_each(|entry| tx.audit(entry))
+        })?;
+        self.apply_removal(removal, v2::RemovalKind::Left, reason, None);
+        for code in revoked {
+            let id = code.id;
+            self.d.join_codes.insert(id, code);
+            self.emit_join_code(id);
+        }
+        Ok(Reply::Empty)
     }
 
     /// The reason of a call of the host, under the rule of every reason.

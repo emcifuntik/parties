@@ -9,9 +9,10 @@ use super::super::text;
 use super::super::view::ViewState;
 use super::{capacity, locked, online_count, video};
 use crate::model::{
-    AdminChannel, Avatar, CameraMenu, ChannelId, Member, MemberGroup, MemberKey, MemberList,
-    PartyHeader, PartyIcon, Presence, ProfileCard, RoleId, RoomActivity, RoomId, RoomMember,
-    RoomRef, SelfState, SharePicker, StreamSource, StreamView, TextChannel, UserId, VoiceRoom,
+    Access, AdminChannel, Avatar, CameraMenu, ChannelId, Member, MemberGroup, MemberKey,
+    MemberList, PartyHeader, PartyIcon, PartySettingsPage, Presence, ProfileCard, RoleId,
+    RoomActivity, RoomId, RoomMember, RoomRef, SelfState, SharePicker, StreamSource, StreamView,
+    TextChannel, UserId, VoiceRoom,
 };
 
 /// The presence a member's record carries. A value this version does not
@@ -72,9 +73,39 @@ impl<'a> PartyView<'a> {
                 .party(self.party)
                 .map_or(PartyIcon::Server, |record| record.icon),
             locked: locked(data),
-            owned: data.owner_id != 0 && data.owner_id == data.user_id,
+            owned: data.owned(),
+            access: self.access(),
             online: online_count(data),
             capacity: capacity(data),
+        }
+    }
+
+    /// What the user may see and do in the settings, and which lists the
+    /// party refused.
+    fn access(&self) -> Access {
+        let data = self.data;
+        let refused = self
+            .view
+            .admin
+            .pages
+            .get(&self.party)
+            .map(|pages| {
+                [
+                    (pages.members_refused, PartySettingsPage::Members),
+                    (pages.codes_refused, PartySettingsPage::JoinCodes),
+                    (pages.bans_refused, PartySettingsPage::Bans),
+                    (pages.audit_refused, PartySettingsPage::AuditLog),
+                ]
+                .into_iter()
+                .filter_map(|(refused, page)| refused.then_some(page))
+                .collect()
+            })
+            .unwrap_or_default();
+        Access {
+            pages: data.settings_pages(),
+            create_codes: data.may(Permissions::CREATE_JOIN_CODES),
+            manage_channels: data.may(Permissions::MANAGE_CHANNELS),
+            refused,
         }
     }
 
@@ -395,17 +426,6 @@ impl<'a> PartyView<'a> {
         )
     }
 
-    /// Whether the user may mute, kick or ban this member, as far as the
-    /// client can tell: the server's gate is the rule.
-    fn can_moderate(&self, member: &v2::Member) -> bool {
-        let data = self.data;
-        member.user_id != data.user_id
-            && member.user_id != data.owner_id
-            && (data.may(Permissions::KICK_MEMBERS)
-                || data.may(Permissions::BAN_MEMBERS)
-                || data.may(Permissions::MUTE_MEMBERS))
-    }
-
     /// The card of a member the session mirrors.
     pub fn profile_card(&self, user: u64) -> Option<ProfileCard> {
         let data = self.data;
@@ -441,7 +461,7 @@ impl<'a> PartyView<'a> {
             volume,
             muted_for_me,
             server_muted: member.server_muted,
-            can_moderate: self.can_moderate(member),
+            actions: data.actions_on(member),
         })
     }
 }

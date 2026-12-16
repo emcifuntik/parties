@@ -147,17 +147,28 @@ pub fn connect_error_text(error: &ConnectError) -> String {
 pub fn disconnect_text(party: &str, reason: &DisconnectReason) -> String {
     match reason {
         DisconnectReason::Local => format!("Disconnected from {party}."),
-        DisconnectReason::Removed(removal) => match removal.kind {
-            RemovalKind::Kicked => format!("You were removed from {party}."),
-            RemovalKind::Banned if removal.ban_expires_at_ms == 0 => {
-                format!("You were banned from {party}.")
+        DisconnectReason::Removed(removal) => {
+            let said = match removal.kind {
+                RemovalKind::Kicked => format!("You were removed from {party}."),
+                RemovalKind::Banned if removal.ban_expires_at_ms == 0 => {
+                    format!("You were banned from {party}.")
+                }
+                RemovalKind::Banned => format!(
+                    "You were banned from {party} until {}.",
+                    date(i64::try_from(removal.ban_expires_at_ms).unwrap_or(i64::MAX))
+                ),
+                RemovalKind::Left => return format!("You left {party}."),
+                RemovalKind::Other => format!("{party} ended your membership."),
+            };
+            // The moderator's reason; the server checked that it is one
+            // line of plain text.
+            let reason = removal.reason.trim();
+            if reason.is_empty() {
+                said
+            } else {
+                format!("{said} Reason: {reason}")
             }
-            RemovalKind::Banned => format!(
-                "You were banned from {party} until {}.",
-                date(i64::try_from(removal.ban_expires_at_ms).unwrap_or(i64::MAX))
-            ),
-            RemovalKind::Other => format!("{party} ended your membership."),
-        },
+        }
         DisconnectReason::Closed(code) => match code {
             CloseCode::Kicked => format!("You were removed from {party}."),
             CloseCode::Banned => format!("You were banned from {party}."),

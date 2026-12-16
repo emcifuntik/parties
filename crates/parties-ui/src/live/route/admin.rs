@@ -634,13 +634,27 @@ pub(super) fn route(
             view.admin.code_filter = filter;
             Vec::new()
         }
-        AdminCommand::CreateJoinCode => vec![ask(
-            party,
-            session,
-            PartyRequest::CreateJoinCode(v2::CreateJoinCode::default()),
-            "create a join code",
-            Then::ShowCodeOnPage,
-        )],
+        // The panel asks what the code is to be; nothing is made yet.
+        AdminCommand::CreateJoinCode => {
+            view.admin.created = Some(super::new_code(data));
+            Vec::new()
+        }
+        // One request makes it. The panel shows the code once the party
+        // made it.
+        AdminCommand::MakeJoinCode => match view.admin.created.take() {
+            Some(code) if !code.is_made() => {
+                vec![super::make_code(
+                    party,
+                    session,
+                    &code,
+                    Then::ShowCodeOnPage,
+                )]
+            }
+            other => {
+                view.admin.created = other;
+                Vec::new()
+            }
+        },
         AdminCommand::RevokeJoinCode(handle) => {
             let Some(id) = view
                 .admin

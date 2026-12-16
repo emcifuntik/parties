@@ -31,7 +31,7 @@
 //!   overview, channels, roles, members, join-codes, bans or audit-log, each
 //!   as its frame of the design draws it.
 //! - `--menu stream|presence`: start with that menu open above the voice block.
-//! - `--open party-menu|channel-menu|profile|create-room|create-channel|rename|join-code|kick`:
+//! - `--open party-menu|channel-menu|profile|create-room|create-channel|rename|join-code-ask|join-code|kick`:
 //!   start with the menu of the party or of a channel open, with the card
 //!   of a member, or with one of the small dialogs: a new voice room, a new text channel, a new name for a room,
 //!   the join code the menu creates, the question before a kick.
@@ -590,7 +590,12 @@ fn open_at_start(model: &ShellModel, what: &str) {
         "rename" => model.dispatch(Command::AskRenameChannel(AdminChannel::Voice(
             ROOM_LATE_NIGHT,
         ))),
-        "join-code" => model.dispatch(Command::CreatePartyJoinCode),
+        // The dialog that asks about a new code, and the code it made.
+        "join-code-ask" => model.dispatch(Command::CreatePartyJoinCode),
+        "join-code" => {
+            model.dispatch(Command::CreatePartyJoinCode);
+            model.dispatch(Command::AcceptPrompt);
+        }
         "profile" => model.dispatch(Command::ToggleProfileCard(UserId(2))),
         "channel-menu" => model.dispatch(Command::OpenChannelMenu(AdminChannel::Voice(
             ROOM_LATE_NIGHT,
@@ -652,7 +657,7 @@ fn open_at_start(model: &ShellModel, what: &str) {
             }
         }
         other => usage(&format!(
-            "unknown --open {other}: use party-menu, channel-menu, profile, create-room, create-channel, rename, join-code, kick, crop, phrase, qr, list, pick-holder, pick-roles, nickname, message-menu, pinned, search, reply, diagnostics, share-diagnostics, overlay or key-<name>"
+            "unknown --open {other}: use party-menu, channel-menu, profile, create-room, create-channel, rename, join-code-ask, join-code, kick, crop, phrase, qr, list, pick-holder, pick-roles, nickname, message-menu, pinned, search, reply, diagnostics, share-diagnostics, overlay or key-<name>"
         )),
     }
 }

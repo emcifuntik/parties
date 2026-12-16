@@ -37,9 +37,9 @@ mod reference {
     const SPEAK: u64 = 1 << 33;
     const ADMINISTRATOR: u64 = 1 << 62;
     /// Bits 32 to 45.
-    const VOICE_AND_VIDEO: u64 = 0x3FFF << 32;
-    /// Bits 3, 4, 6 to 13 and 62.
-    pub const SERVER_SCOPE: u64 = 0x4000_0000_0000_3FD8;
+    const VOICE_AND_VIDEO: u64 = 0x3FFB << 32;
+    /// Bits 3 to 13 and 62.
+    pub const SERVER_SCOPE: u64 = 0x4000_0000_0000_3FF8;
 
     fn overwrite_for(channel: &Channel, target: OverwriteTarget) -> Option<(u64, u64)> {
         channel

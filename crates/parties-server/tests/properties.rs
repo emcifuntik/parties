@@ -101,6 +101,7 @@ enum Request {
     UnlinkKey {
         spare: u8,
     },
+    LeaveServer,
     JoinVoice {
         channel: u8,
         muted: bool,
@@ -385,12 +386,15 @@ fn target() -> impl Strategy<Value = Target> {
 
 fn request() -> impl Strategy<Value = Request> {
     let session = prop_oneof![
-        any::<bool>().prop_map(|valid| Request::UpdateProfile { valid }),
-        (0u8..6).prop_map(Request::SetPresence),
-        Just(Request::ListKeys),
-        (0u8..3, prop::bool::weighted(0.8))
+        8 => any::<bool>().prop_map(|valid| Request::UpdateProfile { valid }),
+        8 => (0u8..6).prop_map(Request::SetPresence),
+        8 => Just(Request::ListKeys),
+        8 => (0u8..3, prop::bool::weighted(0.8))
             .prop_map(|(spare, valid)| Request::LinkKey { spare, valid }),
-        (0u8..3).prop_map(|spare| Request::UnlinkKey { spare }),
+        8 => (0u8..3).prop_map(|spare| Request::UnlinkKey { spare }),
+        // Rare: the owner is refused, and anybody else is gone until a
+        // login brings a new member in.
+        1 => Just(Request::LeaveServer),
     ];
     let voice = prop_oneof![
         4 => (any::<u8>(), prop::bool::weighted(0.2), prop::bool::weighted(0.2))
@@ -903,6 +907,7 @@ impl Run {
                     }),
                 })
             }
+            Request::LeaveServer => Body::LeaveServer(v2::LeaveServer {}),
             Request::JoinVoice {
                 channel,
                 muted,
@@ -1142,7 +1147,7 @@ impl Run {
                         update.default_channel_id =
                             Some(self.channel(base_revision.to_le_bytes()[0]))
                     }
-                    7 => update.afk_channel_id = Some(self.channel(base_revision.to_le_bytes()[0])),
+                    7 => update.default_channel_id = Some(0),
                     8 => {
                         update.limit_caps = Some(v2::LimitCaps {
                             max_published_video_tracks: Some(1),

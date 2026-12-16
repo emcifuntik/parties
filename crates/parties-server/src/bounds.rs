@@ -52,9 +52,6 @@ pub const MAX_COLOR: u32 = 0x00FF_FFFF;
 /// The longest slow mode of a channel, in seconds: six hours.
 pub const MAX_SLOW_MODE_SECONDS: u32 = 6 * 60 * 60;
 
-/// The longest AFK timeout, in seconds: one day.
-pub const MAX_AFK_TIMEOUT_SECONDS: u32 = 24 * 60 * 60;
-
 /// The longest new-member period, in milliseconds: thirty days.
 pub const MAX_NEW_MEMBER_PERIOD_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 
@@ -101,9 +98,6 @@ pub const PRESENCE_OFFLINE_GRACE_MS: u64 = 5000;
 /// How many speakers are forwarded at once in a large voice channel on a new
 /// server (`docs/rust-rewrite/06-server-design.md` section 1).
 pub const DEFAULT_SPEAKER_LIMIT: u32 = 8;
-
-/// The AFK timeout of a new server, in seconds.
-pub const DEFAULT_AFK_TIMEOUT_SECONDS: u32 = 600;
 
 /// How long a write waits for the lock of the database file when another
 /// process holds it, in milliseconds. The world is the only writer of its

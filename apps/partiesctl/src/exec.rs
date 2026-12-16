@@ -216,6 +216,8 @@ impl Run<'_> {
                 user_limit: new.user_limit,
                 limit_caps: (!new.caps.is_empty()).then(|| caps_of(None, &new.caps)),
                 slow_mode_seconds: new.slow_mode,
+                // Overwrites are set afterwards, with `overwrite set`.
+                overwrites: Vec::new(),
             })
             .await?;
         Ok(Output::Channel(Box::new(channel)))

@@ -138,6 +138,9 @@ enum RemovalKind {
   REMOVAL_KIND_KICKED = 1;
   // The member was banned; the close code `BANNED` follows.
   REMOVAL_KIND_BANNED = 2;
+  // The member left by themself with `LeaveServer`; the close code `KICKED`
+  // follows.
+  REMOVAL_KIND_LEFT = 3;
 }
 
 // The receiving member was removed from the server. Sent to each of their

@@ -4,11 +4,11 @@
 
 use parties_core::video::Codec;
 use parties_core::{
-    AudioSettings, ChatError, ChatMessage, KeyChange, LeaveCause, PictureHash, RequestError,
-    ServerAnswer, ShareEnd, ShareKind as VideoKind, ShareSettings, ShareSource, ShareTargets,
-    TransferError, VideoError,
+    AudioSettings, ChatError, ChatMessage, KeyChange, LeaveCause, NamedKey, PictureHash,
+    RequestError, ServerAnswer, ShareEnd, ShareKind as VideoKind, ShareSettings, ShareSource,
+    ShareTargets, TransferError, VideoError,
 };
-use parties_identity::PublicKey;
+use parties_identity::{Fingerprint, KeyHash, PublicKey};
 use parties_proto::v2;
 use parties_store::{PartyAddress, Settings};
 
@@ -29,8 +29,13 @@ pub enum Effect {
     Reconnect { session: SessionKey },
     /// Disconnect a session and remove it from the engine.
     Disconnect { session: SessionKey },
-    /// Disconnect from a party and take its record out of the list.
-    LeaveParty {
+    /// Ask the party to end the user's membership (`LeaveServer`); once it
+    /// has, disconnect and take the party's record out of the list. A
+    /// refusal leaves both as they are.
+    LeaveParty { party: u64, session: SessionKey },
+    /// Disconnect from a party and take its record out of the list. Nothing
+    /// is sent to the party: the membership stays.
+    ForgetParty {
         party: u64,
         session: Option<SessionKey>,
     },
@@ -74,8 +79,19 @@ pub enum Effect {
     SaveLastChannel { party: u64, channel: u64 },
     /// Make an identity on this device, with a new recovery phrase.
     CreateIdentity { name: String },
-    /// Bring an identity back from its recovery phrase.
+    /// Read a recovery phrase as a key, to show its fingerprint. Nothing
+    /// is stored.
+    CheckPhrase { phrase: String },
+    /// Bring an identity back from its recovery phrase, after the user
+    /// saw the fingerprint of its key.
     RestoreIdentity { phrase: String },
+    /// Put the key of the identity on record back into this device's
+    /// keystore from its recovery phrase. The phrase of another key is
+    /// refused.
+    RestoreSecret { phrase: String },
+    /// Remove the identity from this device: "Use another identity". The
+    /// sessions end first.
+    RemoveIdentity,
     /// Put a text on the clipboard, and say so with `said` once it is
     /// there. Nothing happens when the shell gave the core no clipboard.
     Copy { text: String, said: String },
@@ -205,6 +221,10 @@ pub struct JoinTarget {
     pub code: String,
     /// The name the user wants in this party.
     pub name: Option<String>,
+    /// The user chose the key the code names over the key this device
+    /// trusts for the party at its address: "Trust the new key". The pin
+    /// is replaced once the server proved the code's key.
+    pub new_key: bool,
 }
 
 /// The join code stays out of logs and test output.
@@ -212,6 +232,7 @@ impl core::fmt::Debug for JoinTarget {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("JoinTarget")
             .field("name", &self.name)
+            .field("new_key", &self.new_key)
             .finish_non_exhaustive()
     }
 }
@@ -222,11 +243,13 @@ impl core::fmt::Debug for JoinTarget {
 pub struct Lookup {
     /// What the field holds, trimmed: what an answer is matched with.
     pub text: String,
-    /// Where the party is asked. A join code names the party's key by a
-    /// hash, and an answer does not carry the key that signed it: no key
-    /// goes along. The engine checks the answer against the pin of a
-    /// saved party at this address, and says when nobody vouches for it.
+    /// Where the party is asked.
     pub address: PartyAddress,
+    /// The hash the code names the party's key by. An answer names the key
+    /// it is signed with: it counts when that key has this hash and the
+    /// signature holds under it. The pin of a saved party at the address
+    /// goes before it (`parties_core::Lookups::ask`).
+    pub key_hash: KeyHash,
     /// Which time this is that the dialog asks: the same address is asked
     /// about anew after the line about it was taken away
     /// ([`ViewState::join_asks`](super::view::ViewState::join_asks)).
@@ -238,12 +261,14 @@ pub struct Lookup {
 pub enum Looked {
     /// It is being asked.
     Looking,
-    /// It answered. An answer that no pinned key signed
-    /// (`ServerAnswer::verified`) is whatever answers there says about
-    /// itself: the dialog says that somebody answers, and shows none of
-    /// it.
+    /// It answered, signed by the key the code names (or the pin of the
+    /// saved party at the address).
     Found(ServerAnswer),
-    /// Nothing answered there, or not the party pinned for that address.
+    /// Something answered with another key than the code names, or with a
+    /// signature that does not hold: whatever it says is not shown, and
+    /// the dialog says only that somebody answers.
+    OtherKey,
+    /// Nothing answered there.
     Nobody,
 }
 
@@ -491,19 +516,14 @@ pub enum Then {
     ShowCodeOnPage,
     /// Put the new role into the role editor.
     EditNewRole,
-    /// Put the new channel into the editor of the Channels page; a
-    /// private one is then hidden from `everyone`.
-    NewChannel { private: bool },
+    /// Put the new channel into the editor of the Channels page.
+    NewChannel,
     /// Keep the statistics for Overview.
     KeepStats,
     /// Fetch the list again: the request changed a row of it.
     Refetch(PageKind),
     /// The user's nickname in the party changed: keep it on the record.
     KeepNickname(Option<String>),
-    /// The code that was just created was made again with another role or
-    /// lifetime: show the new one in its place, and revoke the one it
-    /// replaces, by its identifier.
-    ReplaceCode { old: u64, in_prompt: bool },
 }
 
 /// The lists of the party settings that a bulk request fills.
@@ -556,6 +576,15 @@ pub enum Connected {
     },
     /// The server presents another key than the trusted one.
     KeyChanged(KeyChange),
+    /// The join code names another key than the one this device trusts
+    /// for the party at its address. Nothing was sent; the user may trust
+    /// the code's key instead.
+    CodeNamesNewKey {
+        /// The key this device trusts.
+        known: Fingerprint,
+        /// The key the code names, as it names it.
+        named: NamedKey,
+    },
     /// A join credential is needed, or the one given was not taken.
     JoinRequired {
         /// The key the server proved to hold: accepted already when the
@@ -595,14 +624,25 @@ pub enum Outcome {
     VoiceRefused { doing: String, error: RequestError },
     /// The identity was made; these are the words of its recovery phrase.
     IdentityCreated { words: Vec<String> },
+    /// The words of `phrase` were read: the fingerprint of the key they
+    /// make, or why they are no phrase.
+    PhraseChecked {
+        words: Vec<String>,
+        read: Result<String, String>,
+    },
     /// The identity is back from its phrase.
     IdentityRestored,
     /// Making or restoring the identity failed, as a sentence.
     IdentityFailed(String),
+    /// "Use another identity": the identity is gone from this device, or
+    /// why it is not.
+    IdentityRemoved(Result<(), String>),
     /// A write to the client database failed, as a sentence.
     NotSaved(String),
     /// The party's record is gone from the list.
     PartyLeft { party: u64 },
+    /// The party did not end the membership: nothing was forgotten.
+    LeaveRefused { party: u64, error: RequestError },
     /// A text is on the clipboard.
     Copied { said: String },
     /// The words of the recovery phrase, or the sentence that says why

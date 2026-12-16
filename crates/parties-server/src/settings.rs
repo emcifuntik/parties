@@ -19,9 +19,8 @@ use parties_perm::{LimitKind, NewMemberPolicy, Permissions, RoleLimits};
 use parties_proto::v2;
 
 use crate::bounds::{
-    DEFAULT_AFK_TIMEOUT_SECONDS, DEFAULT_MAX_JOIN_CODE_LIFETIME_SECONDS,
-    DEFAULT_MAX_SESSIONS_PER_MEMBER, DEFAULT_MAX_UNUSED_JOIN_CODES_PER_MEMBER,
-    DEFAULT_SESSION_CEILING, DEFAULT_SPEAKER_LIMIT,
+    DEFAULT_MAX_JOIN_CODE_LIFETIME_SECONDS, DEFAULT_MAX_SESSIONS_PER_MEMBER,
+    DEFAULT_MAX_UNUSED_JOIN_CODES_PER_MEMBER, DEFAULT_SESSION_CEILING, DEFAULT_SPEAKER_LIMIT,
 };
 
 /// How a new identity becomes a member
@@ -169,12 +168,8 @@ pub struct Settings {
     pub name: String,
     /// The description; may be empty.
     pub description: String,
-    /// The channel a new member lands in.
+    /// The text channel where the server says who joined.
     pub default_channel: Option<parties_perm::ChannelId>,
-    /// The voice channel idle participants are moved to.
-    pub afk_channel: Option<parties_perm::ChannelId>,
-    /// Idle time after which a participant is moved to the AFK channel.
-    pub afk_timeout_seconds: u32,
     /// How a new identity becomes a member.
     pub join_policy: JoinPolicy,
     /// The join password, when one is set.
@@ -240,8 +235,6 @@ impl Settings {
             name: "Parties".to_owned(),
             description: String::new(),
             default_channel: None,
-            afk_channel: None,
-            afk_timeout_seconds: DEFAULT_AFK_TIMEOUT_SECONDS,
             join_policy: JoinPolicy::JoinCode,
             join_password: None,
             min_identity_level: 0,

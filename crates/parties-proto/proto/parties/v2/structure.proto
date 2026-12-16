@@ -19,6 +19,17 @@ import "parties/v2/state.proto";
 
 // Creates a channel or a category, after its siblings. A channel created
 // inside a category starts with a copy of the category's overwrites.
+//
+// `overwrites` are set in the same step, so that a channel that is to be
+// private is never visible to anybody else: there is no moment between the
+// channel and its overwrites, and a connection that drops after the request
+// leaves either no channel or the private one. They need no permission
+// beyond the one that creates the channel as long as their masks hold
+// nothing but `ViewChannel`; any other bit needs what `SetOverwrite` needs.
+// When they take `ViewChannel` from the creator, and the creator is neither
+// the owner nor an administrator, the server allows `ViewChannel` to the
+// creator's highest role (to the creator alone when they have no role), so
+// that nobody hides a channel from themself.
 message CreateChannel {
   ChannelKind kind = 1;
   // The category to create the channel in; 0 for the top level.
@@ -28,6 +39,9 @@ message CreateChannel {
   uint32 user_limit = 5;
   LimitCaps limit_caps = 6;
   uint32 slow_mode_seconds = 7;
+  // The overwrites the channel starts with. An entry replaces the one the
+  // category gave for the same target. At most one entry for a target.
+  repeated Overwrite overwrites = 8;
 }
 
 // Changes a channel. A field that is not set stays as it is.

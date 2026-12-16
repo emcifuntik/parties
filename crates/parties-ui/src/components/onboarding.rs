@@ -623,18 +623,65 @@ fn phrase_entry(tokens: &Tokens, model: &ShellModel, restore: &RestoreIdentity) 
         )
 }
 
+/// The key the phrase in the boxes makes, and the question whether it is
+/// the user's: a phrase with a word out of place can still be a phrase.
+fn found_key(tokens: &Tokens, fingerprint: &str) -> Column {
+    Column::new()
+        .id("restore-found")
+        .width(FILL)
+        .child(text(TextRole::Control, tokens.text_secondary, "Key of this phrase"))
+        .child(Spacer::new().height(6.0))
+        .child(
+            surfaced!(
+                Row::new()
+                    .width(FILL)
+                    .height(FOUND_BOX)
+                    .padding_horizontal(13.0)
+                    .align_items(Alignment::Center),
+                tokens.field
+            )
+            .child(
+                text(TextRole::CodeBody, tokens.text, fingerprint).id("restore-fingerprint"),
+            ),
+        )
+        .child(Spacer::new().height(6.0))
+        .child(
+            text(
+                TextRole::Caption,
+                tokens.text_muted,
+                "Restore it only if this is your fingerprint. A word out of place makes another key.",
+            )
+            .id("restore-found-hint"),
+        )
+}
+
+/// Height of the box the fingerprint of a phrase's key stands in.
+const FOUND_BOX: f32 = 40.0;
+/// Height of [`found_key`].
+const FOUND: f32 = 16.0 + 6.0 + FOUND_BOX + 6.0 + 16.0;
+
 /// "Restore your identity": how the key was kept, and for a phrase its
-/// words.
+/// words. For an identity whose key is missing from the keystore it is
+/// "Enter your recovery phrase": the phrase only, and "Use another
+/// identity" beside it.
 fn restore_card(tokens: &Tokens, model: &ShellModel, restore: &RestoreIdentity) -> Stack {
+    let (title, line) = if restore.missing.is_some() {
+        (
+            "Enter your recovery phrase",
+            "Your key is missing from this device's keystore. Its phrase brings it back.",
+        )
+    } else {
+        (
+            "Restore your identity",
+            "Bring back a key you already have. Choose how you kept it.",
+        )
+    };
     let mut content = Tall::new()
         .push(
             Row::new()
                 .height(24.0)
                 .align_items(Alignment::Center)
-                .child(
-                    text(TextRole::HeadingPage, tokens.text, "Restore your identity")
-                        .id("onboarding-title"),
-                ),
+                .child(text(TextRole::HeadingPage, tokens.text, title).id("onboarding-title")),
             24.0,
         )
         .gap(2.0)
@@ -642,15 +689,17 @@ fn restore_card(tokens: &Tokens, model: &ShellModel, restore: &RestoreIdentity) 
             Row::new()
                 .height(20.0)
                 .align_items(Alignment::Center)
-                .child(text(
-                    TextRole::Detail,
-                    tokens.text_secondary,
-                    "Bring back a key you already have. Choose how you kept it.",
-                )),
+                .child(text(TextRole::Detail, tokens.text_secondary, line).id("restore-line")),
             20.0,
         )
         .gap(15.0);
-    for (index, method) in RestoreMethod::ALL.into_iter().enumerate() {
+    // The key on record is brought back by its phrase only.
+    let methods: &[RestoreMethod] = if restore.missing.is_some() {
+        &[RestoreMethod::Phrase]
+    } else {
+        &RestoreMethod::ALL
+    };
+    for (index, method) in methods.iter().copied().enumerate() {
         if index > 0 {
             content = content.gap(17.0);
         }
@@ -692,7 +741,45 @@ fn restore_card(tokens: &Tokens, model: &ShellModel, restore: &RestoreIdentity) 
             content = content.push(head, CHOICE);
         }
     }
+    let found = restore.found().filter(|_| restore.missing.is_none());
+    if let Some(fingerprint) = found {
+        content = content
+            .gap(15.0)
+            .push(found_key(tokens, fingerprint), FOUND);
+    }
     let hover = tokens.row_hover.fill;
+    // Without the key on record there is nothing to go back to: the other
+    // way on is another identity.
+    let way_back = if restore.missing.is_some() {
+        Row::new()
+            .id("restore-use-another")
+            .height(BUTTON)
+            .padding_horizontal(8.0)
+            .align_items(Alignment::Center)
+            .rounded(RADIUS_CONTROL)
+            .cursor(CursorIcon::Pointer)
+            .hovered(move |style| style.background(hover))
+            .on_click(model.command(Command::UseAnotherIdentity))
+            .child(text(TextRole::Label, tokens.text, "Use another identity"))
+    } else {
+        Row::new()
+            .id("restore-back")
+            .height(BUTTON)
+            .padding_horizontal(8.0)
+            .spacing(8.0)
+            .align_items(Alignment::Center)
+            .rounded(RADIUS_CONTROL)
+            .cursor(CursorIcon::Pointer)
+            .hovered(move |style| style.background(hover))
+            .on_click(model.command(Command::BackToCreate))
+            .child(icon(Icon::Back, 14.0, tokens.text_secondary))
+            .child(text(TextRole::Label, tokens.text, "Back"))
+    };
+    let accept = if found.is_some() {
+        "Restore this key"
+    } else {
+        "Restore"
+    };
     let (column, height) = content
         .gap(21.0)
         .push(
@@ -700,23 +787,10 @@ fn restore_card(tokens: &Tokens, model: &ShellModel, restore: &RestoreIdentity) 
                 .width(FILL)
                 .height(BUTTON)
                 .align_items(Alignment::Center)
-                .child(
-                    Row::new()
-                        .id("restore-back")
-                        .height(BUTTON)
-                        .padding_horizontal(8.0)
-                        .spacing(8.0)
-                        .align_items(Alignment::Center)
-                        .rounded(RADIUS_CONTROL)
-                        .cursor(CursorIcon::Pointer)
-                        .hovered(move |style| style.background(hover))
-                        .on_click(model.command(Command::BackToCreate))
-                        .child(icon(Icon::Back, 14.0, tokens.text_secondary))
-                        .child(text(TextRole::Label, tokens.text, "Back")),
-                )
+                .child(way_back)
                 .child(Spacer::new().flex(1.0))
                 .child(
-                    primary_button(tokens, "restore-accept", None, "Restore")
+                    primary_button(tokens, "restore-accept", None, accept)
                         .on_click(model.command(Command::RestoreIdentity)),
                 ),
             BUTTON,

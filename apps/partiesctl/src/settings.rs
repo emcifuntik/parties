@@ -123,9 +123,7 @@ macro_rules! settings {
 settings! {
     Name, name, Text, "The name of the server";
     Description, description, Text, "A description of the server";
-    DefaultChannel, default_channel_id, Channel, "The channel a new member lands in";
-    AfkChannel, afk_channel_id, Channel, "The voice channel idle participants are moved to";
-    AfkTimeout, afk_timeout_seconds, Seconds, "Idle time after which a participant is moved to the AFK channel";
+    DefaultChannel, default_channel_id, Channel, "The text channel where the server says who joined";
     JoinPolicy, join_policy, JoinPolicy, "How a new identity becomes a member";
     MinIdentityLevel, min_identity_level, Number, "The identity level a new identity needs; the server takes only 0 until a client can meet a level";
     MaxMembers, max_members, Number, "How many members the server admits; 0 for no limit";
@@ -524,7 +522,7 @@ mod tests {
     fn a_change_sets_the_field_of_its_key_only() {
         let mut update = v2::UpdateServerSettings::default();
         SettingKey::Name.apply(&SettingValue::Text("Night Shift".into()), &mut update);
-        SettingKey::AfkTimeout.apply(&SettingValue::Number(300), &mut update);
+        SettingKey::DefaultSlowMode.apply(&SettingValue::Number(300), &mut update);
         SettingKey::JoinPolicy.apply(
             &SettingValue::JoinPolicy(v2::JoinPolicy::JoinCode),
             &mut update,
@@ -533,7 +531,7 @@ mod tests {
             update,
             v2::UpdateServerSettings {
                 name: Some("Night Shift".into()),
-                afk_timeout_seconds: Some(300),
+                default_slow_mode_seconds: Some(300),
                 join_policy: Some(v2::JoinPolicy::JoinCode as i32),
                 ..Default::default()
             }
@@ -544,7 +542,7 @@ mod tests {
     fn a_key_reads_its_field() {
         let settings = v2::ServerSettings {
             name: "Night Shift".into(),
-            afk_channel_id: 9,
+            default_channel_id: 9,
             query_visibility: v2::QueryVisibility::Full as i32,
             join_policy: v2::JoinPolicy::Password as i32,
             pictures_enabled: true,
@@ -556,7 +554,7 @@ mod tests {
             SettingValue::Text("Night Shift".into())
         );
         assert_eq!(
-            SettingKey::AfkChannel.read(&settings),
+            SettingKey::DefaultChannel.read(&settings),
             SettingValue::Channel(9)
         );
         assert_eq!(
@@ -580,7 +578,7 @@ mod tests {
     #[test]
     fn values_are_checked_against_their_kind() {
         assert_eq!(
-            SettingKey::AfkTimeout.parse("5m"),
+            SettingKey::DefaultSlowMode.parse("5m"),
             Ok(SettingValue::Number(300))
         );
         assert_eq!(
@@ -602,7 +600,7 @@ mod tests {
         assert!(SettingKey::JoinPolicy.parse("unspecified").is_err());
         assert!(SettingKey::QueryVisibility.parse("everything").is_err());
         assert!(SettingKey::PicturesEnabled.parse("maybe").is_err());
-        assert!(SettingKey::AfkChannel.parse("lobby").is_err());
+        assert!(SettingKey::DefaultChannel.parse("lobby").is_err());
     }
 
     #[test]

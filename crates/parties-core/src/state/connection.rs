@@ -77,6 +77,8 @@ pub enum RemovalKind {
     Kicked,
     /// Banned.
     Banned,
+    /// The member left by themself (`LeaveServer`).
+    Left,
     /// A kind this version does not know.
     Other,
 }

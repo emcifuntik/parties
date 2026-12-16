@@ -35,8 +35,6 @@ message UpdateServerSettings {
   optional string name = 2;
   optional string description = 3;
   optional uint64 default_channel_id = 4;
-  optional uint64 afk_channel_id = 5;
-  optional uint32 afk_timeout_seconds = 6;
   optional JoinPolicy join_policy = 7;
   // Sets or replaces the join password.
   JoinPassword join_password = 8;

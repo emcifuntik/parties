@@ -1076,7 +1076,7 @@ mod tests {
             &Output::Settings(Box::new(v2::ServerSettings {
                 revision: 4,
                 name: HOSTILE.into(),
-                afk_timeout_seconds: 300,
+                default_slow_mode_seconds: 300,
                 join_policy: v2::JoinPolicy::JoinCode as i32,
                 query_visibility: v2::QueryVisibility::Full as i32,
                 new_members: Some(v2::NewMemberPolicy {
@@ -1104,7 +1104,7 @@ mod tests {
         assert_eq!(
             output(
                 &Output::Setting {
-                    key: SettingKey::AfkTimeout,
+                    key: SettingKey::DefaultSlowMode,
                     value: SettingValue::Number(300)
                 },
                 &names()

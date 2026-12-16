@@ -6,8 +6,8 @@ mod common;
 use common::{Harness, close};
 use parties_ui::{
     Command,
-    fixtures::{self, FIXTURE_PHRASE, Pictures},
-    model::{KeyHome, Onboarding, RestoreMethod, View},
+    fixtures::{self, FIXTURE_FINGERPRINT, FIXTURE_PHRASE, Pictures},
+    model::{KeyHome, Onboarding, Prompt, RestoreIdentity, RestoreMethod, View},
 };
 
 fn welcome() -> Harness {
@@ -141,10 +141,68 @@ fn the_phrase_is_typed_into_twelve_boxes_through_one_input() {
         "12 of 12 words \u{b7} Paste the whole phrase to fill every box"
     );
     assert!(shell.has_class("phrase-word-12", "active"));
+    // The first press reads the phrase and shows the key it makes; nothing
+    // is restored yet.
+    assert!(!shell.exists("restore-found"));
+    let before = shell.bounds("restore-card").3;
+    shell.click("restore-accept");
+    assert!(step(&shell).is_some());
+    assert_eq!(shell.text("restore-fingerprint"), FIXTURE_FINGERPRINT);
+    assert_eq!(
+        shell.text("restore-found-hint"),
+        "Restore it only if this is your fingerprint. A word out of place makes another key."
+    );
+    assert_eq!(shell.bounds("restore-card").3, before + 15.0 + 84.0);
+    let found = shell.bounds("restore-found");
+    let accept = shell.bounds("restore-accept");
+    assert!(
+        found.1 + found.3 <= accept.1,
+        "the key stands above the button"
+    );
+    // The second restores it.
     shell.click("restore-accept");
     let state = shell.model.snapshot();
     assert_eq!(state.onboarding, None);
     assert_eq!(state.switcher.view, View::Home);
+}
+
+/// "Enter your recovery phrase": the key of the identity on record is
+/// missing from the keystore. The phrase only, and "Use another identity"
+/// in place of Back, which asks first.
+#[test]
+fn a_missing_key_asks_for_its_phrase_with_another_identity_beside() {
+    let mut state = fixtures::glass_restore(&Pictures::none());
+    state.onboarding = Some(Onboarding::Restore(RestoreIdentity::missing(
+        FIXTURE_FINGERPRINT.to_owned(),
+    )));
+    let mut shell = Harness::with(state);
+    assert_eq!(shell.text("onboarding-title"), "Enter your recovery phrase");
+    assert_eq!(
+        shell.text("restore-line"),
+        "Your key is missing from this device's keystore. Its phrase brings it back."
+    );
+    assert!(shell.exists("restore-phrase-input"));
+    for other in [
+        "restore-passkey",
+        "restore-key-file",
+        "restore-hardware-key",
+        "restore-back",
+    ] {
+        assert!(!shell.exists(other), "{other}");
+    }
+    // The card fits what it holds: the method list is one choice long.
+    let card = shell.bounds("restore-card");
+    let accept = shell.bounds("restore-accept");
+    assert!(close(accept.1 + accept.3, card.1 + card.3 - 23.0));
+
+    shell.click("restore-use-another");
+    let Some(Prompt::Confirm(confirm)) = shell.model.snapshot().prompt else {
+        panic!("a question first");
+    };
+    assert_eq!(confirm.title, "Use another identity?");
+    assert_eq!(shell.text("prompt-title"), "Use another identity?");
+    shell.click("prompt-accept");
+    assert!(matches!(step(&shell), Some(Onboarding::Create(_))));
 }
 
 #[test]

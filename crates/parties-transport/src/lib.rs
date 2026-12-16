@@ -151,7 +151,7 @@ pub use handshake::client::{ClientHandshakeError, ClientSession};
 pub use handshake::server::{ServerHandshakeError, ServerSession};
 pub use handshake::{ExporterUnavailable, ProtocolViolation, Refusal};
 pub use query::{
-    QueryAnswer, QueryInbox, QueryReplyError, QueryStats, QueryStatsHandle, ServerQuery,
+    QueryAnswer, QueryInbox, QueryKey, QueryReplyError, QueryStats, QueryStatsHandle, ServerQuery,
     ServerQueryError, query_server,
 };
 pub use ready::{ReadyFrames, SnapshotSplitError};

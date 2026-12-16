@@ -1,7 +1,7 @@
 //! The card of a member: who they are in this party, how loud they are for
 //! the user, and what a moderator can do to them.
 
-use super::{Avatar, MemberKey, Presence, RoleId, UserId};
+use super::{Avatar, MemberActions, MemberKey, Presence, RoleId, UserId};
 
 /// The card that opens from a member of the members panel.
 #[derive(Clone, Debug, PartialEq)]
@@ -31,8 +31,8 @@ pub struct ProfileCard {
     pub muted_for_me: bool,
     /// A moderator muted them for everyone.
     pub server_muted: bool,
-    /// The user may mute, kick and ban them.
-    pub can_moderate: bool,
+    /// What the user may do to them.
+    pub actions: MemberActions,
 }
 
 impl ProfileCard {
