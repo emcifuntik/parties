@@ -473,8 +473,11 @@ fn watched_card(
                 (None, None) => None,
             },
         ))
+        // The two threads of the pipeline publish their numbers each on
+        // its own, up to a quarter of a second apart: a picture that was
+        // made is of a frame that arrived, whatever the older number says.
         .with(known("received", "received", stats, |stats| {
-            count(stats.frames_received)
+            count(stats.frames_received.max(stats.pictures_decoded))
         }))
         .with(known("decoded", "decoded", stats, |stats| {
             count(stats.pictures_decoded)

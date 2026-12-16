@@ -441,6 +441,30 @@ fn the_card_of_a_watched_stream_shows_every_value_of_its_sample() {
 }
 
 #[test]
+fn the_counts_of_a_stream_never_say_more_was_made_than_arrived() {
+    // The decoder has published its count, the router has not yet: three
+    // pictures more were made than the last count of frames says arrived.
+    let mut book = DiagnosticsBook::new();
+    book.record(sample(10));
+    let mut ahead = sample(11);
+    {
+        let video = Arc::make_mut(&mut ahead.sessions[0].video);
+        let stats = &mut video.watched[0].stats;
+        stats.pictures_decoded = stats.frames_received + 3;
+    }
+    let mut sources = room();
+    sources.diagnostics = Arc::new(book.record(ahead));
+    let card = project(&sources, &watching(), NOW)
+        .diagnostics
+        .stream
+        .expect("the card is open");
+    let count = |key: &str| card.value("picture", key).parse::<u64>().expect(key);
+    assert_eq!(count("received"), 663);
+    assert_eq!(count("decoded"), 663);
+    assert!(count("shown") <= count("decoded"));
+}
+
+#[test]
 fn a_stream_that_is_frozen_says_for_how_long() {
     let mut book = DiagnosticsBook::new();
     book.record(sample(10));
