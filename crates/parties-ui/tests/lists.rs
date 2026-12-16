@@ -388,26 +388,19 @@ fn share_your_screen_chooses_how_the_share_goes_out() {
         (resolution, frame_rate, codec)
     );
 
-    // Whose sound is a choice only while the sound is shared.
-    if !share.share_audio {
-        shell.model.dispatch(Command::SetShareWithAudio(true));
+    // Whose sound a share carries is no choice: it follows from what is
+    // shared, and the dialog says it in a line that opens nothing, with
+    // the sound shared or not.
+    for with_audio in [true, false] {
+        shell.model.dispatch(Command::SetShareWithAudio(with_audio));
         shell.pass();
+        shell.click("share-audio-scope");
+        assert_eq!(open(&shell), None, "sound shared: {with_audio}");
     }
-    let scope = choose(
-        &mut shell,
-        "share-audio-scope",
-        ListField::PickerAudioScope,
-        1,
-    );
     assert_eq!(
         shell.model.snapshot().share.map(|share| share.audio_scope),
-        Some(scope)
+        Some("This window only".to_owned())
     );
-    shell.model.dispatch(Command::SetShareWithAudio(false));
-    shell.pass();
-    assert!(shell.has_class("share-audio-scope", "inert"));
-    shell.click("share-audio-scope");
-    assert_eq!(open(&shell), None);
 }
 
 #[test]

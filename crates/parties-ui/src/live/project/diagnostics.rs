@@ -698,7 +698,7 @@ fn share_card(data: &DiagnosticsData, session: &SessionSource, kind: VideoKind) 
         .with(known("target", "target", share, |share| {
             rate(share.settings.fps, share.settings.bitrate_bps)
         }))
-        .with(known("limit", "limit of your roles", share, |share| {
+        .with(known("limit", "role limit", share, |share| {
             format!(
                 "{}, {}p",
                 rate(share.applied.fps, share.applied.bitrate_bps),
@@ -1153,9 +1153,9 @@ fn overlay(data: &DiagnosticsData, sources: &Sources, view: &ViewState) -> Overl
             streams.push(StreamLine {
                 name: stream_name(party, party.user_id, sent.kind, true),
                 own: true,
+                format: format_words(stats.height, sent.codec(), backend),
                 text: format!(
-                    "{} \u{b7} {} fps \u{b7} {} \u{b7} queue {} ms \u{b7} {} dropped",
-                    format_words(stats.height, sent.codec(), backend),
+                    "{} fps \u{b7} {} \u{b7} queue {} ms \u{b7} {} dropped",
                     stats.fps_sent.round().max(0.0) as u32,
                     text::bitrate(stats.bitrate_sent_bps),
                     stats.controller.queue_delay_ms,
@@ -1179,9 +1179,9 @@ fn overlay(data: &DiagnosticsData, sources: &Sources, view: &ViewState) -> Overl
             streams.push(StreamLine {
                 name,
                 own: false,
+                format: format_words(stats.height, watched.codec(), backend),
                 text: format!(
-                    "{} \u{b7} {} fps \u{b7} {} \u{b7} delay {} \u{b7} {} lost \u{b7} {}",
-                    format_words(stats.height, watched.codec(), backend),
+                    "{} fps \u{b7} {} \u{b7} delay {} \u{b7} {} lost \u{b7} {}",
                     stats.fps_decoded.round().max(0.0) as u32,
                     text::bitrate(stats.bitrate_received_bps),
                     text::whole_millis(stats.router.playout_delay_us),

@@ -422,14 +422,19 @@ fn the_overlay_lies_over_the_window_and_shows_the_session() {
     let (first_x, _, first_width, _) = shell.bounds("diagnostics-overlay-voice-2-buffer");
     let (other_x, _, other_width, _) = shell.bounds("diagnostics-overlay-voice-6-buffer");
     assert!(close(first_x + first_width, other_x + other_width));
-    // Every stream sent and received, one line each.
+    // Every stream sent and received: whose and in what format, and
+    // under them how it goes.
     assert_eq!(
         shell.text("diagnostics-overlay-stream-0-name"),
         "You \u{b7} screen"
     );
     assert_eq!(
+        shell.text("diagnostics-overlay-stream-0-format"),
+        "1080p AV1, NVENC"
+    );
+    assert_eq!(
         shell.text("diagnostics-overlay-stream-0-text"),
-        "1080p AV1, NVENC \u{b7} 60 fps \u{b7} 5.8 Mbps \u{b7} queue 12 ms \u{b7} 26 dropped"
+        "60 fps \u{b7} 5.8 Mbps \u{b7} queue 12 ms \u{b7} 26 dropped"
     );
     assert_eq!(
         shell.text("diagnostics-overlay-stream-1-name"),
@@ -437,8 +442,20 @@ fn the_overlay_lies_over_the_window_and_shows_the_session() {
     );
     assert_eq!(
         shell.text("diagnostics-overlay-stream-1-text"),
-        "1440p AV1, NVDEC \u{b7} 60 fps \u{b7} 8.2 Mbps \u{b7} delay 34 ms \u{b7} 3 lost \u{b7} 1 freeze"
+        "60 fps \u{b7} 8.2 Mbps \u{b7} delay 34 ms \u{b7} 3 lost \u{b7} 1 freeze"
     );
+    // Nothing of a stream is wider than the overlay: its lines end
+    // inside it.
+    let (overlay_x, _, overlay_width, _) = shell.bounds("diagnostics-overlay");
+    for id in [
+        "diagnostics-overlay-stream-0-format",
+        "diagnostics-overlay-stream-0-text",
+        "diagnostics-overlay-stream-1-format",
+        "diagnostics-overlay-stream-1-text",
+    ] {
+        let (x, _, width, _) = shell.bounds(id);
+        assert!(x + width <= overlay_x + overlay_width - 12.0 + 0.5, "{id}");
+    }
     assert!(!shell.exists("diagnostics-overlay-stream-2"));
     for key in ["down", "up", "rtt", "loss"] {
         assert!(shell.exists(&format!(

@@ -215,8 +215,16 @@ fn made_of(shell: &mut Harness, id: &str) -> (String, usize) {
 
 #[test]
 fn a_scope_of_the_sound_that_can_be_chosen_is_a_list() {
-    // The dialog of the fixture: whose sound goes out is a choice.
-    let mut shell = Harness::with(fixtures::glass_share(&Pictures::none()));
+    // A dialog whose scope is a choice. Neither the live window nor the
+    // fixture has one: the sound follows from what is shared. The list is
+    // kept for a platform that can offer the choice.
+    let mut state = fixtures::glass_share(&Pictures::none());
+    state
+        .share
+        .as_mut()
+        .expect("the share dialog")
+        .audio_scope_fixed = false;
+    let mut shell = Harness::with(state);
     assert!(share(&shell).is_some_and(|picker| !picker.audio_scope_fixed));
     // The closed field of a list, as high as the fields beside it: a
     // speaker, the value, and the caret at its end.

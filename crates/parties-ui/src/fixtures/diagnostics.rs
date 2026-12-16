@@ -172,7 +172,7 @@ pub fn share_card() -> StreamCard {
                     ("codec", "codec", "AV1"),
                     ("encoder", "encoder", "NVENC, hardware"),
                     ("target", "target", "60 fps, 6.0 Mbps"),
-                    ("limit", "limit of your roles", "60 fps, 6.0 Mbps, 1080p"),
+                    ("limit", "role limit", "60 fps, 6.0 Mbps, 1080p"),
                     ("ceiling", "ceiling", "60 fps, 6.0 Mbps"),
                     ("scaling", "scaling", "on the graphics card"),
                 ],
@@ -264,7 +264,13 @@ pub fn overlay() -> Overlay {
             ],
         ),
         graphs: vec![
-            graph("down", "down", "9.8 Mbps", "10 Mbps", samples(0.9, 0.16, 11)),
+            graph(
+                "down",
+                "down",
+                "9.8 Mbps",
+                "10 Mbps",
+                samples(0.9, 0.16, 11),
+            ),
             graph("up", "up", "6.1 Mbps", "10 Mbps", samples(0.6, 0.1, 12)),
             graph("rtt", "RTT", "24 ms", "50 ms", samples(0.48, 0.12, 13)),
             graph("loss", "loss", "0.4 %", "5 %", samples(0.08, 0.14, 14)),
@@ -301,14 +307,15 @@ pub fn overlay() -> Overlay {
             StreamLine {
                 name: "You \u{b7} screen".to_owned(),
                 own: true,
-                text: "1080p AV1, NVENC \u{b7} 60 fps \u{b7} 5.8 Mbps \u{b7} queue 12 ms \u{b7} 26 dropped"
-                    .to_owned(),
+                format: "1080p AV1, NVENC".to_owned(),
+                text: "60 fps \u{b7} 5.8 Mbps \u{b7} queue 12 ms \u{b7} 26 dropped".to_owned(),
                 frozen: false,
             },
             StreamLine {
                 name: "ivan \u{b7} screen".to_owned(),
                 own: false,
-                text: "1440p AV1, NVDEC \u{b7} 60 fps \u{b7} 8.2 Mbps \u{b7} delay 34 ms \u{b7} 3 lost \u{b7} 1 freeze"
+                format: "1440p AV1, NVDEC".to_owned(),
+                text: "60 fps \u{b7} 8.2 Mbps \u{b7} delay 34 ms \u{b7} 3 lost \u{b7} 1 freeze"
                     .to_owned(),
                 frozen: false,
             },

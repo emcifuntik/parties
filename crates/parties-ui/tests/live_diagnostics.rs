@@ -551,7 +551,8 @@ async fn the_cards_and_the_overlay_show_what_the_engine_measures() {
     assert_eq!(overlay.streams.len(), 1);
     assert_eq!(overlay.streams[0].name, "Mila \u{b7} screen");
     assert!(!overlay.streams[0].own);
-    assert!(overlay.streams[0].text.starts_with("180p "));
+    assert!(overlay.streams[0].format.starts_with("180p "));
+    assert!(overlay.streams[0].text.contains(" fps "));
     // No platform of a test says how much memory the process holds.
     assert_eq!(overlay.process.value("memory"), UNKNOWN);
     for key in ["down", "up", "rtt", "loss"] {

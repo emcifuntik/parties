@@ -591,7 +591,7 @@ fn the_card_of_a_share_shows_what_is_captured_encoded_and_sent() {
             ("codec", "codec", "AV1"),
             ("encoder", "encoder", "NVENC, hardware"),
             ("target", "target", "60 fps, 2.0 Mbps"),
-            ("limit", "limit of your roles", "60 fps, 2.0 Mbps, 1080p"),
+            ("limit", "role limit", "60 fps, 2.0 Mbps, 1080p"),
             ("ceiling", "ceiling", "60 fps, 4.2 Mbps"),
             ("scaling", "scaling", "on the graphics card"),
         ]
@@ -746,7 +746,7 @@ fn the_overlay_shows_the_session_as_a_whole() {
         ),
         (JONAS, "Jonas", "550", "4", "6", "1", "80 ms")
     );
-    // Every stream sent and received, one line each.
+    // Every stream sent and received: its format, and how it goes.
     let streams: Vec<_> = overlay
         .streams
         .iter()
@@ -754,6 +754,7 @@ fn the_overlay_shows_the_session_as_a_whole() {
             (
                 line.name.as_str(),
                 line.own,
+                line.format.as_str(),
                 line.text.as_str(),
                 line.frozen,
             )
@@ -765,13 +766,15 @@ fn the_overlay_shows_the_session_as_a_whole() {
             (
                 "You \u{b7} screen",
                 true,
-                "1080p AV1, NVENC \u{b7} 60 fps \u{b7} 5.8 Mbps \u{b7} queue 12 ms \u{b7} 26 dropped",
+                "1080p AV1, NVENC",
+                "60 fps \u{b7} 5.8 Mbps \u{b7} queue 12 ms \u{b7} 26 dropped",
                 false
             ),
             (
                 "Jonas \u{b7} screen",
                 false,
-                "1440p AV1, NVDEC \u{b7} 60 fps \u{b7} 8.2 Mbps \u{b7} delay 34 ms \u{b7} 33 lost \u{b7} 2 freezes",
+                "1440p AV1, NVDEC",
+                "60 fps \u{b7} 8.2 Mbps \u{b7} delay 34 ms \u{b7} 33 lost \u{b7} 2 freezes",
                 false
             ),
         ]

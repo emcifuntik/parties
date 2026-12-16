@@ -231,16 +231,18 @@ pub struct SpeakerRow {
     pub buffer: String,
 }
 
-/// A stream the session sends or receives, in one line of the overlay.
+/// A stream the session sends or receives, in two lines of the overlay:
+/// whose it is and in what format, and under them how it goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StreamLine {
     /// Whose stream, and what it is: "ivan · screen", "You · camera".
     pub name: String,
     /// Whether it is a share of the user.
     pub own: bool,
-    /// "1440p AV1, NVDEC · 60 fps · 8.2 Mbps · delay 34 ms · 2 lost · 1
-    /// freeze", or for a share of the user "1080p AV1, NVENC · 60 fps ·
-    /// 7.9 Mbps · queue 12 ms · 3 dropped".
+    /// The format in a few words: "1440p AV1, NVDEC".
+    pub format: String,
+    /// "60 fps · 8.2 Mbps · delay 34 ms · 2 lost · 1 freeze", or for a
+    /// share of the user "60 fps · 7.9 Mbps · queue 12 ms · 3 dropped".
     pub text: String,
     /// The stream shows nothing new right now.
     pub frozen: bool,

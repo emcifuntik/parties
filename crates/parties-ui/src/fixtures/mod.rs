@@ -945,7 +945,9 @@ pub(crate) fn share_picker(pictures: &Pictures, room: &str, tab: ShareKind) -> S
         codec: "Automatic (AV1)".to_owned(),
         share_audio: true,
         audio_scope: "This window only".to_owned(),
-        audio_scope_fixed: false,
+        // As in the live window: the sound follows from what is shared, and
+        // is no choice.
+        audio_scope_fixed: true,
     }
 }
 

@@ -84,6 +84,11 @@ pub const OVERLAY_MAX_SPEAKERS: usize = 8;
 pub const OVERLAY_MAX_STREAMS: usize = 6;
 /// Widths of the number columns of the list of voices.
 const SPEAKER_CELL: f32 = 66.0;
+/// How many lines a stream takes in the overlay.
+const STREAM_ROWS: f32 = 2.0;
+/// The dot before the name of a stream, and the gap after it.
+const STREAM_DOT: f32 = 6.0;
+const STREAM_DOT_GAP: f32 = 8.0;
 
 /// One reading: its name on the left, what it reads on the right. The
 /// value has the id `{id}-{group}-{key}`.
@@ -299,7 +304,13 @@ fn card(
     close: Command,
 ) -> Column {
     let mut column = surfaced!(
-        Column::new().id(id).width(CARD_WIDTH).padding(PADDING),
+        // What is under the card is blurred: the text of a tile or the
+        // picture of a stream is not read through its numbers.
+        Column::new()
+            .id(id)
+            .width(CARD_WIDTH)
+            .padding(PADDING)
+            .backdrop_blur(tokens.menu.backdrop_blur),
         Surface {
             radius: RADIUS_BLOCK,
             ..tokens.overlay_panel
@@ -516,8 +527,10 @@ fn speaker_row(tokens: &Tokens, speaker: &SpeakerRow) -> Row {
         .child(cell("buffer", &speaker.buffer))
 }
 
-/// A stream the session sends or receives, in one line.
-fn stream_line(tokens: &Tokens, index: usize, line: &StreamLine) -> Row {
+/// A stream the session sends or receives: whose it is and in what
+/// format, and under them how it goes. Two lines, so that neither is
+/// wider than the overlay.
+fn stream_line(tokens: &Tokens, index: usize, line: &StreamLine) -> Column {
     let id = format!("diagnostics-overlay-stream-{index}");
     let dot = if line.frozen {
         tokens.danger_label
@@ -526,19 +539,42 @@ fn stream_line(tokens: &Tokens, index: usize, line: &StreamLine) -> Row {
     } else {
         tokens.online
     };
-    let row = Row::new()
+    let lines = Column::new()
         .id(id.clone())
         .width(FILL)
-        .height(ROW)
-        .spacing(8.0)
-        .align_items(Alignment::Center)
-        .child(Rect::new(6.0, 6.0).rounded(3.0).background(dot))
-        .child(text(TextRole::Code, tokens.text_muted, &line.name).id(format!("{id}-name")))
-        .child(text(TextRole::Code, tokens.text, &line.text).id(format!("{id}-text")));
+        .height(STREAM_ROWS * ROW)
+        .child(
+            Row::new()
+                .width(FILL)
+                .height(ROW)
+                .spacing(STREAM_DOT_GAP)
+                .align_items(Alignment::Center)
+                .child(
+                    Rect::new(STREAM_DOT, STREAM_DOT)
+                        .rounded(STREAM_DOT / 2.0)
+                        .background(dot),
+                )
+                .child(text(TextRole::Code, tokens.text, &line.name).id(format!("{id}-name")))
+                .child(Spacer::new().flex(1.0))
+                .child(
+                    text(TextRole::Code, tokens.text_muted, &line.format)
+                        .id(format!("{id}-format")),
+                ),
+        )
+        .child(
+            Row::new()
+                .width(FILL)
+                .height(ROW)
+                .align_items(Alignment::Center)
+                .child(Spacer::new().width(STREAM_DOT + STREAM_DOT_GAP))
+                .child(
+                    text(TextRole::Code, tokens.text_muted, &line.text).id(format!("{id}-text")),
+                ),
+        );
     if line.frozen {
-        row.class("frozen")
+        lines.class("frozen")
     } else {
-        row
+        lines
     }
 }
 
@@ -587,7 +623,13 @@ fn overlay_height(overlay: &Overlay) -> f32 {
     let streams = if overlay.streams.is_empty() {
         0.0
     } else {
-        GROUP_GAP + TITLE + ROW * listed(overlay.streams.len(), OVERLAY_MAX_STREAMS)
+        let shown = overlay.streams.len().min(OVERLAY_MAX_STREAMS) as f32;
+        let more = if overlay.streams.len() > OVERLAY_MAX_STREAMS {
+            1.0
+        } else {
+            0.0
+        };
+        GROUP_GAP + TITLE + ROW * (STREAM_ROWS * shown + more)
     };
     let freezes = if overlay.freezes.is_empty() {
         0.0
