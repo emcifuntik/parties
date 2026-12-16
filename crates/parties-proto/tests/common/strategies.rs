@@ -425,14 +425,23 @@ pub fn ready() -> BoxedStrategy<Ready> {
             vec(track(), 0..6),
             vec(member(), 0..12),
         ),
-        (any::<bool>(), any::<u32>(), vec(read_state(), 0..6)),
+        (
+            any::<bool>(),
+            any::<u32>(),
+            vec(read_state(), 0..6),
+            // A key, or none.
+            prop_oneof![
+                Just(Bytes::new()),
+                vec(any::<u8>(), 32).prop_map(Bytes::from)
+            ],
+        ),
     )
         .prop_map(
             |(
                 (seq, settings, owner_id, everyone_role_id, me),
                 (roles, channels, server_permissions, channel_permissions, limits),
                 (voice_states, tracks, members),
-                (members_partial, member_count, read_states),
+                (members_partial, member_count, read_states, picture_cache_key),
             )| Ready {
                 more: false,
                 seq,
@@ -451,6 +460,7 @@ pub fn ready() -> BoxedStrategy<Ready> {
                 members_partial,
                 member_count,
                 read_states,
+                picture_cache_key,
             },
         )
         .boxed()

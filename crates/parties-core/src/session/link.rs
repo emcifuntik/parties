@@ -143,6 +143,17 @@ impl From<LinkError> for ConnectError {
     }
 }
 
+/// Whether a refused sign-in says that the identity is no member of the
+/// server: it never was, it was removed while it was away, or it is
+/// banned. What the cache on disk holds of such a server is removed
+/// ([`crate::cache`]).
+pub(crate) const fn not_a_member(refusal: &Refusal) -> bool {
+    matches!(
+        refusal,
+        Refusal::JoinRequired | Refusal::PendingApproval | Refusal::Banned { .. }
+    )
+}
+
 /// A session the server admitted.
 pub(crate) struct SignedIn {
     /// The connection, the control stream and the state snapshot.
@@ -381,10 +392,18 @@ pub(crate) async fn sign_in(
         }),
         // The connection could try again after `JOIN_REQUIRED`; the caller
         // asks the user first and connects anew.
-        Authentication::Refused(refused) => Err(LinkError::Refused {
-            refusal: refused.refusal,
-            server: Box::new(server_greeting),
-        }),
+        Authentication::Refused(refused) => {
+            if not_a_member(&refused.refusal) {
+                // Whatever an earlier membership left on disk of this
+                // server goes now: this run never had its key, and the
+                // user is no member to be given it.
+                shared.forget_server(&server_greeting.server_key).await;
+            }
+            Err(LinkError::Refused {
+                refusal: refused.refusal,
+                server: Box::new(server_greeting),
+            })
+        }
     }
 }
 

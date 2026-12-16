@@ -62,8 +62,8 @@ use crate::bounds::{JOIN_CODE_RETENTION_MS, PRESENCE_OFFLINE_GRACE_MS};
 use crate::gate::{is_administrative, requirement, served_by_connection};
 use crate::ids::{IdGenerator, TrackIds};
 use crate::model::{
-    ChannelKind, ChannelState, Durable, JoinCodeStatus, MemberState, PendingUpload, PictureHash,
-    RoleState,
+    ChannelKind, ChannelState, Durable, JoinCodeStatus, MemberState, PendingUpload,
+    PictureCacheKey, PictureHash, RoleState,
 };
 use crate::outcome::{BulkHandled, Handled, HelloInfo, Outcome, SessionClose};
 use crate::routing::{AddressBans, RoutingTable, TrackKind};
@@ -84,6 +84,10 @@ pub enum WorldError {
     /// every member has is missing.
     #[error("the database has no @everyone role")]
     NoEveryoneRole,
+    /// The server has no cache key yet, and the operating system gave no
+    /// random bytes to make one.
+    #[error("the operating system gave no random bytes for the cache key")]
+    NoRandomness,
 }
 
 /// A voice channel a session is in, with the session's own voice state.
@@ -205,6 +209,9 @@ pub struct World {
 
     /// Everything that is also in the database.
     d: Durable,
+    /// The cache key: in the database as well, and not in `d`, which is
+    /// printed and compared. A session is given it in its snapshot.
+    cache_key: PictureCacheKey,
     /// The id of `@everyone`.
     everyone: RoleId,
     /// Which account holds a key.
@@ -263,7 +270,9 @@ pub struct World {
 
 impl World {
     /// Opens the world over a migrated database. An empty database gets
-    /// the roles, settings and channels of a new server.
+    /// the roles, settings and channels of a new server. A database
+    /// without a cache key gets one ([`PictureCacheKey`]): the first
+    /// start of a server makes it, and every later one reads it.
     ///
     /// The owner is taken from the configuration (decision D-27): the
     /// account that holds `config.owner_key`. When that key has not signed
@@ -274,7 +283,9 @@ impl World {
     /// # Errors
     ///
     /// [`WorldError::Storage`] when the database cannot be read, was not
-    /// migrated or holds a value this build cannot read.
+    /// migrated or holds a value this build cannot read;
+    /// [`WorldError::NoRandomness`] when a cache key has to be made and
+    /// the operating system gives no random bytes.
     pub fn open(
         mut storage: Storage,
         config: WorldConfig,
@@ -289,6 +300,14 @@ impl World {
             None => seed(&mut storage, &config, &mut ids, now)?,
         };
         let everyone = d.everyone().ok_or(WorldError::NoEveryoneRole)?.role.id;
+        let cache_key = match storage.picture_cache_key()? {
+            Some(key) => key,
+            None => {
+                let key = PictureCacheKey::generate().ok_or(WorldError::NoRandomness)?;
+                storage.write(|tx| tx.put_picture_cache_key(&key))?;
+                key
+            }
+        };
 
         let mut keys = HashMap::new();
         for member in d.members.values() {
@@ -321,6 +340,7 @@ impl World {
             ids,
             now,
             d,
+            cache_key,
             everyone,
             keys,
             codes,

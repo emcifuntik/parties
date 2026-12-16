@@ -217,37 +217,102 @@ somebody looks. What the documents left open and the crate settles:
   the next run of the client fetch neither again (`parties_core::cache`).
   The two caches in memory stay the first level, with their bounds; what
   they do not hold is looked for on disk before a server is asked, on the
-  blocking pool and with or without a connection, and what a server sent
-  and passed its checks is written there.
-  - *What is kept* is the bytes a server sent and nothing about them: not
-    which party, which member or which message. A file is named by the
-    SHA-512 of its bytes, which is how a member record and an attachment
-    record name it, so one file serves every party and every member that
-    has it. The small copies the window makes of images are not kept:
+  blocking pool, and what a server sent and passed its checks is written
+  there. What is on disk is sealed with a key the party gives at sign-in
+  (decided by the owner on 2026-12-16; what that protects against and
+  what it does not is said in section 6.4).
+  - *What is kept* is the bytes a server sent, sealed, and nothing about
+    them: not which member or which message. Each party has a folder of
+    its own, and a file is in the folder of the party that sent it: the
+    same picture from two parties is two files. The small copies the
+    window makes of images are not kept:
     making one again costs 8 to 100 ms off the window's thread (measured:
     a photograph of 12 megapixels 102 ms, a screenshot of 1920 by 1080
     20 ms, with optimised codecs), once a run for an image, and a copy is
     nothing a party vouched for, so nothing could check it when it is read.
-  - *Nothing is trusted for its name.* The bytes are hashed before they are
-    written and again every time they are read (10 ms for the longest
-    file); a file whose bytes do not have the hash of its name, changed on
-    disk or cut short, is removed and is not there. Whether the bytes are a
+  - *The key.* A server gives every session that signs in its cache key,
+    32 random bytes, with the state snapshot ([03](03-protocol-v2.md)
+    section 5.3). The engine takes the key out of the snapshot before the
+    snapshot becomes the state of the session, holds it in memory for as
+    long as the session lives, and writes it nowhere: not to the disk, not
+    to the log, not into anything a `Debug` prints. The engine's copy of
+    it and the keys derived from it are wiped when they are dropped; the
+    buffer of the transport the snapshot arrived in and the working state
+    of the cipher are not, so until the allocator uses that memory again
+    the key can be found in the memory of the process after the session
+    ended. Three values are derived from it with HKDF-SHA-256,
+    the identity key of the server as the salt, each under a label of its
+    own: the key that seals files (`parties/picture-cache/seal/v1`), the
+    key that names them (`parties/picture-cache/name/v1`), and a mark of
+    the folder that is no secret (`parties/picture-cache/check/v1`). The
+    name of a file is HMAC-SHA-256 of the SHA-512 of its content under the
+    naming key. A file is a random nonce of 12 bytes, the content sealed
+    with AES-256-GCM under the sealing key, and the tag of 16 bytes; the
+    folder and the name of the file are bound into the seal as associated
+    data. The cipher, the derivation and the keyed hash are those of
+    `ring`, which the TLS of the transport runs on already; nothing of
+    them is written here.
+  - *Who reads it.* A session that is signed in, and nobody else. A client
+    that was started and has not signed in to a party has no key: it
+    counts the files and removes them by their names when the bound or the
+    user says so, and reads none. Nothing in the window waits for that:
+    until the session is ready there is no picture to ask for, and from
+    then on a picture comes from the disk the moment it is asked for.
+  - *Nothing is trusted for its name.* A file opens only with the key,
+    under the name and in the folder it was sealed for, which the tag of
+    the cipher says; what comes out is hashed again and has to have the
+    SHA-512 it was asked for by. A file that fails either (changed on
+    disk, cut short, given the name of another file, moved from the folder
+    of another party, sealed with another key) is removed and is not
+    there: the picture is fetched from the party. Whether the bytes are a
     picture within the bounds of one, or as long as the attachment record
     says, is checked by who asked, as for bytes of a server.
-  - *Where:* the folder `cache/pictures` of the data directory (section 3),
-    one folder for each first byte of a hash, a file under the 128
-    hexadecimal digits of its hash. A file gets its name only when it is
-    whole: it is written under `new/`, flushed and renamed, and what a
-    stopped client left there is removed by a later start. Nothing is
+  - *Where:* the folder `cache/pictures` of the data directory (section 3).
+    In it one folder for each party, named by 32 hexadecimal digits that
+    are stable and no secret (the first 16 bytes of SHA-256 over the label
+    `parties/picture-cache/folder/v1`, a zero byte and the identity key of
+    the server); in that one folder for each first byte of a name, a file
+    under the 64 hexadecimal digits of its name, and `key-check`, the mark
+    of the key the folder was filled with. A file gets its name only when
+    it is whole: it is written under the `new/` of its party, flushed and
+    renamed, and what a stopped client left there is removed by a later
+    start. Nothing is
     created before the first write, nothing is written outside the folder,
     and an engine that was given no folder keeps nothing on disk.
   - *The bound* is a setting of the client database
     (`storage.picture_cache_mib`): 256 MiB unless set, 64 MiB at least
     (twice what the engine holds of such files in memory: less would save
-    no fetch) and 4 GiB at most; and 32768 files whatever the setting. A
+    no fetch) and 4 GiB at most; and 32768 files whatever the setting. It
+    is one bound over the folders of all parties, counted in the bytes the
+    files take on disk (the content and 28 bytes each). A
     write that would pass it first removes the files that were used
-    longest ago. The engine follows the setting: lowered, the cache is
+    longest ago, whichever party they are of, and whether or not this run
+    has its key. The engine follows the setting: lowered, the cache is
     within it by the time the write of the setting returns.
+  - *When the files of a party go at once.* When a session ends because
+    the member was kicked or banned (the server said so, or closed with
+    `KICKED` or `BANNED`), and when a sign-in is refused because the
+    identity is no member (`JOIN_REQUIRED`, `PENDING_APPROVAL`, `BANNED`),
+    which is how a run that was not there when it happened learns of it:
+    the engine removes the folder of that party and gives up the keys
+    before it says that the session is over. When the user leaves a party
+    or takes it off the list: `Engine::with_store` follows the list of the
+    client database, and the folder of a server whose key the list no
+    longer pins is gone when the write returns. (A party that was trusted
+    for one session and never put on the list with its key has no row to
+    follow: what was kept of it stays on disk, sealed, until the bound or
+    "Clear" removes it.) And when a session finds
+    in a folder the mark of another cache key than the one it was given
+    (a server that was set up anew under its identity key): those files
+    can be neither found nor opened, and are removed instead of being left
+    to take room. Keys that were given up write nothing back. What the
+    engine holds of such pictures in memory stays until the bounds of
+    memory or the end of the run remove it: a picture is one thing to the
+    engine whichever party showed it, and another party may be showing it.
+  - *What a start removes.* Development builds up to 2026-12-16 kept the
+    bytes of a picture as they are, named by their SHA-512. A start
+    removes such files where it finds them; nothing reads them and nothing
+    is carried over.
   - *Used* is read or written. The order is kept in memory and is exact
     within a run. On disk it is the time of modification of each file,
     which the cache sets itself: when the file is written, and on a read
@@ -260,12 +325,13 @@ somebody looks. What the documents left open and the crate settles:
     is not there. Two clients on one data directory, which the
     single-instance check prevents on Windows and nothing prevents
     elsewhere yet (section 7), do each other no harm: a name is given to
-    whole files only and every read checks the hash; each keeps the folder
-    within the bound as far as it knows what is in it, which it reads when
-    it starts.
-  - *Emptying it* (`CacheControl::clear`) removes every file and makes the
-    engine forget what it holds of them in memory; what is asked for
-    afterwards is fetched again.
+    whole files only and every read checks what it opens; each keeps the
+    folder within the bound as far as it knows what is in it, which it
+    reads when it starts. A system that gives no random numbers for a
+    nonce is a write that fails.
+  - *Emptying it* (`CacheControl::clear`) removes every file of every
+    party and makes the engine forget what it holds of them in memory;
+    what is asked for afterwards is fetched again, and kept again.
 - **What a server gets wrong in the chat** (a message or a page that breaks
   a rule of [03](03-protocol-v2.md), a picture or a download that is not
   what was asked for) is dropped and counted, and the connection stays; the
@@ -498,7 +564,8 @@ somebody looks. What the documents left open and the crate settles:
 | Identity key kept in a passkey | The passkey provider holds the secret; the client stores the passkey's id and the expected fingerprint in the database, and, after the first unlock on the device, the derived entropy in the OS keystore ([13](13-profiles-access-and-hardware-keys.md) section 7) |
 | Servers: name, address, pinned server key, order | Client database |
 | Preferences, the profile picture, per-user volumes and local mutes, window state, drafts | Client database |
-| The profile pictures of other members and the images of chats that were on show | Files in the folder `cache/pictures` of the data directory, named by the hash of their bytes, within the limit the user set (section 2). A cache: the client works without it, and it may be deleted while the client does not run |
+| The profile pictures of other members and the images of chats that were on show | Files in the folder `cache/pictures` of the data directory, one folder for each party, each file sealed with a key that party gives at sign-in, within the limit the user set (sections 2 and 6.4). A cache: the client works without it, and it may be deleted while the client does not run |
+| The cache key of a party | Nowhere: in memory while a session of the party is signed in, and given again by the party at the next sign-in |
 
 The database moves to the platform's application-data directory on Windows
 (today it is relative to the working directory): `%LOCALAPPDATA%\Parties`,
@@ -1582,19 +1649,41 @@ has four parts, three of them pure:
   less than before: a file is fetched once for all runs of the client, not
   once a run, so the party no longer sees every time the chat came on
   show, and never sees it again for a picture that is kept (section 2).
-  To somebody who can read the disk of the user, something new: the
-  profile pictures of the people in the user's parties and the images of
-  the chats the user had on show, as plain files, also those of a party
-  that was left and of a message that was deleted since, until they are
-  the oldest and make room or the user removes them. The time of each
-  file says within a day when it was last shown. The name of a file is
-  the hash of its bytes, so a reader who has a file of their own can tell
-  whether the user was shown it. Nothing says which party, member or
-  message a file belongs to, and no text of a chat is kept. The files are
-  not encrypted: the client database beside them is not either, and the
-  folder is the user's own (on a system with file modes the client makes
-  it for the user alone). With "Show images in chat" off only the images
-  the user asked to see are fetched, and so kept.
+  To somebody who can read the disk of the user: the files are sealed
+  with a key each party gives its members at sign-in and the client
+  never writes down (section 2). Such a reader learns how many files
+  the folder of each party holds, how long each picture is (a file is 28
+  bytes longer than its content), and within a day when each was last
+  shown; and nothing of what they show. The name of a file is a keyed
+  hash, so a reader who has a file of their own cannot tell whether the
+  user was shown it. The name of a folder follows from the identity key
+  of its party, which is public: a reader who knows that key can tell
+  that the user kept pictures of that party, which the client database
+  beside it, which is not encrypted, says anyway. No text of a chat is
+  kept. With "Show images in chat" off only the images the user asked
+  to see are fetched, and so kept.
+- **What the sealing protects against, and what it does not.** It
+  protects against reading the disk afterwards and against the standard
+  client. A client changed to keep the key or the pictures while it was
+  a member is not stopped by anything.
+  - *Afterwards* is whenever no session of the party is signed in: the
+    client does not run, or the user is no member any more. The key is
+    then in no place on the computer, and a copy of the folder (a
+    backup, an image of the disk, the disk itself) is opened by nobody
+    who is not given the key by the party, which gives it to its members
+    only.
+  - *The standard client*, when its user is kicked or banned or leaves,
+    removes the folder of that party at once and forgets the key
+    (section 2).
+  - *Not stopped:* a member whose client was changed keeps the key, or
+    the pictures as they are, for as long as they like. The key is the
+    same for every member and is never changed, also not after a ban,
+    so whoever kept it opens any copy of any member's folder of that
+    party that comes into their hands, files written after they were
+    removed included. Whoever runs the server has the key. And while a
+    session is signed in the key is in the memory of the client, and
+    whoever can read that memory has it. The pictures a party shows its
+    members are theirs to see; nothing takes back what was shown.
 - **The Storage page** of Settings is where the user bounds and empties
   what is kept: one card, "Picture cache". "Keep up to" is a list of
   limits (64, 128, 256 and 512 MB, 1, 2 and 4 GB; a row of the client
@@ -1603,7 +1692,9 @@ has four parts, three of them pure:
   pictures", or "Nothing kept right now") and has "Clear", which removes
   every file; the pictures the window draws at that moment stay on show,
   being the window's own copies, and are fetched again when they are next
-  needed. The last line says that the files are not encrypted. A turn
+  needed. The last line says what keeping them means: "Encrypted with a
+  key each party gives when you enter. Without the party they cannot be
+  read." A turn
   reads what is kept from the engine, which holds the numbers in memory;
   a change of them starts a turn only while the page is in view. The
   page is a page of its own because neither App and notifications (31

@@ -46,9 +46,15 @@ tokio = { version = "1.44", default-features = false, features = ["fs", "io-util
 # asked for by.
 sha2 = { version = "0.11", default-features = false }
 # The operating system's random numbers (MIT OR Apache-2.0): the token of a
-# server query, which ties an answer to its request. Nothing here makes a
-# key with it.
+# server query, which ties an answer to its request, and the nonce of every
+# picture file the cache seals. Nothing here makes a key with it.
 getrandom = { version = "0.4", default-features = false }
+# AES-256-GCM, HKDF-SHA-256 and HMAC-SHA-256 (Apache-2.0 AND ISC): the
+# pictures kept on disk are sealed with keys derived from the key a server
+# gives at sign-in (docs/rust-rewrite/08-client-design.md section 6.4).
+# Already in the tree: it is what QUIC's TLS runs on, so this adds no code
+# to the client and no second implementation of AES.
+ring = { version = "0.17.14", default-features = false }
 # Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
 thiserror = { version = "2", default-features = false, features = ["std"] }
 # Structured logging (MIT), as section 7 of the same document asks: failures
@@ -77,3 +83,8 @@ assert_no_alloc = { version = "1.1", features = ["warn_debug"] }
 # Property tests: the bound and the order of the cache on disk, for every
 # sequence of writes, reads and limits (MIT OR Apache-2.0).
 proptest = { version = "1", default-features = false, features = ["std"] }
+# HKDF and HMAC of another make (MIT OR Apache-2.0), both in the tree
+# already: the tests derive the cache's keys and names a second time with
+# them, so a mistake in how the first is called does not pass unseen.
+hkdf = "0.13"
+hmac = "0.13"

@@ -7,10 +7,12 @@
 //! and the one request that is under way.
 //!
 //! A hash the cache in memory does not hold is looked for on disk first
-//! ([`crate::cache`]), when the engine keeps pictures there: some at a
-//! time, on the blocking pool, with or without a connection. Only what
-//! the disk does not have is asked of the server, and what the server
-//! sent and passed the checks is written to the disk.
+//! ([`crate::cache`]), when the engine keeps pictures there and the
+//! server gave the session its cache key: some at a time, on the blocking
+//! pool, with or without a connection, in the folder of this server and
+//! with its keys. Only what the disk does not have is asked of the
+//! server, and what the server sent and passed the checks is written to
+//! the disk.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -92,17 +94,18 @@ impl SessionTask {
         if known || jobs.on_disk.len() + jobs.wanted.len() >= MAX_WANTED_PICTURES {
             return;
         }
-        if self.shared.pictures.disk.is_some() {
-            jobs.on_disk.insert(hash);
-        } else {
-            jobs.wanted.insert(hash);
-        }
+        // Sorted out by the next look: to the disk when the session has
+        // the keys of its server's files, to the server otherwise.
+        jobs.on_disk.insert(hash);
     }
 
     /// Starts the next look at the disk: one at a time, for some of the
-    /// hashes that wait for it. It needs no connection.
+    /// hashes that wait for it. It needs no connection, and it needs the
+    /// keys: without them every hash is asked of the server.
     pub(super) fn pictures_look(&mut self) {
-        let Some(disk) = self.shared.pictures.disk.clone() else {
+        let Some((disk, keys)) = self.kept() else {
+            let waiting = core::mem::take(&mut self.pictures.on_disk);
+            self.pictures.wanted.extend(waiting);
             return;
         };
         if !self.pictures.looking.is_empty() || self.pictures.on_disk.is_empty() {
@@ -124,7 +127,7 @@ impl SessionTask {
             let found = tokio::task::spawn_blocking(move || {
                 batch
                     .into_iter()
-                    .filter_map(|hash| disk.get(&hash, now).map(|bytes| (hash, bytes)))
+                    .filter_map(|hash| disk.get(&keys, &hash, now).map(|bytes| (hash, bytes)))
                     .collect()
             })
             .await
@@ -293,7 +296,7 @@ impl SessionTask {
                 });
             }
         }
-        self.shared.keep_on_disk(kept);
+        self.keep_on_disk(kept);
         self.chat.diagnostics.pictures_refused += refused;
         for hash in asked {
             self.batch.push(Change::Picture(hash));

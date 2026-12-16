@@ -1,10 +1,14 @@
 //! The pictures the client keeps on disk, as `main` wires them: they live
 //! in the data directory of the start, a trial with `--data-dir` keeps its
-//! own, and the Storage page of the window shows and empties them.
+//! own, and the Storage page of the window shows and empties them. What a
+//! build from before the files were sealed left there is removed by the
+//! start.
 //!
 //! On the fake services, with keys in a file, silent audio and temporary
 //! data directories under the build's directory. No server: the files are
 //! put into the folder by hand, as an earlier run would have left them.
+//! Without a party nobody has the key of any of them, so they are counted
+//! and removed, and never read.
 
 mod support;
 
@@ -22,8 +26,27 @@ fn temp() -> tempfile::TempDir {
 }
 
 /// Puts a file of the cache into the data directory at `data` by hand:
-/// `len` bytes under a name of 128 hexadecimal digits made of `mark`.
+/// `len` bytes in the folder of a server, under a name of 64 hexadecimal
+/// digits made of `mark`.
 fn plant(data: &Path, mark: u8, len: u64) -> PathBuf {
+    let name = format!("{mark:02x}").repeat(32);
+    let folder = DataDir::custom(data.to_owned())
+        .picture_cache()
+        .join("7c".repeat(16))
+        .join(&name[..2]);
+    std::fs::create_dir_all(&folder).expect("a folder");
+    let path = folder.join(name);
+    std::fs::File::create(&path)
+        .expect("a file")
+        .set_len(len)
+        .expect("a length");
+    path
+}
+
+/// Puts a file into the data directory at `data` as a build from before
+/// the files were sealed kept one: the bytes as they are, under a name
+/// of 128 hexadecimal digits, which was the hash of the bytes.
+fn plant_unsealed(data: &Path, mark: u8, len: u64) -> PathBuf {
     let name = format!("{mark:02x}").repeat(64);
     let folder = DataDir::custom(data.to_owned())
         .picture_cache()
@@ -57,14 +80,21 @@ async fn the_pictures_live_in_the_data_directory_and_the_window_empties_them() {
     let kept: Vec<PathBuf> = (1..=3)
         .map(|mark| plant(installed.path(), mark, 4096))
         .collect();
+    // And two more from a build that kept pictures as they are.
+    let unsealed: Vec<PathBuf> = (4..=5)
+        .map(|mark| plant_unsealed(installed.path(), mark, 4096))
+        .collect();
     let fakes = Fakes::new();
     let first = start(setup(installed.path(), false), &fakes).await;
     let second = start(setup(trial.path(), false), &fakes).await;
 
-    // The window of each says what its own folder holds.
+    // The window of each says what its own folder holds. The pictures
+    // that were kept as they are do not count: the start removed them.
     let page = storage_says(&first, "12.0 KB in 3 pictures").await;
     assert_eq!(page.picture_limit, "256 MB");
     assert!(page.can_clear && page.keeps_pictures);
+    assert!(unsealed.iter().all(|file| !file.exists()));
+    assert!(kept.iter().all(|file| file.exists()));
     let page = storage_says(&second, StorageSettings::NOTHING_KEPT).await;
     assert!(page.keeps_pictures && !page.can_clear);
     // A start that kept nothing made no folder for it.

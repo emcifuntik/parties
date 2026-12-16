@@ -1,5 +1,12 @@
-//! What the cache on disk holds, as plain data: which files, how long
-//! each is, in which order they were used, and the bound.
+//! What the cache on disk holds, as plain data: which files of which
+//! servers, how long each is, in which order they were used, and the
+//! bound.
+//!
+//! One index, one order and one bound for the files of all servers: what
+//! was used longest ago goes first, whichever server it came from, and
+//! whether or not this run has the key of that server. A file is known by
+//! where it is ([`Entry`]), which is all that can be known of the files
+//! of a server without its key.
 //!
 //! Pure: nothing here touches a file or reads a clock. The time is an
 //! argument, in seconds since the Unix epoch, and what is to be deleted is
@@ -17,7 +24,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::pictures::PictureHash;
+use super::seal::{Entry, ServerFolder};
 
 /// When a file was last used.
 ///
@@ -43,9 +50,9 @@ struct Row {
 /// A file the folder was found to hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Found {
-    /// The hash its name states.
-    pub hash: PictureHash,
-    /// Its length in bytes.
+    /// Where it is: the folder of its server, and its name there.
+    pub entry: Entry,
+    /// Its length in bytes, as it is on disk.
     pub len: u64,
     /// The time it records as its last use, in seconds since the Unix
     /// epoch.
@@ -55,9 +62,9 @@ pub(crate) struct Found {
 /// How much the cache holds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CacheUsage {
-    /// How many files.
+    /// How many files, of all servers.
     pub files: usize,
-    /// How many bytes they are together.
+    /// How many bytes they are together, as they are on disk.
     pub bytes: u64,
     /// The most bytes the cache keeps.
     pub limit: u64,
@@ -76,7 +83,7 @@ pub(crate) enum Refused {
 /// files, and how many files there are.
 #[derive(Debug)]
 pub(crate) struct Index {
-    rows: BTreeMap<PictureHash, Row>,
+    rows: BTreeMap<Entry, Row>,
     bytes: u64,
     limit: u64,
     max_files: usize,
@@ -106,8 +113,8 @@ impl Index {
         }
     }
 
-    pub(crate) fn contains(&self, hash: &PictureHash) -> bool {
-        self.rows.contains_key(hash)
+    pub(crate) fn contains(&self, entry: &Entry) -> bool {
+        self.rows.contains_key(entry)
     }
 
     fn next_use(&mut self) -> Used {
@@ -116,23 +123,18 @@ impl Index {
     }
 
     /// The file that was used longest ago, `keep` aside.
-    fn oldest(&self, keep: Option<&PictureHash>) -> Option<PictureHash> {
+    fn oldest(&self, keep: Option<&Entry>) -> Option<Entry> {
         self.rows
             .iter()
-            .filter(|(hash, _)| Some(*hash) != keep)
+            .filter(|(entry, _)| Some(*entry) != keep)
             .min_by_key(|(_, row)| row.used)
-            .map(|(hash, _)| *hash)
+            .map(|(entry, _)| *entry)
     }
 
     /// Takes files out, the one used longest ago first, until the cache
     /// has room for `more` bytes in `more_files` further files. `keep` is
     /// never taken. Returns what went: the caller deletes those files.
-    fn make_room(
-        &mut self,
-        more: u64,
-        more_files: usize,
-        keep: Option<&PictureHash>,
-    ) -> Vec<PictureHash> {
+    fn make_room(&mut self, more: u64, more_files: usize, keep: Option<&Entry>) -> Vec<Entry> {
         let mut gone = Vec::new();
         while self.bytes.saturating_add(more) > self.limit
             || self.rows.len().saturating_add(more_files) > self.max_files
@@ -150,14 +152,14 @@ impl Index {
     /// already keeps its place in the order: it was used in this run.
     /// Returns the files that are over the bounds: the caller deletes
     /// them.
-    pub(crate) fn merge(&mut self, found: impl IntoIterator<Item = Found>) -> Vec<PictureHash> {
+    pub(crate) fn merge(&mut self, found: impl IntoIterator<Item = Found>) -> Vec<Entry> {
         for file in found {
-            if self.rows.contains_key(&file.hash) {
+            if self.rows.contains_key(&file.entry) {
                 continue;
             }
             self.bytes += file.len;
             self.rows.insert(
-                file.hash,
+                file.entry,
                 Row {
                     len: file.len,
                     used: Used::Earlier(file.recorded),
@@ -170,20 +172,14 @@ impl Index {
 
     /// A file was read: it is the one used last. A file the index did not
     /// know (the folder is not read yet, or somebody else wrote it) is
-    /// taken in with its length.
+    /// taken in with its length on disk.
     ///
     /// Returns whether the file should record `now` as its last use: only
     /// when what it records is older than `record_after` seconds, so that
     /// a read is not a write. The index takes it as recorded.
-    pub(crate) fn touch(
-        &mut self,
-        hash: PictureHash,
-        len: u64,
-        now: u64,
-        record_after: u64,
-    ) -> bool {
+    pub(crate) fn touch(&mut self, entry: Entry, len: u64, now: u64, record_after: u64) -> bool {
         let used = self.next_use();
-        match self.rows.get_mut(&hash) {
+        match self.rows.get_mut(&entry) {
             Some(row) => {
                 row.used = used;
                 let stale = now.saturating_sub(row.recorded) >= record_after;
@@ -198,7 +194,7 @@ impl Index {
                 // it again in this run does not write, and the next run
                 // reads what the file says.
                 self.rows.insert(
-                    hash,
+                    entry,
                     Row {
                         len,
                         used,
@@ -212,7 +208,7 @@ impl Index {
 
     /// Brings the cache back within its bounds, never taking `keep`.
     /// Returns what went.
-    pub(crate) fn trim(&mut self, keep: &PictureHash) -> Vec<PictureHash> {
+    pub(crate) fn trim(&mut self, keep: &Entry) -> Vec<Entry> {
         self.make_room(0, 0, Some(keep))
     }
 
@@ -227,10 +223,10 @@ impl Index {
     /// nothing went then.
     pub(crate) fn admit(
         &mut self,
-        hash: &PictureHash,
+        entry: &Entry,
         len: u64,
         now: u64,
-    ) -> Result<Vec<PictureHash>, Refused> {
+    ) -> Result<Vec<Entry>, Refused> {
         if now < self.resting_until {
             return Err(Refused::Resting);
         }
@@ -238,17 +234,17 @@ impl Index {
             return Err(Refused::TooLong);
         }
         // A file of this name that is replaced does not count twice.
-        self.remove(hash);
-        Ok(self.make_room(len, 1, Some(hash)))
+        self.remove(entry);
+        Ok(self.make_room(len, 1, Some(entry)))
     }
 
     /// A file was written: it is the one used last, and records `now`.
-    pub(crate) fn insert(&mut self, hash: PictureHash, len: u64, now: u64) {
-        self.remove(&hash);
+    pub(crate) fn insert(&mut self, entry: Entry, len: u64, now: u64) {
+        self.remove(&entry);
         let used = self.next_use();
         self.bytes += len;
         self.rows.insert(
-            hash,
+            entry,
             Row {
                 len,
                 used,
@@ -264,8 +260,8 @@ impl Index {
 
     /// Forgets a file: it is gone, or it was not what its name says.
     /// Returns whether the index held it.
-    pub(crate) fn remove(&mut self, hash: &PictureHash) -> bool {
-        match self.rows.remove(hash) {
+    pub(crate) fn remove(&mut self, entry: &Entry) -> bool {
+        match self.rows.remove(entry) {
             Some(row) => {
                 self.bytes -= row.len;
                 true
@@ -274,9 +270,25 @@ impl Index {
         }
     }
 
+    /// Forgets every file of a server: its folder is removed. Returns how
+    /// many files the index held of it.
+    pub(crate) fn remove_server(&mut self, server: &ServerFolder) -> usize {
+        let before = self.rows.len();
+        let mut bytes = 0;
+        self.rows.retain(|entry, row| {
+            let stays = entry.server != *server;
+            if !stays {
+                bytes += row.len;
+            }
+            stays
+        });
+        self.bytes -= bytes;
+        before - self.rows.len()
+    }
+
     /// Sets the bound. Returns the files that are over it now: the caller
     /// deletes them.
-    pub(crate) fn set_limit(&mut self, limit: u64) -> Vec<PictureHash> {
+    pub(crate) fn set_limit(&mut self, limit: u64) -> Vec<Entry> {
         self.limit = limit;
         self.make_room(0, 0, None)
     }
@@ -290,34 +302,40 @@ impl Index {
 
     /// The files in the order they would go, the first one first.
     #[cfg(test)]
-    pub(crate) fn order(&self) -> Vec<PictureHash> {
-        let mut rows: Vec<(&PictureHash, &Row)> = self.rows.iter().collect();
+    pub(crate) fn order(&self) -> Vec<Entry> {
+        let mut rows: Vec<(&Entry, &Row)> = self.rows.iter().collect();
         rows.sort_by_key(|(_, row)| row.used);
-        rows.into_iter().map(|(hash, _)| *hash).collect()
+        rows.into_iter().map(|(entry, _)| *entry).collect()
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::seal::{FOLDER_LEN, FileName, NAME_LEN};
     use super::*;
 
     /// A day, in seconds: what the tests record a use after.
     const DAY: u64 = 86_400;
 
-    fn hash(mark: u8) -> PictureHash {
-        PictureHash::of(&[mark])
+    /// A file by a mark. The upper half of the mark says which server it
+    /// is of, so the files of a test are of several.
+    fn hash(mark: u8) -> Entry {
+        Entry {
+            server: ServerFolder([mark >> 4; FOLDER_LEN]),
+            name: FileName([mark; NAME_LEN]),
+        }
     }
 
     fn found(mark: u8, len: u64, recorded: u64) -> Found {
         Found {
-            hash: hash(mark),
+            entry: hash(mark),
             len,
             recorded,
         }
     }
 
     /// Admits and inserts, as a write that succeeds does.
-    fn store(index: &mut Index, mark: u8, len: u64, now: u64) -> Vec<PictureHash> {
+    fn store(index: &mut Index, mark: u8, len: u64, now: u64) -> Vec<Entry> {
         let gone = index.admit(&hash(mark), len, now).expect("admitted");
         index.insert(hash(mark), len, now);
         gone
@@ -475,6 +493,53 @@ mod tests {
     }
 
     #[test]
+    fn one_order_and_one_bound_for_the_files_of_all_servers() {
+        // Marks from 0x10 are of a second server, from 0x20 of a third.
+        let mut index = Index::new(300, 100);
+        store(&mut index, 0x01, 100, 10);
+        store(&mut index, 0x11, 100, 11);
+        store(&mut index, 0x02, 100, 12);
+        assert_ne!(hash(0x01).server, hash(0x11).server);
+        // The bound is one bound: a file of a third server makes the
+        // oldest go, which is of the first.
+        assert_eq!(store(&mut index, 0x21, 100, 13), [hash(0x01)]);
+        // And then the one of the second, not the other of the first.
+        assert_eq!(store(&mut index, 0x22, 100, 14), [hash(0x11)]);
+        assert_eq!(index.order(), [hash(0x02), hash(0x21), hash(0x22)]);
+        // Files of a server this run never entered, found by the start,
+        // are older than all of them and go before them.
+        let mut index = Index::new(300, 100);
+        store(&mut index, 0x01, 100, 5_000);
+        index.merge([found(0x31, 100, 2_000), found(0x32, 100, 1_000)]);
+        assert_eq!(store(&mut index, 0x02, 100, 5_001), [hash(0x32)]);
+        assert_eq!(store(&mut index, 0x03, 100, 5_002), [hash(0x31)]);
+        assert_eq!(store(&mut index, 0x04, 100, 5_003), [hash(0x01)]);
+    }
+
+    #[test]
+    fn the_files_of_a_server_are_forgotten_together() {
+        let mut index = Index::new(1_000, 100);
+        store(&mut index, 0x01, 100, 10);
+        store(&mut index, 0x11, 150, 11);
+        store(&mut index, 0x12, 50, 12);
+        store(&mut index, 0x02, 100, 13);
+        assert_eq!(index.remove_server(&hash(0x11).server), 2);
+        assert_eq!(
+            index.usage(),
+            CacheUsage {
+                files: 2,
+                bytes: 200,
+                limit: 1_000
+            }
+        );
+        assert_eq!(index.order(), [hash(0x01), hash(0x02)]);
+        // A server the index holds nothing of.
+        assert_eq!(index.remove_server(&hash(0x31).server), 0);
+        assert_eq!(index.remove_server(&hash(0x11).server), 0);
+        assert_eq!(index.usage().bytes, 200);
+    }
+
+    #[test]
     fn a_failed_write_gives_the_disk_a_rest() {
         let mut index = Index::new(1_000, 10);
         store(&mut index, 1, 100, 100);
@@ -510,10 +575,12 @@ mod tests {
         Limit { limit: u64 },
         /// The folder is read: files of earlier runs turn up.
         Start { found: Vec<(u8, u64)> },
+        /// The folder of a server is removed.
+        Purge { server: u8 },
     }
 
     fn step() -> impl Strategy<Value = Step> {
-        let mark = 0_u8..24;
+        let mark = 0_u8..48;
         let len = 0_u64..400;
         prop_oneof![
             6 => (mark.clone(), len.clone()).prop_map(|(mark, len)| Step::Store { mark, len }),
@@ -521,6 +588,7 @@ mod tests {
             1 => mark.clone().prop_map(|mark| Step::Lose { mark }),
             1 => (0_u64..1_500).prop_map(|limit| Step::Limit { limit }),
             1 => vec((mark, len), 0..8).prop_map(|found| Step::Start { found }),
+            1 => (0_u8..4).prop_map(|server| Step::Purge { server }),
         ]
     }
 
@@ -528,7 +596,7 @@ mod tests {
     /// the index is held to.
     #[derive(Debug, Default)]
     struct Model {
-        files: Vec<(PictureHash, u64)>,
+        files: Vec<(Entry, u64)>,
         /// How many of them, from the front, are of earlier runs.
         earlier: usize,
     }
@@ -538,7 +606,7 @@ mod tests {
             self.files.iter().map(|(_, len)| len).sum()
         }
 
-        fn take(&mut self, hash: &PictureHash) -> Option<u64> {
+        fn take(&mut self, hash: &Entry) -> Option<u64> {
             let at = self.files.iter().position(|(held, _)| held == hash)?;
             if at < self.earlier {
                 self.earlier -= 1;
@@ -554,8 +622,8 @@ mod tests {
             more_files: usize,
             limit: u64,
             max_files: usize,
-            keep: Option<&PictureHash>,
-        ) -> Vec<PictureHash> {
+            keep: Option<&Entry>,
+        ) -> Vec<Entry> {
             let mut gone = Vec::new();
             while self.bytes() + more > limit || self.files.len() + more_files > max_files {
                 let Some(at) = self.files.iter().position(|(hash, _)| Some(hash) != keep) else {
@@ -584,7 +652,10 @@ mod tests {
         ///   both bounds;
         /// - what goes is what was used longest ago, in that order, and
         ///   no more of it than has to go;
-        /// - the file that is written or read is never what goes for it.
+        /// - the file that is written or read is never what goes for it;
+        /// - the files are of three servers, and none of this asks which
+        ///   server a file is of, except removing the folder of one,
+        ///   which takes exactly its files.
         #[test]
         fn the_bound_holds_and_the_oldest_goes_first(
             max_files in 1_usize..12,
@@ -648,18 +719,18 @@ mod tests {
                         for (mark, len) in found {
                             let hash = hash(mark);
                             let known = model.files.iter().any(|(held, _)| *held == hash)
-                                || new.iter().any(|file: &Found| file.hash == hash);
+                                || new.iter().any(|file: &Found| file.entry == hash);
                             recorded += 1;
                             if !known {
                                 // Found in any order; older than whatever
                                 // an earlier reading of the folder found.
-                                new.push(Found { hash, len, recorded: 1_000_000 - recorded });
+                                new.push(Found { entry: hash, len, recorded: 1_000_000 - recorded });
                             }
                         }
                         // In the model the oldest is at the front: these
                         // are older than every file it holds.
                         for file in &new {
-                            model.files.insert(0, (file.hash, file.len));
+                            model.files.insert(0, (file.entry, file.len));
                             model.earlier += 1;
                         }
                         new.reverse();
@@ -667,10 +738,23 @@ mod tests {
                         let expected = model.make_room(0, 0, limit, max_files, None);
                         prop_assert_eq!(&gone, &expected);
                     }
+                    Step::Purge { server } => {
+                        let server = hash(server << 4).server;
+                        let held: Vec<Entry> = model
+                            .files
+                            .iter()
+                            .map(|(entry, _)| *entry)
+                            .filter(|entry| entry.server == server)
+                            .collect();
+                        for entry in &held {
+                            model.take(entry);
+                        }
+                        prop_assert_eq!(index.remove_server(&server), held.len());
+                    }
                 }
                 // The index counts what it holds, in the order of the
                 // model.
-                let order: Vec<PictureHash> =
+                let order: Vec<Entry> =
                     model.files.iter().map(|(hash, _)| *hash).collect();
                 prop_assert_eq!(index.order(), order);
                 prop_assert_eq!(

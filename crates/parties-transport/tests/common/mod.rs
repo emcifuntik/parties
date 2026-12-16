@@ -166,6 +166,8 @@ pub fn snapshot() -> Ready {
         members_partial: false,
         member_count: 2,
         read_states: Vec::new(),
+        // The cache key of the server: it travels with the snapshot.
+        picture_cache_key: vec![0xC3; 32].into(),
     }
 }
 

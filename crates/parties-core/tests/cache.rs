@@ -1,17 +1,27 @@
 //! The pictures kept on disk, end to end, against the real server
-//! (`docs/rust-rewrite/08-client-design.md` section 2): a profile picture
-//! and an image of a message are fetched once, and neither the next entry
-//! to the party nor the next run of the client fetches them again. What
-//! the server served is counted by the server.
+//! (`docs/rust-rewrite/08-client-design.md` sections 2 and 6.4): a profile
+//! picture and an image of a message are fetched once, and neither the
+//! next entry to the party nor the next run of the client fetches them
+//! again. What the server served is counted by the server.
+//!
+//! What is on disk is sealed with a key the server gives at sign-in: no
+//! file holds the bytes of a picture or is named by its hash, nothing is
+//! read without the key, a file that was changed, cut short or moved is
+//! fetched again, and the folder of a server goes when the member is
+//! kicked, banned or leaves. The key itself is in no line of the log and
+//! in nothing the engine prints of itself.
 
 mod support;
 
+use core::fmt::Write as _;
 use core::time::Duration;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use parties_core::{
-    CacheUsage, Connect, EngineConfig, InlineLookup, NewMessage, NewUpload, PictureHash,
-    PictureLookup, ServerRef, SessionHandle,
+    CacheUsage, Connect, ConnectionState, DisconnectReason, EngineConfig, InlineLookup, NewMessage,
+    NewUpload, PictureHash, PictureLookup, ServerRef, SessionHandle,
 };
 use parties_proto::bytes::Bytes;
 use parties_proto::v2::{self, ChannelKind};
@@ -25,12 +35,113 @@ const MIB: u64 = 1024 * 1024;
 /// on. Each such wait is bounded by [`soon`].
 const LOOK: Duration = Duration::from_millis(10);
 
+/// What sealing adds to a file: a nonce of 12 bytes and a tag of 16.
+const SEAL: u64 = 28;
+
+// ---------------------------------------------------------------------
+// The log of the test process
+// ---------------------------------------------------------------------
+
+/// Every event and every span of the process, at every level, as text:
+/// the engine and the server of a test run in this process, so this is
+/// the log of both.
+struct Capture {
+    text: Mutex<String>,
+    spans: AtomicU64,
+}
+
+struct Fields<'a>(&'a mut String);
+
+impl tracing::field::Visit for Fields<'_> {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn core::fmt::Debug) {
+        let _ = write!(self.0, " {}={value:?}", field.name());
+    }
+}
+
+impl Capture {
+    fn line(&self, metadata: &tracing::Metadata<'_>, record: impl FnOnce(&mut Fields<'_>)) {
+        let mut line = format!("{} {}", metadata.level(), metadata.target());
+        record(&mut Fields(&mut line));
+        line.push('\n');
+        self.text.lock().expect("the log").push_str(&line);
+    }
+
+    fn text(&self) -> String {
+        self.text.lock().expect("the log").clone()
+    }
+}
+
+impl tracing::Subscriber for &'static Capture {
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+
+    fn new_span(&self, span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        self.line(span.metadata(), |fields| span.record(fields));
+        tracing::span::Id::from_u64(self.spans.fetch_add(1, Ordering::Relaxed) + 1)
+    }
+
+    fn record(&self, _: &tracing::span::Id, values: &tracing::span::Record<'_>) {
+        let mut line = String::from("RECORD");
+        values.record(&mut Fields(&mut line));
+        line.push('\n');
+        self.text.lock().expect("the log").push_str(&line);
+    }
+
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+
+    fn event(&self, event: &tracing::Event<'_>) {
+        self.line(event.metadata(), |fields| event.record(fields));
+    }
+
+    fn enter(&self, _: &tracing::span::Id) {}
+
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
+/// The log of this process, captured from the first call on. Every test
+/// of this file starts it, so that the one that reads it has all of it.
+fn log() -> &'static Capture {
+    static LOG: OnceLock<&'static Capture> = OnceLock::new();
+    LOG.get_or_init(|| {
+        let capture: &'static Capture = Box::leak(Box::new(Capture {
+            text: Mutex::new(String::new()),
+            spans: AtomicU64::new(0),
+        }));
+        tracing::subscriber::set_global_default(capture)
+            .expect("nothing else of this file sets a subscriber");
+        capture
+    })
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Whether `text` holds any eight bytes in a row of `secret`, in one of
+/// the forms a program prints bytes in: hexadecimal digits in either
+/// case, the list of numbers `Debug` prints for a slice, or the escaped
+/// string `Debug` prints for `Bytes`.
+fn shows(text: &str, secret: &[u8]) -> bool {
+    let lower = text.to_lowercase();
+    secret.windows(8).any(|window| {
+        let numbers: Vec<String> = window.iter().map(u8::to_string).collect();
+        let escaped = format!("{:?}", Bytes::copy_from_slice(window));
+        let escaped = escaped
+            .strip_prefix("b\"")
+            .and_then(|rest| rest.strip_suffix('"'))
+            .expect("the form of Bytes");
+        lower.contains(&hex(window)) || text.contains(&numbers.join(", ")) || text.contains(escaped)
+    })
+}
+
 struct Seat {
     client: Client,
     handle: SessionHandle,
 }
 
-async fn seat(client: Client, reference: ServerRef) -> Seat {
+/// Signs a client in, and gives the handle of the session.
+async fn enter(client: &Client, reference: ServerRef) -> SessionHandle {
     let session = match soon(client.engine.connect(reference))
         .await
         .expect("the server admits the session")
@@ -38,7 +149,11 @@ async fn seat(client: Client, reference: ServerRef) -> Seat {
         Connect::Connected(session) => session,
         Connect::TrustNeeded(_) => panic!("a link vouches for the key"),
     };
-    let handle = client.engine.session(session).expect("the session");
+    client.engine.session(session).expect("the session")
+}
+
+async fn seat(client: Client, reference: ServerRef) -> Seat {
+    let handle = enter(&client, reference).await;
     Seat { client, handle }
 }
 
@@ -77,6 +192,7 @@ struct Party {
 
 impl Party {
     async fn start(seed: u8) -> Self {
+        log();
         let server = RealServer::start(seed);
         let link = ServerRef::link(&server.link(None)).expect("a link");
         let owner = seat(
@@ -151,20 +267,22 @@ impl Party {
         }
     }
 
-    /// A member comes in for the first time, with a join code.
-    async fn admit(&self, client: Client) -> Seat {
+    /// What a member who comes in for the first time connects with: the
+    /// link, with a join code of the owner's.
+    async fn invitation(&self) -> ServerRef {
         let code = soon(self.owner.handle.request(v2::CreateJoinCode::default()))
             .await
             .expect("a join code")
             .code;
-        seat(
-            client,
-            self.link
-                .clone()
-                .with_display_name("Jonas")
-                .with_join_code(support::real::secret(&code)),
-        )
-        .await
+        self.link
+            .clone()
+            .with_display_name("Jonas")
+            .with_join_code(support::real::secret(&code))
+    }
+
+    /// A member comes in for the first time, with a join code.
+    async fn admit(&self, client: Client) -> Seat {
+        seat(client, self.invitation().await).await
     }
 
     /// A member comes in again.
@@ -175,8 +293,13 @@ impl Party {
     /// The member's window shows the owner's picture and the image: both
     /// are asked for until the engine has them, as a window does.
     async fn show(&self, member: &Seat) {
+        self.show_in(&member.handle).await;
+    }
+
+    /// The same, for one session of a client that has several.
+    async fn show_in(&self, member: &SessionHandle) {
         let owner = self.owner.handle.state().user_id;
-        let mut reader = member.handle.reader();
+        let mut reader = member.reader();
         wait_for(&mut reader, |state| {
             state
                 .member(owner)
@@ -185,7 +308,7 @@ impl Party {
         .await;
         soon(async {
             loop {
-                match member.handle.picture(self.picture_hash) {
+                match member.picture(self.picture_hash) {
                     PictureLookup::Ready(picture) => {
                         assert_eq!(picture.bytes, self.picture);
                         break;
@@ -198,7 +321,7 @@ impl Party {
         .await;
         soon(async {
             loop {
-                match member.handle.inline_attachment(&self.attachment) {
+                match member.inline_attachment(&self.attachment) {
                     InlineLookup::Ready(bytes) => {
                         assert_eq!(bytes, self.image);
                         break;
@@ -230,6 +353,32 @@ impl Party {
     async fn stop(self) {
         drop(self.owner);
         self.server.shutdown().await;
+    }
+
+    /// Stops the party, and says what its cache key was.
+    async fn stop_reading_cache_key(self) -> Vec<u8> {
+        drop(self.owner);
+        self.server.shutdown_reading_cache_key().await
+    }
+
+    /// The owner removes a member: kicks, or bans.
+    async fn remove(&self, member: u64, ban: bool) {
+        if ban {
+            soon(self.owner.handle.request(v2::BanMember {
+                user_id: member,
+                ..v2::BanMember::default()
+            }))
+            .await
+            .expect("banned");
+        } else {
+            soon(
+                self.owner
+                    .handle
+                    .request(v2::KickMember { user_id: member }),
+            )
+            .await
+            .expect("kicked");
+        }
     }
 }
 
@@ -268,6 +417,84 @@ async fn kept(client: &Client, files: usize) -> CacheUsage {
     .await
 }
 
+/// Waits until the cache on disk of a client has written `stored` files
+/// in this run.
+async fn stored(client: &Client, stored: u64) {
+    soon(async {
+        while client.engine.picture_cache().counters().stored < stored {
+            tokio::time::sleep(LOOK).await;
+        }
+    })
+    .await;
+}
+
+/// The folders right under `dir`: one for each server the cache holds
+/// something of.
+fn folders_in(dir: &Path) -> Vec<String> {
+    let mut found: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    found.sort();
+    found
+}
+
+/// The pictures under `dir`: every file but the marks of the folders.
+fn pictures_in(dir: &Path) -> Vec<PathBuf> {
+    files_in(dir)
+        .into_iter()
+        .filter(|file| file.file_name().is_some_and(|name| name != "key-check"))
+        .collect()
+}
+
+/// Whether `file` holds any 16 bytes in a row of `content`, looking at
+/// every 64th place of the content: enough for content that was stored
+/// as it is, or in pieces.
+fn holds_a_run_of(file: &[u8], content: &[u8]) -> bool {
+    content
+        .windows(16)
+        .step_by(64)
+        .any(|wanted| file.windows(16).any(|found| found == wanted))
+}
+
+/// Checks that nothing under `dir` tells what the party's two pictures
+/// are: no file holds their bytes, and no name is, or is part of, the
+/// hash of one, which is what a file was named by before the files were
+/// sealed.
+fn tells_nothing(dir: &Path, party: &Party) {
+    let hashes = [
+        hex(PictureHash::of(&party.picture).as_bytes()),
+        hex(PictureHash::of(&party.image).as_bytes()),
+    ];
+    for file in files_in(dir) {
+        let held = std::fs::read(&file).expect("the file");
+        for content in [&party.picture, &party.image] {
+            assert!(held != **content, "{} is a picture", file.display());
+            assert!(
+                !holds_a_run_of(&held, content),
+                "{} holds bytes of a picture",
+                file.display()
+            );
+        }
+        let relative = file.strip_prefix(dir).expect("under the folder");
+        for part in relative.iter() {
+            let part = part.to_string_lossy();
+            for hash in &hashes {
+                assert_eq!(hash.len(), 128);
+                assert_ne!(&*part, hash, "a file is named by the hash of its content");
+                assert!(
+                    part.len() <= 2 || !hash.contains(&*part),
+                    "{part} is a part of a content hash"
+                );
+                assert!(!part.contains(&hash[..16]) && !part.contains(&hash[112..]));
+            }
+        }
+    }
+}
+
 /// Every file under `dir`.
 fn files_in(dir: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
@@ -299,11 +526,13 @@ async fn entering_a_party_again_fetches_nothing() {
     assert_eq!(first.pictures, before.pictures + 1);
     assert_eq!(first.streams, before.streams + 1);
     let usage = kept(&jonas.client, 2).await;
+    // What the folder holds: both, and what sealing adds to each.
     assert_eq!(
         usage.bytes,
-        (party.picture.len() + party.image.len()) as u64
+        (party.picture.len() + party.image.len()) as u64 + 2 * SEAL
     );
     assert_eq!(usage.limit, 256 * MIB);
+    tells_nothing(dir.path(), &party);
 
     // Leave, and enter again: both are shown, and the server served
     // nothing more.
@@ -327,29 +556,65 @@ async fn the_next_run_of_the_client_fetches_nothing() {
     party.show(&jonas).await;
     kept(&jonas.client, 2).await;
     let first = party.served();
-    // Two files, each named by the hash of its bytes, and nothing else.
-    let files = files_in(dir.path());
+    // One folder, of the one server: two files with names of 64 digits,
+    // each as long as a picture and what sealing adds, and the mark of
+    // the folder. Nothing of it tells which pictures they are.
+    let folders = folders_in(dir.path());
+    assert_eq!(folders.len(), 1, "{folders:?}");
+    assert_eq!(folders[0].len(), 32);
+    let files = pictures_in(dir.path());
     assert_eq!(files.len(), 2, "{files:?}");
+    assert_eq!(files_in(dir.path()).len(), 3);
+    let mut lengths = Vec::new();
     for file in &files {
         let name = file.file_name().expect("a name").to_string_lossy();
-        assert_eq!(name.len(), 128);
-        let bytes = std::fs::read(file).expect("the file");
-        assert!(bytes == party.picture || bytes == party.image);
+        assert_eq!(name.len(), 64);
+        lengths.push(std::fs::metadata(file).expect("the file").len());
     }
+    lengths.sort_unstable();
+    assert_eq!(
+        lengths,
+        [
+            party.picture.len() as u64 + SEAL,
+            party.image.len() as u64 + SEAL
+        ]
+    );
+    tells_nothing(dir.path(), &party);
+    let before: Vec<Vec<u8>> = files
+        .iter()
+        .map(|file| std::fs::read(file).expect("the file"))
+        .collect();
     // The client ends.
     assert!(jonas.client.engine.disconnect(jonas.handle.id()).await);
     jonas.client.engine.close().await;
     drop(jonas);
 
     // The same user starts the client again, on the same folder: a new
-    // engine with nothing in memory. It shows both without a fetch.
-    let jonas = party.readmit(keeping(10, dir.path())).await;
+    // engine with nothing in memory. Until it has signed in it has no
+    // key: the files are counted, and none is read.
+    let client = keeping(10, dir.path());
+    let usage = kept(&client, 2).await;
+    assert_eq!(
+        usage.bytes,
+        (party.picture.len() + party.image.len()) as u64 + 2 * SEAL
+    );
+    assert_eq!(client.engine.picture_cache().counters(), Default::default());
+    assert_eq!(pictures_in(dir.path()), files);
+
+    // Signed in, it shows both without a fetch.
+    let jonas = party.readmit(client).await;
     party.show(&jonas).await;
     assert_eq!(party.served(), first);
     let counters = jonas.client.engine.picture_cache().counters();
     assert_eq!((counters.hits, counters.misses), (2, 0));
     assert_eq!((counters.stored, counters.rejected), (0, 0));
     assert_eq!(kept(&jonas.client, 2).await.files, 2);
+    // Reading changed nothing of what the folder holds.
+    let after: Vec<Vec<u8>> = pictures_in(dir.path())
+        .iter()
+        .map(|file| std::fs::read(file).expect("the file"))
+        .collect();
+    assert_eq!(after, before);
 
     drop(jonas);
     party.stop().await;
@@ -368,13 +633,13 @@ async fn a_file_that_was_changed_on_disk_is_not_shown_and_is_fetched_again() {
     jonas.client.engine.close().await;
     drop(jonas);
 
-    // Between two runs somebody changes the picture on disk, and cuts the
-    // image short.
-    for file in files_in(dir.path()) {
+    // Between two runs somebody changes one bit of the picture on disk,
+    // and cuts the image short.
+    for file in pictures_in(dir.path()) {
         let mut bytes = std::fs::read(&file).expect("the file");
-        if bytes == party.picture {
-            let last = bytes.len() - 1;
-            bytes[last] ^= 1;
+        if bytes.len() as u64 == party.picture.len() as u64 + SEAL {
+            let middle = bytes.len() / 2;
+            bytes[middle] ^= 1;
         } else {
             bytes.truncate(bytes.len() / 2);
         }
@@ -390,17 +655,57 @@ async fn a_file_that_was_changed_on_disk_is_not_shown_and_is_fetched_again() {
     assert_eq!(again.streams, first.streams + 1);
     let counters = jonas.client.engine.picture_cache().counters();
     assert_eq!((counters.hits, counters.rejected), (0, 2));
-    // And the folder holds the right bytes again.
-    soon(async {
-        while jonas.client.engine.picture_cache().counters().stored < 2 {
-            tokio::time::sleep(LOOK).await;
-        }
-    })
-    .await;
-    for file in files_in(dir.path()) {
-        let bytes = std::fs::read(&file).expect("the file");
-        assert!(bytes == party.picture || bytes == party.image);
-    }
+    // And the folder holds both again, whole: the run after this one
+    // fetches nothing.
+    stored(&jonas.client, 2).await;
+    assert_eq!(pictures_in(dir.path()).len(), 2);
+    tells_nothing(dir.path(), &party);
+    assert!(jonas.client.engine.disconnect(jonas.handle.id()).await);
+    jonas.client.engine.close().await;
+    drop(jonas);
+    let jonas = party.readmit(keeping(10, dir.path())).await;
+    party.show(&jonas).await;
+    assert_eq!(party.served(), again);
+
+    drop(jonas);
+    party.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn files_that_changed_places_are_not_shown_and_are_fetched_again() {
+    let dir = TempDir::new("cache-moved");
+    let party = Party::start(215).await;
+
+    let jonas = party.admit(keeping(10, dir.path())).await;
+    party.show(&jonas).await;
+    kept(&jonas.client, 2).await;
+    let first = party.served();
+    assert!(jonas.client.engine.disconnect(jonas.handle.id()).await);
+    jonas.client.engine.close().await;
+    drop(jonas);
+
+    // Between two runs somebody gives each of the two files the name of
+    // the other. Both are whole, and sealed with the right key.
+    let files = pictures_in(dir.path());
+    assert_eq!(files.len(), 2);
+    let held: Vec<Vec<u8>> = files
+        .iter()
+        .map(|file| std::fs::read(file).expect("the file"))
+        .collect();
+    std::fs::write(&files[0], &held[1]).expect("written over");
+    std::fs::write(&files[1], &held[0]).expect("written over");
+
+    // Neither is shown as the other: `show` compares the bytes. Both
+    // went, and both were fetched again.
+    let jonas = party.readmit(keeping(10, dir.path())).await;
+    party.show(&jonas).await;
+    let again = party.served();
+    assert_eq!(again.pictures, first.pictures + 1);
+    assert_eq!(again.streams, first.streams + 1);
+    let counters = jonas.client.engine.picture_cache().counters();
+    assert_eq!((counters.hits, counters.rejected), (0, 2));
+    stored(&jonas.client, 2).await;
+    assert_eq!(pictures_in(dir.path()), files);
 
     drop(jonas);
     party.stop().await;
@@ -423,6 +728,7 @@ async fn emptying_the_cache_makes_the_next_entry_fetch_again() {
     assert_eq!((usage.files, usage.bytes), (0, 0));
     assert_eq!(usage.limit, 256 * MIB);
     assert!(files_in(dir.path()).is_empty());
+    assert!(folders_in(dir.path()).is_empty());
     assert!(watched.has_changed().expect("the cache lives"));
     // Nothing was fetched for it.
     assert_eq!(party.served(), first);
@@ -436,22 +742,21 @@ async fn emptying_the_cache_makes_the_next_entry_fetch_again() {
     assert_eq!(again.pictures, first.pictures + 1);
     assert_eq!(again.streams, first.streams + 1);
     kept(&jonas.client, 2).await;
-    assert_eq!(files_in(dir.path()).len(), 2);
+    assert_eq!(pictures_in(dir.path()).len(), 2);
 
     drop(jonas);
     party.stop().await;
 }
 
-/// Writes a file of the cache into `dir` by hand: `len` bytes under the
-/// name of the hash of `mark`, last used at `used`. The name is not the
-/// hash of the bytes; nothing reads the file in the test that uses this.
+/// Writes a file of the cache into `dir` by hand, as an earlier run with
+/// some server left it: `len` bytes in the folder of a server (one for
+/// the even marks, one for the odd), under a name of 64 digits that
+/// depends on `mark`, last used at `used`. Nobody has the key of such a
+/// file, and nothing reads it: it is counted and removed by its name.
 fn plant(dir: &Path, mark: u8, len: u64, used: u64) -> PathBuf {
-    let name: String = PictureHash::of(&[mark])
-        .as_bytes()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    let folder = dir.join(&name[..2]);
+    let name = hex(&PictureHash::of(&[mark]).as_bytes()[..32]);
+    let server = hex(&[0xA0 | (mark & 1); 16]);
+    let folder = dir.join(server).join(&name[..2]);
     std::fs::create_dir_all(&folder).expect("a folder");
     let path = folder.join(name);
     let file = std::fs::File::create(&path).expect("a file");
@@ -586,4 +891,438 @@ async fn a_client_without_a_folder_keeps_nothing_on_disk() {
 
     drop(jonas);
     party.stop().await;
+}
+
+// ---------------------------------------------------------------------
+// The key of a server, and the end of a membership
+// ---------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn with_another_key_nothing_opens_and_everything_is_fetched_again() {
+    let dir = TempDir::new("cache-rekeyed");
+    let party = Party::start(216).await;
+    let jonas = party.admit(keeping(10, dir.path())).await;
+    party.show(&jonas).await;
+    kept(&jonas.client, 2).await;
+    let folders = folders_in(dir.path());
+    let earlier = pictures_in(dir.path());
+    assert!(jonas.client.engine.disconnect(jonas.handle.id()).await);
+    jonas.client.engine.close().await;
+    drop(jonas);
+    let first_key = party.stop_reading_cache_key().await;
+
+    // The party is set up anew under the identity key it had: the same
+    // server to the client, the same folder, and another cache key. Its
+    // owner has the same picture and posts the same image.
+    let party = Party::start(216).await;
+    let before = party.served();
+    let client = keeping(10, dir.path());
+    // The folder is read: two files, which this run will have no key for.
+    kept(&client, 2).await;
+    let jonas = party.admit(client).await;
+    party.show(&jonas).await;
+
+    // Nothing opened: both were fetched, and the two files went.
+    let after = party.served();
+    assert_eq!(after.pictures, before.pictures + 1);
+    assert_eq!(after.streams, before.streams + 1);
+    let counters = jonas.client.engine.picture_cache().counters();
+    assert_eq!((counters.hits, counters.rejected), (0, 2));
+    // What was fetched is kept under the new key: the same folder, two
+    // files, under other names.
+    stored(&jonas.client, 2).await;
+    assert_eq!(folders_in(dir.path()), folders);
+    let now = pictures_in(dir.path());
+    assert_eq!(now.len(), 2);
+    assert!(now.iter().all(|file| !earlier.contains(file)), "{now:?}");
+    assert_eq!(kept(&jonas.client, 2).await.files, 2);
+
+    drop(jonas);
+    let second_key = party.stop_reading_cache_key().await;
+    assert_eq!((first_key.len(), second_key.len()), (32, 32));
+    assert_ne!(first_key, second_key, "each server makes a key of its own");
+}
+
+/// A client in two parties, with the pictures of both on disk: the
+/// handles of its sessions, and the folders of the two servers.
+struct InTwo {
+    client: Client,
+    first: SessionHandle,
+    second: SessionHandle,
+    first_folder: String,
+    second_folder: String,
+}
+
+/// Enters two parties whose owners have the same picture and posted the
+/// same image, shows both, and waits until all of it is on disk: twice,
+/// once for each server.
+async fn in_two(dir: &Path, first: &Party, second: &Party) -> InTwo {
+    // One run of the client is a member of the first party only.
+    let client = keeping(10, dir);
+    let in_first = enter(&client, first.invitation().await).await;
+    first.show_in(&in_first).await;
+    kept(&client, 2).await;
+    let folders = folders_in(dir);
+    assert_eq!(folders.len(), 1);
+    let first_folder = folders[0].clone();
+    client.engine.close().await;
+    drop(in_first);
+    drop(client);
+
+    // The next run enters the second party, whose pictures are the same
+    // two. The disk holds them, in the folder of a server this run has
+    // no key of: they are not read, they are fetched from the second
+    // server, and kept a second time, in its folder.
+    let client = keeping(10, dir);
+    kept(&client, 2).await;
+    let before = second.served();
+    let in_second = enter(&client, second.invitation().await).await;
+    second.show_in(&in_second).await;
+    let after = second.served();
+    assert_eq!(after.pictures, before.pictures + 1);
+    assert_eq!(after.streams, before.streams + 1);
+    let usage = kept(&client, 4).await;
+    assert_eq!(
+        usage.bytes,
+        2 * ((first.picture.len() + first.image.len()) as u64 + 2 * SEAL)
+    );
+    assert_eq!(client.engine.picture_cache().counters().hits, 0);
+    let folders = folders_in(dir);
+    assert_eq!(folders.len(), 2);
+    let second_folder = folders
+        .iter()
+        .find(|folder| **folder != first_folder)
+        .expect("a second folder")
+        .clone();
+    // Two files of each picture, and no two files alike.
+    let files = pictures_in(dir);
+    assert_eq!(files.len(), 4);
+    let held: Vec<Vec<u8>> = files
+        .iter()
+        .map(|file| std::fs::read(file).expect("the file"))
+        .collect();
+    for (at, one) in held.iter().enumerate() {
+        for other in &held[at + 1..] {
+            assert!(one != other && !holds_a_run_of(one, other));
+        }
+    }
+    let mut names: Vec<_> = files.iter().map(|file| file.file_name()).collect();
+    names.sort();
+    names.dedup();
+    assert_eq!(
+        names.len(),
+        4,
+        "the same picture has a name for each server"
+    );
+    tells_nothing(dir, first);
+
+    // And the first party again, where it is a member already.
+    let in_first = enter(&client, first.link.clone().with_display_name("Jonas")).await;
+    first.show_in(&in_first).await;
+
+    InTwo {
+        client,
+        first: in_first,
+        second: in_second,
+        first_folder,
+        second_folder,
+    }
+}
+
+/// What the folder of a server holds, file by file.
+fn folder_content(dir: &Path, folder: &str) -> Vec<(PathBuf, Vec<u8>)> {
+    files_in(&dir.join(folder))
+        .into_iter()
+        .map(|file| {
+            let bytes = std::fs::read(&file).expect("the file");
+            (file, bytes)
+        })
+        .collect()
+}
+
+/// A member with the pictures of two parties on disk is removed from the
+/// first by its owner. When the session has ended, the folder of that
+/// server is gone and the folder of the other is as it was.
+async fn removed_from_one_of_two(name: &str, seeds: (u8, u8), ban: bool) {
+    let dir = TempDir::new(name);
+    let first = Party::start(seeds.0).await;
+    let second = Party::start(seeds.1).await;
+    let jonas = in_two(dir.path(), &first, &second).await;
+    let untouched = folder_content(dir.path(), &jonas.second_folder);
+    assert_eq!(untouched.len(), 3);
+    assert_eq!(folder_content(dir.path(), &jonas.first_folder).len(), 3);
+
+    first.remove(jonas.first.state().user_id, ban).await;
+    let mut reader = jonas.first.reader();
+    let state = wait_for(&mut reader, |state| {
+        matches!(state.connection, ConnectionState::Disconnected(_))
+    })
+    .await;
+    // The moment the session says that it is over, the folder is gone.
+    assert_eq!(folders_in(dir.path()), [jonas.second_folder.as_str()]);
+    let ConnectionState::Disconnected(reason) = &state.connection else {
+        panic!("the session is over");
+    };
+    assert!(
+        matches!(
+            reason,
+            DisconnectReason::Removed(_) | DisconnectReason::Closed(_)
+        ),
+        "{reason:?}"
+    );
+
+    // The other server's folder is what it was, byte for byte, and its
+    // session reads from it: a new look at the pictures fetches nothing.
+    assert_eq!(folder_content(dir.path(), &jonas.second_folder), untouched);
+    let usage = kept(&jonas.client, 2).await;
+    assert_eq!(
+        usage.bytes,
+        (second.picture.len() + second.image.len()) as u64 + 2 * SEAL
+    );
+    let served = second.served();
+    second.show_in(&jonas.second).await;
+    assert_eq!(second.served(), served);
+
+    // Nothing of the party that is over comes back to the disk.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(folders_in(dir.path()), [jonas.second_folder.as_str()]);
+    assert_eq!(jonas.client.engine.picture_cache().counters().stored, 2);
+
+    drop(jonas);
+    first.stop().await;
+    second.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_kicked_member_keeps_nothing_of_that_party() {
+    removed_from_one_of_two("cache-kicked", (217, 218), false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_banned_member_keeps_nothing_of_that_party() {
+    removed_from_one_of_two("cache-banned", (219, 220), true).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_member_banned_while_away_keeps_nothing_once_the_sign_in_is_refused() {
+    let dir = TempDir::new("cache-refused");
+    let first = Party::start(221).await;
+    let second = Party::start(222).await;
+    let jonas = in_two(dir.path(), &first, &second).await;
+    let member = jonas.first.state().user_id;
+    let second_folder = jonas.second_folder.clone();
+    // The client ends, a member of both.
+    jonas.client.engine.close().await;
+    drop(jonas);
+    assert_eq!(folders_in(dir.path()).len(), 2);
+
+    first.remove(member, true).await;
+
+    // The next run has no key of either server. It tries the first, and
+    // is refused: what the disk held of that server goes with the
+    // refusal.
+    let client = keeping(10, dir.path());
+    kept(&client, 4).await;
+    let refused = soon(
+        client
+            .engine
+            .connect(first.link.clone().with_display_name("Jonas")),
+    )
+    .await;
+    assert!(refused.is_err(), "a banned member is not admitted");
+    assert_eq!(folders_in(dir.path()), [second_folder]);
+    assert_eq!(kept(&client, 2).await.files, 2);
+    assert_eq!(client.engine.picture_cache().counters().hits, 0);
+
+    // The second party is entered as before, and nothing is fetched.
+    let served = second.served();
+    let in_second = enter(&client, second.link.clone().with_display_name("Jonas")).await;
+    second.show_in(&in_second).await;
+    assert_eq!(second.served(), served);
+
+    drop(client);
+    first.stop().await;
+    second.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn leaving_a_party_removes_what_was_kept_of_it() {
+    let dir = TempDir::new("cache-left");
+    let first = Party::start(223).await;
+    let second = Party::start(224).await;
+    let jonas = in_two(dir.path(), &first, &second).await;
+    let untouched = folder_content(dir.path(), &jonas.second_folder);
+
+    // The user leaves the first party: the session ends, and the party
+    // goes from the list. When the list is written, the folder is gone.
+    let server_key = jonas.first.state().server_key;
+    assert!(jonas.client.engine.disconnect(jonas.first.id()).await);
+    assert_eq!(folders_in(dir.path()).len(), 2, "a disconnect keeps");
+    let removed = jonas
+        .client
+        .store(move |store| {
+            let party = store
+                .parties()
+                .expect("the list")
+                .into_iter()
+                .find(|party| party.pin.is_some_and(|pin| pin.key == server_key))
+                .expect("the party is on the list");
+            store.remove_party(party.id).expect("removed")
+        })
+        .await;
+    assert!(removed);
+    assert_eq!(folders_in(dir.path()), [jonas.second_folder.as_str()]);
+    assert_eq!(folder_content(dir.path(), &jonas.second_folder), untouched);
+    assert_eq!(kept(&jonas.client, 2).await.files, 2);
+    let served = second.served();
+    second.show_in(&jonas.second).await;
+    assert_eq!(second.served(), served);
+
+    // "Clear" still empties everything.
+    let usage = soon(jonas.client.engine.picture_cache().clear())
+        .await
+        .expect("emptied");
+    assert_eq!((usage.files, usage.bytes), (0, 0));
+    assert!(folders_in(dir.path()).is_empty());
+
+    drop(jonas);
+    first.stop().await;
+    second.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_an_earlier_build_kept_unsealed_is_removed_at_the_start() {
+    let dir = TempDir::new("cache-unsealed");
+    let party = Party::start(225).await;
+    // What a build before this one left: the two pictures as they are,
+    // each named by its hash, and a write that was not finished.
+    let mut raw = Vec::new();
+    for content in [&party.picture, &party.image] {
+        let name = hex(PictureHash::of(content).as_bytes());
+        let folder = dir.path().join(&name[..2]);
+        std::fs::create_dir_all(&folder).expect("a folder");
+        std::fs::write(folder.join(&name), content).expect("a raw file");
+        raw.push(folder.join(&name));
+    }
+    std::fs::create_dir_all(dir.path().join("new")).expect("a folder");
+    let part = dir.path().join("new").join("1-0.part");
+    std::fs::write(&part, &party.picture[..1000]).expect("a part file");
+
+    // The start removes them, signed in or not.
+    let client = keeping(10, dir.path());
+    soon(async {
+        while raw.iter().any(|file| file.exists()) || part.exists() {
+            tokio::time::sleep(LOOK).await;
+        }
+    })
+    .await;
+    assert!(files_in(dir.path()).is_empty());
+    assert_eq!(
+        client.engine.picture_cache().usage().expect("kept").files,
+        0
+    );
+
+    // Nothing of them was carried over: both pictures are fetched.
+    let before = party.served();
+    let jonas = party.admit(client).await;
+    party.show(&jonas).await;
+    let after = party.served();
+    assert_eq!(after.pictures, before.pictures + 1);
+    assert_eq!(after.streams, before.streams + 1);
+    assert_eq!(jonas.client.engine.picture_cache().counters().hits, 0);
+    stored(&jonas.client, 2).await;
+    tells_nothing(dir.path(), &party);
+
+    drop(jonas);
+    party.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_key_of_a_party_is_in_no_line_of_the_log_and_in_nothing_that_is_printed() {
+    let log = log();
+    let dir = TempDir::new("cache-secret");
+    let party = Party::start(226).await;
+    let mut printed = String::new();
+
+    // A session's whole life: signed in for the first time, pictures
+    // fetched and kept, disconnected, signed in again, pictures read
+    // from disk, emptied, fetched again.
+    let jonas = party.admit(keeping(10, dir.path())).await;
+    party.show(&jonas).await;
+    kept(&jonas.client, 2).await;
+    let _ = write!(
+        printed,
+        "{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n",
+        jonas.handle.state(),
+        jonas.handle,
+        jonas.client.engine.state().engine(),
+        jonas.client.engine.picture_cache(),
+        jonas.handle.chat_diagnostics(),
+    );
+    let client = jonas.client;
+    assert!(client.engine.disconnect(jonas.handle.id()).await);
+    let _ = writeln!(printed, "{:?}", jonas.handle.state());
+    let jonas = party.readmit(client).await;
+    party.show(&jonas).await;
+    soon(jonas.client.engine.picture_cache().clear()).await;
+    party.show(&jonas).await;
+    stored(&jonas.client, 4).await;
+    let _ = write!(
+        printed,
+        "{:?}\n{:?}\n{:?}\n",
+        jonas.handle.state(),
+        jonas.client.engine.picture_cache().counters(),
+        jonas.client.engine.picture_cache().usage(),
+    );
+    // And a sign-in that is refused: an identity that is no member.
+    let stranger = Client::new(11);
+    let refused = soon(
+        stranger
+            .engine
+            .connect(party.link.clone().with_display_name("Nobody")),
+    )
+    .await;
+    let _ = writeln!(printed, "{refused:?}");
+    assert!(refused.is_err());
+
+    jonas.client.engine.close().await;
+    drop(jonas);
+    let key = party.stop_reading_cache_key().await;
+    assert_eq!(key.len(), 32);
+    assert!(key.iter().any(|byte| *byte != key[0]), "the key is random");
+
+    // The log was written, by the engine or the server of this test or
+    // of the others that run next to it, and what looks for the key in
+    // it finds one in each of the forms bytes are printed in.
+    let other = PictureHash::of(b"not the key of any party");
+    let other = &other.as_bytes()[..32];
+    tracing::trace!(control = %hex(other), "a control");
+    assert!(shows(&log.text(), other));
+    assert!(shows(&format!("{other:?}"), other));
+    assert!(shows(
+        &format!("{:?}", Bytes::copy_from_slice(other)),
+        other
+    ));
+    assert!(shows(&hex(other).to_uppercase(), other));
+    assert!(!shows(
+        &log.text(),
+        &other.iter().rev().copied().collect::<Vec<_>>()
+    ));
+
+    let text = log.text();
+    assert!(text.lines().count() > 1, "the log holds only the control");
+    assert!(!shows(&text, &key), "the key of the party is in the log");
+    assert!(!printed.is_empty());
+    assert!(!shows(&printed, &key), "the key of the party is printed");
+    // Nor is it in any file the client wrote.
+    for file in files_in(dir.path()) {
+        let held = std::fs::read(&file).expect("the file");
+        assert!(
+            !held
+                .windows(8)
+                .any(|window| key.windows(8).any(|part| part == window)),
+            "{} holds the key",
+            file.display()
+        );
+    }
 }

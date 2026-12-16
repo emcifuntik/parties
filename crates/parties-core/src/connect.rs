@@ -34,6 +34,7 @@ use parties_transport::{
 };
 use tokio::sync::{broadcast, mpsc, watch};
 
+use crate::cache::seal::CacheSecret;
 use crate::chat::ChatDiagnostics;
 use crate::engine::{SessionId, SessionSummary, Shared};
 use crate::error::{ConnectError, KeyChange};
@@ -474,7 +475,9 @@ fn start(
 ) -> Result<SessionId, ConnectError> {
     // The state a caller reads the moment `connect` returns is the
     // server's snapshot, not an empty one.
-    let ready = core::mem::take(&mut session.ready);
+    let mut ready = core::mem::take(&mut session.ready);
+    // The cache key is the task's to hold, and no part of the state.
+    let cache_key = CacheSecret::take(&mut ready);
     let state = SessionState::new(server_key, address, Some(party), ready, &session.accepted);
     // When the engine is full or already has this server, the session is
     // dropped here, which closes its connection with `NORMAL`.
@@ -505,6 +508,7 @@ fn start(
             session_diagnostics,
         };
         let task = SessionTask::new(id, Arc::clone(shared), queue, state, outputs);
+        let task = task.with_cache_key(cache_key);
         let task = if once { task.signed_in_once() } else { task };
         (handle, summary, task)
     })?;

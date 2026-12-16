@@ -31,6 +31,13 @@
 //! comes back. While it is away the task goes on answering commands: a
 //! request fails with [`RequestError::NotConnected`], mute and deafen are
 //! remembered.
+//!
+//! The task holds the keys of the pictures its server's members keep on
+//! disk ([`crate::cache`]): derived from what the server gave with its
+//! snapshot, in memory only, for as long as the session lives. When the
+//! session ends because the user is no member any more (kicked, banned, a
+//! sign-in refused for it), the task removes what the disk holds of the
+//! server and gives the keys up before it says that it is over.
 
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
@@ -40,6 +47,7 @@ use std::sync::Arc;
 
 use parties_encdec::CodecSet;
 use parties_proto::bulk::BulkCollector;
+use parties_proto::bytes::Bytes;
 use parties_proto::codes::CloseCode;
 use parties_proto::frame::FrameCodec;
 use parties_proto::request::RequestKind;
@@ -65,6 +73,8 @@ use super::pictures::{OwnPicture, PictureJobs, PictureReply};
 use super::transfers::Transfers;
 use super::video::{SessionVideo, codec_set};
 use super::{Command, Reply};
+use crate::cache::DiskCache;
+use crate::cache::seal::{CacheSecret, ServerKeys};
 use crate::chat::{ChatDiagnostics, MessageKey};
 use crate::diagnostics::{LinkDiagnostics, SessionDiagnostics};
 use crate::engine::{EngineState, SessionId, Shared};
@@ -74,6 +84,7 @@ use crate::limits::{
     LEAVE_TIMEOUT, MAX_BULK_STREAMS, MAX_IN_FLIGHT_REQUESTS, MAX_QUEUED_BULK_REQUESTS,
     MAX_REQUEST_OUTBOX_BYTES, SPEAKING_TICK, TRANSFER_PROGRESS_INTERVAL, VIDEO_TICK,
 };
+use crate::pictures::PictureHash;
 use crate::reconnect::{Reconnect, Step, Verdict, verdict_of_loss};
 use crate::state::{
     Change, ChangeBatch, ConnectionState, DisconnectReason, EventFault, Row, SessionState,
@@ -226,6 +237,18 @@ const fn undoes_flags(error: &RequestError) -> bool {
         error,
         RequestError::Disconnected | RequestError::NotConnected | RequestError::TimedOut
     )
+}
+
+/// Whether a session that ended for this reason ended because the user
+/// is no member of the server any more: removed by a moderator, or
+/// refused at a sign-in for not being one.
+fn ends_membership(reason: &DisconnectReason) -> bool {
+    match reason {
+        DisconnectReason::Closed(CloseCode::Kicked | CloseCode::Banned)
+        | DisconnectReason::Removed(_) => true,
+        DisconnectReason::Refused(refusal) => link::not_a_member(refusal),
+        _ => false,
+    }
 }
 
 /// A datagram that has arrived already, without waiting for one.
@@ -457,6 +480,11 @@ pub(crate) struct SessionTask {
     pub(super) pictures: PictureJobs,
     /// The attachments to fetch into memory.
     pub(super) inline: InlineJobs,
+    /// The keys of what the cache on disk holds of this server, derived
+    /// from the cache key the server gave at sign-in: `None` for an
+    /// engine that keeps nothing on disk and for a server that gave no
+    /// key. Never written anywhere and never shown.
+    cache: Option<Arc<ServerKeys>>,
     /// The shares of the session and the streams it watches.
     pub(super) video: SessionVideo,
     pub(super) video_diagnostics: watch::Sender<Arc<VideoDiagnostics>>,
@@ -534,11 +562,55 @@ impl SessionTask {
             transfers: Transfers::new(),
             pictures: PictureJobs::new(),
             inline: InlineJobs::new(),
+            cache: None,
             video: SessionVideo::new(),
             video_diagnostics,
             diagnostics_wanted,
             session_diagnostics,
         }
+    }
+
+    /// Gives the task the cache key the server sent with the snapshot of
+    /// the first connection.
+    pub(crate) fn with_cache_key(mut self, key: Option<CacheSecret>) -> Self {
+        self.enter_cache(key);
+        self
+    }
+
+    /// The server gave its cache key with a snapshot, or gave none: from
+    /// now on the pictures of this server are read and written on disk
+    /// with the keys derived from it, or not at all.
+    fn enter_cache(&mut self, key: Option<CacheSecret>) {
+        self.cache = match (&self.shared.pictures.disk, key) {
+            (Some(disk), Some(key)) => disk.enter(&key, &self.state.server_key),
+            _ => None,
+        };
+    }
+
+    /// The cache on disk and the keys of this server's files in it, when
+    /// the session reads and writes there: the engine keeps pictures on
+    /// disk, the server gave a key, and the keys were not given up.
+    pub(super) fn kept(&self) -> Option<(Arc<DiskCache>, Arc<ServerKeys>)> {
+        let disk = self.shared.pictures.disk.as_ref()?;
+        let keys = self.cache.as_ref().filter(|keys| !keys.revoked())?;
+        Some((Arc::clone(disk), Arc::clone(keys)))
+    }
+
+    /// Writes bytes this server sent, which passed their checks, to the
+    /// cache on disk. Nobody waits for it.
+    pub(super) fn keep_on_disk(&self, files: Vec<(PictureHash, Bytes)>) {
+        if let Some((_, keys)) = self.kept() {
+            self.shared.keep_on_disk(&keys, files);
+        }
+    }
+
+    /// The session is over because the user is no member of the server
+    /// any more: what the disk holds of the server goes, and so do the
+    /// keys. Returns when the files are gone.
+    async fn membership_ended(&mut self) {
+        self.cache = None;
+        let server = self.state.server_key;
+        self.shared.forget_server(&server).await;
     }
 
     /// Says that the session signed in with a credential that is good for
@@ -595,6 +667,9 @@ impl SessionTask {
                     Verdict::Retry | Verdict::RetryAfterDelay => DisconnectReason::Internal,
                 };
                 let reason = self.with_removal(reason);
+                if ends_membership(&reason) {
+                    self.membership_ended().await;
+                }
                 self.set_connection(ConnectionState::Disconnected(reason));
                 self.publish();
                 return None;
@@ -604,6 +679,11 @@ impl SessionTask {
                 match step {
                     Step::Stop(reason) => {
                         let reason = self.with_removal(reason);
+                        if ends_membership(&reason) {
+                            // Before anybody is told that the session is
+                            // over: when they look, the files are gone.
+                            self.membership_ended().await;
+                        }
                         self.set_connection(ConnectionState::Disconnected(reason));
                         self.publish();
                         match self.idle(None).await {
@@ -696,7 +776,8 @@ impl SessionTask {
     fn pump(&mut self, mut live: Option<&mut Live>) {
         self.transfers_pump(live.as_deref_mut());
         self.chat_pump(live.as_deref_mut());
-        // What is kept on disk is read with or without a connection.
+        // What is kept on disk is read with or without a connection, with
+        // the keys the session holds.
         self.pictures_look();
         self.inline_look();
         if let Some(live) = live {
@@ -824,7 +905,7 @@ impl SessionTask {
             control_tx,
             mut control_rx,
             accepted,
-            ready,
+            mut ready,
             ..
         } = link;
         let mut live = Live {
@@ -836,6 +917,10 @@ impl SessionTask {
         self.reconnect.signed_in(self.now());
 
         if fresh_snapshot {
+            // The key is taken out before the snapshot goes anywhere.
+            // The first connection's was, before the task started.
+            let key = CacheSecret::take(&mut ready);
+            self.enter_cache(key);
             self.state.install(ready, &accepted);
             self.batch.push(Change::Reset);
             self.batch.push(Change::Connection);

@@ -604,6 +604,8 @@ fn bulk_and_transfer_limits_are_pinned() {
 fn moderation_and_server_limits_are_pinned() {
     assert_eq!(limits::MAX_TIMEOUT, Duration::from_secs(28 * 86_400));
     assert_eq!(limits::LOCAL_TOKEN_LEN, 32);
+    // As long as a key of AES-256.
+    assert_eq!(limits::PICTURE_CACHE_KEY_LEN, 32);
     assert_eq!(limits::MIN_AUDIT_RETENTION_DAYS, 30);
     assert_eq!(limits::MAX_JOIN_CODE_USES, 1000);
     assert_eq!(limits::CLIENT_PICTURE_CACHE_BYTES, 64 * MIB);

@@ -262,6 +262,18 @@ effective limits. Up to 1,000 members the directory is complete; larger
 servers send the online members and page the rest on demand
 ([13](13-profiles-access-and-hardware-keys.md) section 2).
 
+`Ready` also carries the *cache key* of the server (`picture_cache_key`):
+32 random bytes the server made at its first start and keeps for as long as
+it lives, the same for every member ([06](06-server-design.md) section
+7.1). A client seals the pictures it keeps on disk with keys derived from
+it, and holds it in memory only ([08](08-client-design.md) sections 2 and
+6.4). The key is in the first frame of a snapshot and in no other message:
+not in `HelloAck`, not in `AuthResult`, not in a refusal and not in the
+server query (section 8), so a peer that has not signed in cannot obtain
+it. It never changes; there is no rotation, also not after a ban. A field
+of any other length than 32 bytes reads as no key, and a client keeps
+nothing on disk of a server that gives none.
+
 A snapshot that does not fit one control frame is sent as several `Ready`
 frames in a row, at most 16; every frame but the last has `more` set. The
 client appends the repeated fields in the order received; every other field

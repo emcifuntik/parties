@@ -7,10 +7,11 @@
 //! asked for a file, somebody looks at a message.
 //!
 //! A file the cache in memory does not hold is looked for on disk first
-//! ([`crate::cache`]), when the engine keeps pictures there: one at a
-//! time, on the blocking pool, with or without a connection. Only what
-//! the disk does not have is fetched, and what was fetched is written to
-//! the disk.
+//! ([`crate::cache`]), when the engine keeps pictures there and the
+//! server gave the session its cache key: one at a time, on the blocking
+//! pool, with or without a connection, in the folder of this server and
+//! with its keys. Only what the disk does not have is fetched, and what
+//! was fetched is written to the disk.
 
 use std::collections::VecDeque;
 
@@ -86,17 +87,18 @@ impl SessionTask {
         if known || jobs.on_disk.len() + jobs.wanted.len() >= MAX_WANTED_INLINE {
             return;
         }
-        if self.shared.pictures.disk.is_some() {
-            jobs.on_disk.push_back(wanted);
-        } else {
-            jobs.wanted.push_back(wanted);
-        }
+        // Sorted out by the next look: to the disk when the session has
+        // the keys of its server's files, to the server otherwise.
+        jobs.on_disk.push_back(wanted);
     }
 
     /// Looks for the next file on disk: one at a time, in the order they
-    /// were asked for. It needs no connection.
+    /// were asked for. It needs no connection, and it needs the keys:
+    /// without them every file is fetched.
     pub(super) fn inline_look(&mut self) {
-        let Some(disk) = self.shared.pictures.disk.clone() else {
+        let Some((disk, keys)) = self.kept() else {
+            let waiting = core::mem::take(&mut self.inline.on_disk);
+            self.inline.wanted.extend(waiting);
             return;
         };
         if self.inline.looking.is_some() {
@@ -113,7 +115,7 @@ impl SessionTask {
         self.inline.looking = Some(hash);
         let now = self.shared.unix_seconds();
         self.transfers.workers.spawn(async move {
-            let found = tokio::task::spawn_blocking(move || disk.get(&hash, now))
+            let found = tokio::task::spawn_blocking(move || disk.get(&keys, &hash, now))
                 .await
                 // The runtime is ending: nothing was found.
                 .ok()
@@ -183,7 +185,7 @@ impl SessionTask {
         match result {
             Ok(bytes) => {
                 // Whole and with its hash: it goes to the disk as well.
-                self.shared.keep_on_disk(vec![(hash, bytes.clone())]);
+                self.keep_on_disk(vec![(hash, bytes.clone())]);
                 self.shared
                     .pictures
                     .inline

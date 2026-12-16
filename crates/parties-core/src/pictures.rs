@@ -24,12 +24,13 @@
 //!
 //! The cache here is in memory. Behind it is the cache on disk of the
 //! engine ([`crate::cache`]), when the host gave it a folder: a picture
-//! memory does not hold is looked for there before a server is asked, and
-//! a picture a server sent is written there once it passed the checks.
-//! What the disk hands out has the hash it was asked for by and is
-//! checked like a picture of a server otherwise ([`from_kept`]). The
-//! client database has a place for the user's own picture and none for
-//! those of others.
+//! memory does not hold is looked for there, in the folder of the
+//! session's server and with the key that server gave at sign-in, before
+//! the server is asked, and a picture a server sent is written there
+//! once it passed the checks. What the disk hands out has the hash it was
+//! asked for by and is checked like a picture of a server otherwise
+//! ([`from_kept`]). The client database has a place for the user's own
+//! picture and none for those of others.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -43,6 +44,7 @@ use tokio::runtime::Handle;
 use tokio::time::Instant;
 
 use crate::cache::DiskCache;
+use crate::cache::seal::ServerKeys;
 use crate::engine::SessionId;
 use crate::error::RequestError;
 use crate::transfer::TransferError;
@@ -431,10 +433,16 @@ impl PictureStore {
     }
 
     /// Writes bytes a server sent, which passed their checks, to the
-    /// cache on disk: on the blocking pool, and nobody waits for it. A
-    /// write that fails is the cache's to count; the bytes are in memory
-    /// all the same.
-    pub(crate) fn keep(&self, runtime: &Handle, now: u64, files: Vec<(PictureHash, Bytes)>) {
+    /// cache on disk, sealed with the keys of that server: on the
+    /// blocking pool, and nobody waits for it. A write that fails is the
+    /// cache's to count; the bytes are in memory all the same.
+    pub(crate) fn keep(
+        &self,
+        runtime: &Handle,
+        now: u64,
+        keys: &Arc<ServerKeys>,
+        files: Vec<(PictureHash, Bytes)>,
+    ) {
         let Some(disk) = &self.disk else {
             return;
         };
@@ -442,11 +450,12 @@ impl PictureStore {
             return;
         }
         let disk = Arc::clone(disk);
+        let keys = Arc::clone(keys);
         // Not waited for: a write that the end of the runtime cuts off
         // leaves a file without a name, which the next start removes.
         drop(runtime.spawn_blocking(move || {
             for (hash, bytes) in files {
-                if let Err(error) = disk.put(hash, &bytes, now) {
+                if let Err(error) = disk.put(&keys, hash, &bytes, now) {
                     tracing::debug!(%error, "a picture was not kept on disk");
                 }
             }

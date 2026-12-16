@@ -3148,6 +3148,8 @@ version = "0.0.0"
 dependencies = [
  "assert_no_alloc",
  "getrandom 0.4.3",
+ "hkdf",
+ "hmac",
  "parties-audio",
  "parties-encdec",
  "parties-identity",
@@ -3160,6 +3162,7 @@ dependencies = [
  "parties-transport",
  "parties-video",
  "proptest",
+ "ring",
  "sha2",
  "thiserror 2.0.21",
  "tokio",

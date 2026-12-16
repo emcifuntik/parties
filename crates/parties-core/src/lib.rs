@@ -23,7 +23,7 @@
 //! | [`chat`] | 03, 5.6; 08, 2 | [`Chat`]: the window of an open chat, as rows ([`ChatMessage`]); what is typed, read and sent ([`NewMessage`], [`Delivery`], [`ChatError`]); [`ChatDiagnostics`] |
 //! | [`transfer`] | 03, 7 | [`Transfer`]: an upload or a download as a row, with its progress; [`NewUpload`], [`TransferError`]. [`transfer::inline`]: an attachment fetched into memory to be shown in place ([`InlineLookup`]), and the cache it is kept in |
 //! | [`pictures`] | 13, 3 | Profile pictures by hash: [`PictureLookup`], the cache of the engine, the checks of the user's own picture |
-//! | [`cache`] | 08, 2 | The pictures kept on disk behind the two caches in memory, by their hash, within a limit: [`CacheControl`], which is [`Engine::picture_cache`], [`CacheUsage`] |
+//! | [`cache`] | 08, 2 and 6.4 | The pictures kept on disk behind the two caches in memory, within a limit, sealed with a key their server gives at sign-in and in a folder of that server: [`CacheControl`], which is [`Engine::picture_cache`], [`CacheUsage`] |
 //! | [`audio`] | 08, 2 and 4 | [`AudioControl`], which is [`Engine::audio`]: devices, settings, push-to-talk, members' volumes, the input meter. [`AudioHost`]: where the devices come from |
 //! | [`video`] | 08, 2 and 5; 03, 6.3 | [`VideoControl`], which is [`Engine::video`]: what can be shared, sharing and watching, the picture slots ([`VideoFrames`]). [`VideoHost`]: where sources and codecs come from. The pure parts: the state machine of a share, the subscriptions, the routing of frames |
 //! | `voice` (private) | 03, 6; 08, 2 | The decisions of the voice path as pure logic: the owner of the microphone, the gating table, speaking with hysteresis, the datagram backlog gate, loss and order |
@@ -373,8 +373,8 @@
 //! - Of the chat: keeping its text between runs. The client database has no
 //!   place for drafts or for the history, so a chat starts from the
 //!   server each time; only the pictures of members and the images that
-//!   are shown in place are kept, on disk ([`cache`]), and only for an
-//!   engine that was given a folder for them. Bringing a window up to date that does not follow
+//!   are shown in place are kept, on disk ([`cache`]), sealed, and only
+//!   for an engine that was given a folder for them. Bringing a window up to date that does not follow
 //!   its chat (one that was moved back in time) after a reconnect: it
 //!   stays as it was until it is moved. Telling a message that was sent
 //!   and whose answer was lost from one that never arrived: the protocol

@@ -3333,6 +3333,14 @@ pub struct Ready {
     /// message or a marker (section 5.6).
     #[prost(message, repeated, tag = "17")]
     pub read_states: ::prost::alloc::vec::Vec<ReadState>,
+    /// The cache key of the server: 32 random bytes, the same for every
+    /// member and for as long as the server lives. A client seals the pictures
+    /// it keeps on disk with keys derived from it, and holds it in memory only
+    /// (section 5.3; docs/rust-rewrite/08-client-design.md section 6.4). Sent
+    /// in a snapshot only, so only to a session that signed in. Empty from a
+    /// server that gives none: its client keeps nothing of it on disk.
+    #[prost(bytes = "bytes", tag = "18")]
+    pub picture_cache_key: ::prost::bytes::Bytes,
 }
 /// Why a login was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]

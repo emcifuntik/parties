@@ -409,6 +409,13 @@ impl World {
                 return Err(Refusal::ServerFull);
             }
         };
+        // The cache key goes to a session that signed in, here and nowhere
+        // else: a refusal, the server query and [`World::snapshot`] do not
+        // carry it.
+        let ready = v2::Ready {
+            picture_cache_key: self.cache_key.expose().to_vec().into(),
+            ..ready
+        };
         let Ok(ready) = ReadyFrames::split(ready) else {
             self.d.owner = old_owner;
             if newly_local {

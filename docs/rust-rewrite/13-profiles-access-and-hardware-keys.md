@@ -108,12 +108,17 @@ sequenceDiagram
 
 Pictures are addressed by their hash everywhere. A member record carries the
 hash; a client that has that hash in its cache shows it without asking. The
-same picture used on five servers is downloaded by a peer once and stored by
-each server once, however many members use it.
+same picture used on five servers is stored by each server once, however
+many members use it, and a client that runs holds it in memory once for all
+five. On disk a client keeps one sealed copy for each server it fetched the
+picture from: what is kept of a server is sealed with a key that server
+gives its members and is removed when the membership ends
+([08](08-client-design.md) section 6.4), so over several runs a peer fetches
+the picture once from each of the five, not once in all.
 
 | Cache | Limit |
 |---|---|
-| Client, on disk | A setting: 256 MiB unless the user chose otherwise, 64 MiB to 4 GiB, least recently used first. The files of the images of chats are in the same cache and count against the same limit ([08](08-client-design.md) section 2) |
+| Client, on disk | A setting: 256 MiB unless the user chose otherwise, 64 MiB to 4 GiB, least recently used first, one limit over the folders of all servers. The files of the images of chats are in the same cache and count against the same limit ([08](08-client-design.md) section 2) |
 | Client, decoded in memory | Part of the image budget in [08](08-client-design.md) section 9 |
 | Server, in its database | One row per distinct hash, at most 128 KiB; removed when no member refers to it |
 

@@ -977,6 +977,9 @@ impl World {
     /// unread markers, which a client keeps current by counting. `None`
     /// for a session the world does not know, and when the database could
     /// not be read.
+    ///
+    /// The cache key of the server is not in it
+    /// (`picture_cache_key` is empty): that is given at a sign-in only.
     #[must_use]
     pub fn snapshot(&self, session: SessionId) -> Option<v2::Ready> {
         let user = self.sessions.get(&session)?.user;
@@ -1118,6 +1121,8 @@ impl World {
             members_partial: partial,
             member_count: u32::try_from(member_count).unwrap_or(u32::MAX),
             read_states: self.read_states(me, &view)?,
+            // Put in where a login is accepted, and nowhere else.
+            picture_cache_key: Vec::new().into(),
         };
         Ok((ready, view))
     }

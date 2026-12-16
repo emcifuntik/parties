@@ -131,6 +131,7 @@ fn merge(snapshot: &mut Ready, part: Ready) {
         members_partial,
         member_count,
         read_states,
+        picture_cache_key,
     } = part;
 
     // Fields sent in one frame only: a frame that sets one supplies it.
@@ -160,6 +161,9 @@ fn merge(snapshot: &mut Ready, part: Ready) {
     }
     if limits.is_some() {
         snapshot.limits = limits;
+    }
+    if !picture_cache_key.is_empty() {
+        snapshot.picture_cache_key = picture_cache_key;
     }
 
     // Repeated fields: appended in the order received.
@@ -227,10 +231,22 @@ const MORE_LEN: usize = 2;
 /// assert_eq!(frames.len(), 1);
 /// # Ok::<(), parties_proto::snapshot::SnapshotSplitError>(())
 /// ```
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ReadyFrames {
     /// Whole frames, length prefix included, in the order they are sent.
     frames: Vec<Bytes>,
+}
+
+/// How many frames there are and how long they are together, and nothing
+/// of what they hold: the first frame carries the cache key of the
+/// server, which is in no log.
+impl core::fmt::Debug for ReadyFrames {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("ReadyFrames")
+            .field("frames", &self.frames.len())
+            .field("bytes", &self.frames.iter().map(Bytes::len).sum::<usize>())
+            .finish()
+    }
 }
 
 impl ReadyFrames {
@@ -286,6 +302,7 @@ impl ReadyFrames {
             members_partial,
             member_count,
             read_states,
+            picture_cache_key,
         } = snapshot;
 
         // The fields that are sent once open the first frame.
@@ -299,6 +316,7 @@ impl ReadyFrames {
             limits,
             members_partial,
             member_count,
+            picture_cache_key,
             ..Ready::default()
         };
         let mut packer = Packer::new(head, budget)?;

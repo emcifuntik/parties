@@ -53,8 +53,8 @@ use crate::bounds::STORAGE_BUSY_TIMEOUT_MS;
 use crate::ids::BanId;
 use crate::model::{
     AccountKey, Ban, ChannelKind, ChannelState, Durable, IpRange, JoinCodeRecord, KeyAlgorithm,
-    MemberState, OwnerCode, PictureHash, PictureInfo, PictureType, RoleState, canonical_ip,
-    limits_from_json, limits_to_json,
+    MemberState, OwnerCode, PictureCacheKey, PictureHash, PictureInfo, PictureType, RoleState,
+    canonical_ip, limits_from_json, limits_to_json,
 };
 use crate::settings::{JoinPassword, JoinPolicy, QueryVisibility, Settings};
 
@@ -119,6 +119,10 @@ const OWNER_KEY: &str = "owner";
 /// The key of the row of `server_settings` that holds the hash of the
 /// secret of the owner's join code, while one is open.
 const OWNER_CODE_KEY: &str = "owner_code_hash";
+
+/// The key of the row of `server_settings` that holds the cache key of
+/// the server ([`PictureCacheKey`]): 32 bytes.
+const PICTURE_CACHE_KEY: &str = "picture_cache_key";
 
 /// An address as the 4 or 16 bytes the database stores.
 fn stored_address(address: IpAddr) -> Vec<u8> {
@@ -375,6 +379,40 @@ impl Storage {
             largest = largest.max(value.map_or(0, loaded));
         }
         Ok(largest)
+    }
+
+    /// The cache key of the server, when the database holds one: a server
+    /// makes it at its first start ([`crate::World::open`]).
+    ///
+    /// # Errors
+    ///
+    /// [`StorageError::Corrupt`] when the row does not hold 32 bytes.
+    pub fn picture_cache_key(&self) -> Result<Option<PictureCacheKey>, StorageError> {
+        let value: Option<Value> = self
+            .connection
+            .query_row(
+                "SELECT value FROM server_settings WHERE key = ?1",
+                [PICTURE_CACHE_KEY],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match value {
+            None => Ok(None),
+            Some(Value::Blob(bytes)) => {
+                PictureCacheKey::from_slice(&bytes)
+                    .map(Some)
+                    .ok_or_else(|| {
+                        corrupt(
+                            SettingRows::TABLE,
+                            "picture_cache_key does not have 32 bytes",
+                        )
+                    })
+            }
+            Some(_) => Err(corrupt(
+                SettingRows::TABLE,
+                "picture_cache_key is not a blob",
+            )),
+        }
     }
 
     /// Reads everything the server remembers. `None` for a database that
@@ -1016,11 +1054,11 @@ pub(crate) struct Tx<'a> {
 impl Tx<'_> {
     /// Writes all runtime settings.
     pub(crate) fn put_settings(&self, settings: &Settings) -> Result<(), StorageError> {
-        // The owner and the owner's join code share the table and are not
-        // settings.
+        // The owner, the owner's join code and the cache key share the
+        // table and are not settings.
         self.tx.execute(
-            "DELETE FROM server_settings WHERE key NOT IN (?1, ?2)",
-            [OWNER_KEY, OWNER_CODE_KEY],
+            "DELETE FROM server_settings WHERE key NOT IN (?1, ?2, ?3)",
+            [OWNER_KEY, OWNER_CODE_KEY, PICTURE_CACHE_KEY],
         )?;
         let mut rows: Vec<(&str, Value)> = vec![
             ("revision", Value::Integer(stored(settings.revision))),
@@ -1154,6 +1192,17 @@ impl Tx<'_> {
             "INSERT INTO server_settings (key, value) VALUES (?1, ?2) \
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![OWNER_KEY, stored(owner.map_or(0, |owner| owner.0))],
+        )?;
+        Ok(())
+    }
+
+    /// Records the cache key of the server. It is written once, at the
+    /// first start, and never changed.
+    pub(crate) fn put_picture_cache_key(&self, key: &PictureCacheKey) -> Result<(), StorageError> {
+        self.tx.execute(
+            "INSERT INTO server_settings (key, value) VALUES (?1, ?2) \
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![PICTURE_CACHE_KEY, key.expose().as_slice()],
         )?;
         Ok(())
     }

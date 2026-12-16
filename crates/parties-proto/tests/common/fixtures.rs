@@ -513,6 +513,7 @@ pub fn ready() -> Ready {
         members,
         members_partial: false,
         read_states: read_states(),
+        picture_cache_key: Bytes::from_static(&[0xC3; 32]),
     }
 }
 

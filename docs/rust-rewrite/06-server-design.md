@@ -311,7 +311,7 @@ binary; the server backs up the database file before applying one.
 | `join_requests` | Pending approvals |
 | `bans`, `ban_keys` | The name and the keys of the removed member and/or an address range, reason, actor, expiry |
 | `audit_log` | Actor, action, target, changes, reason, time |
-| `server_settings` | Runtime settings, with a revision counter |
+| `server_settings` | Runtime settings, with a revision counter; and three rows that are no settings: the owner, the hash of the join code that makes one, and the cache key (below) |
 | `address_events` | Short-lived records for rate limiting and bans, expired on schedule |
 
 All identifiers are the 64-bit time-sortable ids from the protocol.
@@ -323,6 +323,24 @@ migrations, with the code that uses them. A banned member is removed
 ([03](03-protocol-v2.md) section 5.4), so a ban keeps what refuses them
 until it ends: the name they had, the keys of their account and, when the
 ban says so, the address they last connected from.
+
+**The cache key.** When a server first opens its database it takes 32
+random bytes from the operating system's generator and keeps them in
+`server_settings` (`picture_cache_key`). Every session that signs in is
+given them with its state snapshot ([03](03-protocol-v2.md) section 5.3),
+and nothing else carries them: not the greeting, not a refusal, not the
+server query, not a log line, and not what the server prints of its state.
+Clients seal the pictures they keep on disk with keys derived from it and
+hold it in memory only ([08](08-client-design.md) section 6.4). Every
+member has it, so on the server it protects nothing and needs no more
+protection than the database, which holds the pictures themselves. It is
+in the database, and not in a file of its own, so that it lives exactly as
+long as the data it belongs to: a backup holds it and a restore brings it
+back, and a server that is set up anew makes a new one, after which its
+clients find that what they kept does not open and fetch it again. The key
+is never changed: there is no rotation and no command for one, also not
+after a ban. A server that needs a key and is given no random bytes does
+not start.
 
 The importer of 1.x data ([10](10-migration-plan.md) section 5) writes the
 same tables through the same code and adds no column. Two things it writes
@@ -346,7 +364,7 @@ task and removes rows and files together.
   identity.key          server identity key, owner-only
   first-join-code.txt   present only while the server has no owner: the join code that makes one, owner-only
   local-token.txt       present only while the server runs: the local token, owner-only
-  parties.db            plus -wal and -shm
+  parties.db            plus -wal and -shm; holds the cache key (section 7.1)
   files/                attachments
   tmp/                  uploads in progress
   backups/              pre-migration and scheduled backups

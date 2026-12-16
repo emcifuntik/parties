@@ -535,6 +535,11 @@ pub const MAX_TIMEOUT: Duration = Duration::from_secs(28 * 24 * 60 * 60);
 /// many, and a server refuses any other length like a wrong token.
 pub const LOCAL_TOKEN_LEN: usize = 32;
 
+/// The length of the cache key of a server, in bytes (03 section 5.3; 08
+/// section 6.4): `picture_cache_key` of `Ready` holds exactly this many, or
+/// none. A client takes any other length for no key.
+pub const PICTURE_CACHE_KEY_LEN: usize = 32;
+
 /// The shortest time the audit log is kept, in days (07 section 6).
 pub const MIN_AUDIT_RETENTION_DAYS: u32 = 30;
 

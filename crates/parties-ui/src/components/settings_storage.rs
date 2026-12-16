@@ -5,7 +5,9 @@
 //! how much room they may take (a list, like every setting that is one of
 //! a few values), how much they take now, and it has the one control that
 //! removes them all. The last line says what keeping them means for
-//! somebody who can read the disk.
+//! somebody who can read the disk: the files are sealed with a key their
+//! party gives at sign-in, which is never written down
+//! (`docs/rust-rewrite/08-client-design.md` section 6.4).
 
 use lurq::{
     components::{Row, Stack},
@@ -77,7 +79,7 @@ fn picture_cache(tokens: &Tokens, model: &ShellModel, storage: &StorageSettings)
             text(
                 TextRole::Caption,
                 tokens.text_muted,
-                "Not encrypted: anyone who can read this computer's files can see them.",
+                "Encrypted with a key each party gives when you enter. Without the party they cannot be read.",
             )
             .id("storage-pictures-note"),
         );

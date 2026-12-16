@@ -8,6 +8,7 @@ use common::fixtures::{self, bit, mask};
 use parties_proto::frame::{FrameCodec, FrameError};
 use parties_proto::limits::{
     MAX_CONTROL_FRAME_LEN, MAX_MEMBERS_IN_READY, MAX_READY_FRAMES, MAX_READY_ITEMS,
+    PICTURE_CACHE_KEY_LEN,
 };
 use parties_proto::prost::Message;
 use parties_proto::snapshot::{ReadyAssembler, ReadyFrames, SnapshotError, SnapshotSplitError};
@@ -563,9 +564,13 @@ fn every_repeated_field_is_spread_and_keeps_its_order() {
     }
     assert_eq!(parts[0].seq, ready.seq);
     assert!(parts[0].settings.is_some() && parts[0].me.is_some());
+    // The cache key is sent once as well, and only there.
+    assert_eq!(parts[0].picture_cache_key.len(), PICTURE_CACHE_KEY_LEN);
+    assert_eq!(parts[0].picture_cache_key, ready.picture_cache_key);
     for part in &parts[1..] {
         assert_eq!(part.seq, 0);
         assert!(part.settings.is_none() && part.me.is_none() && part.limits.is_none());
+        assert!(part.picture_cache_key.is_empty());
     }
     let last = parts.len() - 1;
     assert!(parts[..last].iter().all(|part| part.more));
@@ -573,6 +578,35 @@ fn every_repeated_field_is_spread_and_keeps_its_order() {
     // The unread markers come last, after the members.
     assert!(!parts[last].read_states.is_empty());
     assert!(parts[0].read_states.is_empty());
+}
+
+#[test]
+fn the_frames_of_a_snapshot_print_their_size_and_not_what_they_hold() {
+    // The cache key of the server is in the first frame, and whoever
+    // prints the frames (a log line of a login, say) prints none of it.
+    let key = [0xC3_u8; PICTURE_CACHE_KEY_LEN];
+    let ready = fixtures::ready();
+    assert_eq!(ready.picture_cache_key[..], key[..]);
+    let frames = ReadyFrames::split(ready).expect("splits");
+    assert!(
+        frames.frames()[0]
+            .windows(key.len())
+            .any(|window| window == key)
+    );
+    let printed = format!("{frames:?}");
+    assert_eq!(
+        printed,
+        format!(
+            "ReadyFrames {{ frames: {}, bytes: {} }}",
+            frames.len(),
+            frames
+                .frames()
+                .iter()
+                .map(|frame| frame.len())
+                .sum::<usize>()
+        )
+    );
+    assert!(!printed.contains("xc3"));
 }
 
 #[test]

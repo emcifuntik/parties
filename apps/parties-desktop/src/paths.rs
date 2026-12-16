@@ -7,7 +7,7 @@
 //! | `client.sqlite` | The client database (`parties_store::DATABASE_FILE_NAME`) |
 //! | `logs/` | The log files |
 //! | `keystore/` | Identity keys, only with `--keystore file` |
-//! | `cache/pictures/` | The profile pictures and chat images the engine keeps so that it does not fetch them again (`parties_core::cache`). Made when the first one is kept; safe to delete while the client does not run |
+//! | `cache/pictures/` | The profile pictures and chat images the engine keeps so that it does not fetch them again (`parties_core::cache`), one folder for each party, each file sealed with a key that party gives at sign-in and that is never written here. Made when the first one is kept; safe to delete while the client does not run |
 //!
 //! By default it is the per-user application data folder of the operating
 //! system, named by [`default_root`]. On Windows that is the *local* one

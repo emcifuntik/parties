@@ -169,4 +169,17 @@ impl RealServer {
     pub async fn shutdown(self) {
         soon(self.server.shutdown()).await.expect("stopped");
     }
+
+    /// Stops the server and reads the cache key its database holds: what
+    /// it gave every session that signed in.
+    pub async fn shutdown_reading_cache_key(self) -> Vec<u8> {
+        let world = soon(self.server.shutdown()).await.expect("stopped");
+        world
+            .storage()
+            .picture_cache_key()
+            .expect("the database is readable")
+            .expect("a server has a cache key from its first start")
+            .expose()
+            .to_vec()
+    }
 }

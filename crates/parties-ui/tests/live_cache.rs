@@ -1,7 +1,9 @@
 //! The pictures kept on disk behind the window, end to end: an image of a
 //! chat is fetched once and the next run of the client shows it without a
 //! fetch; the Storage page says how much is kept, takes the limit and
-//! empties the cache.
+//! empties the cache. What is on disk is sealed: the file of an image is
+//! not the image, the next run counts it before it has signed in and
+//! reads it only afterwards, and leaving the party removes it.
 //!
 //! The party is the real server in process, and what it served is counted
 //! by the server. Two windows (their view models, without a window) sit in
@@ -28,6 +30,9 @@ use parties_ui::model::{
 };
 
 const MIB: u64 = 1024 * 1024;
+
+/// What sealing adds to a file: a nonce of 12 bytes and a tag of 16.
+const SEAL: u64 = 28;
 
 /// A client with the identity of `seed`, which keeps pictures in `cache`
 /// when there is one, and whose "attach a file" hands out `attach`.
@@ -154,6 +159,15 @@ fn files_in(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
+/// The pictures under `dir`: every file but the marks of the folders of
+/// the servers.
+fn pictures_in(dir: &Path) -> Vec<PathBuf> {
+    files_in(dir)
+        .into_iter()
+        .filter(|file| file.file_name().is_some_and(|name| name != "key-check"))
+        .collect()
+}
+
 /// Goes to the Storage page and waits until it says `kept`.
 async fn storage_says(live: &Live, kept: &str) -> StorageSettings {
     live.dispatch(Command::ShowView(View::Settings));
@@ -270,18 +284,41 @@ async fn the_next_run_shows_an_image_without_a_fetch_until_the_cache_is_cleared(
         .await;
     let fetched = transfers_started(&server);
     assert_eq!(fetched, before + 1);
-    // The page says what is kept: the file the party served, whole.
-    let kept = format!("{} in 1 picture", text::size(png.len() as u64));
+    // The page says what is kept: the file the party served, as long as
+    // it is on disk, which is a little longer than the image.
+    let kept = format!("{} in 1 picture", text::size(png.len() as u64 + SEAL));
     let page = storage_says(&jonas, &kept).await;
     assert!(page.can_clear);
-    let files = files_in(&cache);
+    let files = pictures_in(&cache);
     assert_eq!(files.len(), 1, "{files:?}");
-    assert_eq!(std::fs::read(&files[0]).expect("the file"), png);
+    // The file is not the image, holds no stretch of it, and its name
+    // is not made of the hash of the image.
+    let held = std::fs::read(&files[0]).expect("the file");
+    assert_eq!(held.len() as u64, png.len() as u64 + SEAL);
+    assert!(
+        !png.windows(16)
+            .step_by(16)
+            .any(|part| held.windows(16).any(|window| window == part)),
+        "the file holds bytes of the image"
+    );
+    let name = files[0]
+        .file_name()
+        .expect("a name")
+        .to_string_lossy()
+        .into_owned();
+    assert_eq!(name.len(), 64);
     jonas.core.stop().await;
 
     // The next run: the same user, the same folder, nothing in memory.
-    // The image is drawn, and the party was asked for no file.
+    // Before it has signed in the page counts what is kept, and nothing
+    // of it is read or shown.
     let jonas = client(10, "Jonas", Some(&cache), Vec::new()).await;
+    let page = storage_says(&jonas, &kept).await;
+    assert!(page.can_clear);
+    assert!(jonas.state().chat.items.is_empty());
+    assert_eq!(std::fs::read(&files[0]).expect("the file"), held);
+    // Signed in, the image is drawn, and the party was asked for no
+    // file.
     join(&jonas, &again).await;
     open(&jonas, kitchen).await;
     jonas
@@ -319,20 +356,40 @@ async fn the_next_run_shows_an_image_without_a_fetch_until_the_cache_is_cleared(
         })
         .await;
     assert_eq!(transfers_started(&server), fetched + 1);
-    storage_says(&jonas, &kept).await;
-    assert_eq!(files_in(&cache).len(), 1);
+    soon(async {
+        while pictures_in(&cache).len() != 1 {
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await;
+
+    // He leaves the party: what was kept of it is gone when the party is
+    // off the list, and the page says that nothing is kept.
+    jonas.dispatch(Command::AskLeaveParty);
+    assert!(matches!(jonas.state().prompt, Some(Prompt::Confirm(_))));
+    jonas.dispatch(Command::AcceptPrompt);
+    jonas
+        .until("Home without the party", |state| {
+            state.home.parties.is_empty() && state.switcher.view == View::Home
+        })
+        .await;
+    assert!(files_in(&cache).is_empty(), "{:?}", files_in(&cache));
+    let page = storage_says(&jonas, StorageSettings::NOTHING_KEPT).await;
+    assert!(!page.can_clear && page.keeps_pictures);
 
     jonas.core.stop().await;
     mila.core.stop().await;
     server.shutdown().await;
 }
 
-/// Writes a file of the cache into `dir` by hand: `len` bytes under a
-/// name of 128 hexadecimal digits made of `mark`, last used at `used`.
-/// Nothing reads the file in the test that uses this.
+/// Writes a file of the cache into `dir` by hand, as an earlier run with
+/// some party left it: `len` bytes in the folder of a server, under a
+/// name of 64 hexadecimal digits made of `mark`, last used at `used`.
+/// Nobody has the key of such a file, and nothing reads it: it is
+/// counted and removed by its name.
 fn plant(dir: &Path, mark: u8, len: u64, used: u64) -> PathBuf {
-    let name = format!("{mark:02x}").repeat(64);
-    let folder = dir.join(&name[..2]);
+    let name = format!("{mark:02x}").repeat(32);
+    let folder = dir.join("5e".repeat(16)).join(&name[..2]);
     std::fs::create_dir_all(&folder).expect("a folder");
     let path = folder.join(name);
     let file = std::fs::File::create(&path).expect("a file");

@@ -3,7 +3,7 @@
 
 use core::net::SocketAddr;
 use core::time::Duration;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -17,6 +17,7 @@ use tokio::sync::watch;
 
 use crate::audio::AudioControl;
 use crate::audio::service::AudioService;
+use crate::cache::seal::{ServerFolder, ServerKeys};
 use crate::cache::{CacheControl, DiskCache, mib};
 use crate::connect::{Connect, ServerRef};
 use crate::diagnostics::DiagnosticsControl;
@@ -228,10 +229,29 @@ impl Shared {
     }
 
     /// Writes bytes a server sent, which passed their checks, to the cache
-    /// on disk. Nobody waits for it.
-    pub(crate) fn keep_on_disk(&self, files: Vec<(PictureHash, Bytes)>) {
+    /// on disk, sealed with the keys of that server. Nobody waits for it.
+    pub(crate) fn keep_on_disk(&self, keys: &Arc<ServerKeys>, files: Vec<(PictureHash, Bytes)>) {
         self.pictures
-            .keep(&self.runtime, self.unix_seconds(), files);
+            .keep(&self.runtime, self.unix_seconds(), keys, files);
+    }
+
+    /// Removes what the cache on disk holds of the server with this
+    /// identity key, and gives up the keys a session holds for it: the
+    /// user is no member of it any more, or took it off the list. Returns
+    /// when the files are gone. Nothing to do for an engine that keeps
+    /// nothing on disk.
+    pub(crate) async fn forget_server(&self, server: &PublicKey) {
+        let Some(disk) = &self.pictures.disk else {
+            return;
+        };
+        let disk = Arc::clone(disk);
+        let folder = ServerFolder::of(server);
+        // The runtime is ending when this fails: the next sign-in that is
+        // refused, or the next start, finds the folder again.
+        let _ = self
+            .runtime
+            .spawn_blocking(move || disk.remove_server(&folder))
+            .await;
     }
 
     /// A receiver that turns `true` when the engine is dropped.
@@ -680,6 +700,15 @@ impl Engine {
     /// pictures kept on disk (`parties_store::StorageSettings`): when
     /// `work` changed it, the cache has the new limit, and has removed
     /// what is over it, by the time this returns.
+    ///
+    /// The list of parties is followed as well, by an engine that keeps
+    /// pictures on disk: when `work` took a party off the list (the user
+    /// left it), or gave it another server key, what the cache holds of
+    /// the server whose key the list no longer pins is removed by the
+    /// time this returns ([`crate::cache`]). A party whose key was
+    /// trusted for one session only is not on record with a key: what
+    /// was kept of it stays unreadable until the bound or the user
+    /// removes it.
     pub async fn with_store<R: Send + 'static>(
         &self,
         work: impl FnOnce(&mut Store) -> R + Send + 'static,
@@ -699,7 +728,21 @@ impl Engine {
                         .ok()
                         .map(|storage| storage.picture_cache_mib)
                 };
+                // The server keys the list pins: only an engine that
+                // keeps pictures on disk reads them.
+                let disk = shared.pictures.disk.as_ref();
+                let pinned = |store: &Store| -> Option<BTreeSet<PublicKey>> {
+                    disk?;
+                    let parties = store.parties().ok()?;
+                    Some(
+                        parties
+                            .iter()
+                            .filter_map(|party| party.pin.map(|pin| pin.key))
+                            .collect(),
+                    )
+                };
                 let before = (switches(store), kept(store));
+                let pinned_before = pinned(store);
                 let result = work(store);
                 // Still holding the store, so that this and the engine's
                 // own write of the row cannot cross. Only a change is
@@ -718,6 +761,15 @@ impl Engine {
                     && let Some(disk) = &shared.pictures.disk
                 {
                     disk.set_limit(mib(limit));
+                }
+                // A server the list no longer pins: its files go, and the
+                // keys of a session that is still there are given up.
+                if let (Some(disk), Some(before), Some(after)) =
+                    (disk, pinned_before, pinned(store))
+                {
+                    for key in before.difference(&after) {
+                        disk.remove_server(&ServerFolder::of(key));
+                    }
                 }
                 result
             })

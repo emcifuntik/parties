@@ -213,4 +213,11 @@ message Ready {
   // The member's unread markers: one for every channel sent that has a
   // message or a marker (section 5.6).
   repeated ReadState read_states = 17;
+  // The cache key of the server: 32 random bytes, the same for every
+  // member and for as long as the server lives. A client seals the pictures
+  // it keeps on disk with keys derived from it, and holds it in memory only
+  // (section 5.3; docs/rust-rewrite/08-client-design.md section 6.4). Sent
+  // in a snapshot only, so only to a session that signed in. Empty from a
+  // server that gives none: its client keeps nothing of it on disk.
+  bytes picture_cache_key = 18;
 }

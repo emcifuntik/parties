@@ -95,7 +95,7 @@ fn the_card_says_what_is_kept_and_what_keeping_means() {
             "In use",
             "38.2 MB in 412 pictures",
             "Clear",
-            "Not encrypted: anyone who can read this computer's files can see them.",
+            "Encrypted with a key each party gives when you enter. Without the party they cannot be read.",
         ] {
             assert!(
                 texts.iter().any(|(text, whole)| text == copy && *whole),

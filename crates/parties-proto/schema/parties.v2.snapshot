@@ -808,6 +808,7 @@ message parties.v2.Ready
   15 members_partial: bool
   16 member_count: uint32
   17 read_states: repeated message parties.v2.ReadState
+  18 picture_cache_key: bytes
 
 message parties.v2.RemovePicture
   1 user_id: uint64
