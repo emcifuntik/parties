@@ -203,10 +203,14 @@ key; the code is spent and useless.
 
 ### 5.3 Accountability
 
-The server records who created each code and who redeemed it. Moderators see
-"joined with a code from …" on a member's profile card, and the audit log has
-both events. When a member is banned, the moderator is offered to revoke that
-member's unused codes and to review who they brought in.
+The server records who created each code and who redeemed it. When somebody
+joins with a code, the default text channel says so to everybody who reads
+it: "Nadia joined with a join code from Sara". The profile card of a member
+says the same, and the audit log has both events. Who brought whom is
+therefore known to the whole party, not to its moderators only; a party that
+wants it otherwise has no setting for that. When a member is kicked or
+banned, that member's unused codes are revoked with them, and the moderator
+can review who they brought in.
 
 ### 5.4 Relation to the other join policies
 

@@ -542,6 +542,16 @@ rewrites media packets exist so that end-to-end encryption (SFrame payloads
 with MLS key agreement) can be added in a minor version without changing the
 packet layout. See decision D-11.
 
+Two things that exist beside the media are written with that in mind:
+
+- **Preview pictures** (section 6.6) are readable by the server today, as
+  the media is. In a channel with end-to-end encryption a preview is
+  encrypted with the media key of its track, and the server keeps and hands
+  out bytes it cannot read; a client without the key shows the tile's fill.
+- **Plugins that hear a channel** (D-35, planned only) run on the host and
+  are given decoded sound, which a channel with end-to-end encryption does
+  not have. Such a plugin can be turned on only in a channel without it.
+
 ### 6.6 Preview pictures of video tracks
 
 A member who does not watch a video track sees a still of it: the publisher

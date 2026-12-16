@@ -5,7 +5,7 @@
 use crate::model::{
     AppSwitch, CenterView, Diagnostics, FreezeKind, FreezeLine, GRAPH_FULL, GRAPH_SAMPLES, Graph,
     Health, Overlay, Reading, ReadingGroup, RoomStream, ShareCard, ShellState, SpeakerRow,
-    StreamCard, StreamLine, StreamSource, UNKNOWN, UserId,
+    StreamCard, StreamLine, StreamSource, UserId,
 };
 
 /// A minute of samples around `level` (a share of the full height) that
@@ -324,7 +324,7 @@ pub fn overlay() -> Overlay {
             text: "12 s ago \u{b7} ivan \u{b7} 840 ms \u{b7} network".to_owned(),
             kind: FreezeKind::Network,
         }],
-        process: group("process", "Process", &[("memory", "memory", UNKNOWN)]),
+        process: group("process", "Process", &[("memory", "memory", "186 MB")]),
     }
 }
 
@@ -429,10 +429,10 @@ mod tests {
     }
 
     #[test]
-    fn the_fixture_shows_a_dash_where_nothing_is_known() {
-        // No platform says how much memory the process holds.
+    fn the_fixture_shows_the_memory_of_the_process() {
+        // Written as the live window writes it: whole megabytes.
         let overlay = overlay();
-        assert_eq!(overlay.process.value("memory"), UNKNOWN);
-        assert!(overlay.process.reading("memory").unwrap().is_unknown());
+        assert_eq!(overlay.process.value("memory"), "186 MB");
+        assert!(!overlay.process.reading("memory").unwrap().is_unknown());
     }
 }

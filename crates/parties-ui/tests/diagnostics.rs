@@ -396,7 +396,7 @@ fn the_overlay_lies_over_the_window_and_shows_the_session() {
             ("voice-dropped", "0"),
             // No platform says how much memory the process holds: a dash,
             // not a zero.
-            ("process-memory", "\u{2014}"),
+            ("process-memory", "186 MB"),
             (
                 "freeze-0",
                 "12 s ago \u{b7} ivan \u{b7} 840 ms \u{b7} network",

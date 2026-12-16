@@ -296,20 +296,20 @@ Each read once by the reviewing pass; all decided as written.
 - **Where:** `03-protocol.md` §6.5; `09-feature-parity.md:57,107,146`; `06-server-design.md` §1; `12-decisions.md` D-11, D-35.
 - **Conflict:** with end-to-end encryption on, the server would still get a readable still of every screen, and a plugin on the host could decode nothing. D-35 also gives a transcript at an outside service while recording waits on consent.
 - **Decision:** `03` §6.5 says that with end-to-end encryption previews are encrypted with the media key, and that plugins which hear a channel run only in channels without it. D-35 is put under the gate of recording: a switch of the channel by the owner, shown to everybody who joins. Nothing of D-35 is built.
-- **Checked:** reviewer. **State:** open.
+- **Checked:** reviewer. **State:** fixed in the documents (`03` section 6.5, D-35 "The gate"); nothing of D-35 is built.
 
 ### C-37. The encrypted cache undoes two promises of the cache
 
 - **Where:** `08-client-design.md:197-268`; `13-profiles-access-and-hardware-keys.md:109-112`.
 - **Conflict:** "with or without a connection" and "one file serves every party" do not hold with a key that lives in memory and a folder per server.
 - **Decision:** the decision stands; both promises are struck, and the documents say that pictures appear after sign-in and are kept once per server.
-- **Checked:** reviewer. **State:** open.
+- **Checked:** reviewer. **State:** fixed: `08` and `13` were rewritten with the cache, and D-36 records the two withdrawn promises.
 
 ### C-38. Who invited whom
 
 - **Where:** `13-profiles-access-and-hardware-keys.md:200-203` ("Moderators see"); `03-protocol.md:344`; `crates/parties-server/src/world/admission.rs` (`MemberJoined`).
 - **Decision:** the notice stays as built, for everybody in the default channel: it was on the screenshots the owner reviewed on 2026-12-16 and he did not object to it (an inference, not his word). Document 13 is corrected.
-- **Checked:** reviewer. **State:** open.
+- **Checked:** reviewer. **State:** fixed: `13` section 5.3 says what is built.
 
 ## 7. Statements an owner's decision has overtaken
 

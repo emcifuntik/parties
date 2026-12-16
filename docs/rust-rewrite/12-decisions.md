@@ -667,6 +667,41 @@ What is still open and has to be settled before it is built:
   channel, for as long as the plugin is on.
 - **The state of WASI 0.3 in `wasmtime`** at the time the work starts, to
   be looked up then.
+- **The gate.** A chronicler is a recording that leaves the server, and
+  recording is "Later" in the feature table because it needs the consent
+  of who is recorded ([09](09-feature-parity.md)). Proposed, for the owner to confirm before the
+  work starts: a plugin that hears a channel is turned on for that channel
+  by the owner of the party only, the channel shows it to everybody who
+  can see the channel and says it again to everybody who joins it, and it
+  cannot be turned on in a channel with end-to-end encryption
+  ([03](03-protocol-v2.md) section 6.5).
+
+### D-36 — Pictures kept on disk are sealed with a key the party gives at sign-in
+**Decided by the owner (2026-12-16), built the same day.** A client keeps
+the profile pictures and chat images it has seen so that they show at once
+the next time. They were kept as plain files. They are now encrypted
+(AES-256-GCM) under keys derived from a *cache key* that each server makes
+once, keeps in its database and gives to a session only when that session
+is signed in ([03](03-protocol-v2.md) section 5.3,
+[06](06-server-design.md) section 7.1, [08](08-client-design.md)
+section 2). The client holds the key in memory only.
+
+- **What it is for.** A member who is kicked or banned, or who leaves,
+  cannot open what the party showed them any more, and neither can
+  whoever takes the disk: the client removes the party's folder on a
+  refusal, and without the server the files cannot be read anyway.
+- **The key is not changed after a ban** (the owner: there is no point).
+  A removed member who kept a copy of the key and of the files can still
+  read those files; nothing new reaches them. There is no command that
+  rotates the key.
+- **What it costs.** Pictures appear after sign-in, not before it and not
+  without a connection; a picture two parties share is kept once per
+  party on disk (once in memory). Both were promises of the earlier
+  design and are withdrawn.
+- **Known limits.** The server keeps the key in plain form in its
+  database, so a backup of the database holds it. In the client the copy
+  the engine holds is wiped when dropped; the transport's receive buffer
+  and the working state of the cipher are not.
 
 ## 2. Questions for the project owner
 
