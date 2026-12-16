@@ -5,6 +5,7 @@ mod wire;
 use core::time::Duration;
 use std::sync::Arc;
 
+use parties_identity::JoinCode;
 use parties_proto::bytes::{Bytes, BytesMut};
 use parties_proto::codes::{CloseCode, StreamResetCode};
 use parties_proto::frame::FrameCodec;
@@ -18,26 +19,28 @@ use parties_proto::media::video::{
 use parties_proto::stream::StreamType;
 use parties_proto::transfer;
 use parties_proto::v2::{self, client_frame::Body, event, response::Payload};
-use parties_transport::handshake::client::{JoinCredential, OwnerClaimToken};
+use parties_transport::handshake::client::JoinCredential;
 use parties_transport::{ConnectionLost, FrameReader, Refusal};
-use wire::{Raw, TempDir, claim, code, file_bytes, sha512, sign_in, soon, start, test_limits};
+use wire::{
+    Raw, TempDir, claim, code, file_bytes, sha512, sign_in, soon, start, test_limits, whole_code,
+};
 
 const OWNER: u8 = 1;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_claim_token_admits_its_bearer_once_as_the_owner() {
+async fn the_first_join_code_admits_its_bearer_once_as_the_owner() {
     let dir = TempDir::new("claim");
     let server = start(dir.path(), test_limits());
-    let token = server.claim.expect("a new server has a claim");
+    let secret = server
+        .claim
+        .clone()
+        .expect("a new server has a join code for its owner");
 
-    // A wrong token is a wrong join credential.
-    let wrong = sign_in(
-        &server,
-        9,
-        Some(JoinCredential::OwnerClaim(OwnerClaimToken::new([0; 32]))),
-    )
-    .await;
-    assert_eq!(wrong.err(), Some(Refusal::JoinRequired));
+    // A wrong secret is a wrong join credential.
+    let wrong: JoinCode = "00000-00000".parse().expect("a secret");
+    assert_ne!(wrong, secret);
+    let refused = sign_in(&server, 9, Some(JoinCredential::Code(wrong))).await;
+    assert_eq!(refused.err(), Some(Refusal::JoinRequired));
 
     let owner = claim(&server, OWNER).await;
     assert_eq!(
@@ -46,15 +49,46 @@ async fn the_claim_token_admits_its_bearer_once_as_the_owner() {
         "the bearer owns the server"
     );
 
-    // Spent: the same token admits nobody else.
-    let again = sign_in(
-        &server,
-        2,
-        Some(JoinCredential::OwnerClaim(OwnerClaimToken::new(token))),
-    )
-    .await;
+    // Spent: the same code admits nobody else, and makes nobody the owner.
+    let again = sign_in(&server, 2, Some(JoinCredential::Code(secret))).await;
     assert_eq!(again.err(), Some(Refusal::JoinRequired));
     drop(owner);
+    soon(server.server.shutdown()).await.expect("stopped");
+}
+
+/// A join code holds everything a new person needs: the address the host
+/// configured, the port the server listens on, the server's key and the
+/// secret. Nothing else is told to them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_join_code_names_the_server_it_was_made_by() {
+    let dir = TempDir::new("whole");
+    let server = start(dir.path(), test_limits());
+    let mut owner = claim(&server, OWNER).await;
+    let text = owner.create_code().await;
+
+    let whole = whole_code(&text);
+    assert_eq!(whole.host().to_string(), "127.0.0.1");
+    assert_eq!(
+        whole.port(),
+        server.address.port(),
+        "a public address without a port is the port the server listens on"
+    );
+    assert_eq!(whole.server_key(), &server.key.public_key());
+    assert!(whole.join_code().is_some());
+    // As it is sent: without separators, and in the format's one form.
+    assert_eq!(whole.to_code_compact().as_str(), text);
+    assert!(text.len() <= parties_proto::limits::MAX_JOIN_CODE_TEXT_LEN);
+
+    // The statistics page shows the host what its codes carry.
+    let Some(Payload::FetchServerStats(stats)) = owner
+        .ok(Body::FetchServerStats(v2::FetchServerStats {}))
+        .await
+    else {
+        panic!("the statistics");
+    };
+    let host = stats.host.expect("the host's configuration");
+    assert_eq!(host.public_address, "127.0.0.1");
+    assert_eq!(host.public_port, u32::from(server.address.port()));
     soon(server.server.shutdown()).await.expect("stopped");
 }
 
@@ -651,7 +685,7 @@ async fn a_restart_keeps_members_channels_messages_and_files() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_real_client_joins_with_a_join_link() {
+async fn a_real_client_joins_with_a_join_code_alone() {
     use parties_core::{Connect, Engine, EngineConfig, HeadlessPlatform, ServerRef};
     use parties_identity::{JoinLink, PhraseV2};
     use parties_store::{IdentitySecret, Keystore, MemoryKeystore, NewKey, Store, Timestamp};
@@ -687,19 +721,13 @@ async fn a_real_client_joins_with_a_join_link() {
     );
     let engine = Engine::with_config(Arc::new(platform), store, EngineConfig::default())
         .expect("inside a runtime");
-    let link: JoinLink = format!(
-        "parties://{}/j/{}#k={}",
-        server.address,
-        text,
-        server.key.public_key()
-    )
-    .parse()
-    .expect("a join link");
-    let connected = soon(engine.connect(ServerRef::link(&link).expect("a link")))
+    // The code is all the client is given: no address, no key, no link.
+    let whole = JoinLink::read(&text).expect("a join code");
+    let connected = soon(engine.connect(ServerRef::link(&whole).expect("a code")))
         .await
         .expect("the server admits the client");
     let Connect::Connected(session) = connected else {
-        panic!("a link vouches for the key");
+        panic!("a join code vouches for the key");
     };
     let joined = owner
         .event(|event| matches!(event.body, Some(event::Body::MemberJoined(_))))

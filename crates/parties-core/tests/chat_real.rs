@@ -72,7 +72,7 @@ async fn two_engines_chat_and_exchange_a_file_through_the_real_server() {
         Client::new(9),
         link.clone()
             .with_display_name("Mila")
-            .with_owner_claim(server.claim_token()),
+            .with_join_code(server.owner_code()),
     )
     .await;
     let room = soon(mila.handle.request(v2::CreateChannel {
@@ -90,7 +90,7 @@ async fn two_engines_chat_and_exchange_a_file_through_the_real_server() {
     let mut jonas = seat(
         Client::new(10),
         link.with_display_name("Jonas")
-            .with_join_code(code.parse().expect("a join code")),
+            .with_join_code(support::real::secret(&code)),
     )
     .await;
     assert!(jonas.handle.state().has_chat(room));
@@ -290,7 +290,7 @@ async fn a_profile_picture_travels_through_the_real_server() {
         Client::new(9),
         link.clone()
             .with_display_name("Mila")
-            .with_owner_claim(server.claim_token()),
+            .with_join_code(server.owner_code()),
     )
     .await;
 
@@ -322,7 +322,7 @@ async fn a_profile_picture_travels_through_the_real_server() {
     let jonas = seat(
         Client::new(10),
         link.with_display_name("Jonas")
-            .with_join_code(code.parse().expect("a join code")),
+            .with_join_code(support::real::secret(&code)),
     )
     .await;
     let mut reader = jonas.handle.reader();

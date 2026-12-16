@@ -4,22 +4,38 @@
 //!
 //! # Join codes
 //!
-//! A join code is ten symbols of Crockford's Base32 alphabet,
-//! `0123456789ABCDEFGHJKMNPQRSTVWXYZ`: 50 bits. It is shown as
+//! A join code is the one thing a member hands to a new person. It holds
+//! where the party is (the address its operator configured, and the port),
+//! the party's identity key, and a secret that admits its bearer. In this
+//! crate that is a [`JoinLink`], which has two spellings of the same data:
+//!
+//! | Spelling | Made and read by | For |
+//! |---|---|---|
+//! | The code, `1XXXX-XXXXX-...` | [`JoinLink::to_code`], [`JoinLink::parse_code`] | Saying, typing and pasting. The format, its check against typing mistakes and its lengths are in [`code`] |
+//! | The link, `parties://...` | [`JoinLink::to_uri`], [`JoinLink::parse`] | A QR code and a click in a web page |
+//!
+//! [`JoinLink::read`] takes either.
+//!
+//! # The secret
+//!
+//! The secret of a join code is ten symbols of Crockford's Base32 alphabet,
+//! `0123456789ABCDEFGHJKMNPQRSTVWXYZ`: 50 bits. It is what a login
+//! presents and what a server keeps a hash of; the type is [`JoinCode`],
+//! from the time when it was the whole code. On its own it is written
 //! `XXXXX-XXXXX`. Reading is forgiving in the ways that alphabet defines:
 //! case does not matter, `O` is read as `0`, and `I` and `L` are read as
 //! `1`. The letter `U` is not part of the alphabet. The hyphen is optional.
 //!
-//! A join code admits whoever presents it, so it is treated like a secret:
-//! [`JoinCode`] is wiped on drop and compared in constant time, neither it
-//! nor a link that carries one can be printed by accident, and the text
-//! forms that `expose` hands out are wiped when dropped. It can be cloned,
-//! because a client keeps the code while it retries a connection.
+//! The secret admits whoever presents it: [`JoinCode`] is wiped on drop and
+//! compared in constant time, neither it nor a link that carries one can be
+//! printed by accident, and the text forms that `expose`, `to_code` and
+//! `to_uri` hand out are wiped when dropped. It can be cloned, because a
+//! client keeps it while it retries a connection.
 //!
 //! # Join links
 //!
 //! ```text
-//! parties://<host>:<port>/j/<join code>#k=<server key>
+//! parties://<host>:<port>/j/<secret>#k=<server key>
 //! parties://<host>:<port>#k=<server key>
 //! ```
 //!
@@ -28,15 +44,19 @@
 //! | Scheme | `parties`, any case |
 //! | Host | A DNS name (letters, digits and hyphens in dot-separated labels; lowercased), an IPv4 address, or an IPv6 address in square brackets. An address that is not the address of one host (unspecified, multicast, broadcast) is refused |
 //! | Port | Decimal, 1 to 65535, always present |
-//! | Path | Empty, `/`, or `/j/` followed by a join code |
+//! | Path | Empty, `/`, or `/j/` followed by the secret of a join code |
 //! | Fragment | `&`-separated `name=value` pairs. `k` is the server's identity key in its text form (43 characters of unpadded base64url, see [`PublicKey`]) and must appear exactly once. Other names are ignored, so later versions can add some |
 //!
 //! There is no user-info part and no query. A link is at most
 //! [`MAX_LINK_LEN`] bytes of printable ASCII. The second form, without a
-//! join code, only says where a server is and which key it has.
+//! secret, only says where a server is and which key it has; a code can say
+//! the same.
 //!
-//! A client that opens a link pins the key before it sends anything
-//! ([`crate::trust`]), and always asks the user first.
+//! A client that is given a code or a link pins the key before it sends
+//! anything ([`crate::trust`]): a server that presents another key is
+//! refused inside the TLS handshake.
+
+pub mod code;
 
 use core::fmt;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -95,7 +115,9 @@ fn symbol_value(character: u8) -> Option<u8> {
         .and_then(|value| u8::try_from(value).ok())
 }
 
-/// A join code: ten symbols that admit one new identity to a server.
+/// The secret of a join code: ten symbols that admit a new identity to a
+/// server. The whole code, with the server's address and key, is a
+/// [`JoinLink`].
 ///
 /// ```
 /// use parties_identity::JoinCode;
@@ -417,12 +439,12 @@ impl FromStr for Host {
     }
 }
 
-/// A link to a server: its address, its identity key and, usually, a join
-/// code.
+/// What a join code holds: the address of a server, its identity key and,
+/// usually, the secret that admits its bearer.
 ///
-/// The link is a credential when it carries a join code, so it has no
-/// `Display`; [`JoinLink::to_uri`] writes it out, and `Debug` leaves the code
-/// out.
+/// It is written as a code ([`JoinLink::to_code`]) or as a link
+/// ([`JoinLink::to_uri`]). With a secret it is a credential, so it has no
+/// `Display`, and `Debug` leaves the secret out.
 ///
 /// ```
 /// use parties_identity::{JoinLink, SigningKey};

@@ -1,10 +1,11 @@
-// Area "Server": the runtime settings, join codes, the ownership claim and
-// the statistics
+// Area "Server": the runtime settings, join codes and the statistics
 // (docs/rust-rewrite/03-protocol-v2.md sections 5.4 and 5.5,
 // docs/rust-rewrite/07-server-management.md sections 2 and 3,
 // docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 5).
 // `ListSessions` is not part of the first version (decision D-30); its
-// number is reserved in the envelope.
+// number is reserved in the envelope. So is the number of `ClaimOwnership`,
+// which went on 2026-12-16 (decision D-34): the first owner of a server
+// joins with the join code the server prints at its start.
 
 syntax = "proto3";
 
@@ -77,23 +78,6 @@ message ServerUpdated {
 }
 
 // ---------------------------------------------------------------------------
-// Ownership (docs/rust-rewrite/07-server-management.md section 2)
-// ---------------------------------------------------------------------------
-
-// Makes the member the owner of a server that has none yet, with the token
-// of the one-time claim link the server printed on its first start. The
-// token is spent by the claim. Nothing else sets the owner through the
-// protocol: who owns a server that has an owner is decided on its host
-// (decision D-27).
-//
-// The status is NOT_FOUND for a token that is wrong, spent or expired, and
-// CONFLICT when the server has an owner.
-message ClaimOwnership {
-  // The 32 bytes of the claim token.
-  bytes token = 1;
-}
-
-// ---------------------------------------------------------------------------
 // Statistics (docs/rust-rewrite/07-server-management.md section 3)
 // ---------------------------------------------------------------------------
 
@@ -112,6 +96,12 @@ message HostConfiguration {
   uint32 max_unauthenticated = 4;
   // In MiB.
   uint32 max_file_storage = 5;
+  // The address every join code of this server carries: an IPv4 address,
+  // an IPv6 address in square brackets or a host name. Empty when the host
+  // configured none; the server makes no join codes then.
+  string public_address = 6;
+  // The port that goes with `public_address`.
+  uint32 public_port = 7;
 }
 
 // Result of `FetchServerStats`.
@@ -200,8 +190,11 @@ message CreateJoinCode {
 // Result of `CreateJoinCode`.
 message CreateJoinCodeResult {
   JoinCode join_code = 1;
-  // The ten characters of the code, without the separator. Shown once; the
-  // server keeps only a hash.
+  // The whole join code, without separators: the address the host
+  // configured as the server's public one, the port, the secret and the
+  // server's key, in the text form of
+  // docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 5.2.
+  // Shown once; the server keeps only a hash of the secret.
   string code = 2;
 }
 

@@ -374,6 +374,74 @@ proptest! {
         }
     }
 
+    /// Write the code, read it: the same link, and the same text again.
+    #[test]
+    fn join_code_text_round_trips(link in join_link()) {
+        let code = link.to_code();
+        prop_assert_eq!(code.replace('-', "").len(), link.code_len());
+        let read = JoinLink::parse_code(&code);
+        prop_assert_eq!(read.as_ref(), Ok(&link));
+        prop_assert_eq!(read.expect("checked above").to_code(), code);
+        prop_assert_eq!(JoinLink::parse_code(&link.to_code_compact()), Ok(link.clone()));
+        prop_assert_eq!(JoinLink::parse_code(&link.to_code().to_ascii_lowercase()), Ok(link.clone()));
+        // Both spellings hold the same.
+        prop_assert_eq!(JoinLink::read(&link.to_uri()), JoinLink::read(&link.to_code()));
+    }
+
+    /// One wrong symbol, or two neighbours that changed places: the code is
+    /// refused, unless it still is the same code. Never another party,
+    /// another key or another secret.
+    #[test]
+    fn a_mistyped_join_code_is_refused_or_the_same(
+        link in join_link(),
+        position in any::<prop::sample::Index>(),
+        replacement in 0usize..32,
+        grouped in any::<bool>(),
+    ) {
+        let code = if grouped { link.to_code() } else { link.to_code_compact() };
+        let mut characters = code.as_bytes().to_vec();
+        let at = position.index(characters.len());
+
+        let mut replaced = characters.clone();
+        if replaced[at] != b'-' {
+            replaced[at] = parties_identity::join::JOIN_CODE_ALPHABET[replacement];
+        }
+        let text = String::from_utf8(replaced).expect("ASCII");
+        if let Ok(read) = JoinLink::parse_code(&text) {
+            prop_assert_eq!(&read, &link);
+        }
+
+        if at + 1 < characters.len() {
+            characters.swap(at, at + 1);
+            let text = String::from_utf8(characters).expect("ASCII");
+            if let Ok(read) = JoinLink::parse_code(&text) {
+                prop_assert_eq!(&read, &link);
+            }
+        }
+    }
+
+    /// Any text is a code or an error, never a panic; a text that is read
+    /// reads the same after it is written again.
+    #[test]
+    fn arbitrary_text_is_a_join_code_text_or_an_error(
+        text in prop_oneof![
+            "\\PC{0,400}",
+            "1[0-9A-Za-z -]{60,120}",
+            "[0-9A-HJKMNP-TV-Z]{65,378}",
+        ],
+        cut in any::<prop::sample::Index>(),
+        link in join_link(),
+    ) {
+        for text in [text.as_str(), &link.to_code()[..cut.index(link.to_code().len())]] {
+            if let Ok(read) = JoinLink::parse_code(text) {
+                prop_assert_eq!(JoinLink::parse_code(&read.to_code()), Ok(read));
+            }
+            if let Ok(read) = JoinLink::read(text) {
+                prop_assert_eq!(JoinLink::read(&read.to_code()), Ok(read));
+            }
+        }
+    }
+
     #[test]
     fn arbitrary_text_is_a_join_link_or_an_error(
         text in prop_oneof![

@@ -237,8 +237,9 @@ message parties.v2.Authenticate
   7 password_proof: bytes (oneof join_credential)
   8 display_name: string
   9 picture_sha512: bytes
-  10 owner_claim_token: bytes (oneof join_credential)
   11 local_token: bytes (oneof join_credential)
+  reserved 10
+  reserved name owner_claim_token
 
 message parties.v2.Ban
   1 id: uint64
@@ -305,9 +306,6 @@ message parties.v2.ChannelResult
 message parties.v2.ChannelUpdated
   1 channels: repeated message parties.v2.Channel
 
-message parties.v2.ClaimOwnership
-  1 token: bytes
-
 message parties.v2.ClientFrame
   1 request_id: uint32
   2 reason: string
@@ -361,7 +359,6 @@ message parties.v2.ClientFrame
   192 update_server_settings: message parties.v2.UpdateServerSettings (oneof body)
   193 create_join_code: message parties.v2.CreateJoinCode (oneof body)
   194 revoke_join_code: message parties.v2.RevokeJoinCode (oneof body)
-  195 claim_ownership: message parties.v2.ClaimOwnership (oneof body)
   196 fetch_server_stats: message parties.v2.FetchServerStats (oneof body)
   224 fetch_history: message parties.v2.FetchHistory (oneof body)
   225 search_messages: message parties.v2.SearchMessages (oneof body)
@@ -371,7 +368,9 @@ message parties.v2.ClientFrame
   229 list_join_codes: message parties.v2.ListJoinCodes (oneof body)
   230 fetch_audit_log: message parties.v2.FetchAuditLog (oneof body)
   231 fetch_picture: message parties.v2.FetchPicture (oneof body)
+  reserved 195
   reserved 197
+  reserved name claim_ownership
   reserved name list_sessions
 
 message parties.v2.ClientHandshake
@@ -547,6 +546,8 @@ message parties.v2.HostConfiguration
   3 max_connections: uint32
   4 max_unauthenticated: uint32
   5 max_file_storage: uint32
+  6 public_address: string
+  7 public_port: uint32
 
 message parties.v2.IdentityKey
   1 algorithm: enum parties.v2.KeyAlgorithm

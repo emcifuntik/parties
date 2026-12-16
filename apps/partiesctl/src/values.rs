@@ -7,6 +7,7 @@
 
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+use parties_identity::join::code::MIN_CODE_SYMBOLS;
 use parties_identity::{Host, JoinCode, JoinLink, PublicKey};
 use parties_perm::{CATALOGUE, Permissions};
 use parties_proto::v2;
@@ -26,8 +27,9 @@ pub const MAX_TIMEOUT_SECONDS: u32 = 28 * 24 * 3600;
 ///
 /// | Form | Meaning |
 /// |---|---|
+/// | `1XXXX-XXXXX-...` | A join code: where the server is, its key (the trust anchor) and, usually, the secret of a first contact |
 /// | `parties://host:port#k=<key>` | A link with the server's key: the key is the trust anchor |
-/// | `parties://host:port/j/<code>#k=<key>` | A join link: the key, and the join code of a first contact |
+/// | `parties://host:port/j/<secret>#k=<key>` | The link of a join code: the same as the code |
 /// | `parties://host[:port]`, `host[:port]` | No key: the server must be pinned from an earlier run, or `--trust-on-first-use` is needed |
 ///
 /// The port is 7800 where the form allows leaving it out. An IPv6 address is
@@ -38,16 +40,23 @@ pub const MAX_TIMEOUT_SECONDS: u32 = 28 * 24 * 3600;
 /// A sentence for the user. It does not repeat the text: a link may carry
 /// a join code.
 pub fn server(text: &str) -> Result<ServerAddress, String> {
+    let text = text.trim();
+    // A join code has neither a dot nor a colon, and is longer than a name
+    // without a dot can be: no address is taken for one. What looks like a
+    // code and is none is told as that, so that a typing mistake in a
+    // code is not called a bad address.
+    match JoinLink::parse_code(text) {
+        Ok(code) => return Ok(server_of(&code)),
+        Err(error) if looks_like_a_code(text) => {
+            return Err(format!("not a join code: {error}"));
+        }
+        Err(_) => {}
+    }
     if text.contains("#") {
         // With a fragment it is a join link, and `parties-identity` reads
         // it strictly.
         let link = JoinLink::parse(text).map_err(|error| format!("not a server link: {error}"))?;
-        return Ok(ServerAddress {
-            host: link.host().clone(),
-            port: link.port(),
-            key: Some(*link.server_key()),
-            join_code: link.join_code().cloned(),
-        });
+        return Ok(server_of(&link));
     }
     let rest = match text.get(..SCHEME.len()) {
         Some(scheme) if scheme.eq_ignore_ascii_case(SCHEME) => &text[SCHEME.len()..],
@@ -76,6 +85,55 @@ pub fn server(text: &str) -> Result<ServerAddress, String> {
         key: None,
         join_code,
     })
+}
+
+/// The server a join code or its link names.
+#[must_use]
+pub fn server_of(code: &JoinLink) -> ServerAddress {
+    ServerAddress {
+        host: code.host().clone(),
+        port: code.port(),
+        key: Some(*code.server_key()),
+        join_code: code.join_code().cloned(),
+    }
+}
+
+/// Whether a text is meant as a join code rather than as an address: it
+/// has the length of one and nothing an address is written with.
+fn looks_like_a_code(text: &str) -> bool {
+    let symbols = text
+        .chars()
+        .filter(|character| *character != '-' && !character.is_whitespace())
+        .count();
+    symbols >= MIN_CODE_SYMBOLS
+        && text.chars().all(|character| {
+            character.is_ascii_alphanumeric() || character == '-' || character.is_whitespace()
+        })
+}
+
+/// Reads the join code of `--join-code`, of `PARTIESCTL_JOIN_CODE` or of
+/// standard input: the whole code, or its `parties://` link. It must hold
+/// a secret: a code that only says where a server is admits nobody.
+///
+/// # Errors
+///
+/// A sentence for the user. It does not repeat the text.
+pub fn join_code(text: &str) -> Result<JoinLink, String> {
+    let code = JoinLink::read(text).map_err(|error| {
+        // Ten characters were a join code once.
+        if JoinCode::parse(text.trim()).is_ok() {
+            "not a join code: this is the short code of an older version; a join code now holds the server's address and key too, and starts with 1".to_owned()
+        } else {
+            format!("not a join code: {error}")
+        }
+    })?;
+    if code.join_code().is_none() {
+        return Err(
+            "this code only says where the server is: it holds no secret that admits anyone"
+                .to_owned(),
+        );
+    }
+    Ok(code)
 }
 
 /// Reads `host[:port]`; the port is 7800 when it is left out.

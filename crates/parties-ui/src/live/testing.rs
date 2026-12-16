@@ -9,7 +9,7 @@ use parties_core::{
     ShareKind as VideoKind, SharePhase, ShareSettings, ShareSource, SyntheticPattern, Table,
     TransferKind, TransferStatus, VideoStream, VoiceIntent, WatchState,
 };
-use parties_identity::{Host, PublicKey, SigningKey};
+use parties_identity::{Host, JoinLink, PublicKey, SigningKey};
 use parties_perm::Permissions;
 use parties_proto::v2::{self, ChannelKind};
 use parties_store::{PartyAddress, Settings};
@@ -34,6 +34,28 @@ pub const MY_SESSION: u64 = 70;
 
 pub fn key(seed: u8) -> PublicKey {
     SigningKey::from_seed(&[seed; 32]).public_key()
+}
+
+/// A join code of the party of [`party_data`], whole: its address, its
+/// key and `secret`. With `secret` as `None`, the code that only says
+/// where the party is.
+pub fn join_code(secret: Option<&str>) -> JoinLink {
+    JoinLink::new(
+        Host::parse("night.example.org").expect("a host"),
+        7800,
+        secret.map(|secret| secret.parse().expect("a secret")),
+        key(1),
+    )
+    .expect("a code")
+}
+
+/// That code as the party answers `CreateJoinCode` with it: without
+/// hyphens.
+pub fn created_code(secret: &str) -> String {
+    join_code(Some(secret))
+        .to_code_compact()
+        .as_str()
+        .to_owned()
 }
 
 pub fn member(user_id: u64, name: &str) -> v2::Member {

@@ -77,14 +77,17 @@ pub struct RenameChannel {
     pub name: String,
 }
 
-/// A join link shown as a QR code.
+/// A join code shown as a QR code.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JoinQr {
-    /// The link the code holds: the address, the join code and the
-    /// party's key.
+    /// The link the picture holds: the join code in its other spelling,
+    /// with the address, the party's key and the secret.
     pub link: String,
     /// The party it lets into.
     pub party: String,
+    /// How often the code works and until when, as the view of the code
+    /// says it ([`NewJoinCode::validity`]).
+    pub validity: String,
 }
 
 /// Whose name in a party a dialog changes.

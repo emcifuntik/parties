@@ -53,7 +53,7 @@ use crate::bounds::STORAGE_BUSY_TIMEOUT_MS;
 use crate::ids::BanId;
 use crate::model::{
     AccountKey, Ban, ChannelKind, ChannelState, Durable, IpRange, JoinCodeRecord, KeyAlgorithm,
-    MemberState, OwnerClaim, PictureHash, PictureInfo, PictureType, RoleState, canonical_ip,
+    MemberState, OwnerCode, PictureHash, PictureInfo, PictureType, RoleState, canonical_ip,
     limits_from_json, limits_to_json,
 };
 use crate::settings::{JoinPassword, JoinPolicy, QueryVisibility, Settings};
@@ -116,10 +116,9 @@ const TARGET_MEMBER: i64 = 1;
 /// The key of the row of `server_settings` that records the owner.
 const OWNER_KEY: &str = "owner";
 
-/// The keys of the two rows of `server_settings` that hold the open claim
-/// of ownership.
-const CLAIM_HASH_KEY: &str = "owner_claim_hash";
-const CLAIM_EXPIRY_KEY: &str = "owner_claim_expires_at";
+/// The key of the row of `server_settings` that holds the hash of the
+/// secret of the owner's join code, while one is open.
+const OWNER_CODE_KEY: &str = "owner_code_hash";
 
 /// An address as the 4 or 16 bytes the database stores.
 fn stored_address(address: IpAddr) -> Vec<u8> {
@@ -391,12 +390,12 @@ impl Storage {
         if roles.is_empty() {
             return Ok(None);
         }
-        let (settings, owner, claim) = self.load_settings()?;
+        let (settings, owner, owner_code) = self.load_settings()?;
         Ok(Some(Durable {
             settings,
             owner,
             uploads: self.load_uploads()?,
-            claim,
+            owner_code,
             roles,
             channels: self.load_channels()?,
             members: self.load_members()?,
@@ -713,9 +712,7 @@ impl Storage {
         Ok(pictures)
     }
 
-    fn load_settings(
-        &self,
-    ) -> Result<(Settings, Option<UserId>, Option<OwnerClaim>), StorageError> {
+    fn load_settings(&self) -> Result<(Settings, Option<UserId>, Option<OwnerCode>), StorageError> {
         let mut statement = self
             .connection
             .prepare_cached("SELECT key, value FROM server_settings")?;
@@ -729,19 +726,15 @@ impl Storage {
             Some(0) | None => None,
             Some(owner) => Some(UserId(loaded(owner))),
         };
-        let claim = match (rows.blob(CLAIM_HASH_KEY)?, rows.integer(CLAIM_EXPIRY_KEY)?) {
-            (Some(hash), Some(expires_at)) => Some(OwnerClaim {
-                token_hash: <[u8; 32]>::try_from(hash).map_err(|_| {
-                    corrupt(
-                        SettingRows::TABLE,
-                        "owner_claim_hash does not have 32 bytes",
-                    )
+        let owner_code = match rows.blob(OWNER_CODE_KEY)? {
+            Some(hash) => Some(OwnerCode {
+                secret_hash: <[u8; 32]>::try_from(hash).map_err(|_| {
+                    corrupt(SettingRows::TABLE, "owner_code_hash does not have 32 bytes")
                 })?,
-                expires_at: Timestamp(loaded(expires_at)),
             }),
-            _ => None,
+            None => None,
         };
-        Ok((rows.into_settings()?, owner, claim))
+        Ok((rows.into_settings()?, owner, owner_code))
     }
 
     /// The newest entries of the audit log, newest first, at most `limit`.
@@ -1023,11 +1016,11 @@ pub(crate) struct Tx<'a> {
 impl Tx<'_> {
     /// Writes all runtime settings.
     pub(crate) fn put_settings(&self, settings: &Settings) -> Result<(), StorageError> {
-        // The owner and the open claim share the table and are not
+        // The owner and the owner's join code share the table and are not
         // settings.
         self.tx.execute(
-            "DELETE FROM server_settings WHERE key NOT IN (?1, ?2, ?3)",
-            [OWNER_KEY, CLAIM_HASH_KEY, CLAIM_EXPIRY_KEY],
+            "DELETE FROM server_settings WHERE key NOT IN (?1, ?2)",
+            [OWNER_KEY, OWNER_CODE_KEY],
         )?;
         let mut rows: Vec<(&str, Value)> = vec![
             ("revision", Value::Integer(stored(settings.revision))),
@@ -1165,18 +1158,18 @@ impl Tx<'_> {
         Ok(())
     }
 
-    /// Records the open claim of ownership, or that there is none.
-    pub(crate) fn put_claim(&self, claim: Option<&OwnerClaim>) -> Result<(), StorageError> {
+    /// Records the join code that makes its bearer the owner, or that
+    /// there is none.
+    pub(crate) fn put_owner_code(&self, code: Option<&OwnerCode>) -> Result<(), StorageError> {
         self.tx.execute(
-            "DELETE FROM server_settings WHERE key IN (?1, ?2)",
-            [CLAIM_HASH_KEY, CLAIM_EXPIRY_KEY],
+            "DELETE FROM server_settings WHERE key = ?1",
+            [OWNER_CODE_KEY],
         )?;
-        if let Some(claim) = claim {
-            let mut insert = self
-                .tx
-                .prepare_cached("INSERT INTO server_settings (key, value) VALUES (?1, ?2)")?;
-            insert.execute(params![CLAIM_HASH_KEY, claim.token_hash.as_slice()])?;
-            insert.execute(params![CLAIM_EXPIRY_KEY, stored_time(claim.expires_at)])?;
+        if let Some(code) = code {
+            self.tx.execute(
+                "INSERT INTO server_settings (key, value) VALUES (?1, ?2)",
+                params![OWNER_CODE_KEY, code.secret_hash.as_slice()],
+            )?;
         }
         Ok(())
     }

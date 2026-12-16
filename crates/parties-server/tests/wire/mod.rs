@@ -14,17 +14,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use parties_identity::SigningKey;
+use parties_identity::{Host, JoinCode, JoinLink, SigningKey};
 use parties_proto::bytes::Bytes;
 use parties_proto::frame::FrameCodec;
 use parties_proto::stream::StreamType;
 use parties_proto::v2::{self, client_frame::Body, response::Payload, server_frame::Kind};
 use parties_server::net::limits::NetLimits;
 use parties_server::net::{NetConfig, Server, wall_clock};
-use parties_server::settings::WorldConfig;
+use parties_server::settings::{PublicAddress, WorldConfig};
 use parties_server::{Storage, World};
 use parties_transport::handshake::client::{
-    Authentication, ClientInfo, JoinCredential, Login, OwnerClaimToken, ServerCheck,
+    Authentication, ClientInfo, JoinCredential, Login, ServerCheck,
 };
 use parties_transport::{
     ClientConfig, ClientEndpoint, ClientSession, FrameReader, FrameWriter, Refusal, ServerConfig,
@@ -79,8 +79,9 @@ pub struct TestServer {
     pub server: Server,
     pub address: SocketAddr,
     pub key: Arc<SigningKey>,
-    /// The ownership claim of a server without an owner.
-    pub claim: Option<[u8; 32]>,
+    /// The secret of the join code of a server without an owner: whoever
+    /// joins with it becomes the owner.
+    pub claim: Option<JoinCode>,
 }
 
 /// Limits that keep hostile tests short.
@@ -102,11 +103,22 @@ pub fn open_world(dir: &Path, key: &SigningKey) -> World {
     {
         storage.migrate().expect("the database migrates");
     }
-    World::open(storage, WorldConfig::new(key.public_key()), wall_clock()).expect("the world opens")
+    World::open(storage, world_config(key), wall_clock()).expect("the world opens")
+}
+
+/// What the host of the test servers configured: the server is reached at
+/// the loopback address, on the port it listens on.
+pub fn world_config(key: &SigningKey) -> WorldConfig {
+    let mut config = WorldConfig::new(key.public_key());
+    config.public_address = Some(PublicAddress {
+        host: Host::parse("127.0.0.1").expect("a host"),
+        port: None,
+    });
+    config
 }
 
 /// Starts a server over the data in `dir`, as `parties-server` does: a
-/// claim when it has no owner.
+/// join code that makes its bearer the owner when it has no owner.
 pub fn start(dir: &Path, limits: NetLimits) -> TestServer {
     start_with(dir, limits, transport())
 }
@@ -123,8 +135,8 @@ pub fn start_with(dir: &Path, limits: NetLimits, transport: ServerConfig) -> Tes
     let claim = if world.has_owner() {
         None
     } else {
-        let (token, _) = world.issue_owner_claim(wall_clock());
-        Some(token.expect("a claim"))
+        let (secret, _) = world.issue_owner_code(wall_clock());
+        Some(secret.expect("a join code for the owner"))
     };
     restart(dir, world, key, limits, transport, claim)
 }
@@ -136,7 +148,7 @@ pub fn restart(
     key: Arc<SigningKey>,
     limits: NetLimits,
     transport: ServerConfig,
-    claim: Option<[u8; 32]>,
+    claim: Option<JoinCode>,
 ) -> TestServer {
     let server = Server::start(
         world,
@@ -147,7 +159,7 @@ pub fn restart(
             limits,
             files_dir: dir.join("files"),
             uploads_dir: dir.join("tmp"),
-            claim_file: None,
+            owner_code_file: None,
         },
     )
     .expect("the server starts");
@@ -220,21 +232,30 @@ pub async fn sign_in(
     }
 }
 
-/// The owner: signs in with the server's claim.
+/// The owner: signs in with the join code the server made for its owner.
 pub async fn claim(server: &TestServer, seed: u8) -> Raw {
-    let token = server.claim.expect("the server has an open claim");
-    sign_in(
-        server,
-        seed,
-        Some(JoinCredential::OwnerClaim(OwnerClaimToken::new(token))),
-    )
-    .await
-    .expect("the claim admits")
+    let secret = server
+        .claim
+        .clone()
+        .expect("the server has a join code for its owner");
+    sign_in(server, seed, Some(JoinCredential::Code(secret)))
+        .await
+        .expect("the owner's join code admits")
 }
 
-/// A join code credential.
+/// What a whole join code holds, as `CreateJoinCode` answered it.
+pub fn whole_code(text: &str) -> JoinLink {
+    JoinLink::parse_code(text).expect("a whole join code")
+}
+
+/// The join credential of a whole join code: its secret.
 pub fn code(text: &str) -> JoinCredential {
-    JoinCredential::Code(text.parse().expect("a join code"))
+    JoinCredential::Code(
+        whole_code(text)
+            .join_code()
+            .expect("the code has a secret")
+            .clone(),
+    )
 }
 
 impl Raw {

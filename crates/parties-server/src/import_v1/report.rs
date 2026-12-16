@@ -137,8 +137,9 @@ pub enum Reason {
     NoRole,
     /// There is an older Owner; this one gets the Admin role.
     SecondOwner,
-    /// The fingerprint is one of the configured root fingerprints, which
-    /// 1.x would have made Owner at the next login; treated as Owner.
+    /// The fingerprint of the user's key is one of the configured root
+    /// fingerprints, which 1.x would have made Owner at the next login;
+    /// treated as Owner.
     RootFingerprint,
     /// `created_at` is not a time; the import time is used.
     CreatedAtUnreadable,

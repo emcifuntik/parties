@@ -33,10 +33,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use parties_core::{
-    Connect, ConnectError, Engine, EngineConfig, HeadlessPlatform, LocalToken, OwnerClaimToken,
-    ServerRef, SessionHandle,
+    Connect, ConnectError, Engine, EngineConfig, HeadlessPlatform, LocalToken, ServerRef,
+    SessionHandle,
 };
-use parties_identity::{Host, JoinCode, PublicKey, Zeroizing};
+use parties_identity::{Host, JoinLink, PublicKey, Zeroizing};
 use parties_store::{
     DATABASE_FILE_NAME, IdentitySecret, Keystore, MemoryKeystore, NewKey, NewParty, PartyAddress,
     Store, Timestamp,
@@ -51,6 +51,7 @@ use crate::identity;
 use crate::known::{self, Known};
 use crate::local::LocalServer;
 use crate::text::visible;
+use crate::values;
 
 /// Makes the keystore of the operating system: what `--client-data` reads
 /// the identity key from.
@@ -59,12 +60,12 @@ pub type KeystoreFactory<'a> = &'a dyn Fn() -> Result<Arc<dyn Keystore>, String>
 /// The join credential of this run, read from wherever the command line
 /// said.
 pub enum Join {
-    /// A join code.
-    Code(JoinCode),
+    /// A join code, whole: where the server is, its key and the secret
+    /// that admits. On a server without an owner, the join code the
+    /// server printed makes its bearer the owner.
+    Code(JoinLink),
     /// The join password.
     Password(Zeroizing<String>),
-    /// The ownership claim token of a server without an owner.
-    Claim(OwnerClaimToken),
     /// The local token of the server on this host (`--local`), read from
     /// its data directory.
     Local(LocalToken),
@@ -79,7 +80,6 @@ impl Join {
         match self {
             Self::Code(_) => "the join code",
             Self::Password(_) => "the join password",
-            Self::Claim(_) => "the claim token",
             Self::Local(_) => THE_LOCAL_TOKEN,
         }
     }
@@ -414,17 +414,29 @@ pub async fn connect(
 ) -> Result<Session, CtlError> {
     let found;
     let (server, join, is_local): (&ServerAddress, Option<Join>, bool) = match &options.server {
-        Some(Target::Server(server)) => (server, join, false),
+        Some(Target::Server(server)) => match &join {
+            // `--server` beside a join code says where to connect; the
+            // code still says which key must answer there.
+            Some(Join::Code(code)) => {
+                found = server_beside_code(server, code)?;
+                (&found, join, false)
+            }
+            _ => (server, join, false),
+        },
         Some(Target::Local { data_dir }) => {
-            // The local token is the join credential of this sign-in. One
-            // the command brought along (the claim token of `owner claim`)
-            // is not presented in the handshake: the command sends it as
-            // its request.
+            // The local token is the join credential of this sign-in.
             let (address, token) = local_server(data_dir.as_deref(), env)?;
             found = address;
             (&found, Some(token), true)
         }
-        None => return Err(CtlError::Local("no server was given".to_owned())),
+        // A join code names its server.
+        None => match &join {
+            Some(Join::Code(code)) => {
+                found = values::server_of(code);
+                (&found, join, false)
+            }
+            _ => return Err(CtlError::Local("no server was given".to_owned())),
+        },
     };
     // With `--local` the data directory is the record of the server's key:
     // the file of known servers is neither read nor written.
@@ -445,9 +457,11 @@ pub async fn connect(
     }
     let described = join.as_ref().map(Join::describe);
     reference = match join {
-        Some(Join::Code(code)) => reference.with_join_code(code),
+        Some(Join::Code(code)) => match code.join_code() {
+            Some(secret) => reference.with_join_code(secret.clone()),
+            None => reference,
+        },
         Some(Join::Password(password)) => reference.with_password(password),
-        Some(Join::Claim(token)) => reference.with_owner_claim(token),
         // Sent only after the server presented the key of the data
         // directory, which is the pin of this reference. A session signed
         // in with it never reconnects: when the server goes, it is over.
@@ -532,23 +546,34 @@ pub async fn connect(
     Ok(Session { engine, handle })
 }
 
-/// A join link to the server of a session, with a join code.
+/// Reads the join code a server returned: the whole code, with the
+/// address its host configured, its key and the secret. A code that names
+/// another key than the server of the session has is not one of this
+/// server's, and is no answer.
 #[must_use]
-pub fn join_link(session: &SessionHandle, code: &JoinCode) -> Option<String> {
-    let state = session.state();
-    let link = parties_identity::JoinLink::new(
-        state.address.host().clone(),
-        state.address.port(),
-        Some(code.clone()),
-        state.server_key,
-    )
-    .ok()?;
-    Some(link.to_uri().to_string())
+pub fn created_code(session: &SessionHandle, text: &str) -> Option<JoinLink> {
+    let code = JoinLink::parse_code(text).ok()?;
+    let fits = code.join_code().is_some() && *code.server_key() == session.state().server_key;
+    fits.then_some(code)
 }
 
-/// Reads the join code a server returned: ten symbols, with or without the
-/// hyphen.
-#[must_use]
-pub fn join_code(text: &str) -> Option<JoinCode> {
-    JoinCode::parse(text).ok()
+/// The server to connect to when `--server` stands beside a join code:
+/// where `--server` says, with the key and the secret of the code.
+///
+/// # Errors
+///
+/// A usage error when `--server` names another key than the code: one of
+/// the two is not the server the user means.
+fn server_beside_code(server: &ServerAddress, code: &JoinLink) -> Result<ServerAddress, CtlError> {
+    if server.key.is_some_and(|key| key != *code.server_key()) {
+        return Err(CtlError::Usage(
+            "error: --server names another server key than the join code: one of them is not the server you mean".to_owned(),
+        ));
+    }
+    Ok(ServerAddress {
+        host: server.host.clone(),
+        port: server.port,
+        key: Some(*code.server_key()),
+        join_code: code.join_code().cloned(),
+    })
 }

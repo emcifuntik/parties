@@ -23,7 +23,8 @@ mod common;
 use std::collections::BTreeMap;
 
 use common::{
-    Client, Harness, Login, OWNER_SEED, code, exporter, key, picture_bytes, public_key, sha512,
+    Client, Harness, Login, OWNER_SEED, code, exporter, key, picture_bytes, public_key, secret_of,
+    sha512,
 };
 use parties_identity::LinkStatement;
 use parties_perm::{ChannelId, Permissions, RoleId, Timestamp, UserId};
@@ -65,10 +66,6 @@ const MEMBER_SEEDS: std::ops::RangeInclusive<u8> = 2..=7;
 /// The seeds of the keys members link to their accounts.
 const SPARE_SEEDS: [u8; 3] = [60, 61, 62];
 
-/// The seed of the key the host names as the owner's when it disowns the
-/// server. Nobody signs in with it.
-const ABSENT_OWNER_SEED: u8 = 99;
-
 /// The emoji reactions draw from; the last one is not an emoji.
 const EMOJI: [&str; 4] = ["\u{1F44D}", "\u{1F389}", "\u{2764}\u{FE0F}", "abc"];
 
@@ -79,6 +76,9 @@ const WORDS: [&str; 4] = ["alpha", "hello", "nowhere", ""];
 enum Credential {
     None,
     Code(u8),
+    /// The join code that makes its bearer the owner, when the host issued
+    /// one; a wrong code otherwise.
+    OwnerCode,
     Garbage,
 }
 
@@ -200,9 +200,6 @@ enum Request {
     },
     RevokeJoinCode {
         pick: u8,
-    },
-    ClaimOwnership {
-        valid: bool,
     },
     FetchServerStats,
 
@@ -376,8 +373,8 @@ enum Op {
         pick: u8,
         which: u8,
     },
-    /// The host names an owner key nobody signs in with, restarts, and
-    /// opens a claim: a server without an owner.
+    /// The host names no owner key any more, takes the owner away and
+    /// issues the join code that makes one: a server without an owner.
     Disown,
 }
 
@@ -459,7 +456,6 @@ fn request() -> impl Strategy<Value = Request> {
         2 => (0u8..3, any::<Option<u8>>(), prop_oneof![Just(0u16), Just(60), Just(40_000)])
             .prop_map(|(uses, role, lifetime)| Request::CreateJoinCode { uses, role, lifetime }),
         1 => any::<u8>().prop_map(|pick| Request::RevokeJoinCode { pick }),
-        2 => prop::bool::weighted(0.8).prop_map(|valid| Request::ClaimOwnership { valid }),
         1 => Just(Request::FetchServerStats),
     ];
     let chat = prop_oneof![
@@ -549,6 +545,7 @@ fn op() -> impl Strategy<Value = Op> {
             prop_oneof![
                 3 => Just(Credential::None),
                 2 => any::<u8>().prop_map(Credential::Code),
+                1 => Just(Credential::OwnerCode),
                 1 => Just(Credential::Garbage)
             ]
         )
@@ -597,8 +594,9 @@ struct Run {
     /// The messages posted so far, with their authors. Deleted ones stay
     /// in the list: a request that names one is refused.
     messages: Vec<(u64, UserId)>,
-    /// The token of the claim that is open, if the host opened one.
-    claim: Option<[u8; 32]>,
+    /// The secret of the join code that makes its bearer the owner, if the
+    /// host issued one.
+    owner_code: Option<String>,
     coverage: Coverage,
 }
 
@@ -610,7 +608,7 @@ impl Run {
             clients: vec![owner],
             codes: Vec::new(),
             messages: Vec::new(),
-            claim: None,
+            owner_code: None,
             coverage: Coverage::default(),
         }
     }
@@ -1197,12 +1195,6 @@ impl Run {
                     join_code_id: pick(&codes, *index).unwrap_or(4242),
                 })
             }
-            Request::ClaimOwnership { valid } => Body::ClaimOwnership(v2::ClaimOwnership {
-                token: match (self.claim, valid) {
-                    (Some(token), true) => Bytes::copy_from_slice(&token),
-                    _ => Bytes::from_static(&[7; 32]),
-                },
-            }),
             Request::FetchServerStats => Body::FetchServerStats(v2::FetchServerStats {}),
 
             Request::SendMessage {
@@ -1509,18 +1501,36 @@ impl Run {
                         Credential::None => None,
                         Credential::Code(index) => {
                             pick(&(0..self.codes.len()).collect::<Vec<_>>(), *index)
-                                .map(|index| self.codes[index].clone())
+                                .map(|index| secret_of(&self.codes[index]))
                         }
+                        Credential::OwnerCode => Some(
+                            self.owner_code
+                                .clone()
+                                .unwrap_or_else(|| "00000-00000".to_owned()),
+                        ),
                         Credential::Garbage => Some("ZZZZZ-ZZZZZ".to_owned()),
                     },
                     ..Login::default()
                 };
+                let ownerless = self.h.durable().owner.is_none();
+                let with_owner_code =
+                    matches!(credential, Credential::OwnerCode) && self.owner_code.is_some();
                 match self.h.login(*seed, &login) {
                     Ok(client) => {
                         self.coverage.logins.0 += 1;
                         self.clients.push(client);
+                        // The owner's join code makes its bearer the owner
+                        // of a server that has none, once.
+                        if with_owner_code && ownerless {
+                            assert_eq!(self.h.durable().owner, Some(client.user));
+                            assert_eq!(self.h.durable().owner_code, None);
+                            self.owner_code = None;
+                        }
                     }
                     Err(_) => self.coverage.logins.1 += 1,
+                }
+                if self.h.durable().owner.is_some() {
+                    assert_eq!(self.h.durable().owner_code, None);
                 }
             }
             Op::Disconnect { pick: index } => {
@@ -1576,9 +1586,6 @@ impl Run {
                         }
                     }
                     _ => {}
-                }
-                if kind == RequestKind::ClaimOwnership && status == StatusCode::Ok {
-                    self.claim = None;
                 }
             }
             Op::Timeout { member, seconds } => {
@@ -1758,10 +1765,14 @@ impl Run {
             }
             Op::Disown => {
                 let mut config = self.h.world.config().clone();
-                config.owner_key = Some(public_key(ABSENT_OWNER_SEED));
+                config.owner_key = None;
                 let h = std::mem::replace(&mut self.h, Harness::new());
                 self.h = h.restart_with(config);
+                let (reset, outcome) = self.h.world.reset_owner("", self.h.now);
+                self.h.absorb(outcome);
+                assert!(reset.is_ok(), "{reset:?}");
                 assert_eq!(self.h.durable().owner, None);
+                self.owner_code = None;
                 self.after_restart();
             }
             Op::Restart => {
@@ -1782,33 +1793,42 @@ impl Run {
     }
 
     /// After a restart: the member with the first key comes back at once
-    /// when they still can, and a server without an owner gets a claim.
+    /// when they still can, and a server without an owner, whose host names
+    /// none, has a join code that makes one: the code of before the
+    /// restart when there was one, which is still good.
     fn after_restart(&mut self) {
         self.clients = self
             .h
             .login(OWNER_SEED, &Login::named("Owner"))
             .into_iter()
             .collect();
-        self.claim = None;
-        if self.h.durable().owner.is_none() {
-            let (token, outcome) = self.h.world.issue_owner_claim(self.h.now);
-            self.h.absorb(outcome);
-            self.claim = Some(token.expect("a server without an owner can be claimed"));
+        if self.h.durable().owner.is_some() || self.h.world.config().owner_key.is_some() {
+            self.owner_code = None;
+            return;
+        }
+        match &self.owner_code {
+            Some(kept) => assert!(
+                self.h
+                    .world
+                    .owner_code_is_open(&kept.parse().expect("a secret")),
+                "an unused code survives a restart"
+            ),
+            None => self.owner_code = Some(self.h.issue_owner_code()),
         }
     }
 }
 
 /// What a restart leaves of the durable state: all of it. One thing is
-/// decided again at every start: the owner is the account that holds the
-/// key the host names, so on a server whose host names a key that never
-/// signed in, whoever claimed it is the owner only until then.
+/// decided again at every start: where the host names an owner key, the
+/// owner is the account that holds it. Here the host names the first key
+/// or, after it disowned the server, none, and then the recorded owner
+/// stays.
 fn after_restart(
-    mut before: parties_server::model::Durable,
+    before: parties_server::model::Durable,
     h: &Harness,
 ) -> parties_server::model::Durable {
-    if h.world.config().owner_key != Some(public_key(OWNER_SEED)) {
-        before.owner = None;
-    }
+    let named = h.world.config().owner_key;
+    assert!(named.is_none() || named == Some(public_key(OWNER_SEED)));
     before
 }
 

@@ -118,7 +118,7 @@ async fn a_name_connects_through_its_second_address_when_the_first_has_no_server
     let reference = ServerRef::address(named(port))
         .with_server_key(server.key.public_key())
         .with_display_name("Mila")
-        .with_owner_claim(server.claim_token());
+        .with_join_code(server.owner_code());
     let session = match soon(client.engine.connect(reference))
         .await
         .expect("the server admits the session")
@@ -150,7 +150,7 @@ async fn a_name_connects_through_its_second_address_the_other_way_round() {
     let reference = ServerRef::address(named(port))
         .with_server_key(server.key.public_key())
         .with_display_name("Mila")
-        .with_owner_claim(server.claim_token());
+        .with_join_code(server.owner_code());
     let connected = soon(client.engine.connect(reference))
         .await
         .expect("the server admits the session");

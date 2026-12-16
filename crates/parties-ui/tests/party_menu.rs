@@ -137,17 +137,31 @@ fn the_menu_creates_a_join_code_and_shows_it_once() {
     shell.click("party-menu-code");
 
     // The dialog sits in the middle of the window, a little above it.
-    assert_eq!(shell.bounds("prompt"), (500.0, 268.5, 440.0, 323.0));
+    assert_eq!(shell.bounds("prompt"), (500.0, 248.0, 440.0, 364.0));
     let state = shell.model.snapshot();
     let Some(Prompt::JoinCode(code)) = &state.prompt else {
         panic!("the dialog shows the new code");
     };
-    assert_eq!(shell.text("prompt-code-text"), code.grouped());
+    let lines = code.lines();
+    assert_eq!(
+        lines.len(),
+        4,
+        "a code for a host name, five groups to a line"
+    );
+    for (index, line) in lines.iter().enumerate() {
+        assert_eq!(&shell.text(&format!("prompt-code-line-{index}")), line);
+    }
+    // One button copies the code: there is no link to copy beside it.
+    assert!(shell.exists("prompt-copy-code"));
+    assert!(!shell.exists("prompt-copy-link"));
+    // How often the code works is a line of plain text, not a chip.
+    assert_eq!(shell.text("prompt-code-validity"), code.validity);
+    assert!(code.validity.starts_with("Works once"));
     // The code is in the list of the Join codes page, but its full text is
     // only here.
     let codes = &state.party_admin.join_codes;
     assert_eq!(codes.codes.len(), 8);
-    assert!(code.code.starts_with(&codes.codes[0].prefix));
+    assert!(code.link.contains(&format!("/j/{}", codes.codes[0].prefix)));
     assert_eq!(codes.created, None);
 
     shell.click("prompt-close");

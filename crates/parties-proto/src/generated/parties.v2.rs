@@ -1376,20 +1376,6 @@ pub struct ServerUpdated {
     #[prost(uint64, tag = "2")]
     pub owner_id: u64,
 }
-/// Makes the member the owner of a server that has none yet, with the token
-/// of the one-time claim link the server printed on its first start. The
-/// token is spent by the claim. Nothing else sets the owner through the
-/// protocol: who owns a server that has an owner is decided on its host
-/// (decision D-27).
-///
-/// The status is NOT_FOUND for a token that is wrong, spent or expired, and
-/// CONFLICT when the server has an owner.
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct ClaimOwnership {
-    /// The 32 bytes of the claim token.
-    #[prost(bytes = "bytes", tag = "1")]
-    pub token: ::prost::bytes::Bytes,
-}
 /// Asks for the live figures of the statistics page. Needs `ManageServer`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct FetchServerStats {}
@@ -1411,6 +1397,14 @@ pub struct HostConfiguration {
     /// In MiB.
     #[prost(uint32, tag = "5")]
     pub max_file_storage: u32,
+    /// The address every join code of this server carries: an IPv4 address,
+    /// an IPv6 address in square brackets or a host name. Empty when the host
+    /// configured none; the server makes no join codes then.
+    #[prost(string, tag = "6")]
+    pub public_address: ::prost::alloc::string::String,
+    /// The port that goes with `public_address`.
+    #[prost(uint32, tag = "7")]
+    pub public_port: u32,
 }
 /// Result of `FetchServerStats`.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1508,8 +1502,11 @@ pub struct CreateJoinCode {
 pub struct CreateJoinCodeResult {
     #[prost(message, optional, tag = "1")]
     pub join_code: ::core::option::Option<JoinCode>,
-    /// The ten characters of the code, without the separator. Shown once; the
-    /// server keeps only a hash.
+    /// The whole join code, without separators: the address the host
+    /// configured as the server's public one, the port, the secret and the
+    /// server's key, in the text form of
+    /// docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 5.2.
+    /// Shown once; the server keeps only a hash of the secret.
     #[prost(string, tag = "2")]
     pub code: ::prost::alloc::string::String,
 }
@@ -2639,7 +2636,7 @@ pub struct ClientFrame {
     pub reason: ::prost::alloc::string::String,
     #[prost(
         oneof = "client_frame::Body",
-        tags = "16, 17, 18, 19, 20, 21, 32, 33, 34, 35, 36, 37, 38, 39, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 128, 129, 130, 131, 132, 133, 134, 160, 161, 162, 163, 164, 165, 192, 193, 194, 195, 196, 224, 225, 226, 227, 228, 229, 230, 231"
+        tags = "16, 17, 18, 19, 20, 21, 32, 33, 34, 35, 36, 37, 38, 39, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 128, 129, 130, 131, 132, 133, 134, 160, 161, 162, 163, 164, 165, 192, 193, 194, 196, 224, 225, 226, 227, 228, 229, 230, 231"
     )]
     pub body: ::core::option::Option<client_frame::Body>,
 }
@@ -2754,8 +2751,6 @@ pub mod client_frame {
         CreateJoinCode(super::CreateJoinCode),
         #[prost(message, tag = "194")]
         RevokeJoinCode(super::RevokeJoinCode),
-        #[prost(message, tag = "195")]
-        ClaimOwnership(super::ClaimOwnership),
         #[prost(message, tag = "196")]
         FetchServerStats(super::FetchServerStats),
         /// Bulk, 224 to 255: only on a bulk stream.
@@ -3204,7 +3199,7 @@ pub struct Authenticate {
     #[prost(bytes = "bytes", tag = "9")]
     pub picture_sha512: ::prost::bytes::Bytes,
     /// At most one join credential. A member needs none.
-    #[prost(oneof = "authenticate::JoinCredential", tags = "6, 7, 10, 11")]
+    #[prost(oneof = "authenticate::JoinCredential", tags = "6, 7, 11")]
     pub join_credential: ::core::option::Option<authenticate::JoinCredential>,
 }
 /// Nested message and enum types in `Authenticate`.
@@ -3212,17 +3207,18 @@ pub mod authenticate {
     /// At most one join credential. A member needs none.
     #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
     pub enum JoinCredential {
-        /// The ten characters of a join code, without the separator.
+        /// The secret of a join code: its ten characters, without the separator
+        /// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section
+        /// 5.2). The rest of a join code, the address and the key of the server,
+        /// is what brought the client here and is not sent. On a server without
+        /// an owner, the secret of the join code the server printed at its start
+        /// admits its bearer and makes them the owner
+        /// (docs/rust-rewrite/07-server-management.md section 2).
         #[prost(string, tag = "6")]
         JoinCode(::prost::alloc::string::String),
         /// The proof of knowledge of the join password.
         #[prost(bytes, tag = "7")]
         PasswordProof(::prost::bytes::Bytes),
-        /// The 32 bytes of the ownership claim token a new server prints at its
-        /// first start: it admits its bearer once and makes them the owner of a
-        /// server that has none (docs/rust-rewrite/12-decisions.md, Q22).
-        #[prost(bytes, tag = "10")]
-        OwnerClaimToken(::prost::bytes::Bytes),
         /// The 32 bytes of the local token of the running server: what
         /// `partiesctl --local` reads from the server's data directory
         /// (docs/rust-rewrite/07-server-management.md section 7.1). A server

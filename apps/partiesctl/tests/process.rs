@@ -152,24 +152,24 @@ fn help_and_mistakes_have_their_exit_codes_and_streams() {
 }
 
 #[test]
-fn a_script_claims_joins_and_reads_the_exit_codes() {
+fn a_script_takes_the_server_joins_and_reads_the_exit_codes() {
     let server = TestServer::start();
     let dir = TempDir::new("process-script");
     let link = server.link();
 
-    // The claim: the token on a real standard input, and nowhere in the
+    // The first join code: on a real standard input, and nowhere in the
     // arguments.
     let owner = Actor::new(&dir, "owner");
-    let mut claim = partiesctl(&dir);
-    as_actor(&mut claim, &link, &owner);
-    claim.args(["owner", "claim", "--token-stdin", "--json"]);
-    claim.args(["--display-name", "Mila"]);
-    let claimed = finish(claim, Some(&format!("{}\n", server.claim)));
-    assert_eq!(claimed.code, Some(0), "{}", claimed.stderr);
-    assert_eq!(claimed.stderr, "");
-    let claimed: Value = serde_json::from_str(&claimed.stdout).expect("JSON");
-    assert_eq!(claimed["owner"], true);
-    let owner_id = text(&claimed["user_id"]);
+    let mut first = partiesctl(&dir);
+    as_actor(&mut first, &link, &owner);
+    first.args(["--join-code-stdin", "status", "--json"]);
+    first.args(["--display-name", "Mila"]);
+    let joined = finish(first, Some(&format!("{}\n", server.first_code)));
+    assert_eq!(joined.code, Some(0), "{}", joined.stderr);
+    assert_eq!(joined.stderr, "");
+    let joined: Value = serde_json::from_str(&joined.stdout).expect("JSON");
+    assert_eq!(joined["session"]["is_owner"], true);
+    let owner_id = text(&joined["session"]["user_id"]);
 
     // A name with spaces and an argument that begins like an option
     // arrive as they were typed.
@@ -278,8 +278,8 @@ fn a_followed_audit_log_prints_new_entries_and_ends_quietly_when_its_reader_leav
     owner
         .run_stdin(
             &link,
-            &["owner", "claim", "--token-stdin"],
-            &format!("{}\n", server.claim),
+            &["--join-code-stdin", "status"],
+            &format!("{}\n", server.first_code),
         )
         .ok();
 
@@ -307,7 +307,7 @@ fn a_followed_audit_log_prints_new_entries_and_ends_quietly_when_its_reader_leav
             .expect("the child prints in time")
     };
 
-    // What the log holds already: the header and the claim.
+    // What the log holds already: the header and the change of owner.
     assert!(next().starts_with("ID"));
     assert!(next().contains("ownership_claimed"));
 

@@ -678,7 +678,7 @@ fn a_1x_server_becomes_a_2_0_server() {
 
     // The owner is the owner, and nothing is left to claim.
     assert_eq!(d.owner, Some(clients[&1].user));
-    assert_eq!(d.claim, None);
+    assert_eq!(d.owner_code, None);
     assert_eq!(
         h.durable().owner,
         Some(clients[&1].user),

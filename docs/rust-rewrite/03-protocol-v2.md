@@ -7,7 +7,12 @@
 > plus server settings and join codes. The second pass (2026-11-14) adds Chat,
 > Bulk, Moderation, file transfer, the ownership claim, the statistics, the
 > server query and the text rules. Of the catalogue only `ListSessions` is not
-> in the schema: the first version leaves it out (D-30).
+> in the schema: the first version leaves it out (D-30). The pass of
+> 2026-12-16 takes the ownership claim out again (D-34): the first join code
+> of a server makes its bearer the owner, `owner_claim_token` (10) and
+> `ClaimOwnership` (195) are reserved numbers, and a join code that a server
+> hands out is the whole code of
+> [13](13-profiles-access-and-hardware-keys.md) section 5.
 
 Protocol 2.0 is a clean break from 1.4. It keeps what works (one QUIC
 connection, voice in datagrams, one unidirectional stream per video frame,
@@ -113,7 +118,7 @@ it, so nothing signed for one connection is valid on another.
 |---|---|---|
 | `Hello` | C → S | `protocol_minor`, `features[]`, client name, version, platform |
 | `HelloAck` | S → C | negotiated `protocol_minor`, `features[]`, `server_identity` (Ed25519 public key), `server_proof`, `join` (policy, password KDF parameters, minimum identity level), display name of the server unless hidden |
-| `Authenticate` | C → S | `user_key`, `signature`, `identity_chain[]` (reserved for device keys), `identity_level_counter`, one optional join credential (`join_code`, `password_proof`, `owner_claim_token` or `local_token`), initial display name |
+| `Authenticate` | C → S | `user_key`, `signature`, `identity_chain[]` (reserved for device keys), `identity_level_counter`, one optional join credential (`join_code`, `password_proof` or `local_token`), initial display name |
 | `AuthResult` | S → C | `ok` with `user_id`, `session_id`; or a typed refusal: `BAD_SIGNATURE`, `JOIN_REQUIRED`, `PENDING_APPROVAL`, `BANNED` (with expiry), `SERVER_FULL`, `SESSION_LIMIT`, `IDENTITY_LEVEL_TOO_LOW`, `UNSUPPORTED_VERSION` |
 | `Ready` | S → C | Full state snapshot, see section 5.3 |
 
@@ -138,14 +143,17 @@ password_proof = HMAC-SHA256(K, "parties-join-pw-v2" || 0x00 || exporter)
         where K = Argon2id(password, salt, parameters from HelloAck)
 ```
 
-Two join credentials are tokens the host hands out, of 32 bytes each, sent
-as they are (the connection is encrypted, and the server's key was checked
-before anything was sent):
+Two join credentials are secrets the server hands out, sent as they are (the
+connection is encrypted, and the server's key was checked before anything was
+sent):
 
 | Field | What it is | What the server does with it |
 |---|---|---|
-| `owner_claim_token` (10) | The one-time ownership claim token a server without an owner prints at its start ([07](07-server-management.md) section 2) | Admits its bearer once, whatever the join policy, and makes them the owner. A token that is wrong, spent or expired is no credential: the login is decided as one without |
+| `join_code` (8) | The secret of a join code: the ten symbols in the middle of the code, not the code ([13](13-profiles-access-and-hardware-keys.md) section 5). The address and the key of the code stay with the client, which used them to get here | Redeems the code. On a server without an owner, the secret of the first join code, which the server prints at its start ([07](07-server-management.md) section 2), admits its bearer once, whatever the join policy, and makes them the owner. A secret that is wrong, spent or expired is no credential: the login is decided as one without |
 | `local_token` (11) | The local token of the running server, which `partiesctl --local` reads from the server's data directory ([07](07-server-management.md) section 7.1). Exactly 32 bytes | Accepted only on a connection from a loopback address, and only the token of the server's current run. The login then gets a local session; otherwise it is refused with `JOIN_REQUIRED`, whatever was wrong (the token, its length, the address, a lockout). A login that presents this field never gets the ordinary session of its key. A wrong one counts as a wrong join credential of its address ([04](04-connection-security.md) section 6.1) |
+
+Field 10 was `owner_claim_token`, the ownership claim token of the first
+schema. It is reserved: the first join code took its place (D-34).
 
 A server that does not know `local_token` (one older than this field) skips
 it as an unknown field, so the login is one without a credential: a member is
@@ -285,16 +293,23 @@ channel.
 | Moderation | `KickMember`, `BanMember`, `UnbanMember`, `TimeoutMember`, `SetNickname`, `ServerMute`, `ServerDeafen`, `MoveMember`, `DisconnectMember`, `RemovePicture` |
 | Structure | `CreateChannel`, `UpdateChannel`, `DeleteChannel`, `ReorderChannels`, `SetOverwrite`, `DeleteOverwrite`, `SyncChannelPermissions` |
 | Roles | `CreateRole`, `UpdateRole`, `DeleteRole`, `ReorderRoles`, `AssignRole`, `RevokeRole` |
-| Server | `UpdateServerSettings`, `CreateJoinCode`, `RevokeJoinCode`, `ClaimOwnership`, `FetchServerStats`, `ListSessions` |
+| Server | `UpdateServerSettings`, `CreateJoinCode`, `RevokeJoinCode`, `FetchServerStats`, `ListSessions` |
 
 Each request names the permission it needs and how the role hierarchy applies
 in one table in `parties-perm`; see [05](05-permissions-and-roles.md)
 section 7.
 
-`ListSessions` is not part of the first version (D-30). `ClaimOwnership` is
-the claim of [07](07-server-management.md) section 2: it sets the owner of a
-server that has none, with the one-time token of the claim link, and nothing
-else in the protocol sets an owner (D-27). `SetNickname` without a member
+`ListSessions` is not part of the first version (D-30). No request sets the
+owner: a server that has none gets one at a login, from whoever presents the
+secret of its first join code ([07](07-server-management.md) section 2,
+D-27, D-34). `ClaimOwnership` (195), which did it in the first schema, is a
+reserved number. `CreateJoinCode` answers with the whole join code, without
+its hyphens: the address the host configured, the server's key and the new
+secret ([13](13-profiles-access-and-hardware-keys.md) section 5). A server
+whose host configured no public address refuses the request with
+`FAILED_PRECONDITION`, because it has no address to put into the code;
+`HostConfiguration` (in the statistics) tells the address and the port it
+uses. `SetNickname` without a member
 renames oneself ([13](13-profiles-access-and-hardware-keys.md) section 4), and
 `RemovePicture` is the moderation of section 3.4 of the same document. A
 request names a time span in seconds, counted by the server's clock (a
@@ -666,7 +681,7 @@ the long-header form, and the four bytes after it are not a QUIC version.
 | Uploads per member | 10 under way or finished and not yet sent |
 | Timeout of a member | At most 28 days |
 | Uses of one join code | At most 1000 |
-| Ownership claim token | 32 bytes |
+| Join code, as text | At most 378 symbols; 1024 characters as typed, with hyphens and spaces |
 | Local token | 32 bytes |
 
 ### Rate classes

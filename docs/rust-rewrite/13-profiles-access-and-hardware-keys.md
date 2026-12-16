@@ -151,8 +151,10 @@ their default display name otherwise.
 
 ## 5. Join codes
 
-A join code is a short code that admits one new identity to a server. It is
-the default way to grow a private community.
+A join code admits one new identity to a server, and since 2026-12-16 it
+also says where the server is and which key it has (owner's decision, D-34):
+one code is all a person needs to be handed. It is the default way to grow a
+private community, and the only way a party is added in the window.
 
 ### 5.1 Lifecycle
 
@@ -163,30 +165,35 @@ sequenceDiagram
     participant N as New user
 
     M->>S: CreateJoinCode (label, expiry, roles)
-    S->>M: the code, shown once, with a link and a QR code
+    S->>M: the code, shown once, also as a QR code
     M-->>N: hands it over out of band
-    N->>S: connect, Authenticate (identity key, join_code)
-    Note over S: one transaction: code is valid and unused,<br/>mark it used, create the member with this fingerprint
+    Note over N: reads address and key out of the code;<br/>a typing mistake is told here, before anything is sent
+    N->>S: connect to that address; the server must present that key
+    N->>S: Authenticate (identity key, the secret of the code)
+    Note over S: one transaction: the secret is valid and unused,<br/>mark it used, create the member with this identity key
     S->>N: AuthResult (ok), Ready
-    Note over S,N: later connections need no code: the fingerprint is a member
+    Note over S,N: later connections need no code: the key is a member
 ```
 
 ### 5.2 Properties
 
 | Property | Value |
 |---|---|
-| Form | Ten characters from an alphabet without look-alikes, shown as `XXXXX-XXXXX`; case-insensitive. The alphabet is Crockford's Base32, `0123456789ABCDEFGHJKMNPQRSTVWXYZ` (50 bits); when a code is read, `O` counts as `0` and `I` and `L` as `1` |
+| Form | Section 5.5. About eighty symbols from an alphabet without look-alikes, in groups of five; it holds the address, the port, the server's whole key, a secret of ten symbols (50 bits) and a check |
 | Uses | One by default. More than one needs `ManageJoinCodes` |
 | Expiry | Seven days by default; the server sets the maximum |
 | Grants | Optional roles, limited to roles the creator could assign anyway (rules H3 and H4 in [05](05-permissions-and-roles.md)) |
 | Label | Free text for the creator, for example who it is for |
-| Storage | Hashed. The code is shown once, when created |
+| Storage | The secret hashed; the rest of a code is not secret, and the server puts it together anew from its configuration. The code is shown once, when created |
 | Limits | A cap on unused codes per member; attempts are rate limited per address and globally |
-| Link | `parties://host:port/j/<code>#k=<server key>`, which also pins the server's key |
+| Link | `parties://host:port/j/<secret>#k=<server key>`: the same data in another spelling, kept for QR codes and for links that open the client. The window shows a new code with one button, "Copy code", and offers the link only as a QR code |
+| Without a secret | A code may leave the secret out. It then says where the party is and which key it has, and admits whoever the party admits anyway: a member, the owner of `[owner] key`, or anybody under the open policy. This is how a party that needs no code is still added with a code, and such a code is not single-use: it is no credential at all |
+| Server without a public address | Makes no codes: `CreateJoinCode` is refused, and the window says which setting is missing ([07](07-server-management.md) section 2) |
+| Codes of before 2026-12-16 | The ten-symbol codes `XXXXX-XXXXX` are not accepted on their own any more: they name no server and no key, and taking them would bring the address field and the unchecked first contact back. The client says what such a text is and asks for a new code. Nothing was released with them |
 
 Redeeming is atomic: two clients presenting the same single-use code cannot
 both get in. After redemption the server knows the member by their identity
-fingerprint; the code is spent and useless.
+key; the code is spent and useless.
 
 ### 5.3 Accountability
 
@@ -204,8 +211,76 @@ member's unused codes and to review who they brought in.
 | Open | Public servers, with the abuse controls in [04](04-connection-security.md) section 6.3 |
 | Approval | Anyone may ask; a moderator decides |
 
-A user who loses their key has a new fingerprint and needs a new code, unless
+A user who loses their key is a new identity and needs a new code, unless
 their account holds a second key (section 6.4).
+
+### 5.5 The form of a code
+
+Implemented in `parties-identity`, module `join::code`, with the tests that
+prove what is said here.
+
+**Symbols.** Crockford's Base32, `0123456789ABCDEFGHJKMNPQRSTVWXYZ`: no `I`,
+`L`, `O` or `U`. A code is written in capitals, in groups of five with
+hyphens. When one is read, case, hyphens and white space do not matter, `O`
+counts as `0`, and `I` and `L` as `1`.
+
+**Content.** A string of bits, most significant bit first, five to a symbol:
+
+| Bits | Field |
+|---|---|
+| 5 | Version, 1. The first symbol of every code is therefore `1`; a client that meets another says that the code was made by a newer version |
+| 2 | Kind of address: 0 IPv4, 1 IPv6, 2 host name |
+| 1 | Whether a secret follows the port |
+| 32, 128, or 8 + 6 per character | The address: the four bytes, the sixteen bytes, or the length of the name and its characters out of `a-z0-9-.` (lower case; a name of at most 253 characters) |
+| 16 | The port, never 0. It is always there: a code does not depend on a default |
+| 50 | The secret, when the flag says so |
+| 256 | The server's Ed25519 public key, whole |
+| 0 to 4 | Zeros, up to a whole symbol |
+| 30 | The check: six symbols |
+
+**The key check.** The code carries the key itself, not a hash of it. A
+client that joins with a code connects to the address and requires that key
+in the TLS handshake; a server with another key is refused before anything
+was sent, the secret included, and the user is told that the key of the
+server is not the key of the code. To be accepted, an impostor needs the
+private key of that key, which is the strength of Ed25519 itself (about
+2^126 operations); there is no shortened value that another key could be
+searched for, as there would be with a truncated hash (2^64 work for 64
+bits, and less with many targets). The price is 52 symbols of every code.
+
+**The check.** The last six symbols are a BCH checksum over all symbols
+before them: the code of Bech32 (BIP-173), with a constant of its own
+(`0x104A4331`) so that a join code is never a valid Bech32 string. It
+detects every change of up to four symbols and every swap of two
+neighbouring symbols (a swap changes two symbols, and the code is linear);
+the tests go through all of them at the largest length. Anything else slips
+through with a chance of one in 2^30. The client checks it before it
+contacts anyone: a typing mistake is told at once, as a typing mistake,
+and the address that the damaged code would have named is never contacted.
+The check finds mistakes; it is no protection against an attacker, and
+needs to be none: the key is.
+
+**Lengths.** With a secret; without one a code is ten symbols shorter.
+
+| Address | Symbols | Written, with hyphens |
+|---|---|---|
+| IPv4 | 79 | 94 |
+| IPv6 | 98 | 117 |
+| Host name of n characters | ceil((338 + 6n) / 5) + 6: 94 for the 17 of `voice.example.org` | 112 |
+| Shortest and longest possible | 65 and 378 | |
+
+Examples, all for port 7800, the secret `7KQ2M-9X01T` and one test key:
+
+```
+192.0.2.7           17000-0G73S-W3SVH-A4YG0-XEMJK-CCFH9-RMGAQ-VTN0Y-RK5V2-ZK5A7-ETQBX-FKVJ9-11XTK-92H3D-4B0KN-W9XT
+[2001:db8::7]       1CG02-3DR00-00000-00000-00000-03HWY-1WXRN-2F80E-QA99P-67RMW-A85BX-XAGFC-9JXHF-SJN3Q-DBNYQ-SXS4G-GYX9M-H8HPJ-5GNX8-N0Q
+voice.example.org   1M8N9-RG229-8HE06-3SC95-748RF-7GF7E-58KT0-3NTJA-DHHY5-72J1A-ZFAM3-V2CQC-BYCN8-XVAXF-NYFE9-447QA-D4A4D-MHC04-22G5
+```
+
+A code is too long to read out over the telephone in comfort; it is made to
+be pasted, and the QR code is there for a second device. What is on the wire
+did not change: `Authenticate.join_code` carries the ten symbols of the
+secret, and the server hashes those.
 
 ## 6. Hardware-backed identity
 

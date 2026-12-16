@@ -16,14 +16,14 @@ use std::path::PathBuf;
 
 use clap::error::ErrorKind;
 use clap::{Arg, ArgAction, ArgMatches, Command as Grammar};
-use parties_identity::JoinCode;
+use parties_identity::JoinLink;
 use parties_perm::Permissions;
 use parties_proto::v2;
 
 use crate::command::{
-    AddressRange, AuditQuery, AuditTargetFilter, ChannelEdit, ClaimToken, Command, IdentitySource,
-    Invocation, JoinSecret, NewBan, NewChannel, NewRole, Options, OverwriteTarget, PermissionEdit,
-    RoleEdit, RoleRef, Secret, Source, Target,
+    AddressRange, AuditQuery, AuditTargetFilter, ChannelEdit, Command, IdentitySource, Invocation,
+    JoinSecret, NewBan, NewChannel, NewRole, Options, OverwriteTarget, PermissionEdit, RoleEdit,
+    RoleRef, Secret, Source, Target,
 };
 use crate::settings::{self, LimitName, SettingKey};
 use crate::text::{self, Moment};
@@ -40,8 +40,6 @@ pub const ENV_KNOWN_SERVERS: &str = "PARTIESCTL_KNOWN_SERVERS";
 pub const ENV_JOIN_CODE: &str = "PARTIESCTL_JOIN_CODE";
 /// The environment variable that carries the join password.
 pub const ENV_JOIN_PASSWORD: &str = "PARTIESCTL_JOIN_PASSWORD";
-/// The environment variable that carries the ownership claim token.
-pub const ENV_CLAIM_TOKEN: &str = "PARTIESCTL_CLAIM_TOKEN";
 
 /// How long connecting, and each request, may take when `--timeout` does
 /// not say.
@@ -71,12 +69,13 @@ impl UsageError {
 
 const AFTER_HELP: &str = "\
 Environment:
-  PARTIESCTL_SERVER          the server, when --server is not given
+  PARTIESCTL_SERVER          the server, when --server is not given: a join
+                             code, its link, or an address
   PARTIESCTL_IDENTITY        the key file, when --identity is not given
   PARTIESCTL_KNOWN_SERVERS   the file of servers trusted on first use
-  PARTIESCTL_JOIN_CODE       the join code of a first contact
+  PARTIESCTL_JOIN_CODE       the join code of a first contact; it names the
+                             server too
   PARTIESCTL_JOIN_PASSWORD   the join password of a first contact
-  PARTIESCTL_CLAIM_TOKEN     the token of `owner claim`
   PARTIES_DATA_DIR           the server's data directory for --local, when
                              --server-data is not given (the server reads
                              the same variable)
@@ -188,8 +187,8 @@ fn global_options(grammar: Grammar) -> Grammar {
     grammar
         .arg(global(option(
             "server",
-            "LINK",
-            "The server: parties://host:port#k=<key> (the key is the trust anchor), or host[:port] for a server that is already trusted [env: PARTIESCTL_SERVER]",
+            "SERVER",
+            "The server: a join code or its link parties://host:port#k=<key> (the key in them is the trust anchor), or host[:port] for a server that is already trusted. A join code with a secret shows in the process list: prefer PARTIESCTL_SERVER or --join-code-stdin [env: PARTIESCTL_SERVER]",
         )))
         .arg(global(switch(
             "local",
@@ -234,7 +233,7 @@ fn global_options(grammar: Grammar) -> Grammar {
         .arg(global(option(
             "join-code",
             "CODE",
-            "The join code of a first contact. It shows in the process list: prefer --join-code-stdin or PARTIESCTL_JOIN_CODE",
+            "The join code of a first contact, whole (or its parties:// link): it also names the server, so --server can be left out. On a server without an owner, the join code the server printed makes its bearer the owner. It shows in the process list: prefer --join-code-stdin or PARTIESCTL_JOIN_CODE",
         )))
         .arg(global(switch(
             "join-code-stdin",
@@ -354,32 +353,6 @@ fn settings_commands() -> Grammar {
             .arg(cap_arg().required(true))
             .arg(revision_arg()),
         )
-}
-
-fn owner_commands() -> Grammar {
-    group("owner", "The ownership of the server").subcommand(
-        leaf(
-            "claim",
-            "Claim a server that has no owner, with the one-time token it printed at its first start",
-        )
-        .arg(option(
-            "token",
-            "TOKEN",
-            "The token: 64 hex digits. It shows in the process list: prefer the other forms [env: PARTIESCTL_CLAIM_TOKEN]",
-        ))
-        .arg(switch(
-            "token-stdin",
-            "Read the token from standard input",
-        ))
-        .arg(
-            option(
-                "token-file",
-                "FILE",
-                "Read the token from a file: the token alone, or the server's owner-claim.txt",
-            )
-            .value_parser(clap::value_parser!(PathBuf)),
-        ),
-    )
 }
 
 fn channel_commands() -> Grammar {
@@ -988,7 +961,6 @@ pub fn grammar() -> Grammar {
             "Show the live figures of the server and what its host is configured to do (ManageServer)",
         ))
         .subcommand(settings_commands())
-        .subcommand(owner_commands())
         .subcommand(channel_commands())
         .subcommand(role_commands())
         .subcommand(member_commands())
@@ -1078,17 +1050,6 @@ fn command(matches: &ArgMatches) -> Result<(Command, &ArgMatches), String> {
         "settings" => {
             let (name, leaf) = nested()?;
             (settings_command(name, leaf)?, leaf)
-        }
-        "owner" => {
-            let (_, leaf) = nested()?;
-            // The token is settled with the options: it may come from
-            // the environment.
-            (
-                Command::OwnerClaim {
-                    token: Source::Stdin,
-                },
-                leaf,
-            )
         }
         "channel" => {
             let (name, leaf) = nested()?;
@@ -1557,10 +1518,11 @@ fn audit_command(leaf: &ArgMatches) -> Command {
     })
 }
 
-/// Reads the join code of an argument or of the environment. What is wrong
-/// with it is said without repeating it.
-fn join_code(text: &str, origin: &str) -> Result<JoinCode, String> {
-    JoinCode::parse(text.trim()).map_err(|error| format!("{origin}: {error}"))
+/// Reads the join code of an argument or of the environment: the whole
+/// code, or its `parties://` link. What is wrong with it is said without
+/// repeating it.
+fn join_code(text: &str, origin: &str) -> Result<JoinLink, String> {
+    values::join_code(text).map_err(|error| format!("{origin}: {error}"))
 }
 
 /// The options that may stand anywhere, the environment behind them, and
@@ -1569,7 +1531,7 @@ fn invocation(
     matches: &ArgMatches,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Invocation, String> {
-    let (mut command, leaf) = command(matches)?;
+    let (command, leaf) = command(matches)?;
     let env = |name: &str| env(name).filter(|value| !value.is_empty());
 
     // Where to connect.
@@ -1650,40 +1612,6 @@ fn invocation(
         }
     };
 
-    // The claim token is the join credential of `owner claim`.
-    if let Command::OwnerClaim { token } = &mut command {
-        let given = one::<String>(leaf, "token");
-        let from_stdin = is_set(leaf, "token-stdin");
-        let file = one::<PathBuf>(leaf, "token-file");
-        if usize::from(given.is_some()) + usize::from(from_stdin) + usize::from(file.is_some()) > 1
-        {
-            return Err("--token, --token-stdin and --token-file exclude one another".to_owned());
-        }
-        let not_a_token = |origin: &str| format!("{origin}: a claim token is 64 hex digits");
-        *token = if let Some(text) = given {
-            Source::Given(ClaimToken::parse(&text).ok_or_else(|| not_a_token("--token"))?)
-        } else if from_stdin {
-            Source::Stdin
-        } else if let Some(file) = file {
-            Source::File(file)
-        } else if let Some(text) = env(ENV_CLAIM_TOKEN) {
-            Source::Given(ClaimToken::parse(&text).ok_or_else(|| not_a_token(ENV_CLAIM_TOKEN))?)
-        } else {
-            return Err(format!(
-                "say where the claim token comes from: --token-stdin, --token-file FILE, {ENV_CLAIM_TOKEN} or --token TOKEN"
-            ));
-        };
-        // A join credential from the environment is for the other
-        // commands; one on this command line is a contradiction.
-        if code_stdin || password_stdin || one::<String>(leaf, "join-code").is_some() {
-            return Err(
-                "owner claim takes no join code and no password: the token admits its bearer"
-                    .to_owned(),
-            );
-        }
-        join = None;
-    }
-
     // The local token is the join credential of `--local`, and a login
     // presents one. A join credential from the environment is for the
     // other servers; one on this command line is a contradiction.
@@ -1703,9 +1631,7 @@ fn invocation(
         Some(JoinSecret::Code(Source::Stdin) | JoinSecret::Password(Source::Stdin))
     )) + usize::from(matches!(
         command,
-        Command::OwnerClaim {
-            token: Source::Stdin
-        } | Command::SettingsPassword {
+        Command::SettingsPassword {
             password: Source::Stdin,
             ..
         }
@@ -1719,8 +1645,12 @@ fn invocation(
         return Err("--timeout must be longer than nothing".to_owned());
     }
 
-    if command.needs_server() && server.is_none() {
-        return Err(format!("no server: give --server LINK or set {ENV_SERVER}"));
+    // A join code names its server.
+    let named_by_code = matches!(join, Some(JoinSecret::Code(_)));
+    if command.needs_server() && server.is_none() && !named_by_code {
+        return Err(format!(
+            "no server: give --server with a join code, a link or an address, or set {ENV_SERVER}"
+        ));
     }
     if command.needs_identity() && identity.is_none() {
         return Err(format!(

@@ -219,29 +219,35 @@ fn every_command_works_over_local_for_an_identity_without_rights() {
     assert_eq!(log["entries"][0]["action"], "channel_created");
     assert_eq!(log["entries"][0]["local"], false);
 
-    // The ownership is still the claim's to give, and --local can carry
-    // the claim: the local token admits, the claim token is the request.
-    let claimed = run_with(
+    // The ownership is not the local session's to take, and `--local`
+    // carries no join code: the first join code makes an owner when it is
+    // presented over the network, as a sign-in of its own.
+    let with_code = run_with(
         &[
             "--local",
             "--server-data",
             &data_dir,
             "--identity",
             &operator.key_file,
-            "owner",
-            "claim",
-            "--token-stdin",
-            "--json",
+            "--join-code-stdin",
+            "status",
         ],
-        &format!("{}\n", server.claim),
+        &format!("{}\n", server.first_code),
         &BTreeMap::new(),
         None,
     )
-    .ok();
-    assert_silent_about(&claimed, &token);
-    assert!(!claimed.stdout.contains(&server.claim));
-    assert_eq!(claimed.json()["owner"], true);
+    .failed(2);
+    assert!(with_code.stderr.contains("--local takes no join code"));
     let status = local(&data_dir, &operator, &["status", "--json"])
+        .ok()
+        .json();
+    assert_eq!(status["session"]["is_owner"], false);
+    let status = operator
+        .run_stdin(
+            &server.link(),
+            &["--join-code-stdin", "status", "--json"],
+            &format!("{}\n", server.first_code),
+        )
         .ok()
         .json();
     assert_eq!(status["session"]["is_owner"], true);
@@ -249,7 +255,7 @@ fn every_command_works_over_local_for_an_identity_without_rights() {
     // Every one of those runs was a local login the server admitted, and
     // none was refused.
     let metrics = server.metrics();
-    assert!(metric(&metrics, LOCAL_ADMITTED) >= 10, "{metrics}");
+    assert!(metric(&metrics, LOCAL_ADMITTED) >= 9, "{metrics}");
     assert_eq!(metric(&metrics, LOCAL_REFUSED), 0);
     assert!(!metrics.contains(&token), "the token is in no metric");
 }
@@ -375,11 +381,11 @@ fn a_token_of_an_earlier_run_is_refused_and_counted_and_wrong_tokens_lock_out() 
     owner
         .run_stdin(
             &server.link(),
-            &["owner", "claim", "--token-stdin"],
-            &format!("{}\n", server.claim),
+            &["--join-code-stdin", "status"],
+            &format!("{}\n", server.code_with("7KQ2M-9X01T")),
         )
         .failed(3);
-    // (The claim is a join credential from the locked-out address too.)
+    // (A join code is a join credential from the locked-out address too.)
     operator.run(&server.link(), &["status"]).ok();
     let metrics = server.metrics();
     assert!(!metrics.contains(&earlier) && !metrics.contains(&current));

@@ -339,7 +339,7 @@ impl Party {
         let owner = Seat::connect(
             owner_seed,
             link.with_display_name("Mila")
-                .with_owner_claim(server.claim_token()),
+                .with_join_code(server.owner_code()),
             sound,
         )
         .await;
@@ -368,7 +368,7 @@ impl Party {
             ServerRef::link(link)
                 .expect("a link")
                 .with_display_name(name)
-                .with_join_code(self.code.parse().expect("a join code")),
+                .with_join_code(support::real::secret(&self.code)),
             None,
         )
         .await;

@@ -692,10 +692,10 @@ impl Inner {
             return;
         };
         self.link_waits.store(false, Ordering::Release);
-        model.dispatch(Command::AddPartyByAddress);
-        // The address field of the dialog is a text input over this
-        // signal: this is the link pasted into it.
-        model.join_address_signal().set(link.clone());
+        model.dispatch(Command::JoinWithCode);
+        // The field of the dialog is a text input over this signal: this
+        // is the link pasted into it.
+        model.join_code_dialog_signal().set(link.clone());
         // The link names a host its author chose: the window is told not
         // to ask that host anything before the user acts.
         if let Some(core) = self.core() {

@@ -4,7 +4,8 @@
 //! ```text
 //! <data_dir>/
 //!   identity.key          server identity key, owner-only
-//!   owner-claim.txt       present only until ownership is claimed
+//!   first-join-code.txt   present only while the server has no owner: the
+//!                         join code that makes one, owner-only
 //!   local-token.txt       present only while the server runs: the local
 //!                         token of `partiesctl --local`, owner-only
 //!   server.lock           held by the process that uses the directory
@@ -18,8 +19,8 @@
 //! at the first start and never printed or logged.
 //!
 //! Who may read it: on Unix the directory is made `0700` and the key and
-//! claim files `0600`. On Windows, a directory this program makes and the
-//! key and claim files get an access list of their own, without what the
+//! file `0600`. On Windows, a directory this program makes and the key
+//! file get an access list of their own, without what the
 //! parent would pass down: full control for the account the server runs
 //! as, `SYSTEM` and `Administrators`, nobody else. It is set with the
 //! system's `icacls` (no foreign function call in this program); when that
@@ -29,10 +30,12 @@
 //! directory that existed already keeps its access list: whoever made it
 //! chose it. The code is in [`crate::private_file`].
 //!
-//! The local token is held to more: its file is new at every start, it is
-//! restricted before the token is written into it, and when it cannot be
-//! restricted (on Unix or on Windows) it is not written at all and the
-//! server runs without local access ([`DataDir::write_local_token`]).
+//! The local token and the first join code are held to more: each file is
+//! made new, restricted before the secret is written into it, and when it
+//! cannot be restricted (on Unix or on Windows) it is not written at all.
+//! The server then runs without local access
+//! ([`DataDir::write_local_token`]), or prints a first join code it has to
+//! make again at its next start ([`DataDir::write_owner_code`]).
 //!
 //! `server.lock` is locked by the operating system for as long as a server
 //! or an offline command (`owner reset`) uses the directory, so the two
@@ -49,6 +52,14 @@ use zeroize::Zeroizing;
 
 /// The length of the identity key file.
 const SEED_LEN: usize = 32;
+
+/// The name of the file that holds the join code of a server without an
+/// owner.
+pub const OWNER_CODE_FILE: &str = "first-join-code.txt";
+
+/// The most that is read of [`OWNER_CODE_FILE`], in bytes: it is a few
+/// lines.
+const MAX_OWNER_CODE_FILE: u64 = 4096;
 
 /// What went wrong with the data directory.
 #[derive(Debug, Error)]
@@ -134,10 +145,10 @@ impl DataDir {
         self.root.join("identity.key")
     }
 
-    /// `owner-claim.txt`.
+    /// `first-join-code.txt`: the join code of a server without an owner.
     #[must_use]
-    pub fn claim_file(&self) -> PathBuf {
-        self.root.join("owner-claim.txt")
+    pub fn owner_code_file(&self) -> PathBuf {
+        self.root.join(OWNER_CODE_FILE)
     }
 
     /// `local-token.txt`: the local token of the running server
@@ -286,35 +297,43 @@ impl DataDir {
         Ok(())
     }
 
-    /// Writes the open claim to `owner-claim.txt`, readable by the owner of
-    /// the process only.
+    /// Writes the join code of a server without an owner to
+    /// `first-join-code.txt`, so that the next start prints the same code
+    /// again while nobody has used it. The file is new, and only the
+    /// account of the server can read it, made so before a byte of the
+    /// code is written; when it cannot be restricted it is not written.
     ///
     /// # Errors
     ///
-    /// [`DataError::Io`].
-    pub fn write_claim(&self, text: &str) -> Result<(), DataError> {
-        write_private(&self.claim_file(), text.as_bytes(), false)
+    /// [`DataError::NotPrivate`] when the file cannot be restricted to the
+    /// server's account: no file is left then. [`DataError::Io`] when it
+    /// cannot be written.
+    pub fn write_owner_code(&self, text: &str) -> Result<(), DataError> {
+        let path = self.owner_code_file();
+        let unfinished = self.root.join(format!("{OWNER_CODE_FILE}.new"));
+        write_restricted(&path, &unfinished, text)
     }
 
-    /// The text of `owner-claim.txt`, when it is there and readable; at most
-    /// a few kilobytes are read.
+    /// The text of `first-join-code.txt`, when it is there and readable; at
+    /// most a few kilobytes are read.
     #[must_use]
-    pub fn read_claim(&self) -> Option<Zeroizing<String>> {
+    pub fn read_owner_code(&self) -> Option<Zeroizing<String>> {
         use std::io::Read as _;
-        const MAX_CLAIM_FILE: u64 = 4096;
-        let file = fs::File::open(self.claim_file()).ok()?;
+        let file = fs::File::open(self.owner_code_file()).ok()?;
         let mut text = Zeroizing::new(String::new());
-        file.take(MAX_CLAIM_FILE).read_to_string(&mut text).ok()?;
+        file.take(MAX_OWNER_CODE_FILE)
+            .read_to_string(&mut text)
+            .ok()?;
         Some(text)
     }
 
-    /// Removes `owner-claim.txt` if it is there.
+    /// Removes `first-join-code.txt` if it is there.
     ///
     /// # Errors
     ///
     /// [`DataError::Io`].
-    pub fn remove_claim(&self) -> Result<(), DataError> {
-        remove_if_there(&self.claim_file())
+    pub fn remove_owner_code(&self) -> Result<(), DataError> {
+        remove_if_there(&self.owner_code_file())
     }
 
     /// Writes the file of the local token (`local-token.txt`): a new file
@@ -322,9 +341,9 @@ impl DataDir {
     /// of the token is written. A file an earlier run left behind is
     /// removed first: its token is of no use to anyone.
     ///
-    /// Unlike the key and the claim, this file is not written when it
-    /// cannot be restricted: the key file must exist for the server to
-    /// run, the local token need not.
+    /// Unlike the key, this file is not written when it cannot be
+    /// restricted: the key file must exist for the server to run, the
+    /// local token need not.
     ///
     /// # Errors
     ///
@@ -332,33 +351,11 @@ impl DataDir {
     /// server's account: no file is left then. [`DataError::Io`] when it
     /// cannot be written.
     pub fn write_local_token(&self, text: &str) -> Result<(), DataError> {
-        let path = self.local_token_file();
-        // Written under another name and moved into place whole, so that
-        // whoever finds the file finds all of it. The restriction is the
-        // file's own and moves with it.
-        let unfinished = self.unfinished_local_token_file();
-        remove_if_there(&path)?;
-        remove_if_there(&unfinished)?;
-        let mut file = match crate::private_file::create(&unfinished) {
-            Ok(file) => file,
-            Err(crate::private_file::CreateError::Io(source)) => {
-                return Err(DataError::Io { path, source });
-            }
-            Err(crate::private_file::CreateError::Restrict(problem)) => {
-                return Err(DataError::NotPrivate { path, problem });
-            }
-        };
-        let written = file
-            .write_all(text.as_bytes())
-            .and_then(|()| file.sync_all());
-        drop(file);
-        let placed = written.and_then(|()| fs::rename(&unfinished, &path));
-        if let Err(source) = placed {
-            // Half a token is of no use to anyone.
-            let _ = fs::remove_file(&unfinished);
-            return Err(DataError::Io { path, source });
-        }
-        Ok(())
+        write_restricted(
+            &self.local_token_file(),
+            &self.unfinished_local_token_file(),
+            text,
+        )
     }
 
     /// Where the file of the local token is written before it is moved
@@ -439,6 +436,47 @@ const fn restrict(_: &Path, _: bool) {}
 /// The access lists of Windows, through the system's own tools.
 #[cfg(windows)]
 pub use crate::private_file::windows_acl;
+
+/// Writes `text` to the new file `path`, which only the account of the
+/// server can read, made so before a byte is written. A file of the same
+/// name is removed first. When the file cannot be restricted, nothing is
+/// written and no file is left.
+fn write_restricted(path: &Path, unfinished: &Path, text: &str) -> Result<(), DataError> {
+    // Written under another name and moved into place whole, so that
+    // whoever finds the file finds all of it. The restriction is the
+    // file's own and moves with it.
+    remove_if_there(path)?;
+    remove_if_there(unfinished)?;
+    let mut file = match crate::private_file::create(unfinished) {
+        Ok(file) => file,
+        Err(crate::private_file::CreateError::Io(source)) => {
+            return Err(DataError::Io {
+                path: path.to_path_buf(),
+                source,
+            });
+        }
+        Err(crate::private_file::CreateError::Restrict(problem)) => {
+            return Err(DataError::NotPrivate {
+                path: path.to_path_buf(),
+                problem,
+            });
+        }
+    };
+    let written = file
+        .write_all(text.as_bytes())
+        .and_then(|()| file.sync_all());
+    drop(file);
+    let placed = written.and_then(|()| fs::rename(unfinished, path));
+    if let Err(source) = placed {
+        // Half a secret is of no use to anyone.
+        let _ = fs::remove_file(unfinished);
+        return Err(DataError::Io {
+            path: path.to_path_buf(),
+            source,
+        });
+    }
+    Ok(())
+}
 
 /// Writes `bytes` to `path`, owner-only on Unix. With `new`, an existing
 /// file is an error rather than overwritten.
@@ -629,7 +667,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_database_is_migrated_and_the_claim_file_comes_and_goes() {
+    fn a_new_database_is_migrated_and_the_first_join_code_file_comes_and_goes() {
         let temp = Temp::new("database");
         let dir = DataDir::new(temp.0.clone());
         dir.prepare().expect("made");
@@ -638,10 +676,28 @@ mod tests {
         drop(storage);
         // A new database needs no backup.
         assert_eq!(fs::read_dir(dir.backups()).expect("there").count(), 0);
-        dir.write_claim("claim").expect("written");
-        assert!(dir.claim_file().exists());
-        dir.remove_claim().expect("removed");
-        dir.remove_claim().expect("nothing to remove");
-        assert!(!dir.claim_file().exists());
+        assert_eq!(dir.read_owner_code().as_deref().map(String::as_str), None);
+        dir.write_owner_code("a code").expect("written");
+        assert!(dir.owner_code_file().exists());
+        assert!(dir.owner_code_file().ends_with("first-join-code.txt"));
+        // Written again, it is replaced whole.
+        dir.write_owner_code("another code").expect("written again");
+        assert_eq!(
+            dir.read_owner_code().as_deref().map(String::as_str),
+            Some("another code")
+        );
+        // Only the account of the server reads it.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = fs::metadata(dir.owner_code_file())
+                .expect("there")
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o077, 0, "{mode:o}");
+        }
+        dir.remove_owner_code().expect("removed");
+        dir.remove_owner_code().expect("nothing to remove");
+        assert!(!dir.owner_code_file().exists());
     }
 }

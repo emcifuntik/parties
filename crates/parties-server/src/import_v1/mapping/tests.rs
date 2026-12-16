@@ -289,17 +289,26 @@ fn a_role_number_1x_had_no_name_for_becomes_a_plain_member_and_is_reported() {
     assert!(report.roles[0].names.is_empty());
 }
 
+/// The fingerprint of a user's key as 1.x wrote it: `SHA-256(public key)`
+/// in colon-separated hex.
+fn fingerprint_of(seed: u8) -> String {
+    SigningKey::from_seed(&[seed; 32])
+        .public_key()
+        .fingerprint()
+        .to_string()
+}
+
 #[test]
 fn the_oldest_owner_is_the_owner_and_the_others_are_admins() {
-    let mut rooted = user(4, v1::ROLE_USER);
-    rooted.fingerprint = "root-fingerprint".to_owned();
+    let rooted = user(4, v1::ROLE_USER);
     let rows = Rows {
         // Not in the order of their ids.
         users: vec![user(7, 0), rooted, user(2, 0), user(5, 3)],
         ..Rows::default()
     };
     let config = v1::Config {
-        root_fingerprints: vec!["root-fingerprint".to_owned()],
+        // As an operator may have pasted it: in upper case.
+        root_fingerprints: vec![fingerprint_of(4).to_ascii_uppercase()],
         ..v1::Config::default()
     };
     let mut report = Report::default();
@@ -343,6 +352,66 @@ fn the_oldest_owner_is_the_owner_and_the_others_are_admins() {
 // ----------------------------------------------------------------------
 // Keys
 // ----------------------------------------------------------------------
+
+/// Who a root fingerprint names is decided on the key of the row, not on
+/// the text 1.x stored beside it: a row that only claims the fingerprint
+/// in its `fingerprint` column is no owner, and a row whose column says
+/// something else is one when its key has the fingerprint.
+#[test]
+fn a_root_fingerprint_names_the_key_and_not_the_stored_text() {
+    let root = fingerprint_of(4);
+    // Claims the root fingerprint in its column; its key is another.
+    let mut claims = user(3, v1::ROLE_USER);
+    claims.fingerprint.clone_from(&root);
+    // Has the root's key; its column says nothing of it.
+    let mut holds = user(4, v1::ROLE_USER);
+    holds.fingerprint = "00:11".to_owned();
+    let rows = Rows {
+        users: vec![claims, holds, user(5, v1::ROLE_USER)],
+        ..Rows::default()
+    };
+    let config = v1::Config {
+        root_fingerprints: vec![root],
+        ..v1::Config::default()
+    };
+    let mut report = Report::default();
+    let structure = structure(&rows, &config, NOW, &mut report);
+    assert_eq!(structure.owner, Some(structure.users[&4]));
+    assert!(report.repaired(ItemKind::User, 4, Reason::RootFingerprint));
+    assert!(!report.repaired(ItemKind::User, 3, Reason::RootFingerprint));
+}
+
+/// A part of a fingerprint names nobody, however much of it is right: a
+/// short hash can be searched for, a key cannot.
+#[test]
+fn a_shortened_root_fingerprint_names_nobody() {
+    let whole = fingerprint_of(4);
+    for root in [
+        // The first eight bytes, the last eight, and all but one.
+        whole[..23].to_owned(),
+        whole[whole.len() - 23..].to_owned(),
+        whole[..whole.len() - 3].to_owned(),
+        // Not a fingerprint at all, and the text a row stores.
+        "root-fingerprint".to_owned(),
+        "fingerprint-4".to_owned(),
+        String::new(),
+    ] {
+        let mut stored = user(4, v1::ROLE_USER);
+        stored.fingerprint.clone_from(&root);
+        let rows = Rows {
+            users: vec![stored, user(5, v1::ROLE_USER)],
+            ..Rows::default()
+        };
+        let config = v1::Config {
+            root_fingerprints: vec![root.clone()],
+            ..v1::Config::default()
+        };
+        let mut report = Report::default();
+        let structure = structure(&rows, &config, NOW, &mut report);
+        assert_eq!(structure.owner, None, "{root:?}");
+        assert!(!report.repaired(ItemKind::User, 4, Reason::RootFingerprint));
+    }
+}
 
 #[test]
 fn a_user_without_a_usable_key_is_left_out_with_the_reason() {

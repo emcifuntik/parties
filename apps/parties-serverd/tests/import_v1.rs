@@ -197,7 +197,10 @@ async fn an_imported_server_serves_its_members_messages_and_files() {
     config.addresses = vec!["127.0.0.1".parse().expect("an address")];
     let opened = serve::open(&config).expect("opened");
     assert!(opened.first_start, "the import made no identity key");
-    assert!(opened.claim.is_none(), "the 1.x owner is the owner");
+    assert!(
+        matches!(opened.first_code, serve::FirstCode::NotNeeded),
+        "the 1.x owner is the owner"
+    );
     let mut net = serve::net_config(&config, &opened.dir);
     net.listen = vec!["127.0.0.1:0".parse().expect("an address")];
     let server = Server::start(opened.world, Arc::new(opened.key), net).expect("the server starts");

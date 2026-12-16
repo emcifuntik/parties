@@ -16,7 +16,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use parties_core::{ChatMessage, PictureHash, ShareKind as VideoKind, ShareSource};
-use parties_identity::PublicKey;
 use parties_proto::v2;
 use parties_store::settings as stored;
 
@@ -234,11 +233,12 @@ impl CameraPick {
     }
 }
 
-/// What the line under the address field of the join dialog speaks of.
+/// What the line of the party in the join dialog speaks of.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JoinLine {
-    /// The text of the address field the line is about, trimmed. A line
-    /// about another text than the field holds is no line.
+    /// The text of the dialog's field the line is about, trimmed: the
+    /// join code whose party was asked. A line about another text than the
+    /// field holds is no line.
     pub address: String,
     /// The line is what a connect found out (the party asked for a join
     /// code), not what a query was answered: it is not asked about again.
@@ -277,25 +277,15 @@ pub struct ViewState {
     /// A connect of the join dialog is under way and the user still waits
     /// for it: they have not closed the dialog it belongs to.
     pub joining: bool,
-    /// The join dialog as it was when the trust dialog took its place: it
-    /// comes back when the party then asks for a join code.
-    pub join_stash: Option<JoinDialog>,
-    /// The key the user accepted in the trust dialog for the address the
-    /// join dialog holds: a second attempt does not ask about it again.
-    pub accepted_key: Option<PublicKey>,
-    /// What the line under the address field of the join dialog is about:
-    /// `None` while it says nothing.
+    /// What the line of the party in the join dialog is about: `None`
+    /// while it says nothing.
     pub join_line: Option<JoinLine>,
     /// How often that line was taken away: by another text in the field,
     /// by a connect that failed, by a dialog that opened anew. The party
-    /// the dialog asks about carries this number, so that the same address
+    /// the dialog asks about carries this number, so that the same code
     /// is asked about anew after the line about it was taken away.
     pub join_asks: u32,
-    /// The join link in the address field whose code was put into the
-    /// boxes of the join code: a link fills them once, and what the user
-    /// types there afterwards stays.
-    pub join_link: Option<String>,
-    /// The text the shell put into the address field for a link that was
+    /// The text the shell put into the field of the join dialog for a link that was
     /// opened outside the window (in a browser, in another program). The
     /// party it names is not asked how it is: a link somebody else wrote
     /// must not make the client contact a host of that somebody's
@@ -370,9 +360,6 @@ pub struct ViewState {
     /// its pictures are copied only while it is. The shell says so;
     /// without a shell that does, the window is always on the screen.
     pub shown: bool,
-    /// The join dialog presented an ownership claim token with the connect
-    /// that is under way: a refusal is then about the token.
-    pub claiming: bool,
     /// The stream of the room that is on show full size: the one stream
     /// the window watches, while its room is in view.
     pub stream: Option<StreamOnShow>,
@@ -587,11 +574,8 @@ impl ViewState {
             home_join_code: String::new(),
             join: None,
             joining: false,
-            join_stash: None,
-            accepted_key: None,
             join_line: None,
             join_asks: 0,
-            join_link: None,
             join_unasked: None,
             trust: None,
             prompt: None,
@@ -622,7 +606,6 @@ impl ViewState {
             revealed: Vec::new(),
             attended: true,
             shown: true,
-            claiming: false,
             stream: None,
             share_diagnostics: None,
             share: None,
@@ -739,9 +722,8 @@ impl ViewState {
             self.home_join_code.clone_from(&now.home_join_code);
         }
         if now.join != seen.join
-            && let (Some(dialog), Some((address, code, name, error))) = (&mut self.join, &now.join)
+            && let (Some(dialog), Some((code, name, error))) = (&mut self.join, &now.join)
         {
-            dialog.address.clone_from(address);
             dialog.code.clone_from(code);
             dialog.name.clone_from(name);
             // A refusal belongs to the code it was given for: the view
@@ -861,8 +843,8 @@ impl ViewState {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Owned {
     pub home_join_code: String,
-    /// Address, code, name and refusal of the join dialog.
-    pub join: Option<(String, String, String, Option<String>)>,
+    /// Code, name and refusal of the join dialog.
+    pub join: Option<(String, String, Option<String>)>,
     pub onboarding: Option<Onboarding>,
     pub display_name: String,
     pub draft: String,
@@ -902,7 +884,6 @@ impl Owned {
             home_join_code: state.home.join_code.clone(),
             join: state.join.as_ref().map(|dialog| {
                 (
-                    dialog.address.clone(),
                     dialog.code.clone(),
                     dialog.name.clone(),
                     dialog.error.clone(),

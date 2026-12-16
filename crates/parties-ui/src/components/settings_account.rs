@@ -366,7 +366,7 @@ fn identity_card(tokens: &Tokens, model: &ShellModel, identity: &IdentityCard) -
         "settings-identity",
         "Your identity",
         Some(
-            "Each party knows you by this fingerprint. Compare it with a friend to check it is really you.",
+            "Each party knows you by your key. This is its fingerprint: compare it with a friend to check it is really you.",
         ),
         None,
         LABEL + LABEL_GAP + FIELD,

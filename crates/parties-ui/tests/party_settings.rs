@@ -484,8 +484,25 @@ fn the_join_codes_page_shows_the_new_code_next_to_the_list() {
     assert_eq!((card.0, card.1), (288.0, 160.0));
     assert!(close(card.2, 788.0));
     assert!(close(panel.0, 1088.0));
-    assert_eq!((panel.1, panel.2, panel.3), (160.0, 340.0, 655.0));
-    assert_eq!(shell.text("new-code-text"), "K7QMD-4XR2P");
+    assert_eq!((panel.1, panel.2, panel.3), (160.0, 340.0, 598.0));
+    // The whole code, on its lines: it holds the party's address and key.
+    let created = codes(&shell).created.expect("the code of the frame");
+    for (index, line) in created.lines().iter().enumerate() {
+        assert_eq!(&shell.text(&format!("new-code-line-{index}")), line);
+    }
+    assert!(created.code.starts_with('1') && created.code.len() > 60);
+    // One way to hand it on as text: no link beside the code. The QR code
+    // stays.
+    assert!(shell.exists("new-code-copy"));
+    assert!(!shell.exists("new-code-copy-link"));
+    assert!(!shell.exists("new-code-link"));
+    assert!(shell.exists("new-code-qr"));
+    // How often it works, in plain words and not on a chip.
+    assert_eq!(
+        shell.text("new-code-validity"),
+        "Works once, until 11 Nov 2026 21:40."
+    );
+    assert_eq!(shell.text("new-code-validity"), created.validity);
     let defaults = shell.bounds("codes-defaults");
     assert_eq!(defaults.1, card.1 + card.3 + 12.0);
 
@@ -543,9 +560,17 @@ fn a_code_is_revoked_and_a_new_one_is_created() {
     let created = now.created.expect("the new code is shown");
     assert_eq!(created.id, 8);
     assert_eq!(created.role, ROLE_MEMBER);
-    assert!(created.code.starts_with(&now.codes[0].prefix));
-    assert!(created.link.contains(&created.grouped()));
-    assert_eq!(shell.text("new-code-text"), created.grouped());
+    // The row of the list names the code by the start of its secret,
+    // which the link spells out.
+    assert!(
+        created
+            .link
+            .contains(&format!("/j/{}", now.codes[0].prefix))
+    );
+    for (index, line) in created.lines().iter().enumerate() {
+        assert_eq!(&shell.text(&format!("new-code-line-{index}")), line);
+    }
+    assert_eq!(shell.text("new-code-validity"), created.validity);
     assert!(shell.exists("code-8-revoke"));
 }
 

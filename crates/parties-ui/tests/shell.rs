@@ -11,7 +11,7 @@ use parties_ui::{
         self, CHANNEL_CLIPS, CHANNEL_OFF_TOPIC, NIGHT_SHIFT, PARTY_OLD_GUILD, Pictures, USER_TUXICK,
     },
     model::{
-        AppSwitch, CenterView, CodecChoice, HotkeyAction, InputMode, JoinDialog, JoinServer,
+        AppSwitch, CenterView, CodecChoice, HotkeyAction, InputMode, JoinHolds, JoinServer,
         ListField, PartyLink, Presence, SettingsPage, StreamSource, UpdateChannel, View,
         VoiceBlockMenu, VoiceSettings,
     },
@@ -351,6 +351,15 @@ fn home_sits_where_the_design_draws_it() {
     assert_eq!(shell.bounds("home-add"), (908.0, 440.0, 380.0, 232.0));
     let (x, _, _, _) = shell.bounds("home-title");
     assert_eq!(x, 156.0);
+    // "Add a party" has one field and one way in: a join code holds the
+    // party's address, so there is no "Add by address" beside it. The
+    // button is as wide as the field.
+    assert!(shell.exists("home-join-code"));
+    assert!(shell.exists("home-join"));
+    assert!(!shell.exists("home-add-by-address"));
+    let (field_x, _, field_width, _) = shell.bounds("home-join-code");
+    let (button_x, _, button_width, _) = shell.bounds("home-join");
+    assert_eq!((button_x, button_width), (field_x, field_width));
 
     assert_eq!(shell.text("home-online"), "2 of 4 online");
     assert_eq!(shell.text("home-fingerprint"), "5E:7A:91:C2:4D:3F:08:B1");
@@ -478,31 +487,34 @@ fn the_update_notice_leaves_with_the_restart() {
 }
 
 #[test]
-fn joining_with_a_code_goes_through_the_dialog_and_the_key_check() {
+fn joining_with_a_code_goes_through_the_dialog_and_into_the_party() {
     let mut shell = Harness::home();
     assert!(!shell.exists("join-dialog"));
-    shell.model.join_code_signal().set("k7qmd-4xr2p".to_owned());
+    let typed = fixtures::FIXTURE_JOIN_CODE.to_lowercase();
+    shell.model.join_code_signal().set(typed.clone());
     shell.pass();
 
     shell.click("home-join");
     let dialog = shell.model.snapshot().join.expect("the dialog is open");
-    assert_eq!(dialog.code, "k7qmd-4xr2p");
+    assert_eq!(dialog.code, typed);
     assert!(shell.exists("join-dialog"));
+    // What the code holds is on show before anything is asked of anyone:
+    // where it leads, and that a server with another key is refused.
+    assert_eq!(
+        shell.text("join-leads"),
+        "Leads to the party at night.example.org:7800"
+    );
+    assert_eq!(shell.text("join-key"), JoinHolds::KEY_LINE);
 
-    // Continue takes the code; the key of the party comes next.
+    // "Join" takes the code and enters the party. The code holds the
+    // party's key: no key is shown for the user to compare.
     shell.click("join-continue");
     assert!(!shell.exists("join-dialog"));
-    assert!(shell.exists("trust-dialog"));
-    assert_eq!(shell.text("trust-title"), "Check the key of Night Shift");
-    assert_eq!(shell.model.snapshot().switcher.view, View::Home);
-
-    // Trusting it enters the party and empties the field on Home.
-    shell.click("trust-join");
+    assert!(!shell.exists("trust-dialog"));
     let state = shell.model.snapshot();
     assert_eq!(state.trust, None);
     assert_eq!(state.home.join_code, "");
     assert_eq!(state.switcher.view, View::Party(NIGHT_SHIFT));
-    assert!(!shell.exists("trust-dialog"));
 }
 
 #[test]
@@ -1433,96 +1445,126 @@ fn the_tile_of_a_stream_with_sound_says_so() {
 fn the_join_dialog_sits_in_the_middle_over_a_scrim() {
     let mut shell = Harness::join();
 
-    // 500 x 498, centred across the window and 20 px above its middle.
-    assert_eq!(shell.bounds("join-dialog"), (470.0, 181.0, 500.0, 498.0));
+    // 500 x 486, centred across the window and 20 px above its middle.
+    assert_eq!(shell.bounds("join-dialog"), JOIN_DIALOG);
     // The scrim that closes the dialog starts under the title bar, which
     // stays in reach.
     let (_, y, width, _) = shell.bounds("dialog-scrim");
     assert_eq!((y, width), (52.0, 1440.0));
     assert!(shell.exists("window-close"));
 
+    // One field for the code, as wide as the dialog inside its padding,
+    // and none for an address: the code holds it.
+    assert_eq!(shell.bounds("join-code"), (494.0, 299.0, 452.0, 40.0));
+    assert!(!shell.exists("join-address"));
+    assert!(shell.exists("join-name"));
+    let (_, name_y, name_width, _) = shell.bounds("join-name");
+    assert_eq!(name_width, 452.0);
+    assert!(name_y > 299.0 + 40.0);
+
+    // What the code holds, and under it what the party answered: its
+    // name, once it did.
     assert_eq!(
-        shell.text("join-server"),
-        "Night Shift \u{b7} 12 online, needs a join code"
+        shell.text("join-leads"),
+        "Leads to the party at night.example.org:7800"
     );
-    // Ten boxes of 38 px, 6 px apart, with room for the dash in the middle.
-    let (x, y, width, height) = shell.bounds("join-code");
-    assert_eq!((x, y, height), (494.0, 397.0, 48.0));
-    assert_eq!(width, 10.0 * 38.0 + 8.0 * 6.0 + 24.0);
-    // All ten are typed: the last box is the active one.
-    assert_eq!(shell.tree.get_elements_by_class_name("active").len(), 1);
-    assert!(!shell.exists("join-error"));
-    // The address is that of a saved party: its pin signed the answer, and
-    // nothing says otherwise.
-    assert!(!shell.exists("join-unverified"));
+    assert_eq!(
+        shell.text("join-key"),
+        "The party's key is in the code: a server with another key is refused."
+    );
+    assert_eq!(shell.text("join-server"), "Night Shift \u{b7} 12 online");
+    let (_, leads_y, _, _) = shell.bounds("join-leads");
+    let (_, key_y, _, _) = shell.bounds("join-key");
+    let (_, server_y, _, _) = shell.bounds("join-server");
+    assert!(leads_y > 339.0 && key_y > leads_y && server_y > key_y);
+    for absent in [
+        "join-hint",
+        "join-invalid",
+        "join-address-only",
+        "join-error",
+        "join-unverified",
+    ] {
+        assert!(!shell.exists(absent), "{absent}");
+    }
+    // The buttons end at the dialog's padding.
+    let (_, y, _, height) = shell.bounds("join-dialog");
+    let (_, continue_y, _, continue_height) = shell.bounds("join-continue");
+    assert_eq!(continue_y + continue_height, y + height - 24.0);
 }
 
+/// Where the join dialog stands, whatever it says.
+const JOIN_DIALOG: (f32, f32, f32, f32) = (470.0, 187.0, 500.0, 486.0);
+
 #[test]
-fn an_answer_nobody_vouches_for_says_so_under_its_line() {
-    let with = |verified: bool| {
+fn the_dialog_says_what_its_text_holds_and_keeps_its_size() {
+    let with = |holds: JoinHolds, server: JoinServer| {
         let mut state = fixtures::glass_join(&Pictures::none());
-        state.join.as_mut().expect("the dialog").server = JoinServer::Found {
-            name: "Night Shift".to_owned(),
-            online: Some(12),
-            needs_code: true,
-            verified,
-        };
+        let dialog = state.join.as_mut().expect("the dialog");
+        dialog.holds = holds;
+        dialog.server = server;
         Harness::with(state)
     };
 
-    // A typed address: the line says what was answered, and a note under
-    // it that the party's identity is not verified yet.
-    let mut shell = with(false);
+    // An empty field says how a join code looks; nothing was asked of
+    // anyone, and the line of the party says nothing.
+    let mut shell = with(JoinHolds::Nothing, JoinServer::Unknown);
     assert_eq!(
-        shell.text("join-server"),
-        "Night Shift \u{b7} 12 online, needs a join code"
+        shell.text("join-hint"),
+        "A join code starts with 1 and is about eighty characters long."
     );
-    assert_eq!(
-        shell.text("join-unverified"),
-        "Not verified yet: you check the party's key before you join."
-    );
-    // The dialog is a gap and a line taller, and still centred 20 px above
-    // the middle of the window.
-    let (x, y, width, height) = shell.bounds("join-dialog");
-    assert_eq!((x, y, width, height), (470.0, 170.0, 500.0, 520.0));
-    // The note stands right under the line, inside the dialog's padding,
-    // and everything below it moved down with it.
-    let (line_x, line_y, _, line_height) = shell.bounds("join-server");
-    let (note_x, note_y, note_width, note_height) = shell.bounds("join-unverified");
-    assert_eq!(note_height, line_height);
-    assert_eq!(note_y - line_y, 22.0);
-    assert_eq!(note_x, line_x);
-    assert!(
-        note_x + note_width <= x + width - 24.0,
-        "the note ends at {}",
-        note_x + note_width
-    );
-    let (_, code_y, _, _) = shell.bounds("join-code");
-    assert_eq!(code_y - y, 397.0 - 181.0 + 22.0);
-    let (_, continue_y, _, continue_height) = shell.bounds("join-continue");
-    assert_eq!(continue_y + continue_height, y + height - 24.0);
+    assert!(!shell.exists("join-server"));
+    assert!(!shell.exists("join-leads") && !shell.exists("join-key"));
+    assert_eq!(shell.bounds("join-dialog"), JOIN_DIALOG);
 
-    // An answer the key of a link or a pin signed has no note, and the
-    // dialog its usual size.
-    let mut shell = with(true);
-    assert!(!shell.exists("join-unverified"));
-    assert_eq!(shell.bounds("join-dialog"), (470.0, 181.0, 500.0, 498.0));
+    let mut shell = with(JoinHolds::Unfinished, JoinServer::Unknown);
     assert_eq!(
-        shell.text("join-server"),
-        "Night Shift \u{b7} 12 online, needs a join code"
+        shell.text("join-hint"),
+        "This is not a whole join code yet."
     );
-    // Neither has a line that found nothing.
-    for server in [
+    assert_eq!(shell.bounds("join-dialog"), JOIN_DIALOG);
+
+    // A typing mistake is told under the field, in the place of what the
+    // code would hold: nothing was sent, and nothing can be.
+    let mut shell = with(
+        JoinHolds::Invalid {
+            reason: JoinHolds::TYPING_MISTAKE.to_owned(),
+        },
         JoinServer::Unknown,
+    );
+    assert_eq!(
+        shell.text("join-invalid"),
+        "This code has a typing mistake. Compare it with the one you were given."
+    );
+    assert!(!shell.exists("join-leads") && !shell.exists("join-server"));
+    assert_eq!(shell.bounds("join-dialog"), JOIN_DIALOG);
+
+    // A code without a secret says so, on the lines under the key line,
+    // and all of it stays above the line of the party.
+    let mut shell = with(
+        JoinHolds::Party {
+            address: "[2001:db8::7]:7800".to_owned(),
+            admits: false,
+        },
         JoinServer::Looking,
-        JoinServer::Unreachable,
-    ] {
-        let mut state = fixtures::glass_join(&Pictures::none());
-        state.join.as_mut().expect("the dialog").server = server;
-        let mut shell = Harness::with(state);
-        assert!(!shell.exists("join-unverified"));
-        assert_eq!(shell.bounds("join-dialog"), (470.0, 181.0, 500.0, 498.0));
-    }
+    );
+    assert_eq!(
+        shell.text("join-leads"),
+        "Leads to the party at [2001:db8::7]:7800"
+    );
+    assert_eq!(
+        shell.text("join-address-only"),
+        "This code only says where the party is. It lets you in if you are a member already, or if anyone may join the party."
+    );
+    assert_eq!(shell.text("join-server"), "Looking for the party\u{2026}");
+    let (_, note_y, note_width, note_height) = shell.bounds("join-address-only");
+    let (_, server_y, _, _) = shell.bounds("join-server");
+    assert!(note_width <= 452.0, "the note is {note_width} wide");
+    assert!(
+        note_y + note_height <= server_y,
+        "the note ends at {} and the line of the party starts at {server_y}",
+        note_y + note_height
+    );
+    assert_eq!(shell.bounds("join-dialog"), JOIN_DIALOG);
 }
 
 #[test]
@@ -1536,15 +1578,17 @@ fn the_line_of_the_join_dialog_says_what_the_party_told_and_no_more() {
         name: "Night Shift".to_owned(),
         online,
         needs_code,
-        verified: true,
     };
     // A party may keep how many are there to its members.
     assert_eq!(line(found(None, false)), "Night Shift");
-    assert_eq!(line(found(None, true)), "Night Shift, needs a join code");
+    assert_eq!(
+        line(found(None, true)),
+        "Night Shift \u{b7} new people need a join code"
+    );
     assert_eq!(line(found(Some(0), false)), "Night Shift \u{b7} 0 online");
     assert_eq!(
         line(found(Some(3), true)),
-        "Night Shift \u{b7} 3 online, needs a join code"
+        "Night Shift \u{b7} 3 online \u{b7} new people need a join code"
     );
     // The name is text of whoever answered: it is drawn as it is.
     assert_eq!(
@@ -1552,19 +1596,17 @@ fn the_line_of_the_join_dialog_says_what_the_party_told_and_no_more() {
             name: "<b>{name}</b> %s".to_owned(),
             online: None,
             needs_code: false,
-            verified: false,
         }),
         "<b>{name}</b> %s"
     );
     assert_eq!(line(JoinServer::Looking), "Looking for the party\u{2026}");
     assert_eq!(
         line(JoinServer::Unreachable),
-        "No party answers at this address."
+        "No party with this key answers at this address."
     );
-    assert_eq!(line(JoinServer::Unknown), "Type the address of the party.");
     assert_eq!(
         line(JoinServer::NotAsked),
-        "Nothing was sent to this address yet."
+        "Nothing was sent to this party yet."
     );
 }
 
@@ -1598,25 +1640,26 @@ fn a_party_that_answers_says_on_home_what_it_told() {
 #[test]
 fn a_refused_code_is_shown_until_the_code_is_edited() {
     let mut shell = Harness::home();
-    shell.click("home-add-by-address");
+    shell.click("home-join");
     assert_eq!(
         shell.model.snapshot().join.map(|dialog| dialog.code),
         Some(String::new())
     );
 
-    // Nothing typed: ten characters are asked for.
+    // Nothing pasted: there is nothing to join with.
     shell.click("join-continue");
     assert_eq!(
         shell.text("join-error-text"),
-        "A join code has ten characters."
+        "Paste a whole join code first."
     );
-    assert!(shell.tree.get_elements_by_class_name("active").is_empty());
 
     // Typing takes the refusal away.
-    shell.model.join_code_dialog_signal().set("0000".to_owned());
+    shell
+        .model
+        .join_code_dialog_signal()
+        .set("1M8K9".to_owned());
     shell.pass();
     assert!(!shell.exists("join-error"));
-    assert_eq!(shell.tree.get_elements_by_class_name("active").len(), 1);
 
     // The code the fixture knows as used.
     shell
@@ -1628,10 +1671,7 @@ fn a_refused_code_is_shown_until_the_code_is_edited() {
         shell.text("join-error-text"),
         "This code was already used or has expired."
     );
-    assert_eq!(
-        JoinDialog::code_characters(&shell.model.snapshot().join.expect("still open").code).len(),
-        JoinDialog::CODE_LEN
-    );
+    assert!(shell.exists("join-dialog"));
 }
 
 #[test]

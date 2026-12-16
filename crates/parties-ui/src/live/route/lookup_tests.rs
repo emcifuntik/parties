@@ -1,17 +1,18 @@
 //! Asking parties how they are, on sources made by hand: when the saved
-//! parties are watched, what the join dialog asks about, what its line
-//! says, and the code of a link in its boxes.
+//! parties are watched, what the join dialog reads out of the code in its
+//! field, what it asks about, and what its line says.
 
 use core::time::Duration;
 
 use parties_core::{ServerAnswer, ServerDetails};
+use parties_identity::{Host, JoinLink};
 
 use super::super::effect::{Connected, Looked, Lookup, Outcome};
 use super::super::project::project;
 use super::super::testing::{NOW, key, sources};
 use super::super::view::JoinLine;
 use super::*;
-use crate::model::{JoinServer, Onboarding, SettingsPage};
+use crate::model::{JoinHolds, JoinServer, Onboarding, SettingsPage};
 
 fn go(view: &mut ViewState, sources: &Sources, command: Command) -> Vec<Effect> {
     route(view, sources, command, NOW)
@@ -24,25 +25,58 @@ fn turn(view: &mut ViewState) -> Option<Lookup> {
     wanted_lookup(view)
 }
 
-/// The join dialog, open, with `address` in its field as the toolkit put
-/// it there.
-fn dialog_with(address: &str) -> (ViewState, Sources) {
+/// A join code of the party at `host`, with the key of seed 1; with a
+/// secret unless `secret` is `None`.
+fn join_code(host: &str, port: u16, secret: Option<&str>) -> JoinLink {
+    JoinLink::new(
+        Host::parse(host).expect("a host"),
+        port,
+        secret.map(|secret| secret.parse().expect("a secret")),
+        key(1),
+    )
+    .expect("a code")
+}
+
+/// The join code of Night Shift, as a person is handed it.
+fn night() -> String {
+    join_code("night.example.org", 7801, Some("7KQ2M-9X01T"))
+        .to_code()
+        .as_str()
+        .to_owned()
+}
+
+/// The join code of another party.
+fn other() -> String {
+    join_code("other.example.org", 7800, Some("4XR2P-K7QMD"))
+        .to_code()
+        .as_str()
+        .to_owned()
+}
+
+/// The join dialog, open, with `text` in its field as the toolkit put it
+/// there.
+fn dialog_with(text: &str) -> (ViewState, Sources) {
     let sources = sources(vec![]);
     let mut view = ViewState::new(true, "Mila");
-    go(&mut view, &sources, Command::AddPartyByAddress);
-    view.join.as_mut().expect("the dialog").address = address.to_owned();
+    go(&mut view, &sources, Command::JoinWithCode);
+    view.join.as_mut().expect("the dialog").code = text.to_owned();
     (view, sources)
+}
+
+fn set(view: &mut ViewState, text: &str) {
+    view.join.as_mut().expect("the dialog").code = text.to_owned();
 }
 
 fn server(view: &ViewState) -> &JoinServer {
     &view.join.as_ref().expect("the dialog").server
 }
 
-fn code(view: &ViewState) -> &str {
-    &view.join.as_ref().expect("the dialog").code
+fn holds(view: &ViewState) -> &JoinHolds {
+    &view.join.as_ref().expect("the dialog").holds
 }
 
-/// What a party that shows everything answered.
+/// What a party that shows everything answered, signed by the key of the
+/// code unless `verified` says otherwise.
 fn answer(name: &str, users: u32, needs_code: bool, verified: bool) -> ServerAnswer {
     ServerAnswer {
         name: name.to_owned(),
@@ -57,12 +91,12 @@ fn answer(name: &str, users: u32, needs_code: bool, verified: bool) -> ServerAns
     }
 }
 
-fn looked(view: &mut ViewState, sources: &Sources, address: &str, found: Looked) {
+fn looked(view: &mut ViewState, sources: &Sources, text: &str, found: Looked) {
     let effects = settle(
         view,
         sources,
         Outcome::Looked {
-            address: address.to_owned(),
+            address: text.to_owned(),
             found,
         },
         NOW,
@@ -106,46 +140,113 @@ fn the_saved_parties_are_watched_while_home_is_on_show_in_a_window_on_the_screen
     assert!(!parties_watched(&view));
 
     // A dialog over Home does not hide it.
-    let (dialog, _) = dialog_with("night.example.org");
+    let (dialog, _) = dialog_with(&night());
     assert!(parties_watched(&dialog));
     // The effect runs in its turn: the last word is the engine's last.
     assert!(Effect::WatchParties(true).in_order());
 }
 
 #[test]
-fn nothing_is_asked_about_half_an_address_or_while_no_dialog_is_open() {
+fn what_a_code_holds_is_read_from_the_text_and_nothing_is_asked_about_less_than_a_code() {
     let mut view = ViewState::new(true, "Mila");
-    assert_eq!(turn(&mut view), None);
+    assert_eq!(turn(&mut view), None, "no dialog is open");
 
-    for partial in [
-        "",
-        "  ",
-        "night shift",
-        "night.example.org:",
-        "parties://night",
-    ] {
-        let (mut view, _) = dialog_with(partial);
-        assert_eq!(turn(&mut view), None, "{partial:?}");
+    // An empty field, half a code, an address, half a link: no party is
+    // named, nobody is asked, and the dialog says which of these it is.
+    let whole = night();
+    let (mut view, _) = dialog_with("");
+    assert_eq!(turn(&mut view), None);
+    assert_eq!(holds(&view), &JoinHolds::Nothing);
+    assert_eq!(server(&view), &JoinServer::Unknown);
+    set(&mut view, &whole[..30]);
+    assert_eq!(turn(&mut view), None);
+    assert_eq!(holds(&view), &JoinHolds::Unfinished);
+    for no_code in ["night.example.org:7801", "parties://night", "7KQ2M-9X01T"] {
+        set(&mut view, no_code);
+        assert_eq!(turn(&mut view), None, "{no_code:?}");
+        assert!(
+            matches!(holds(&view), JoinHolds::Invalid { .. }),
+            "{no_code:?}: {:?}",
+            holds(&view)
+        );
         assert_eq!(server(&view), &JoinServer::Unknown);
     }
 
-    // A whole address names a party, and so does a whole link, which
-    // brings the party's key.
-    let (mut view, _) = dialog_with(" night.example.org:7801 ");
+    // A whole code: where it leads and that it admits is on show from
+    // this turn on, before anybody was asked anything; and the party it
+    // names is the wish, with the key an answer must be signed with.
+    set(&mut view, &format!(" {whole} "));
     let wish = turn(&mut view).expect("a party is named");
-    assert_eq!(wish.text, "night.example.org:7801");
+    assert_eq!(
+        holds(&view),
+        &JoinHolds::Party {
+            address: "night.example.org:7801".to_owned(),
+            admits: true,
+        }
+    );
+    assert_eq!(server(&view), &JoinServer::Unknown, "nobody was asked yet");
+    assert_eq!(wish.text, whole);
     assert_eq!(wish.address.to_string(), "night.example.org:7801");
-    assert_eq!(wish.key, None);
-    let (mut view, _) = dialog_with(&link(None));
-    let wish = turn(&mut view).expect("a party is named");
     assert_eq!(wish.key, Some(key(1)));
     // The wish does not change while the text does not.
-    assert_eq!(turn(&mut view), Some(wish));
+    assert_eq!(turn(&mut view), Some(wish.clone()));
+    // The link of the code names the same party with the same key.
+    set(&mut view, &link(Some("7KQ2M-9X01T")));
+    let linked = turn(&mut view).expect("a party is named");
+    assert_eq!((linked.address, linked.key), (wish.address, wish.key));
+    assert_eq!(
+        holds(&view),
+        &JoinHolds::Party {
+            address: "night.example.org:7801".to_owned(),
+            admits: true,
+        }
+    );
+    // A code, or a link, without a secret says so.
+    set(&mut view, &link(None));
+    assert!(turn(&mut view).is_some());
+    assert_eq!(
+        holds(&view),
+        &JoinHolds::Party {
+            address: "night.example.org:7801".to_owned(),
+            admits: false,
+        }
+    );
+    // The projection shows what the view state has.
+    let shown = project(&sources(vec![]), &view, NOW);
+    assert_eq!(&shown.join.expect("the dialog").holds, holds(&view));
+}
+
+#[test]
+fn a_typing_mistake_is_told_and_nobody_is_ever_asked_about_it() {
+    let whole = night();
+    let mut mistyped = whole.clone().into_bytes();
+    mistyped[20] = if mistyped[20] == b'A' { b'B' } else { b'A' };
+    let mistyped = String::from_utf8(mistyped).expect("ASCII");
+    let (mut view, sources) = dialog_with(&mistyped);
+    assert_eq!(
+        turn(&mut view),
+        None,
+        "no party is named by a mistyped code"
+    );
+    assert_eq!(
+        holds(&view),
+        &JoinHolds::Invalid {
+            reason: JoinHolds::TYPING_MISTAKE.to_owned(),
+        }
+    );
+    // "Join" sends nothing either: the mistake stands under the field.
+    assert!(go(&mut view, &sources, Command::ContinueJoin).is_empty());
+    assert!(!view.joining);
+    assert_eq!(server(&view), &JoinServer::Unknown);
+    // Corrected, the code names its party.
+    set(&mut view, &whole);
+    assert!(turn(&mut view).is_some());
+    assert!(holds(&view).is_party());
 }
 
 #[test]
 fn the_line_goes_from_looking_to_found_and_says_what_the_party_told() {
-    let (mut view, sources) = dialog_with("night.example.org");
+    let (mut view, sources) = dialog_with(&night());
     let wish = turn(&mut view).expect("a party is named");
 
     looked(&mut view, &sources, &wish.text, Looked::Looking);
@@ -159,99 +260,70 @@ fn the_line_goes_from_looking_to_found_and_says_what_the_party_told() {
         &mut view,
         &sources,
         &wish.text,
-        Looked::Found(answer("Night Shift", 12, true, false)),
+        Looked::Found(answer("Night Shift", 12, true, true)),
     );
-    assert_eq!(
-        server(&view),
-        &JoinServer::Found {
-            name: "Night Shift".to_owned(),
-            online: Some(12),
-            needs_code: true,
-            // A typed address: no key to check the answer against.
-            verified: false,
-        }
-    );
+    let found = JoinServer::Found {
+        name: "Night Shift".to_owned(),
+        online: Some(12),
+        // The code admits: that the party asks new people for a join code
+        // is no news to its bearer.
+        needs_code: false,
+    };
+    assert_eq!(server(&view), &found);
     assert_eq!(turn(&mut view), Some(wish));
     // The projection shows the line as the view state has it.
     let shown = project(&sources, &view, NOW);
-    assert_eq!(
-        shown.join.expect("the dialog").server,
-        JoinServer::Found {
-            name: "Night Shift".to_owned(),
-            online: Some(12),
-            needs_code: true,
-            verified: false,
-        }
-    );
+    assert_eq!(shown.join.expect("the dialog").server, found);
 }
 
 #[test]
-fn only_an_answer_that_was_checked_against_a_key_is_shown_as_verified() {
-    // A typed address: the engine had no key for the answer, and the line
-    // says that nobody vouches for it.
-    let (mut view, sources) = dialog_with("night.example.org");
+fn only_an_answer_the_key_of_the_code_signed_is_an_answer() {
+    let (mut view, sources) = dialog_with(&night());
     let wish = turn(&mut view).expect("a party is named");
-    assert_eq!(wish.key, None);
+    assert_eq!(wish.key, Some(key(1)));
+    // What somebody at that address said without the key: nobody's word.
     looked(
         &mut view,
         &sources,
         &wish.text,
         Looked::Found(answer("Night Shift", 12, false, false)),
     );
-    assert!(server(&view).is_unverified());
-    assert!(
-        project(&sources, &view, NOW)
-            .join
-            .expect("the dialog")
-            .server
-            .is_unverified()
-    );
+    assert_eq!(server(&view), &JoinServer::Unreachable);
 
-    // A join link brings the key: the engine counts only an answer that
-    // key signed, and says so. No note.
-    let text = link(None);
-    let (mut view, sources) = dialog_with(&text);
-    let wish = turn(&mut view).expect("the link names a party");
-    assert_eq!(wish.key, Some(key(1)));
+    // A code that only says where the party is: that new people need a
+    // join code there is worth saying.
+    let bare = join_code("night.example.org", 7801, None).to_code();
+    let (mut view, sources) = dialog_with(&bare);
+    let wish = turn(&mut view).expect("a party is named");
     looked(
         &mut view,
         &sources,
         &wish.text,
-        Looked::Found(answer("Night Shift", 12, false, true)),
+        Looked::Found(answer("Night Shift", 12, true, true)),
     );
     assert_eq!(
         server(&view),
         &JoinServer::Found {
             name: "Night Shift".to_owned(),
             online: Some(12),
-            needs_code: false,
-            verified: true,
+            needs_code: true,
         }
     );
-    assert!(!server(&view).is_unverified());
-
-    // The lines that found nothing have nothing to vouch for.
-    for line in [
-        JoinServer::Unknown,
-        JoinServer::Looking,
-        JoinServer::Unreachable,
-    ] {
-        assert!(!line.is_unverified(), "{line:?}");
-    }
 }
 
 #[test]
 fn a_party_that_keeps_its_numbers_or_has_no_name_to_show_is_still_found() {
-    let (mut view, sources) = dialog_with("night.example.org");
+    let text = night();
+    let (mut view, sources) = dialog_with(&text);
     turn(&mut view);
     // The operator tells the name and no more.
     looked(
         &mut view,
         &sources,
-        "night.example.org",
+        &text,
         Looked::Found(ServerAnswer {
             details: None,
-            ..answer("Night Shift", 0, false, false)
+            ..answer("Night Shift", 0, false, true)
         }),
     );
     assert_eq!(
@@ -260,7 +332,6 @@ fn a_party_that_keeps_its_numbers_or_has_no_name_to_show_is_still_found() {
             name: "Night Shift".to_owned(),
             online: None,
             needs_code: false,
-            verified: false,
         }
     );
     // The engine handed out no name: what the party sent was not one. The
@@ -268,8 +339,8 @@ fn a_party_that_keeps_its_numbers_or_has_no_name_to_show_is_still_found() {
     looked(
         &mut view,
         &sources,
-        "night.example.org",
-        Looked::Found(answer("", 3, false, false)),
+        &text,
+        Looked::Found(answer("", 3, false, true)),
     );
     assert_eq!(
         server(&view),
@@ -277,46 +348,49 @@ fn a_party_that_keeps_its_numbers_or_has_no_name_to_show_is_still_found() {
             name: "A party".to_owned(),
             online: Some(3),
             needs_code: false,
-            verified: false,
         }
     );
 }
 
 #[test]
 fn nobody_answering_is_a_line_and_nothing_else() {
-    let (mut view, sources) = dialog_with("night.example.org");
+    let text = night();
+    let (mut view, sources) = dialog_with(&text);
     turn(&mut view);
-    looked(&mut view, &sources, "night.example.org", Looked::Looking);
-    looked(&mut view, &sources, "night.example.org", Looked::Nobody);
+    looked(&mut view, &sources, &text, Looked::Looking);
+    looked(&mut view, &sources, &text, Looked::Nobody);
     assert_eq!(server(&view), &JoinServer::Unreachable);
     let dialog = view.join.as_ref().expect("the dialog stays");
     assert_eq!(dialog.error, None, "no error is shown for a query");
     assert!(view.toasts.is_empty(), "and no notice");
     assert_eq!(view.prompt, None);
 
-    // The user may still connect: the line holds nobody up.
+    // The user may still join: the line holds nobody up.
     let effects = go(&mut view, &sources, Command::ContinueJoin);
     assert!(matches!(effects.as_slice(), [Effect::Join(_)]));
 }
 
 #[test]
 fn an_answer_for_another_text_than_the_field_holds_is_not_shown() {
-    let (mut view, sources) = dialog_with("night.example.org");
+    let first = night();
+    let (mut view, sources) = dialog_with(&first);
     turn(&mut view);
-    looked(&mut view, &sources, "night.example.org", Looked::Looking);
+    looked(&mut view, &sources, &first, Looked::Looking);
 
-    // The user types on: the line is about a text that is gone.
-    view.join.as_mut().expect("the dialog").address = "night.example.org:78".to_owned();
+    // Another code is pasted: the line is about a text that is gone.
+    let second = other();
+    set(&mut view, &second);
     let wish = turn(&mut view).expect("another party is named");
-    assert_eq!(wish.text, "night.example.org:78");
+    assert_eq!(wish.text, second);
+    assert_eq!(wish.address.to_string(), "other.example.org:7800");
     assert_eq!(server(&view), &JoinServer::Unknown);
 
     // The answer for the old text arrives late: dropped.
     looked(
         &mut view,
         &sources,
-        "night.example.org",
-        Looked::Found(answer("Night Shift", 12, false, false)),
+        &first,
+        Looked::Found(answer("Night Shift", 12, false, true)),
     );
     assert_eq!(server(&view), &JoinServer::Unknown);
 
@@ -325,44 +399,41 @@ fn an_answer_for_another_text_than_the_field_holds_is_not_shown() {
     looked(
         &mut view,
         &sources,
-        "night.example.org:78",
-        Looked::Found(answer("Night Shift", 12, false, false)),
+        &second,
+        Looked::Found(answer("Night Shift", 12, false, true)),
     );
     assert_eq!(view.join, None);
     assert_eq!(turn(&mut view), None);
-    assert_eq!(
-        (view.join_line.clone(), view.join_link.clone()),
-        (None, None)
-    );
+    assert_eq!(view.join_line, None);
 }
 
 #[test]
-fn the_same_address_is_asked_about_anew_after_its_line_was_taken_away() {
-    let (mut view, sources) = dialog_with("night.example.org");
+fn the_same_code_is_asked_about_anew_after_its_line_was_taken_away() {
+    let text = night();
+    let (mut view, sources) = dialog_with(&text);
     let first = turn(&mut view).expect("a party is named");
     looked(
         &mut view,
         &sources,
-        "night.example.org",
-        Looked::Found(answer("Night Shift", 12, false, false)),
+        &text,
+        Looked::Found(answer("Night Shift", 12, false, true)),
     );
     // As long as the line stands, the wish is the one that was asked: the
     // driver does not ask twice.
     assert_eq!(turn(&mut view), Some(first.clone()));
 
-    // The user types a character and takes it back, and a turn sees the
-    // field in between: the line is gone, and the address the field holds
-    // again is a new thing to ask about.
-    view.join.as_mut().expect("the dialog").address = "night.example.orgx".to_owned();
-    let between = turn(&mut view).expect("a party is named");
-    assert_ne!(between.serial, first.serial);
+    // The user cuts the last character and puts it back, and a turn sees
+    // the field in between: the line is gone, and the code the field
+    // holds again is a new thing to ask about.
+    set(&mut view, &text[..text.len() - 1]);
+    assert_eq!(turn(&mut view), None, "less than a code names no party");
     assert_eq!(server(&view), &JoinServer::Unknown);
-    view.join.as_mut().expect("the dialog").address = "night.example.org".to_owned();
+    set(&mut view, &text);
     let again = turn(&mut view).expect("a party is named");
     assert_eq!(again.text, first.text);
     assert_ne!(
         again, first,
-        "the line is gone: the address is asked about anew"
+        "the line is gone: the code is asked about anew"
     );
     // Nothing was taken away the second time: the wish stands.
     assert_eq!(turn(&mut view), Some(again.clone()));
@@ -370,14 +441,13 @@ fn the_same_address_is_asked_about_anew_after_its_line_was_taken_away() {
     // A connect that failed takes the line away as well, in one turn: the
     // wish before it and the wish after it differ, whether or not the
     // driver saw that nothing was wanted in between.
-    looked(&mut view, &sources, "night.example.org", Looked::Nobody);
+    looked(&mut view, &sources, &text, Looked::Nobody);
     go(&mut view, &sources, Command::ContinueJoin);
     settle(
         &mut view,
         &sources,
         Outcome::Join {
-            result: Connected::Failed("Nothing answers at that address.".to_owned()),
-            accepted_key: None,
+            result: Connected::Failed("Nothing answers at the address of this party.".to_owned()),
         },
         NOW,
     );
@@ -385,20 +455,21 @@ fn the_same_address_is_asked_about_anew_after_its_line_was_taken_away() {
     assert_eq!(after.text, again.text);
     assert_ne!(after, again);
 
-    // And so does a dialog that is opened anew with the same address.
+    // And so does a dialog that is opened anew with the same code.
     go(&mut view, &sources, Command::CancelJoin);
-    go(&mut view, &sources, Command::AddPartyByAddress);
-    view.join.as_mut().expect("the dialog").address = "night.example.org".to_owned();
+    go(&mut view, &sources, Command::JoinWithCode);
+    set(&mut view, &text);
     let reopened = turn(&mut view).expect("a party is named");
     assert_ne!(reopened, after);
 }
 
 #[test]
 fn a_lookup_does_not_hold_a_connect_up_and_a_connect_owns_the_line() {
-    let (mut view, sources) = dialog_with("night.example.org");
+    let text = night();
+    let (mut view, sources) = dialog_with(&text);
     turn(&mut view);
-    looked(&mut view, &sources, "night.example.org", Looked::Looking);
-    // "Looking" is the line of a query here, not of a connect: Continue
+    looked(&mut view, &sources, &text, Looked::Looking);
+    // "Looking" is the line of a query here, not of a connect: Join
     // connects.
     let effects = go(&mut view, &sources, Command::ContinueJoin);
     assert!(matches!(effects.as_slice(), [Effect::Join(_)]));
@@ -410,11 +481,11 @@ fn a_lookup_does_not_hold_a_connect_up_and_a_connect_owns_the_line() {
     // While the connect is under way nothing is asked, and an answer of
     // the query that was under way does not write over the connect's line.
     assert_eq!(turn(&mut view), None);
-    looked(&mut view, &sources, "night.example.org", Looked::Nobody);
+    looked(&mut view, &sources, &text, Looked::Nobody);
     assert_eq!(server(&view), &JoinServer::Looking);
 
-    // The party asks for a join code: it said so itself, and it is not
-    // asked again while the address stays.
+    // The party refuses the code: it said so itself, and it is not asked
+    // again while the code stays.
     settle(
         &mut view,
         &sources,
@@ -423,22 +494,19 @@ fn a_lookup_does_not_hold_a_connect_up_and_a_connect_owns_the_line() {
                 server_key: key(1),
                 name: "Night Shift".to_owned(),
             },
-            accepted_key: None,
         },
         NOW,
     );
     let found = JoinServer::Found {
         name: "Night Shift".to_owned(),
         online: None,
-        needs_code: true,
-        // Said in a handshake with a party whose key was checked.
-        verified: true,
+        needs_code: false,
     };
     assert_eq!(server(&view), &found);
     assert_eq!(
         view.join_line,
         Some(JoinLine {
-            address: "night.example.org".to_owned(),
+            address: text.clone(),
             from_connect: true,
         })
     );
@@ -448,118 +516,75 @@ fn a_lookup_does_not_hold_a_connect_up_and_a_connect_owns_the_line() {
     looked(
         &mut view,
         &sources,
-        "night.example.org",
-        Looked::Found(answer("Somebody Else", 1, false, false)),
+        &text,
+        Looked::Found(answer("Somebody Else", 1, false, true)),
     );
     assert_eq!(server(&view), &found);
 
-    // Another address is asked about again.
-    view.join.as_mut().expect("the dialog").address = "other.example.org".to_owned();
-    assert_eq!(
-        turn(&mut view).map(|wish| wish.text),
-        Some("other.example.org".to_owned())
-    );
+    // Another code is asked about again.
+    let second = other();
+    set(&mut view, &second);
+    assert_eq!(turn(&mut view).map(|wish| wish.text), Some(second));
     assert_eq!(server(&view), &JoinServer::Unknown);
 }
 
 #[test]
-fn a_connect_that_failed_leaves_the_address_to_be_asked_about_again() {
-    let (mut view, sources) = dialog_with("night.example.org");
+fn a_connect_that_failed_leaves_the_party_to_be_asked_about_again() {
+    let text = night();
+    let (mut view, sources) = dialog_with(&text);
     turn(&mut view);
     go(&mut view, &sources, Command::ContinueJoin);
     settle(
         &mut view,
         &sources,
         Outcome::Join {
-            result: Connected::Failed("Nothing answers at that address.".to_owned()),
-            accepted_key: None,
+            result: Connected::Failed("Nothing answers at the address of this party.".to_owned()),
         },
         NOW,
     );
     assert_eq!(server(&view), &JoinServer::Unknown);
     assert_eq!(view.join_line, None);
-    assert_eq!(
-        turn(&mut view).map(|wish| wish.text),
-        Some("night.example.org".to_owned())
-    );
+    assert_eq!(turn(&mut view).map(|wish| wish.text), Some(text));
     // The reason the connect failed stays where it is.
     assert_eq!(
         view.join
             .as_ref()
             .and_then(|dialog| dialog.error.as_deref()),
-        Some("Nothing answers at that address.")
+        Some("Nothing answers at the address of this party.")
     );
 }
 
 #[test]
-fn a_link_with_a_code_fills_the_boxes_once() {
-    // As the shell does for a link from outside: the dialog, then the link
-    // in its address field.
-    let (mut view, _) = dialog_with(&link(Some("7KQ2M-9X01T")));
-    assert_eq!(code(&view), "");
-    let wish = turn(&mut view).expect("the link names a party");
-    assert_eq!(code(&view), "7KQ2M9X01T");
-    assert_eq!(wish.key, Some(key(1)));
-
-    // What the user types into the boxes afterwards is theirs: the link
-    // does not write over it with every turn.
-    view.join.as_mut().expect("the dialog").code = "7KQ2M".to_owned();
-    turn(&mut view);
-    assert_eq!(code(&view), "7KQ2M");
-
-    // Another link fills them again, and takes the refusal of the old
-    // code with it.
-    let dialog = view.join.as_mut().expect("the dialog");
-    dialog.error = Some("This code was already used or has expired.".to_owned());
-    dialog.address = link(Some("4XR2P-K7QMD"));
-    turn(&mut view);
-    let dialog = view.join.as_ref().expect("the dialog");
-    assert_eq!(dialog.code, "4XR2PK7QMD");
-    assert_eq!(dialog.error, None);
-
-    // A link without a code, and an address, leave the boxes alone.
-    view.join.as_mut().expect("the dialog").address = link(None);
-    turn(&mut view);
-    assert_eq!(code(&view), "4XR2PK7QMD");
-    assert_eq!(view.join_link, None);
-    view.join.as_mut().expect("the dialog").address = "night.example.org".to_owned();
-    turn(&mut view);
-    assert_eq!(code(&view), "4XR2PK7QMD");
-
-    // The same link once more is a new link: it was gone in between.
-    view.join.as_mut().expect("the dialog").address = link(Some("7KQ2M-9X01T"));
-    turn(&mut view);
-    assert_eq!(code(&view), "7KQ2M9X01T");
-}
-
-#[test]
-fn a_link_fills_the_boxes_while_a_connect_is_under_way_too() {
-    // The link arrives, and "Continue" is pressed in the same breath.
-    let (mut view, sources) = dialog_with(&link(Some("7KQ2M-9X01T")));
-    let effects = go(&mut view, &sources, Command::ContinueJoin);
-    assert!(matches!(effects.as_slice(), [Effect::Join(_)]));
-    assert_eq!(turn(&mut view), None, "a connect is under way");
-    assert_eq!(code(&view), "7KQ2M9X01T");
-    assert_eq!(server(&view), &JoinServer::Looking);
-}
-
-#[test]
-fn a_new_dialog_starts_without_a_line() {
-    let (mut view, sources) = dialog_with("night.example.org");
+fn a_new_dialog_starts_without_a_line_and_with_the_code_of_home() {
+    let text = night();
+    let (mut view, sources) = dialog_with(&text);
     turn(&mut view);
     looked(
         &mut view,
         &sources,
-        "night.example.org",
-        Looked::Found(answer("Night Shift", 12, false, false)),
+        &text,
+        Looked::Found(answer("Night Shift", 12, false, true)),
     );
     assert!(view.join_line.is_some());
-    // The dialog is opened again, from Home's code field this time.
-    view.home_join_code = "K7QMD4XR2P".to_owned();
+    // The dialog is opened again, from Home's code field this time: what
+    // the code holds is on show at once, before any turn asked anybody.
+    let second = other();
+    view.home_join_code.clone_from(&second);
     go(&mut view, &sources, Command::JoinWithCode);
     assert_eq!(view.join_line, None);
     assert_eq!(server(&view), &JoinServer::Unknown);
-    assert_eq!(code(&view), "K7QMD4XR2P");
+    assert_eq!(view.join.as_ref().expect("the dialog").code, second);
+    assert_eq!(
+        holds(&view),
+        &JoinHolds::Party {
+            address: "other.example.org:7800".to_owned(),
+            admits: true,
+        }
+    );
+    // An empty field of Home opens an empty dialog.
+    view.home_join_code.clear();
+    go(&mut view, &sources, Command::JoinWithCode);
+    assert_eq!(holds(&view), &JoinHolds::Nothing);
     assert_eq!(turn(&mut view), None, "the field is empty");
 }
 
@@ -573,26 +598,28 @@ fn a_link_from_outside_is_not_asked_about_until_the_field_changes() {
     // Without the shell's word a link in the field is asked about.
     assert!(turn(&mut view).is_some());
 
-    // The shell says where the text came from: nothing is asked, and the
-    // code of the link is in the boxes all the same.
+    // The shell says where the text came from: nothing is asked. What the
+    // link holds is read from it all the same, and shown.
     view.join_unasked = Some(link.clone());
     assert_eq!(turn(&mut view), None);
     assert_eq!(turn(&mut view), None);
-    // And the line says that nothing was sent, not "type an address".
+    // And the line says that nothing was sent.
     assert_eq!(server(&view), &JoinServer::NotAsked);
-    let code: String =
-        crate::model::JoinDialog::code_characters(&view.join.as_ref().expect("the dialog").code)
-            .into_iter()
-            .collect();
-    assert_eq!(code, "7KQ2M9X01T");
+    assert_eq!(
+        holds(&view),
+        &JoinHolds::Party {
+            address: "voice.example.org:7800".to_owned(),
+            admits: true,
+        }
+    );
 
     // What the user writes into the field is theirs to ask about, and so
     // is the same link when they put it back themselves.
-    view.join.as_mut().expect("the dialog").address = "voice.example.org".to_owned();
+    set(&mut view, &night());
     assert!(turn(&mut view).is_some());
     assert_eq!(view.join_unasked, None);
     assert_ne!(server(&view), &JoinServer::NotAsked);
-    view.join.as_mut().expect("the dialog").address = link;
+    set(&mut view, &link);
     assert!(turn(&mut view).is_some());
 
     // A dialog that closed takes the word with it.

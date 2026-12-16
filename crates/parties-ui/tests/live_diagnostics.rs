@@ -96,11 +96,6 @@ fn host() -> VideoHost {
     )
 }
 
-/// The claim token of a server as its operator reads it.
-fn hex(token: &[u8; 32]) -> String {
-    token.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
 /// `link` with the address of `relay` in place of the one it names: the
 /// server's own, or the relay of whoever made the link.
 fn through(link: &JoinLink, relay: &ImpairedRelay) -> String {
@@ -156,13 +151,11 @@ impl Stage {
             .expect("a relay on loopback");
 
         // Mila comes into the new server as its owner.
-        mila.dispatch(Command::AddPartyByAddress);
-        mila.model
-            .join_address_signal()
-            .set(through(&server.link(None), &milas_link));
-        mila.model
-            .join_code_dialog_signal()
-            .set(hex(&server.claim.expect("an open claim")));
+        mila.dispatch(Command::JoinWithCode);
+        mila.model.join_code_dialog_signal().set(through(
+            &server.code_with(server.claim.clone()),
+            &milas_link,
+        ));
         mila.dispatch(Command::ContinueJoin);
         mila.until("the party it owns", |state| {
             matches!(state.switcher.view, View::Party(_)) && state.party.owned
@@ -180,10 +173,10 @@ impl Stage {
         };
         mila.dispatch(Command::CancelPrompt);
         let link: JoinLink = code.link.parse().expect("a join link");
-        jonas.dispatch(Command::AddPartyByAddress);
+        jonas.dispatch(Command::JoinWithCode);
         jonas
             .model
-            .join_address_signal()
+            .join_code_dialog_signal()
             .set(through(&link, &jonas_link));
         jonas.dispatch(Command::ContinueJoin);
         jonas

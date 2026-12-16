@@ -187,7 +187,7 @@ fn escape_and_the_button_of_the_bar_go_back_into_the_window() {
 fn a_dialog_over_the_stream_takes_escape_first() {
     let mut shell = fullscreen();
     // Something opens a dialog over the stream: here, the join dialog.
-    shell.model.dispatch(Command::AddPartyByAddress);
+    shell.model.dispatch(Command::JoinWithCode);
     shell.pass();
     assert!(shell.model.snapshot().join.is_some());
     assert!(on_whole_screen(&shell), "a dialog lies over the stream");

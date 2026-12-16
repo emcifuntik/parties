@@ -194,8 +194,11 @@ fn retrying_only_changes_a_party_that_is_offline() {
 
 #[test]
 fn the_join_dialog_opens_with_the_code_from_home_and_closes_on_cancel() {
+    use crate::fixtures::FIXTURE_JOIN_CODE;
+    use crate::model::JoinHolds;
+
     let (mut core, mut state) = fixture();
-    state.home.join_code = "K7QMD-4XR2P".to_owned();
+    state.home.join_code = FIXTURE_JOIN_CODE.to_owned();
     let mut before = state.clone();
 
     // The clipboard belongs to the shell; the window only says it was done.
@@ -207,35 +210,61 @@ fn the_join_dialog_opens_with_the_code_from_home_and_closes_on_cancel() {
 
     core.handle(&mut state, Command::JoinWithCode);
     let dialog = state.join.clone().expect("the dialog is open");
-    assert_eq!(dialog.code, "K7QMD-4XR2P");
+    assert_eq!(dialog.code, FIXTURE_JOIN_CODE);
     assert_eq!(dialog.name, state.me.name);
     assert_eq!(dialog.error, None);
+    // What the code holds is on show as the dialog opens.
+    assert_eq!(
+        dialog.holds,
+        JoinHolds::Party {
+            address: "night.example.org:7800".to_owned(),
+            admits: true,
+        }
+    );
 
     core.handle(&mut state, Command::CancelJoin);
     assert_eq!(state, before, "cancel leaves everything as it was");
 
-    core.handle(&mut state, Command::AddPartyByAddress);
-    assert_eq!(state.join.map(|dialog| dialog.code), Some(String::new()));
+    // With nothing in Home's field the dialog opens empty.
+    state.home.join_code.clear();
+    core.handle(&mut state, Command::JoinWithCode);
+    let dialog = state.join.clone().expect("the dialog is open");
+    assert_eq!(
+        (dialog.code.as_str(), dialog.holds),
+        ("", JoinHolds::Nothing)
+    );
 }
 
 #[test]
-fn continuing_refuses_a_short_or_used_code_and_shows_the_key_for_a_good_one() {
+fn continuing_refuses_what_is_no_code_and_a_used_code_and_enters_with_a_good_one() {
     use crate::{
-        fixtures::{NIGHT_SHIFT, REFUSED_JOIN_CODE},
-        model::TrustKind,
+        fixtures::{FIXTURE_JOIN_CODE, NIGHT_SHIFT, REFUSED_JOIN_CODE},
+        model::{JoinHolds, TrustKind},
     };
 
     let (mut core, mut state) = fixture();
     state.switcher.view = View::Home;
     let error = |state: &ShellState| state.join.as_ref().and_then(|dialog| dialog.error.clone());
 
-    state.home.join_code = "K7Q".to_owned();
+    state.home.join_code = "1M8K9".to_owned();
     core.handle(&mut state, Command::JoinWithCode);
     core.handle(&mut state, Command::ContinueJoin);
     assert_eq!(
         error(&state).as_deref(),
-        Some("A join code has ten characters.")
+        Some("Paste a whole join code first.")
     );
+    assert_eq!(
+        state.join.as_ref().map(|dialog| dialog.holds.clone()),
+        Some(JoinHolds::Unfinished)
+    );
+    // An address is no join code: there is nowhere to type one.
+    state.join.as_mut().expect("still open").code = "night.example.org:7800".to_owned();
+    core.handle(&mut state, Command::ContinueJoin);
+    assert!(matches!(
+        state.join.as_ref().map(|dialog| &dialog.holds),
+        Some(JoinHolds::Invalid { .. })
+    ));
+    assert!(state.join.is_some(), "the dialog stays");
 
     state.join.as_mut().expect("still open").code = REFUSED_JOIN_CODE.to_owned();
     core.handle(&mut state, Command::ContinueJoin);
@@ -244,17 +273,22 @@ fn continuing_refuses_a_short_or_used_code_and_shows_the_key_for_a_good_one() {
         Some("This code was already used or has expired.")
     );
 
-    // A code that is taken: the key of the party comes next, not the party.
-    state.join.as_mut().expect("still open").code = "k7qmd-4xr2p".to_owned();
+    // A code that is taken: the client enters the party. The code holds
+    // the party's key, so no key is shown for the user to compare.
+    state.join.as_mut().expect("still open").code = FIXTURE_JOIN_CODE.to_lowercase();
     core.handle(&mut state, Command::ContinueJoin);
     assert_eq!(state.join, None);
-    assert_eq!(state.switcher.view, View::Home);
-    let trust = state.trust.clone().expect("the key is shown");
-    assert!(matches!(
-        trust.kind,
-        TrustKind::FirstContact { remember: true, .. }
-    ));
+    assert_eq!(state.trust, None);
+    assert_eq!(state.home.join_code, "");
+    assert_eq!(state.switcher.view, View::Party(NIGHT_SHIFT));
 
+    // The check of a key is for a saved party the client has no key for:
+    // its dialog follows its own commands.
+    state.switcher.view = View::Home;
+    state.trust = Some(crate::fixtures::first_contact(
+        "night.example.org:7800".to_owned(),
+        false,
+    ));
     core.handle(&mut state, Command::SetRememberKey(false));
     assert!(matches!(
         state.trust.as_ref().map(|trust| &trust.kind),
@@ -263,10 +297,8 @@ fn continuing_refuses_a_short_or_used_code_and_shows_the_key_for_a_good_one() {
             ..
         })
     ));
-
     core.handle(&mut state, Command::TrustParty);
     assert_eq!(state.trust, None);
-    assert_eq!(state.home.join_code, "");
     assert_eq!(state.switcher.view, View::Party(NIGHT_SHIFT));
 
     // With no dialog open there is nothing to continue or to trust.

@@ -371,9 +371,10 @@ when the hash differs from what it holds. Design in
 ### D-25 — Join codes
 **Decided by the owner (2026-11-10).** Members with the right permission
 create single-use codes. A new user who presents one becomes a member; the
-server remembers their identity fingerprint and lets them in from then on.
+server remembers their identity key and lets them in from then on.
 This is the concrete form of the "invites" in the earlier drafts. Design in
-[13](13-profiles-access-and-hardware-keys.md) section 5.
+[13](13-profiles-access-and-hardware-keys.md) section 5. Since 2026-12-16 a
+code also carries the address and the key of its server (D-34).
 
 ### D-26 — Optional hardware-backed identity (YubiKey)
 **Decided by the owner (2026-11-10):** a user may authenticate with a key
@@ -392,12 +393,10 @@ configuration. The client has no "danger zone" and the protocol has no
 (or by `parties-server owner reset` on the host); a server is removed by
 stopping it and deleting its data directory. See
 [07](07-server-management.md) sections 2 and 8.
-**Open:** whether the first-run claim link stays as the way the first owner is
-set, or the config file becomes the only way. Until that is answered the
-schema has `ClaimOwnership` as [07](07-server-management.md) section 2
-describes it (2026-11-14): it works only on a server that has no owner. The
-claim token also admits its bearer once, as the owner (Q22): implemented as
-proposed, still awaits the owner's word.
+**Answered 2026-12-16 (D-34):** the first owner is whoever joins with the
+join code the server prints at its first start; `[owner] key` stays for
+unattended deployments. The claim link, its token and `ClaimOwnership` are
+gone.
 
 ### D-28 — The identity key can be kept in a passkey
 **Decided by the owner (2026-11-11):** passkeys are supported, and the passkey
@@ -558,6 +557,94 @@ of wgpu (section 6.1 of [08](08-client-design.md); lurq's Direct3D 12
 renderer has a start of its own for that, `Dx12VideoSurfaceAllocator`).
 A fault that shows only on this renderer is a reason to go back.
 
+### D-34 — Join codes carry the address; the first code makes the owner; access is bound to the public key
+**Decided by the owner (2026-12-16),** four decisions taken together. What
+was made of each is in the documents named; what the owner left open and was
+decided while building is marked "chosen" and can be changed like any other
+decision.
+
+1. **A join code carries the address of its server.** One code holds the
+   public address the host configured, the port, the secret and the
+   server's key. Form, lengths and examples:
+   [13](13-profiles-access-and-hardware-keys.md) section 5.5. Chosen: the
+   code carries the whole 256-bit key and not a hash of it, so the check of
+   the server is as strong as the key (about 2^126) and nothing shorter can
+   be searched for; a code is about eighty symbols (94 written for an IPv4
+   address). Chosen: a server without a public address makes no codes and
+   says which setting is missing, and does not fall back to an address it
+   guessed ([07](07-server-management.md) section 2). Chosen: the
+   ten-symbol codes of before are not accepted; nothing was released with
+   them. The `parties://` link stays as a second spelling of the same data,
+   for QR codes.
+2. **"Add by address" goes.** The window adds a party with a join code and
+   in no other way: one field, which says what the code holds before
+   anything is sent, and then the party's name once the server answered.
+   The first contact by address, with six words to compare (Q15), is
+   therefore no longer reachable from the join dialog. Chosen: a party that
+   needs no code is added with a code without a secret, which is not
+   single-use because it is no credential
+   ([13](13-profiles-access-and-hardware-keys.md) section 5.2).
+3. **The first start prints an invite.** A server without an owner prints a
+   join code, and whoever joins with it becomes the owner
+   ([07](07-server-management.md) section 2). Chosen: this replaces the
+   claim token instead of standing beside it (one way to do a thing):
+   `owner_claim_token`, `ClaimOwnership` and `partiesctl owner claim` are
+   removed. `[owner] key` stays. Chosen: the first code does not expire; it
+   is printed at every start until it is used, and kept between starts in a
+   file only the server's account can read.
+4. **Root access is bound to the public key, never to a fingerprint.**
+   Every place that grants or refuses was checked. One decided by something
+   other than the key and was changed: the 1.x importer matched
+   `root_fingerprints` against the fingerprint text stored in the 1.x
+   database, which is whatever that file says; it now computes the
+   fingerprint from the user's public key and takes only a whole one (32
+   bytes), and the owner it sets is recorded by key. Everything else
+   already decided by the whole key: members, bans, the configured owner,
+   role grants (by member id, which stands for a key), the client's pins
+   and the trust dialogs, whose words and fingerprints are shown for people
+   and never compared by the program.
+
+### D-35 — Plugins: sandboxed WebAssembly (planned, not started)
+**Decided by the owner (2026-12-16) as a plan; no work on it has begun,**
+and none is to begin before the owner says so. This reverses the "No" the
+feature table had for a plugin SDK ([09](09-feature-parity.md)).
+
+What the owner decided:
+
+- **Runtime.** Plugins are WebAssembly run by `wasmtime`, against the
+  WASI 0.3 standard.
+- **Sandbox.** A plugin is confined. It reads and writes files only in a
+  folder made for it, which is the root of every path it can name; nothing
+  outside that folder exists for it.
+- **Network.** A plugin may make HTTPS requests to web sites. WASI has an
+  interface for outgoing HTTP that the host carries out (`wasi:http`), so
+  the plugin gets requests and never a socket.
+- **The first plugin: a chronicler.** Turned on for a channel, it writes
+  down continuously what is said there, as text, one record per day, so
+  that what was discussed in a meeting is not forgotten.
+
+What is open and has to be settled before it is built (nobody was asked
+yet):
+
+- **Where plugins run**: in the server, in a client, or in a headless
+  client with a role (the bot of [09](09-feature-parity.md)). The server
+  forwards voice and never decodes it; a chronicler needs decoded sound, so
+  either the plugin host decodes, or the plugin runs where the sound is
+  decoded anyway.
+- **What a plugin is given beyond files and HTTPS**: the interface through
+  which it receives the sound or the text of a channel, posts messages and
+  is configured. This is the plugin API proper and does not exist.
+- **Speech to text**: a model run locally is heavy for a sandboxed module;
+  a service reached over HTTPS sends what was said in the channel to a
+  third party. Which one, and who chooses.
+- **Consent.** A chronicler records. The members of the channel must see
+  that it is on, as for the recording row of the feature table.
+- **Who may install and turn on a plugin**, which web sites it may reach
+  (any, or a list the plugin declares and the host approves), and the
+  limits on its memory, processor time and disk.
+- **The state of WASI 0.3 in `wasmtime`** at the time the work starts, to
+  be looked up then.
+
 ## 2. Questions for the project owner
 
 | # | Question | Why it matters |
@@ -576,14 +663,14 @@ A fault that shows only on this renderer is a reason to go back.
 | Q12 | Passkeys: is deriving the key from the passkey acceptable (the key is in the client's memory while unlocked), or must every sign-in be signed inside the passkey, with a system prompt per connection? | Answered 2026-11-11: deriving the key is acceptable (D-28) |
 | Q13 | Passkeys: unlock once per device (the key is then also kept in the OS keystore) or at every start of the client? | Answered 2026-11-11: once per device. The passkey is there so the key is not lost, not for security (D-28) |
 | Q14 | Join password: is it acceptable that what the server stores is enough to join (the stored Argon2id output makes valid proofs), or should the server store only something it can verify with? | Found while writing `parties-identity` (2026-11-13). As specified in [03](03-protocol-v2.md) section 4.2, a stolen server database lets the thief join without cracking the password. Deriving a signing key from the Argon2id output and storing only its public half closes that, at the price of a different proof formula |
-| Q15 | Are six words (66 bits) enough for a person to confirm a server that has no pin yet, or should the client show more? | Found the same day. The words are the only check on a first contact without a join link ([04](04-connection-security.md) section 4); 66 bits is out of reach for most attackers and not for all |
+| Q15 | Are six words (66 bits) enough for a person to confirm a server that has no pin yet, or should the client show more? | Mostly overtaken 2026-12-16 (D-34): the window joins with a join code only, which carries the whole key, so the words are a check only in `partiesctl --server host:port` and for a saved party without a pin. Found the same day. The words are the only check on a first contact without a join link ([04](04-connection-security.md) section 4); 66 bits is out of reach for most attackers and not for all |
 | Q16 | Linking a second key to an account: is the proposed proof acceptable? | [13](13-profiles-access-and-hardware-keys.md) section 6.4 now gives its bytes, marked proposed; the documents had none |
 | Q17 | A party presents another key than the pinned one: may the dialog offer "Trust the new key"? | The Glass frame draws that link; [04](04-connection-security.md) section 4 says the connect path offers no "accept anyway" and re-pinning is a deliberate act on the party's entry. The window was built without the link (2026-11-13). One of the two has to give |
 | Q18 | Which defaults does a new installation get where 1.x and the Glass frames differ: echo cancellation, automatic gain, the input sensitivity, the bitrate of a screen share, start with the system? | Found while writing `parties-store` (2026-11-14). The store follows 1.x where 1.x has the setting (echo cancellation and automatic gain off, sensitivity at -54 dB, 2 Mbit/s for a share) and leaves start-with-system off; the fixture of the window shows other values |
 | Q19 | Does the microphone open on level, as 1.x does, or on the speech probability of the noise suppressor, as [08](08-client-design.md) section 4 proposes? | Found while writing `parties-audio` (2026-11-14). The capture chain gates on level and reports the probability next to it; switching is a change of one condition, but it changes what users are used to |
 | Q20 | Windows builds of libopus: require `clang-cl`? | Found the same day. Built with `cl.exe`, the bundled libopus falls back to one scratch buffer for the whole process and is not thread-safe; `parties-audio` therefore takes a process-wide lock around every libopus call, which costs nothing while one worker uses it. With `CC=clang-cl` the library is built thread-safe and the lock is only a precaution |
 | Q21 | May the tree hold a CC0-1.0 crate? | Found while writing `parties-encdec` (2026-11-14). `rav1d`, the BSD-2-Clause Rust port of dav1d that decodes AV1 in software, depends on `to_method`, which is CC0-1.0; the allow-list of [11](11-quality-and-operations.md) section 4 does not name that licence. The other candidates were worse: the C binding of dav1d does not build with cargo alone, and `rav1d-safe` is AGPL or commercial |
-| Q22 | How does the first owner of a new server get in? | Found while writing the second pass of `parties-server` (2026-11-14). `ClaimOwnership` makes a member the owner, but a new server admits only with a join code, and nobody exists yet to create one: the claimer cannot become a member first. It works today with `[owner] key` in the configuration, with the open or password policy, or for someone who is a member already. Proposal: the claim token the server prints at its first start also admits its bearer once (as a join code would), so "start the server, paste the token" is the whole first run. It needs a credential for it in `Authenticate`. Related: decision D-27. Implemented as proposed (2026-11-14), still awaits the owner's word: `owner_claim_token` in `Authenticate`; a wrong, spent or expired token is refused like a wrong join code and counts toward the same lockout |
+| Q22 | How does the first owner of a new server get in? | Answered 2026-12-16 (D-34): with the join code the server prints at its first start; the claim token below is gone. Found while writing the second pass of `parties-server` (2026-11-14). `ClaimOwnership` makes a member the owner, but a new server admits only with a join code, and nobody exists yet to create one: the claimer cannot become a member first. It works today with `[owner] key` in the configuration, with the open or password policy, or for someone who is a member already. Proposal: the claim token the server prints at its first start also admits its bearer once (as a join code would), so "start the server, paste the token" is the whole first run. It needs a credential for it in `Authenticate`. Related: decision D-27. Implemented as proposed (2026-11-14), still awaits the owner's word: `owner_claim_token` in `Authenticate`; a wrong, spent or expired token is refused like a wrong join code and counts toward the same lockout |
 | Q23 | Answered 2026-12-16 for its first half: `sonora` is accepted (D-32). Open: is AEC3's behaviour in double talk acceptable? | D-32 (2026-11-16). It is what makes the switch "Echo cancellation" do anything; the alternative that keeps the talker untouched (speexdsp) leaves audible echo and needs a C build. Only listening settles it |
 | Q24 | Should the client correct for a microphone and loudspeakers on different clocks? | D-32. Measured on a simulated room: with 100 ppm between them the canceller lets echo through in about one second in four. Not built |
 

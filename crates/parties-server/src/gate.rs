@@ -42,8 +42,7 @@ pub use parties_proto::request::{Area, RequestKind};
 pub const fn is_administrative(kind: RequestKind) -> bool {
     match kind {
         RequestKind::DeleteMessage | RequestKind::PinMessage | RequestKind::UnpinMessage => true,
-        RequestKind::ClaimOwnership
-        | RequestKind::UpdateServerSettings
+        RequestKind::UpdateServerSettings
         | RequestKind::CreateJoinCode
         | RequestKind::RevokeJoinCode => true,
         RequestKind::FetchServerStats => false,
@@ -215,7 +214,6 @@ const READ_CHAT: Permissions = Permissions::VIEW_CHANNEL.union(Permissions::READ
 /// | `UpdateServerSettings` | Server | `ManageServer` | Ceilings of the host |
 /// | `CreateJoinCode` | Server | `CreateJoinCodes` | `ManageJoinCodes` for more than one use; H3, H4 for the roles it grants |
 /// | `RevokeJoinCode` | Server | none for one's own code | `ManageJoinCodes` for someone else's |
-/// | `ClaimOwnership` | Server | none | The token of the claim; a server without an owner |
 /// | `FetchServerStats` | Server | `ManageServer` | |
 /// | `FetchHistory`, `FetchPins` | Channel | `ViewChannel`, `ReadMessageHistory` | |
 /// | `SearchMessages` | Channel when it names one, else server | `ViewChannel`, `ReadMessageHistory` in the channel; none server-wide | Searches only the channels where the member holds both |
@@ -380,7 +378,6 @@ pub fn requirement(body: &Body) -> Requirement {
         }
         Body::CreateJoinCode(_) => server(K::CreateJoinCode, Permissions::CREATE_JOIN_CODES),
         Body::RevokeJoinCode(_) => server(K::RevokeJoinCode, Permissions::EMPTY),
-        Body::ClaimOwnership(_) => server(K::ClaimOwnership, Permissions::EMPTY),
         Body::FetchServerStats(_) => server(K::FetchServerStats, Permissions::MANAGE_SERVER),
 
         Body::FetchHistory(request) => channel(K::FetchHistory, request.channel_id, READ_CHAT),
@@ -460,8 +457,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_catalogue_has_sixty_requests_and_the_bulk_ones_are_never_audited() {
-        assert_eq!(RequestKind::ALL.len(), 60);
+    fn the_catalogue_has_fifty_nine_requests_and_the_bulk_ones_are_never_audited() {
+        assert_eq!(RequestKind::ALL.len(), 59);
         for &kind in RequestKind::ALL {
             if kind.is_bulk() {
                 assert!(!is_administrative(kind), "{}", kind.name());

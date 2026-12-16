@@ -37,18 +37,22 @@
 //!
 //! # Trust
 //!
-//! The key in a server link (`parties://host:port#k=<key>`) is the trust
-//! anchor. Without one, a server must be on record from an earlier run, or
+//! The key in a join code, or in its link (`parties://host:port#k=<key>`),
+//! is the trust anchor: the whole key, and a server that presents another
+//! is refused before anything is sent. Without one, a server must be on
+//! record from an earlier run, or
 //! `--trust-on-first-use` must say that its key is to be trusted; otherwise
 //! the six words of the key are printed and nothing is sent. The table is
 //! in [`connect`].
 //!
 //! # Secrets
 //!
-//! The identity key is read from a file and never printed. A join code, a
-//! join password and the ownership claim token can come from standard
-//! input or from the environment, so that they need not stand in the
-//! process list. The local token of `--local` is read from the server's
+//! The identity key is read from a file and never printed. A join code
+//! and a join password can come from standard input or from the
+//! environment, so that they need not stand in the process list. A join
+//! code names its server too, so `--server` can be left out with it; the
+//! join code a server without an owner prints at its start makes its
+//! bearer the owner. The local token of `--local` is read from the server's
 //! data directory and from nowhere else: no argument and no environment
 //! variable carries it. No error repeats a secret, and none is written
 //! anywhere.
@@ -112,12 +116,11 @@ use std::ffi::OsString;
 use std::io::{BufRead, Read as _, Write};
 use std::path::Path;
 
-use parties_core::OwnerClaimToken;
-use parties_identity::{JoinCode, PublicKey, Zeroizing};
+use parties_identity::{PublicKey, Zeroizing};
 
 pub use crate::cli::{Parsed, UsageError};
-use crate::command::{ClaimToken, JoinSecret, Source};
 pub use crate::command::{Command, Invocation};
+use crate::command::{JoinSecret, Source};
 use crate::connect::{Join, KeystoreFactory};
 pub use crate::error::CtlError;
 use crate::error::{EXIT_OK, EXIT_USAGE};
@@ -126,12 +129,8 @@ use crate::output::Names;
 pub use crate::output::Output;
 
 /// The longest secret read from standard input or from a file, in bytes: a
-/// join code, a password, a claim token.
+/// join code, a password.
 pub const MAX_SECRET_LEN: usize = 4096;
-
-/// The longest file a claim token is looked for in: the server's
-/// `owner-claim.txt` is a few lines.
-pub const MAX_CLAIM_FILE_LEN: usize = 16 * 1024;
 
 /// How long a finished command waits for its session to leave the server.
 /// The leave itself is bounded by
@@ -201,47 +200,31 @@ fn first_line(reader: &mut dyn BufRead, origin: &str) -> Result<Zeroizing<String
     Ok(line)
 }
 
-/// Reads a whole small text that holds a secret.
-fn small_text(reader: &mut dyn std::io::Read, origin: &str) -> Result<Zeroizing<String>, CtlError> {
-    let mut text = Zeroizing::new(String::with_capacity(MAX_CLAIM_FILE_LEN + 1));
-    let limit = u64::try_from(MAX_CLAIM_FILE_LEN + 1).unwrap_or(u64::MAX);
-    reader
-        .take(limit)
-        .read_to_string(&mut text)
-        .map_err(|error| usage(format!("{origin}: {error}")))?;
-    if text.len() > MAX_CLAIM_FILE_LEN {
-        return Err(usage(format!("{origin}: too long")));
-    }
-    Ok(text)
-}
-
 fn open_file(path: &Path) -> Result<std::io::BufReader<std::fs::File>, CtlError> {
     std::fs::File::open(path)
         .map(std::io::BufReader::new)
         .map_err(|error| CtlError::Local(format!("{}: {error}", path.display())))
 }
 
-/// Reads the secrets the command line points at: the join credential, the
-/// claim token, a new join password. Nothing was sent yet.
+/// Reads the secrets the command line points at: the join credential, a
+/// new join password. Nothing was sent yet.
 fn secrets(
     invocation: &Invocation,
     stdin: &mut dyn BufRead,
 ) -> Result<(Option<Join>, Secrets), CtlError> {
     const STDIN: &str = "standard input";
-    let mut join = match &invocation.options.join {
+    let join = match &invocation.options.join {
         None => None,
         Some(JoinSecret::Code(source)) => Some(Join::Code(match source {
             Source::Given(code) => code.clone(),
             Source::Stdin => {
                 let line = first_line(stdin, STDIN)?;
-                JoinCode::parse(line.trim())
-                    .map_err(|error| usage(format!("{STDIN}: not a join code: {error}")))?
+                values::join_code(&line).map_err(|error| usage(format!("{STDIN}: {error}")))?
             }
             Source::File(path) => {
                 let line = first_line(&mut open_file(path)?, &path.display().to_string())?;
-                JoinCode::parse(line.trim()).map_err(|error| {
-                    usage(format!("{}: not a join code: {error}", path.display()))
-                })?
+                values::join_code(&line)
+                    .map_err(|error| usage(format!("{}: {error}", path.display())))?
             }
         })),
         Some(JoinSecret::Password(source)) => Some(Join::Password(match source {
@@ -251,33 +234,12 @@ fn secrets(
         })),
     };
     let mut secrets = Secrets::default();
-    match &invocation.command {
-        Command::OwnerClaim { token } => {
-            let token = match token {
-                Source::Given(token) => token.clone(),
-                Source::Stdin => ClaimToken::find(&small_text(stdin, STDIN)?).ok_or_else(|| {
-                    usage(format!("{STDIN}: no claim token (64 hex digits) in it"))
-                })?,
-                Source::File(path) => {
-                    let origin = path.display().to_string();
-                    ClaimToken::find(&small_text(&mut open_file(path)?, &origin)?).ok_or_else(
-                        || usage(format!("{origin}: no claim token (64 hex digits) in it")),
-                    )?
-                }
-            };
-            join = Some(Join::Claim(OwnerClaimToken::new(*token.expose())));
-            secrets.claim = Some(token);
-        }
-        Command::SettingsPassword { password, .. } => {
-            secrets.new_password = Some(match password {
-                Source::Given(password) => password.clone().into_inner(),
-                Source::Stdin => first_line(stdin, STDIN)?,
-                Source::File(path) => {
-                    first_line(&mut open_file(path)?, &path.display().to_string())?
-                }
-            });
-        }
-        _ => {}
+    if let Command::SettingsPassword { password, .. } = &invocation.command {
+        secrets.new_password = Some(match password {
+            Source::Given(password) => password.clone().into_inner(),
+            Source::Stdin => first_line(stdin, STDIN)?,
+            Source::File(path) => first_line(&mut open_file(path)?, &path.display().to_string())?,
+        });
     }
     Ok((join, secrets))
 }

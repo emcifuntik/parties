@@ -13,7 +13,7 @@
 //!
 //! | Module | Document, section | What it holds |
 //! |---|---|---|
-//! | [`world`] | 06, 5; 02, 5 | [`World`]: the single writer. Admission, the handlers of all sixty requests, events, time |
+//! | [`world`] | 06, 5; 02, 5 | [`World`]: the single writer. Admission, the handlers of all 59 requests, events, time |
 //! | [`gate`] | 05, 7.1 | [`gate::requirement`]: what every request needs, as one exhaustive `match` |
 //! | [`routing`] | 06, 5.3 | [`routing::RoutingTable`]: the immutable snapshot media forwarding reads; [`routing::AddressBans`] for the accept loop |
 //! | [`outcome`] | 06, 5.2 | What a call hands back: events with their recipients, sessions to close, a new routing table, files to delete |
@@ -75,7 +75,7 @@
 //! | An upload stream ended | [`World::upload_completed`], [`World::upload_interrupted`] or [`World::upload_cancelled`] | The attachment for `UploadCompleted`, or an [`outcome::Outcome`] |
 //! | A download stream opened | [`World::download_ticket`] | [`world::DownloadTicket`]: which file, how long, which hash; or the status to refuse with |
 //! | The host moderates | [`World::kick`], [`World::ban`], [`World::unban`], [`World::set_timeout`], [`World::set_server_mute`], [`World::set_server_deafen`] | A result and an [`outcome::Outcome`] |
-//! | The host starts a server without an owner | [`World::issue_owner_claim`] | The token of the claim link |
+//! | The host starts a server without an owner | [`World::issue_owner_code`], then [`World::join_link`] with it | The join code that makes its bearer the owner |
 //! | A login presented the local token of this run from a loopback address ([`local::local_login`]) | [`World::admit_local`] | As [`World::admit`]; the session stands where the owner stands while it lasts |
 //!
 //! An [`outcome::Outcome`] is what the network part acts on:

@@ -8,19 +8,18 @@
 //! server agree, not only that the engine agrees with a script.
 //!
 //! A new server has no owner and admits nobody without a join code. It
-//! starts with an ownership claim, as `parties-server` does at its first
-//! start: the token is in [`RealServer::claim`].
+//! starts with its first join code, as `parties-server` does at its first
+//! start: whoever joins with [`RealServer::first_code`] becomes the owner.
 
 use core::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use parties_core::OwnerClaimToken;
-use parties_identity::{JoinLink, SigningKey};
+use parties_identity::{Host, JoinCode, JoinLink, SigningKey};
 use parties_server::net::limits::NetLimits;
 use parties_server::net::{NetConfig, Server, server_transport, wall_clock};
-use parties_server::settings::WorldConfig;
+use parties_server::settings::{PublicAddress, WorldConfig};
 use parties_server::{Storage, World};
 use parties_transport::CongestionControl;
 
@@ -64,14 +63,15 @@ pub struct RealServer {
     pub server: Server,
     pub address: SocketAddr,
     pub key: Arc<SigningKey>,
-    /// The ownership claim token of a server without an owner.
-    pub claim: Option<[u8; 32]>,
+    /// The secret of the first join code of a server without an owner.
+    pub claim: Option<JoinCode>,
     _dir: TempDir,
 }
 
 impl RealServer {
     /// Starts a new server with the identity key of `seed`: an empty
-    /// world, no owner, and an open ownership claim.
+    /// world, no owner, and its first join code. The public address it
+    /// puts into its join codes is the loopback address it listens on.
     pub fn start(seed: u8) -> Self {
         let dir = TempDir::new("server");
         let key = Arc::new(key(seed));
@@ -84,10 +84,14 @@ impl RealServer {
         {
             storage.migrate().expect("the database migrates");
         }
-        let mut world = World::open(storage, WorldConfig::new(key.public_key()), wall_clock())
-            .expect("the world opens");
-        let (token, _) = world.issue_owner_claim(wall_clock());
-        let claim = Some(token.expect("a claim"));
+        let mut config = WorldConfig::new(key.public_key());
+        config.public_address = Some(PublicAddress {
+            host: Host::parse("127.0.0.1").expect("a host"),
+            port: None,
+        });
+        let mut world = World::open(storage, config, wall_clock()).expect("the world opens");
+        let (secret, _) = world.issue_owner_code(wall_clock());
+        let claim = Some(secret.expect("a first join code"));
         let server = Server::start(
             world,
             Arc::clone(&key),
@@ -97,7 +101,7 @@ impl RealServer {
                 limits: NetLimits::default(),
                 files_dir: dir.path().join("files"),
                 uploads_dir: dir.path().join("tmp"),
-                claim_file: None,
+                owner_code_file: None,
             },
         )
         .expect("the server starts");
@@ -111,21 +115,28 @@ impl RealServer {
         }
     }
 
-    /// The claim token, as a client presents it.
-    pub fn claim_token(&self) -> OwnerClaimToken {
-        OwnerClaimToken::new(self.claim.expect("the server has an open claim"))
+    /// The first join code of the server, whole, as the server prints it
+    /// at its first start: whoever joins with it becomes the owner.
+    pub fn first_code(&self) -> String {
+        self.code_with(self.claim.clone()).to_code().to_string()
     }
 
-    /// A join link to the server, with or without a join code.
-    pub fn link(&self, code: Option<&str>) -> JoinLink {
-        let code = code.map_or_else(String::new, |code| format!("/j/{code}"));
-        format!(
-            "parties://{}{code}#k={}",
-            self.address,
-            self.key.public_key()
+    /// What a join code of this server holds: its address, its key, and
+    /// `secret` if the code lets somebody in.
+    pub fn code_with(&self, secret: Option<JoinCode>) -> JoinLink {
+        JoinLink::new(
+            Host::parse(&self.address.ip().to_string()).expect("a host"),
+            self.address.port(),
+            secret,
+            self.key.public_key(),
         )
-        .parse()
-        .expect("a join link")
+        .expect("a join code")
+    }
+
+    /// What a join code of the server holds, with or without the secret
+    /// that lets somebody in.
+    pub fn link(&self, secret: Option<&str>) -> JoinLink {
+        self.code_with(secret.map(|secret| secret.parse().expect("the secret of a join code")))
     }
 
     /// Stops the server.

@@ -867,13 +867,14 @@ impl LiveCore {
             let shared = Arc::clone(&shared);
             Watch::new(move || shared.typed(draft.with(String::is_empty)))
         };
-        // So is the address field of the join dialog, which the user types
-        // into and the shell puts a link from outside into. lurq runs this
+        // So is the field of the join dialog, which the user types or
+        // pastes a join code into and the shell puts a link from outside
+        // into. lurq runs this
         // whenever the field was written, on the thread that wrote it; it
         // compares two texts and wakes the task that asks about the
         // address.
         let address = {
-            let address = model.join_address_signal();
+            let address = model.join_code_dialog_signal();
             let shared = Arc::clone(&shared);
             Watch::new(move || address.with(|text: &String| shared.address_typed(text)))
         };

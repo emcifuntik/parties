@@ -101,14 +101,15 @@ async fn a_click_reaches_the_server_and_its_answer_reaches_the_elements() {
     let mut window = Window::on(&live.model);
 
     // Home, with no party yet. The join dialog opens from its button.
-    assert!(window.exists("home-add-by-address"));
+    assert!(window.exists("home-join"));
+    assert!(!window.exists("home-add-by-address"));
     assert!(!window.exists("join-continue"));
-    window.click("home-add-by-address");
+    window.click("home-join");
     assert!(window.exists("join-continue"));
-    // The address field is a text input over this signal.
+    // The one field of the dialog is a text input over this signal.
     live.model
-        .join_address_signal()
-        .set(server.link(None).to_uri().as_str().to_owned());
+        .join_code_dialog_signal()
+        .set(server.link(None).to_code().to_string());
     window.pass();
     window.click("join-continue");
 

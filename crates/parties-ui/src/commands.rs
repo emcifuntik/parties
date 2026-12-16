@@ -218,10 +218,10 @@ pub enum Command {
     SendDraft,
     /// Try again to reach a party that is offline.
     RetryParty(PartyId),
-    /// Open the join dialog with the code in Home's join code field.
+    /// Open the join dialog with the code in Home's join code field. A
+    /// join code holds the party's address and key: there is no other way
+    /// to add a party, and none is needed.
     JoinWithCode,
-    /// Open the join dialog to add a party by its address.
-    AddPartyByAddress,
     /// Close the join dialog without joining.
     CancelJoin,
     /// Join with what the dialog holds.
@@ -418,9 +418,10 @@ pub enum AdminCommand {
     RevokeJoinCode(u32),
     /// Copy the join code that was just created.
     CopyNewJoinCode,
-    /// Copy the join link of the code that was just created.
+    /// Copy the code that was just created in its other spelling, the
+    /// `parties://` link: from the dialog of its QR code.
     CopyJoinLink,
-    /// Show that link as a QR code.
+    /// Show the code that was just created as a QR code.
     ShowJoinQr,
     /// Close the panel of the code that was just created. Its full text
     /// is gone after that.

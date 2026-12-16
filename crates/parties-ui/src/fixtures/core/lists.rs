@@ -2,7 +2,8 @@
 //! the party of the design, and where a choice goes.
 
 use crate::model::{
-    JoinPolicy, ListField, OpenList, Prompt, RoleId, RoleKind, ShellState, StorageSettings,
+    JoinPolicy, ListField, NewJoinCode, OpenList, Prompt, RoleId, RoleKind, ShellState,
+    StorageSettings,
 };
 
 const FRAME_RATES: &[&str] = &["15 fps", "30 fps", "60 fps"];
@@ -224,7 +225,7 @@ fn set(state: &mut ShellState, field: ListField, index: usize, label: String) {
         }
         ListField::NewCodeExpires => {
             if let Some(created) = &mut admin.join_codes.created {
-                created.summary = format!("Single use, expires in {label}");
+                created.validity = NewJoinCode::validity_text(1, &format!("within {label}"));
                 created.expires = label;
             }
         }
@@ -240,7 +241,7 @@ fn set(state: &mut ShellState, field: ListField, index: usize, label: String) {
         }
         ListField::PromptCodeExpires => {
             if let Some(Prompt::JoinCode(code)) = &mut state.prompt {
-                code.summary = format!("Single use, expires in {label}");
+                code.validity = NewJoinCode::validity_text(1, &format!("within {label}"));
                 code.expires = label;
             }
         }

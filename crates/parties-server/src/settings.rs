@@ -13,8 +13,8 @@
 
 use core::fmt;
 
-use parties_identity::PublicKey;
 use parties_identity::handshake::{PASSWORD_KEY_LEN, PasswordKdfParams, PasswordKey};
+use parties_identity::{Host, PublicKey};
 use parties_perm::{LimitKind, NewMemberPolicy, Permissions, RoleLimits};
 use parties_proto::v2;
 
@@ -369,6 +369,18 @@ pub fn new_members_from_wire(policy: &v2::NewMemberPolicy) -> Option<NewMemberPo
     })
 }
 
+/// Where people reach the server from outside: what every join code of the
+/// server carries (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md`
+/// section 5.2). The host configures it; the server cannot know it, since
+/// the address it listens on is seldom the address others reach it at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PublicAddress {
+    /// `[public] address`: an IPv4 address, an IPv6 address or a host name.
+    pub host: Host,
+    /// `[public] port`; `None` for the port the server listens on.
+    pub port: Option<u16>,
+}
+
 /// What the host fixes before the server opens its database
 /// (`docs/rust-rewrite/06-server-design.md` section 8, the bootstrap file).
 /// No request changes any of it.
@@ -397,6 +409,10 @@ pub struct WorldConfig {
     pub listen_addresses: Vec<String>,
     /// `[listen] port`. Shown read-only on the statistics page.
     pub port: u16,
+    /// `[public]`: the address join codes carry. Without it the server
+    /// makes no join codes: a code that does not say where the server is
+    /// would be of no use to the person it is handed to.
+    pub public_address: Option<PublicAddress>,
     /// Which defaults a new database starts with
     /// (`docs/rust-rewrite/05-permissions-and-roles.md` section 9).
     pub preset: parties_perm::Preset,
@@ -415,6 +431,7 @@ impl WorldConfig {
             max_file_storage: 0,
             listen_addresses: Vec::new(),
             port: parties_proto::version::DEFAULT_PORT,
+            public_address: None,
             preset: parties_perm::Preset::Friends,
         }
     }
@@ -428,6 +445,14 @@ impl WorldConfig {
             max_connections: self.max_sessions,
             max_unauthenticated: self.max_unauthenticated,
             max_file_storage: self.max_file_storage,
+            public_address: self
+                .public_address
+                .as_ref()
+                .map_or_else(String::new, |public| public.host.to_string()),
+            public_port: self
+                .public_address
+                .as_ref()
+                .map_or(0, |public| u32::from(public.port.unwrap_or(self.port))),
         }
     }
 }

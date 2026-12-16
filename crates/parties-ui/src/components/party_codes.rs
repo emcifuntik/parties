@@ -324,8 +324,15 @@ fn code_box(tokens: &Tokens, id: &'static str, height: f32) -> Column {
     )
 }
 
-/// The code in full, its link, and what it was created with. Closing the
-/// panel is the last time the code is seen.
+/// A line of the new code in its box, and the room above and below the
+/// lines.
+const CODE_LINE: f32 = 18.0;
+const CODE_BOX_PADDING: f32 = 14.0;
+
+/// The code in full and what it was created with. The code holds the
+/// party's address and key, so it is all there is to hand over; the QR
+/// code holds the same. Closing the panel is the last time the code is
+/// seen.
 fn new_code_panel(
     tokens: &Tokens,
     model: &ShellModel,
@@ -333,7 +340,21 @@ fn new_code_panel(
     roles: &Roles,
 ) -> Stack {
     let hover = tokens.control_hover.fill;
-    let (link_head, link_tail) = created.link_lines();
+    let lines = created.lines();
+    let code_box_height = lines.len() as f32 * CODE_LINE + 2.0 * CODE_BOX_PADDING;
+    let mut shown = Column::new()
+        .id("new-code-text")
+        .align_items(Alignment::Center);
+    for (index, line) in lines.iter().enumerate() {
+        shown = shown.child(
+            Row::new()
+                .height(CODE_LINE)
+                .align_items(Alignment::Center)
+                .child(
+                    text(TextRole::Code, tokens.text, line).id(format!("new-code-line-{index}")),
+                ),
+        );
+    }
 
     let role: Row = {
         let mut field = surfaced!(
@@ -403,7 +424,7 @@ fn new_code_panel(
             paragraph(
                 TextRole::Caption,
                 tokens.text_secondary,
-                "Send it to the person privately. The full code is shown only once.",
+                "Send it to the person privately. It holds the party's address and key, and is shown only once.",
             )
             .width(FILL)
             .height(32.0),
@@ -411,12 +432,10 @@ fn new_code_panel(
         )
         .gap(21.0)
         .push(
-            code_box(tokens, "new-code-box", 56.0)
+            code_box(tokens, "new-code-box", code_box_height)
                 .align_items(Alignment::Center)
-                .child(
-                    text(TextRole::CodeLarge, tokens.text, &created.grouped()).id("new-code-text"),
-                ),
-            56.0,
+                .child(shown),
+            code_box_height,
         )
         .gap(10.0)
         .push(
@@ -435,38 +454,23 @@ fn new_code_panel(
                 .child(text(TextRole::LabelStrong, tokens.on_accent, "Copy code")),
             40.0,
         )
-        .gap(20.0)
-        .push(field_label(tokens, "Join link"), 16.0)
-        .gap(9.0)
-        .push(
-            code_box(tokens, "new-code-link", 56.0)
-                .spacing(2.0)
-                .child(text(TextRole::Code, tokens.text_body, &link_head))
-                .child(text(TextRole::Code, tokens.text_body, &link_tail)),
-            56.0,
-        )
         .gap(8.0)
         .push(
+            // The QR code, where it was: the same code as a picture.
             Row::new()
                 .width(FILL)
                 .height(40.0)
                 .spacing(8.0)
+                .align_items(Alignment::Center)
                 .child(
-                    surfaced!(
-                        Row::new()
-                            .id("new-code-copy-link")
-                            .flex(1.0)
-                            .height(40.0)
-                            .spacing(8.0)
-                            .align_items(Alignment::Center)
-                            .justify(Justify::Center)
-                            .cursor(CursorIcon::Pointer)
-                            .hovered(move |style| style.background(hover))
-                            .on_click(model.admin(AdminCommand::CopyJoinLink)),
-                        tokens.control
-                    )
-                    .child(icon(Icon::Link, 14.0, tokens.text))
-                    .child(text(TextRole::Label, tokens.text, "Copy link")),
+                    Row::new().flex(1.0).child(
+                        text(
+                            TextRole::Caption,
+                            tokens.text_muted,
+                            "Or show it as a QR code to scan.",
+                        )
+                        .id("new-code-qr-hint"),
+                    ),
                 )
                 .child(surfaced!(
                     icon_button(
@@ -548,7 +552,10 @@ fn new_code_panel(
                 .spacing(8.0)
                 .align_items(Alignment::Center)
                 .child(icon(Icon::Clock, 13.0, tokens.text_muted))
-                .child(text(TextRole::Caption, tokens.text_muted, &created.summary)),
+                .child(
+                    text(TextRole::Caption, tokens.text_muted, &created.validity)
+                        .id("new-code-validity"),
+                ),
             16.0,
         );
 

@@ -125,7 +125,7 @@ use parties_core::{
     SearchQuery, SessionHandle, SessionId, SessionState, ShareKind as VideoKind, TransferId,
     TrustPrompt, Update, VideoDiagnostics, VideoError, VideoFrames,
 };
-use parties_identity::{PhraseV2, PublicKey, import_phrase};
+use parties_identity::{PhraseV2, import_phrase};
 use parties_proto::bytes::Bytes;
 use parties_proto::v2;
 use parties_store::{IdentitySecret, NewKey, Store, StoreError};
@@ -159,7 +159,7 @@ use super::source::{
     AudioData, ClientData, Pictures, Previews, SessionKey, SessionRead, SessionSource, Sources,
     UploadPictures, VideoData, party_id, reach_of, sessions_of,
 };
-use super::target::{link_code, server_ref};
+use super::target::server_ref;
 use super::text;
 use super::video::{FreezeBook, Look, PictureCounters, Surface, UndecodableBook};
 use super::view::{Owned, ViewState};
@@ -747,7 +747,7 @@ impl Shared {
                 // of the two the shell did first: the word stands for
                 // as long as the field holds that text.
                 if let Some(dialog) = &mut core.view.join {
-                    link.clone_into(&mut dialog.address);
+                    link.clone_into(&mut dialog.code);
                     core.view.join_unasked = Some(link.trim().to_owned());
                 }
                 Vec::new()
@@ -1359,9 +1359,9 @@ impl Shared {
         let now = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX - 1) + 1;
         self.address_at.store(now, Ordering::Release);
         self.address_dirty.store(true, Ordering::Release);
-        if link_code(text).is_some() {
-            self.link_arrived.store(true, Ordering::Release);
-        }
+        // What the new text holds is said at once, by a turn that sends
+        // nothing: only asking the party waits for the field to be still.
+        self.link_arrived.store(true, Ordering::Release);
         self.address_changed.notify_one();
     }
 
@@ -1974,10 +1974,7 @@ impl Shared {
                     }
                     Err(text) => Connected::Failed(text),
                 };
-                Some(Outcome::Join {
-                    result,
-                    accepted_key: target.accepted_key,
-                })
+                Some(Outcome::Join { result })
             }
             Effect::AnswerTrust { accept, remember } => {
                 let pending = lock(&self.trust).take();
@@ -1987,22 +1984,17 @@ impl Shared {
                             "The party is not waiting for an answer any more. Try again."
                                 .to_owned(),
                         ),
-                        accepted_key: None,
                     });
                 };
                 if !accept {
                     prompt.reject();
                     return None;
                 }
-                let key: PublicKey = *prompt.server_key();
                 let result = prompt.accept(remember).await.map(Connect::Connected);
                 let result = self.connected(model, result, party).await;
                 Some(match party {
                     Some(party) => Outcome::Connect { party, result },
-                    None => Outcome::Join {
-                        result,
-                        accepted_key: Some(key),
-                    },
+                    None => Outcome::Join { result },
                 })
             }
             Effect::Reconnect { session } => {
@@ -2740,7 +2732,7 @@ pub(super) async fn keep_lookup(shared: Arc<Shared>, model: ShellModel) {
         if *stopped.borrow() {
             break;
         }
-        // A join link with a code fills the boxes of the code at once: a
+        // What a new text in the field holds is read from it at once: a
         // turn, and no query.
         if shared.link_arrived.swap(false, Ordering::AcqRel) {
             shared.background(&model, Input::Refresh);

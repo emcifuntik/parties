@@ -12,7 +12,7 @@
 
 mod common;
 
-use common::{Client, Harness, Login, OWNER_SEED, SECOND, code, rule};
+use common::{Client, Harness, Login, OWNER_SEED, SECOND, rule};
 use parties_perm::Permissions;
 use parties_proto::codes::CloseCode;
 use parties_proto::v2::{self, HierarchyRule, StatusCode, client_frame::Body, response::Payload};
@@ -287,15 +287,13 @@ fn the_owner_is_out_of_reach_of_a_local_session_and_stays_the_owner() {
     }
     assert!(harness.durable().members.contains_key(&owner.user));
 
-    // The ownership is not the local session's to take: the claim needs
-    // its token, and a server with an owner has none.
-    let response = harness.request(
-        operator,
-        Body::ClaimOwnership(v2::ClaimOwnership {
-            token: vec![0_u8; 32].into(),
-        }),
+    // The ownership is not the local session's to take: no request makes
+    // an owner, and a server with an owner has no join code that does.
+    let (issued, _) = harness.world.issue_owner_code(harness.now);
+    assert_eq!(
+        issued,
+        Err(parties_server::world::HostError::FailedPrecondition)
     );
-    assert_ne!(code(&response), StatusCode::Ok);
     assert_eq!(harness.durable().owner, Some(owner.user));
     assert_eq!(harness.mirror(operator).owner, owner.user.0);
 
@@ -375,31 +373,32 @@ fn a_ban_a_level_and_the_member_limit_do_not_refuse_a_local_login() {
 
 #[test]
 fn a_local_login_brings_no_other_credential_with_it() {
-    // A server without an owner and with an open claim.
+    // A server without an owner, with the join code that makes one.
     let mut harness = Harness::with(parties_server::settings::WorldConfig::new(
         common::public_key(200),
     ));
-    let (token, outcome) = harness.world.issue_owner_claim(harness.now);
-    harness.absorb(outcome);
-    let token = token.expect("a claim");
-    assert!(harness.world.owner_claim_is_open(&token, harness.now));
+    let shown = harness.issue_owner_code();
+    let secret = shown.parse().expect("a secret");
+    assert!(harness.world.owner_code_is_open(&secret));
 
-    // A local session is not an owner, and it spends no claim.
+    // A local session is not an owner, and it spends no join code: the
+    // local token is its credential, and it brings no other, whatever the
+    // login says besides.
     let operator = harness
-        .login_local(OPERATOR, &local("Operator"))
+        .login_local(OPERATOR, &local("Operator").with_code(&shown))
         .expect("admitted");
     assert_eq!(harness.durable().owner, None);
-    assert!(harness.world.owner_claim_is_open(&token, harness.now));
+    assert!(harness.world.owner_code_is_open(&secret));
     assert_eq!(harness.mirror(operator).owner, 0);
     // It manages the server all the same, which is what it is for.
     harness.ok(operator, create_channel("ops"));
-    // The claim is still what makes an owner: with its token, by request.
+    // The join code is still what makes an owner: presented by a login of
+    // its own, once the local session is over.
     harness.advance(SECOND);
-    harness.ok(
-        operator,
-        Body::ClaimOwnership(v2::ClaimOwnership {
-            token: token.to_vec().into(),
-        }),
-    );
+    harness.disconnect(operator);
+    let owner = harness
+        .login(OPERATOR, &local("Operator").with_code(&shown))
+        .expect("the owner's join code admits");
+    assert_eq!(owner.user, operator.user);
     assert_eq!(harness.durable().owner, Some(operator.user));
 }

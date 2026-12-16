@@ -20,8 +20,20 @@ pub const ROLE_EVERYONE: RoleId = RoleId(5);
 /// The fingerprint of the party's key, in its short form.
 pub(crate) const FIXTURE_PARTY_FINGERPRINT: &str = "71:08:BB:6E:20:91:4F:3A";
 
-/// The code the Join codes frame shows as just created.
+/// The secret of the code the Join codes frame shows as just created: the
+/// part of a join code the party keeps a hash of, and whose first half a
+/// row of the list shows.
 pub(crate) const FIXTURE_NEW_CODE: &str = "K7QMD4XR2P";
+
+/// That code, whole: the address of the fixture party, its key and the
+/// secret. A real code, so that every reader of codes takes it.
+pub(crate) const FIXTURE_NEW_CODE_WHOLE: &str = "1M8K90C79S8HE063SC95748RF7H6FF8T9VG5DRQY58WVECK68A17TVC2TJBP4B6PRABZWY171TN46TR1Y23BDWYBENEK7G";
+
+/// The key of the fixture party, as a link writes it.
+pub(crate) const FIXTURE_PARTY_KEY: &str = "4v4qObcyZkKCfW2C1JdiLNbCl_54Jw6qQ2sB8Ia288s";
+
+/// Where the secret stands in the symbols of [`FIXTURE_NEW_CODE_WHOLE`].
+const WHOLE_CODE_SECRET_AT: usize = 27;
 
 /// The settings of Night Shift with nothing open and nothing unsaved.
 pub(crate) fn party_admin(pictures: &Pictures) -> PartyAdmin {
@@ -60,22 +72,28 @@ pub(crate) fn party_admin(pictures: &Pictures) -> PartyAdmin {
     }
 }
 
-/// The code the Join codes frame shows right after it was created.
-pub(crate) fn new_join_code(id: u32, role: RoleId, code: &str) -> NewJoinCode {
-    let mut created = NewJoinCode {
+/// The code the Join codes frame shows right after it was created, for
+/// the secret `secret`. The code of the frame is a real one; any other is
+/// made up to look like one, with its secret where the eye expects a
+/// difference.
+pub(crate) fn new_join_code(id: u32, role: RoleId, secret: &str) -> NewJoinCode {
+    let code = if secret == FIXTURE_NEW_CODE {
+        FIXTURE_NEW_CODE_WHOLE.to_owned()
+    } else {
+        let (head, rest) = FIXTURE_NEW_CODE_WHOLE.split_at(WHOLE_CODE_SECRET_AT);
+        let tail = rest.get(secret.len()..).unwrap_or_default();
+        format!("{head}{secret}{tail}")
+    };
+    let (first, second) = secret.split_at(secret.len() / 2);
+    NewJoinCode {
         id,
-        code: code.to_owned(),
-        link: String::new(),
+        code,
+        link: format!("parties://{FIXTURE_PARTY_ADDRESS}/j/{first}-{second}#k={FIXTURE_PARTY_KEY}"),
         role,
         expires: "24 hours".to_owned(),
         note: "For Nadia".to_owned(),
-        summary: "Single use, expires 11 Nov 2026 21:40".to_owned(),
-    };
-    created.link = format!(
-        "parties://{FIXTURE_PARTY_ADDRESS}/j/{}#k={FIXTURE_PARTY_FINGERPRINT}",
-        created.grouped()
-    );
-    created
+        validity: NewJoinCode::validity_text(1, "until 11 Nov 2026 21:40"),
+    }
 }
 
 fn holder(pictures: &Pictures, user: u64, name: &str) -> RoleHolder {

@@ -6,7 +6,10 @@
 
 mod common;
 
-use common::{Harness, Login, OWNER_SEED, SECOND, code, exporter, kdf_params, public_key, rule};
+use common::{
+    Harness, Login, OWNER_SEED, SECOND, code, exporter, kdf_params, public_key, rule, secret_of,
+    whole_code,
+};
 use parties_identity::handshake::PasswordKey;
 use parties_identity::level::identity_level;
 use parties_perm::{Permissions, Timestamp};
@@ -290,7 +293,11 @@ fn a_single_use_join_code_admits_exactly_one_new_identity() {
     let mut harness = Harness::new();
     let owner = harness.join(OWNER_SEED, "Owner");
     let mark = harness.mark(owner);
-    let (record, text) = harness.create_code(owner, single_use("for Ada"));
+    let (record, whole) = harness.create_code(owner, single_use("for Ada"));
+    // The answer is the whole code; a login sends its secret alone.
+    assert_eq!(whole.len(), 94, "a name of 17 characters and a secret");
+    assert_eq!(whole_code(&whole).host().to_string(), common::PUBLIC_HOST);
+    let text = secret_of(&whole);
     assert_eq!(text.len(), 10, "ten symbols, without the separator");
     assert_eq!(record.max_uses, 1);
     assert_eq!(record.state, v2::JoinCodeState::Active as i32);
@@ -306,7 +313,7 @@ fn a_single_use_join_code_admits_exactly_one_new_identity() {
         .expect("the code");
     assert!(!stored.code_hash.iter().all(|byte| *byte == 0));
     assert!(
-        !format!("{stored:?}").contains(&text),
+        !format!("{stored:?}").contains(&text) && !format!("{stored:?}").contains(&whole),
         "the code is nowhere in the record"
     );
 

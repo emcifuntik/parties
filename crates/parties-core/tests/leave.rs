@@ -53,7 +53,7 @@ async fn a_leave_is_answered_and_the_session_is_gone_on_the_server_when_disconne
     let reference = ServerRef::link(&server.link(None))
         .expect("a link")
         .with_display_name("Owner")
-        .with_owner_claim(server.claim_token());
+        .with_join_code(server.owner_code());
     let session = connect(&owner, reference).await.expect("the claim admits");
     let wire = owner.state(session).server_session_id;
     assert!(on_server(&server, wire).await);
@@ -145,7 +145,7 @@ async fn closing_the_engine_leaves_every_server() {
     let reference = ServerRef::link(&server.link(None))
         .expect("a link")
         .with_display_name("Owner")
-        .with_owner_claim(server.claim_token());
+        .with_join_code(server.owner_code());
     let session = connect(&owner, reference).await.expect("the claim admits");
     let wire = owner.state(session).server_session_id;
 

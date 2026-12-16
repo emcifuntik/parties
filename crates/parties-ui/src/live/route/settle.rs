@@ -4,7 +4,7 @@
 use core::time::Duration;
 
 use parties_core::{ConnectionState, DisconnectReason, KeyChange, RequestError, VideoError};
-use parties_identity::{JoinCode, JoinLink};
+use parties_identity::JoinLink;
 use parties_perm::Permissions;
 use parties_proto::v2::{self, ChannelKind, overwrite::Target};
 
@@ -18,8 +18,8 @@ use super::super::text;
 use super::super::view::{JoinLine, PartyPages, ViewState};
 use super::{ask, chat, lookup, show_party, stream_on_show, video};
 use crate::model::{
-    AdminChannel, ChannelId, JoinDialog, JoinServer, NewJoinCode, Onboarding, PartyId, Prompt,
-    Role, RoleId, RoleKind, RoomId, TrustDialog, TrustKind, View,
+    AdminChannel, ChannelId, JoinDialog, JoinHolds, JoinServer, NewJoinCode, Onboarding, PartyId,
+    Prompt, Role, RoleId, RoleKind, RoomId, TrustDialog, TrustKind, View,
 };
 
 /// The first page of a list.
@@ -33,7 +33,10 @@ const fn first_page(kind: PageKind) -> Page {
 }
 
 /// A join code right after it was created, as the window shows it this
-/// once.
+/// once. The party answers with the whole code: its address as its host
+/// configured it, its key and the secret. A code that is none, or that
+/// names another key than the party of the session has, is not shown: it
+/// would lead a new person somewhere else.
 fn new_code(
     data: &PartyData,
     pages: &mut PartyPages,
@@ -41,28 +44,14 @@ fn new_code(
     now_ms: i64,
 ) -> Option<NewJoinCode> {
     let record = result.join_code.as_ref()?;
-    let link = JoinCode::parse(&result.code)
+    let whole = JoinLink::parse_code(&result.code)
         .ok()
-        .and_then(|code| {
-            JoinLink::new(
-                data.address.host().clone(),
-                data.address.port(),
-                Some(code),
-                data.server_key,
-            )
-            .ok()
-        })
-        .map(|link| link.to_uri().as_str().to_owned())
-        .unwrap_or_default();
+        .filter(|code| *code.server_key() == data.server_key && code.join_code().is_some())?;
     let expires_ms = i64::try_from(record.expires_at_ms).unwrap_or(i64::MAX);
-    let uses = match record.max_uses {
-        0 | 1 => "Single use".to_owned(),
-        uses => format!("{uses} uses"),
-    };
     Some(NewJoinCode {
         id: pages.handles.of(record.id),
-        code: result.code.clone(),
-        link,
+        code: whole.to_code_compact().as_str().to_owned(),
+        link: whole.to_uri().as_str().to_owned(),
         role: RoleId(
             record
                 .role_ids
@@ -77,11 +66,14 @@ fn new_code(
             String::new()
         },
         note: record.label.clone(),
-        summary: if record.expires_at_ms == 0 {
-            uses
-        } else {
-            format!("{uses}, expires {}", text::date_time(expires_ms))
-        },
+        validity: NewJoinCode::validity_text(
+            record.max_uses,
+            &if record.expires_at_ms == 0 {
+                String::new()
+            } else {
+                format!("until {}", text::date_time(expires_ms))
+            },
+        ),
     })
 }
 
@@ -286,25 +278,20 @@ fn key_changed(name: String, address: String, change: &KeyChange) -> TrustDialog
     }
 }
 
-/// The join dialog as it was, or as it is.
+/// The join dialog as it is; one for nothing when it is gone.
 fn join_dialog(view: &mut ViewState, sources: &Sources) -> JoinDialog {
-    view.join_stash
-        .take()
-        .or_else(|| view.join.take())
-        .unwrap_or_else(|| JoinDialog {
-            address: String::new(),
-            server: JoinServer::Unknown,
-            code: String::new(),
-            name: sources.client.settings.account.display_name.clone(),
-            error: None,
-        })
+    view.join.take().unwrap_or_else(|| JoinDialog {
+        code: String::new(),
+        holds: JoinHolds::Nothing,
+        server: JoinServer::Unknown,
+        name: sources.client.settings.account.display_name.clone(),
+        error: None,
+    })
 }
 
 /// The window enters a party that has just connected.
 fn enter(view: &mut ViewState, party: Option<u64>) {
     view.join = None;
-    view.join_stash = None;
-    view.accepted_key = None;
     view.trust = None;
     view.home_join_code.clear();
     if let Some(party) = party {
@@ -314,15 +301,17 @@ fn enter(view: &mut ViewState, party: Option<u64>) {
     }
 }
 
-/// A connect of the join dialog, or the answer to its trust prompt, ended.
-fn joined(
-    view: &mut ViewState,
-    sources: &Sources,
-    result: Connected,
-    accepted_key: Option<parties_identity::PublicKey>,
-) -> Vec<Effect> {
-    // The claim went with this connect and with no other.
-    let claimed = core::mem::take(&mut view.claiming);
+/// What the join dialog says when the server at the address of a join code
+/// presents another key than the code names. Nothing was sent to it.
+pub const OTHER_KEY: &str =
+    "The server at this address has another key than this join code names. Nothing was sent to it.";
+
+/// What the join dialog says when a server asks the user to trust a key,
+/// which a join code never leaves open.
+const NO_KEY_TO_CHECK: &str = "This party could not be checked against the key of the join code.";
+
+/// A connect of the join dialog ended.
+fn joined(view: &mut ViewState, sources: &Sources, result: Connected) -> Vec<Effect> {
     if !core::mem::take(&mut view.joining) {
         // The user closed the dialog while the connect was under way: no
         // dialog opens for it, and the window does not jump into a party.
@@ -335,86 +324,72 @@ fn joined(
             _ => Vec::new(),
         };
     }
+    // Why the attempt failed, when it did: the line is the dialog's again.
+    let failed = |view: &mut ViewState, text: String| {
+        let mut dialog = join_dialog(view, sources);
+        dialog.server = JoinServer::Unknown;
+        // The line was the connect's, and it is gone: the party is asked
+        // about anew.
+        view.join_line = None;
+        view.join_asks = view.join_asks.wrapping_add(1);
+        dialog.error = Some(text);
+        view.trust = None;
+        view.join = Some(dialog);
+    };
     match result {
         Connected::Session { party } => enter(view, party),
-        Connected::TrustNeeded {
-            words,
-            address,
-            name,
-        } => {
-            // The check of the key follows the join dialog; the two are
-            // never open together. The user still waits: for their own
-            // answer now.
-            view.joining = true;
-            view.join_stash = view.join.take();
-            view.trust = Some(TrustDialog {
-                party_name: if name.is_empty() {
-                    address.clone()
-                } else {
-                    name
-                },
-                address,
-                kind: TrustKind::FirstContact {
-                    fingerprint: words,
-                    matches_link: false,
-                    remember: true,
-                },
-            });
+        // A join code names the key the server must present, so nobody is
+        // asked to trust one: the engine has no such question for a code.
+        // Should one come all the same, the key is turned down.
+        Connected::TrustNeeded { .. } => {
+            failed(view, NO_KEY_TO_CHECK.to_owned());
+            return vec![Effect::AnswerTrust {
+                accept: false,
+                remember: false,
+            }];
         }
+        // The key of the code is not the key of whoever answers at its
+        // address: the user is told that it is the key, and that nothing
+        // was sent. No dialog offers to trust the other key.
+        Connected::KeyChanged(change) if change.came_with_the_code() => {
+            failed(view, OTHER_KEY.to_owned());
+        }
+        // The party is one of the list, the code names the key the client
+        // has pinned for it, and the server presents another: the key of
+        // a saved party changed.
         Connected::KeyChanged(change) => {
             let dialog = join_dialog(view, sources);
-            view.trust = Some(key_changed(
-                dialog.address.trim().to_owned(),
-                dialog.address.trim().to_owned(),
-                &change,
-            ));
+            let address = match &dialog.holds {
+                JoinHolds::Party { address, .. } => address.clone(),
+                _ => String::new(),
+            };
+            view.trust = Some(key_changed(address.clone(), address, &change));
         }
-        Connected::JoinRequired { server_key, name } => {
+        Connected::JoinRequired { name, .. } => {
             let mut dialog = join_dialog(view, sources);
-            let had_code = !JoinDialog::code_characters(&dialog.code).is_empty();
+            let admits = matches!(dialog.holds, JoinHolds::Party { admits: true, .. });
             dialog.server = JoinServer::Found {
                 name,
                 // The party did not say how many are there.
                 online: None,
-                needs_code: true,
-                // A connect gets this far only with a party whose key was
-                // checked: the one of the link, the pin, or the one the
-                // user accepted.
-                verified: true,
+                needs_code: !admits,
             };
             // The party said so itself, signed in the handshake: it is not
-            // asked about again while the address stays.
+            // asked about again while the code stays.
             view.join_line = Some(JoinLine {
-                address: dialog.address.trim().to_owned(),
+                address: dialog.code.trim().to_owned(),
                 from_connect: true,
             });
-            dialog.error = Some(if claimed {
-                // A wrong, a used and an expired token are one refusal.
-                "This claim token was not accepted: it is wrong, used or has expired.".to_owned()
-            } else if had_code {
+            dialog.error = Some(if admits {
+                // A wrong, a used and an expired code are one refusal.
                 "This code was already used or has expired.".to_owned()
             } else {
-                "This party needs a join code.".to_owned()
+                "This party needs a join code that admits you.".to_owned()
             });
-            // The key was accepted on the way here: the next attempt does
-            // not ask about it again.
-            if accepted_key == Some(server_key) {
-                view.accepted_key = accepted_key;
-            }
             view.trust = None;
             view.join = Some(dialog);
         }
-        Connected::Failed(text) => {
-            let mut dialog = join_dialog(view, sources);
-            dialog.server = JoinServer::Unknown;
-            // The line was the connect's, and it is gone: the address is
-            // asked about anew.
-            view.join_line = None;
-            view.join_asks = view.join_asks.wrapping_add(1);
-            dialog.error = Some(text);
-            view.trust = None;
-            view.join = Some(dialog);
-        }
+        Connected::Failed(text) => failed(view, text),
     }
     Vec::new()
 }
@@ -486,10 +461,7 @@ pub fn settle(
             connected(view, sources, party, result, now_ms);
             Vec::new()
         }
-        Outcome::Join {
-            result,
-            accepted_key,
-        } => joined(view, sources, result, accepted_key),
+        Outcome::Join { result } => joined(view, sources, result),
         Outcome::Request {
             party,
             doing,
@@ -499,6 +471,16 @@ pub fn settle(
             Ok(answer) => answered(view, sources, party, then, answer, now_ms),
             // A page that only refreshes what it shows says nothing.
             Err(_) if then == Then::KeepStats => Vec::new(),
+            // A party makes join codes only once its host told it the
+            // address people reach it at. The status says that the party
+            // cannot, and of the things a member can run into this is the
+            // one: the sentence names it, and what the host has to do.
+            Err(RequestError::FailedPrecondition { .. })
+                if matches!(then, Then::ShowCodeInPrompt | Then::ShowCodeOnPage) =>
+            {
+                view.failed(text::NO_JOIN_CODES.to_owned(), now_ms);
+                Vec::new()
+            }
             Err(error) => {
                 view.failed(text::refused(&doing, &error), now_ms);
                 Vec::new()

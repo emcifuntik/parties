@@ -323,7 +323,7 @@ fn the_join_codes_page_chooses_its_defaults_and_what_a_new_code_gives() {
     let after = created(&shell);
     assert_eq!(lifetime, "7 days");
     assert_eq!(after.expires, lifetime);
-    assert_eq!(after.summary, "Single use, expires in 7 days");
+    assert_eq!(after.validity, "Works once, within 7 days.");
 }
 
 #[test]

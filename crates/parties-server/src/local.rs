@@ -27,7 +27,7 @@
 //! and from whatever address, is decided by [`local_login`] and by nothing
 //! else: it gets a local session or a refusal, and is never looked at as
 //! the ordinary login of its key. A token in any other field is not a local
-//! token: in `owner_claim_token` it is a wrong claim token.
+//! token: in `join_code` it is a wrong join code.
 
 use core::fmt;
 use core::net::{IpAddr, SocketAddr};
@@ -100,7 +100,7 @@ impl fmt::Debug for LocalToken {
 }
 
 /// The form a token is compared in: SHA-256 over a domain label, a zero
-/// byte and the token, as the claim token and the join codes are kept.
+/// byte and the token, as the join codes are kept.
 fn token_hash(token: &[u8]) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(HASH_LABEL);
@@ -463,8 +463,6 @@ mod tests {
         let empty = login(JoinCredential::LocalToken(Vec::new().into()));
         assert_eq!(presented(&empty), Some(&[][..]));
         // The same bytes in another field are not a local token.
-        let as_claim = login(JoinCredential::OwnerClaimToken(vec![7; 32].into()));
-        assert_eq!(presented(&as_claim), None);
         let as_code = login(JoinCredential::JoinCode("7KQ2M9X01T".to_owned()));
         assert_eq!(presented(&as_code), None);
         assert_eq!(presented(&v2::Authenticate::default()), None);

@@ -669,7 +669,8 @@ fn card_button(surface: Surface, label: &str, label_color: Color) -> Row {
     .child(text(TextRole::LabelStrong, label_color, label))
 }
 
-/// "Add a party": the join code field and the two ways in.
+/// "Add a party": the join code field and the one way in. A join code
+/// holds the party's address and key, so there is nothing else to ask.
 fn add_party_card(tokens: &Tokens, model: &ShellModel) -> Stack {
     let field = surfaced!(
         Row::new()
@@ -689,11 +690,10 @@ fn add_party_card(tokens: &Tokens, model: &ShellModel) -> Stack {
             tokens.text_faint,
             model.join_code_signal(),
         )
-        .placeholder("K7QMD-4XR2P")
+        .placeholder("Paste a join code")
         .flex(1.0),
     );
 
-    let hover = tokens.control_hover.fill;
     let content = Column::new()
         .width(FILL)
         .padding(CARD_PADDING)
@@ -703,7 +703,7 @@ fn add_party_card(tokens: &Tokens, model: &ShellModel) -> Stack {
             paragraph(
                 TextRole::Detail,
                 tokens.text_muted,
-                "Join codes are single-use. Ask someone in the party to create one for you.",
+                "A join code holds the party's address and key. Ask a member to create one for you.",
             )
             .width(FILL),
         )
@@ -720,12 +720,6 @@ fn add_party_card(tokens: &Tokens, model: &ShellModel) -> Stack {
                     card_button(tokens.send, "Join with a code", tokens.on_accent)
                         .id("home-join")
                         .on_click(model.command(Command::JoinWithCode)),
-                )
-                .child(
-                    card_button(tokens.control, "Add by address", tokens.text)
-                        .id("home-add-by-address")
-                        .hovered(move |style| style.background(hover))
-                        .on_click(model.command(Command::AddPartyByAddress)),
                 ),
         );
     glass(&tokens.panel, content)

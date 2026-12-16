@@ -488,7 +488,6 @@ const REQUESTS: &[&str] = &[
     "update_server_settings",
     "create_join_code",
     "revoke_join_code",
-    "claim_ownership",
     "fetch_server_stats",
     // Chat
     "send_message",

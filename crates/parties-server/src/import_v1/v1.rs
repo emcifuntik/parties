@@ -175,8 +175,9 @@ pub struct Config {
     pub server_password: String,
     /// `[server] max_clients`.
     pub max_clients: i64,
-    /// `[identity] root_fingerprints`: whoever has one of these fingerprints
-    /// was made Owner at their next login.
+    /// `[identity] root_fingerprints`: whoever signed in with a key that
+    /// has one of these fingerprints (`SHA-256(public key)`, 32 bytes as
+    /// colon-separated hex) was made Owner at that login.
     pub root_fingerprints: Vec<String>,
     /// `[voice] max_users_per_channel`: the limit of a voice channel that
     /// sets none of its own.
@@ -221,7 +222,9 @@ pub struct User {
     pub public_key: Option<Vec<u8>>,
     /// `display_name`.
     pub display_name: String,
-    /// `fingerprint`: what `root_fingerprints` is compared with.
+    /// `fingerprint`: what 1.x stored beside the key. Nothing is decided
+    /// on it: `root_fingerprints` is compared with the fingerprint of
+    /// `public_key`, computed here.
     pub fingerprint: String,
     /// `role`.
     pub role: Option<i64>,

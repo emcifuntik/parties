@@ -53,6 +53,7 @@ use thiserror::Error;
 
 pub use self::chat::{DownloadTicket, UploadTicket};
 pub use self::moderation::{BanRequest, HostError};
+pub use self::server::NO_PUBLIC_ADDRESS;
 
 use self::access::{Authorized, Reject, Reply, field};
 use self::view::{Outbox, SessionView};
@@ -185,11 +186,18 @@ impl<T: Ord> Scope<T> {
     }
 }
 
+/// What the audit entry of a change of owner says under `by` when the new
+/// owner joined with the join code the server printed at its start.
+pub const OWNER_BY_JOIN_CODE: &str = "first join code";
+
 /// The single writer of a server's state. See the crate documentation for
 /// how the network part uses it.
 #[derive(Debug)]
 pub struct World {
     config: WorldConfig,
+    /// The port the network part was given, once it listens: what a join
+    /// code names when the host configured a public address without a port.
+    listen_port: Option<u16>,
     storage: Storage,
     ids: IdGenerator,
     /// The latest time any call gave. The world's clock never goes back.
@@ -308,6 +316,7 @@ impl World {
             address_bans: Arc::new(AddressBans::default()),
             hello: hello_info(&d.settings),
             config,
+            listen_port: None,
             storage,
             ids,
             now,
@@ -364,21 +373,23 @@ impl World {
             self.storage.write(|tx| {
                 tx.put_owner(owner)?;
                 if owner.is_some() {
-                    // A server with an owner has nothing left to claim.
-                    tx.put_claim(None)?;
+                    // A server with an owner has no join code that makes
+                    // one.
+                    tx.put_owner_code(None)?;
                 }
                 tx.audit(&entry)
             })?;
             self.d.owner = owner;
             if owner.is_some() {
-                self.d.claim = None;
+                self.d.owner_code = None;
             }
         }
         Ok(())
     }
 
     /// The audit entry for a change of owner: by the host's configuration
-    /// (no actor), or by a claim (the member who claimed).
+    /// (no actor), or by the owner's join code (the member who joined with
+    /// it; the entry then says so).
     fn owner_entry(&mut self, actor: Option<UserId>, owner: Option<UserId>) -> AuditEntry {
         let mut changes = AuditChanges::new();
         changes.change(
@@ -386,6 +397,9 @@ impl World {
             &self.d.owner.map_or(0, |owner| owner.0),
             &owner.map_or(0, |owner| owner.0),
         );
+        if actor.is_some() {
+            changes.set("by", OWNER_BY_JOIN_CODE);
+        }
         self.audit_entry(
             actor,
             AuditAction::OwnershipClaimed,
@@ -488,8 +502,9 @@ impl World {
         self.outbox.seq()
     }
 
-    /// Whether the server has an owner. While it has none, the token of an
-    /// ownership claim may be open.
+    /// Whether the server has an owner. While it has none, the host may
+    /// have issued the join code that makes one
+    /// ([`World::issue_owner_code`]).
     #[must_use]
     pub const fn has_owner(&self) -> bool {
         self.d.owner.is_some()
@@ -802,7 +817,6 @@ impl World {
             }
             Body::CreateJoinCode(request) => self.create_join_code(auth, &request, reason),
             Body::RevokeJoinCode(request) => self.revoke_join_code(auth, request, reason),
-            Body::ClaimOwnership(request) => self.claim_ownership(auth, &request, reason),
             Body::FetchServerStats(_) => self.fetch_server_stats(),
 
             Body::FetchHistory(_)
@@ -1413,7 +1427,7 @@ fn seed(
         bans: BTreeMap::new(),
         pictures: BTreeMap::new(),
         uploads: BTreeMap::new(),
-        claim: None,
+        owner_code: None,
     };
     storage.write(|tx| {
         tx.put_settings(&d.settings)?;

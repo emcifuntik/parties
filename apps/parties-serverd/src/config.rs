@@ -12,6 +12,10 @@
 //! addresses = ["0.0.0.0", "::"]
 //! port = 7800
 //!
+//! [public]
+//! address = "voice.example.org"  # where people reach the server
+//! port = 7800                    # only when it differs from [listen] port
+//!
 //! [storage]
 //! data_dir = "/var/lib/parties"
 //!
@@ -39,6 +43,17 @@
 //! allow_remote = false       # true to listen on an address that is not loopback
 //! ```
 //!
+//! `[public] address` is the address every join code of the server carries
+//! (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md` section
+//! 5.2): an IPv4 address, an IPv6 address (with or without square
+//! brackets) or a host name, as people outside reach the server. The server
+//! cannot find it out: what it listens on is seldom what others connect
+//! to. `[public] port` is for a server behind a port forward whose outside
+//! port is not `[listen] port`. Without `[public] address` the server makes
+//! no join codes, for its first owner or for anyone else, and says so at
+//! its start. `PARTIES_PUBLIC_ADDRESS` and `PARTIES_PUBLIC_PORT` set them
+//! from the environment.
+//!
 //! `[transport] congestion` is the congestion controller of what the server
 //! sends, video toward viewers above all; each client chooses its own for
 //! what it sends. "cubic" is the default, as decision D-02 keeps it; "media"
@@ -64,7 +79,7 @@ use core::fmt;
 use core::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 
-use parties_identity::PublicKey;
+use parties_identity::{Host, PublicKey};
 use parties_transport::CongestionControl;
 use thiserror::Error;
 use toml::{Table, Value};
@@ -146,6 +161,11 @@ pub struct Config {
     pub addresses: Vec<IpAddr>,
     /// `[listen] port`, `PARTIES_PORT`.
     pub port: u16,
+    /// `[public] address`, `PARTIES_PUBLIC_ADDRESS`: where people reach the
+    /// server. `None`: the server makes no join codes.
+    pub public_address: Option<Host>,
+    /// `[public] port`, `PARTIES_PUBLIC_PORT`; `None` for `port`.
+    pub public_port: Option<u16>,
     /// `[storage] data_dir`, `PARTIES_DATA_DIR`, `--data-dir`.
     pub data_dir: PathBuf,
     /// `[log] level`, `PARTIES_LOG_LEVEL`.
@@ -233,6 +253,7 @@ fn error(key: impl Into<String>, problem: Problem) -> ConfigError {
 /// The sections and their keys.
 const SECTIONS: &[(&str, &[&str])] = &[
     ("listen", &["addresses", "port"]),
+    ("public", &["address", "port"]),
     ("storage", &["data_dir"]),
     ("log", &["level", "format"]),
     (
@@ -303,6 +324,17 @@ pub fn parse(
     let mut port = match get("listen", "port") {
         None => parties_proto::version::DEFAULT_PORT,
         Some(value) => int_in(value, "listen.port", (1, 65_535))?,
+    };
+    let mut public_address = match get("public", "address") {
+        None => None,
+        Some(value) => Some(public_host(
+            string(value, "public.address")?,
+            "public.address",
+        )?),
+    };
+    let mut public_port = match get("public", "port") {
+        None => None,
+        Some(value) => Some(int_in(value, "public.port", (1, 65_535))?),
     };
     let mut data_dir = match get("storage", "data_dir") {
         None => None,
@@ -401,6 +433,21 @@ pub fn parse(
             .filter(|&port| port != 0)
             .ok_or_else(|| error("PARTIES_PORT", Problem::Range(1, 65_535)))?;
     }
+    if let Some(text) = env("PARTIES_PUBLIC_ADDRESS") {
+        public_address = Some(public_host(&text, "PARTIES_PUBLIC_ADDRESS")?);
+    }
+    if let Some(text) = env("PARTIES_PUBLIC_PORT") {
+        public_port = Some(
+            text.parse::<u16>()
+                .ok()
+                .filter(|&port| port != 0)
+                .ok_or_else(|| error("PARTIES_PUBLIC_PORT", Problem::Range(1, 65_535)))?,
+        );
+    }
+    // A port alone names no place.
+    if public_port.is_some() && public_address.is_none() {
+        return Err(error("public.address", Problem::Required));
+    }
     if let Some(text) = env("PARTIES_DATA_DIR") {
         data_dir = Some(PathBuf::from(text));
     }
@@ -432,6 +479,8 @@ pub fn parse(
     Ok(Config {
         addresses,
         port,
+        public_address,
+        public_port,
         data_dir,
         log_level,
         log_format,
@@ -444,6 +493,21 @@ pub fn parse(
         backup_keep,
         metrics_listen,
     })
+}
+
+/// The public address: an IPv4 address, an IPv6 address with or without
+/// square brackets, or a host name. Not an address that is the address of
+/// no single host (`0.0.0.0`, a multicast address), and no port: that is a
+/// key of its own.
+fn public_host(text: &str, key: &str) -> Result<Host, ConfigError> {
+    const ALLOWED: &str = "an IPv4 address, an IPv6 address or a host name that people reach the server \
+                           at, without a port";
+    let text = text.trim();
+    let host = match text.parse::<IpAddr>() {
+        Ok(address) => Host::from_ip(address),
+        Err(_) => Host::parse(text),
+    };
+    host.map_err(|_| error(key, Problem::Invalid(ALLOWED)))
 }
 
 fn socket_address(text: &str, key: &str) -> Result<SocketAddr, ConfigError> {
@@ -540,6 +604,108 @@ mod tests {
         assert_eq!(config.log_format, LogFormat::Text);
         assert_eq!(config.max_connections, DEFAULT_MAX_CONNECTIONS);
         assert_eq!(config.owner_key, None);
+        // The server cannot know where it is reached: nothing stands in.
+        assert_eq!(config.public_address, None);
+        assert_eq!(config.public_port, None);
+    }
+
+    #[test]
+    fn the_public_address_is_an_address_or_a_name_and_the_port_is_its_own_key() {
+        let shown = |text: &str| {
+            let config = read(&format!("[public]\naddress = \"{text}\"")).expect(text);
+            assert_eq!(config.public_port, None, "{text}");
+            config.public_address.expect("an address").to_string()
+        };
+        assert_eq!(shown("voice.example.org"), "voice.example.org");
+        assert_eq!(shown("Voice.Example.ORG"), "voice.example.org");
+        assert_eq!(shown(" 192.0.2.7 "), "192.0.2.7");
+        assert_eq!(shown("2001:db8::7"), "[2001:db8::7]");
+        assert_eq!(shown("[2001:db8::7]"), "[2001:db8::7]");
+        assert_eq!(shown("localhost"), "localhost");
+
+        let config = read("[public]\naddress = \"voice.example.org\"\nport = 7801").expect("valid");
+        assert_eq!(config.public_port, Some(7801));
+        assert_eq!(
+            config.port, 7800,
+            "the port it listens on is another matter"
+        );
+
+        for bad in [
+            "",
+            "voice.example.org:7800",
+            "[2001:db8::7]:7800",
+            "0.0.0.0",
+            "::",
+            "224.0.0.1",
+            "255.255.255.255",
+            "not a host",
+            "parties://voice.example.org:7800",
+            "-a.example",
+        ] {
+            let error = read(&format!("[public]\naddress = \"{bad}\"")).expect_err(bad);
+            assert_eq!(error.key, "public.address", "{bad}");
+            assert!(matches!(error.problem, Problem::Invalid(_)), "{bad}");
+        }
+        for (text, key, problem) in [
+            (
+                "[public]\naddress = 7",
+                "public.address",
+                Problem::Type("a string"),
+            ),
+            (
+                "[public]\naddress = \"a.example\"\nport = 0",
+                "public.port",
+                Problem::Range(1, 65_535),
+            ),
+            (
+                "[public]\naddress = \"a.example\"\nport = 70000",
+                "public.port",
+                Problem::Range(1, 65_535),
+            ),
+            // A port alone names no place.
+            ("[public]\nport = 7801", "public.address", Problem::Required),
+            (
+                "[public]\nhost = \"a.example\"",
+                "public.host",
+                Problem::Unknown,
+            ),
+        ] {
+            let error = read(text).expect_err(text);
+            assert_eq!(error.key, key, "{text}");
+            assert_eq!(error.problem, problem, "{text}");
+        }
+
+        // The environment, for containers: it overrides the file.
+        let env = |name: &str| match name {
+            "PARTIES_PUBLIC_ADDRESS" => Some("2001:db8::9".to_owned()),
+            "PARTIES_PUBLIC_PORT" => Some("7900".to_owned()),
+            _ => None,
+        };
+        let config = parse(
+            "[public]\naddress = \"a.example\"\nport = 1",
+            None,
+            env,
+            None,
+            Some(PathBuf::from("d")),
+        )
+        .expect("valid");
+        assert_eq!(
+            config.public_address.map(|host| host.to_string()),
+            Some("[2001:db8::9]".to_owned())
+        );
+        assert_eq!(config.public_port, Some(7900));
+        let bad = |name: &'static str, value: &'static str| {
+            move |asked: &str| (asked == name).then(|| value.to_owned())
+        };
+        for (name, value, key) in [
+            ("PARTIES_PUBLIC_ADDRESS", "a b", "PARTIES_PUBLIC_ADDRESS"),
+            ("PARTIES_PUBLIC_PORT", "0", "PARTIES_PUBLIC_PORT"),
+            ("PARTIES_PUBLIC_PORT", "7800", "public.address"),
+        ] {
+            let error =
+                parse("", None, bad(name, value), None, Some(PathBuf::from("d"))).expect_err(value);
+            assert_eq!(error.key, key);
+        }
     }
 
     #[test]

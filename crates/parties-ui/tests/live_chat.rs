@@ -1,4 +1,4 @@
-//! The chat, its files, profile pictures and the ownership claim behind the
+//! The chat, its files, profile pictures and the first join code behind the
 //! window, end to end.
 //!
 //! Most of it runs against the real server in process: what
@@ -77,27 +77,17 @@ async fn client(seed: u8, name: &'static str) -> (Live, Arc<Mutex<Chosen>>) {
     (live, chosen)
 }
 
-/// The claim token of a server as its operator reads it: 64 hexadecimal
-/// digits.
-fn hex(token: &[u8; 32]) -> String {
-    token.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-/// Types the address of `server` and `token` into the join dialog and goes
-/// on.
-fn present_claim(live: &Live, server: &RealServer, token: &str) {
-    live.dispatch(Command::AddPartyByAddress);
-    live.model
-        .join_address_signal()
-        .set(server.link(None).to_uri().as_str().to_owned());
-    live.model.join_code_dialog_signal().set(token.to_owned());
+/// Pastes `code` into the join dialog and goes on.
+fn present_code(live: &Live, code: &str) {
+    live.dispatch(Command::JoinWithCode);
+    live.model.join_code_dialog_signal().set(code.to_owned());
     live.dispatch(Command::ContinueJoin);
 }
 
-/// Comes into a new server as its owner, with the claim token typed into
-/// the field of the join code.
+/// Comes into a new server as its owner, with the first join code of the
+/// server pasted into the join dialog.
 async fn claim(live: &Live, server: &RealServer) {
-    present_claim(live, server, &hex(&server.claim.expect("an open claim")));
+    present_code(live, &server.first_code());
     live.until("the party it owns", |state| {
         matches!(state.switcher.view, View::Party(_)) && state.party.owned
     })
@@ -121,11 +111,7 @@ async fn invite(owner: &Live) -> JoinLink {
 
 /// Joins through a link pasted into the join dialog.
 async fn join(live: &Live, link: &JoinLink) {
-    live.dispatch(Command::AddPartyByAddress);
-    live.model
-        .join_address_signal()
-        .set(link.to_uri().as_str().to_owned());
-    live.dispatch(Command::ContinueJoin);
+    present_code(live, link.to_uri().as_str());
     live.until("the party it joined", |state| {
         matches!(state.switcher.view, View::Party(_)) && state.me.user.0 != 0
     })
@@ -251,20 +237,15 @@ fn notices(state: &ShellState) -> Vec<&str> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_claim_token_typed_into_the_join_dialog_makes_the_user_the_owner() {
+async fn the_first_join_code_pasted_into_the_join_dialog_makes_the_user_the_owner() {
     let server = RealServer::start(201);
     let (live, _) = client(9, "Mila").await;
 
-    // A token that is not the server's is refused as a wrong join code is,
-    // and the dialog says that it was about the token. It is gone from
-    // the field.
-    let wrong = "0".repeat(64);
-    present_claim(&live, &server, &wrong);
-    assert_eq!(
-        live.state().join.map(|dialog| dialog.code),
-        Some(String::new()),
-        "the token leaves the field with the attempt"
-    );
+    // A code of this server whose secret is not the server's is refused
+    // as any wrong join code is. It stays in the field, to be compared
+    // with the one that was given.
+    let wrong = server.link(Some("7KQ2M-9X01T")).to_code().to_string();
+    present_code(&live, &wrong);
     let state = live
         .until("the refusal", |state| {
             state
@@ -276,18 +257,19 @@ async fn the_claim_token_typed_into_the_join_dialog_makes_the_user_the_owner() {
     let dialog = state.join.expect("the dialog is open");
     assert_eq!(
         dialog.error.as_deref(),
-        Some("This claim token was not accepted: it is wrong, used or has expired.")
+        Some("This code was already used or has expired.")
     );
-    assert_eq!(dialog.code, "");
+    assert_eq!(dialog.code, wrong);
     assert!(
         state.switcher.parties.is_empty(),
-        "a refused claim leaves no party"
+        "a refused code leaves no party"
     );
     live.dispatch(Command::CancelJoin);
 
-    // The token of the server admits its bearer, as the owner.
-    let token = hex(&server.claim.expect("an open claim"));
-    present_claim(&live, &server, &token);
+    // The first code of the server admits its bearer, as the owner. The
+    // code alone was typed: the address and the key came out of it.
+    let code = server.first_code();
+    present_code(&live, &code);
     let state = live
         .until("the party it owns", |state| {
             matches!(state.switcher.view, View::Party(_)) && state.party.owned
@@ -295,19 +277,26 @@ async fn the_claim_token_typed_into_the_join_dialog_makes_the_user_the_owner() {
         .await;
     assert_eq!(state.join, None);
     assert_eq!(state.switcher.parties.len(), 1);
-    // Nothing the window holds repeats the token.
-    assert!(!format!("{state:?}").contains(&token));
+    // Nothing the window holds repeats the code or its secret.
+    let secret = server
+        .claim
+        .clone()
+        .expect("a first code")
+        .expose()
+        .to_string();
+    let shown = format!("{state:?}");
+    assert!(!shown.contains(&code) && !shown.contains(&secret));
     assert_eq!(live.model.join_code_dialog_signal().get_untracked(), "");
     // Nor does the client database: the party is there, without a
     // credential.
     let stored = live
         .store(|store| format!("{:?}", store.parties().expect("the parties")))
         .await;
-    assert!(!stored.contains(&token));
+    assert!(!stored.contains(&code) && !stored.contains(&secret));
 
-    // Spent: the same token admits nobody else.
+    // Spent: the same code admits nobody else.
     let (second, _) = client(10, "Jonas").await;
-    present_claim(&second, &server, &token);
+    present_code(&second, &code);
     let state = second
         .until("the refusal", |state| {
             state
@@ -317,6 +306,10 @@ async fn the_claim_token_typed_into_the_join_dialog_makes_the_user_the_owner() {
         })
         .await;
     assert!(state.switcher.parties.is_empty());
+    assert_eq!(
+        state.join.and_then(|dialog| dialog.error),
+        Some("This code was already used or has expired.".to_owned())
+    );
 
     live.core.stop().await;
     second.core.stop().await;

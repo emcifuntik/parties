@@ -18,7 +18,9 @@ can do that the permission system does not cover.
 ## 2. First run and ownership
 
 Today the owner is whoever's fingerprint is listed in a config file. In 2.0
-ownership is claimed from the client:
+the first person who joins becomes the owner, with the join code the server
+prints at its first start (owner's decision of 2026-12-16, D-34). There is
+one way in for everybody, a join code, and no claim token beside it:
 
 ```mermaid
 sequenceDiagram
@@ -26,30 +28,51 @@ sequenceDiagram
     participant S as Server
     participant C as Client
 
-    Op->>S: start for the first time
-    S->>Op: prints a one-time claim link (also saved to owner-claim.txt)
-    Op->>C: opens the link
-    Note over C: The link carries the server key, so first contact is pinned
-    C->>S: connect, authenticate
-    C->>S: ClaimOwnership(token)
+    Op->>S: writes the public address into server.toml, starts for the first time
+    S->>Op: prints a join code (console, log, first-join-code.txt)
+    Op->>C: pastes the code into "Add a party"
+    Note over C: The code carries the address and the server key, so first contact is pinned
+    C->>S: connect, authenticate with the secret of the code
     S->>C: you are the owner
-    Note over S: token destroyed, claim file removed
-    C->>Op: first-run wizard: name, preset, first join code
+    Note over S: the code is spent, first-join-code.txt removed
+    C->>Op: first-run wizard: name, preset, join codes for the others
 ```
 
 | Situation | Path |
 |---|---|
-| Normal first run | Claim link from the console or the claim file |
-| Unattended deployment | `[owner] key` in `server.toml` (or `PARTIES_OWNER_KEY=<identity key>`) pre-assigns the owner, as `root_fingerprints` does today |
-| Owner lost their identity | `parties-server owner reset`, run locally against the data directory while the server is stopped (it takes `server.lock`), removes the owner, records it in the audit log and issues a new claim, written to `owner-claim.txt`. It needs file access to the server, which is the correct bar. `parties-server owner show` prints the owner and whether a claim is open |
-| Handing over | On the host only: set `[owner] key` in `server.toml` to the new owner's identity key and restart, or run `parties-server owner reset` for a new claim link. No request transfers ownership (D-27) |
+| Normal first run | The join code from the console, the log or `first-join-code.txt` |
+| Unattended deployment | `[owner] key` in `server.toml` (or `PARTIES_OWNER_KEY=<identity key>`) pre-assigns the owner, as `root_fingerprints` does today. It is the whole public key, never a fingerprint. Such a server makes no first join code: at its first start it prints a code without a secret, which says where the server is and which key it has and admits nobody but the owner and members |
+| Owner lost their identity | `parties-server owner reset`, run locally against the data directory while the server is stopped (it takes `server.lock`), removes the owner, records it in the audit log, and makes and prints a new first join code (also written to `first-join-code.txt`). It needs file access to the server, which is the correct bar. `parties-server owner show` prints the owner, whether a first join code is open, and the public address |
+| Handing over | On the host only: set `[owner] key` in `server.toml` to the new owner's identity key and restart, or run `parties-server owner reset` for a new first join code. No request transfers ownership (D-27) |
 | Removing the server | On the host only: stop the process and delete the data directory. No request deletes a server (D-27) |
 
-The claim token is random, single-use, stored hashed, and expires if unused
-for 24 hours (a new one is printed on the next start). The token is printed
-only when standard output is a terminal; to a pipe, a file or a service log
-the server prints where `owner-claim.txt` is instead, because logs keep what
-they are given.
+**The public address.** A join code holds the address people reach the server
+at, and only the operator knows it: `address` under `[public]` in
+`server.toml` (or `PARTIES_PUBLIC_ADDRESS`), an IPv4 address, an IPv6
+address or a host name, and `port` beside it (`PARTIES_PUBLIC_PORT`) when the
+port people use is not the one the server listens on. A server without a
+public address makes no join codes at all. It does not guess one from its
+interfaces: a guessed address is wrong behind every router, and a code with a
+wrong address is a code that silently does not work. At a start without an
+owner it says so on the console and in the log and makes no first code;
+`CreateJoinCode` is refused with `FAILED_PRECONDITION` and a message that
+names the setting.
+
+**The first join code.** It is a join code like any other
+([13](13-profiles-access-and-hardware-keys.md) section 5), with these
+differences:
+
+| Property | Value |
+|---|---|
+| What it grants | Its bearer becomes a member and the owner, whatever the join policy. Once: the secret is spent with the login that used it, and a second login with it is one without a credential |
+| Lifetime | None. It is valid until it is used, until the server gets an owner another way (`[owner] key`), or until `owner reset` makes a new one. A code that expired on its own would leave a server that nobody can enter without the host |
+| Where it is printed | On standard output, and once per start in the log at the default level (`info`), with the sentence that whoever joins with it becomes the owner. Every start prints it again, the same code, for as long as it is unused and the server has no owner. Once it was used no start prints it, and the audit log has the entry `owner changed` with `by: first join code` |
+| Where it is kept | Its secret hashed in the database, as every join code's. The code itself in `first-join-code.txt` in the data directory, written with the permissions of the server identity key (the account of the server only; made so before a byte of it is written) so that the next start can print the same code. If those permissions cannot be set the file is not written, and the next start makes and prints a new code, which ends the old one |
+| A changed address or key | The code is made anew: one that names another address or another key than the server has now is of no use |
+
+The log gets the code on purpose: on a headless host the log is where the
+operator looks. A log that others read should not be at the default level
+during the first start, or `[owner] key` should be used.
 
 ## 3. Management surface
 
@@ -130,12 +153,11 @@ Retention is a server setting with a floor of 30 days.
 ## 7. `partiesctl`
 
 ```
-partiesctl --server parties://host:7800#k=<key> --identity admin.key <command>
+partiesctl --server <join code | parties://host:7800#k=<key>> --identity admin.key <command>
 partiesctl --local [--server-data <data_dir>] --identity admin.key <command>
 
   status                              server and connection summary
   settings get | set <key> <value> | password | new-members | caps
-  owner claim                         with the one-time token of section 2
   channel list | show | create | update | rename | move | order | delete | sync
   channel overwrite list | set | delete
   role list | show | create | update | order | delete | assign | revoke
@@ -155,14 +177,20 @@ partiesctl --local [--server-data <data_dir>] --identity admin.key <command>
   automation. `--identity` names a key file (the 32-byte key, 64 hex digits,
   or a 2.0 recovery phrase) that only its owner may read; `--client-data
   <dir>` signs in as the desktop client of that data directory.
-- The key in the link is the trust anchor. Without it the server must be on
+- `--server` takes a join code or its link. The key in it is the trust
+  anchor. Without it (`--server host:port`) the server must be on
   record from an earlier run with `--trust-on-first-use` (a file of known
   servers, as SSH keeps one); otherwise the six words of the key are printed
   and nothing is sent.
-- A join code, the join password and the claim token are read from standard
-  input or from the environment (`--join-code-stdin`, `PARTIESCTL_JOIN_CODE`,
-  `owner claim --token-file`), so they need not appear in the process list.
-  Every administrative command takes `--reason`.
+- A join code and the join password are read from standard input or from the
+  environment (`--join-code-stdin`, `PARTIESCTL_JOIN_CODE`), so they need not
+  appear in the process list. A join code names its server, so `--server`
+  can be left out with it; when both are given, `--server` says where to
+  connect and the two must name the same key. The ten-character codes of
+  before 2026-12-16 are not accepted (D-34). On a server without an owner,
+  the first join code of section 2 makes the identity the owner: there is
+  no `owner claim` command any more. Every administrative command takes
+  `--reason`.
 - `--json` output for scripts: one object per line, identifiers as strings.
   The exit code tells the failures apart: 2 bad arguments, 3 could not
   connect or not admitted, 4 server key not trusted, 5 refused by the server
@@ -189,9 +217,9 @@ partiesctl --local --identity admin.key role assign <role id> <own member id>
 
 The last line is the usual use: the local session gives the operator's own
 identity a role, and from then on the identity manages the server from
-anywhere, with `--server`. On a server without an owner,
-`partiesctl --local --identity admin.key owner claim --token-file
-<data_dir>/owner-claim.txt` makes it the owner.
+anywhere, with `--server`. A local session makes nobody the owner: on a
+server without an owner, `partiesctl --identity admin.key --join-code-stdin
+status`, given the first join code of section 2, does.
 
 **The token and its file.**
 
@@ -212,7 +240,7 @@ key belongs to.
 |---|---|
 | From loopback only | `127.0.0.0/8`, `::1`, or the first as an IPv4-mapped address. The token from any other address is refused like a wrong one |
 | Compared in constant time | Two hashes; how long the answer takes says nothing about what was presented |
-| A wrong one is counted | As a wrong join credential of the address it came from: the same window, limit, lockout and audit entry as a wrong join code or claim token ([04](04-connection-security.md) section 6.1), and per address only, never for everyone. A connection that uses up its three attempts on wrong tokens is a failed authentication: closed with `AUTH_FAILED`, and the address is delayed before its next attempt. A locked-out address is refused without the token being looked at. Consequence: a local user who floods wrong tokens locks `--local` out for the lockout's time; they get nothing else |
+| A wrong one is counted | As a wrong join credential of the address it came from: the same window, limit, lockout and audit entry as a wrong join code ([04](04-connection-security.md) section 6.1), and per address only, never for everyone. A connection that uses up its three attempts on wrong tokens is a failed authentication: closed with `AUTH_FAILED`, and the address is delayed before its next attempt. A locked-out address is refused without the token being looked at. Consequence: a local user who floods wrong tokens locks `--local` out for the lockout's time; they get nothing else |
 | One answer | `JOIN_REQUIRED`, whatever was wrong: the token, its length (it is exactly 32 bytes), the address, a lockout, a server without local access |
 
 **What the token grants, exactly.**
@@ -228,8 +256,8 @@ key belongs to.
 And no more:
 
 - It makes nobody the owner. The owner the server records stays, the
-  snapshot names that owner, and `ClaimOwnership` still needs the claim
-  token (D-27).
+  snapshot names that owner, and a server without an owner still gets one
+  only through its first join code or `[owner] key` (D-27, D-34).
 - Rule H1 holds: no kick, ban, timeout, mute, deafen, move or rename of the
   recorded owner, from a local session either. (The owner's roles and
   overwrites can be changed, as the owner can change them.)
@@ -269,7 +297,7 @@ login itself writes no entry: the schema has no action for it.
 | The identity | `--identity` or `--client-data`, as for every command. The identity needs no membership and no rights: it becomes a member with the local login. There is no identity made on the fly: the audit log should name a key someone keeps |
 | The file | Read from the data directory and nowhere else. On Unix a file that others can read or write is not used. An address in it that is not a loopback address is refused: the token is for a connection that never leaves the host |
 | The key | The key the file names is the trust anchor of the connection, as the key of a link is: the server on that address must present it, inside the TLS handshake, before anything is sent. Another key is the trust refusal, exit code 4, and the token is not sent. The file of known servers is neither read nor written |
-| No other credential | `--local` takes no join code and no password; one in the environment is not used. `owner claim` works over `--local`: the local token admits, and the claim token is sent as the command's request |
+| No other credential | `--local` takes no join code and no password; one in the environment is not used |
 | The session | Does not reconnect. The token dies with the server's run and is not kept after the sign-in, so when the connection ends the session is over, with the reason another session would have retried on (`audit tail --follow` ends then). With `--client-data`, the desktop client's database gets the server as a party at its loopback address, as it does for `--server` |
 | The audit log | `audit tail` tells local actions apart: a `LOCAL` column in the table, `"local": true` in JSON. The mark stays in `changes` in JSON, as the server sent it |
 | Exit codes | 0 when the command was carried out; 3 when no server offers local access in the directory, when nothing answers, and when the server refused the token (`JOIN_REQUIRED`: a token of an earlier run, a server without local access, a lockout; the server does not say which); 4 for another key; 5 when the server refused the request; 1 for a file that cannot be used |

@@ -40,8 +40,8 @@ pub use self::{
         Reading, ReadingGroup, ShareCard, SpeakerRow, StreamCard, StreamLine, UNKNOWN,
     },
     home::{
-        Home, IdentityCard, JoinDialog, JoinServer, KeyStorage, PartyCard, PartyLink, RoomPreview,
-        TrustDialog, TrustKind, UpdateNotice,
+        Home, IdentityCard, JoinDialog, JoinHolds, JoinServer, KeyStorage, PartyCard, PartyLink,
+        RoomPreview, TrustDialog, TrustKind, UpdateNotice,
     },
     hotkeys::{HotkeyAction, Hotkeys, Shortcut},
     inset::{CameraInset, Corner, InsetFrame, InsetMargins},

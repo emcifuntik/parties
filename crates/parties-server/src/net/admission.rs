@@ -28,9 +28,9 @@
 //!
 //! Why the lockout of everyone holds passwords only ([`CredentialKind`]):
 //! it exists against a guess spread over many addresses, which only a
-//! secret of low entropy invites. A join code has 50 bits and an
-//! ownership claim 256: a guess spread over any number of addresses gets
-//! nowhere within the per-address limits, and locking everyone out for it
+//! secret of low entropy invites. The secret of a join code has 50 bits:
+//! a guess spread over any number of addresses gets nowhere within the
+//! per-address limits, and locking everyone out for it
 //! would hand whoever rotates addresses a way to stop every honest
 //! newcomer from joining. A password is what such a guess is after, and a
 //! lockout that let some passwords through would answer whether they are
@@ -111,7 +111,7 @@ impl RefuseReason {
 /// What kind of join credential a login carried, as far as lockouts care.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CredentialKind {
-    /// A join code or an ownership claim token: too many bits to guess.
+    /// A join code: too many bits to guess.
     HighEntropy,
     /// The proof of a join password: as strong as the password.
     Password,

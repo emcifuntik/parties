@@ -9,7 +9,7 @@ use super::{Avatar, PartyIcon, PartyId};
 pub struct Home {
     pub parties: Vec<PartyCard>,
     pub identity: IdentityCard,
-    /// The text in the join code field.
+    /// The text in the join code field: a join code, or its link.
     pub join_code: String,
 }
 
@@ -111,31 +111,61 @@ impl KeyStorage {
 /// The "Join a party" dialog, while it is open.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JoinDialog {
-    /// The text in the address field: a host and port, or an invite link.
-    pub address: String,
-    /// What is known about that address.
-    pub server: JoinServer,
-    /// The text typed as the join code, as typed.
+    /// The text in the one field of the dialog: a join code, or the
+    /// `parties://` link that is another spelling of one.
     pub code: String,
+    /// What that text holds, read from the text alone: shown before
+    /// anything is sent anywhere.
+    pub holds: JoinHolds,
+    /// What the party the code names answered.
+    pub server: JoinServer,
     /// The name the user wants in this party.
     pub name: String,
     /// Why the last attempt was refused, ready to show.
     pub error: Option<String>,
 }
 
-impl JoinDialog {
-    /// Characters in a join code.
-    pub const CODE_LEN: usize = 10;
+/// What the text in the join dialog holds. It is read from the text alone,
+/// so the dialog can say where a code leads before the client has sent
+/// anything there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum JoinHolds {
+    /// The field is empty.
+    Nothing,
+    /// The text is shorter than a join code: it is still being typed.
+    Unfinished,
+    /// The text is no join code. `reason` says what is wrong with it, ready
+    /// to show: a typing mistake above all, which the check of a code
+    /// tells before anything is sent.
+    Invalid { reason: String },
+    /// A whole join code, or its link.
+    Party {
+        /// Host and port the code leads to, ready to show.
+        address: String,
+        /// The code has a secret that admits its bearer. One without only
+        /// says where the party is: enough for a member, and for a party
+        /// that anyone may join.
+        admits: bool,
+    },
+}
 
-    /// The characters of a join code as its boxes show them: letters and
-    /// digits only, upper case, at most ten.
-    pub fn code_characters(typed: &str) -> Vec<char> {
-        typed
-            .chars()
-            .filter(char::is_ascii_alphanumeric)
-            .map(|character| character.to_ascii_uppercase())
-            .take(Self::CODE_LEN)
-            .collect()
+impl JoinHolds {
+    /// What the dialog says about a code that is none, when the check of
+    /// its symbols failed.
+    pub const TYPING_MISTAKE: &'static str =
+        "This code has a typing mistake. Compare it with the one you were given.";
+
+    /// The line about the key: the same for every whole code, since a code
+    /// always carries the party's key.
+    pub const KEY_LINE: &'static str =
+        "The party's key is in the code: a server with another key is refused.";
+
+    /// The line under the key line of a code without a secret.
+    pub const ADDRESS_ONLY_LINE: &'static str = "This code only says where the party is. It lets you in if you are a member already, or if anyone may join the party.";
+
+    /// Whether the text is a whole join code.
+    pub const fn is_party(&self) -> bool {
+        matches!(self, Self::Party { .. })
     }
 }
 
@@ -170,18 +200,20 @@ pub enum TrustKind {
     },
 }
 
-/// What the client knows about the address in the join dialog.
+/// What the party the join dialog names answered, when it was asked how it
+/// is. Only an answer signed by the key of the code is shown: what anyone
+/// else at that address says is no answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JoinServer {
-    /// Nothing was typed yet.
+    /// The field names no party yet.
     Unknown,
     /// The field holds a link that came from outside the window (the
     /// command line, the system's link handler): its author chose the
     /// host, so nothing is sent there until the user acts.
     NotAsked,
-    /// The address is being asked.
+    /// The party is being asked.
     Looking,
-    /// A party answers there.
+    /// The party answers.
     Found {
         name: String,
         /// How many are signed in; `None` when the party keeps that to its
@@ -189,29 +221,9 @@ pub enum JoinServer {
         online: Option<u32>,
         /// It only admits new members with a join code.
         needs_code: bool,
-        /// Whether the answer was checked against a key the client has
-        /// for the party: the key of a join link, the pin of a saved
-        /// party, or a key the user accepted on the way. Without one
-        /// (a typed address) anyone who can answer from that address
-        /// could have said it, and the dialog says so.
-        verified: bool,
     },
-    /// Nothing answers there.
+    /// No party with the key of the code answers there.
     Unreachable,
-}
-
-impl JoinServer {
-    /// Whether the dialog says that nobody vouches for what was found:
-    /// a party answered, and the client had no key to check it against.
-    pub const fn is_unverified(&self) -> bool {
-        matches!(
-            self,
-            Self::Found {
-                verified: false,
-                ..
-            }
-        )
-    }
 }
 
 /// A downloaded update that a restart installs. The title bar shows it.
@@ -223,21 +235,6 @@ pub struct UpdateNotice {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_boxes_of_a_join_code_show_letters_and_digits_in_upper_case() {
-        assert_eq!(
-            JoinDialog::code_characters("k7qmd-4xr2p"),
-            ['K', '7', 'Q', 'M', 'D', '4', 'X', 'R', '2', 'P']
-        );
-        assert_eq!(JoinDialog::code_characters(" ab c "), ['A', 'B', 'C']);
-        // Ten at most, whatever was pasted.
-        assert_eq!(
-            JoinDialog::code_characters("ABCDEFGHIJKLMNOP").len(),
-            JoinDialog::CODE_LEN
-        );
-        assert!(JoinDialog::code_characters("-- --").is_empty());
-    }
 
     #[test]
     fn a_party_is_online_when_it_answers() {

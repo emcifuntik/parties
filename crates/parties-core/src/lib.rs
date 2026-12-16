@@ -452,10 +452,6 @@ pub use error::{ConnectError, EngineError, KeyChange, RequestError};
 /// [`ServerRef::with_local_token`]: 32 bytes that wipe themselves when
 /// dropped and stay out of `Debug`.
 pub use parties_transport::handshake::client::LocalToken;
-/// The ownership claim token of a new server, for
-/// [`ServerRef::with_owner_claim`]: 32 bytes that wipe themselves when
-/// dropped and stay out of `Debug`.
-pub use parties_transport::handshake::client::OwnerClaimToken;
 pub use pictures::{Picture, PictureError, PictureHash, PictureLookup, PictureUpdate};
 pub use platform::{HeadlessPlatform, PlatformServices};
 pub use query::{

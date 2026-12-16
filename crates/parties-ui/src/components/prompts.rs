@@ -45,8 +45,12 @@ const FIELD: f32 = 40.0;
 const LABELLED: f32 = 16.0 + 6.0 + FIELD;
 /// The line of the switch of a private channel.
 const SWITCH_LINE: f32 = 36.0;
-/// The code of a new join code, in its box.
-const CODE_BOX: f32 = 56.0;
+/// A line of a new join code in its box, and the room above and below
+/// the lines.
+const CODE_LINE: f32 = 18.0;
+const CODE_BOX_PADDING: f32 = 14.0;
+/// The line under a new join code that says how often it works.
+const VALIDITY_LINE: f32 = 17.0;
 /// The text of a question: two lines.
 const QUESTION: f32 = 40.0;
 /// A person or a role to pick.
@@ -74,8 +78,18 @@ pub(crate) fn size(prompt: &Prompt) -> (f32, f32) {
         Prompt::RenameChannel(_) | Prompt::Nickname(_) => {
             frame + 16.0 + LABELLED + 6.0 + 16.0 + 20.0 + BUTTON
         }
-        Prompt::JoinCode(_) => {
-            frame + 5.0 + 17.0 + 13.0 + CODE_BOX + 14.0 + BUTTON + 14.0 + LABELLED + 14.0 + 20.0
+        Prompt::JoinCode(code) => {
+            frame
+                + 5.0
+                + 17.0
+                + 13.0
+                + code_box_height(code)
+                + 14.0
+                + BUTTON
+                + 14.0
+                + LABELLED
+                + 14.0
+                + VALIDITY_LINE
         }
         Prompt::Confirm(_) => frame + 10.0 + QUESTION + 20.0 + BUTTON,
         Prompt::JoinQr(_) => frame + 6.0 + EXPLANATION + 16.0 + QR + 12.0 + 18.0 + 20.0 + BUTTON,
@@ -283,8 +297,15 @@ fn rename_channel(
         .child(buttons(tokens, model, accept_button(tokens, model, "Save")))
 }
 
-/// The join code the party menu created: shown once, with the two ways to
-/// hand it over.
+/// The height of the box that shows a new join code: its lines, however
+/// many the address in it makes.
+fn code_box_height(code: &NewJoinCode) -> f32 {
+    code.lines().len() as f32 * CODE_LINE + 2.0 * CODE_BOX_PADDING
+}
+
+/// The join code the party menu created: shown once, whole, with the way
+/// to hand it over. The code holds the party's address and key, so there
+/// is nothing else to send along.
 fn join_code(
     tokens: &Tokens,
     model: &ShellModel,
@@ -292,11 +313,23 @@ fn join_code(
     code: &NewJoinCode,
     roles: &[Role],
 ) -> Column {
-    let hover = tokens.control_hover.fill;
     let role = roles
         .iter()
         .find(|role| role.id == code.role)
         .map_or("", |role| role.name.as_str());
+    let mut shown = Column::new()
+        .id("prompt-code-text")
+        .align_items(Alignment::Center);
+    for (index, line) in code.lines().iter().enumerate() {
+        shown = shown.child(
+            Row::new()
+                .height(CODE_LINE)
+                .align_items(Alignment::Center)
+                .child(
+                    text(TextRole::Code, tokens.text, line).id(format!("prompt-code-line-{index}")),
+                ),
+        );
+    }
     column
         .child(
             Row::new()
@@ -326,7 +359,7 @@ fn join_code(
                 .child(text(
                     TextRole::Detail,
                     tokens.text_muted,
-                    "Shown once. Give it to one person.",
+                    "Shown once. It holds the party's address and key: send nothing else.",
                 )),
         )
         .child(Spacer::new().height(13.0))
@@ -335,51 +368,30 @@ fn join_code(
                 Row::new()
                     .id("prompt-code")
                     .width(FILL)
-                    .height(CODE_BOX)
+                    .height(code_box_height(code))
                     .align_items(Alignment::Center)
                     .justify(Justify::Center),
                 tokens.field
             )
-            .child(text(TextRole::CodeLarge, tokens.text, &code.grouped()).id("prompt-code-text")),
+            .child(shown),
         )
         .child(Spacer::new().height(14.0))
         .child(
-            Row::new()
-                .width(FILL)
-                .height(BUTTON)
-                .spacing(8.0)
-                .child(
-                    Row::new()
-                        .id("prompt-copy-code")
-                        .flex(1.0)
-                        .height(BUTTON)
-                        .spacing(8.0)
-                        .align_items(Alignment::Center)
-                        .justify(Justify::Center)
-                        .rounded(RADIUS_CONTROL)
-                        .background(tokens.accent)
-                        .cursor(CursorIcon::Pointer)
-                        .on_click(model.admin(AdminCommand::CopyNewJoinCode))
-                        .child(icon(Icon::Copy, 14.0, tokens.on_accent))
-                        .child(text(TextRole::LabelStrong, tokens.on_accent, "Copy code")),
-                )
-                .child(
-                    surfaced!(
-                        Row::new()
-                            .id("prompt-copy-link")
-                            .flex(1.0)
-                            .height(BUTTON)
-                            .spacing(8.0)
-                            .align_items(Alignment::Center)
-                            .justify(Justify::Center)
-                            .cursor(CursorIcon::Pointer)
-                            .hovered(move |style| style.background(hover))
-                            .on_click(model.admin(AdminCommand::CopyJoinLink)),
-                        tokens.control
-                    )
-                    .child(icon(Icon::Link, 14.0, tokens.text))
-                    .child(text(TextRole::Label, tokens.text, "Copy link")),
-                ),
+            Row::new().width(FILL).height(BUTTON).spacing(8.0).child(
+                Row::new()
+                    .id("prompt-copy-code")
+                    .flex(1.0)
+                    .height(BUTTON)
+                    .spacing(8.0)
+                    .align_items(Alignment::Center)
+                    .justify(Justify::Center)
+                    .rounded(RADIUS_CONTROL)
+                    .background(tokens.accent)
+                    .cursor(CursorIcon::Pointer)
+                    .on_click(model.admin(AdminCommand::CopyNewJoinCode))
+                    .child(icon(Icon::Copy, 14.0, tokens.on_accent))
+                    .child(text(TextRole::LabelStrong, tokens.on_accent, "Copy code")),
+            ),
         )
         .child(Spacer::new().height(14.0))
         .child(
@@ -416,33 +428,15 @@ fn join_code(
                 ),
         )
         .child(Spacer::new().height(14.0))
+        // How often the code works and until when, in plain words.
         .child(
             Row::new()
-                .height(20.0)
-                .spacing(8.0)
+                .height(VALIDITY_LINE)
                 .align_items(Alignment::Center)
                 .child(
-                    surfaced!(
-                        Row::new()
-                            .height(20.0)
-                            .padding_horizontal(7.0)
-                            .align_items(Alignment::Center),
-                        Surface {
-                            radius: 6.0,
-                            ..tokens.chip_mine
-                        }
-                    )
-                    .child(text(
-                        TextRole::MicroStrong,
-                        tokens.accent_text,
-                        "Single use",
-                    )),
-                )
-                .child(text(
-                    TextRole::Caption,
-                    tokens.text_muted,
-                    "Stops working after one join",
-                )),
+                    text(TextRole::Caption, tokens.text_muted, &code.validity)
+                        .id("prompt-code-validity"),
+                ),
         )
 }
 
@@ -642,8 +636,9 @@ fn name_in_party(
         .child(buttons(tokens, model, accept_button(tokens, model, "Save")))
 }
 
-/// A join link as a QR code: a phone scans it and joins with the address,
-/// the code and the party's key.
+/// A join code as a QR code: the picture holds the code in its other
+/// spelling, the `parties://` link, and a phone that scans it joins with
+/// the address, the party's key and the secret.
 fn join_qr(tokens: &Tokens, model: &ShellModel, column: Column, qr: &JoinQr) -> Column {
     column
         .child(title(tokens, "Scan to join"))
@@ -681,7 +676,7 @@ fn join_qr(tokens: &Tokens, model: &ShellModel, column: Column, qr: &JoinQr) -> 
                     text(
                         TextRole::Caption,
                         tokens.text_muted,
-                        "Single use. Anyone who scans it first gets in.",
+                        &format!("{} Anyone who scans it can use it.", qr.validity),
                     )
                     .id("qr-warning"),
                 ),

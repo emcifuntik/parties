@@ -22,10 +22,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use parties_identity::SigningKey;
+use parties_identity::{Host, JoinLink, SigningKey};
 use parties_server::net::limits::NetLimits;
 use parties_server::net::{NetConfig, Server, server_transport, wall_clock};
-use parties_server::settings::WorldConfig;
+use parties_server::settings::{PublicAddress, WorldConfig};
 use parties_server::{Storage, World};
 use parties_store::Keystore;
 use parties_transport::CongestionControl;
@@ -73,13 +73,16 @@ pub struct TestServer {
     server: Option<Server>,
     pub address: SocketAddr,
     pub key: Arc<SigningKey>,
-    /// The ownership claim token, as the server prints it: 64 hex digits.
-    pub claim: String,
+    /// The join code the server prints at its first start, as it prints
+    /// it: whoever joins with it becomes the owner.
+    pub first_code: String,
     pub dir: TempDir,
 }
 
 impl TestServer {
-    /// Starts a new server: an empty world, no owner, an open claim.
+    /// Starts a new server: an empty world, no owner, and the join code
+    /// that makes one. Its host configured the loopback address as the
+    /// server's public one.
     pub fn start() -> Self {
         let dir = TempDir::new("server");
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -97,11 +100,14 @@ impl TestServer {
         {
             storage.migrate().expect("the database migrates");
         }
-        let mut world = World::open(storage, WorldConfig::new(key.public_key()), wall_clock())
-            .expect("the world opens");
-        let (token, _) = world.issue_owner_claim(wall_clock());
-        let token = token.expect("a claim");
-        let claim: String = token.iter().map(|byte| format!("{byte:02x}")).collect();
+        let mut config = WorldConfig::new(key.public_key());
+        config.public_address = Some(PublicAddress {
+            host: Host::parse("127.0.0.1").expect("a host"),
+            port: None,
+        });
+        let mut world = World::open(storage, config, wall_clock()).expect("the world opens");
+        let (secret, _) = world.issue_owner_code(wall_clock());
+        let secret = secret.expect("a join code for the owner");
         let config = NetConfig {
             listen: vec!["127.0.0.1:0".parse().expect("an address")],
             transport: server_transport(CongestionControl::default()),
@@ -114,35 +120,51 @@ impl TestServer {
             },
             files_dir: dir.path().join("files"),
             uploads_dir: dir.path().join("tmp"),
-            claim_file: None,
+            owner_code_file: None,
         };
         let server = {
             let _inside = runtime.enter();
             Server::start(world, Arc::clone(&key), config).expect("the server starts")
         };
         let address = server.local_addrs()[0];
+        let first_code = JoinLink::new(
+            Host::from_ip(address.ip()).expect("an address of one host"),
+            address.port(),
+            Some(secret),
+            key.public_key(),
+        )
+        .expect("a port above zero")
+        .to_code()
+        .as_str()
+        .to_owned();
         Self {
             runtime,
             server: Some(server),
             address,
             key,
-            claim,
+            first_code,
             dir,
         }
+    }
+
+    /// A join code that names this server and has `secret` as its secret:
+    /// one nobody made.
+    pub fn code_with(&self, secret: &str) -> String {
+        JoinLink::new(
+            Host::from_ip(self.address.ip()).expect("an address of one host"),
+            self.address.port(),
+            Some(secret.parse().expect("a secret")),
+            self.key.public_key(),
+        )
+        .expect("a port above zero")
+        .to_code()
+        .as_str()
+        .to_owned()
     }
 
     /// The link to the server with its key: the trust anchor.
     pub fn link(&self) -> String {
         format!("parties://{}#k={}", self.address, self.key.public_key())
-    }
-
-    /// The link with a join code in it.
-    pub fn join_link(&self, code: &str) -> String {
-        format!(
-            "parties://{}/j/{code}#k={}",
-            self.address,
-            self.key.public_key()
-        )
     }
 
     /// The address alone: no key vouches for the server.
@@ -171,21 +193,6 @@ impl TestServer {
             .as_ref()
             .expect("the server runs")
             .metrics_text()
-    }
-
-    /// The text of `owner-claim.txt`, as `parties-server` writes it.
-    pub fn claim_file_text(&self) -> String {
-        format!(
-            "This server has no owner yet.\n\
-             Server fingerprint: {}\n\
-             Join link (put the server's host name in place of HOST): parties://HOST:{}#k={}\n\
-             One-time ownership claim token (valid for 24 hours, admits its bearer once as the owner):\n\
-             {}\n",
-            self.key.fingerprint(),
-            self.address.port(),
-            self.key.public_key(),
-            self.claim,
-        )
     }
 }
 

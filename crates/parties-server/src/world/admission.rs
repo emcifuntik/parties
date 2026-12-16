@@ -25,13 +25,14 @@
 //! policy. The key the host configured as the owner's is admitted without
 //! any of this and is never refused for a ban, a level or the member limit.
 //!
-//! On a server without an owner, the open ownership claim's token is a join
-//! credential too (`owner_claim_token`, Q22 of
-//! `docs/rust-rewrite/12-decisions.md`): it admits its bearer whatever the
-//! policy, makes them the owner and is spent, in the transaction of the
-//! login. A ban still refuses a claimant. A token that is wrong, spent or
-//! expired is no credential, and a new identity that presents one is told
-//! `JOIN_REQUIRED`, as for a wrong join code.
+//! On a server without an owner, the join code its host printed at its
+//! start is a join code like any other to whoever presents it, and more
+//! (`docs/rust-rewrite/07-server-management.md` section 2, decision D-34):
+//! it admits its bearer whatever the policy, makes them the owner and is
+//! spent, in the transaction of the login. A member who presents it becomes
+//! the owner too. A ban still refuses its bearer. A code that is wrong or
+//! spent is no credential, and a new identity that presents one is told
+//! `JOIN_REQUIRED`.
 //!
 //! A login that presented the local token of this run from a loopback
 //! address is a local session ([`World::admit_local`], which states what
@@ -78,7 +79,7 @@ use crate::storage::SystemNotice;
 const JOIN_CODE_HASH_LABEL: &[u8] = b"parties-join-code-v1";
 
 /// The stored form of a join code: SHA-256 over a domain label, a zero byte
-/// and the ten symbols of the code in their canonical form.
+/// and the ten symbols of the code's secret in their canonical form.
 pub(super) fn join_code_hash(code: &JoinCode) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(JOIN_CODE_HASH_LABEL);
@@ -142,7 +143,8 @@ impl World {
     /// And what it does not grant:
     ///
     /// - It does not make anyone the owner: the owner the server records
-    ///   stays, and `ClaimOwnership` still needs the claim token (D-27).
+    ///   stays, and a server without one gets one through its first join
+    ///   code or its configuration (D-27).
     /// - Nobody acts on the recorded owner (rule H1), a local session
     ///   included: no kick, ban, timeout, mute, deafen, move or rename.
     /// - Nothing lasts: no role is given, and when the session ends the
@@ -231,12 +233,11 @@ impl World {
         } else {
             login.join_credential.as_ref()
         };
-        // The claim token of a server without an owner admits its bearer
-        // once and makes them the owner (Q22). A token that is wrong, spent
-        // or expired is no credential at all: it costs what a wrong join
-        // code costs.
+        // The join code a server without an owner printed at its start
+        // admits its bearer once and makes them the owner. A code that is
+        // wrong or spent is no credential at all.
         let claimed = match credential {
-            Some(JoinCredential::OwnerClaimToken(token)) => self.claim_is_open(token),
+            Some(JoinCredential::JoinCode(text)) => self.is_owner_code(text),
             _ => false,
         };
         let configured_owner = self.config.owner_key == Some(key);
@@ -245,8 +246,8 @@ impl World {
         // only the host's configuration outranks one.
         let becomes_owner = configured_owner || claimed;
         let is_owner = configured_owner || existing.is_some_and(|user| self.d.owner == Some(user));
-        // The host vouches for the key: by its configuration, by the claim
-        // it issued, or by the local token, which only someone with file
+        // The host vouches for the key: by its configuration, by the join
+        // code it printed, or by the local token, which only someone with file
         // access to the server holds.
         let vouched = becomes_owner || local;
 
@@ -441,7 +442,8 @@ impl World {
         let owner_changed = self.d.owner != old_owner;
         let owner_entry = owner_changed.then(|| {
             // The entry records the change from the owner before: by the
-            // host's configuration (no actor), or by the claimant's token.
+            // host's configuration (no actor), or by the join code of the
+            // member who presented it.
             let new_owner = self.d.owner;
             self.d.owner = old_owner;
             let actor = (claimed && !configured_owner).then_some(user);
@@ -463,8 +465,9 @@ impl World {
             }
             if let Some(entry) = &owner_entry {
                 tx.put_owner(new_owner)?;
-                // A server with an owner has nothing left to claim.
-                tx.put_claim(None)?;
+                // A server with an owner has no join code that makes one:
+                // the code is spent.
+                tx.put_owner_code(None)?;
                 tx.audit(entry)?;
             }
             if let Some(hash) = &unreferenced {
@@ -499,7 +502,7 @@ impl World {
             self.deadline = None;
         }
         if owner_changed {
-            self.d.claim = None;
+            self.d.owner_code = None;
             self.touch_perms(Scope::All, Scope::All);
         }
 

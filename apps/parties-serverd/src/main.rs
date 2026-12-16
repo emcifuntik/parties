@@ -15,13 +15,14 @@
 //! `SERVER_SHUTDOWN` and the database is closed cleanly.
 //!
 //! At the first start, and at every start while the server has no owner and
-//! the configuration names none, it writes a one-time ownership claim token
-//! to `owner-claim.txt`; the token admits its bearer once, as the owner (Q22
-//! of `docs/rust-rewrite/12-decisions.md`). It prints the server's
-//! fingerprint and a join link without a code, and the token itself only
-//! when standard output is a terminal: otherwise (a container's or a
-//! service's log) it prints where the file is. The claim never goes to the
-//! logs.
+//! the configuration names none, it prints a join code, to the console and
+//! once to its log: whoever joins with it becomes the owner (decision D-34
+//! of `docs/rust-rewrite/12-decisions.md`). The code holds the public
+//! address of the configuration (`[public] address`); without one, no join
+//! code can be made, and the server says so instead. An unused code is kept
+//! in `first-join-code.txt`, which only the account of the server reads,
+//! so that the next start prints the same code; the file goes once the
+//! server has an owner.
 //!
 //! While it runs, `local-token.txt` in the data directory holds the local
 //! token of this run, with the loopback address and the key of the server:
@@ -33,7 +34,6 @@
 //!
 //! Exit codes: 0 done, 1 failed, 2 a command line that cannot be followed.
 
-use std::io::IsTerminal as _;
 use std::process::ExitCode;
 
 use parties_serverd::{backup, cli, http, import, owner, serve};
@@ -107,21 +107,19 @@ fn main() -> ExitCode {
                     }
                     Err(error) => failed(&error),
                 },
-                cli::OwnerAction::Reset => {
-                    match owner::reset(&config, std::io::stdout().is_terminal()) {
-                        Ok(reset) => {
-                            match reset.previous {
-                                Some(previous) => {
-                                    println!("The ownership of member {previous} was taken away.");
-                                }
-                                None => println!("The server had no owner."),
+                cli::OwnerAction::Reset => match owner::reset(&config) {
+                    Ok(reset) => {
+                        match reset.previous {
+                            Some(previous) => {
+                                println!("The ownership of member {previous} was taken away.");
                             }
-                            println!("{}", reset.shown.as_str());
-                            ExitCode::SUCCESS
+                            None => println!("The server had no owner."),
                         }
-                        Err(error) => failed(&error),
+                        println!("{}", reset.shown.as_str());
+                        ExitCode::SUCCESS
                     }
-                }
+                    Err(error) => failed(&error),
+                },
             }
         }
         cli::Command::Healthcheck(options) => {

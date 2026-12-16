@@ -441,6 +441,7 @@ pub(super) fn route(
                 view.prompt = Some(Prompt::JoinQr(JoinQr {
                     link: created.link.clone(),
                     party: sources.party_name(party),
+                    validity: created.validity.clone(),
                 }));
             }
             Vec::new()

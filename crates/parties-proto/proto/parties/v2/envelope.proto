@@ -48,6 +48,9 @@ message ClientFrame {
   // `ListSessions` (section 5.4) is not part of the first version.
   reserved 197;
   reserved "list_sessions";
+  // `ClaimOwnership` went on 2026-12-16 (decision D-34).
+  reserved 195;
+  reserved "claim_ownership";
 
   oneof body {
     // Session, 16 to 31.
@@ -113,7 +116,6 @@ message ClientFrame {
     UpdateServerSettings update_server_settings = 192;
     CreateJoinCode create_join_code = 193;
     RevokeJoinCode revoke_join_code = 194;
-    ClaimOwnership claim_ownership = 195;
     FetchServerStats fetch_server_stats = 196;
 
     // Bulk, 224 to 255: only on a bulk stream.

@@ -1,242 +1,277 @@
-//! From what the join dialog holds to the server the engine connects to,
-//! and to the server it asks how it is before that.
+//! From the text the join dialog holds to what it says about it, to the
+//! party it asks how it is, and to the server the engine connects to.
+//!
+//! The dialog has one field. Its text is a join code, or the `parties://`
+//! link that is another spelling of one; both hold the party's address,
+//! its key and, usually, the secret that admits. Everything here is read
+//! from the text alone: nothing is sent to say what a code holds, and a
+//! typing mistake is told by the check of the code before the client has
+//! contacted anyone.
 
-use parties_core::{OwnerClaimToken, ServerRef};
-use parties_identity::{Host, JoinCode, JoinLink};
+use parties_core::ServerRef;
+use parties_identity::{CodeError, JoinCode, JoinLink, ReadError};
 use parties_store::PartyAddress;
 
 use super::effect::{JoinTarget, Lookup};
-use super::limits::DEFAULT_PORT;
-use crate::model::JoinDialog;
+use crate::model::JoinHolds;
 
-/// The join link a text is, when it is a whole one. Anything else that
-/// starts like a link is a link that is still being typed, or a broken
-/// one: neither names a party.
-fn link(text: &str) -> Option<JoinLink> {
-    let is_link = text
-        .get(..8)
-        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("parties:"));
-    if is_link {
-        JoinLink::parse(text).ok()
-    } else {
-        None
+/// What the dialog says about ten characters that were a join code once.
+pub const SHORT_CODE: &str = "This is the short kind of join code that older versions made. Ask for a new one: a join code now holds the party's address too.";
+
+/// What the dialog says about an address typed where a code belongs.
+pub const AN_ADDRESS: &str = "This looks like an address. A party is added with a join code, which holds its address: ask a member for one.";
+
+/// What the dialog says about a code whose content makes no sense although
+/// its check fits.
+pub const DAMAGED: &str = "This join code is damaged. Ask for a new one.";
+
+/// What the dialog says about a text that starts as a link and is none.
+pub const NO_LINK: &str = "This is not a complete join link.";
+
+/// The sentence for a text that is no join code.
+fn code_problem(text: &str, error: CodeError) -> JoinHolds {
+    let reason = match error {
+        // Shorter than a code: still being typed, unless it is one of the
+        // codes of before.
+        CodeError::TooShort if JoinCode::parse(text).is_ok() => SHORT_CODE.to_owned(),
+        CodeError::TooShort => return JoinHolds::Unfinished,
+        CodeError::TooLong => "This is longer than a join code.".to_owned(),
+        // An address has dots and colons, a join code has neither.
+        CodeError::Character { .. } if text.contains(['.', ':']) => AN_ADDRESS.to_owned(),
+        CodeError::Character { position } => {
+            format!("Character {position} cannot be part of a join code.")
+        }
+        CodeError::Version => {
+            "A join code starts with 1. This one was mistyped, or made by a newer version of Parties."
+                .to_owned()
+        }
+        CodeError::Check => JoinHolds::TYPING_MISTAKE.to_owned(),
+        CodeError::Format | CodeError::Host | CodeError::Port | CodeError::Key(_) => {
+            DAMAGED.to_owned()
+        }
+    };
+    JoinHolds::Invalid { reason }
+}
+
+/// What the text in the field of the join dialog holds: where it leads and
+/// whether it admits, or what is wrong with it. Read from the text alone.
+pub fn holds(text: &str) -> JoinHolds {
+    let text = text.trim();
+    if text.is_empty() {
+        return JoinHolds::Nothing;
+    }
+    match JoinLink::read(text) {
+        Ok(code) => JoinHolds::Party {
+            address: format!("{}:{}", code.host(), code.port()),
+            admits: code.join_code().is_some(),
+        },
+        Err(ReadError::Code(error)) => code_problem(text, error),
+        Err(ReadError::Link(_)) => JoinHolds::Invalid {
+            reason: NO_LINK.to_owned(),
+        },
     }
 }
 
-/// The join code a link in the address field carries, as the ten
-/// characters the boxes of the dialog show. The user put the link there:
-/// its code is theirs to see, as a code they type is.
-pub fn link_code(text: &str) -> Option<String> {
-    let link = link(text.trim())?;
-    let code = link.join_code()?.expose_compact();
-    let characters = JoinDialog::code_characters(&code);
-    (characters.len() == JoinDialog::CODE_LEN).then(|| characters.into_iter().collect())
-}
-
-/// The party the address field names, once it names one: a whole join
-/// link, which brings the party's key along, or a host with or without a
-/// port. `None` while the field holds less than that: nothing is asked
-/// about half an address.
+/// The party the field names, once it holds a whole join code or its
+/// link: where it is, and the key an answer must be signed with. `None`
+/// while the field holds less than that: nothing is asked about half a
+/// code, and nothing at all about a code with a typing mistake.
 pub fn lookup(text: &str) -> Option<Lookup> {
     let text = text.trim();
-    let (host, port, key) = if text
-        .get(..8)
-        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("parties:"))
-    {
-        let link = link(text)?;
-        (link.host().clone(), link.port(), Some(*link.server_key()))
-    } else {
-        let (host, port) = host_and_port(text)?;
-        (host, port, None)
-    };
+    let code = JoinLink::read(text).ok()?;
     Some(Lookup {
         text: text.to_owned(),
-        address: PartyAddress::new(host, port).ok()?,
-        key,
+        address: PartyAddress::new(code.host().clone(), code.port()).ok()?,
+        key: Some(*code.server_key()),
         serial: 0,
     })
 }
 
-/// A host and a port out of what was typed: "night.example.org",
-/// "night.example.org:7801", "192.0.2.7:7800", `[2001:db8::1]:7800`. The
-/// port of the product stands in for one that is left out.
-fn host_and_port(text: &str) -> Option<(Host, u16)> {
-    let (host, port) = match text.rsplit_once(':') {
-        // The colons of a bare IPv6 address are not a port.
-        Some((host, port)) if !host.contains(':') || host.ends_with(']') => {
-            (host, port.parse().ok().filter(|port| *port != 0)?)
-        }
-        _ => (text, DEFAULT_PORT),
-    };
-    Some((Host::parse(host).ok()?, port))
-}
-
-/// The server the join dialog names, with what the user brings along.
+/// The server the join dialog names, with what the user brings along: the
+/// key of the code, which the server must present before anything is sent
+/// to it, and the secret of the code.
 ///
 /// # Errors
 ///
-/// The sentence the dialog shows when the address is neither a join link
-/// nor a host, or the join code is not one.
+/// The sentence the dialog shows when its text is no join code.
 pub fn server_ref(target: &JoinTarget) -> Result<ServerRef, String> {
-    let text = target.address.trim();
-    let typed_code = match &target.code {
-        Some(code) => Some(
-            JoinCode::parse(code)
-                .map_err(|_| "A join code has ten letters and digits.".to_owned())?,
-        ),
-        None => None,
-    };
-    let is_link = text
-        .get(..8)
-        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("parties:"));
-    let mut server = if is_link {
-        let link =
-            JoinLink::parse(text).map_err(|_| "That is not a complete join link.".to_owned())?;
-        let has_code = link.join_code().is_some();
-        let mut server =
-            ServerRef::link(&link).map_err(|_| "That is not a complete join link.".to_owned())?;
-        // A code typed next to a link without one goes with it.
-        if let (false, Some(code)) = (has_code, typed_code) {
-            server = server.with_join_code(code);
-        }
-        server
-    } else {
-        let (host, port) = host_and_port(text)
-            .ok_or_else(|| "That is neither an address nor a join link.".to_owned())?;
-        let address = PartyAddress::new(host, port)
-            .map_err(|_| "That is neither an address nor a join link.".to_owned())?;
-        let mut server = ServerRef::address(address);
-        if let Some(key) = target.accepted_key {
-            server = server.with_server_key(key);
-        }
-        if let Some(code) = typed_code {
-            server = server.with_join_code(code);
-        }
-        server
-    };
+    let code = JoinLink::read(&target.code).map_err(|_| match holds(&target.code) {
+        JoinHolds::Invalid { reason } => reason,
+        _ => "Paste a whole join code first.".to_owned(),
+    })?;
+    let mut server = ServerRef::link(&code).map_err(|_| DAMAGED.to_owned())?;
     if let Some(name) = &target.name {
         server = server.with_display_name(name.clone());
-    }
-    // The claim of a new server stands in for a join code: the engine
-    // presents it with this one connect and keeps it nowhere.
-    if let Some(claim) = &target.claim {
-        server = server.with_owner_claim(OwnerClaimToken::new(*claim.expose()));
     }
     Ok(server)
 }
 
 #[cfg(test)]
 mod tests {
+    use parties_identity::Host;
+
     use super::*;
 
-    fn target(address: &str) -> JoinTarget {
+    fn target(code: &str) -> JoinTarget {
         JoinTarget {
-            address: address.to_owned(),
-            code: None,
+            code: code.to_owned(),
             name: None,
-            accepted_key: None,
-            claim: None,
+        }
+    }
+
+    /// A join code of the party at `host`, with or without a secret.
+    fn code(host: &str, port: u16, secret: Option<&str>) -> JoinLink {
+        JoinLink::new(
+            Host::parse(host).expect("a host"),
+            port,
+            secret.map(|secret| secret.parse().expect("a secret")),
+            crate::live::testing::key(1),
+        )
+        .expect("a code")
+    }
+
+    fn reason(text: &str) -> String {
+        match holds(text) {
+            JoinHolds::Invalid { reason } => reason,
+            other => panic!("{text:?} is refused, not {other:?}"),
         }
     }
 
     #[test]
-    fn a_host_takes_the_port_of_the_product_when_none_is_typed() {
-        let (host, port) = host_and_port("night.example.org").expect("a host");
-        assert_eq!(host.to_string(), "night.example.org");
-        assert_eq!(port, DEFAULT_PORT);
-        assert_eq!(
-            host_and_port("night.example.org:7801").map(|at| at.1),
-            Some(7801)
-        );
-        assert_eq!(host_and_port("192.0.2.7:9").map(|at| at.1), Some(9));
-        assert_eq!(
-            host_and_port("[2001:db8::1]:7802").map(|at| at.1),
-            Some(7802)
-        );
-        assert_eq!(
-            host_and_port("[2001:db8::1]").map(|at| at.1),
-            Some(DEFAULT_PORT)
-        );
-    }
-
-    #[test]
-    fn what_is_not_an_address_is_refused_in_words() {
-        for bad in [
-            "",
-            "night shift",
-            "host:0",
-            "host:port",
-            "host:70000",
-            "2001:db8::1",
+    fn a_whole_code_says_where_it_leads_and_whether_it_admits() {
+        for (host, shown) in [
+            ("night.example.org", "night.example.org:7801"),
+            ("192.0.2.7", "192.0.2.7:7801"),
+            ("[2001:db8::1]", "[2001:db8::1]:7801"),
         ] {
-            assert!(host_and_port(bad).is_none(), "{bad}");
+            let with_secret = code(host, 7801, Some("7KQ2M-9X01T"));
+            let party = JoinHolds::Party {
+                address: shown.to_owned(),
+                admits: true,
+            };
+            // As it is handed on, as a person types it back, and as its
+            // link: the same thing each time.
+            assert_eq!(holds(&with_secret.to_code()), party);
+            assert_eq!(holds(&with_secret.to_code().to_ascii_lowercase()), party);
+            assert_eq!(
+                holds(&format!("  {}\n", with_secret.to_code_compact().as_str())),
+                party
+            );
+            assert_eq!(holds(&with_secret.to_uri()), party);
+            // A code that only says where the party is admits nobody.
+            let bare = code(host, 7801, None);
+            assert_eq!(
+                holds(&bare.to_code()),
+                JoinHolds::Party {
+                    address: shown.to_owned(),
+                    admits: false,
+                }
+            );
+            assert_eq!(holds(&bare.to_uri()), holds(&bare.to_code()));
         }
-        assert_eq!(
-            server_ref(&target("night shift")).err().as_deref(),
-            Some("That is neither an address nor a join link.")
-        );
-        assert_eq!(
-            server_ref(&target("parties://night.example.org"))
-                .err()
-                .as_deref(),
-            Some("That is not a complete join link.")
-        );
-        let mut coded = target("night.example.org");
-        coded.code = Some("not a code".to_owned());
-        assert_eq!(
-            server_ref(&coded).err().as_deref(),
-            Some("A join code has ten letters and digits.")
-        );
     }
 
     #[test]
-    fn a_lookup_needs_a_whole_address_or_a_whole_link() {
-        let named = lookup(" night.example.org ").expect("a host");
-        assert_eq!(named.text, "night.example.org");
-        assert_eq!(named.address.to_string(), "night.example.org:7800");
-        assert_eq!(named.key, None);
+    fn what_is_no_code_is_told_from_the_text_alone() {
+        assert_eq!(holds(""), JoinHolds::Nothing);
+        assert_eq!(holds("  \n "), JoinHolds::Nothing);
+        let whole = code("night.example.org", 7800, Some("7KQ2M-9X01T")).to_code();
+        // Half a code is a code that is still being typed.
+        assert_eq!(holds(&whole[..20]), JoinHolds::Unfinished);
+        assert_eq!(holds("1"), JoinHolds::Unfinished);
+        // One wrong symbol: a typing mistake, told before anything is
+        // sent anywhere.
+        let mut mistyped = whole.as_bytes().to_vec();
+        mistyped[9] = if mistyped[9] == b'A' { b'B' } else { b'A' };
+        let mistyped = String::from_utf8(mistyped).expect("ASCII");
+        assert_eq!(reason(&mistyped), JoinHolds::TYPING_MISTAKE);
+        assert_eq!(lookup(&mistyped), None, "and nobody is asked about it");
         assert_eq!(
-            lookup("192.0.2.7:7801").map(|asked| asked.address.to_string()),
-            Some("192.0.2.7:7801".to_owned())
+            server_ref(&target(&mistyped)).err().as_deref(),
+            Some(JoinHolds::TYPING_MISTAKE)
         );
-        // Half an address, and what is no address, name no party.
+        // A first symbol that is not the version.
+        let other_version = format!("2{}", &whole[1..]);
+        assert!(reason(&other_version).starts_with("A join code starts with 1."));
+        // What was a join code once, and what was typed into "Add by
+        // address" once.
+        assert_eq!(reason("7KQ2M-9X01T"), SHORT_CODE);
+        assert_eq!(reason("7kq2m9x01t"), SHORT_CODE);
+        assert_eq!(reason("night.example.org"), AN_ADDRESS);
+        assert_eq!(reason("192.0.2.7:7800"), AN_ADDRESS);
+        assert_eq!(reason("[2001:db8::1]:7800"), AN_ADDRESS);
+        // Other texts.
+        assert_eq!(
+            reason("night shift!"),
+            "Character 11 cannot be part of a join code."
+        );
+        assert_eq!(reason(&"1".repeat(400)), "This is longer than a join code.");
+        assert_eq!(reason("parties://night.example.org"), NO_LINK);
+        assert_eq!(
+            reason("parties://night.example.org:7800/j/7KQ2M-9X01T"),
+            NO_LINK,
+            "a link without the party's key is none"
+        );
+        // No sentence repeats the text.
+        for text in [mistyped.as_str(), other_version.as_str(), "7KQ2M-9X01T"] {
+            assert!(!reason(text).contains(&text[..5]));
+        }
+    }
+
+    #[test]
+    fn a_lookup_needs_a_whole_code_and_brings_its_key() {
+        let key = crate::live::testing::key(1);
+        let whole = code("night.example.org", 7801, Some("7KQ2M-9X01T"));
+        for spelling in [
+            whole.to_code().as_str().to_owned(),
+            format!(" {} ", whole.to_code().to_ascii_lowercase()),
+            whole.to_uri().as_str().to_owned(),
+            code("night.example.org", 7801, None)
+                .to_code()
+                .as_str()
+                .to_owned(),
+        ] {
+            let asked = lookup(&spelling).expect("a party");
+            assert_eq!(asked.text, spelling.trim());
+            assert_eq!(asked.address.to_string(), "night.example.org:7801");
+            assert_eq!(asked.key, Some(key), "only this key's answer counts");
+        }
+        // Half a code, an address, a link without a key: no party, and
+        // nobody is asked anything.
         for partial in [
             "",
             "   ",
-            "night shift",
-            "night.example.org:",
-            "night.example.org:0",
-            "night.example.org:port",
+            "night.example.org",
+            "192.0.2.7:7801",
             "parties:",
             "parties://night.example.org",
             "parties://night.example.org:7800/j/7KQ2M-9X01T",
-            // An address that names no single host is never asked.
-            "0.0.0.0",
-            "255.255.255.255:7800",
-            "224.0.0.1",
+            "7KQ2M-9X01T",
+            &whole.to_code()[..40],
         ] {
             assert_eq!(lookup(partial), None, "{partial:?}");
         }
-        // A whole link names the party and brings its key.
-        let key = crate::live::testing::key(1);
-        let with_code = format!("parties://night.example.org:7801/j/7KQ2M-9X01T#k={key}");
-        let linked = lookup(&with_code).expect("a link");
-        assert_eq!(linked.address.to_string(), "night.example.org:7801");
-        assert_eq!(linked.key, Some(key));
-        assert_eq!(link_code(&with_code).as_deref(), Some("7KQ2M9X01T"));
-        // A link without a code has none, and neither has an address.
-        let bare = format!("PARTIES://night.example.org:7801#k={key}");
-        assert!(lookup(&bare).is_some());
-        assert_eq!(link_code(&bare), None);
-        assert_eq!(link_code("night.example.org"), None);
-        assert_eq!(link_code("parties://night.example.org/j/7KQ2M-9X01T"), None);
     }
 
     #[test]
-    fn an_address_and_a_code_make_a_server() {
-        let mut coded = target(" night.example.org:7800 ");
-        coded.code = Some("7KQ2M9X01T".to_owned());
-        coded.name = Some("Mila".to_owned());
-        assert!(server_ref(&coded).is_ok());
+    fn a_code_alone_makes_a_server() {
+        let whole = code("night.example.org", 7800, Some("7KQ2M-9X01T"));
+        let mut joined = target(&format!(" {} ", whole.to_code().as_str()));
+        joined.name = Some("Mila".to_owned());
+        let server = server_ref(&joined).expect("a server");
+        // The secret is in no debug output.
+        let printed = format!("{server:?} {joined:?}");
+        assert!(!printed.contains("7KQ2M") && !printed.contains(&whole.to_code()[..11]));
+        assert!(server_ref(&target(&whole.to_uri())).is_ok());
+        assert!(server_ref(&target(&code("night.example.org", 7800, None).to_code())).is_ok());
+        for (bad, said) in [
+            ("", "Paste a whole join code first."),
+            ("1", "Paste a whole join code first."),
+            ("night.example.org", AN_ADDRESS),
+            ("7KQ2M-9X01T", SHORT_CODE),
+            ("parties://night.example.org", NO_LINK),
+        ] {
+            assert_eq!(server_ref(&target(bad)).err().as_deref(), Some(said));
+        }
     }
 }

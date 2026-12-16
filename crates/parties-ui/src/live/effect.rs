@@ -8,7 +8,7 @@ use parties_core::{
     ShareEnd, ShareKind as VideoKind, ShareSettings, ShareSource, ShareTargets, TransferError,
     VideoError,
 };
-use parties_identity::{PublicKey, Zeroizing};
+use parties_identity::PublicKey;
 use parties_proto::v2;
 use parties_store::{PartyAddress, Settings};
 
@@ -206,93 +206,36 @@ impl Effect {
     }
 }
 
-/// Where the join dialog connects to.
+/// What the join dialog joins with.
 #[derive(Clone, PartialEq, Eq)]
 pub struct JoinTarget {
-    /// A join link, or a host and port: as typed, trimmed.
-    pub address: String,
-    /// The ten characters of the join code, when one was typed.
-    pub code: Option<String>,
+    /// The text of the dialog's one field, trimmed: a join code, or its
+    /// link. It names the party's address and key and, usually, the
+    /// secret that admits.
+    pub code: String,
     /// The name the user wants in this party.
     pub name: Option<String>,
-    /// The key the user has already accepted for this address: a join that
-    /// is tried again does not ask about it twice.
-    pub accepted_key: Option<PublicKey>,
-    /// The ownership claim token of a new server, when one was typed in
-    /// place of a join code.
-    pub claim: Option<ClaimSecret>,
 }
 
-/// The ownership claim token of a new server, on its way from the join
-/// dialog to the one connect it is for. A secret: it is wiped when dropped,
-/// left out of `Debug`, never kept in the view state and never written
-/// anywhere.
-#[derive(Clone)]
-pub struct ClaimSecret(Zeroizing<[u8; ClaimSecret::LEN]>);
-
-impl ClaimSecret {
-    /// The bytes of a token.
-    pub const LEN: usize = 32;
-
-    /// The token a text is, when it is one: 64 hexadecimal digits, as a
-    /// server prints them at its first start. White space around them is
-    /// not part of it.
-    pub fn parse(typed: &str) -> Option<Self> {
-        let digits = typed.trim().as_bytes();
-        if digits.len() != 2 * Self::LEN {
-            return None;
-        }
-        let mut bytes = Zeroizing::new([0_u8; Self::LEN]);
-        for (byte, pair) in bytes.iter_mut().zip(digits.chunks_exact(2)) {
-            let high = char::from(pair[0]).to_digit(16)?;
-            let low = char::from(pair[1]).to_digit(16)?;
-            *byte = u8::try_from(high * 16 + low).ok()?;
-        }
-        Some(Self(bytes))
-    }
-
-    /// The bytes, to present them.
-    pub fn expose(&self) -> &[u8; Self::LEN] {
-        &self.0
-    }
-}
-
-impl PartialEq for ClaimSecret {
-    fn eq(&self, other: &Self) -> bool {
-        self.0[..] == other.0[..]
-    }
-}
-
-impl Eq for ClaimSecret {}
-
-impl core::fmt::Debug for ClaimSecret {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str("ClaimSecret(..)")
-    }
-}
-
-/// The join code and the claim token stay out of logs and test output.
+/// The join code stays out of logs and test output.
 impl core::fmt::Debug for JoinTarget {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("JoinTarget")
-            .field("code", &self.code.as_ref().map(|_| "..."))
-            .field("claim", &self.claim.as_ref().map(|_| "..."))
             .field("name", &self.name)
-            .field("accepted_key", &self.accepted_key)
             .finish_non_exhaustive()
     }
 }
 
-/// The party the address field of the join dialog names, to ask how it
-/// is before the user connects.
+/// The party the join code in the join dialog names, to ask how it is
+/// before the user joins.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lookup {
     /// What the field holds, trimmed: what an answer is matched with.
     pub text: String,
     /// Where the party is asked.
     pub address: PartyAddress,
-    /// The key a join link brought: an answer counts only when it signed
-    /// it. `None` for a typed address: nobody vouches for its answer.
+    /// The key of the join code: an answer counts only when this key
+    /// signed it. Always there: a join code carries the party's key.
     pub key: Option<PublicKey>,
     /// Which time this is that the dialog asks: the same address is asked
     /// about anew after the line about it was taken away
@@ -690,11 +633,7 @@ pub enum Outcome {
     Connect { party: u64, result: Connected },
     /// A connect of the join dialog, or the answer to a trust prompt,
     /// ended.
-    Join {
-        result: Connected,
-        /// The key the user accepted on the way, when they did.
-        accepted_key: Option<PublicKey>,
-    },
+    Join { result: Connected },
     /// A request was answered.
     Request {
         party: u64,

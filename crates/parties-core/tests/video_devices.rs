@@ -45,7 +45,7 @@ async fn room() -> (RealServer, Client, SessionId, Client, SessionId) {
         &mila,
         link.clone()
             .with_display_name("Mila")
-            .with_owner_claim(server.claim_token()),
+            .with_join_code(server.owner_code()),
     )
     .await;
     let handle = mila.engine.session(owner).expect("the session");
@@ -65,7 +65,7 @@ async fn room() -> (RealServer, Client, SessionId, Client, SessionId) {
     let member = connect(
         &jonas,
         link.with_display_name("Jonas")
-            .with_join_code(code.parse().expect("a join code")),
+            .with_join_code(support::real::secret(&code)),
     )
     .await;
     let viewer = jonas.engine.session(member).expect("the session");

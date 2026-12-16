@@ -277,7 +277,7 @@ async fn an_ordinary_session_retries_after_the_servers_clean_stop() {
     let reference = ServerRef::link(&server.link(None))
         .expect("a link")
         .with_display_name("Owner")
-        .with_owner_claim(server.claim_token());
+        .with_join_code(server.owner_code());
     let session = connect(&owner, reference).await.expect("the claim admits");
 
     let mut reader = owner.reader(session);

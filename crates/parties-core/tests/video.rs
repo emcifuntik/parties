@@ -168,7 +168,7 @@ impl Party {
         let owner = Seat::connect(
             Client::new(owner_seed),
             link.with_display_name("Mila")
-                .with_owner_claim(server.claim_token()),
+                .with_join_code(server.owner_code()),
         )
         .await;
         let room = soon(owner.handle.request(v2::CreateChannel {
@@ -207,7 +207,7 @@ impl Party {
             ServerRef::link(link)
                 .expect("a link")
                 .with_display_name(name)
-                .with_join_code(self.code.parse().expect("a join code")),
+                .with_join_code(support::real::secret(&self.code)),
         )
         .await;
         seat.wait(|state| state.channels.contains(self.room)).await;

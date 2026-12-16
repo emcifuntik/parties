@@ -1,6 +1,7 @@
 //! The `parties-server` executable as a process: started on a temporary
-//! data directory and loopback ports, claimed through what its first start
-//! prints, stopped, started again, backed up, restored, and reset.
+//! data directory and loopback ports, given its owner through the join code
+//! its first start prints, stopped, started again, backed up, restored, and
+//! reset.
 //!
 //! How it is stopped: on Unix with `SIGTERM` (sent with the system's
 //! `kill`), which the server answers by closing every session and the
@@ -23,20 +24,22 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::Instant;
 
-use parties_identity::{PublicKey, SigningKey};
+use parties_identity::{JoinCode, JoinLink, PublicKey, SigningKey};
 use parties_serverd::http;
 use parties_transport::handshake::client::{
-    Authentication, ClientInfo, JoinCredential, Login, OwnerClaimToken, ServerCheck,
+    Authentication, ClientInfo, JoinCredential, Login, ServerCheck,
 };
-use parties_transport::{ClientConfig, ClientEndpoint, ClientSession, ServerTrust};
+use parties_transport::{ClientConfig, ClientEndpoint, ClientSession, Refusal, ServerTrust};
 
 /// The longest a process may take to start, answer or stop.
 const PROCESS_STEP: Duration = Duration::from_secs(30);
 
 /// The variables the server reads; the test's own environment must not
 /// change what it does.
-const ENVIRONMENT: [&str; 5] = [
+const ENVIRONMENT: [&str; 7] = [
     "PARTIES_PORT",
+    "PARTIES_PUBLIC_ADDRESS",
+    "PARTIES_PUBLIC_PORT",
     "PARTIES_DATA_DIR",
     "PARTIES_OWNER_KEY",
     "PARTIES_LOG_LEVEL",
@@ -86,13 +89,22 @@ struct Setup {
     metrics: SocketAddr,
 }
 
+/// A server that people reach at the loopback address, on the port it
+/// listens on.
 fn setup(root: &Path, name: &str) -> Setup {
+    setup_with(root, name, "[public]\naddress = \"127.0.0.1\"\n\n")
+}
+
+/// A server with `public` as the `[public]` section of its configuration.
+/// The log level is the default one: what a server logs unless told
+/// otherwise is part of what is tested.
+fn setup_with(root: &Path, name: &str, public: &str) -> Setup {
     let data_dir = root.join(name);
     let port = free_udp_port();
     let metrics_port = free_tcp_port();
     // A literal TOML string: no escapes in a Windows path.
     let text = format!(
-        "[listen]\naddresses = [\"127.0.0.1\"]\nport = {port}\n\n[storage]\ndata_dir = '{}'\n\n[log]\nlevel = \"warn\"\n\n[backup]\ninterval_hours = 0\n\n[metrics]\nlisten = \"127.0.0.1:{metrics_port}\"\n",
+        "[listen]\naddresses = [\"127.0.0.1\"]\nport = {port}\n\n{public}[storage]\ndata_dir = '{}'\n\n[backup]\ninterval_hours = 0\n\n[metrics]\nlisten = \"127.0.0.1:{metrics_port}\"\n",
         data_dir.display()
     );
     let config = root.join(format!("{name}.toml"));
@@ -134,11 +146,13 @@ fn run(args: &[&str], config: &Path) -> (bool, String, String) {
     )
 }
 
-/// A running server process, its standard output line by line.
+/// A running server process, its standard output line by line, and its
+/// log (standard error) as it has come so far.
 struct Process {
     child: Child,
     lines: mpsc::Receiver<String>,
     stdout: Vec<String>,
+    log: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
 }
 
 impl Process {
@@ -158,17 +172,41 @@ impl Process {
                 }
             }
         });
-        // Standard error is drained so that the server never blocks on it.
-        let mut stderr = child.stderr.take().expect("piped");
+        // Standard error is drained so that the server never blocks on
+        // it, and kept: it is the server's log.
+        let stderr = child.stderr.take().expect("piped");
+        let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let kept = std::sync::Arc::clone(&log);
         std::thread::spawn(move || {
-            let mut sink = Vec::new();
-            let _ = stderr.read_to_end(&mut sink);
+            for line in BufReader::new(stderr).lines() {
+                let Ok(line) = line else { break };
+                kept.lock().expect("not poisoned").push(line);
+            }
         });
         Self {
             child,
             lines,
             stdout: Vec::new(),
+            log,
         }
+    }
+
+    /// The lines of the log so far that contain `text`.
+    fn logged(&self, text: &str) -> Vec<String> {
+        self.log
+            .lock()
+            .expect("not poisoned")
+            .iter()
+            .filter(|line| line.contains(text))
+            .cloned()
+            .collect()
+    }
+
+    /// The join code among the lines printed so far: the line that is one.
+    fn printed_code(&self) -> Option<JoinLink> {
+        self.stdout
+            .iter()
+            .find_map(|line| JoinLink::parse_code(line).ok())
     }
 
     /// Waits for a line of standard output that contains `text`.
@@ -241,26 +279,16 @@ impl Drop for Process {
     }
 }
 
-/// The server key and the token of `owner-claim.txt`.
-fn read_claim(data_dir: &Path) -> (PublicKey, [u8; 32], String) {
-    let text = std::fs::read_to_string(data_dir.join("owner-claim.txt")).expect("the claim file");
-    let key = text
-        .split("#k=")
-        .nth(1)
-        .and_then(|rest| rest.split_whitespace().next())
-        .and_then(|key| key.parse().ok())
-        .expect("the server key in the join link");
-    let hex = text
-        .lines()
-        .map(str::trim)
-        .find(|line| line.len() == 64 && line.bytes().all(|b| b.is_ascii_hexdigit()))
-        .expect("the token")
-        .to_owned();
-    let mut token = [0_u8; 32];
-    for (index, byte) in token.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&hex[index * 2..index * 2 + 2], 16).expect("hex");
-    }
-    (key, token, hex)
+/// The join code in `first-join-code.txt`: the line that is one.
+fn kept_code(data_dir: &Path) -> Option<JoinLink> {
+    let text = std::fs::read_to_string(data_dir.join("first-join-code.txt")).ok()?;
+    text.lines()
+        .find_map(|line| JoinLink::parse_code(line).ok())
+}
+
+/// The secret of a join code.
+fn secret(code: &JoinLink) -> JoinCode {
+    code.join_code().expect("the code has a secret").clone()
 }
 
 fn server_key(data_dir: &Path) -> PublicKey {
@@ -271,13 +299,25 @@ fn server_key(data_dir: &Path) -> PublicKey {
     SigningKey::from_seed(&seed).public_key()
 }
 
-/// Signs in with `user`, with the claim when given.
+/// Signs in with `user`, with the secret of a join code when given.
 async fn sign_in(
     address: SocketAddr,
     server: &PublicKey,
     user: &SigningKey,
-    claim: Option<[u8; 32]>,
+    join: Option<JoinCode>,
 ) -> (ClientEndpoint, ClientSession) {
+    try_sign_in(address, server, user, join)
+        .await
+        .unwrap_or_else(|refusal| panic!("refused: {refusal:?}"))
+}
+
+/// Signs in with `user`, or says why the server refused.
+async fn try_sign_in(
+    address: SocketAddr,
+    server: &PublicKey,
+    user: &SigningKey,
+    join: Option<JoinCode>,
+) -> Result<(ClientEndpoint, ClientSession), Refusal> {
     let endpoint = ClientEndpoint::bind(
         "127.0.0.1:0".parse().expect("an address"),
         ClientConfig::default(),
@@ -301,12 +341,12 @@ async fn sign_in(
     let greeted = trusted.hello(&info).await.expect("greeted");
     let login = Login {
         display_name: "Process Owner".to_owned(),
-        join: claim.map(|token| JoinCredential::OwnerClaim(OwnerClaimToken::new(token))),
+        join: join.map(JoinCredential::Code),
         ..Login::default()
     };
     match greeted.authenticate(user, &login).await.expect("an answer") {
-        Authentication::Accepted(session) => (endpoint, *session),
-        Authentication::Refused(refused) => panic!("refused: {:?}", refused.refusal),
+        Authentication::Accepted(session) => Ok((endpoint, *session)),
+        Authentication::Refused(refused) => Err(refused.refusal),
     }
 }
 
@@ -325,32 +365,78 @@ fn metrics(address: SocketAddr) -> String {
     text
 }
 
+/// What the server logs about its first join code, by the message.
+const LOGGED_CODE: &str = "whoever joins with this join code becomes its owner";
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_executable_is_claimed_stopped_restarted_backed_up_restored_and_reset() {
+async fn the_executable_gets_its_owner_and_is_stopped_restarted_backed_up_restored_and_reset() {
     let root = TempDir::new("lifecycle");
     let first = setup(&root.0, "server");
     let owner = SigningKey::from_seed(&[11; 32]);
 
-    // The first start: the claim is in the file, and only its place is
-    // printed, standard output being a pipe.
+    // The first start: a join code on the console, the same one once in
+    // the log (at the level that is on unless the host says otherwise),
+    // and the same one in a file for the next start.
     let mut process = Process::start(&first);
-    let notice = process.line_with("claim token is in");
-    assert!(notice.contains("owner-claim.txt"), "{notice}");
+    let notice = process.line_with("no owner yet");
+    assert!(notice.contains("becomes its owner"), "{notice}");
+    process.line_with("the public address of the configuration");
     process.healthy(&first);
-    let (key, token, hex) = read_claim(&first.data_dir);
-    assert_eq!(key, server_key(&first.data_dir));
-    assert!(
-        process.stdout.iter().all(|line| !line.contains(&hex)),
-        "the token is not printed to a pipe"
+    let code = process.printed_code().expect("the join code is printed");
+    let key = server_key(&first.data_dir);
+    // The code is all a person needs: where the server is, its key, and
+    // what admits them.
+    assert_eq!(code.host().to_string(), "127.0.0.1");
+    assert_eq!(code.port(), first.address.port());
+    assert_eq!(code.server_key(), &key);
+    assert_eq!(
+        process
+            .stdout
+            .iter()
+            .filter(|line| JoinLink::parse_code(line).is_ok())
+            .count(),
+        1,
+        "one code, printed once: {:?}",
+        process.stdout
     );
+    let code_text = code.to_code();
+    let logged = process.logged(LOGGED_CODE);
+    assert_eq!(logged.len(), 1, "logged once: {logged:?}");
+    assert!(logged[0].contains(code_text.as_str()), "{logged:?}");
+    assert!(
+        logged[0].contains("INFO"),
+        "at the default level: {logged:?}"
+    );
+    assert_eq!(kept_code(&first.data_dir), Some(code.clone()));
 
     // While it runs, the offline commands are refused.
     let (ok, _, error) = run(&["owner", "show"], &first.config);
     assert!(!ok);
     assert!(error.contains("another parties-server process"), "{error}");
+    process.stop();
 
-    // The claim makes its bearer the owner.
-    let (endpoint, session) = sign_in(first.address, &key, &owner, Some(token)).await;
+    // Nobody used it: the next start prints the same code again, and
+    // `owner show` says that it is open.
+    let (ok, said, error) = run(&["owner", "show"], &first.config);
+    assert!(ok, "{error}");
+    assert!(said.contains("owner: none"), "{said}");
+    assert!(said.contains("first join code: open"), "{said}");
+    assert!(
+        !said.contains(code_text.as_str()),
+        "`owner show` shows no secret"
+    );
+    let mut process = Process::start(&first);
+    process.line_with("the public address of the configuration");
+    process.healthy(&first);
+    assert_eq!(
+        process.printed_code(),
+        Some(code.clone()),
+        "an unused code survives a restart"
+    );
+    assert_eq!(process.logged(LOGGED_CODE).len(), 1);
+
+    // Whoever joins with it becomes the owner.
+    let (endpoint, session) = sign_in(first.address, &key, &owner, Some(secret(&code))).await;
     let me = session.accepted.user_id;
     assert_eq!(session.ready.owner_id, me);
     let text = metrics(first.metrics);
@@ -358,12 +444,20 @@ async fn the_executable_is_claimed_stopped_restarted_backed_up_restored_and_rese
     assert!(text.contains("\nparties_sessions 1\n"), "{text}");
     assert!(!text.contains("Process Owner"), "no names in the metrics");
     assert!(!text.contains("127.0.0.1"), "no addresses in the metrics");
+    // Used: it admits nobody else, and its file is gone.
+    let second = SigningKey::from_seed(&[13; 32]);
+    assert_eq!(
+        try_sign_in(first.address, &key, &second, Some(secret(&code)))
+            .await
+            .err(),
+        Some(Refusal::JoinRequired)
+    );
     drop(session);
     drop(endpoint);
     process.stop();
     assert!(
-        !first.data_dir.join("owner-claim.txt").exists(),
-        "a spent claim is removed"
+        !first.data_dir.join("first-join-code.txt").exists(),
+        "the file of a used code is removed"
     );
 
     // Stopped: the owner is in the database.
@@ -371,7 +465,10 @@ async fn the_executable_is_claimed_stopped_restarted_backed_up_restored_and_rese
     assert!(ok, "{error}");
     assert!(shown.contains(&format!("owner: member {me}")), "{shown}");
 
-    // Started again: no claim, the same owner, a backup while it runs.
+    assert!(said_none(&shown_owner(&first)), "nothing is left to use");
+
+    // Started again: no code is printed or logged, the same owner, a
+    // backup while it runs.
     let mut process = Process::start(&first);
     process.healthy(&first);
     assert!(
@@ -379,6 +476,10 @@ async fn the_executable_is_claimed_stopped_restarted_backed_up_restored_and_rese
         "{:?}",
         process.stdout
     );
+    assert_eq!(process.printed_code(), None);
+    assert!(process.logged(LOGGED_CODE).is_empty());
+    assert!(process.logged(code_text.as_str()).is_empty());
+    assert!(!first.data_dir.join("first-join-code.txt").exists());
     let (endpoint, session) = sign_in(first.address, &key, &owner, None).await;
     assert_eq!(session.ready.owner_id, me);
     let (ok, backup, error) = run(&["backup"], &first.config);
@@ -409,23 +510,122 @@ async fn the_executable_is_claimed_stopped_restarted_backed_up_restored_and_rese
     drop(endpoint);
     process.stop();
 
-    // The owner lost their key: a reset on the host opens a new claim.
+    // The owner lost their key: a reset on the host prints the join code
+    // that makes the next owner, and the next start prints it again.
     let (ok, said, error) = run(&["owner", "reset"], &first.config);
     assert!(ok, "{error}");
     assert!(said.contains(&format!("member {me}")), "{said}");
-    assert!(said.contains("claim token is in"), "{said}");
-    let (_, new_token, new_hex) = read_claim(&first.data_dir);
-    assert!(
-        !said.contains(&new_hex),
-        "the token is not printed to a pipe"
-    );
+    let new_code = said
+        .lines()
+        .find_map(|line| JoinLink::parse_code(line).ok())
+        .expect("the reset prints a join code");
+    assert_ne!(new_code, code);
+    assert_eq!(new_code.server_key(), &key);
+    assert_eq!(kept_code(&first.data_dir), Some(new_code.clone()));
     let heir = SigningKey::from_seed(&[12; 32]);
     let mut process = Process::start(&first);
+    process.line_with("the public address of the configuration");
     process.healthy(&first);
-    let (endpoint, session) = sign_in(first.address, &key, &heir, Some(new_token)).await;
+    assert_eq!(process.printed_code(), Some(new_code.clone()));
+    // The code of before the reset is as dead as a used one.
+    assert_eq!(
+        try_sign_in(first.address, &key, &heir, Some(secret(&code)))
+            .await
+            .err(),
+        Some(Refusal::JoinRequired)
+    );
+    let (endpoint, session) = sign_in(first.address, &key, &heir, Some(secret(&new_code))).await;
     assert_eq!(session.ready.owner_id, session.accepted.user_id);
     assert_ne!(session.accepted.user_id, me);
     drop(session);
     drop(endpoint);
     process.stop();
+}
+
+/// What `owner show` prints of a stopped server.
+fn shown_owner(setup: &Setup) -> String {
+    let (ok, shown, error) = run(&["owner", "show"], &setup.config);
+    assert!(ok, "{error}");
+    shown
+}
+
+/// Whether `owner show` says that no first join code is open.
+fn said_none(shown: &str) -> bool {
+    shown.contains("first join code: none")
+}
+
+/// A server whose host did not say where people reach it cannot make a
+/// join code. It starts, says so on the console and in the log, and makes
+/// none: no code is printed, logged or kept.
+#[test]
+fn without_a_public_address_the_executable_says_that_it_makes_no_join_code() {
+    let root = TempDir::new("no-address");
+    let setup = setup_with(&root.0, "server", "");
+    let mut process = Process::start(&setup);
+    let notice = process.line_with("no public address is configured");
+    assert!(notice.contains("no owner yet"), "{notice}");
+    let how = process.line_with("[public]");
+    assert!(how.contains("PARTIES_PUBLIC_ADDRESS"), "{how}");
+    process.healthy(&setup);
+    assert_eq!(process.printed_code(), None);
+    assert!(process.logged(LOGGED_CODE).is_empty());
+    assert_eq!(process.logged("no public address").len(), 1);
+    assert!(!setup.data_dir.join("first-join-code.txt").exists());
+    process.stop();
+
+    let shown = shown_owner(&setup);
+    assert!(shown.contains("owner: none"), "{shown}");
+    assert!(shown.contains("public address: none"), "{shown}");
+    // `check-config` says the same before anything is started.
+    let (ok, described, error) = run(&["check-config"], &setup.config);
+    assert!(ok, "{error}");
+    assert!(
+        described.contains("public address: none: the server makes no join codes"),
+        "{described}"
+    );
+}
+
+/// Where the configuration names the owner, the first start prints the
+/// code that says where the server is, without a secret; no later start
+/// prints anything, and no code makes an owner.
+#[test]
+fn with_a_configured_owner_the_first_start_prints_the_address_code_only() {
+    let root = TempDir::new("configured");
+    let owner = SigningKey::from_seed(&[11; 32]).public_key();
+    let setup = setup_with(
+        &root.0,
+        "server",
+        &format!(
+            "[public]\naddress = \"voice.example.org\"\nport = 7801\n\n[owner]\nkey = \"{owner}\"\n\n"
+        ),
+    );
+    let mut process = Process::start(&setup);
+    process.line_with("and no secret");
+    process.healthy(&setup);
+    let code = process.printed_code().expect("the address code is printed");
+    assert_eq!(code.host().to_string(), "voice.example.org");
+    assert_eq!(
+        code.port(),
+        7801,
+        "the public port, not the one it listens on"
+    );
+    assert_eq!(code.server_key(), &server_key(&setup.data_dir));
+    assert_eq!(code.join_code(), None, "it admits nobody");
+    assert!(process.logged(LOGGED_CODE).is_empty());
+    assert!(!setup.data_dir.join("first-join-code.txt").exists());
+    process.stop();
+
+    let mut process = Process::start(&setup);
+    process.healthy(&setup);
+    assert_eq!(process.printed_code(), None, "{:?}", process.stdout);
+    process.stop();
+    let shown = shown_owner(&setup);
+    assert!(
+        shown.contains("public address: voice.example.org:7801"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains(&format!("address code: {}", code.to_code().as_str())),
+        "{shown}"
+    );
 }

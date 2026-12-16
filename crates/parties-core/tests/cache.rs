@@ -83,7 +83,7 @@ impl Party {
             Client::new(9),
             link.clone()
                 .with_display_name("Mila")
-                .with_owner_claim(server.claim_token()),
+                .with_join_code(server.owner_code()),
         )
         .await;
 
@@ -162,7 +162,7 @@ impl Party {
             self.link
                 .clone()
                 .with_display_name("Jonas")
-                .with_join_code(code.parse().expect("a join code")),
+                .with_join_code(support::real::secret(&code)),
         )
         .await
     }

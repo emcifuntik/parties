@@ -204,7 +204,6 @@ request!(RevokeRole);
 request!(UpdateServerSettings => v2::ServerSettings, in settings);
 request!(CreateJoinCode => v2::CreateJoinCodeResult);
 request!(RevokeJoinCode);
-request!(ClaimOwnership);
 request!(FetchServerStats => v2::FetchServerStatsResult);
 
 // Chat.
@@ -234,16 +233,16 @@ bulk_request!(FetchAuditLog => v2::AuditPage);
 #[cfg(test)]
 const TYPED: &[RequestKind] = {
     use v2::{
-        AckRead, AddReaction, AssignRole, BanMember, BeginUpload, ClaimOwnership, CreateChannel,
-        CreateJoinCode, CreateRole, DeleteChannel, DeleteMessage, DeleteOverwrite, DeleteRole,
-        DisconnectMember, EditMessage, FetchAuditLog, FetchHistory, FetchPicture, FetchPins,
-        FetchServerStats, JoinVoice, KickMember, LeaveVoice, LinkKey, LinkReport, ListBans,
-        ListJoinCodes, ListKeys, ListMembers, MoveMember, PinMessage, PublishTrack, RemovePicture,
-        RemoveReaction, ReorderChannels, ReorderRoles, RevokeJoinCode, RevokeRole, SearchMessages,
-        SendMessage, ServerDeafen, ServerMute, SetNickname, SetOverwrite, SetPresence,
-        SetVoiceState, Subscribe, SyncChannelPermissions, TimeoutMember, Typing, UnbanMember,
-        UnlinkKey, UnpinMessage, UnpublishTrack, Unsubscribe, UpdateChannel, UpdateProfile,
-        UpdateRole, UpdateServerSettings, UpdateTrack,
+        AckRead, AddReaction, AssignRole, BanMember, BeginUpload, CreateChannel, CreateJoinCode,
+        CreateRole, DeleteChannel, DeleteMessage, DeleteOverwrite, DeleteRole, DisconnectMember,
+        EditMessage, FetchAuditLog, FetchHistory, FetchPicture, FetchPins, FetchServerStats,
+        JoinVoice, KickMember, LeaveVoice, LinkKey, LinkReport, ListBans, ListJoinCodes, ListKeys,
+        ListMembers, MoveMember, PinMessage, PublishTrack, RemovePicture, RemoveReaction,
+        ReorderChannels, ReorderRoles, RevokeJoinCode, RevokeRole, SearchMessages, SendMessage,
+        ServerDeafen, ServerMute, SetNickname, SetOverwrite, SetPresence, SetVoiceState, Subscribe,
+        SyncChannelPermissions, TimeoutMember, Typing, UnbanMember, UnlinkKey, UnpinMessage,
+        UnpublishTrack, Unsubscribe, UpdateChannel, UpdateProfile, UpdateRole,
+        UpdateServerSettings, UpdateTrack,
     };
     &[
         <SendMessage as Request>::KIND,
@@ -300,7 +299,6 @@ const TYPED: &[RequestKind] = {
         <UpdateServerSettings as Request>::KIND,
         <CreateJoinCode as Request>::KIND,
         <RevokeJoinCode as Request>::KIND,
-        <ClaimOwnership as Request>::KIND,
         <FetchServerStats as Request>::KIND,
         <ListMembers as BulkRequest>::KIND,
         <ListBans as BulkRequest>::KIND,

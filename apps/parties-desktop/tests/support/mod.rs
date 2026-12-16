@@ -4,9 +4,9 @@
 //! The server is `parties_server::net::Server` over a database in a
 //! temporary directory, on a port the system picks, as
 //! `crates/parties-server/tests/wire` starts it. Its first member (the
-//! owner) signs in with the transport's own client and the server's claim
-//! token: the engine cannot present a claim token, so the client under
-//! test joins with a join code the owner creates.
+//! owner) signs in with the transport's own client and the first join code
+//! of the server; the client under test joins with a join code the owner
+//! creates.
 //!
 //! Every wait is bounded ([`STEP`]), so a defect fails a test instead of
 //! hanging it.
@@ -30,10 +30,10 @@ use parties_identity::{Host, JoinCode, JoinLink, SigningKey};
 use parties_proto::v2::{self, client_frame::Body, response::Payload, server_frame::Kind};
 use parties_server::net::limits::NetLimits;
 use parties_server::net::{NetConfig, Server, server_transport, wall_clock};
-use parties_server::settings::WorldConfig;
+use parties_server::settings::{PublicAddress, WorldConfig};
 use parties_server::{Storage, World};
 use parties_transport::handshake::client::{
-    Authentication, ClientInfo, JoinCredential, Login, OwnerClaimToken, ServerCheck,
+    Authentication, ClientInfo, JoinCredential, Login, ServerCheck,
 };
 use parties_transport::{ClientConfig, ClientEndpoint, ClientSession, ServerTrust};
 use parties_ui::ShellModel;
@@ -191,8 +191,9 @@ pub struct TestServer {
     pub server: Server,
     pub address: SocketAddr,
     pub key: Arc<SigningKey>,
-    /// The ownership claim of a new server.
-    pub claim: [u8; 32],
+    /// The secret of the first join code of a new server: whoever joins
+    /// with it becomes the owner.
+    pub claim: JoinCode,
 }
 
 impl TestServer {
@@ -201,10 +202,16 @@ impl TestServer {
         let key = Arc::new(SigningKey::from_seed(&[200; 32]));
         let mut storage = Storage::open(&dir.join("parties.db")).expect("the database opens");
         storage.migrate().expect("the database migrates");
-        let mut world = World::open(storage, WorldConfig::new(key.public_key()), wall_clock())
-            .expect("the world opens");
-        let (claim, _) = world.issue_owner_claim(wall_clock());
-        let claim = claim.expect("a new server has a claim");
+        // The address the server puts into its join codes: the loopback
+        // interface, at the port it listens on.
+        let mut config = WorldConfig::new(key.public_key());
+        config.public_address = Some(PublicAddress {
+            host: Host::parse("127.0.0.1").expect("a host"),
+            port: None,
+        });
+        let mut world = World::open(storage, config, wall_clock()).expect("the world opens");
+        let (claim, _) = world.issue_owner_code(wall_clock());
+        let claim = claim.expect("a new server has a first join code");
         let server = Server::start(
             world,
             Arc::clone(&key),
@@ -218,7 +225,7 @@ impl TestServer {
                 },
                 files_dir: dir.join("files"),
                 uploads_dir: dir.join("tmp"),
-                claim_file: None,
+                owner_code_file: None,
             },
         )
         .expect("the server starts");
@@ -231,15 +238,13 @@ impl TestServer {
         }
     }
 
-    /// A join link to this server with a join code.
+    /// The link that is the other spelling of `code`, a join code this
+    /// server made.
     pub fn link(&self, code: &str) -> String {
-        let host = Host::from_ip(self.address.ip()).expect("a host");
-        let code: JoinCode = code.parse().expect("a join code");
-        JoinLink::new(host, self.address.port(), Some(code), self.key.public_key())
-            .expect("a link")
-            .to_uri()
-            .as_str()
-            .to_owned()
+        let code = JoinLink::read(code).expect("a join code");
+        assert_eq!(code.port(), self.address.port());
+        assert_eq!(code.server_key(), &self.key.public_key());
+        code.to_uri().as_str().to_owned()
     }
 
     /// How many server queries reached the server, answered or not.
@@ -262,7 +267,7 @@ pub struct Wire {
 }
 
 impl Wire {
-    /// The owner: signs in with the server's claim.
+    /// The owner: signs in with the first join code of the server.
     pub async fn claim(server: &TestServer, seed: u8) -> Self {
         let endpoint = ClientEndpoint::bind(
             "127.0.0.1:0".parse().expect("an address"),
@@ -286,9 +291,7 @@ impl Wire {
         let greeted = soon(trusted.hello(&info)).await.expect("greeted");
         let login = Login {
             display_name: "Owner".to_owned(),
-            join: Some(JoinCredential::OwnerClaim(OwnerClaimToken::new(
-                server.claim,
-            ))),
+            join: Some(JoinCredential::Code(server.claim.clone())),
             ..Login::default()
         };
         let key = SigningKey::from_seed(&[seed; 32]);
@@ -301,7 +304,7 @@ impl Wire {
                 session: *session,
                 next_request: 1,
             },
-            Authentication::Refused(refused) => panic!("the claim admits: {:?}", refused.refusal),
+            Authentication::Refused(refused) => panic!("the code admits: {:?}", refused.refusal),
         }
     }
 

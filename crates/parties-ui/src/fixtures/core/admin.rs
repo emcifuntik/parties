@@ -50,6 +50,7 @@ impl AdminCore {
                     state.prompt = Some(Prompt::JoinQr(JoinQr {
                         link: created.link.clone(),
                         party: state.party.name.clone(),
+                        validity: created.validity.clone(),
                     }));
                 }
             }
@@ -277,7 +278,8 @@ impl AdminCore {
         };
         let mut created = new_join_code(id, role, code);
         created.note.clear();
-        let prefix: String = created.code.chars().take(5).collect();
+        // A row shows the first half of the secret, as the party does.
+        let prefix: String = code.chars().take(5).collect();
         codes.codes.insert(
             0,
             JoinCodeRow {

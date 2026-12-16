@@ -23,8 +23,8 @@ use parties_proto::bytes::Bytes;
 use parties_proto::v2;
 
 use crate::command::{
-    AddressRange, AuditQuery, ChannelEdit, ClaimToken, Command, NewBan, NewChannel, NewRole,
-    OverwriteTarget, PermissionEdit, RoleEdit, RoleRef,
+    AddressRange, AuditQuery, ChannelEdit, Command, NewBan, NewChannel, NewRole, OverwriteTarget,
+    PermissionEdit, RoleEdit, RoleRef,
 };
 use crate::connect;
 use crate::error::CtlError;
@@ -51,9 +51,6 @@ pub type Emit<'a> = &'a mut dyn FnMut(&Output, &Names, bool) -> Result<(), CtlEr
 pub struct Secrets {
     /// The new join password of `settings password`.
     pub new_password: Option<Zeroizing<String>>,
-    /// The token of `owner claim`, for an identity that is a member
-    /// already.
-    pub claim: Option<ClaimToken>,
 }
 
 /// The names a table shows next to ids, from the mirror.
@@ -218,31 +215,6 @@ impl Run<'_> {
         change(&mut update, &state.settings);
         let settings = self.ask(update).await?;
         Ok(Output::Settings(Box::new(settings)))
-    }
-
-    async fn claim(&self, secrets: &Secrets) -> Result<Output, CtlError> {
-        let state = self.state();
-        if state.owner_id != 0 && state.owner_id == state.user_id {
-            return Ok(Output::Claimed {
-                user_id: state.user_id,
-            });
-        }
-        // The token admitted nobody as the owner at the sign-in: the
-        // identity was a member already, and a member is admitted without
-        // a look at their credential. The request says what the server
-        // makes of the token.
-        let Some(token) = &secrets.claim else {
-            return Err(CtlError::Local(
-                "the server admitted the session without making it the owner".to_owned(),
-            ));
-        };
-        self.ask(v2::ClaimOwnership {
-            token: Bytes::copy_from_slice(token.expose()),
-        })
-        .await?;
-        Ok(Output::Claimed {
-            user_id: state.user_id,
-        })
     }
 
     async fn create_channel(&self, new: &NewChannel) -> Result<Output, CtlError> {
@@ -510,14 +482,12 @@ impl Run<'_> {
             .await?;
         // The code is shown once, so an answer without a usable one is a
         // failure the user must see: the code exists and nobody has it.
-        let code = connect::join_code(&result.code)
-            .ok_or(CtlError::Request(RequestError::MalformedResponse))?;
-        let link = connect::join_link(self.session, &code)
+        let code = connect::created_code(self.session, &result.code)
             .ok_or(CtlError::Request(RequestError::MalformedResponse))?;
         Ok(Output::JoinCodeCreated {
             join_code: Box::new(result.join_code.unwrap_or_default()),
-            code: code.expose().to_string(),
-            link,
+            code: code.to_code().to_string(),
+            link: code.to_uri().to_string(),
         })
     }
 
@@ -704,8 +674,6 @@ impl Run<'_> {
                 })
                 .await?
             }
-
-            Command::OwnerClaim { .. } => self.claim(&secrets).await?,
 
             Command::ChannelList => Output::Channels(
                 state

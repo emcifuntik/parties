@@ -17,8 +17,9 @@ Usage:
   parties-server backup [--config <server.toml>] [--data-dir <dir>]
       Copy the database into backups/, also while the server runs.
   parties-server owner show|reset [--config <server.toml>] [--data-dir <dir>]
-      Say who owns the server, or take the ownership away and open a new
-      one-time claim. Only while no server uses the data directory.
+      Say who owns the server, or take the ownership away and print the
+      join code that makes the next owner. Only while no server uses the
+      data directory.
   parties-server healthcheck [--config <server.toml>] [--data-dir <dir>]
       Ask the running server's [metrics] listener for /health; exit 0 when
       it is healthy.
@@ -28,9 +29,14 @@ Usage:
   parties-server --help | --version
 
 Without --config no file is read: the defaults and the PARTIES_PORT,
-PARTIES_DATA_DIR, PARTIES_OWNER_KEY, PARTIES_LOG_LEVEL and
-PARTIES_METRICS_LISTEN environment variables apply. --data-dir overrides
-both.";
+PARTIES_PUBLIC_ADDRESS, PARTIES_PUBLIC_PORT, PARTIES_DATA_DIR,
+PARTIES_OWNER_KEY, PARTIES_LOG_LEVEL and PARTIES_METRICS_LISTEN environment
+variables apply. --data-dir overrides both.
+
+The server makes join codes only once it knows the address people reach it
+at: `address` under `[public]` in server.toml, or PARTIES_PUBLIC_ADDRESS. A
+server without an owner prints a join code at its start, and whoever joins
+with it becomes the owner.";
 
 /// The longest a command line argument may be.
 const MAX_ARGUMENT_LEN: usize = 4096;
@@ -317,9 +323,13 @@ fn read_config(path: &Path) -> Result<String, LoadError> {
 pub fn describe(config: &Config) -> String {
     let addresses: Vec<String> = config.addresses.iter().map(ToString::to_string).collect();
     format!(
-        "listen: {} port {}\ndata directory: {}\nlog: {:?} as {:?}\nceilings: {} connections, {} unauthenticated, {} GB of files{}\nowner: {}\ncongestion control of what the server sends: {}",
+        "listen: {} port {}\npublic address: {}\ndata directory: {}\nlog: {:?} as {:?}\nceilings: {} connections, {} unauthenticated, {} GB of files{}\nowner: {}\ncongestion control of what the server sends: {}",
         addresses.join(", "),
         config.port,
+        config.public_address.as_ref().map_or_else(
+            || "none: the server makes no join codes ([public] address)".to_owned(),
+            |host| format!("{host} port {}", config.public_port.unwrap_or(config.port)),
+        ),
         config.data_dir.display(),
         config.log_level,
         config.log_format,
@@ -331,10 +341,10 @@ pub fn describe(config: &Config) -> String {
         } else {
             ""
         },
-        config
-            .owner_key
-            .as_ref()
-            .map_or_else(|| "decided by the claim".to_owned(), ToString::to_string),
+        config.owner_key.as_ref().map_or_else(
+            || "whoever joins with the first join code".to_owned(),
+            ToString::to_string,
+        ),
         config.congestion.name(),
     )
 }

@@ -239,7 +239,6 @@ requests! {
         UpdateServerSettings = 192, Admin;
         CreateJoinCode = 193, Admin;
         RevokeJoinCode = 194, Admin;
-        ClaimOwnership = 195, Admin;
         FetchServerStats = 196, Pages;
     }
     Bulk {

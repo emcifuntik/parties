@@ -13,6 +13,7 @@ use live_support::{
     GENERAL, LOBBY, Live, ME, Peer, Setup, TestServer, channel, key, member, phrase_of, snapshot,
     soon,
 };
+use parties_identity::JoinLink;
 use parties_perm::Permissions;
 use parties_proto::bulk;
 use parties_proto::codes::CloseCode;
@@ -25,8 +26,8 @@ use parties_ui::Command;
 use parties_ui::commands::AdminCommand;
 use parties_ui::live::{ApplyOn, LiveOptions, UpdateStatus};
 use parties_ui::model::{
-    AdminChannel, CodeStatus, JoinServer, Onboarding, PartyId, PartyLink, PartySettingsPage,
-    Presence, Prompt, RoleId, RoomId, ToastKind, TrustKind, View,
+    AdminChannel, CodeStatus, JoinHolds, JoinServer, Onboarding, PartyId, PartyLink,
+    PartySettingsPage, Presence, Prompt, RoleId, RoomId, ToastKind, View,
 };
 use parties_ui::theme::LightId;
 
@@ -97,59 +98,44 @@ async fn joining_by_link_shows_the_party() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_unknown_key_is_shown_as_six_words_and_can_be_declined_or_accepted() {
+async fn an_address_is_no_way_into_a_party_and_a_code_asks_about_no_key() {
     let mut server = TestServer::start(1, snapshot("Night Shift"));
     let live = Live::start().await;
-    let words = key(1).public_key().fingerprint().words().to_string();
 
-    // An address, no link: nobody vouches for the key.
-    live.dispatch(Command::AddPartyByAddress);
+    // An address, no code: nobody vouches for the key, and the dialog does
+    // not go there. It says what is asked for, and nothing is sent.
+    live.dispatch(Command::JoinWithCode);
     live.model
-        .join_address_signal()
+        .join_code_dialog_signal()
         .set(server.address.to_string());
     live.dispatch(Command::ContinueJoin);
-    let state = live
-        .until("the trust dialog", |state| state.trust.is_some())
-        .await;
-    assert_eq!(state.join, None, "the two dialogs are never open together");
-    let trust = state.trust.expect("the dialog");
-    assert_eq!(trust.address, server.address.to_string());
-    assert_eq!(
-        trust.kind,
-        TrustKind::FirstContact {
-            fingerprint: words.clone(),
-            matches_link: false,
-            remember: true
-        }
-    );
-    assert_eq!(words.split(' ').count(), 6);
-
-    // Declined: nothing was sent, nothing is kept.
-    live.dispatch(Command::CancelTrust);
     live.settled().await;
     let state = live.state();
-    assert_eq!((state.trust, state.join), (None, None));
-    assert_eq!(state.switcher.view, View::Home);
-    assert!(state.home.parties.is_empty());
-    assert!(server.no_peer(), "the server admitted nobody");
+    assert_eq!(state.trust, None, "no key is offered to be trusted");
+    let dialog = state.join.expect("the dialog stays");
+    assert_eq!(
+        dialog.holds,
+        JoinHolds::Invalid {
+            reason: "This looks like an address. A party is added with a join code, which holds its address: ask a member for one.".to_owned()
+        }
+    );
+    assert_eq!((dialog.server, dialog.error), (JoinServer::Unknown, None));
+    assert!(server.no_peer(), "nothing was sent to the address");
     assert!(
         live.store(|store| store.parties().expect("the list").is_empty())
             .await
     );
 
-    // Asked again, and accepted.
-    live.dispatch(Command::AddPartyByAddress);
+    // A code names the key: the party is joined without a question, and
+    // the key of the code is the pin.
     live.model
-        .join_address_signal()
-        .set(server.address.to_string());
+        .join_code_dialog_signal()
+        .set(server.link(None).to_code().to_string());
     live.dispatch(Command::ContinueJoin);
-    live.until("the trust dialog again", |state| state.trust.is_some())
-        .await;
-    live.dispatch(Command::TrustParty);
     let state = live
         .until("the party", |state| !state.party.name.is_empty())
         .await;
-    assert_eq!(state.trust, None);
+    assert_eq!((state.trust, state.join), (None, None));
     assert_eq!(state.party.name, "Night Shift");
     assert!(matches!(state.switcher.view, View::Party(_)));
     let peer = server.peer().await;
@@ -161,12 +147,22 @@ async fn an_unknown_key_is_shown_as_six_words_and_can_be_declined_or_accepted() 
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_address_nothing_answers_at_is_said_in_the_dialog() {
+async fn a_code_of_another_key_is_refused_before_anything_is_sent() {
+    // The code names the address of this server and the key of another:
+    // whoever made it, the server that answers is not the one it names.
+    let mut server = TestServer::start(1, snapshot("Night Shift"));
+    let forged = JoinLink::new(
+        server.party_address().host().clone(),
+        server.address.port(),
+        Some("7KQ2M-9X01T".parse().expect("a secret")),
+        key(2).public_key(),
+    )
+    .expect("a code");
     let live = Live::start().await;
-    live.dispatch(Command::AddPartyByAddress);
+    live.dispatch(Command::JoinWithCode);
     live.model
-        .join_address_signal()
-        .set("not an address".to_owned());
+        .join_code_dialog_signal()
+        .set(forged.to_code().to_string());
     live.dispatch(Command::ContinueJoin);
     let state = live
         .until("why the join failed", |state| {
@@ -176,13 +172,42 @@ async fn an_address_nothing_answers_at_is_said_in_the_dialog() {
                 .is_some_and(|dialog| dialog.error.is_some())
         })
         .await;
+    // The user is told that it is the key, and no dialog offers to trust
+    // the other one.
+    assert_eq!(state.trust, None);
     let dialog = state.join.expect("the dialog stays");
     assert_eq!(
         dialog.error.as_deref(),
-        Some("That is neither an address nor a join link.")
+        Some(
+            "The server at this address has another key than this join code names. Nothing was sent to it."
+        )
     );
+    // The server saw no sign-in: the secret of the code never left.
+    assert!(server.no_peer(), "the server admitted nobody");
+    assert!(
+        live.store(|store| store.parties().expect("the list").is_empty())
+            .await
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_text_that_is_no_code_is_said_in_the_dialog_and_sent_nowhere() {
+    let live = Live::start().await;
+    live.dispatch(Command::JoinWithCode);
+    live.model
+        .join_code_dialog_signal()
+        .set("not a code!".to_owned());
+    live.dispatch(Command::ContinueJoin);
+    live.settled().await;
+    let dialog = live.state().join.expect("the dialog stays");
+    assert!(
+        matches!(dialog.holds, JoinHolds::Invalid { .. }),
+        "what is wrong stands under the field: {:?}",
+        dialog.holds
+    );
+    assert_eq!(dialog.error, None);
     assert_eq!(dialog.server, JoinServer::Unknown);
-    assert_eq!(dialog.address, "not an address");
+    assert_eq!(dialog.code, "not a code!");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -190,10 +215,11 @@ async fn a_party_that_needs_a_code_asks_for_it_in_the_dialog() {
     let mut server = TestServer::start(1, snapshot("Night Shift"));
     server.script(|script| script.refusal = Some(parties_transport::Refusal::JoinRequired));
     let live = Live::start().await;
-    live.dispatch(Command::AddPartyByAddress);
+    // A code that only says where the party is.
+    live.dispatch(Command::JoinWithCode);
     live.model
-        .join_address_signal()
-        .set(server.link(None).to_uri().as_str().to_owned());
+        .join_code_dialog_signal()
+        .set(server.link(None).to_code().to_string());
     live.dispatch(Command::ContinueJoin);
     let state = live
         .until("that a code is needed", |state| {
@@ -206,7 +232,7 @@ async fn a_party_that_needs_a_code_asks_for_it_in_the_dialog() {
     let dialog = state.join.expect("the dialog stays");
     assert_eq!(
         dialog.error.as_deref(),
-        Some("This party needs a join code.")
+        Some("This party needs a join code that admits you.")
     );
     assert_eq!(
         dialog.server,
@@ -214,15 +240,14 @@ async fn a_party_that_needs_a_code_asks_for_it_in_the_dialog() {
             name: "Night Shift".to_owned(),
             online: None,
             needs_code: true,
-            verified: true,
         }
     );
 
-    // With a code the party lets the user in.
+    // With a code that admits, the party lets the user in.
     server.script(|script| script.refusal = None);
     live.model
         .join_code_dialog_signal()
-        .set("7KQ2M-9X01T".to_owned());
+        .set(server.link(Some("7KQ2M-9X01T")).to_code().to_string());
     live.dispatch(Command::ContinueJoin);
     live.until("the party", |state| !state.party.name.is_empty())
         .await;
@@ -629,7 +654,9 @@ async fn the_join_codes_page_lists_creates_and_revokes() {
     assert!(row.mine);
     let handle = row.id;
 
-    // A new code is shown once, with a link that carries the party's key.
+    // A new code is shown once: the whole code the party made, which
+    // holds its address and its key, and the link that spells the same.
+    let whole = server.link(Some("7KQ2M-9X01T"));
     live.dispatch(Command::Admin(AdminCommand::CreateJoinCode));
     let (id, _) = peer
         .expect(|body| match body {
@@ -647,7 +674,7 @@ async fn the_join_codes_page_lists_creates_and_revokes() {
         id,
         Some(Payload::CreateJoinCode(v2::CreateJoinCodeResult {
             join_code: Some(made.clone()),
-            code: "7KQ2M9X01T".to_owned(),
+            code: whole.to_code_compact().to_string(),
         })),
     )
     .await;
@@ -659,7 +686,8 @@ async fn the_join_codes_page_lists_creates_and_revokes() {
         })
         .await;
     let created = state.party_admin.join_codes.created.expect("the panel");
-    assert_eq!(created.grouped(), "7KQ2M-9X01T");
+    assert_eq!(created.grouped(), whole.to_code().as_str());
+    assert_eq!(created.validity, "Works once.");
     assert_eq!(
         created.link,
         format!(
@@ -945,10 +973,10 @@ async fn the_window_shows_one_of_two_parties_and_switches() {
     let first = party_of(live.join(&night).await.switcher.view);
     let _night_peer = night.peer().await;
     live.dispatch(Command::ShowView(View::Home));
-    live.dispatch(Command::AddPartyByAddress);
+    live.dispatch(Command::JoinWithCode);
     live.model
-        .join_address_signal()
-        .set(cinema.link(None).to_uri().as_str().to_owned());
+        .join_code_dialog_signal()
+        .set(cinema.link(None).to_code().to_string());
     live.dispatch(Command::ContinueJoin);
     let state = live
         .until("the second party", |state| {
@@ -1214,11 +1242,11 @@ async fn with_a_pump_the_state_is_applied_on_the_callers_thread() {
     })
     .await;
 
-    live.dispatch(Command::AddPartyByAddress);
+    live.dispatch(Command::JoinWithCode);
     assert!(live.state().join.is_some(), "a command applies at once");
     live.model
-        .join_address_signal()
-        .set(server.link(None).to_uri().as_str().to_owned());
+        .join_code_dialog_signal()
+        .set(server.link(None).to_code().to_string());
     live.dispatch(Command::ContinueJoin);
     let _peer = server.peer().await;
     live.settled().await;

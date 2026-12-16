@@ -86,7 +86,7 @@ async fn claim(client: &Client, server: &RealServer) -> SessionId {
     let reference = ServerRef::link(&server.link(None))
         .expect("a link")
         .with_display_name("Mila")
-        .with_owner_claim(server.claim_token());
+        .with_join_code(server.owner_code());
     match soon(client.engine.connect(reference))
         .await
         .expect("the claim admits")
@@ -149,7 +149,7 @@ async fn a_saved_party_is_online_with_its_count_while_somebody_looks_and_is_not_
     let invited = ServerRef::link(&server.link(None))
         .expect("a link")
         .with_display_name("Jonas")
-        .with_join_code(code.parse().expect("a join code"));
+        .with_join_code(support::real::secret(&code));
     assert!(matches!(
         soon(guest.engine.connect(invited)).await,
         Ok(Connect::Connected(_))

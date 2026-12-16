@@ -24,10 +24,9 @@
 //! | Command | Object |
 //! |---|---|
 //! | `status` | `{"server": {"name", "address", "key", "fingerprint", "words", "owner_id", "join_policy", "settings_revision", "members", "channels", "roles"}, "session": {"user_id", "name", "session_id", "is_owner", "permissions"}}` |
-//! | `stats` | `{"stats": {"server_version", "started_at_ms", "sessions", "unauthenticated_connections", "members", "members_online", "active_voice_channels", "voice_participants", "audio_tracks", "video_tracks", "ingress_bps", "egress_bps", "message_count", "database_bytes", "attachment_count", "attachment_bytes", "host": {"listen_addresses", "port", "max_connections", "max_unauthenticated", "max_file_storage"}}}` |
+//! | `stats` | `{"stats": {"server_version", "started_at_ms", "sessions", "unauthenticated_connections", "members", "members_online", "active_voice_channels", "voice_participants", "audio_tracks", "video_tracks", "ingress_bps", "egress_bps", "message_count", "database_bytes", "attachment_count", "attachment_bytes", "host": {"listen_addresses", "port", "public_address", "public_port", "max_connections", "max_unauthenticated", "max_file_storage"}}}` |
 //! | `settings get`, `settings set`, `settings password`, `settings new-members`, `settings caps` | `{"settings": {"revision", <every key of settings get>, "join_password_set", "new_members": {"period_ms", "require_role", "restricted"}, "limit_caps": <caps>}}` |
 //! | `settings get KEY` | `{"setting": {"key", "value"}}` |
-//! | `owner claim` | `{"owner": true, "user_id"}` |
 //! | `channel list` | `{"channels": [<channel>]}` |
 //! | `channel show`, `create`, `update`, `rename`, `move`, `sync`, `overwrite set`, `overwrite delete` | `{"channel": <channel>}` |
 //! | `channel overwrite list` | `{"channel_id", "overwrites": [<overwrite>]}` |
@@ -366,6 +365,8 @@ fn stats(stats: &v2::FetchServerStatsResult) -> Value {
         "host": {
             "listen_addresses": host.listen_addresses,
             "port": host.port,
+            "public_address": host.public_address,
+            "public_port": host.public_port,
             "max_connections": host.max_connections,
             "max_unauthenticated": host.max_unauthenticated,
             "max_file_storage": host.max_file_storage,
@@ -409,7 +410,6 @@ pub fn output(output: &Output) -> Value {
         Output::Setting { key, value } => json!({
             "setting": { "key": key.name(), "value": setting_value(value) },
         }),
-        Output::Claimed { user_id } => json!({ "owner": true, "user_id": id(*user_id) }),
         Output::Channels(channels) => json!({
             "channels": channels.iter().map(channel).collect::<Vec<_>>(),
         }),
@@ -1020,6 +1020,9 @@ mod tests {
         assert_eq!(value["stats"]["server_version"], "2.0.0");
         assert_eq!(value["stats"]["sessions"], 2);
         assert_eq!(value["stats"]["host"]["port"], 7800);
+        // A host that configured no public address: empty, and port 0.
+        assert_eq!(value["stats"]["host"]["public_address"], "");
+        assert_eq!(value["stats"]["host"]["public_port"], 0);
         assert_eq!(
             value["stats"]["host"]["listen_addresses"],
             json!(["0.0.0.0"])
@@ -1031,10 +1034,6 @@ mod tests {
         );
 
         assert_eq!(output(&Output::Done), json!({"ok": true}));
-        assert_eq!(
-            output(&Output::Claimed { user_id: BIG }),
-            json!({"owner": true, "user_id": BIG.to_string()})
-        );
         assert_eq!(
             output(&Output::Identity {
                 public_key: "key".into(),

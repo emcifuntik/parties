@@ -23,9 +23,7 @@ use parties_perm::{
     ChannelId, Overwrite, OverwriteTarget, Role, RoleId, RoleLimits, Timestamp, UserId,
 };
 use parties_proto::ids::{AttachmentId, JoinCodeId};
-use parties_proto::limits::{
-    CONTENT_HASH_LEN, OWNER_CLAIM_TOKEN_LEN, PICTURE_HASH_LEN, UPLOAD_TOKEN_LEN,
-};
+use parties_proto::limits::{CONTENT_HASH_LEN, PICTURE_HASH_LEN, UPLOAD_TOKEN_LEN};
 use parties_proto::v2;
 
 use crate::ids::BanId;
@@ -670,19 +668,15 @@ pub struct PendingUpload {
     pub touched_at: Timestamp,
 }
 
-/// The claim of ownership that is open: the hash of its token and when it
-/// stops being good (`docs/rust-rewrite/07-server-management.md`
-/// section 2). The token itself is shown once, on the host.
+/// The join code of a server without an owner: whoever joins with it
+/// becomes the owner (`docs/rust-rewrite/07-server-management.md`
+/// section 2). The host prints the code; the server keeps the hash of its
+/// secret, as it does for every join code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct OwnerClaim {
-    /// SHA-256 over a domain label and the 32 bytes of the token.
-    pub token_hash: [u8; 32],
-    /// When the claim expires unused.
-    pub expires_at: Timestamp,
+pub struct OwnerCode {
+    /// The stored form of the secret: the hash join codes are kept as.
+    pub secret_hash: [u8; 32],
 }
-
-/// The length of the token of an ownership claim, in bytes.
-pub const CLAIM_TOKEN_LEN: usize = OWNER_CLAIM_TOKEN_LEN;
 
 /// Everything the server remembers across restarts, as one value.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -708,8 +702,9 @@ pub struct Durable {
     /// The uploads that are under way or finished and not yet named by a
     /// message.
     pub uploads: BTreeMap<AttachmentId, PendingUpload>,
-    /// The claim of ownership that is open, if one is.
-    pub claim: Option<OwnerClaim>,
+    /// The join code that makes its bearer the owner, while the server has
+    /// no owner and the host issued one.
+    pub owner_code: Option<OwnerCode>,
 }
 
 impl Durable {

@@ -234,6 +234,18 @@ fn stats(stats: &v2::FetchServerStatsResult) -> String {
         ),
         ("host: listen addresses", addresses),
         ("host: port", host.port.to_string()),
+        (
+            "host: public address",
+            if host.public_address.is_empty() {
+                "none: the server makes no join codes".to_owned()
+            } else {
+                format!(
+                    "{} port {}",
+                    visible(&host.public_address),
+                    host.public_port
+                )
+            },
+        ),
         ("host: max connections", host.max_connections.to_string()),
         (
             "host: max unauthenticated",
@@ -642,9 +654,6 @@ pub fn output(output: &Output, names: &Names) -> String {
         Output::Stats(figures) => stats(figures),
         Output::Settings(current) => settings(current),
         Output::Setting { value, .. } => format!("{}\n", setting_text(value)),
-        Output::Claimed { user_id } => {
-            format!("ok: the member {user_id} owns the server now\n")
-        }
         Output::Channels(list) => channels(list),
         Output::Channel(one) => channel(names, one),
         Output::Overwrites {
@@ -1170,15 +1179,26 @@ mod tests {
         assert_clean(&text);
         assert!(text.contains("started                      2026-11-14 10:30:05Z"));
         assert!(text.contains(&format!("0.0.0.0, {SHOWN}")));
+        assert!(text.contains("host: public address         none: the server makes no join codes"));
+
+        let text = output(
+            &Output::Stats(Box::new(v2::FetchServerStatsResult {
+                host: Some(v2::HostConfiguration {
+                    public_address: HOSTILE.into(),
+                    public_port: 7801,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })),
+            &names(),
+        );
+        assert_clean(&text);
+        assert!(text.contains(&format!("{SHOWN} port 7801")));
     }
 
     #[test]
     fn the_small_results_are_one_line_or_two() {
         assert_eq!(output(&Output::Done, &names()), "ok\n");
-        assert_eq!(
-            output(&Output::Claimed { user_id: 9 }, &names()),
-            "ok: the member 9 owns the server now\n"
-        );
         assert_eq!(
             output(
                 &Output::Identity {

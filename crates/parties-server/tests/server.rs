@@ -1,37 +1,55 @@
 //! The server as a whole (`docs/rust-rewrite/07-server-management.md`): the
-//! claim of ownership, the statistics, and the lists an administrator
+//! first owner and the join code that makes one, the address join codes
+//! carry, the statistics, and the lists an administrator
 //! reads in pages: members, join codes, the audit log.
 
 mod common;
 
-use common::{Client, Harness, Login, OWNER_SEED, SECOND, code, config, public_key};
+use common::{
+    Client, Harness, Login, OWNER_SEED, PUBLIC_HOST, SECOND, config, public_key, whole_code,
+};
+use parties_identity::Host;
 use parties_perm::{Permissions, UserId};
-use parties_proto::bytes::Bytes;
 use parties_proto::v2::{self, StatusCode, client_frame::Body, event, response::Payload};
 use parties_server::audit::{AuditAction, AuditTarget};
-use parties_server::world::HostError;
+use parties_server::settings::{PublicAddress, WorldConfig};
+use parties_server::world::{HostError, NO_PUBLIC_ADDRESS, OWNER_BY_JOIN_CODE};
+use parties_transport::Refusal;
 
 const DAY: u64 = 24 * 60 * 60 * SECOND;
 
-/// A server with members and no owner: the host names an owner key that
-/// has not signed in yet.
-fn ownerless() -> (Harness, Client, Client) {
-    let (mut h, _owner) = Harness::open();
-    h.join(2, "Ada");
-    h.join(3, "Bob");
+/// The configuration of a host that names no owner key: the first owner
+/// comes in through the join code the server prints.
+fn unowned() -> WorldConfig {
     let mut config = config();
-    config.owner_key = Some(public_key(99));
-    let mut h = h.restart_with(config);
-    assert_eq!(h.durable().owner, None);
-    let ada = h.join(2, "Ada");
-    let bob = h.join(3, "Bob");
-    (h, ada, bob)
+    config.owner_key = None;
+    config
 }
 
-fn claim(token: &[u8]) -> Body {
-    Body::ClaimOwnership(v2::ClaimOwnership {
-        token: Bytes::copy_from_slice(token),
-    })
+/// A server with members and no owner: its owner was taken away on the
+/// host (`parties-server owner reset`).
+fn ownerless() -> (Harness, Client, Client) {
+    let mut h = Harness::with(unowned());
+    let secret = h.issue_owner_code();
+    let first = h
+        .login(OWNER_SEED, &Login::named("Owner").with_code(&secret))
+        .expect("the owner's join code admits");
+    let revision = h.durable().settings.revision;
+    h.ok(
+        first,
+        Body::UpdateServerSettings(v2::UpdateServerSettings {
+            base_revision: revision,
+            join_policy: Some(v2::JoinPolicy::Open as i32),
+            ..Default::default()
+        }),
+    );
+    let ada = h.join(2, "Ada");
+    let bob = h.join(3, "Bob");
+    let (previous, outcome) = h.world.reset_owner("lost key", h.now);
+    h.absorb(outcome);
+    assert_eq!(previous, Ok(Some(first.user)));
+    assert_eq!(h.durable().owner, None);
+    (h, ada, bob)
 }
 
 // ----------------------------------------------------------------------
@@ -39,122 +57,322 @@ fn claim(token: &[u8]) -> Body {
 // ----------------------------------------------------------------------
 
 #[test]
-fn a_server_without_an_owner_is_claimed_once_with_the_token() {
-    let (mut h, ada, bob) = ownerless();
-    // No claim is open: there is nothing to guess.
-    h.refused(ada, claim(&[0; 32]), StatusCode::NotFound);
+fn whoever_joins_with_the_first_join_code_becomes_the_owner_once() {
+    let mut h = Harness::with(unowned());
+    assert_eq!(h.durable().owner, None);
+    // No code was issued yet: there is nothing to guess, and nobody is
+    // admitted.
+    assert_eq!(
+        h.login(2, &Login::named("Ada").with_code("00000-00000"))
+            .err(),
+        Some(Refusal::JoinRequired)
+    );
 
-    let (token, outcome) = h.world.issue_owner_claim(h.now);
+    let (secret, outcome) = h.world.issue_owner_code(h.now);
     h.absorb(outcome);
-    let token = token.expect("a claim");
-    assert_ne!(token, [0; 32]);
-    let stored = h.durable().claim.expect("the claim is recorded");
+    let secret = secret.expect("a join code for the owner");
+    let stored = h.durable().owner_code.expect("the code is recorded");
+    let shown = secret.expose_compact();
     assert!(
         !stored
-            .token_hash
+            .secret_hash
             .windows(8)
-            .any(|window| token.windows(8).any(|part| part == window)),
-        "the server keeps a hash, not the token"
+            .any(|window| shown.as_bytes().windows(8).any(|part| part == window)),
+        "the server keeps a hash, not the secret"
     );
-    assert_eq!(stored.expires_at.0, h.now.0 + DAY);
+    // What the host prints is a whole join code: the configured address,
+    // the server's key and the secret.
+    let whole = h
+        .world
+        .join_link(Some(secret.clone()))
+        .expect("the host configured a public address");
+    assert_eq!(whole.host().to_string(), PUBLIC_HOST);
+    assert_eq!(whole.port(), parties_proto::version::DEFAULT_PORT);
+    assert_eq!(whole.server_key(), &public_key(200));
+    assert_eq!(whole.join_code(), Some(&secret));
+    assert!(h.world.owner_code_is_open(&secret));
     h.check();
 
-    // A token that is wrong, or not a token, is like no token.
-    let mut wrong = token;
-    wrong[0] ^= 1;
-    for bad in [&wrong[..], &token[..31], &token[..0]] {
-        h.refused(bob, claim(bad), StatusCode::NotFound);
-    }
+    // Without the code, and with a wrong one: not admitted, and no owner.
+    assert_eq!(
+        h.login(2, &Login::named("Ada")).err(),
+        Some(Refusal::JoinRequired)
+    );
+    let wrong = if shown.starts_with('0') { "1" } else { "0" }.to_owned() + &shown[1..];
+    assert_eq!(
+        h.login(2, &Login::named("Ada").with_code(&wrong)).err(),
+        Some(Refusal::JoinRequired)
+    );
     assert_eq!(h.durable().owner, None);
+    assert!(h.durable().members.is_empty());
 
-    let marks = [ada, bob].map(|client| h.mark(client));
-    let response = h.request_with_reason(ada, claim(&token), "first run");
-    assert_eq!(code(&response), StatusCode::Ok);
+    // With the code, in the spelling a person holds: admitted whatever the
+    // join policy says, and the owner.
+    let ada = h
+        .login(2, &Login::named("Ada").with_code(&whole.to_code()))
+        .expect("the first join code admits");
     assert_eq!(h.durable().owner, Some(ada.user));
-    assert_eq!(h.durable().claim, None, "the token is spent");
-    // Everyone learns who the owner is; the owner now holds everything.
-    for (client, mark) in [ada, bob].into_iter().zip(marks) {
-        let events = &h.mirror(client).events[mark..];
-        assert_eq!(
-            events[0].body,
-            Some(event::Body::ServerUpdated(v2::ServerUpdated {
-                settings: None,
-                owner_id: ada.user.0,
-            }))
-        );
-        assert_eq!(h.mirror(client).owner, ada.user.0);
-    }
+    assert_eq!(h.durable().owner_code, None, "the code is spent");
+    assert!(!h.world.owner_code_is_open(&secret));
+    assert_eq!(h.mirror(ada).owner, ada.user.0);
     assert_eq!(h.mirror(ada).server_permissions, Permissions::ALL.bits());
-    assert_ne!(h.mirror(bob).server_permissions, Permissions::ALL.bits());
+    // It was no join code of a member: nobody is named as the one who
+    // brought the owner in.
+    let member = &h.durable().members[&ada.user];
+    assert_eq!((member.joined_with_code, member.invited_by), (None, None));
+
+    // The audit log names it: who became the owner, and that the first
+    // join code did it.
     let entry = &h.world.storage().audit_log(1).expect("audit log")[0];
     assert_eq!(entry.action, AuditAction::OwnershipClaimed);
     assert_eq!(entry.target, AuditTarget::Server);
     assert_eq!(entry.actor, Some(ada.user));
-    assert_eq!(entry.reason, "first run");
+    let wire = entry.to_wire();
+    assert!(
+        wire.changes
+            .iter()
+            .any(|change| change.field == "by" && change.after == OWNER_BY_JOIN_CODE),
+        "{:?}",
+        wire.changes
+    );
+    assert!(
+        wire.changes
+            .iter()
+            .any(|change| change.field == "owner_id" && change.after == ada.user.0.to_string())
+    );
+    assert!(
+        !format!("{wire:?}").contains(shown.as_str()),
+        "the log does not hold the secret"
+    );
 
-    // A server that has an owner cannot be claimed, with any token, and
-    // the host opens no claim for it.
-    h.refused(bob, claim(&token), StatusCode::Conflict);
-    let (result, _) = h.world.issue_owner_claim(h.now);
+    // A used code cannot be used again: it admits nobody and makes nobody
+    // the owner, and a server with an owner gets no other.
+    assert_eq!(
+        h.login(3, &Login::named("Bob").with_code(&shown)).err(),
+        Some(Refusal::JoinRequired)
+    );
+    assert_eq!(h.durable().owner, Some(ada.user));
+    let (result, _) = h.world.issue_owner_code(h.now);
     assert_eq!(result, Err(HostError::FailedPrecondition));
     h.check();
 }
 
 #[test]
-fn a_claim_expires_after_a_day_and_a_new_one_replaces_the_old() {
-    let (mut h, ada, _bob) = ownerless();
-    let (first, outcome) = h.world.issue_owner_claim(h.now);
-    h.absorb(outcome);
-    let first = first.expect("a claim");
-    h.advance(DAY - 1);
-    // Asking again replaces the claim that was open.
-    let (second, outcome) = h.world.issue_owner_claim(h.now);
-    h.absorb(outcome);
-    let second = second.expect("a claim");
-    h.refused(ada, claim(&first), StatusCode::NotFound);
-
-    // The claim survives a restart, and not its day.
+fn the_first_join_code_keeps_until_it_is_used_and_a_new_one_replaces_it() {
+    let mut h = Harness::with(unowned());
+    let first = h.issue_owner_code();
+    // It does not expire: a server without an owner is of no use to
+    // anyone, so its code stays good however long the host takes.
+    h.advance(400 * DAY);
     let mut h = h.restart();
-    let ada = h.join(2, "Ada");
-    h.advance(DAY);
-    h.refused(ada, claim(&second), StatusCode::NotFound);
-    assert_eq!(h.durable().owner, None);
-    let (third, outcome) = h.world.issue_owner_claim(h.now);
-    h.absorb(outcome);
-    h.ok(ada, claim(&third.expect("a claim")));
+    let secret = first.parse().expect("a secret");
+    assert!(
+        h.world.owner_code_is_open(&secret),
+        "an unused code survives a restart"
+    );
+
+    // Asking again replaces it.
+    let second = h.issue_owner_code();
+    assert_ne!(first, second);
+    assert!(!h.world.owner_code_is_open(&secret));
+    assert_eq!(
+        h.login(2, &Login::named("Ada").with_code(&first)).err(),
+        Some(Refusal::JoinRequired)
+    );
+    let ada = h
+        .login(2, &Login::named("Ada").with_code(&second))
+        .expect("the new code admits");
     assert_eq!(h.durable().owner, Some(ada.user));
+    h.check();
+
+    // Spent across a restart too.
+    let mut h = h.restart();
+    assert_eq!(h.durable().owner, Some(ada.user));
+    assert_eq!(h.durable().owner_code, None);
+    assert_eq!(
+        h.login(3, &Login::named("Bob").with_code(&second)).err(),
+        Some(Refusal::JoinRequired)
+    );
+}
+
+#[test]
+fn a_member_who_presents_the_first_join_code_becomes_the_owner() {
+    let (mut h, ada, bob) = ownerless();
+    let secret = h.issue_owner_code();
+    let marks = [ada, bob].map(|client| h.mark(client));
+    // Ada is a member already: she signs in again, with the code.
+    let again = h
+        .login(2, &Login::named("Ada").with_code(&secret))
+        .expect("a member is admitted");
+    assert_eq!(again.user, ada.user);
+    assert_eq!(h.durable().owner, Some(ada.user));
+    assert_eq!(h.durable().owner_code, None);
+    // Everyone who is connected learns who the owner is.
+    for (client, mark) in [ada, bob].into_iter().zip(marks) {
+        assert!(h.mirror(client).events[mark..].iter().any(|event| {
+            event.body
+                == Some(event::Body::ServerUpdated(v2::ServerUpdated {
+                    settings: None,
+                    owner_id: ada.user.0,
+                }))
+        }));
+        assert_eq!(h.mirror(client).owner, ada.user.0);
+    }
+    assert_ne!(h.mirror(bob).server_permissions, Permissions::ALL.bits());
     h.check();
 }
 
 #[test]
-fn the_configured_owner_key_ends_a_claim() {
-    let (mut h, ada, _bob) = ownerless();
-    let (token, outcome) = h.world.issue_owner_claim(h.now);
+fn a_banned_key_is_refused_with_the_first_join_code_too() {
+    let (mut h, ada, bob) = ownerless();
+    // A local session bans Bob's key: the server has no owner who could.
+    let secret = h.issue_owner_code();
+    let owner = h
+        .login(2, &Login::named("Ada").with_code(&secret))
+        .expect("admitted");
+    assert_eq!(owner.user, ada.user);
+    h.ok(
+        owner,
+        Body::BanMember(v2::BanMember {
+            user_id: bob.user.0,
+            ..Default::default()
+        }),
+    );
+    let (previous, outcome) = h.world.reset_owner("handing over", h.now);
     h.absorb(outcome);
-    let token = token.expect("a claim");
-    // The key the host named signs in: that member is the owner, and
-    // everyone who is connected is told.
-    let mark = h.mark(ada);
+    assert_eq!(previous, Ok(Some(ada.user)));
+    let secret = h.issue_owner_code();
+    assert!(matches!(
+        h.login(3, &Login::named("Bob").with_code(&secret)),
+        Err(Refusal::Banned { .. })
+    ));
+    assert_eq!(h.durable().owner, None);
+    assert!(
+        h.durable().owner_code.is_some(),
+        "a refused login spends nothing"
+    );
+}
+
+#[test]
+fn where_the_host_names_the_owner_no_join_code_makes_one() {
+    // A code issued while the host named nobody ...
+    let mut h = Harness::with(unowned());
+    let secret = h.issue_owner_code();
+    // ... and the host names an owner key afterwards.
+    let mut named_config = config();
+    named_config.owner_key = Some(public_key(99));
+    let mut h = h.restart_with(named_config);
+    assert_eq!(
+        h.login(2, &Login::named("Ada").with_code(&secret)).err(),
+        Some(Refusal::JoinRequired),
+        "the configuration decides, not a code of before"
+    );
+    assert_eq!(h.durable().owner, None);
+    let (result, _) = h.world.issue_owner_code(h.now);
+    assert_eq!(result, Err(HostError::FailedPrecondition));
+
+    // The key the host named signs in: that member is the owner.
     let named = h
         .login(99, &Login::named("Named"))
         .expect("the owner's key is admitted");
     assert_eq!(h.durable().owner, Some(named.user));
-    assert_eq!(h.durable().claim, None);
-    assert!(h.mirror(ada).events[mark..].iter().any(|event| {
-        event.body
-            == Some(event::Body::ServerUpdated(v2::ServerUpdated {
-                settings: None,
-                owner_id: named.user.0,
-            }))
-    }));
+    assert_eq!(h.durable().owner_code, None);
     assert_eq!(h.mirror(named).owner, named.user.0);
-    h.refused(ada, claim(&token), StatusCode::Conflict);
-    let entry = &h.world.storage().audit_log(2).expect("audit log")[0];
+    let entry = &h.world.storage().audit_log(1).expect("audit log")[0];
     assert_eq!(
         (entry.action, entry.actor),
         (AuditAction::OwnershipClaimed, None),
         "the host's configuration did it"
     );
+    assert!(
+        entry
+            .to_wire()
+            .changes
+            .iter()
+            .all(|change| change.field != "by"),
+        "no join code did"
+    );
+    h.check();
+}
+
+// ----------------------------------------------------------------------
+// Join codes carry the address the host configured
+// ----------------------------------------------------------------------
+
+#[test]
+fn a_join_code_holds_the_configured_address_the_port_the_key_and_the_secret() {
+    // The public port defaults to the port the server listens on ...
+    let (mut h, owner) = Harness::open();
+    let (_, text) = h.create_code(owner, v2::CreateJoinCode::default());
+    let whole = whole_code(&text);
+    assert_eq!(whole.host().to_string(), PUBLIC_HOST);
+    assert_eq!(whole.port(), parties_proto::version::DEFAULT_PORT);
+    assert_eq!(whole.server_key(), &public_key(200));
+    let secret = whole.join_code().expect("a secret").expose_compact();
+    assert_eq!(
+        whole.to_code_compact().as_str(),
+        text,
+        "sent without separators"
+    );
+    assert!(text.len() <= parties_proto::limits::MAX_JOIN_CODE_TEXT_LEN);
+    // ... which the network part tells the world once it listens ...
+    h.world.listening_on(40_123);
+    let (_, text) = h.create_code(owner, v2::CreateJoinCode::default());
+    assert_eq!(whole_code(&text).port(), 40_123);
+    // The secret is what admits, and only the secret is sent.
+    let ada = h
+        .login(2, &Login::named("Ada").with_code(&secret))
+        .expect("the secret admits");
+    assert!(h.durable().members.contains_key(&ada.user));
+
+    // ... and is the configured one where the host named it: an IPv6
+    // address behind a port forward, here.
+    for (host, shown) in [
+        ("2001:db8::7", "[2001:db8::7]"),
+        ("192.0.2.7", "192.0.2.7"),
+        ("voice.example.org", "voice.example.org"),
+    ] {
+        let mut config = config();
+        config.public_address = Some(PublicAddress {
+            host: host.parse::<core::net::IpAddr>().map_or_else(
+                |_| Host::parse(host).expect("a name"),
+                |address| Host::from_ip(address).expect("an address"),
+            ),
+            port: Some(7801),
+        });
+        let mut h = Harness::with(config);
+        let owner = h.join(OWNER_SEED, "Owner");
+        h.world.listening_on(40_123);
+        let (_, text) = h.create_code(owner, v2::CreateJoinCode::default());
+        let whole = whole_code(&text);
+        assert_eq!(whole.host().to_string(), shown);
+        assert_eq!(
+            whole.port(),
+            7801,
+            "the configured port, not the listening one"
+        );
+        assert_eq!(whole.server_key(), &public_key(200));
+    }
+}
+
+#[test]
+fn a_server_without_a_public_address_makes_no_join_codes_and_says_why() {
+    let mut config = config();
+    config.public_address = None;
+    let mut h = Harness::with(config);
+    let owner = h.join(OWNER_SEED, "Owner");
+    let before = h.durable().join_codes.len();
+    let status = h.refused(
+        owner,
+        Body::CreateJoinCode(v2::CreateJoinCode::default()),
+        StatusCode::FailedPrecondition,
+    );
+    assert_eq!(status.message, NO_PUBLIC_ADDRESS);
+    assert!(status.message.contains("public address"));
+    assert!(status.message.contains("server.toml"));
+    assert_eq!(h.durable().join_codes.len(), before, "nothing was made");
+    // The host can make none to print either.
+    assert_eq!(h.world.join_link(None), None);
     h.check();
 }
 

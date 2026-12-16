@@ -1,18 +1,17 @@
 //! Running the server: the data directory, the world, the network part,
 //! and a graceful stop.
 
-use core::fmt::Write as _;
 use core::net::SocketAddr;
 use core::time::Duration;
 use std::io::IsTerminal as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use parties_identity::SigningKey;
+use parties_identity::{JoinCode, JoinLink, SigningKey};
 use parties_server::local::{self, LocalAccess, LocalToken};
 use parties_server::net::limits::NetLimits;
 use parties_server::net::{NetConfig, NetError, Server, server_transport, wall_clock};
-use parties_server::settings::WorldConfig;
+use parties_server::settings::{PublicAddress, WorldConfig};
 use parties_server::{World, WorldError};
 use thiserror::Error;
 use zeroize::Zeroizing;
@@ -30,9 +29,9 @@ pub enum RunError {
     /// The world could not be loaded from the database.
     #[error("the database cannot be loaded: {0}")]
     World(#[from] WorldError),
-    /// The ownership claim could not be issued.
-    #[error("the ownership claim cannot be issued: {0}")]
-    Claim(String),
+    /// The join code for the first owner could not be made.
+    #[error("the first join code cannot be made: {0}")]
+    FirstCode(String),
     /// The runtime could not be made.
     #[error("the runtime cannot start: {0}")]
     Runtime(std::io::Error),
@@ -50,7 +49,11 @@ pub enum RunError {
 }
 
 /// Starts logging to standard error. Log lines never carry message text,
-/// tokens or keys: the server does not log them anywhere.
+/// tokens or keys, with one exception the owner of the project decided on
+/// (decision D-34): the join code of a server without an owner is logged
+/// once at every start, at the level that is on by default, because it is
+/// what the operator of a container or a service needs to get in, and it
+/// is of no use to anyone once it has been used.
 pub fn init_logging(config: &Config) {
     let level = match config.log_level {
         LogLevel::Error => tracing::Level::ERROR,
@@ -82,6 +85,10 @@ pub fn world_config(config: &Config, key: &SigningKey) -> WorldConfig {
     world.max_file_storage = config.max_file_storage_gb.saturating_mul(1024);
     world.listen_addresses = config.addresses.iter().map(ToString::to_string).collect();
     world.port = config.port;
+    world.public_address = config.public_address.clone().map(|host| PublicAddress {
+        host,
+        port: config.public_port,
+    });
     world
 }
 
@@ -101,8 +108,21 @@ pub fn net_config(config: &Config, dir: &DataDir) -> NetConfig {
         },
         files_dir: dir.files(),
         uploads_dir: dir.uploads(),
-        claim_file: Some(dir.claim_file()),
+        owner_code_file: Some(dir.owner_code_file()),
     }
+}
+
+/// How a server without an owner stands with the join code that makes one.
+#[derive(Debug)]
+pub enum FirstCode {
+    /// The server has an owner, or its configuration names one: there is
+    /// no such code.
+    NotNeeded,
+    /// The server has no owner, and no public address is configured: a
+    /// join code would not say where the server is, so none is made.
+    NoPublicAddress,
+    /// The code. Whoever joins with it becomes the owner.
+    Code(JoinLink),
 }
 
 /// A server ready to be started.
@@ -117,13 +137,15 @@ pub struct Opened {
     pub first_start: bool,
     /// The world, from the database.
     pub world: World,
-    /// The open ownership claim, when the server has no owner and the
-    /// configuration names none.
-    pub claim: Option<Zeroizing<[u8; 32]>>,
+    /// The join code that makes its bearer the owner, when the server has
+    /// no owner and the configuration names none.
+    pub first_code: FirstCode,
 }
 
-/// The data directory ready, the world open; and the claim token when
-/// the server has no owner and the configuration names none.
+/// The data directory ready, the world open; and the join code for the
+/// first owner when the server has no owner and the configuration names
+/// none: the code of the last start when nobody has used it, a new one
+/// otherwise.
 ///
 /// # Errors
 ///
@@ -139,99 +161,95 @@ pub fn open(config: &Config) -> Result<Opened, RunError> {
     let now = wall_clock();
     let storage = dir.open_database(now.0)?;
     let mut world = World::open(storage, world_config(config, &key), now)?;
-    let claim = if world.has_owner() || config.owner_key.is_some() {
-        dir.remove_claim()?;
-        None
-    } else if let Some(token) = dir
-        .read_claim()
-        .as_deref()
-        .and_then(|text| claim_token(text))
-        .filter(|token| world.owner_claim_is_open(token.as_slice(), now))
-    {
-        // The claim of the last start, or of `owner reset`, is still open:
-        // the token the operator has keeps working.
-        Some(token)
-    } else {
-        let (token, _) = world.issue_owner_claim(now);
-        let token = token.map_err(|error| RunError::Claim(error.to_string()))?;
-        Some(Zeroizing::new(token))
-    };
+    let first_code = first_code(&dir, &mut world, config)?;
     Ok(Opened {
         dir,
         lock,
         key,
         first_start,
         world,
-        claim,
+        first_code,
     })
 }
 
-fn hex(bytes: &[u8]) -> Zeroizing<String> {
-    let mut text = Zeroizing::new(String::with_capacity(bytes.len() * 2));
-    for byte in bytes {
-        let _ = write!(text, "{byte:02x}");
+/// Settles the join code for the first owner at a start: see [`open`].
+fn first_code(dir: &DataDir, world: &mut World, config: &Config) -> Result<FirstCode, RunError> {
+    if world.has_owner() || config.owner_key.is_some() {
+        dir.remove_owner_code()?;
+        return Ok(FirstCode::NotNeeded);
     }
-    text
+    if config.public_address.is_none() {
+        return Ok(FirstCode::NoPublicAddress);
+    }
+    // The code of the last start, or of `owner reset`, when nobody has
+    // used it: the code the operator already holds keeps working, and is
+    // printed again.
+    let kept = dir
+        .read_owner_code()
+        .as_deref()
+        .and_then(|text| kept_secret(text))
+        .filter(|secret| world.owner_code_is_open(secret));
+    let secret = match kept {
+        Some(secret) => secret,
+        None => {
+            let (secret, _) = world.issue_owner_code(wall_clock());
+            secret.map_err(|error| RunError::FirstCode(error.to_string()))?
+        }
+    };
+    // With the address of this start: the host may have changed it.
+    world
+        .join_link(Some(secret))
+        .map(FirstCode::Code)
+        .ok_or_else(|| RunError::FirstCode("no public address is configured".to_owned()))
 }
 
-/// The token of a claim text: its one line of 64 hexadecimal digits.
+/// The secret of the join code in the text of `first-join-code.txt`: the
+/// line that is a join code.
 #[must_use]
-pub fn claim_token(text: &str) -> Option<Zeroizing<[u8; 32]>> {
-    let line = text
-        .lines()
-        .map(str::trim)
-        .find(|line| line.len() == 64 && line.bytes().all(|byte| byte.is_ascii_hexdigit()))?;
-    let mut token = Zeroizing::new([0_u8; 32]);
-    for (byte, pair) in token.iter_mut().zip(line.as_bytes().chunks_exact(2)) {
-        let pair = core::str::from_utf8(pair).ok()?;
-        *byte = u8::from_str_radix(pair, 16).ok()?;
-    }
-    Some(token)
+pub fn kept_secret(text: &str) -> Option<JoinCode> {
+    text.lines()
+        .filter_map(|line| JoinLink::parse_code(line).ok())
+        .find_map(|code| code.join_code().cloned())
 }
 
 /// What the operator is shown at a start without an owner; also the
-/// content of `owner-claim.txt`.
+/// content of `first-join-code.txt`.
 #[must_use]
-pub fn claim_text(key: &SigningKey, port: u16, token: &[u8; 32]) -> Zeroizing<String> {
-    let token = hex(token);
+pub fn first_code_text(code: &JoinLink) -> Zeroizing<String> {
     Zeroizing::new(format!(
-        "This server has no owner yet.\n\
-         Server fingerprint: {fingerprint}\n\
-         Join link (put the server's host name in place of HOST): parties://HOST:{port}#k={key}\n\
-         One-time ownership claim token (valid for 24 hours, admits its bearer once as the owner):\n\
-         {token}\n",
-        fingerprint = key.fingerprint(),
-        key = key.public_key(),
-        token = token.as_str(),
+        "This server has no owner yet. Whoever joins with this join code becomes its owner:\n\
+         \n\
+         {code}\n\
+         \n\
+         Paste it into \"Add a party\" in Parties. It works once. It is printed at every start until it has been used.\n\
+         It leads to {host}:{port}, the public address of the configuration.\n",
+        code = code.to_code().as_str(),
+        host = code.host(),
+        port = code.port(),
     ))
 }
 
-/// What the console is shown of an open claim. On a terminal, the claim
-/// itself. Anywhere else (a pipe, a file, a container's or a service's
-/// log, which keep what they are given), everything but the token, and
-/// where the token is: `owner-claim.txt`, readable by the server's account
-/// only.
+/// What the operator is told at a start without an owner and without a
+/// public address.
+pub const NO_PUBLIC_ADDRESS_NOTICE: &str = "This server has no owner yet, and it cannot make the join code that would give it one: no public address is configured.\n\
+     Set `address` under `[public]` in server.toml (or PARTIES_PUBLIC_ADDRESS) to the address people reach this server at, and start it again.";
+
+/// What the operator of a server with a configured owner is shown at its
+/// first start: the code that says where the server is and which key it
+/// has. It is no secret and admits nobody: the owner, whose key the
+/// configuration names, needs nothing else to get in.
 #[must_use]
-pub fn show_claim(
-    text: &Zeroizing<String>,
-    dir: &DataDir,
-    key: &SigningKey,
-    port: u16,
-    terminal: bool,
-) -> Zeroizing<String> {
-    if terminal {
-        return text.clone();
-    }
-    Zeroizing::new(format!(
-        "This server has no owner yet.\n\
-         Server fingerprint: {fingerprint}\n\
-         Join link (put the server's host name in place of HOST): parties://HOST:{port}#k={key}\n\
-         The one-time ownership claim token is in {path} (valid for 24 hours, admits its bearer once as the owner).\n\
-         It is not printed here because standard output is not a terminal, and logs keep what is printed.\n",
-        fingerprint = key.fingerprint(),
-        key = key.public_key(),
-        path = dir.claim_file().display(),
-    ))
+pub fn address_code_text(code: &JoinLink) -> String {
+    format!(
+        "The owner of this server is the key the configuration names. To add the server in Parties, paste this code into \"Add a party\":\n\
+         \n\
+         {code}\n\
+         \n\
+         It holds the server's address ({host}:{port}) and its key, and no secret: it lets in the owner and members, nobody else.\n",
+        code = code.to_code().as_str(),
+        host = code.host(),
+        port = code.port(),
+    )
 }
 
 /// Why a running server offers no local access.
@@ -286,6 +304,43 @@ pub fn end_local_access(server: &Server, dir: &DataDir) {
     }
 }
 
+/// Says at a start how people get in: the join code for the first owner,
+/// on the console and once in the log; or why there is none.
+fn announce(dir: &DataDir, world: &World, first_code: &FirstCode, first_start: bool) {
+    match first_code {
+        FirstCode::Code(code) => {
+            let text = first_code_text(code);
+            // Kept for the next start, where only the account of the
+            // server reads it. When that cannot be had, the code of this
+            // start still works, and the next start makes another.
+            if let Err(error) = dir.write_owner_code(&text) {
+                tracing::warn!(
+                    %error,
+                    "the first join code is not kept for the next start, which will make a new one"
+                );
+            }
+            println!("{}", text.as_str());
+            tracing::info!(
+                join_code = %code.to_code().as_str(),
+                "this server has no owner yet: whoever joins with this join code becomes its owner"
+            );
+        }
+        FirstCode::NoPublicAddress => {
+            println!("{NO_PUBLIC_ADDRESS_NOTICE}");
+            tracing::warn!(
+                "no owner and no public address: no join code can be made; set `address` under `[public]` in server.toml"
+            );
+        }
+        FirstCode::NotNeeded => match world.join_link(None) {
+            Some(code) if first_start => println!("{}", address_code_text(&code)),
+            Some(_) => {}
+            None => tracing::warn!(
+                "no public address is configured: members cannot make join codes; set `address` under `[public]` in server.toml"
+            ),
+        },
+    }
+}
+
 /// Serves until Ctrl-C or `SIGTERM`.
 ///
 /// # Errors
@@ -308,33 +363,13 @@ pub fn run_until(config: &Config, stop: impl Future<Output = ()>) -> Result<(), 
         key,
         first_start,
         world,
-        claim,
+        first_code,
     } = open(config)?;
     if first_start {
         tracing::info!(directory = %dir.root().display(), "a new server identity was made");
     }
-    if let Some(token) = &claim {
-        let text = claim_text(&key, config.port, token);
-        dir.write_claim(&text)?;
-        // The console, not the log: the token is a credential, and only a
-        // terminal is sure not to keep it.
-        let shown = show_claim(
-            &text,
-            &dir,
-            &key,
-            config.port,
-            std::io::stdout().is_terminal(),
-        );
-        println!("{}", shown.as_str());
-    } else if first_start {
-        println!(
-            "Server fingerprint: {}\nJoin link (put the server's host name in place of HOST): parties://HOST:{}#k={}",
-            key.fingerprint(),
-            config.port,
-            key.public_key()
-        );
-    }
-    drop(claim);
+    announce(&dir, &world, &first_code, first_start);
+    drop(first_code);
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

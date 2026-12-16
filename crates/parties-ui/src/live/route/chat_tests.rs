@@ -12,9 +12,7 @@ use parties_core::{
 use parties_perm::Permissions;
 use parties_proto::v2::{self, ChannelKind, system_notice};
 
-use super::super::effect::{
-    ChatAsk, ChatCall, ChatDone, ChatKey, ClaimSecret, Connected, Draft, Outcome,
-};
+use super::super::effect::{ChatAsk, ChatCall, ChatDone, ChatKey, Connected, Draft, Outcome};
 use super::super::limits::{
     MAX_PICKED_MENTIONS, MAX_PREVIEW_FILE_BYTES, MAX_REVEALED_IMAGES, MAX_SHOWN_PREVIEWS,
 };
@@ -1573,83 +1571,56 @@ fn the_users_picture_is_chosen_adjusted_stored_and_removed() {
     assert_eq!(texts(&view), [("Picture removed", ToastKind::Done)]);
 }
 
-// --- The ownership claim ---
+// --- The first join code of a new party ---
 
+/// The join code a new server prints at its first start is a join code:
+/// it goes into the one field of the dialog like any other, with nothing
+/// beside it, and whoever joins with it owns the party. What was a claim
+/// token once (64 hexadecimal digits) is no join code.
 #[test]
-fn a_claim_token_in_the_code_field_goes_with_one_connect_and_is_not_kept() {
-    let token = "0123456789abcdef0123456789ABCDEF0123456789abcdef0123456789abcdef";
-    assert_eq!(token.len(), 64);
-    let secret = ClaimSecret::parse(token).expect("a token");
-    assert_eq!(secret.expose()[..4], [0x01, 0x23, 0x45, 0x67]);
-    assert_eq!(secret.expose()[12..16], [0x89, 0xab, 0xcd, 0xef]);
-    // Nothing else is one: a join code, a shorter or longer run, another
-    // digit.
-    for not_one in [
-        "",
-        "K7QMD-4XR2P",
-        &token[..63],
-        &format!("{token}0"),
-        &token.replace('f', "g"),
-    ] {
-        assert!(ClaimSecret::parse(not_one).is_none(), "{not_one}");
-    }
-    assert!(ClaimSecret::parse(&format!("  {token}\n")).is_some());
-
-    let sources = one_party();
+fn the_first_join_code_of_a_new_party_is_a_join_code_like_any_other() {
+    let first = super::super::testing::join_code(Some("7KQ2M-9X01T"));
+    let sources = super::super::testing::sources(vec![]);
     let mut view = ViewState::new(true, "Mila");
-    go(&mut view, &sources, Command::AddPartyByAddress);
-    let dialog = view.join.as_mut().unwrap();
-    dialog.address = "new.example.org".to_owned();
-    dialog.code = format!(" {token} ");
+    go(&mut view, &sources, Command::JoinWithCode);
+    view.join.as_mut().unwrap().code = first.to_code().as_str().to_owned();
     let effects = go(&mut view, &sources, Command::ContinueJoin);
     let [Effect::Join(target)] = &effects[..] else {
         panic!("a connect was expected: {effects:?}");
     };
-    // It is the claim, not a join code made of its first ten digits.
-    assert_eq!(target.code, None);
-    assert_eq!(target.claim.as_ref(), Some(&secret));
-    // The field is empty at once: the token is never shown back, and the
-    // view state does not hold it.
-    assert_eq!(view.join.as_ref().unwrap().code, "");
-    assert!(view.claiming);
-    let printed = format!("{view:?} {effects:?} {:?}", project(&sources, &view, NOW));
-    assert!(!printed.to_lowercase().contains("0123456789abcdef"));
-    assert!(!printed.contains("[1, 35, 69"), "nor its bytes");
+    assert_eq!(target.code, first.to_code().as_str());
+    // The secret of the code is in no debug output of what is on its way.
+    let printed = format!("{effects:?}");
+    assert!(!printed.contains("7KQ2M") && !printed.contains(&first.to_code()[..11]));
 
-    // A token that is wrong, used or expired is one refusal, and the
-    // dialog says that it was about the token.
+    // A code that was wrong, or used already, is one refusal.
     settle(
         &mut view,
         &sources,
         Outcome::Join {
             result: Connected::JoinRequired {
-                server_key: super::super::testing::key(3),
+                server_key: super::super::testing::key(1),
                 name: "New Party".to_owned(),
             },
-            accepted_key: None,
         },
         NOW,
     );
     let dialog = view.join.as_ref().expect("the dialog is back");
     assert_eq!(
         dialog.error.as_deref(),
-        Some("This claim token was not accepted: it is wrong, used or has expired.")
+        Some("This code was already used or has expired.")
     );
     assert!(matches!(dialog.server, JoinServer::Found { .. }));
-    assert_eq!(dialog.code, "");
-    assert!(!view.claiming);
 
-    // The next attempt, with a join code, is an attempt with a join code.
-    view.join.as_mut().unwrap().code = "k7qmd-4xr2p".to_owned();
-    let effects = go(&mut view, &sources, Command::ContinueJoin);
-    let [Effect::Join(target)] = &effects[..] else {
-        panic!("a connect was expected");
-    };
-    assert_eq!(
-        (target.code.as_deref(), &target.claim),
-        (Some("K7QMD4XR2P"), &None)
-    );
-    assert!(!view.claiming);
+    // The token of before is told as what it is: not a join code.
+    let token = "0123456789abcdef0123456789ABCDEF0123456789abcdef0123456789abcdef";
+    view.join.as_mut().unwrap().code = token.to_owned();
+    assert!(go(&mut view, &sources, Command::ContinueJoin).is_empty());
+    assert!(matches!(
+        view.join.as_ref().unwrap().holds,
+        crate::model::JoinHolds::Unfinished | crate::model::JoinHolds::Invalid { .. }
+    ));
+    assert!(!view.joining);
 }
 
 // --- Mentions ---

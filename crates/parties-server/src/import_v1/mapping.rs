@@ -20,8 +20,14 @@
 //! Admin becomes the role "Admin", Moderator the role "Moderator", User
 //! and every other number a member with `@everyone` alone. The Owner with
 //! the lowest id is the owner; further Owners get "Admin". A user whose
-//! fingerprint is a configured root fingerprint counts as Owner, as 1.x
-//! would have made them at their next login.
+//! key has a configured root fingerprint counts as Owner, as 1.x would have
+//! made them at their next login. The fingerprint is computed here from
+//! the key of the row, as 1.x computed it from the key that signed in: all
+//! 32 bytes of `SHA-256(public key)`. The `fingerprint` column of the row
+//! is not looked at, and an entry of `root_fingerprints` that is not a
+//! whole fingerprint names nobody. What the import writes is the owner's
+//! account, which is known by its key: nothing in 2.0 grants by
+//! fingerprint.
 //!
 //! **Channel permissions.** A row of `channel_permissions` replaced the
 //! mask of one role in one voice channel, and the only bit the server ever
@@ -41,7 +47,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
-use parties_identity::PublicKey;
+use parties_identity::{Fingerprint, PublicKey};
 use parties_perm::{
     ChannelId, LimitKind, Overwrite, OverwriteTarget, Permissions, Preset, Role, RoleId,
     RoleLimits, ServerDefaults, Timestamp, UserId,
@@ -364,6 +370,13 @@ fn member_drafts(
     users.sort_by_key(|user| user.id);
     let mut holders: HashMap<PublicKey, i64> = HashMap::new();
     let mut drafts: Vec<MemberDraft> = Vec::new();
+    // Whole fingerprints only: 1.x compared the 95 characters it computed
+    // from a key, so anything else never named anyone there either.
+    let roots: Vec<Fingerprint> = config
+        .root_fingerprints
+        .iter()
+        .filter_map(|text| text.trim().parse().ok())
+        .collect();
     for user in users {
         report.count_read(ItemKind::User);
         let mut skip = |reason| report.count_skipped(ItemKind::User, user.id, reason);
@@ -410,10 +423,7 @@ fn member_drafts(
             }
             Some(_) => {}
         }
-        if target != RoleTarget::Owner
-            && !user.fingerprint.is_empty()
-            && config.root_fingerprints.contains(&user.fingerprint)
-        {
+        if target != RoleTarget::Owner && roots.contains(&key.fingerprint()) {
             target = RoleTarget::Owner;
             repairs.push(Reason::RootFingerprint);
         }

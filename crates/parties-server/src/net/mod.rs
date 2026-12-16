@@ -91,9 +91,9 @@ pub struct NetConfig {
     /// Where uploads under way are kept (`tmp/` of the data directory), on
     /// the same volume as `files_dir`.
     pub uploads_dir: PathBuf,
-    /// The file that holds the open ownership claim, removed once the
-    /// server has an owner.
-    pub claim_file: Option<PathBuf>,
+    /// The file that holds the join code of a server without an owner,
+    /// removed once the server has an owner.
+    pub owner_code_file: Option<PathBuf>,
 }
 
 /// The transport configuration this network part is built for: the stream
@@ -264,7 +264,7 @@ pub(crate) struct Shared {
     pub requests: metrics::RequestCounters,
     pub world_timing: metrics::WorldTiming,
     pub send_buffer: usize,
-    pub claim_file: Option<PathBuf>,
+    pub owner_code_file: Option<PathBuf>,
     /// What recognises the local token of this run; `None` until the host
     /// has written the token's file ([`Server::set_local_access`]), and
     /// for a server that offers no local access.
@@ -525,7 +525,11 @@ impl Server {
     /// # Errors
     ///
     /// A [`NetError`]; nothing is left running then.
-    pub fn start(world: World, key: Arc<SigningKey>, config: NetConfig) -> Result<Self, NetError> {
+    pub fn start(
+        mut world: World,
+        key: Arc<SigningKey>,
+        config: NetConfig,
+    ) -> Result<Self, NetError> {
         if config.listen.is_empty() {
             return Err(NetError::NoAddress);
         }
@@ -570,6 +574,17 @@ impl Server {
             }
         }
 
+        // The port a join code names when the host configured a public
+        // address without one: the port the server was given, which a
+        // listen address with port 0 only learns here.
+        if let Some(port) = endpoints
+            .iter()
+            .find_map(|endpoint| endpoint.local_addr().ok())
+            .map(|address| address.port())
+        {
+            world.listening_on(port);
+        }
+
         let (world_tx, world_rx) = mpsc::channel(WORLD_QUEUE);
         let (ended_tx, ended_rx) = mpsc::unbounded_channel();
         let shared = Arc::new(Shared {
@@ -589,7 +604,7 @@ impl Server {
             requests: metrics::RequestCounters::default(),
             world_timing: metrics::WorldTiming::default(),
             send_buffer: config.transport.profile.datagram_send_buffer,
-            claim_file: config.claim_file.clone(),
+            owner_code_file: config.owner_code_file.clone(),
             local: RwLock::new(None),
             query_facts: RwLock::new(Arc::new(world.query_facts())),
             query_responder: Mutex::new(QueryResponder::new()),
@@ -753,7 +768,7 @@ impl Server {
     }
 
     /// Asks the world to carry out a host action (a kick from the console,
-    /// a new ownership claim) on its own thread. `act` gets the world and
+    /// a new join code for the owner) on its own thread. `act` gets the world and
     /// the time; its outcome is carried out like any other.
     ///
     /// # Errors

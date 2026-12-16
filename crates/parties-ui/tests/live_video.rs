@@ -442,13 +442,10 @@ async fn with_a_pump_the_pictures_are_given_on_the_callers_thread() {
         }
     };
 
-    live.dispatch(Command::AddPartyByAddress);
-    live.model
-        .join_address_signal()
-        .set(server.link(None).to_uri().as_str().to_owned());
+    live.dispatch(Command::JoinWithCode);
     live.model
         .join_code_dialog_signal()
-        .set(hex(&server.claim.expect("an open claim")));
+        .set(server.first_code());
     live.dispatch(Command::ContinueJoin);
     let state = pumped("the party", &|state| {
         state.party.owned && !state.voice_rooms.is_empty()

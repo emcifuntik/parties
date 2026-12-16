@@ -12,7 +12,7 @@ mod party_admin;
 use std::path::{Path, PathBuf};
 
 pub use self::{
-    core::{FixtureCore, REFUSED_JOIN_CODE, WRONG_PIN},
+    core::{FIXTURE_JOIN_CODE, FixtureCore, REFUSED_JOIN_CODE, WRONG_PIN},
     party_admin::{ROLE_ADMIN, ROLE_EVERYONE, ROLE_MEMBER, ROLE_MODERATOR, ROLE_OWNER},
 };
 use crate::{
@@ -20,9 +20,9 @@ use crate::{
         AppSettings, AppSwitch, Attachment, Avatar, BackupPhrase, CameraChoice, CameraInset,
         CameraMenu, CenterView, ChannelId, Chat, ChatItem, CodecChoice, Corner, CreateIdentity,
         Delivery, FileKind, HardwareKeyName, Home, HotkeyAction, Hotkeys, IdentityCard, InputMode,
-        JoinDialog, JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind, KeyLinkState, KeyPin,
-        KeyProblem, KeyStorage, KeyWait, Keys, Member, MemberGroup, MemberList, Message, MessageId,
-        Onboarding, PHRASE_WORDS, PartyCard, PartyHeader, PartyIcon, PartyId, PartyLink,
+        JoinDialog, JoinHolds, JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind, KeyLinkState,
+        KeyPin, KeyProblem, KeyStorage, KeyWait, Keys, Member, MemberGroup, MemberList, Message,
+        MessageId, Onboarding, PHRASE_WORDS, PartyCard, PartyHeader, PartyIcon, PartyId, PartyLink,
         PartyLinkLine, PartyName, PartySettingsPage, PartyTab, Picture, PictureCrop, Presence,
         Profile, Reaction, ReactionKind, Reconnecting, ReplyReference, RestoreIdentity,
         RestoreMethod, RoomActivity, RoomId, RoomMember, RoomPreview, RoomRef, RoomStream,
@@ -1026,22 +1026,23 @@ pub fn glass_key_changed(pictures: &Pictures) -> ShellState {
     state
 }
 
-/// The join dialog of the Glass design: Home with the dialog over it, the
-/// address answered and the code typed.
+/// The join dialog of the Glass design: Home with the dialog over it, a
+/// join code pasted, what it holds read from it, and the party's answer.
 pub fn glass_join(pictures: &Pictures) -> ShellState {
     let mut state = glass_home(pictures);
     state.update = None;
     state.join = Some(JoinDialog {
-        address: "night.example.org:7800".to_owned(),
+        code: FIXTURE_JOIN_CODE.to_owned(),
+        holds: JoinHolds::Party {
+            address: FIXTURE_PARTY_ADDRESS.to_owned(),
+            admits: true,
+        },
+        // The key of the code signed the answer.
         server: JoinServer::Found {
             name: "Night Shift".to_owned(),
             online: Some(12),
-            needs_code: true,
-            // The address is that of a saved party of the fixture: its
-            // pin signed the answer.
-            verified: true,
+            needs_code: false,
         },
-        code: "K7QMD4XR2P".to_owned(),
         name: "tuxick".to_owned(),
         error: None,
     });

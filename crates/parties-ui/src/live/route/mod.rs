@@ -35,13 +35,14 @@ pub use self::video::{
     shown_streams, stats_in_view, stream_on_show, stream_upkeep, stream_wish, wanted_stream,
     watch_steps,
 };
-use super::effect::{Ask, ClaimSecret, Effect, JoinTarget, Page, PartyRequest, Then};
+use super::effect::{Ask, Effect, JoinTarget, Page, PartyRequest, Then};
 use super::lists;
 use super::project::{
     channel_row, mbps, meter_in_view, reconnecting_session, sensitivity_db, stored_light,
     volume_percent,
 };
 use super::source::{AudioData, PartyData, SessionSource, Sources};
+use super::target;
 use super::view::{Owned, ViewState};
 use crate::commands::Command;
 use crate::model::{
@@ -351,14 +352,11 @@ fn connect(view: &mut ViewState, sources: &Sources, party: u64) -> Vec<Effect> {
 }
 
 fn open_join(view: &mut ViewState, sources: &Sources, code: String) {
-    view.join_stash = None;
-    view.accepted_key = None;
     view.join_line = None;
-    // A new dialog asks anew, also about an address the last one held.
+    // A new dialog asks anew, also about a code the last one held.
     view.join_asks = view.join_asks.wrapping_add(1);
-    view.join_link = None;
     view.join = Some(JoinDialog {
-        address: String::new(),
+        holds: target::holds(&code),
         server: JoinServer::Unknown,
         code,
         name: sources.client.settings.account.display_name.clone(),
@@ -366,53 +364,36 @@ fn open_join(view: &mut ViewState, sources: &Sources, code: String) {
     });
 }
 
-/// "Continue" of the join dialog: connect to what it holds.
+/// "Join" of the join dialog: connect to the party its code names, with
+/// the key of the code as the key the server must present and the secret
+/// of the code as what admits.
 fn continue_join(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
     if view.joining {
         // One attempt at a time. The line of the dialog does not say so:
-        // it also reads "looking" while the address is only asked about,
+        // it also reads "looking" while the party is only asked about,
         // which holds nobody up.
         return Vec::new();
     }
     let Some(dialog) = &mut view.join else {
         return Vec::new();
     };
-    let address = dialog.address.trim().to_owned();
-    if address.is_empty() {
-        dialog.error = Some("Enter the address of the party, or paste a join link.".to_owned());
-        return Vec::new();
-    }
-    // The field of the join code also takes the ownership claim token of a
-    // new server: the 64 hexadecimal digits it printed at its first start.
-    let claim = ClaimSecret::parse(&dialog.code);
-    let code: String = if claim.is_some() {
-        // The token is a secret: it leaves the field with this attempt, is
-        // not kept in the view state, and is never shown back.
-        dialog.code.clear();
-        String::new()
-    } else {
-        JoinDialog::code_characters(&dialog.code)
-            .into_iter()
-            .collect()
-    };
-    if !code.is_empty() && code.len() < JoinDialog::CODE_LEN {
-        dialog.error = Some("A join code has ten characters.".to_owned());
+    dialog.holds = target::holds(&dialog.code);
+    if !dialog.holds.is_party() {
+        // What is wrong with the text stands under the field already: a
+        // typing mistake is told here, and nothing is sent anywhere.
+        dialog.error = None;
         return Vec::new();
     }
     dialog.error = None;
     dialog.server = JoinServer::Looking;
     view.joining = true;
-    view.claiming = claim.is_some();
     let name = dialog.name.trim();
     vec![Effect::Join(JoinTarget {
-        address,
-        code: Some(code).filter(|code| !code.is_empty()),
+        code: dialog.code.trim().to_owned(),
         // The name of the profile is what the client signs in with anyway.
         name: Some(name.to_owned()).filter(|name| {
             !name.is_empty() && *name != sources.client.settings.account.display_name
         }),
-        accepted_key: view.accepted_key,
-        claim,
     })]
 }
 
@@ -1515,16 +1496,10 @@ pub fn route(
             open_join(view, sources, code);
             Vec::new()
         }
-        Command::AddPartyByAddress => {
-            open_join(view, sources, String::new());
-            Vec::new()
-        }
         Command::CancelJoin => {
             // The connect that may be under way is not waited for any more.
             view.joining = false;
             view.join = None;
-            view.join_stash = None;
-            view.accepted_key = None;
             Vec::new()
         }
         Command::ContinueJoin => continue_join(view, sources),
@@ -1547,8 +1522,6 @@ pub fn route(
         },
         Command::CancelTrust => {
             view.joining = false;
-            view.join_stash = None;
-            view.accepted_key = None;
             match view.trust.take() {
                 Some(TrustDialog {
                     kind: TrustKind::FirstContact { .. },

@@ -570,48 +570,75 @@ impl CodeStatus {
 pub struct NewJoinCode {
     /// The row it became in the list.
     pub id: u32,
-    /// The ten characters, without the dash.
+    /// The whole code, without its hyphens: the party's address and key
+    /// and the secret that admits.
     pub code: String,
-    /// The link that carries the address, the code and the party's key.
+    /// The same as a `parties://` link: what the QR code holds.
     pub link: String,
     pub role: RoleId,
     /// "24 hours".
     pub expires: String,
     /// The text in the note field: who the code is for.
     pub note: String,
-    /// "Single use, expires 11 Nov 2026 21:40".
-    pub summary: String,
+    /// How often the code works and until when, in one sentence:
+    /// "Works once, until 11 Nov 2026 21:40."
+    pub validity: String,
 }
 
 impl NewJoinCode {
-    /// The longest second line of the link the panel shows.
-    const LINK_TAIL_MAX: usize = 26;
+    /// Symbols in one group of a code as it is written.
+    pub const GROUP: usize = 5;
 
-    /// The link on the two lines the panel has for it: up to the code, and
-    /// from the code on, cut where it does not fit. Copying gives all of
-    /// it.
-    pub fn link_lines(&self) -> (String, String) {
-        let (head, tail) = match self.link.find("/j/") {
-            Some(at) => self.link.split_at(at + 3),
-            None => (self.link.as_str(), ""),
-        };
-        let tail = if tail.chars().count() > Self::LINK_TAIL_MAX {
-            let kept: String = tail.chars().take(Self::LINK_TAIL_MAX).collect();
-            format!("{kept} ...")
-        } else {
-            tail.to_owned()
-        };
-        (head.to_owned(), tail)
+    /// Groups on one line where the views show the code: what fits their
+    /// box in the code face.
+    pub const GROUPS_PER_LINE: usize = 5;
+
+    /// The code as it is handed on and read out: in groups of five with a
+    /// hyphen between two, "17000-0G73S-...". This is what "Copy code"
+    /// copies.
+    pub fn grouped(&self) -> String {
+        let symbols: Vec<char> = self.code.chars().filter(|symbol| *symbol != '-').collect();
+        symbols
+            .chunks(Self::GROUP)
+            .map(|group| group.iter().collect::<String>())
+            .collect::<Vec<_>>()
+            .join("-")
     }
 
-    /// The code as it is read out: "K7QMD-4XR2P".
-    pub fn grouped(&self) -> String {
-        let half = self.code.chars().count() / 2;
-        let (head, tail): (String, String) = (
-            self.code.chars().take(half).collect(),
-            self.code.chars().skip(half).collect(),
-        );
-        format!("{head}-{tail}")
+    /// The code on the lines the views show it on: five groups to a line,
+    /// with the hyphen that follows a line at its end.
+    pub fn lines(&self) -> Vec<String> {
+        let grouped = self.grouped();
+        let groups: Vec<&str> = grouped.split('-').collect();
+        let last = groups.len().div_ceil(Self::GROUPS_PER_LINE).max(1) - 1;
+        groups
+            .chunks(Self::GROUPS_PER_LINE)
+            .enumerate()
+            .map(|(line, groups)| {
+                let mut text = groups.join("-");
+                if line < last {
+                    text.push('-');
+                }
+                text
+            })
+            .collect()
+    }
+
+    /// How often a code works and until when, in the words of the views.
+    /// `uses` is how often it can be redeemed (0 counts as once); `ends`
+    /// says when it stops working, as the end of the sentence ("until 11
+    /// Nov 2026 21:40", "within 24 hours"), and is empty for a code that
+    /// does not expire.
+    pub fn validity_text(uses: u32, ends: &str) -> String {
+        let often = match uses {
+            0 | 1 => "Works once".to_owned(),
+            uses => format!("Works {uses} times"),
+        };
+        if ends.is_empty() {
+            format!("{often}.")
+        } else {
+            format!("{often}, {ends}.")
+        }
     }
 }
 
@@ -896,17 +923,62 @@ mod tests {
         assert_eq!(entry.overridden(Permissions::ALL), 0);
     }
 
-    #[test]
-    fn a_new_code_is_read_out_in_two_halves() {
-        let code = NewJoinCode {
+    fn new_code(code: &str) -> NewJoinCode {
+        NewJoinCode {
             id: 1,
-            code: "K7QMD4XR2P".to_owned(),
+            code: code.to_owned(),
             link: String::new(),
             role: RoleId(4),
             expires: String::new(),
             note: String::new(),
-            summary: String::new(),
-        };
-        assert_eq!(code.grouped(), "K7QMD-4XR2P");
+            validity: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_new_code_is_written_in_groups_of_five_on_lines_of_five_groups() {
+        // 79 symbols: the code of an IPv4 address.
+        let symbols: String = "17KQ2".repeat(16).chars().take(79).collect();
+        let code = new_code(&symbols);
+        let grouped = code.grouped();
+        assert_eq!(grouped.len(), 79 + 15);
+        assert!(grouped.starts_with("17KQ2-17KQ2-"));
+        assert!(grouped.split('-').take(15).all(|group| group.len() == 5));
+        assert_eq!(grouped.split('-').next_back().map(str::len), Some(4));
+        assert_eq!(grouped.replace('-', ""), symbols);
+        // Hyphens that came along are not doubled.
+        assert_eq!(new_code(&grouped).grouped(), grouped);
+
+        let lines = code.lines();
+        assert_eq!(lines.len(), 4, "sixteen groups, five to a line");
+        assert_eq!(lines[0].len(), 5 * 5 + 5, "five groups and their hyphens");
+        assert!(lines[..3].iter().all(|line| line.ends_with('-')));
+        assert!(!lines[3].ends_with('-'));
+        assert_eq!(lines[3].len(), 4, "the last group, which is the shortest");
+        assert_eq!(lines.concat(), grouped, "the lines are the code");
+
+        // Ten groups fill two lines; nothing follows them.
+        let even = new_code(&"1".repeat(50));
+        assert_eq!(even.lines().len(), 2);
+        assert!(!even.lines()[1].ends_with('-'));
+        assert_eq!(new_code("").lines(), [String::new()]);
+    }
+
+    #[test]
+    fn how_often_a_code_works_is_said_in_ordinary_words() {
+        assert_eq!(
+            NewJoinCode::validity_text(1, "until 11 Nov 2026 21:40"),
+            "Works once, until 11 Nov 2026 21:40."
+        );
+        assert_eq!(
+            NewJoinCode::validity_text(0, "until 11 Nov 2026 21:40"),
+            "Works once, until 11 Nov 2026 21:40."
+        );
+        assert_eq!(
+            NewJoinCode::validity_text(5, "within 7 days"),
+            "Works 5 times, within 7 days."
+        );
+        assert_eq!(NewJoinCode::validity_text(1, ""), "Works once.");
+        assert_eq!(NewJoinCode::validity_text(20, ""), "Works 20 times.");
     }
 }

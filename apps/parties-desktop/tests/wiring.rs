@@ -9,9 +9,8 @@
 //!    the recovery phrase through the (fake) file dialog and copies the
 //!    fingerprint to the (fake) clipboard.
 //! 2. A second "instance" hands over a join link through the real pipe;
-//!    the join dialog opens with it, and the user joins. The link carries
-//!    a join code the server's owner created: the engine cannot present
-//!    the owner's claim token itself.
+//!    the join dialog opens with it, and the user joins. The link is the
+//!    other spelling of a join code the server's owner created.
 //! 3. The user sits in a voice room. A chord of the fake keyboard opens
 //!    and closes push to talk, another mutes; a third is captured for the
 //!    Hotkeys page and kept. The share dialog and the camera menu list the
@@ -260,7 +259,7 @@ async fn a_first_run_a_voice_room_and_a_second_run() {
     .await;
     assert_eq!(state.switcher.view, View::Home);
     until("the link in the dialog that waited", || {
-        model.join_address_signal().get_untracked() == link
+        model.join_code_dialog_signal().get_untracked() == link
     })
     .await;
     model.dispatch(Command::CancelJoin);
@@ -314,7 +313,7 @@ async fn a_first_run_a_voice_room_and_a_second_run() {
     })
     .await;
     until("the link in the dialog", || {
-        model.join_address_signal().get_untracked() == link
+        model.join_code_dialog_signal().get_untracked() == link
     })
     .await;
     assert_eq!(fakes.window.shown(), 2);

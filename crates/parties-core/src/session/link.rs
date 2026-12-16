@@ -6,8 +6,7 @@ use parties_identity::{JoinCode, PublicKey, Zeroizing};
 use parties_proto::bytes::Bytes;
 use parties_store::{KeyId, PartyAddress, Store, StoreError};
 use parties_transport::handshake::client::{
-    Authentication, JoinCredential, LocalToken, Login, OwnerClaimToken, ServerCheck,
-    ServerGreeting, TrustedServer,
+    Authentication, JoinCredential, LocalToken, Login, ServerCheck, ServerGreeting, TrustedServer,
 };
 use parties_transport::{
     ClientHandshakeError, ClientSession, ConnectError as TransportConnectError, EndpointError,
@@ -29,15 +28,13 @@ use crate::state::DisconnectReason;
 /// for one connect and never stored.
 #[derive(Clone)]
 pub(crate) enum JoinSecret {
-    /// A join code.
+    /// The secret of a join code. The join code a server without an owner
+    /// printed at its start makes its bearer the owner
+    /// (`docs/rust-rewrite/07-server-management.md` section 2).
     Code(JoinCode),
     /// The join password. The proof made from it is bound to one
     /// connection; the password itself never leaves this process.
     Password(Zeroizing<String>),
-    /// The ownership claim token a new server prints at its first start
-    /// (`docs/rust-rewrite/12-decisions.md`, Q22 and D-27): its bearer is
-    /// admitted once, as the owner. The token wipes itself when dropped.
-    OwnerClaim(OwnerClaimToken),
     /// The local token of the server's current run, read from its data
     /// directory (`docs/rust-rewrite/07-server-management.md` section 7.1).
     /// It is good for this sign-in and dies with the server's run: a
@@ -337,7 +334,6 @@ pub(crate) async fn sign_in(
     let join = match &credentials.join {
         None => None,
         Some(JoinSecret::Code(code)) => Some(JoinCredential::Code(code.clone())),
-        Some(JoinSecret::OwnerClaim(token)) => Some(JoinCredential::OwnerClaim(token.clone())),
         Some(JoinSecret::Local(token)) => Some(JoinCredential::Local(token.clone())),
         Some(JoinSecret::Password(password)) => {
             match greeted

@@ -51,20 +51,13 @@ async fn client(seed: u8, name: &'static str, cache: Option<&Path>, attach: Vec<
     .await
 }
 
-/// Comes into a new server as its owner, with the claim token typed into
-/// the field of the join code.
+/// Comes into a new server as its owner, with the first join code of the
+/// server pasted into the join dialog.
 async fn claim(live: &Live, server: &RealServer) {
-    let token: String = server
-        .claim
-        .expect("an open claim")
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    live.dispatch(Command::AddPartyByAddress);
+    live.dispatch(Command::JoinWithCode);
     live.model
-        .join_address_signal()
-        .set(server.link(None).to_uri().as_str().to_owned());
-    live.model.join_code_dialog_signal().set(token);
+        .join_code_dialog_signal()
+        .set(server.first_code());
     live.dispatch(Command::ContinueJoin);
     live.until("the party it owns", |state| {
         matches!(state.switcher.view, View::Party(_)) && state.party.owned
@@ -89,9 +82,9 @@ async fn invite(owner: &Live) -> JoinLink {
 
 /// Joins through a link pasted into the join dialog.
 async fn join(live: &Live, link: &JoinLink) {
-    live.dispatch(Command::AddPartyByAddress);
+    live.dispatch(Command::JoinWithCode);
     live.model
-        .join_address_signal()
+        .join_code_dialog_signal()
         .set(link.to_uri().as_str().to_owned());
     live.dispatch(Command::ContinueJoin);
     live.until("the party it joined", |state| {

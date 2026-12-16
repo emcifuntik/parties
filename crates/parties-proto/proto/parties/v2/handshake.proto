@@ -85,16 +85,24 @@ message Authenticate {
   repeated bytes identity_chain = 4;
   // The counter of the identity level's proof of work.
   uint64 identity_level_counter = 5;
+  // The ownership claim token went on 2026-12-16: a server without an owner
+  // prints a join code, and whoever joins with it becomes the owner
+  // (docs/rust-rewrite/12-decisions.md, D-34).
+  reserved 10;
+  reserved "owner_claim_token";
+
   // At most one join credential. A member needs none.
   oneof join_credential {
-    // The ten characters of a join code, without the separator.
+    // The secret of a join code: its ten characters, without the separator
+    // (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section
+    // 5.2). The rest of a join code, the address and the key of the server,
+    // is what brought the client here and is not sent. On a server without
+    // an owner, the secret of the join code the server printed at its start
+    // admits its bearer and makes them the owner
+    // (docs/rust-rewrite/07-server-management.md section 2).
     string join_code = 6;
     // The proof of knowledge of the join password.
     bytes password_proof = 7;
-    // The 32 bytes of the ownership claim token a new server prints at its
-    // first start: it admits its bearer once and makes them the owner of a
-    // server that has none (docs/rust-rewrite/12-decisions.md, Q22).
-    bytes owner_claim_token = 10;
     // The 32 bytes of the local token of the running server: what
     // `partiesctl --local` reads from the server's data directory
     // (docs/rust-rewrite/07-server-management.md section 7.1). A server

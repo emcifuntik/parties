@@ -344,7 +344,7 @@ task and removes rows and files together.
 ```
 <data_dir>/
   identity.key          server identity key, owner-only
-  owner-claim.txt       present only until ownership is claimed
+  first-join-code.txt   present only while the server has no owner: the join code that makes one, owner-only
   local-token.txt       present only while the server runs: the local token, owner-only
   parties.db            plus -wal and -shm
   files/                attachments
@@ -354,11 +354,13 @@ task and removes rows and files together.
   server.lock           locked while a server or an offline command uses the directory
 ```
 
-On Windows, a directory the server makes, `identity.key` and
-`owner-claim.txt` get an access list of their own (the server's account,
-`SYSTEM`, `Administrators`), set with `icacls`; on Unix they are `0700` and
-`0600`. When the access list cannot be set, the server logs a warning and
-goes on: it cannot run without its key. Backups are copies made with SQLite's
+On Windows, a directory the server makes and `identity.key` get an access
+list of their own (the server's account, `SYSTEM`, `Administrators`), set
+with `icacls`; on Unix they are `0700` and `0600`. When the access list
+cannot be set, the server logs a warning and goes on: it cannot run without
+its key. `first-join-code.txt` is written as the local token is: restricted
+before a byte of it is written, and not written at all when that cannot be
+done ([07](07-server-management.md) section 2). Backups are copies made with SQLite's
 online backup; see [07](07-server-management.md) section 11.
 
 `local-token.txt` holds the local token of `partiesctl --local`
@@ -384,6 +386,10 @@ what must not be changeable remotely:
 addresses = ["0.0.0.0", "::"]
 port = 7800
 
+[public]                 # where people reach the server: what its join codes hold
+address = "voice.example.org"   # a host name, an IPv4 or an IPv6 address; without it no join codes
+port = 7800              # optional: only when it is not the port of [listen]
+
 [storage]
 data_dir = "/var/lib/parties"
 
@@ -400,7 +406,7 @@ max_file_storage_gb = 50
 cert_chain = "tls/fullchain.pem"
 private_key = "tls/privkey.pem"
 
-[owner]                  # optional: without it the first-run claim decides
+[owner]                  # optional: without it the first join code decides
 key = "<identity key>"   # changing the owner later is done here, never remotely
 ```
 

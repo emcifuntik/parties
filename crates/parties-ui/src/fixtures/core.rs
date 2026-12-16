@@ -15,11 +15,11 @@ use crate::{
     commands::{AdminCommand, Command},
     model::{
         AdminChannel, Avatar, BackupPhrase, CameraInset, CenterView, ChannelId, Chat, ChatItem,
-        Corner, CreateIdentity, HardwareKeyName, Hotkeys, JoinDialog, JoinServer, KeyDialog,
-        KeyEntry, KeyHome, KeyKind, KeyProblem, MAX_TOASTS, MessageId, Nickname, NicknameOf,
-        Onboarding, PHRASE_WORDS, PartyId, PartyLink, PartySettingsPage, PictureCrop, Presence,
-        Prompt, RestoreIdentity, RestoreMethod, RoomActivity, RoomId, RoomMember, RoomRef,
-        ShareKind, ShellState, StorageSettings, StreamSource, StreamView, Streams, Toast,
+        Corner, CreateIdentity, HardwareKeyName, Hotkeys, JoinDialog, JoinHolds, JoinServer,
+        KeyDialog, KeyEntry, KeyHome, KeyKind, KeyProblem, MAX_TOASTS, MessageId, Nickname,
+        NicknameOf, Onboarding, PHRASE_WORDS, PartyId, PartyLink, PartySettingsPage, PictureCrop,
+        Presence, Prompt, RestoreIdentity, RestoreMethod, RoomActivity, RoomId, RoomMember,
+        RoomRef, ShareKind, ShellState, StorageSettings, StreamSource, StreamView, Streams, Toast,
         ToastKind, TrustDialog, TrustKind, UserId, View, VoiceBlockMenu,
     },
 };
@@ -479,7 +479,6 @@ impl FixtureCore {
                 let code = state.home.join_code.clone();
                 open_join(state, code);
             }
-            Command::AddPartyByAddress => open_join(state, String::new()),
             Command::CancelJoin => state.join = None,
             Command::ContinueJoin => continue_join(state),
             Command::TrustParty => {
@@ -1108,12 +1107,61 @@ fn watch_stream(
     });
 }
 
-/// A code no party of the fixture accepts, to show the refusal.
-pub const REFUSED_JOIN_CODE: &str = "0000000000";
+/// A join code no party of the fixture accepts, to show the refusal: a
+/// whole code as far as the fixture can tell, and a used one.
+pub const REFUSED_JOIN_CODE: &str = "1M8K9-0C79S-8HE06-3SC95-748RF-70000-00000-0DRQY-58WVE-CK68A-17TVC-2TJBP-4B6PR-ABZWY-171TN-46TR1-Y23BD-WYBEN-EK7G";
+
+/// A join code the fixture takes: the code its Join codes page shows as
+/// just created, as a person is handed it.
+pub const FIXTURE_JOIN_CODE: &str = "1M8K9-0C79S-8HE06-3SC95-748RF-7H6FF-8T9VG-5DRQY-58WVE-CK68A-17TVC-2TJBP-4B6PR-ABZWY-171TN-46TR1-Y23BD-WYBEN-EK7G";
+
+/// The fewest symbols a join code has.
+const MIN_CODE_SYMBOLS: usize = 65;
+
+/// What a text in the join dialog holds, as far as the fixture can tell.
+/// It has no reader of join codes (that is the client core's): it takes
+/// every text that is as long as a code and starts as one for a code of
+/// the fixture party, and a `parties://` link for one too.
+pub(super) fn holds(text: &str) -> JoinHolds {
+    let text = text.trim();
+    if text.is_empty() {
+        return JoinHolds::Nothing;
+    }
+    let party = JoinHolds::Party {
+        address: super::FIXTURE_PARTY_ADDRESS.to_owned(),
+        admits: true,
+    };
+    if text
+        .get(..8)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("parties:"))
+    {
+        return party;
+    }
+    let symbols = text
+        .chars()
+        .filter(|character| *character != '-' && !character.is_whitespace());
+    if let Some(wrong) = symbols
+        .clone()
+        .position(|character| !character.is_ascii_alphanumeric())
+    {
+        return JoinHolds::Invalid {
+            reason: format!("Character {} cannot be part of a join code.", wrong + 1),
+        };
+    }
+    if symbols.clone().count() < MIN_CODE_SYMBOLS {
+        JoinHolds::Unfinished
+    } else if !text.starts_with('1') {
+        JoinHolds::Invalid {
+            reason: JoinHolds::TYPING_MISTAKE.to_owned(),
+        }
+    } else {
+        party
+    }
+}
 
 fn open_join(state: &mut ShellState, code: String) {
     state.join = Some(JoinDialog {
-        address: String::new(),
+        holds: holds(&code),
         server: JoinServer::Unknown,
         code,
         name: state.me.name.clone(),
@@ -1121,30 +1169,25 @@ fn open_join(state: &mut ShellState, code: String) {
     });
 }
 
-/// The fixture has no party to ask: it refuses a code that is too short and
-/// the one code it knows as used. Every other code is taken, and the key of
-/// the party is shown for the user to trust, as on a first connection.
+/// The fixture has no party to ask: it refuses a text that is no whole
+/// join code and the one code it knows as used. Every other code is taken:
+/// the code holds the party's key, so nothing is asked about it, and the
+/// client enters the party.
 fn continue_join(state: &mut ShellState) {
     let Some(dialog) = &mut state.join else {
         return;
     };
-    let code: String = JoinDialog::code_characters(&dialog.code)
-        .into_iter()
-        .collect();
-    if code.len() < JoinDialog::CODE_LEN {
-        dialog.error = Some("A join code has ten characters.".to_owned());
-    } else if code == REFUSED_JOIN_CODE {
+    dialog.holds = holds(&dialog.code);
+    if !dialog.holds.is_party() {
+        dialog.error = Some("Paste a whole join code first.".to_owned());
+    } else if dialog.code.trim() == REFUSED_JOIN_CODE {
         dialog.error = Some("This code was already used or has expired.".to_owned());
     } else {
-        let address = dialog.address.trim();
-        let address = if address.is_empty() {
-            super::FIXTURE_PARTY_ADDRESS
-        } else {
-            address
-        }
-        .to_owned();
         state.join = None;
-        state.trust = Some(super::first_contact(address, false));
+        state.home.join_code.clear();
+        if let Some(party) = state.switcher.connected {
+            state.switcher.view = View::Party(party);
+        }
     }
 }
 

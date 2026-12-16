@@ -758,9 +758,9 @@ impl Live {
     /// Joins the party of `link`, pasted into the join dialog, and waits
     /// until the window is on it.
     pub async fn join_link(&self, link: &JoinLink) -> ShellState {
-        self.dispatch(Command::AddPartyByAddress);
+        self.dispatch(Command::JoinWithCode);
         self.model
-            .join_address_signal()
+            .join_code_dialog_signal()
             .set(link.to_uri().as_str().to_owned());
         self.dispatch(Command::ContinueJoin);
         self.until("the party it joined", |state| {

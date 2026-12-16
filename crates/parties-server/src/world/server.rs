@@ -8,14 +8,17 @@
 //! names the field (`docs/rust-rewrite/07-server-management.md` section 9).
 //! What the host fixed is a ceiling no setting passes.
 //!
-//! A join code is shown once, in the response to `CreateJoinCode`. The
-//! server keeps a hash of it.
+//! A join code is shown once, in the response to `CreateJoinCode`: the
+//! whole code, with the address the host configured as the server's public
+//! one, the port, the secret and the server's key. The server keeps a hash
+//! of the secret. A server whose host configured no public address makes no
+//! join codes, and says why.
 //!
-//! A server without an owner can be claimed once: the host asks the world
-//! for a token ([`World::issue_owner_claim`]) and shows it as a link; the
-//! member who presents it with `ClaimOwnership` becomes the owner. The
-//! world keeps a hash of the token and when it expires. Who owns a server
-//! that has an owner is decided on its host (decision D-27).
+//! A server without an owner gets one through a join code too: the host
+//! asks the world for one ([`World::issue_owner_code`]) and prints it;
+//! whoever joins with it becomes the owner, and the code is spent. The
+//! world keeps a hash of its secret. Who owns a server that has an owner is
+//! decided on its host (decision D-27).
 //!
 //! `FetchServerStats` is answered with the figures the world knows. The
 //! network part fills in the three it alone knows before it sends the
@@ -24,18 +27,17 @@
 
 use std::collections::BTreeSet;
 
-use parties_identity::JoinCode;
 use parties_identity::handshake::{PASSWORD_KEY_LEN, PasswordKdfParams};
 use parties_identity::level::MAX_IDENTITY_LEVEL;
+use parties_identity::{JoinCode, JoinLink};
 use parties_perm::{ChannelId, Permissions, RoleId, Timestamp, UserId, check_assign_role, require};
 use parties_proto::ids::JoinCodeId;
 use parties_proto::limits::{
     DEFAULT_JOIN_CODE_LIFETIME, MAX_JOIN_CODE_USES, MAX_MESSAGE_CHARS_CEILING,
-    MIN_AUDIT_RETENTION_DAYS, OWNER_CLAIM_TOKEN_LIFETIME,
+    MIN_AUDIT_RETENTION_DAYS,
 };
 use parties_proto::text;
 use parties_proto::v2::{self, response::Payload};
-use sha2::{Digest, Sha256};
 
 use super::access::{Authorized, Perm, Reject, Reply, field};
 use super::admission::join_code_hash;
@@ -47,27 +49,12 @@ use crate::bounds::{
     MAX_NEW_MEMBER_PERIOD_MS, MAX_RETENTION_DAYS, MAX_SLOW_MODE_SECONDS,
     MIN_JOIN_CODE_LIFETIME_SECONDS,
 };
-use crate::model::{
-    CLAIM_TOKEN_LEN, ChannelKind, JoinCodeRecord, JoinCodeStatus, OwnerClaim, limits_to_json,
-};
+use crate::model::{ChannelKind, JoinCodeRecord, JoinCodeStatus, OwnerCode, limits_to_json};
 use crate::outcome::Outcome;
 use crate::routing::TrackKind;
 use crate::settings::{
     JoinPassword, JoinPolicy, QueryVisibility, Settings, caps_from_wire, new_members_from_wire,
 };
-
-/// The domain label of the stored form of a claim token.
-const CLAIM_HASH_LABEL: &[u8] = b"parties-owner-claim-v1";
-
-/// The stored form of a claim token: SHA-256 over a domain label, a zero
-/// byte and the token.
-fn claim_hash(token: &[u8]) -> [u8; 32] {
-    let mut hasher = Sha256::new();
-    hasher.update(CLAIM_HASH_LABEL);
-    hasher.update([0]);
-    hasher.update(token);
-    hasher.finalize().into()
-}
 
 /// A retention in days: 0 keeps, and nothing is kept longer than ten
 /// years by a number.
@@ -81,8 +68,13 @@ fn retention(field: &str, days: u32, floor: u32) -> Result<u32, Reject> {
     Ok(days)
 }
 
-/// How often a new join code is drawn again when its hash is taken. With
-/// fifty random bits a second draw is already not expected to happen.
+/// What a member is told who asks for a join code on a server whose host
+/// configured no public address.
+pub const NO_PUBLIC_ADDRESS: &str = "the server has no public address configured, so it cannot make join codes: its host sets `address` under `[public]` in server.toml";
+
+/// How often the secret of a new join code is drawn again when its hash is
+/// taken. With fifty random bits a second draw is already not expected to
+/// happen.
 const JOIN_CODE_DRAWS: usize = 4;
 
 impl World {
@@ -333,6 +325,12 @@ impl World {
     ) -> Result<Reply, Reject> {
         let now = self.now;
         let user = auth.user();
+        // A code says where the server is. A server that was not told
+        // makes none, rather than one that works from nowhere or only from
+        // where its creator happens to be.
+        if self.config.public_address.is_none() {
+            return Err(Reject::precondition(NO_PUBLIC_ADDRESS));
+        }
         let label = field("label", text::label(&request.label))?;
         let max_uses = request.max_uses.max(1);
         if max_uses > 1 {
@@ -394,16 +392,11 @@ impl World {
             return Err(Reject::limit("the server keeps no more join codes"));
         }
 
-        let mut drawn = None;
-        for _ in 0..JOIN_CODE_DRAWS {
-            let code = JoinCode::generate();
-            let hash = join_code_hash(&code);
-            if !self.codes.contains_key(&hash) {
-                drawn = Some((code, hash));
-                break;
-            }
-        }
-        let Some((code, code_hash)) = drawn else {
+        let Some((code, code_hash)) = self.draw_secret() else {
+            return Err(Reject::internal());
+        };
+        // The public address was there a moment ago.
+        let Some(whole) = self.join_link(Some(code)) else {
             return Err(Reject::internal());
         };
         let record = JoinCodeRecord {
@@ -453,7 +446,7 @@ impl World {
         Ok(Reply::from(Payload::CreateJoinCode(
             v2::CreateJoinCodeResult {
                 join_code: Some(join_code),
-                code: code.expose_compact().as_str().to_owned(),
+                code: whole.to_code_compact().as_str().to_owned(),
             },
         )))
     }
@@ -501,58 +494,85 @@ impl World {
     // Ownership
     // ------------------------------------------------------------------
 
-    /// Opens the claim of ownership of a server that has no owner and
-    /// returns its token: 32 random bytes, good for a day and for one
-    /// claim. The executable shows it once, as the claim link of its first
-    /// start (`docs/rust-rewrite/07-server-management.md` section 2). The
-    /// world keeps a hash. Asking again replaces the claim that was open.
+    /// The whole join code of this server for `secret`, or the code that
+    /// only says where the server is and which key it has: the address the
+    /// host configured, the port (the configured public port; without one,
+    /// the port the server listens on) and the server's identity key.
+    /// `None` when the host configured no public address.
+    #[must_use]
+    pub fn join_link(&self, secret: Option<JoinCode>) -> Option<JoinLink> {
+        let public = self.config.public_address.as_ref()?;
+        let port = public.port.or(self.listen_port).unwrap_or(self.config.port);
+        JoinLink::new(
+            public.host.clone(),
+            port,
+            secret,
+            self.config.server_identity,
+        )
+        .ok()
+    }
+
+    /// The network part listens on `port`: what a join code names when the
+    /// host configured a public address without a port.
+    pub const fn listening_on(&mut self, port: u16) {
+        self.listen_port = Some(port);
+    }
+
+    /// A secret no join code of the server has yet, and its stored form.
+    fn draw_secret(&self) -> Option<(JoinCode, [u8; 32])> {
+        (0..JOIN_CODE_DRAWS).find_map(|_| {
+            let code = JoinCode::generate();
+            let hash = join_code_hash(&code);
+            let taken = self.codes.contains_key(&hash)
+                || self
+                    .d
+                    .owner_code
+                    .is_some_and(|owner| owner.secret_hash == hash);
+            (!taken).then_some((code, hash))
+        })
+    }
+
+    /// Makes the join code of a server that has no owner and returns its
+    /// secret: whoever joins with it becomes the owner, whatever the join
+    /// policy, and the code is spent by that
+    /// (`docs/rust-rewrite/07-server-management.md` section 2). It does not
+    /// expire: it is good until it is used, until the server gets an owner
+    /// another way, or until it is issued again, which replaces it. The
+    /// world keeps a hash. [`World::join_link`] makes the code the host
+    /// prints.
     ///
-    /// A claim is for a server whose host names no owner key. Where the
-    /// configuration names one, the configuration decides again at every
-    /// start (decision D-27): the account that holds that key is the
-    /// owner, whoever claimed in between.
-    ///
-    /// The token is presented in one of two ways: by a member with
-    /// `ClaimOwnership`, or as the join credential of a login
-    /// (`owner_claim_token` of `Authenticate`), which admits its bearer
-    /// whatever the join policy and makes them the owner in the same
-    /// transaction (Q22 of `docs/rust-rewrite/12-decisions.md`).
+    /// It is for a server whose host names no owner key. Where the
+    /// configuration names one, the configuration decides at every start
+    /// (decision D-27), and no code makes an owner.
     ///
     /// # Errors
     ///
-    /// [`HostError::FailedPrecondition`] when the server has an owner,
-    /// [`HostError::NoRandomness`] when the operating system gave no
-    /// random bytes, [`HostError::Storage`] when the database failed.
-    pub fn issue_owner_claim(
-        &mut self,
-        now: Timestamp,
-    ) -> (Result<[u8; CLAIM_TOKEN_LEN], HostError>, Outcome) {
+    /// [`HostError::FailedPrecondition`] when the server has an owner or
+    /// its configuration names one, [`HostError::NoRandomness`] when no
+    /// unused secret could be drawn, [`HostError::Storage`] when the
+    /// database failed.
+    pub fn issue_owner_code(&mut self, now: Timestamp) -> (Result<JoinCode, HostError>, Outcome) {
         self.begin(now);
-        let result = self.issue_owner_claim_inner();
+        let result = self.issue_owner_code_inner();
         (result, self.finish())
     }
 
-    fn issue_owner_claim_inner(&mut self) -> Result<[u8; CLAIM_TOKEN_LEN], HostError> {
-        if self.d.owner.is_some() {
+    fn issue_owner_code_inner(&mut self) -> Result<JoinCode, HostError> {
+        if self.d.owner.is_some() || self.config.owner_key.is_some() {
             return Err(HostError::FailedPrecondition);
         }
-        let mut token = [0; CLAIM_TOKEN_LEN];
-        getrandom::fill(&mut token).map_err(|_| HostError::NoRandomness)?;
-        let lifetime = u64::try_from(OWNER_CLAIM_TOKEN_LIFETIME.as_millis()).unwrap_or(u64::MAX);
-        let claim = OwnerClaim {
-            token_hash: claim_hash(&token),
-            expires_at: Timestamp(self.now.0.saturating_add(lifetime)),
-        };
-        self.persist(|tx| tx.put_claim(Some(&claim)))
+        let (code, secret_hash) = self.draw_secret().ok_or(HostError::NoRandomness)?;
+        let owner_code = OwnerCode { secret_hash };
+        self.persist(|tx| tx.put_owner_code(Some(&owner_code)))
             .map_err(|_| HostError::Storage)?;
-        self.d.claim = Some(claim);
-        Ok(token)
+        self.d.owner_code = Some(owner_code);
+        Ok(code)
     }
 
     /// Takes the ownership away, for `parties-server owner reset` on the
     /// host (`docs/rust-rewrite/07-server-management.md` section 2): the
-    /// server has no owner and no open claim afterwards; the caller issues a
-    /// new claim with [`World::issue_owner_claim`]. The change is audited as
+    /// server has no owner and no join code that makes one afterwards; the
+    /// caller issues one with [`World::issue_owner_code`]. The change is audited as
     /// a change of owner without an actor, with `reason`. Returns the owner
     /// there was.
     ///
@@ -580,12 +600,12 @@ impl World {
         reason.clone_into(&mut entry.reason);
         self.persist(|tx| {
             tx.put_owner(None)?;
-            tx.put_claim(None)?;
+            tx.put_owner_code(None)?;
             tx.audit(&entry)
         })
         .map_err(|_| HostError::Storage)?;
         self.d.owner = None;
-        self.d.claim = None;
+        self.d.owner_code = None;
         self.emit_owner();
         self.touch_perms(Scope::All, Scope::All);
         Ok(previous)
@@ -623,69 +643,26 @@ impl World {
         self.finish()
     }
 
-    /// Whether `token` is still the token of the open claim at `now`: the
-    /// executable keeps the claim it wrote to `owner-claim.txt` across a
-    /// restart (or after `owner reset`) instead of opening another.
+    /// Whether `secret` is the secret of the join code that makes its
+    /// bearer the owner: the server has no owner, its configuration names
+    /// none, and the host issued this code and no other since. The
+    /// executable asks before it prints the code it kept from its last
+    /// start again.
     #[must_use]
-    pub fn owner_claim_is_open(&self, token: &[u8], now: Timestamp) -> bool {
+    pub fn owner_code_is_open(&self, secret: &JoinCode) -> bool {
         self.d.owner.is_none()
-            && self.d.claim.is_some_and(|claim| {
-                claim.expires_at > now
-                    && token.len() == CLAIM_TOKEN_LEN
-                    && claim.token_hash == claim_hash(token)
-            })
+            && self.config.owner_key.is_none()
+            && self
+                .d
+                .owner_code
+                .is_some_and(|code| code.secret_hash == join_code_hash(secret))
     }
 
-    /// Whether `token` is the token of the open claim of a server that has
-    /// no owner, and the claim has not expired. A token that is wrong,
-    /// spent or expired gives the same answer.
-    pub(super) fn claim_is_open(&self, token: &[u8]) -> bool {
-        self.d.owner.is_none()
-            && self.d.claim.is_some_and(|claim| {
-                claim.expires_at > self.now
-                    && token.len() == CLAIM_TOKEN_LEN
-                    && claim.token_hash == claim_hash(token)
-            })
-    }
-
-    /// `ClaimOwnership`: the member becomes the owner of a server that has
-    /// none, with the token of the claim. The token is spent by it.
-    pub(super) fn claim_ownership(
-        &mut self,
-        auth: &Authorized,
-        request: &v2::ClaimOwnership,
-        reason: &str,
-    ) -> Result<Reply, Reject> {
-        let user = auth.user();
-        if self.d.owner.is_some() {
-            return Err(Reject::conflict("the server has an owner"));
-        }
-        // A token that is wrong, spent or expired: all the same to whoever
-        // presents it.
-        let open = self
-            .d
-            .claim
-            .filter(|claim| claim.expires_at > self.now)
-            .filter(|claim| {
-                request.token.len() == CLAIM_TOKEN_LEN
-                    && claim.token_hash == claim_hash(&request.token)
-            });
-        if open.is_none() {
-            return Err(Reject::not_found());
-        }
-        let mut entry = self.owner_entry(Some(user), Some(user));
-        reason.clone_into(&mut entry.reason);
-        self.persist(|tx| {
-            tx.put_owner(Some(user))?;
-            tx.put_claim(None)?;
-            tx.audit(&entry)
-        })?;
-        self.d.owner = Some(user);
-        self.d.claim = None;
-        self.emit_owner();
-        // The owner holds every permission and sees every channel.
-        self.touch_perms(Scope::All, Scope::All);
-        Ok(Reply::Empty)
+    /// Whether the text a login presented as its join code is the secret
+    /// of the owner's join code. A text that is no secret, a spent code
+    /// and a wrong one give the same answer.
+    pub(super) fn is_owner_code(&self, text: &str) -> bool {
+        JoinCode::parse(text).is_ok_and(|secret| self.owner_code_is_open(&secret))
     }
 
     // ------------------------------------------------------------------
@@ -734,7 +711,15 @@ impl World {
                 database_bytes,
                 attachment_count,
                 attachment_bytes,
-                host: Some(self.config.to_wire()),
+                host: Some({
+                    let mut host = self.config.to_wire();
+                    // The port the server was given, when the host left the
+                    // public port to it.
+                    if let Some(link) = self.join_link(None) {
+                        host.public_port = u32::from(link.port());
+                    }
+                    host
+                }),
             },
         )))
     }

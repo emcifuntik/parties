@@ -125,18 +125,31 @@ sends no server name either, because in this mode a name means nothing.
 
 How a pin is obtained, in order of preference:
 
-1. **From a join link or QR code.** Links have the form
-   `parties://host:port/j/<join code>#k=<server key>`. The key travels in the
-   fragment, written as unpadded base64url (43 characters). The port is
-   always present; a link without `/j/<join code>` only names and pins a
-   server. This is the normal way to join and gives authenticated first
-   contact. The exact grammar is the `join` module of `parties-identity`.
+1. **From a join code.** A join code holds the address of its server, the
+   server's whole key (256 bits, not a hash of it) and, usually, the secret
+   that admits ([13](13-profiles-access-and-hardware-keys.md) section 5). The
+   same data has a second spelling, the link
+   `parties://host:port/j/<secret>#k=<server key>`, which is what a QR code
+   holds: the key travels in the fragment, written as unpadded base64url (43
+   characters), the port is always present, and a link without `/j/<secret>`
+   only names and pins a server, as a code without a secret does. This is
+   the way to join and gives authenticated first contact: the server must
+   present the key of the code in the TLS handshake, so a server with another
+   key is refused before anything was sent to it, the secret of the code
+   included, and the user is told that it was the key. Nothing shorter than
+   the key takes part: to pass, an attacker has to hold the private key of
+   that key (about 2^126 work against Ed25519), and there is no hash to
+   search a second key for. The exact grammar is the `join` module of
+   `parties-identity`.
 2. **From a previous connection** (the stored pin).
 3. **Confirmed by the user.** When neither exists, the client finishes the
    handshake, sends nothing, and shows the server's six words with the choice
    to trust or cancel. Nothing is trusted silently. The server's deadline to
    authenticate keeps running meanwhile; a client whose user took longer
-   connects again, with the accepted key as its pin.
+   connects again, with the accepted key as its pin. Since 2026-12-16 the
+   window has no way to add a party by its address alone (D-34), so it comes
+   here only for a saved party that has no pin; `partiesctl --server
+   host:port` still does.
 
 A name may resolve to several addresses, and the client tries them in turn
 ([03](03-protocol-v2.md) section 4), each against the same pin or
@@ -261,7 +274,7 @@ Join codes are single-use by default and are specified in
 | Deadline | 10 s to authenticate, independent of keep-alives |
 | Budget | One stream, 4 KiB frames, no datagrams, no file or media streams |
 | Failed authentication | The connection is closed; the address gets an exponential delay before its next attempt |
-| Join credential failures | Counted per address and globally; lockout and an audit entry on a burst. The global lockout applies to the join password only: a join code (50 bits) and the claim token (256 bits) cannot be guessed, so their failures lock out the address that made them and nobody else, and a flood from many addresses cannot lock members out of joining |
+| Join credential failures | Counted per address and globally; lockout and an audit entry on a burst. The global lockout applies to the join password only: the secret of a join code (50 bits) cannot be guessed over the network, so their failures lock out the address that made them and nobody else, and a flood from many addresses cannot lock members out of joining |
 | Local token ([07](07-server-management.md) section 7) | Accepted from a loopback address only and compared in constant time. A wrong one, or the right one from another address, counts as a wrong join credential of that address (256 bits: the lockout of the address, never of everyone), is answered like a wrong join code whatever was wrong with it, and a connection that uses up its three attempts that way is a failed authentication, with the delay of a failed authentication. A login that presents one is a local session or is refused: it is never admitted as the member its key belongs to |
 
 ### 6.2 After authentication
@@ -348,7 +361,8 @@ Named bounds for every buffer and queue are listed in
 | Saved join passwords | Not stored; membership replaces them |
 | Server identity key, TLS key | Data directory, owner-only permissions, refused if group- or world-readable on Unix |
 | Join password | Argon2id hash in the server database |
-| Join codes, ownership claim token | Stored hashed; shown once |
+| Join codes | Stored hashed (the secret; the rest of a code is not secret); shown once |
+| First join code of a server without an owner | Its secret hashed in the database, and the code in `first-join-code.txt` in the data directory, with the permissions of the server identity key, so that every start can print the same code until it is used; removed once the server has an owner. Not written, and no code made, when those permissions cannot be set |
 | Local token | A file in the data directory with the permissions of the server identity key, new at every start and removed at a clean stop; not written when those permissions cannot be set. The server itself keeps a hash of it in memory and nothing in its database, so a token of an earlier run matches nothing. Never printed, never logged, never an argument |
 
 Secret types are zeroed on drop and cannot be formatted for logs. Copying the

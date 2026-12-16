@@ -4,7 +4,7 @@
 //! does nothing else; [`crate::exec`] carries its [`Command`] out against an
 //! engine. Nothing here reads a file, the environment or the network.
 //!
-//! Secrets in these values ([`Secret`], [`ClaimToken`], a join code) are
+//! Secrets in these values ([`Secret`], a join code) are
 //! wiped when dropped and print nothing of themselves in `Debug`.
 
 use core::fmt;
@@ -12,7 +12,7 @@ use core::net::IpAddr;
 use core::time::Duration;
 use std::path::PathBuf;
 
-use parties_identity::{Host, JoinCode, PublicKey, Zeroizing};
+use parties_identity::{Host, JoinCode, JoinLink, PublicKey, Zeroizing};
 use parties_perm::Permissions;
 use parties_proto::v2;
 
@@ -50,48 +50,6 @@ impl fmt::Debug for Secret {
     }
 }
 
-/// The 32 bytes of an ownership claim token. Wiped when dropped; `Debug`
-/// prints nothing of it.
-#[derive(Clone, PartialEq, Eq)]
-pub struct ClaimToken(Zeroizing<[u8; 32]>);
-
-impl ClaimToken {
-    /// Reads a token as the server prints it: 64 hex digits.
-    #[must_use]
-    pub fn parse(text: &str) -> Option<Self> {
-        let text = text.trim();
-        if text.len() != 64 || !text.is_ascii() {
-            return None;
-        }
-        let mut bytes = Zeroizing::new([0u8; 32]);
-        for (index, pair) in text.as_bytes().chunks_exact(2).enumerate() {
-            let high = char::from(pair[0]).to_digit(16)?;
-            let low = char::from(pair[1]).to_digit(16)?;
-            bytes[index] = u8::try_from(high * 16 + low).ok()?;
-        }
-        Some(Self(bytes))
-    }
-
-    /// Finds the token in what the server wrote: the token alone, or the
-    /// text of `owner-claim.txt`, where it is a line of its own.
-    #[must_use]
-    pub fn find(text: &str) -> Option<Self> {
-        text.lines().find_map(Self::parse)
-    }
-
-    /// The bytes of the token.
-    #[must_use]
-    pub fn expose(&self) -> &[u8; 32] {
-        &self.0
-    }
-}
-
-impl fmt::Debug for ClaimToken {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("ClaimToken(..)")
-    }
-}
-
 /// Where a secret comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source<T> {
@@ -103,17 +61,18 @@ pub enum Source<T> {
     File(PathBuf),
 }
 
-/// The server of `--server`: where it is, and what the link vouches for.
+/// The server of `--server`: where it is, and what the join code or the
+/// link vouches for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServerAddress {
     /// The host.
     pub host: Host,
     /// The UDP port.
     pub port: u16,
-    /// The server's identity key, when the link carries it (`#k=`): the
-    /// trust anchor.
+    /// The server's identity key, when a join code or a link carries it:
+    /// the trust anchor.
     pub key: Option<PublicKey>,
-    /// The join code, when the link carries one (`/j/`).
+    /// The secret of the join code, when the code or the link has one.
     pub join_code: Option<JoinCode>,
 }
 
@@ -145,8 +104,9 @@ pub enum IdentitySource {
 /// The join credential of a first contact.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JoinSecret {
-    /// A join code.
-    Code(Source<JoinCode>),
+    /// A join code, whole, in either spelling: besides what admits, it
+    /// says where the server is and which key it has.
+    Code(Source<JoinLink>),
     /// The join password.
     Password(Source<Secret>),
 }
@@ -384,12 +344,6 @@ pub enum Command {
         caps: Vec<(LimitName, Option<u32>)>,
         /// As above.
         revision: Option<u64>,
-    },
-
-    /// `owner claim`
-    OwnerClaim {
-        /// The claim token.
-        token: Source<ClaimToken>,
     },
 
     /// `channel list`
@@ -680,41 +634,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_claim_token_is_64_hex_digits() {
-        let text = "00112233445566778899aabbccddeeff00112233445566778899AABBCCDDEEFF";
-        let token = ClaimToken::parse(text).expect("a token");
-        assert_eq!(token.expose()[0], 0x00);
-        assert_eq!(token.expose()[1], 0x11);
-        assert_eq!(token.expose()[31], 0xff);
-        assert_eq!(ClaimToken::parse(&format!("  {text}\n")), Some(token));
-        assert_eq!(ClaimToken::parse(&text[1..]), None);
-        assert_eq!(ClaimToken::parse(&format!("{text}00")), None);
-        assert_eq!(ClaimToken::parse(&text.replace('a', "g")), None);
-        assert_eq!(ClaimToken::parse(&text.replace("00", "é")), None);
-        assert_eq!(ClaimToken::parse(""), None);
-    }
-
-    #[test]
-    fn the_token_is_found_in_the_claim_file() {
-        let token = "ab".repeat(32);
-        let file = format!(
-            "This server has no owner yet.\n\
-             Server fingerprint: 00:11\n\
-             Join link (put the server's host name in place of HOST): parties://HOST:7800#k=abc\n\
-             One-time ownership claim token (valid for 24 hours, admits its bearer once as the owner):\n\
-             {token}\n"
-        );
-        assert_eq!(ClaimToken::find(&file), ClaimToken::parse(&token));
-        assert_eq!(ClaimToken::find(&token), ClaimToken::parse(&token));
-        assert_eq!(ClaimToken::find("no token here\n"), None);
-    }
-
-    #[test]
     fn secrets_do_not_print() {
         let secret = Secret::new("hunter2".to_owned());
         assert_eq!(format!("{secret:?}"), "Secret(..)");
-        let token = ClaimToken::parse(&"ab".repeat(32)).expect("a token");
-        assert_eq!(format!("{token:?}"), "ClaimToken(..)");
         let source = Source::Given(secret);
         assert!(!format!("{source:?}").contains("hunter2"));
     }

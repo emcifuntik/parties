@@ -530,17 +530,10 @@ pub const MAX_PENDING_UPLOADS: usize = 10;
 /// The longest timeout of a member (03 section 9; 05 section 8).
 pub const MAX_TIMEOUT: Duration = Duration::from_secs(28 * 24 * 60 * 60);
 
-/// The length of the token of an ownership claim, in bytes (03 section 9;
-/// 07 section 2).
-pub const OWNER_CLAIM_TOKEN_LEN: usize = 32;
-
 /// The length of the local token of a running server, in bytes (03 section
 /// 4; 07 section 7.1): `local_token` of `Authenticate` holds exactly this
 /// many, and a server refuses any other length like a wrong token.
 pub const LOCAL_TOKEN_LEN: usize = 32;
-
-/// How long an ownership claim token is good while unused (07 section 2).
-pub const OWNER_CLAIM_TOKEN_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The shortest time the audit log is kept, in days (07 section 6).
 pub const MIN_AUDIT_RETENTION_DAYS: u32 = 30;
@@ -563,9 +556,15 @@ pub const MAX_PICTURE_LEN: usize = 128 * KIB;
 /// section 3.1).
 pub const PICTURE_SIDE_PIXELS: u32 = 256;
 
-/// The number of characters of a join code, without the separator it is
-/// shown with (13 section 5.2).
+/// The number of characters of the secret of a join code, without the
+/// separator it is shown with: what `join_code` of `Authenticate` carries
+/// (13 section 5.2).
 pub const JOIN_CODE_LEN: usize = 10;
+
+/// The most characters of a whole join code without separators: what
+/// `code` of `CreateJoinCodeResult` carries. A code with a host name of 253
+/// characters has this many (13 section 5.2).
+pub const MAX_JOIN_CODE_TEXT_LEN: usize = 378;
 
 /// How long a join code is valid unless its creator says otherwise (13
 /// section 5.2).

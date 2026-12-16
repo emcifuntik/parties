@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 
 use parties_identity::handshake::{Exporter, PasswordKdfParams};
-use parties_identity::{PublicKey, SigningKey};
+use parties_identity::{Host, JoinLink, PublicKey, SigningKey};
 use parties_perm::{
     ChannelId, ChannelView, MemberView, Permissions, Role, RoleId, ServerView, Timestamp, UserId,
     effective,
@@ -38,7 +38,7 @@ use parties_proto::v2::{
 };
 use parties_server::model::{ChannelKind, Durable};
 use parties_server::outcome::{Admitted, Outcome, Refused};
-use parties_server::settings::WorldConfig;
+use parties_server::settings::{PublicAddress, WorldConfig};
 use parties_server::{Storage, World};
 use parties_transport::Refusal;
 use parties_transport::handshake::server::AdmissionRequest;
@@ -514,8 +514,11 @@ impl Login {
         }
     }
 
+    /// Presents a join code: of a whole code, as `CreateJoinCode` answers
+    /// it, the secret, which is what a login sends; any other text as it
+    /// is.
     pub fn with_code(mut self, code: &str) -> Self {
-        self.join_code = Some(code.to_owned());
+        self.join_code = Some(secret_of(code));
         self
     }
 
@@ -563,12 +566,38 @@ pub fn sha512(data: &[u8]) -> Vec<u8> {
     Sha512::digest(data).to_vec()
 }
 
+/// The address the host of every test world configured as its public one.
+pub const PUBLIC_HOST: &str = "party.example.org";
+
 /// The configuration of every test world: the owner's key is the key with
-/// [`OWNER_SEED`].
+/// [`OWNER_SEED`], and the server is reached at [`PUBLIC_HOST`] on the port
+/// it listens on.
 pub fn config() -> WorldConfig {
     let mut config = WorldConfig::new(public_key(200));
     config.owner_key = Some(public_key(OWNER_SEED));
+    config.public_address = Some(PublicAddress {
+        host: Host::parse(PUBLIC_HOST).expect("a host"),
+        port: None,
+    });
     config
+}
+
+/// What a whole join code holds.
+pub fn whole_code(text: &str) -> JoinLink {
+    JoinLink::parse_code(text).unwrap_or_else(|error| panic!("a whole join code: {error}"))
+}
+
+/// What a login sends of a join code: the secret of a whole code, without
+/// its separator. A text that is no whole code stays as it is.
+pub fn secret_of(text: &str) -> String {
+    JoinLink::parse_code(text)
+        .ok()
+        .and_then(|whole| {
+            whole
+                .join_code()
+                .map(|secret| secret.expose_compact().as_str().to_owned())
+        })
+        .unwrap_or_else(|| text.to_owned())
 }
 
 impl Harness {
@@ -1137,6 +1166,18 @@ impl Harness {
     }
 
     /// Creates a join code and returns its ten symbols.
+    /// The host issues the join code that makes its bearer the owner; its
+    /// secret, as a login sends it.
+    pub fn issue_owner_code(&mut self) -> String {
+        let (secret, outcome) = self.world.issue_owner_code(self.now);
+        self.absorb(outcome);
+        secret
+            .expect("a join code for the owner")
+            .expose_compact()
+            .as_str()
+            .to_owned()
+    }
+
     pub fn create_code(
         &mut self,
         by: Client,

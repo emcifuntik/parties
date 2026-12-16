@@ -13,7 +13,7 @@
 //! | [`fingerprint`] | 04, 4 | [`Fingerprint`] in colon-separated hex, and the [`SixWords`] of a server |
 //! | [`phrase`] | 04, 5.2 | Recovery phrases: [`PhraseV1`] of the C++ client, [`PhraseV2`] (BIP-39), [`import_phrase`] |
 //! | [`handshake`] | 03, 4 | The exporter label, `server_proof`, the user's `signature`, `password_proof` |
-//! | [`join`] | 13, 5; 04, 4 | [`JoinCode`] and [`JoinLink`] |
+//! | [`join`] | 13, 5; 04, 4 | [`JoinLink`]: a join code, written as a code or as a link; [`JoinCode`], its secret |
 //! | [`trust`] | 04, 4 | [`check_pin`] and [`RotationStatement`] |
 //! | [`level`] | 04, 6.3 | The identity level: [`identity_level`], [`search_identity_level`] |
 //! | [`passkey`] | 13, 7.2 | From a passkey's PRF output to the identity key |
@@ -90,6 +90,7 @@ pub mod wordlist;
 
 pub use encoding::LengthError;
 pub use fingerprint::{Fingerprint, FingerprintError, SixWords};
+pub use join::code::{CodeError, ReadError};
 pub use join::{Host, JoinCode, JoinCodeError, JoinLink, LinkError};
 pub use key_link::{LinkKeyError, LinkStatement};
 pub use keys::{InvalidSignature, KeyError, PublicKey, Signature, SigningKey};

@@ -338,22 +338,6 @@ fn prepare(f: &mut Fixture, kind: RequestKind) -> Body {
                 join_code_id: record.id,
             })
         }
-        RequestKind::ClaimOwnership => {
-            // A server with members and no owner: the host names another
-            // owner key, one that has not signed in, and opens a claim.
-            let mut config = f.h.world.config().clone();
-            config.owner_key = Some(public_key(SPARE_KEY));
-            let h = std::mem::replace(&mut f.h, Harness::new());
-            f.h = h.restart_with(config);
-            assert_eq!(f.h.durable().owner, None);
-            f.actor = f.h.join(f.actor.seed, "Actor");
-            f.target = f.h.join(f.target.seed, "Target");
-            let (token, outcome) = f.h.world.issue_owner_claim(f.h.now);
-            f.h.absorb(outcome);
-            Body::ClaimOwnership(v2::ClaimOwnership {
-                token: Bytes::copy_from_slice(&token.expect("a claim")),
-            })
-        }
         RequestKind::FetchServerStats => Body::FetchServerStats(v2::FetchServerStats {}),
 
         RequestKind::SendMessage => Body::SendMessage(v2::SendMessage {
@@ -538,7 +522,7 @@ fn audit_len(h: &Harness) -> u64 {
 
 #[test]
 fn every_request_is_refused_without_its_permission_and_carried_out_with_it() {
-    assert_eq!(RequestKind::ALL.len(), 60, "the whole catalogue");
+    assert_eq!(RequestKind::ALL.len(), 59, "the whole catalogue");
     let mut answered_by_the_world = 0;
     for &kind in RequestKind::ALL {
         let mut f = fixture();
@@ -647,7 +631,7 @@ fn every_request_is_refused_without_its_permission_and_carried_out_with_it() {
         f.h.check();
         f.h.check_chat();
     }
-    assert_eq!(answered_by_the_world, 59, "all but `LinkReport`");
+    assert_eq!(answered_by_the_world, 58, "all but `LinkReport`");
 }
 
 #[test]
@@ -658,11 +642,7 @@ fn an_administrative_request_with_a_reason_that_breaks_the_rule_is_refused() {
         }
         let mut f = fixture();
         let body = prepare(&mut f, kind);
-        // The claim needs no permission, and its server has no owner who
-        // could grant one.
-        if kind != RequestKind::ClaimOwnership {
-            f.set_permissions(f.granted, Permissions::ADMINISTRATOR);
-        }
+        f.set_permissions(f.granted, Permissions::ADMINISTRATOR);
         let before = (f.h.durable().clone(), audit_len(&f.h));
         // A right-to-left override, and a reason of two lines.
         for reason in ["tidy\u{202e} up", "one\ntwo"] {

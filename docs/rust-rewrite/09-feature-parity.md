@@ -54,7 +54,7 @@ Each feature gets a tier:
 | Soundboard | Yes | Via plugins | Auxiliary stream exists | Soon | Add clip management UI |
 | Whisper to selected users or channels | No | Yes | No | Later | Needs a routing rule and a hotkey UI |
 | Voice channel status line | Yes | Channel description | No | Soon | |
-| Recording with a visible indicator | No | Yes | No | Later | Consent and legal questions |
+| Recording with a visible indicator | No | Yes | No | Later | Consent and legal questions. The first plugin (D-35) writes down what is said in a channel, which is a recording as far as consent goes |
 | Positional audio | No | Yes | No | No | |
 
 ## 4. Video and streaming
@@ -136,7 +136,7 @@ Each feature gets a tier:
 | Push notifications on mobile | Yes | Yes | No | Soon | Needs a relay, section 9 |
 | Bots and webhooks | Yes | Plugins, ServerQuery | No | Soon | A bot is a headless client with a role; publish the protocol |
 | Web client | Yes | — | No | Later | WebTransport makes this possible on the same QUIC port |
-| Plugin SDK | — | Yes | No | No | Bots over the protocol instead |
+| Plugins | — | Yes | No | Later | Sandboxed WebAssembly plugins, decided by the owner (D-35); planned, not started. Bots over the protocol stay the other way to extend a server |
 | Paid tiers, boosts | Yes | Licences | — | No | |
 
 ## 9. Features that need a shared service

@@ -7,14 +7,14 @@
 use core::time::Duration;
 use std::path::PathBuf;
 
-use parties_identity::SigningKey;
+use parties_identity::{Host, JoinLink, SigningKey};
 use parties_perm::Permissions;
 use parties_proto::v2;
 use partiesctl::cli::{self, DEFAULT_TIMEOUT, Parsed, UsageError};
 use partiesctl::command::{
-    AddressRange, AuditQuery, AuditTargetFilter, ChannelEdit, ClaimToken, Command, IdentitySource,
-    Invocation, JoinSecret, NewBan, NewChannel, NewRole, OverwriteTarget, PermissionEdit, RoleEdit,
-    RoleRef, Source, Target,
+    AddressRange, AuditQuery, AuditTargetFilter, ChannelEdit, Command, IdentitySource, Invocation,
+    JoinSecret, NewBan, NewChannel, NewRole, OverwriteTarget, PermissionEdit, RoleEdit, RoleRef,
+    Source, Target,
 };
 use partiesctl::settings::{LimitName, SettingKey, SettingValue};
 use partiesctl::text::Moment;
@@ -55,6 +55,26 @@ fn refused(args: &[&str]) -> String {
 
 fn key() -> String {
     SigningKey::from_seed(&[7; 32]).public_key().to_string()
+}
+
+/// A join code: the server at 192.0.2.7 with the key of [`key`], and a
+/// secret unless `secret` is `None`.
+fn join_code_with(secret: Option<&str>) -> JoinLink {
+    JoinLink::new(
+        Host::parse("192.0.2.7").expect("a host"),
+        7801,
+        secret.map(|secret| secret.parse().expect("a secret")),
+        SigningKey::from_seed(&[7; 32]).public_key(),
+    )
+    .expect("a port above zero")
+}
+
+/// A whole join code, as a person is handed one.
+fn join_code() -> String {
+    join_code_with(Some("7KQ2M-9X01T"))
+        .to_code()
+        .as_str()
+        .to_owned()
 }
 
 // ---------------------------------------------------------------------
@@ -156,7 +176,7 @@ fn the_environment_stands_in_for_missing_options() {
         "PARTIESCTL_SERVER" => Some("voice.example.org:7900".to_owned()),
         "PARTIESCTL_IDENTITY" => Some("env.key".to_owned()),
         "PARTIESCTL_KNOWN_SERVERS" => Some("env-known".to_owned()),
-        "PARTIESCTL_JOIN_CODE" => Some("7KQ2M-9X01T".to_owned()),
+        "PARTIESCTL_JOIN_CODE" => Some(join_code()),
         _ => None,
     };
     let Ok(Parsed::Run(from_env)) = parse_with(&["status"], &env) else {
@@ -333,8 +353,9 @@ fn the_local_server_is_found_by_its_data_directory_and_takes_no_other_credential
     assert!(refuse(&["--local", "status"]).contains("no identity"));
     // The local token is the join credential: no second one, and none is
     // repeated in the refusal.
+    let code = join_code();
     for extra in [
-        vec!["--join-code", "7KQ2M-9X01T"],
+        vec!["--join-code", code.as_str()],
         vec!["--join-code-stdin"],
         vec!["--password-stdin"],
     ] {
@@ -343,11 +364,11 @@ fn the_local_server_is_found_by_its_data_directory_and_takes_no_other_credential
         args.push("status");
         let text = refuse(&args);
         assert!(text.contains("--local takes no join code"), "{text}");
-        assert!(!text.contains("7KQ2M"), "{text}");
+        assert!(!text.contains(&code[..11]), "{text}");
     }
     // One from the environment is for the other servers: it is not used,
     // and it is no contradiction.
-    let env = |name: &str| (name == cli::ENV_JOIN_CODE).then(|| "7KQ2M-9X01T".to_owned());
+    let env = |name: &str| (name == cli::ENV_JOIN_CODE).then(join_code);
     let Ok(Parsed::Run(invocation)) = parse_with(&["--local", "--identity", "k", "status"], &env)
     else {
         panic!("not a command");
@@ -381,12 +402,84 @@ fn a_bad_server_is_refused_without_repeating_it() {
 }
 
 #[test]
+fn a_join_code_is_a_server_and_a_mistyped_one_is_told_as_that() {
+    let whole = join_code_with(Some("7KQ2M-9X01T"));
+    let code = join_code();
+    // As printed, in lower case, without its hyphens, and as its link:
+    // the same server, with its key and the secret of a first contact.
+    for spelling in [
+        code.clone(),
+        code.to_ascii_lowercase(),
+        code.replace('-', ""),
+        whole.to_uri().as_str().to_owned(),
+    ] {
+        let Ok(Parsed::Run(invocation)) = parse_with(
+            &["--server", &spelling, "--identity", "k", "status"],
+            NO_ENV,
+        ) else {
+            panic!("not a command");
+        };
+        let Some(Target::Server(server)) = invocation.options.server else {
+            panic!("no server");
+        };
+        assert_eq!(server.host.to_string(), "192.0.2.7");
+        assert_eq!(server.port, 7801);
+        assert_eq!(server.key, Some(*whole.server_key()));
+        assert_eq!(server.join_code.as_ref(), whole.join_code());
+        // It does not print.
+        assert!(!format!("{server:?}").contains("7KQ2M"));
+    }
+    // The code that only says where the server is: a server, no secret.
+    let bare = join_code_with(None).to_code();
+    let Ok(Parsed::Run(invocation)) =
+        parse_with(&["--server", &bare, "--identity", "k", "status"], NO_ENV)
+    else {
+        panic!("not a command");
+    };
+    let Some(Target::Server(server)) = invocation.options.server else {
+        panic!("no server");
+    };
+    assert_eq!(server.key, Some(*whole.server_key()));
+    assert_eq!(server.join_code, None);
+
+    // One wrong symbol: a typing mistake in a join code, not a bad
+    // address; and the text is not repeated.
+    let mut mistyped = code.clone().into_bytes();
+    let at = mistyped.len() / 2;
+    mistyped[at] = if mistyped[at] == b'A' { b'B' } else { b'A' };
+    let mistyped = String::from_utf8(mistyped).expect("ASCII");
+    let Err(UsageError(text)) = parse_with(
+        &["--server", &mistyped, "--identity", "k", "status"],
+        NO_ENV,
+    ) else {
+        panic!("a mistyped code was not refused");
+    };
+    assert!(text.contains("--server: not a join code"), "{text}");
+    assert!(text.contains("typing mistake"), "{text}");
+    assert!(!text.contains(&mistyped[..11]), "{text}");
+}
+
+#[test]
 fn the_join_credential_comes_from_one_place() {
+    let whole = join_code();
     let code = |args: &[&str]| invocation(args).options.join;
-    assert!(matches!(
-        code(&["--join-code", "7kq2m9x01t", "status"]),
-        Some(JoinSecret::Code(Source::Given(_)))
-    ));
+    // The whole join code, as it is handed on or as a person types it
+    // back, or its link.
+    for spelling in [
+        whole.clone(),
+        whole.to_ascii_lowercase().replace('-', " "),
+        join_code_with(Some("7KQ2M-9X01T"))
+            .to_uri()
+            .as_str()
+            .to_owned(),
+    ] {
+        assert_eq!(
+            code(&["--join-code", &spelling, "status"]),
+            Some(JoinSecret::Code(Source::Given(join_code_with(Some(
+                "7KQ2M-9X01T"
+            )))))
+        );
+    }
     assert_eq!(
         code(&["--join-code-stdin", "status"]),
         Some(JoinSecret::Code(Source::Stdin))
@@ -396,9 +489,9 @@ fn the_join_credential_comes_from_one_place() {
         Some(JoinSecret::Password(Source::Stdin))
     );
     for both in [
-        ["--join-code", "7KQ2M-9X01T", "--join-code-stdin"].as_slice(),
+        ["--join-code", whole.as_str(), "--join-code-stdin"].as_slice(),
         ["--join-code-stdin", "--password-stdin"].as_slice(),
-        ["--join-code", "7KQ2M-9X01T", "--password-stdin"].as_slice(),
+        ["--join-code", whole.as_str(), "--password-stdin"].as_slice(),
     ] {
         let mut args = both.to_vec();
         args.push("status");
@@ -407,6 +500,44 @@ fn the_join_credential_comes_from_one_place() {
     // A code that is none is refused without being repeated.
     let text = refused(&["--join-code", "SECRETCODE-TOO-LONG", "status"]);
     assert!(text.contains("--join-code") && !text.contains("SECRETCODE"));
+    // The ten characters that were a join code once are none any more,
+    // and the refusal says what a join code is now.
+    let text = refused(&["--join-code", "7KQ2M-9X01T", "status"]);
+    assert!(text.contains("--join-code: not a join code"), "{text}");
+    assert!(text.contains("older version"), "{text}");
+    assert!(!text.contains("7KQ2M"), "{text}");
+    // A code without a secret admits nobody.
+    let bare = join_code_with(None).to_code();
+    let text = refused(&["--join-code", &bare, "status"]);
+    assert!(text.contains("holds no secret"), "{text}");
+
+    // A join code names its server: `--server` can be left out with it,
+    // and not without it.
+    for args in [
+        vec!["--join-code", whole.as_str(), "--identity", "k", "status"],
+        vec!["--join-code-stdin", "--identity", "k", "status"],
+    ] {
+        let Ok(Parsed::Run(invocation)) = parse_with(&args, NO_ENV) else {
+            panic!("{args:?} is not a command");
+        };
+        assert_eq!(invocation.options.server, None);
+        assert!(matches!(invocation.options.join, Some(JoinSecret::Code(_))));
+        assert!(!format!("{invocation:?}").contains("7KQ2M"));
+        assert!(!format!("{invocation:?}").contains(&whole[..11]));
+    }
+    let Err(UsageError(text)) = parse_with(&["--identity", "k", "status"], NO_ENV) else {
+        panic!("not refused");
+    };
+    assert!(text.contains("no server"), "{text}");
+    let Err(UsageError(text)) =
+        parse_with(&["--password-stdin", "--identity", "k", "status"], NO_ENV)
+    else {
+        panic!("not refused");
+    };
+    assert!(
+        text.contains("no server"),
+        "a password names no server: {text}"
+    );
 
     // The password from the environment; never from an argument.
     let env = |name: &str| (name == "PARTIESCTL_JOIN_PASSWORD").then(|| "hunter2".to_owned());
@@ -427,7 +558,7 @@ fn the_join_credential_comes_from_one_place() {
     assert!(refused(&["--password", "hunter2", "status"]).contains("--password"));
     let both = |name: &str| match name {
         "PARTIESCTL_JOIN_PASSWORD" => Some("hunter2".to_owned()),
-        "PARTIESCTL_JOIN_CODE" => Some("7KQ2M-9X01T".to_owned()),
+        "PARTIESCTL_JOIN_CODE" => Some(join_code()),
         _ => None,
     };
     let Err(UsageError(text)) = parse_with(
@@ -439,60 +570,26 @@ fn the_join_credential_comes_from_one_place() {
     assert!(text.contains("both set") && !text.contains("hunter2"));
 }
 
+/// The first owner comes in with the join code the server prints: there
+/// is no command, no option and no variable for a claim of ownership.
 #[test]
-fn the_claim_token_comes_from_one_place() {
-    let token = "ab".repeat(32);
-    assert_eq!(
-        command(&["owner", "claim", "--token", &token]),
-        Command::OwnerClaim {
-            token: Source::Given(ClaimToken::parse(&token).expect("a token"))
-        }
-    );
-    assert_eq!(
-        command(&["owner", "claim", "--token-stdin"]),
-        Command::OwnerClaim {
-            token: Source::Stdin
-        }
-    );
-    assert_eq!(
-        command(&["owner", "claim", "--token-file", "owner-claim.txt"]),
-        Command::OwnerClaim {
-            token: Source::File(PathBuf::from("owner-claim.txt"))
-        }
-    );
-    let env = |name: &str| (name == "PARTIESCTL_CLAIM_TOKEN").then(|| "cd".repeat(32));
-    let Ok(Parsed::Run(invocation)) = parse_with(
-        &[
-            "--server",
-            "voice.example.org",
-            "--identity",
-            "k",
-            "owner",
-            "claim",
-        ],
-        &env,
-    ) else {
-        panic!("not a command");
+fn there_is_no_command_that_claims_a_server() {
+    for args in [
+        ["owner", "claim"].as_slice(),
+        ["owner", "claim", "--token-stdin"].as_slice(),
+        ["owner"].as_slice(),
+        ["--token-stdin", "status"].as_slice(),
+    ] {
+        let text = refused(args);
+        assert!(
+            text.contains("unrecognized subcommand") || text.contains("unexpected argument"),
+            "{args:?}: {text}"
+        );
+    }
+    let Ok(Parsed::Print(help)) = parse_with(&["--help"], NO_ENV) else {
+        panic!("no help");
     };
-    assert_eq!(
-        invocation.command,
-        Command::OwnerClaim {
-            token: Source::Given(ClaimToken::parse(&"cd".repeat(32)).expect("a token"))
-        }
-    );
-    assert!(!format!("{invocation:?}").contains("cdcd"));
-
-    assert!(refused(&["owner", "claim"]).contains("where the claim token comes from"));
-    assert!(
-        refused(&["owner", "claim", "--token", &token, "--token-stdin"])
-            .contains("exclude one another")
-    );
-    let text = refused(&["owner", "claim", "--token", "c0ffee"]);
-    assert!(text.contains("64 hex digits") && !text.contains("c0ffee"));
-    assert!(
-        refused(&["owner", "claim", "--token-stdin", "--join-code-stdin"])
-            .contains("takes no join code")
-    );
+    assert!(!help.contains("claim") && !help.contains("CLAIM"), "{help}");
 }
 
 #[test]
@@ -503,7 +600,7 @@ fn standard_input_carries_one_secret() {
     assert_eq!(
         command(&[
             "--join-code",
-            "7KQ2M-9X01T",
+            &join_code(),
             "settings",
             "password",
             "--stdin"
@@ -1583,7 +1680,7 @@ fn every_level_has_help() {
     let grammar = cli::grammar();
     let mut all = vec![Vec::new()];
     paths(&grammar, &[], &mut all);
-    assert!(all.len() >= 65, "{} commands and groups", all.len());
+    assert!(all.len() >= 63, "{} commands and groups", all.len());
     for path in &all {
         let mut args: Vec<&str> = path.iter().map(String::as_str).collect();
         args.push("--help");
@@ -1592,7 +1689,7 @@ fn every_level_has_help() {
         };
         assert!(text.contains("Usage: partiesctl"), "{path:?}: {text}");
         // The options that stand anywhere are listed on every level.
-        assert!(text.contains("--server <LINK>"), "{path:?}");
+        assert!(text.contains("--server <SERVER>"), "{path:?}");
         assert!(text.contains("--reason <TEXT>"), "{path:?}");
         assert!(text.contains("--json"), "{path:?}");
     }
@@ -1640,7 +1737,6 @@ fn the_top_help_names_the_groups_the_environment_and_the_exit_codes() {
         "status",
         "stats",
         "settings",
-        "owner",
         "channel",
         "role",
         "member",
@@ -1659,7 +1755,7 @@ fn the_top_help_names_the_groups_the_environment_and_the_exit_codes() {
     }
     for needle in [
         "PARTIESCTL_SERVER",
-        "PARTIESCTL_CLAIM_TOKEN",
+        "PARTIESCTL_JOIN_CODE",
         "Exit codes:",
         "trust refused",
         "refused by the server",

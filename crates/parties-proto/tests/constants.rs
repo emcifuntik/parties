@@ -319,6 +319,7 @@ fn text_and_profile_limits_are_pinned() {
     assert_eq!(limits::MAX_PICTURE_LEN, 128 * KIB);
     assert_eq!(limits::PICTURE_SIDE_PIXELS, 256);
     assert_eq!(limits::JOIN_CODE_LEN, 10);
+    assert_eq!(limits::MAX_JOIN_CODE_TEXT_LEN, 378);
     assert_eq!(
         limits::DEFAULT_JOIN_CODE_LIFETIME,
         Duration::from_secs(7 * 86_400)
@@ -415,7 +416,6 @@ const REQUESTS: &[(RequestKind, u32, Area, RateClass)] = &[
     (RequestKind::UpdateServerSettings,   192, Area::Server,     RateClass::Admin),
     (RequestKind::CreateJoinCode,         193, Area::Server,     RateClass::Admin),
     (RequestKind::RevokeJoinCode,         194, Area::Server,     RateClass::Admin),
-    (RequestKind::ClaimOwnership,         195, Area::Server,     RateClass::Admin),
     (RequestKind::FetchServerStats,       196, Area::Server,     RateClass::Pages),
     (RequestKind::FetchHistory,           224, Area::Bulk,       RateClass::Pages),
     (RequestKind::SearchMessages,         225, Area::Bulk,       RateClass::Search),
@@ -430,7 +430,7 @@ const REQUESTS: &[(RequestKind, u32, Area, RateClass)] = &[
 #[test]
 fn every_request_has_its_number_and_its_rate_class() {
     assert_eq!(RequestKind::ALL.len(), REQUESTS.len());
-    assert_eq!(REQUESTS.len(), 60);
+    assert_eq!(REQUESTS.len(), 59);
     for (&(kind, number, area, class), listed) in REQUESTS.iter().zip(RequestKind::ALL) {
         assert_eq!(*listed, kind);
         assert_eq!(kind.field_number(), number, "{kind:?}");
@@ -603,12 +603,7 @@ fn bulk_and_transfer_limits_are_pinned() {
 #[test]
 fn moderation_and_server_limits_are_pinned() {
     assert_eq!(limits::MAX_TIMEOUT, Duration::from_secs(28 * 86_400));
-    assert_eq!(limits::OWNER_CLAIM_TOKEN_LEN, 32);
     assert_eq!(limits::LOCAL_TOKEN_LEN, 32);
-    assert_eq!(
-        limits::OWNER_CLAIM_TOKEN_LIFETIME,
-        Duration::from_secs(86_400)
-    );
     assert_eq!(limits::MIN_AUDIT_RETENTION_DAYS, 30);
     assert_eq!(limits::MAX_JOIN_CODE_USES, 1000);
     assert_eq!(limits::CLIENT_PICTURE_CACHE_BYTES, 64 * MIB);

@@ -94,10 +94,11 @@ somebody looks. What the documents left open and the crate settles:
   key from a join link connects without a prompt. A server that presents a
   key some party of the list is pinned to is that party, whatever address
   was typed. The pin and the party's record are written once the server has
-  admitted the session, never before. A join code, the join password or the
-  ownership claim token of a new server ([12](12-decisions.md), Q22) goes
-  with one sign-in and is never stored; a wrong one of any of the three is
-  the same refusal.
+  admitted the session, never before. The secret of a join code or the join
+  password goes with one sign-in and is never stored; a wrong one of either
+  is the same refusal. The first join code of a new server is a join code
+  like any other to the client: the server makes its bearer the owner
+  ([12](12-decisions.md), D-34).
 - **Reconnect** follows the close code ([03](03-protocol-v2.md) section 10)
   with the numbers of 1.x: the first attempt after 0.5 s, then 1, 2, 4, 8
   and 15 s without end; four sessions in a row that last under 5 s end it.
@@ -1498,9 +1499,17 @@ has four parts, three of them pure:
   starts a turn. The user's own picture is cut out of the file they chose,
   scaled to 256 by 256 and encoded with the image codecs the window draws
   with already: JPEG, or PNG when the picture has transparency and fits.
-- **The ownership claim** of a new server is typed into the field of the
-  join code: 64 hexadecimal digits are a claim token. It goes with one
-  connect, leaves the field with that attempt, and is kept in no state.
+- **The join dialog has one field** (owner's decision of 2026-12-16,
+  [12](12-decisions.md) D-34): a join code, or the link that spells the
+  same. There is no way to add a party by its address. What the text holds
+  is read from the text alone, at every keystroke, and shown before
+  anything is sent: where the code leads, that a server with another key
+  is refused, whether the code admits, or what is wrong with it (a typing
+  mistake is told by the check of the code). The code names the key the
+  server must present, so no key is shown to compare: a server with
+  another key is refused before anything was sent, and the dialog says
+  that it was the key. The field is emptied when the dialog closes, and
+  the code is kept in no state after that.
 - **Mentions.** The text of the composer shows names; what goes out holds
   the places the protocol writes ([03](03-protocol-v2.md) section 5.6) and
   lists who is named. The window remembers who each name taken from the
@@ -1873,30 +1882,19 @@ has four parts, three of them pure:
   ([04](04-connection-security.md) section 4). On any other view, or in a
   window in the tray or minimised, nothing is asked and what was known
   runs out; a window without the focus on a second monitor still asks.
-- **The server query: the join dialog.** The line under the address field
-  says what the address answered: looking, found, or that no party answers
-  there. Like the chat on show it is a wish a task of the driver follows.
-  The field is the toolkit's, so an effect of the toolkit tells that task
-  that it was written; no turn runs for a keystroke. Nothing is asked
-  before the field holds a whole address or a whole join link and has
-  been left alone for 700 ms, a keystroke ends a query that is under way,
-  and the engine holds the dialog to its queries a minute. For a typed
-  address nobody vouches for the answer: its name, its count and its join
-  requirement are one line of text and nothing else. Nothing is stored or
-  pinned for them, and "Continue" leads to the check of the party's key as
-  if no answer had come; the answer is unverified until the user decided
-  there. The dialog says so: the dot of the line is amber instead of
-  green, and a note stands under it ("Not verified yet: you check the
-  party's key before you join"), for which the dialog is one line
-  taller. A join link brings the party's key, and the address of a saved
-  party has its pin: then only an answer that key signed is shown, and
-  it has no note. The engine tells the two apart
-  (`ServerAnswer::verified`).
-- **A join link with a code fills the boxes of the code** as soon as the
-  address field holds the whole link, pasted by the user or put there by
-  the shell for a link from outside, without "Continue" and without
-  waiting for the field to be still. Once for each link: what the user
-  types into the boxes afterwards stays.
+- **The server query: the join dialog.** The line under what the code
+  holds says what the party of the code answered: looking, found (its
+  name, and how many are there when it tells), or that no party with that
+  key answers at the address. Like the chat on show it is a wish a task of
+  the driver follows. The field is the toolkit's, so an effect of the
+  toolkit tells that task that it was written; that turn sends nothing.
+  Nothing is asked before the field holds a whole join code (or its link)
+  and has been left alone for 700 ms, a keystroke ends a query that is
+  under way, and the engine holds the dialog to its queries a minute. A
+  code brings the party's key: only an answer that key signed is shown,
+  and any other is no answer. There is no unverified answer any more, and
+  no note about one. A link the shell put there for a link from outside is
+  not asked about until the user acts.
 - **No source yet.** What the window shows that nothing can give yet
   (pictures on the graphics card, a preview of a camera before it is
   shared, the microphone and output

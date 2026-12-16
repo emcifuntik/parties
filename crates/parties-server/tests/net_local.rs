@@ -17,7 +17,7 @@ use parties_server::local::{LocalAccess, LocalToken};
 use parties_server::net::limits::NetLimits;
 use parties_server::outcome::Outcome;
 use parties_transport::Refusal;
-use parties_transport::handshake::client::{self, JoinCredential, OwnerClaimToken};
+use parties_transport::handshake::client::{self, JoinCredential};
 use wire::{Raw, TempDir, TestServer, claim, sign_in, soon, start, start_with, test_limits};
 
 fn local_logins(server: &TestServer, result: &str) -> u64 {
@@ -174,18 +174,17 @@ async fn a_token_of_an_earlier_run_and_a_token_in_another_field_admit_nobody() {
     assert_eq!(local_logins(&server, "refused"), 1);
     assert_eq!(local_logins(&server, "admitted"), 0);
 
-    // The only other field of a login that takes 32 bytes is the ownership
-    // claim. The local token in it is a wrong claim token and nothing
-    // more.
-    let as_claim = sign_in(
+    // A join code in the place of the token is a join code: a wrong one
+    // here, and no local login.
+    let as_code = sign_in(
         &server,
         9,
-        Some(JoinCredential::OwnerClaim(OwnerClaimToken::new(
-            *current.expose(),
-        ))),
+        Some(JoinCredential::Code(
+            "00000-00000".parse().expect("a secret"),
+        )),
     )
     .await;
-    assert_eq!(as_claim.err(), Some(Refusal::JoinRequired));
+    assert_eq!(as_code.err(), Some(Refusal::JoinRequired));
     assert_eq!(
         local_logins(&server, "refused"),
         1,

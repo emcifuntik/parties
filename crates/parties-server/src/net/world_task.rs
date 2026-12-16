@@ -183,7 +183,7 @@ pub(crate) async fn run(
         bandwidth_mark: (std::time::Instant::now(), 0, 0),
         bandwidth: (0, 0),
     };
-    task.remove_spent_claim();
+    task.remove_spent_owner_code();
     loop {
         let sleep = task.sleep_duration();
         tokio::select! {
@@ -345,7 +345,7 @@ impl WorldTask {
             Command::Host { act } => {
                 let outcome = act(&mut self.world, now);
                 self.apply(outcome);
-                self.remove_spent_claim();
+                self.remove_spent_owner_code();
             }
             Command::Shutdown { reply } => {
                 self.shutdown();
@@ -453,7 +453,7 @@ impl WorldTask {
             outbox,
             guard,
         });
-        self.remove_spent_claim();
+        self.remove_spent_owner_code();
     }
 
     /// Lockouts of join credentials that have just begun: a warning in the
@@ -474,17 +474,21 @@ impl WorldTask {
         }
     }
 
-    /// The ownership claim is spent once the server has an owner: its file
-    /// goes (`docs/rust-rewrite/07-server-management.md`, "Claiming").
-    fn remove_spent_claim(&self) {
-        if let Some(path) = &self.shared.claim_file
+    /// The owner's join code is spent once the server has an owner: its
+    /// file goes (`docs/rust-rewrite/07-server-management.md` section 2).
+    fn remove_spent_owner_code(&self) {
+        if let Some(path) = &self.shared.owner_code_file
             && self.world.has_owner()
             && path.exists()
         {
             match std::fs::remove_file(path) {
-                Ok(()) => tracing::info!("the ownership claim was spent; its file is removed"),
+                Ok(()) => {
+                    tracing::info!(
+                        "the server has an owner; the file of its first join code is removed"
+                    );
+                }
                 Err(error) => {
-                    tracing::warn!(%error, "the spent ownership claim's file cannot be removed")
+                    tracing::warn!(%error, "the file of the spent first join code cannot be removed");
                 }
             }
         }

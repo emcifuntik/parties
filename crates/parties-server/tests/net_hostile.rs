@@ -15,7 +15,7 @@ use parties_server::net::limits::{
     MAX_BIDI_STREAMS_PER_CONNECTION, MAX_TRANSFERS_PER_CONNECTION, NetLimits,
 };
 use parties_server::outcome::Outcome;
-use parties_transport::handshake::client::ServerCheck;
+use parties_transport::handshake::client::{JoinCredential, ServerCheck};
 use parties_transport::{
     ClientConfig, ClientEndpoint, ConnectionLost, FrameReader, FrameWriter, Refusal, ServerConfig,
     ServerTrust, TransportProfile,
@@ -485,7 +485,8 @@ async fn wrong_join_codes_lock_joining_out_but_not_members() {
     drop(owner);
 
     for seed in 10..13 {
-        let refused = sign_in(&server, seed, Some(code("7KQ2M-9X01T"))).await;
+        let wrong = JoinCredential::Code("7KQ2M-9X01T".parse().expect("a secret"));
+        let refused = sign_in(&server, seed, Some(wrong)).await;
         assert_eq!(refused.err(), Some(Refusal::JoinRequired));
     }
     // Locked: even the right code gets the same answer as a wrong one.

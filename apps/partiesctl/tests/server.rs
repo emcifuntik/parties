@@ -14,26 +14,27 @@ use parties_store::{
 use serde_json::{Value, json};
 use support::{Actor, TempDir, TestServer, run_with, text};
 
-/// Claims the server for a new identity and returns it with its user id.
+/// A new identity joins with the join code the server printed at its
+/// first start, on standard input, and owns the server from then on.
+/// Returns it with its user id.
 fn owner_of(server: &TestServer, dir: &TempDir) -> (Actor, String) {
     let owner = Actor::new(dir, "owner");
-    let claimed = owner
+    let status = owner
         .run_stdin(
             &server.link(),
             &[
-                "owner",
-                "claim",
-                "--token-stdin",
+                "--join-code-stdin",
                 "--display-name",
                 "Mila",
+                "status",
                 "--json",
             ],
-            &format!("{}\n", server.claim),
+            &format!("{}\n", server.first_code),
         )
         .ok()
         .json();
-    assert_eq!(claimed["owner"], true);
-    let id = text(&claimed["user_id"]);
+    assert_eq!(status["session"]["is_owner"], true);
+    let id = text(&status["session"]["user_id"]);
     (owner, id)
 }
 
@@ -113,13 +114,13 @@ fn every_remaining_request_reaches_the_server_and_is_answered() {
 }
 
 #[test]
-fn an_operator_claims_a_new_server_and_sets_it_up() {
+fn an_operator_gets_a_new_server_with_its_first_join_code_and_sets_it_up() {
     let server = TestServer::start();
     let dir = TempDir::new("setup");
     let link = server.link();
 
-    // Before the claim nobody gets in: the server has no owner and admits
-    // a new identity only with a join credential.
+    // Before that nobody gets in: the server has no owner and admits a
+    // new identity only with a join credential.
     let stranger = Actor::new(&dir, "stranger");
     let refused = stranger.run(&link, &["status", "--json"]).failed(3);
     let error = refused.error();
@@ -127,29 +128,35 @@ fn an_operator_claims_a_new_server_and_sets_it_up() {
     assert_eq!(error["reason"], "sign_in_refused");
     assert_eq!(error["refusal"], "JOIN_REQUIRED");
 
-    // A wrong token is refused the same way, and says which credential.
+    // A join code with a wrong secret is refused the same way, and the
+    // answer says which credential. The code is not repeated.
+    let wrong_code = server.code_with("7KQ2M-9X01T");
     let wrong = stranger
         .run_stdin(
             &link,
-            &["owner", "claim", "--token-stdin"],
-            &format!("{}\n", "00".repeat(32)),
+            &["--join-code-stdin", "status"],
+            &format!("{wrong_code}\n"),
         )
         .failed(3);
-    assert!(wrong.stderr.contains("the claim token was not accepted"));
-    assert!(!wrong.stderr.contains("0000"), "the token is not repeated");
+    assert!(wrong.stderr.contains("the join code was not accepted"));
+    assert!(!wrong.stderr.contains(&wrong_code[..11]));
+    assert!(!wrong.stderr.contains("7KQ2M"));
 
-    // The claim, with the token on standard input.
+    // The first join code, on standard input: its bearer owns the server.
     let (owner, owner_id) = owner_of(&server, &dir);
 
-    // The token is spent.
+    // It is spent: it admits nobody else, with or without `--server`.
     let again = stranger
         .run_stdin(
             &link,
-            &["owner", "claim", "--token-stdin"],
-            &format!("{}\n", server.claim),
+            &["--join-code-stdin", "status"],
+            &format!("{}\n", server.first_code),
         )
         .failed(3);
     assert_eq!(again.stdout, "");
+    let as_server = stranger.run(&server.first_code, &["status"]).failed(3);
+    assert_eq!(as_server.stdout, "");
+    assert!(!as_server.stderr.contains(&server.first_code[..11]));
 
     // Status: the owner, signed in, with every permission.
     let status = owner.json(&link, &["status"]);
@@ -935,18 +942,31 @@ fn settings_join_codes_and_statistics() {
     );
     let code = text(&created["code"]);
     let code_id = text(&created["join_code"]["id"]);
-    assert_eq!(code.len(), 11, "XXXXX-XXXXX");
+    assert_eq!(
+        code.len(),
+        94,
+        "an IPv4 address and a secret, in groups of five"
+    );
+    assert!(code.starts_with('1'), "the version of the format");
     assert_eq!(created["join_code"]["label"], "for Jonas");
     assert_eq!(created["join_code"]["creator_id"], owner_id);
     assert_eq!(created["join_code"]["state"], "active");
-    assert_eq!(text(&created["link"]), server.join_link(&code));
+    // The link is the same thing in another spelling: the address the
+    // host configured, the port the server listens on, the server's key
+    // and the secret.
+    let whole = parties_identity::JoinLink::read(&code).expect("a join code");
+    assert_eq!(whole.host().to_string(), "127.0.0.1");
+    assert_eq!(whole.port(), server.address.port());
+    assert_eq!(whole.server_key(), &server.key.public_key());
+    assert_eq!(text(&created["link"]), whole.to_uri().as_str());
     let human = owner.run(&link, &["joincode", "create"]).ok().stdout;
     assert!(human.starts_with("code "), "{human}");
     assert!(human.contains("link ") && human.contains("#k="));
 
-    // The link of the result is a server link: the code in it admits.
+    // The code is all a new person needs: it names the server, and its
+    // secret admits. No link, no address, no key beside it.
     let jonas = Actor::new(&dir, "jonas");
-    let status = jonas.json(&text(&created["link"]), &["status"]);
+    let status = jonas.json(&code, &["status"]);
     let jonas_id = text(&status["session"]["user_id"]);
     let listed = owner.json(&link, &["joincode", "list", "--include-inactive"]);
     let spent = listed["join_codes"]
@@ -1036,14 +1056,21 @@ fn the_key_of_the_server_decides_before_anything_is_sent() {
     let code = text(&created["code"]);
     let code_id = text(&created["join_code"]["id"]);
 
-    // A link with the wrong key: refused with the trust exit code, and the
-    // join code in the link was not presented.
+    // A join code with the wrong key, as someone who tampered with it or
+    // took the party's place at its address would hand it on: refused
+    // with the trust exit code, and its secret was not presented.
     let other = SigningKey::generate();
-    let wrong = format!(
-        "parties://{}/j/{code}#k={}",
-        server.address,
-        other.public_key()
-    );
+    let true_code = parties_identity::JoinLink::read(&code).expect("a join code");
+    let wrong = parties_identity::JoinLink::new(
+        true_code.host().clone(),
+        true_code.port(),
+        true_code.join_code().cloned(),
+        other.public_key(),
+    )
+    .expect("a code")
+    .to_code()
+    .as_str()
+    .to_owned();
     let visitor = Actor::new(&dir, "visitor");
     let refused = visitor.run(&wrong, &["status", "--json"]).failed(4);
     let error = refused.error();
@@ -1268,7 +1295,7 @@ fn the_identity_comes_from_a_key_file_in_three_forms_or_from_a_client() {
             "--client-data",
             &client_dir,
             "--server",
-            &server.join_link(&code),
+            &code,
             "--display-name",
             "Desk",
             "status",
@@ -1342,24 +1369,19 @@ fn secrets_come_from_the_environment_a_file_or_standard_input() {
     let dir = TempDir::new("secrets");
     let link = server.link();
 
-    // The claim token from the server's claim file.
-    let claim_file = dir.file("owner-claim.txt");
-    std::fs::write(&claim_file, server.claim_file_text()).expect("written");
+    // The first join code from the environment, where it names the
+    // server too: no `--server` is given at all.
     let owner = Actor::new(&dir, "owner");
-    let claimed = owner
-        .run(
-            &link,
-            &["owner", "claim", "--token-file", &claim_file, "--json"],
-        )
-        .ok()
-        .json();
-    assert_eq!(claimed["owner"], true);
-    // Claiming again as the owner is still "you own it"; as someone else
-    // the server says what it makes of the token.
-    let again = owner
-        .run(&link, &["owner", "claim", "--token-file", &claim_file])
-        .ok();
-    assert!(again.stdout.contains("owns the server now"));
+    let env = BTreeMap::from([
+        ("PARTIESCTL_IDENTITY", owner.key_file.clone()),
+        ("PARTIESCTL_KNOWN_SERVERS", owner.known.clone()),
+        ("PARTIESCTL_JOIN_CODE", server.first_code.clone()),
+    ]);
+    let joined = run_with(&["status", "--json"], "", &env, None).ok();
+    assert_eq!(joined.json()["session"]["is_owner"], true);
+    // The owner needs no credential from then on; the spent one in the
+    // environment still says where the server is.
+    run_with(&["status"], "", &env, None).ok();
     let code = text(&owner.json(&link, &["joincode", "create"])["code"]);
 
     // The join code from the environment.
@@ -1376,17 +1398,6 @@ fn secrets_come_from_the_environment_a_file_or_standard_input() {
     // ignored by the server.
     run_with(&["status"], "", &env, None).ok();
 
-    // A member who presents the spent token is told so by the server.
-    let late = run_with(
-        &["owner", "claim", "--token-stdin", "--json"],
-        &server.claim,
-        &env,
-        None,
-    )
-    .failed(5);
-    let status = late.error()["status"].clone();
-    assert!(status == "NOT_FOUND" || status == "CONFLICT", "{status}");
-
     // Standard input that holds no secret, or a wrong one: exit code 2,
     // and nothing is repeated.
     let empty = owner
@@ -1402,17 +1413,58 @@ fn secrets_come_from_the_environment_a_file_or_standard_input() {
         .failed(2);
     assert!(not_a_code.stderr.contains("not a join code"));
     assert!(!not_a_code.stderr.contains("NOTACODE"));
-    let no_token = Actor::new(&dir, "other")
-        .run_stdin(&link, &["owner", "claim", "--token-stdin"], "not a token\n")
-        .failed(2);
-    assert!(no_token.stderr.contains("no claim token"));
-    let no_file = owner
-        .run(
+    // A typing mistake in a code is told as that, before anything is
+    // sent: the last symbol of a true code, changed.
+    let last = if code.ends_with('0') { "1" } else { "0" };
+    let mistyped = format!("{}{last}", &code[..code.len() - 1]);
+    for run in [
+        owner.run_stdin(
             &link,
-            &["owner", "claim", "--token-file", &dir.file("nope.txt")],
+            &["--join-code-stdin", "status"],
+            &format!("{mistyped}\n"),
+        ),
+        owner.run(&mistyped, &["status"]),
+    ] {
+        let run = run.failed(2);
+        assert!(run.stderr.contains("typing mistake"), "{}", run.stderr);
+        assert!(!run.stderr.contains(&mistyped[..11]));
+    }
+    // The ten characters that were a join code once are none now, and the
+    // answer says what changed.
+    let short = owner
+        .run_stdin(&link, &["--join-code-stdin", "status"], "7KQ2M-9X01T\n")
+        .failed(2);
+    assert!(short.stderr.contains("older version"), "{}", short.stderr);
+    assert!(!short.stderr.contains("7KQ2M"));
+    // A code that only says where the server is admits nobody: it is a
+    // server, not a join credential.
+    let bare = parties_identity::JoinLink::read(&link)
+        .expect("a link")
+        .to_code();
+    let no_secret = owner
+        .run_stdin(
+            &link,
+            &["--join-code-stdin", "status"],
+            &format!("{}\n", bare.as_str()),
         )
-        .failed(1);
-    assert!(no_file.stderr.contains("nope.txt"));
+        .failed(2);
+    assert!(no_secret.stderr.contains("holds no secret"));
+    owner.run(&bare, &["status"]).ok();
+    // `--server` beside a join code says where to connect; a key in it
+    // that is not the key of the code is a contradiction.
+    let other = format!(
+        "parties://{}#k={}",
+        server.address,
+        SigningKey::from_seed(&[9; 32]).public_key()
+    );
+    let contradiction = Actor::new(&dir, "other")
+        .run_stdin(
+            &other,
+            &["--join-code-stdin", "status"],
+            &format!("{code}\n"),
+        )
+        .failed(2);
+    assert!(contradiction.stderr.contains("another server key"));
     let no_password = owner
         .run_stdin(&link, &["settings", "password", "--stdin"], "\n")
         .failed(2);

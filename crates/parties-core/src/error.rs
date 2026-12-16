@@ -211,10 +211,20 @@ pub struct KeyChange {
     /// The key the server presented.
     pub presented_key: PublicKey,
     /// Since when the pinned key is trusted, when the pin is on record.
+    /// `None` when the client had no pin for the party and the key came
+    /// with what the user was handed: a join code, or its link.
     pub pinned_at: Option<Timestamp>,
 }
 
 impl KeyChange {
+    /// Whether the key the server failed to present is the key of a join
+    /// code (or its link) and not a pin of the client's own: the code
+    /// names another server than the one that answers at its address.
+    #[must_use]
+    pub const fn came_with_the_code(&self) -> bool {
+        self.pinned_at.is_none()
+    }
+
     /// The fingerprint of the key the client trusts.
     #[must_use]
     pub fn pinned(&self) -> Fingerprint {
@@ -268,12 +278,15 @@ pub enum ConnectError {
     /// handshake of the protocol began.
     #[error(transparent)]
     Unreachable(parties_transport::ConnectError),
-    /// The server presented another key than the trusted one. Nothing was
-    /// sent to it.
+    /// The server presented another key than the trusted one: the pin of
+    /// the party's record, or the key of the join code the user was handed
+    /// ([`KeyChange::came_with_the_code`]). Nothing was sent to it: the
+    /// check is part of the TLS handshake.
     #[error("the server presented another key than the trusted one")]
     KeyChanged(KeyChange),
-    /// A join link names another key than the one pinned for the party at
-    /// that address. Nothing was sent.
+    /// A join code (or its link) names another key than the one pinned
+    /// for the party at that address. Nothing was sent. The two keys were
+    /// compared whole; the fingerprints are for showing them.
     #[error("the link names another key than the one trusted for this address")]
     LinkContradictsPin {
         /// The fingerprint of the key the client trusts.

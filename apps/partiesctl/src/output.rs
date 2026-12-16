@@ -94,11 +94,6 @@ pub enum Output {
         /// Its value.
         value: SettingValue,
     },
-    /// `owner claim`
-    Claimed {
-        /// The member who owns the server now.
-        user_id: u64,
-    },
     /// `channel list`
     Channels(Vec<v2::Channel>),
     /// One channel: `channel show`, and every command that changes one.
@@ -148,9 +143,10 @@ pub enum Output {
     JoinCodeCreated {
         /// The record of the code.
         join_code: Box<v2::JoinCode>,
-        /// The code as people type it: `XXXXX-XXXXX`. Shown once.
+        /// The join code as people hand it on, in groups of five: the
+        /// server's address and key and the secret. Shown once.
         code: String,
-        /// A join link with the code and the server's key.
+        /// The same as a link, for a QR code or a web page.
         link: String,
     },
     /// `audit tail`

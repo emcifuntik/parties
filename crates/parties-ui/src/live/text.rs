@@ -73,6 +73,11 @@ pub fn request_error_text(error: &RequestError) -> String {
     }
 }
 
+/// What the window says when a party refuses to make a join code because
+/// its host configured no public address: a join code holds the address,
+/// so a party that was not told its own makes none.
+pub const NO_JOIN_CODES: &str = "This party cannot make join codes yet: its host has not set the public address that a join code holds (`address` under `[public]` in server.toml).";
+
 /// "Could not create the channel. You are not allowed to do that."
 pub fn refused(doing: &str, error: &RequestError) -> String {
     format!("Could not {doing}. {}", request_error_text(error))
@@ -115,14 +120,15 @@ pub fn connect_error_text(error: &ConnectError) -> String {
             "Your key could not be read from this device's keystore.".to_owned()
         }
         ConnectError::Store(_) => "The list of your parties could not be written.".to_owned(),
-        ConnectError::Address => "That address does not lead anywhere.".to_owned(),
+        ConnectError::Address => "The address in this join code does not lead anywhere.".to_owned(),
         ConnectError::Endpoint(_) => "This device could not open a connection.".to_owned(),
-        ConnectError::Unreachable(_) => "Nothing answers at that address.".to_owned(),
+        ConnectError::Unreachable(_) => "Nothing answers at the address of this party.".to_owned(),
         ConnectError::KeyChanged(_) => {
             "The party presented another key than the one you trust.".to_owned()
         }
         ConnectError::LinkContradictsPin { .. } => {
-            "The link names another key than the one you trust for this address.".to_owned()
+            "This join code names another key than the one you trust for the party at this address."
+                .to_owned()
         }
         ConnectError::Refused { refusal, .. } => refusal_text(*refusal),
         ConnectError::Handshake(_) => "The party did not complete the sign-in.".to_owned(),

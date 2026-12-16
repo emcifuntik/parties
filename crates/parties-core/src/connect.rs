@@ -6,7 +6,7 @@
 //! |---|---|---|
 //! | A pin on the party's record | The pinned key | [`Connect::Connected`] |
 //! | A pin | Another key | [`ConnectError::KeyChanged`], with both fingerprints. Nothing was sent |
-//! | A key from a join link, or one the caller vouches for | That key | `Connected`; the key is pinned |
+//! | A key from a join code (or its link), or one the caller vouches for | That key | `Connected`; the key is pinned |
 //! | Such a key | Another key | `KeyChanged` |
 //! | Nothing | A key some party of the list is pinned to | `Connected`: the server moved, and a pin belongs to the key, not to the address. The record gets the new address |
 //! | Nothing | Any other key | [`Connect::TrustNeeded`]: the caller shows the six words and decides |
@@ -27,9 +27,7 @@ use std::sync::Arc;
 
 use parties_identity::{Fingerprint, JoinCode, JoinLink, PublicKey, SixWords, Zeroizing};
 use parties_store::{KeyId, NewParty, Party, PartyAddress, PartyId, Store, StoreError, Timestamp};
-use parties_transport::handshake::client::{
-    LocalToken, OwnerClaimToken, ServerCheck, TrustedServer, UnknownServer,
-};
+use parties_transport::handshake::client::{LocalToken, ServerCheck, TrustedServer, UnknownServer};
 use parties_transport::{
     ClientHandshakeError, ClientSession, ConnectError as TransportConnectError, ConnectionLost,
     ServerTrust,
@@ -95,13 +93,17 @@ impl ServerRef {
         }
     }
 
-    /// The server of a join link or QR code: its address, the key the link
-    /// vouches for and, when the link has one, the join code. This is
-    /// authenticated first contact: the user is not asked about the key.
+    /// The server of a join code, in either spelling (the code, or the
+    /// `parties://` link of a QR code): its address, the key it carries
+    /// and, when it has one, its secret. This is authenticated first
+    /// contact: the user is not asked about the key. A server that
+    /// presents another key is refused inside the TLS handshake, before
+    /// anything was sent, with [`ConnectError::KeyChanged`]: the secret
+    /// never reaches whoever answers at the address without the key.
     ///
     /// # Errors
     ///
-    /// [`StoreError::Value`] for a link with port 0.
+    /// [`StoreError::Value`] for a code with port 0.
     pub fn link(link: &JoinLink) -> Result<Self, StoreError> {
         let address = PartyAddress::new(link.host().clone(), link.port())?;
         let mut server = Self::address(address).with_server_key(*link.server_key());
@@ -121,7 +123,10 @@ impl ServerRef {
         self
     }
 
-    /// Presents a join code when signing in.
+    /// Presents the secret of a join code when signing in. On a server
+    /// without an owner, the secret of the join code the server printed at
+    /// its start makes its bearer the owner
+    /// (`docs/rust-rewrite/07-server-management.md` section 2).
     #[must_use]
     pub fn with_join_code(mut self, code: JoinCode) -> Self {
         self.credentials.join = Some(JoinSecret::Code(code));
@@ -134,21 +139,6 @@ impl ServerRef {
     #[must_use]
     pub fn with_password(mut self, password: Zeroizing<String>) -> Self {
         self.credentials.join = Some(JoinSecret::Password(password));
-        self
-    }
-
-    /// Presents the ownership claim token of a new server when signing in
-    /// (`docs/rust-rewrite/07-server-management.md` section 2): the server
-    /// admits its bearer once, as the owner.
-    ///
-    /// The token is a secret. It is used for this one connect, wiped when
-    /// the connect is over, never written to the client database and never
-    /// to a log. A token that is wrong, spent or expired is refused as a
-    /// wrong join code is: [`ConnectError::Refused`] with
-    /// [`Refusal::JoinRequired`](parties_transport::Refusal::JoinRequired).
-    #[must_use]
-    pub fn with_owner_claim(mut self, token: OwnerClaimToken) -> Self {
-        self.credentials.join = Some(JoinSecret::OwnerClaim(token));
         self
     }
 

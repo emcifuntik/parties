@@ -14,15 +14,15 @@ use super::super::effect::{Answer, Connected, Outcome, PageKind, Rows};
 use super::super::project::project;
 use super::super::source::SessionKey;
 use super::super::testing::{
-    EVERYONE, GENERAL, JONAS, LOBBY, ME, MY_SESSION, NOW, channel, data, key, member, one_party,
-    party_data, role, sources, table, voice_state,
+    EVERYONE, GENERAL, JONAS, LOBBY, ME, MY_SESSION, NOW, channel, created_code, data, join_code,
+    key, member, one_party, party_data, role, sources, table, voice_state,
 };
 use super::*;
 use crate::commands::AdminCommand;
 use crate::model::{
-    AuditFilter, CodeFilter, HotkeyAction, ListField, MemberFilter, NicknameOf, OverrideState,
-    PickPurpose, Picture, RoleColor, RoleId, SettingsPage, ShareKind, StreamSource, ToastKind,
-    UserId,
+    AuditFilter, CodeFilter, HotkeyAction, JoinHolds, ListField, MemberFilter, NicknameOf,
+    OverrideState, PickPurpose, Picture, RoleColor, RoleId, SettingsPage, ShareKind, StreamSource,
+    ToastKind, UserId,
 };
 use crate::theme::LightId;
 
@@ -218,50 +218,72 @@ fn retrying_a_lost_session_asks_it_to_come_back_now() {
 
 // --- The join dialog and the trust dialog ---
 
+/// The join code of Night Shift as a person is handed it.
+fn night_code() -> String {
+    join_code(Some("K7QMD-4XR2P")).to_code().as_str().to_owned()
+}
+
 #[test]
-fn the_join_dialog_asks_for_an_address_and_a_whole_code() {
+fn the_join_dialog_takes_one_code_and_joins_with_it_alone() {
     let sources = sources(vec![]);
     let mut view = ViewState::new(true, "Mila");
-    view.home_join_code = "k7qmd".to_owned();
+    // Home's field holds the start of a code.
+    view.home_join_code = "1m8k9".to_owned();
     go(&mut view, &sources, Command::JoinWithCode);
     let dialog = view.join.clone().expect("the dialog is open");
     assert_eq!(
         (dialog.code.as_str(), dialog.name.as_str()),
-        ("k7qmd", "Mila")
+        ("1m8k9", "Mila")
     );
+    assert_eq!(dialog.holds, JoinHolds::Unfinished);
 
+    // Less than a code joins nothing, and so does what is none: what is
+    // wrong stands under the field, and nothing is sent.
     assert!(go(&mut view, &sources, Command::ContinueJoin).is_empty());
-    assert_eq!(
-        view.join.as_ref().unwrap().error.as_deref(),
-        Some("Enter the address of the party, or paste a join link.")
-    );
+    assert!(!view.joining);
+    for (text, said) in [
+        ("night.example.org", target::AN_ADDRESS),
+        ("K7QMD-4XR2P", target::SHORT_CODE),
+    ] {
+        view.join.as_mut().unwrap().code = text.to_owned();
+        assert!(go(&mut view, &sources, Command::ContinueJoin).is_empty());
+        assert_eq!(
+            view.join.as_ref().unwrap().holds,
+            JoinHolds::Invalid {
+                reason: said.to_owned()
+            }
+        );
+        assert!(!view.joining);
+    }
 
-    view.join.as_mut().unwrap().address = " night.example.org ".to_owned();
-    assert!(go(&mut view, &sources, Command::ContinueJoin).is_empty());
-    assert_eq!(
-        view.join.as_ref().unwrap().error.as_deref(),
-        Some("A join code has ten characters.")
-    );
-
-    view.join.as_mut().unwrap().code = "k7qmd-4xr2p".to_owned();
+    // A whole code, typed back in lower case with a space around it: it
+    // is all the dialog needs.
+    let code = night_code();
+    view.join.as_mut().unwrap().code = format!(" {} ", code.to_lowercase());
     let effects = go(&mut view, &sources, Command::ContinueJoin);
     assert_eq!(
         effects,
         [Effect::Join(JoinTarget {
-            address: "night.example.org".to_owned(),
-            code: Some("K7QMD4XR2P".to_owned()),
+            code: code.to_lowercase(),
             name: None,
-            accepted_key: None,
-            claim: None,
         })]
     );
     let dialog = view.join.as_ref().unwrap();
+    assert_eq!(
+        dialog.holds,
+        JoinHolds::Party {
+            address: "night.example.org:7800".to_owned(),
+            admits: true,
+        }
+    );
     assert_eq!(
         (dialog.error.as_ref(), &dialog.server),
         (None, &JoinServer::Looking)
     );
     // One attempt at a time.
     assert!(go(&mut view, &sources, Command::ContinueJoin).is_empty());
+    // The code is a credential: it is in no debug output of the effect.
+    assert!(!format!("{effects:?}").to_uppercase().contains(&code[..11]));
 
     go(&mut view, &sources, Command::CancelJoin);
     assert_eq!(view.join, None);
@@ -271,14 +293,14 @@ fn the_join_dialog_asks_for_an_address_and_a_whole_code() {
 fn a_name_for_this_party_only_goes_with_the_join() {
     let sources = sources(vec![]);
     let mut view = ViewState::new(true, "Mila");
-    go(&mut view, &sources, Command::AddPartyByAddress);
+    go(&mut view, &sources, Command::JoinWithCode);
     let dialog = view.join.as_mut().unwrap();
-    dialog.address = "night.example.org:7801".to_owned();
+    dialog.code = night_code();
     dialog.name = " Night Owl ".to_owned();
     match &go(&mut view, &sources, Command::ContinueJoin)[..] {
         [Effect::Join(target)] => {
             assert_eq!(target.name.as_deref(), Some("Night Owl"));
-            assert_eq!(target.code, None);
+            assert_eq!(target.code, night_code());
         }
         other => panic!("a join was expected, not {other:?}"),
     }
@@ -288,9 +310,8 @@ fn a_name_for_this_party_only_goes_with_the_join() {
 fn joining() -> (ViewState, Sources) {
     let sources = sources(vec![]);
     let mut view = ViewState::new(true, "Mila");
-    view.home_join_code = "K7QMD4XR2P".to_owned();
+    view.home_join_code = night_code();
     go(&mut view, &sources, Command::JoinWithCode);
-    view.join.as_mut().unwrap().address = "night.example.org".to_owned();
     assert_eq!(go(&mut view, &sources, Command::ContinueJoin).len(), 1);
     (view, sources)
 }
@@ -304,79 +325,93 @@ fn trust_needed() -> Connected {
 }
 
 #[test]
-fn an_unknown_key_is_shown_as_six_words_and_accepted() {
-    let (mut view, sources) = joining();
-    settle(
-        &mut view,
-        &sources,
-        Outcome::Join {
-            result: trust_needed(),
-            accepted_key: None,
-        },
-        NOW,
-    );
-    // The check of the key follows the join dialog; the two are never open
-    // together.
-    assert_eq!(view.join, None);
-    let trust = view.trust.clone().expect("the trust dialog is open");
-    assert_eq!(trust.party_name, "night.example.org:7800");
-    assert_eq!(
-        trust.kind,
-        TrustKind::FirstContact {
-            fingerprint: "amber vessel orbit lunar candle river".to_owned(),
-            matches_link: false,
-            remember: true,
-        }
-    );
-    assert_eq!(
-        go(&mut view, &sources, Command::CopyPartyKey),
-        [Effect::Copy {
-            text: "amber vessel orbit lunar candle river".to_owned(),
-            said: "Party key copied".to_owned()
-        }]
-    );
-
-    go(&mut view, &sources, Command::SetRememberKey(false));
-    let effects = go(&mut view, &sources, Command::TrustParty);
-    assert_eq!(
-        effects,
-        [Effect::AnswerTrust {
-            accept: true,
-            remember: false
-        }]
-    );
-    assert_eq!(view.trust, None);
-
-    // The party admits the session: the window enters it.
+fn a_join_code_leads_into_its_party_without_a_question_about_the_key() {
+    let (mut view, _) = joining();
+    // The party admits the session: the window enters it. Nobody was
+    // asked to compare anything.
     let connected = one_party();
-    settle(
+    let effects = settle(
         &mut view,
         &connected,
         Outcome::Join {
             result: Connected::Session { party: Some(1) },
-            accepted_key: Some(key(1)),
         },
         NOW,
     );
+    assert!(effects.is_empty());
+    assert_eq!(view.trust, None);
     assert_eq!(view.view, View::Party(PartyId(1)));
     assert_eq!(view.front, Some(1));
     assert_eq!(view.home_join_code, "");
-    assert_eq!((view.join.as_ref(), view.join_stash.as_ref()), (None, None));
+    assert_eq!(view.join, None);
 }
 
+/// The server at the address of the code presents another key than the
+/// code names: the dialog says that it is the key, and that nothing was
+/// sent. No dialog offers to trust the other key.
 #[test]
-fn declining_a_key_rejects_it_and_leaves_nothing_open() {
+fn a_server_with_another_key_than_the_code_names_is_refused_in_words() {
     let (mut view, sources) = joining();
+    let change = KeyChange {
+        pinned_key: key(1),
+        presented_key: key(2),
+        // The key came with the code: the client had no pin for it.
+        pinned_at: None,
+    };
+    assert!(change.came_with_the_code());
+    let effects = settle(
+        &mut view,
+        &sources,
+        Outcome::Join {
+            result: Connected::KeyChanged(change),
+        },
+        NOW,
+    );
+    assert!(effects.is_empty());
+    assert_eq!(view.trust, None, "nothing to trust, and nothing to compare");
+    let dialog = view.join.as_ref().expect("the join dialog stays");
+    assert_eq!(dialog.error.as_deref(), Some(settle::OTHER_KEY));
+    assert!(settle::OTHER_KEY.contains("another key than this join code names"));
+    assert!(settle::OTHER_KEY.contains("Nothing was sent"));
+    assert_eq!(dialog.server, JoinServer::Unknown);
+    assert!(!view.joining);
+    assert_eq!(view.view, View::Home);
+
+    // The code names the key the client has pinned for a party of its
+    // list, and the server presents another: that is the changed key of a
+    // saved party, and has its own dialog.
+    let (mut view, sources) = joining();
+    let change = KeyChange {
+        pinned_at: Some(Timestamp::from_unix_millis(1_773_446_400_000)),
+        ..change
+    };
     settle(
         &mut view,
         &sources,
         Outcome::Join {
-            result: trust_needed(),
-            accepted_key: None,
+            result: Connected::KeyChanged(change),
         },
         NOW,
     );
-    let effects = go(&mut view, &sources, Command::CancelTrust);
+    let trust = view.trust.clone().expect("the dialog of a changed key");
+    assert!(matches!(trust.kind, TrustKind::KeyChanged { .. }));
+    assert_eq!(trust.address, "night.example.org:7800");
+    assert_eq!(view.join, None);
+}
+
+/// A join code never leaves a key for the user to judge. Should the engine
+/// ask all the same, the key is turned down and the dialog says so.
+#[test]
+fn a_question_about_a_key_is_never_put_to_someone_who_joins_with_a_code() {
+    let (mut view, sources) = joining();
+    let effects = settle(
+        &mut view,
+        &sources,
+        Outcome::Join {
+            result: trust_needed(),
+        },
+        NOW,
+    );
     assert_eq!(
         effects,
         [Effect::AnswerTrust {
@@ -384,24 +419,14 @@ fn declining_a_key_rejects_it_and_leaves_nothing_open() {
             remember: false
         }]
     );
-    assert_eq!((view.trust.as_ref(), view.join.as_ref()), (None, None));
-    assert_eq!(view.join_stash, None);
-    assert_eq!(view.view, View::Home);
+    assert_eq!(view.trust, None);
+    assert!(view.join.as_ref().expect("the dialog").error.is_some());
+    assert!(!view.joining);
 }
 
 #[test]
-fn a_party_that_wants_a_code_gets_the_join_dialog_back() {
+fn a_code_the_party_refuses_is_said_in_the_dialog() {
     let (mut view, sources) = joining();
-    settle(
-        &mut view,
-        &sources,
-        Outcome::Join {
-            result: trust_needed(),
-            accepted_key: None,
-        },
-        NOW,
-    );
-    go(&mut view, &sources, Command::TrustParty);
     settle(
         &mut view,
         &sources,
@@ -410,33 +435,67 @@ fn a_party_that_wants_a_code_gets_the_join_dialog_back() {
                 server_key: key(1),
                 name: "Night Shift".to_owned(),
             },
-            accepted_key: Some(key(1)),
         },
         NOW,
     );
-    let dialog = view.join.clone().expect("the join dialog is back");
-    assert_eq!(dialog.address, "night.example.org");
+    let dialog = view.join.clone().expect("the join dialog stays");
+    assert_eq!(dialog.code, night_code());
     assert_eq!(
         dialog.server,
         JoinServer::Found {
             name: "Night Shift".to_owned(),
             online: None,
-            needs_code: true,
-            // The user accepted the party's key on the way here.
-            verified: true,
+            needs_code: false,
         }
     );
     assert_eq!(
         dialog.error.as_deref(),
         Some("This code was already used or has expired.")
     );
-    // The key was accepted: the next attempt names it and is not asked
-    // about it again.
-    view.join.as_mut().unwrap().code = "B9RLC5WD7N".to_owned();
-    match &go(&mut view, &sources, Command::ContinueJoin)[..] {
-        [Effect::Join(target)] => assert_eq!(target.accepted_key, Some(key(1))),
-        other => panic!("a join was expected, not {other:?}"),
-    }
+    // Another code is another attempt.
+    view.join.as_mut().unwrap().code = join_code(Some("B9RLC-5WD7N")).to_code().as_str().to_owned();
+    assert!(matches!(
+        &go(&mut view, &sources, Command::ContinueJoin)[..],
+        [Effect::Join(_)]
+    ));
+
+    // A code that only says where the party is, at a party that asks new
+    // people for a join code: the refusal says what is missing.
+    let mut view = ViewState::new(true, "Mila");
+    view.home_join_code = join_code(None).to_code().as_str().to_owned();
+    go(&mut view, &sources, Command::JoinWithCode);
+    assert_eq!(
+        view.join.as_ref().unwrap().holds,
+        JoinHolds::Party {
+            address: "night.example.org:7800".to_owned(),
+            admits: false,
+        }
+    );
+    assert_eq!(go(&mut view, &sources, Command::ContinueJoin).len(), 1);
+    settle(
+        &mut view,
+        &sources,
+        Outcome::Join {
+            result: Connected::JoinRequired {
+                server_key: key(1),
+                name: "Night Shift".to_owned(),
+            },
+        },
+        NOW,
+    );
+    let dialog = view.join.as_ref().expect("the join dialog stays");
+    assert_eq!(
+        dialog.error.as_deref(),
+        Some("This party needs a join code that admits you.")
+    );
+    assert_eq!(
+        dialog.server,
+        JoinServer::Found {
+            name: "Night Shift".to_owned(),
+            online: None,
+            needs_code: true,
+        }
+    );
 }
 
 #[test]
@@ -450,7 +509,6 @@ fn a_join_the_user_gave_up_opens_nothing_when_it_ends() {
         &one_party(),
         Outcome::Join {
             result: Connected::Session { party: Some(1) },
-            accepted_key: None,
         },
         NOW,
     );
@@ -465,7 +523,6 @@ fn a_join_the_user_gave_up_opens_nothing_when_it_ends() {
         &sources,
         Outcome::Join {
             result: trust_needed(),
-            accepted_key: None,
         },
         NOW,
     );
@@ -485,8 +542,7 @@ fn a_join_the_user_gave_up_opens_nothing_when_it_ends() {
         &mut view,
         &sources,
         Outcome::Join {
-            result: Connected::Failed("Nothing answers at that address.".to_owned()),
-            accepted_key: None,
+            result: Connected::Failed("Nothing answers at the address of this party.".to_owned()),
         },
         NOW,
     );
@@ -501,15 +557,14 @@ fn a_join_that_fails_says_why_in_the_dialog() {
         &mut view,
         &sources,
         Outcome::Join {
-            result: Connected::Failed("Nothing answers at that address.".to_owned()),
-            accepted_key: None,
+            result: Connected::Failed("Nothing answers at the address of this party.".to_owned()),
         },
         NOW,
     );
     let dialog = view.join.as_ref().unwrap();
     assert_eq!(
         dialog.error.as_deref(),
-        Some("Nothing answers at that address.")
+        Some("Nothing answers at the address of this party.")
     );
     assert_eq!(dialog.server, JoinServer::Unknown);
     assert!(view.toasts.is_empty());
@@ -1158,7 +1213,7 @@ fn the_party_menu_shows_a_new_join_code_once_it_exists() {
                     expires_at_ms: u64::try_from(NOW + 7 * 86_400_000).unwrap(),
                     ..v2::JoinCode::default()
                 }),
-                code: "K7QMD4XR2P".to_owned(),
+                code: created_code("K7QMD-4XR2P"),
             })),
         },
         NOW,
@@ -1167,10 +1222,19 @@ fn the_party_menu_shows_a_new_join_code_once_it_exists() {
     let Some(Prompt::JoinCode(code)) = &view.prompt else {
         panic!("the code is shown");
     };
-    assert_eq!(code.grouped(), "K7QMD-4XR2P");
+    // The whole code, as the party made it: its address, its key and the
+    // secret. In groups of five, on lines of five groups.
+    let whole = join_code(Some("K7QMD-4XR2P"));
+    assert_eq!(code.grouped(), whole.to_code().as_str());
+    assert_eq!(code.grouped().len(), 112, "a name of 17 characters");
+    assert_eq!(code.lines().len(), 4);
+    assert_eq!(code.lines().concat(), code.grouped());
     assert_eq!(code.expires, "7 days");
-    assert_eq!(code.summary, "Single use, expires 21 Mar 2026 12:00");
+    // One sentence in ordinary words: how often, and until when.
+    assert_eq!(code.validity, "Works once, until 21 Mar 2026 12:00.");
     assert_eq!(code.role, RoleId(EVERYONE));
+    // The link is the same thing in another spelling, for the QR code.
+    assert_eq!(code.link, whole.to_uri().as_str());
     assert!(
         code.link
             .starts_with("parties://night.example.org:7800/j/K7QMD-4XR2P#k=")
@@ -1179,7 +1243,7 @@ fn the_party_menu_shows_a_new_join_code_once_it_exists() {
     // Its text and its link can be copied from the dialog.
     assert!(matches!(
         &admin(&mut view, &sources, AdminCommand::CopyNewJoinCode)[..],
-        [Effect::Copy { text, .. }] if text == "K7QMD-4XR2P"
+        [Effect::Copy { text, .. }] if text == whole.to_code().as_str()
     ));
     go(&mut view, &sources, Command::AcceptPrompt);
     assert_eq!(view.prompt, None);
@@ -1945,7 +2009,7 @@ fn a_code_made_on_the_page_is_shown_in_its_panel() {
                     max_uses: 3,
                     ..v2::JoinCode::default()
                 }),
-                code: "B9RLC5WD7N".to_owned(),
+                code: created_code("B9RLC-5WD7N"),
             })),
         },
         NOW,
@@ -1953,7 +2017,8 @@ fn a_code_made_on_the_page_is_shown_in_its_panel() {
     assert_eq!(more.len(), 1, "the list is read again");
     let created = view.admin.created.clone().expect("the panel is open");
     assert_eq!(created.role, RoleId(102));
-    assert_eq!(created.summary, "3 uses");
+    // A code that is not single-use says what holds for it: how often.
+    assert_eq!(created.validity, "Works 3 times.");
     assert_eq!(view.prompt, None);
     // Revoking it closes its panel.
     admin(
@@ -3481,7 +3546,7 @@ fn with_new_code(sources: &Sources) -> (ViewState, u64) {
                     expires_at_ms: u64::try_from(NOW + 7 * 86_400_000 - 900).unwrap(),
                     ..v2::JoinCode::default()
                 }),
-                code: "K7QMD4XR2P".to_owned(),
+                code: created_code("K7QMD-4XR2P"),
             })),
         },
         NOW,
@@ -3550,13 +3615,13 @@ fn another_role_or_lifetime_for_a_new_code_is_another_code() {
                     expires_at_ms: u64::try_from(NOW + 7 * 86_400_000).unwrap(),
                     ..v2::JoinCode::default()
                 }),
-                code: "B9RLC5WD7N".to_owned(),
+                code: created_code("B9RLC-5WD7N"),
             })),
         },
         NOW,
     );
     let replaced = view.admin.created.clone().expect("the panel stays open");
-    assert_eq!(replaced.code, "B9RLC5WD7N");
+    assert_eq!(replaced.code, created_code("B9RLC-5WD7N"));
     assert_eq!(replaced.role, RoleId(102));
     // The code it replaces is revoked, by its identifier.
     assert_eq!(
@@ -3612,7 +3677,8 @@ fn the_link_of_a_new_code_is_shown_as_a_picture() {
         view.prompt,
         Some(Prompt::JoinQr(crate::model::JoinQr {
             link,
-            party: "Night Shift".to_owned()
+            party: "Night Shift".to_owned(),
+            validity: view.admin.created.as_ref().unwrap().validity.clone(),
         }))
     );
     go(&mut view, &sources, Command::AcceptPrompt);

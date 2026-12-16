@@ -19,13 +19,13 @@ use crate::{
     fixtures::FixtureCore,
     model::{
         AdminChannel, AppSettings, CameraMenu, CenterView, ChannelId, Chat, ChatDrawer,
-        CreateIdentity, Diagnostics, Home, Hotkeys, IdentityCard, JoinDialog, KeyDialog, Keys,
-        ListField, MemberList, MentionPicker, Onboarding, OpenList, PartyAdmin, PartyCard,
-        PartyHeader, PartySettingsPage, PictureCrop, PopOutPlace, Profile, ProfileCard, Prompt,
-        Reconnecting, ReplyDraft, RestoreIdentity, SelfState, SettingsPage, SharePicker,
-        ShellState, StorageSettings, StreamSource, StreamView, Switcher, TextChannel, Toast,
-        TrustDialog, UpdateNotice, Upload, UserId, VideoSettings, View, VoiceBlockMenu, VoiceRoom,
-        VoiceSettings,
+        CreateIdentity, Diagnostics, Home, Hotkeys, IdentityCard, JoinDialog, JoinHolds,
+        JoinServer, KeyDialog, Keys, ListField, MemberList, MentionPicker, Onboarding, OpenList,
+        PartyAdmin, PartyCard, PartyHeader, PartySettingsPage, PictureCrop, PopOutPlace, Profile,
+        ProfileCard, Prompt, Reconnecting, ReplyDraft, RestoreIdentity, SelfState, SettingsPage,
+        SharePicker, ShellState, StorageSettings, StreamSource, StreamView, Switcher, TextChannel,
+        Toast, TrustDialog, UpdateNotice, Upload, UserId, VideoSettings, View, VoiceBlockMenu,
+        VoiceRoom, VoiceSettings,
     },
     theme::LightId,
 };
@@ -51,7 +51,6 @@ struct Signals {
     /// The join dialog; its three texts are stale here, their inputs own
     /// them.
     join: Signal<Option<JoinDialog>>,
-    dialog_address: Signal<String>,
     dialog_code: Signal<String>,
     dialog_name: Signal<String>,
     trust: Signal<Option<TrustDialog>>,
@@ -466,13 +465,6 @@ impl ShellModel {
             home_parties: Signal::new(state.home.parties),
             identity: Signal::new(state.home.identity),
             join_code: Signal::new(state.home.join_code),
-            dialog_address: Signal::new(
-                state
-                    .join
-                    .as_ref()
-                    .map(|dialog| dialog.address.clone())
-                    .unwrap_or_default(),
-            ),
             dialog_code: Signal::new(
                 state
                     .join
@@ -630,7 +622,6 @@ impl ShellModel {
             join: signals.join.get_untracked().map(|stored| {
                 Self::dialog_with(
                     stored,
-                    signals.dialog_address.get_untracked(),
                     signals.dialog_code.get_untracked(),
                     signals.dialog_name.get_untracked(),
                 )
@@ -747,9 +738,15 @@ impl ShellModel {
         set_if_changed(&signals.identity, state.home.identity);
         set_if_changed(&signals.join_code, state.home.join_code);
         if let Some(dialog) = &state.join {
-            set_if_changed(&signals.dialog_address, dialog.address.clone());
             set_if_changed(&signals.dialog_code, dialog.code.clone());
             set_if_changed(&signals.dialog_name, dialog.name.clone());
+        } else if signals
+            .join
+            .with_untracked(|dialog: &Option<JoinDialog>| dialog.is_some())
+        {
+            // The dialog closes: its field held a join code, which is a
+            // secret, and nothing keeps it once nobody looks at it.
+            set_if_changed(&signals.dialog_code, String::new());
         }
         set_if_changed(&signals.join, state.join);
         set_if_changed(&signals.trust, state.trust);
@@ -1216,14 +1213,24 @@ impl ShellModel {
 
     /// The stored dialog with the texts its inputs hold. A refusal belongs
     /// to the code it was given for: once the code is edited it is gone.
-    fn dialog_with(stored: JoinDialog, address: String, code: String, name: String) -> JoinDialog {
-        let error = stored.error.filter(|_| stored.code == code);
+    /// So does what the code holds and what its party answered: both are
+    /// the core's to say about the new text, and until it has, the dialog
+    /// says nothing about either rather than something about another
+    /// code.
+    fn dialog_with(stored: JoinDialog, code: String, name: String) -> JoinDialog {
+        if stored.code == code {
+            return JoinDialog { name, ..stored };
+        }
         JoinDialog {
-            address,
+            holds: if code.trim().is_empty() {
+                JoinHolds::Nothing
+            } else {
+                JoinHolds::Unfinished
+            },
+            server: JoinServer::Unknown,
             code,
             name,
-            error,
-            ..stored
+            error: None,
         }
     }
 
@@ -1420,21 +1427,13 @@ impl ShellModel {
     pub fn join_dialog(&self) -> Option<JoinDialog> {
         let signals = &self.inner.signals;
         signals.join.get().map(|stored| {
-            Self::dialog_with(
-                stored,
-                signals.dialog_address.get(),
-                signals.dialog_code.get(),
-                signals.dialog_name.get(),
-            )
+            Self::dialog_with(stored, signals.dialog_code.get(), signals.dialog_name.get())
         })
     }
 
-    /// The address in the join dialog. The text input edits it in place.
-    pub fn join_address_signal(&self) -> Signal<String> {
-        self.inner.signals.dialog_address.clone()
-    }
-
-    /// The join code in the join dialog. The text input edits it in place.
+    /// The text of the one field of the join dialog: a join code, or its
+    /// link. The text input edits it in place, and a link that reaches the
+    /// window from outside is put here.
     pub fn join_code_dialog_signal(&self) -> Signal<String> {
         self.inner.signals.dialog_code.clone()
     }
@@ -1565,11 +1564,6 @@ impl ShellModel {
         if let Some(dialog) = &state.join {
             let before = base.join.as_ref();
             set_unless_kept(
-                &signals.dialog_address,
-                dialog.address.clone(),
-                before.is_some_and(|before| before.address == dialog.address),
-            );
-            set_unless_kept(
                 &signals.dialog_code,
                 dialog.code.clone(),
                 before.is_some_and(|before| before.code == dialog.code),
@@ -1579,6 +1573,10 @@ impl ShellModel {
                 dialog.name.clone(),
                 before.is_some_and(|before| before.name == dialog.name),
             );
+        } else if base.join.is_some() {
+            // The owner of the state closed the dialog: the join code in
+            // its field, a secret, goes with it.
+            set_if_changed(&signals.dialog_code, String::new());
         }
         set_unless_kept(
             &signals.sensitivity,

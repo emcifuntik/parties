@@ -1,6 +1,6 @@
 //! The server query behind the window, end to end: Home's cards say how
 //! the saved parties are while Home is looked at, and the join dialog asks
-//! about the address it holds.
+//! about the party of the join code it holds.
 //!
 //! Against the real server in process, and against a scripted peer that
 //! answers late, with another key, or not at all. No window opens, and
@@ -19,7 +19,7 @@ use live_support::{Live, POLL, Setup, config, key, soon};
 use parties_core::{
     Connect, Engine, EngineConfig, HeadlessPlatform, QueryPolicy, ServerRef, SessionId,
 };
-use parties_identity::{Host, PublicKey};
+use parties_identity::{Host, JoinLink, PublicKey};
 use parties_proto::v2;
 use parties_store::{
     IdentitySecret, MemoryKeystore, NewKey, NewParty, PartyAddress, Store, Timestamp,
@@ -27,7 +27,7 @@ use parties_store::{
 use parties_transport::handshake::client::ClientInfo;
 use parties_ui::live::LiveOptions;
 use parties_ui::live::limits::LOOKUP_STILL;
-use parties_ui::model::{JoinServer, PartyLink, ShellState, View};
+use parties_ui::model::{JoinHolds, JoinServer, PartyLink, ShellState, View};
 use parties_ui::{Command, ShellModel};
 use tokio::time::Instant;
 
@@ -108,16 +108,15 @@ async fn owner_of(server: &RealServer) -> (Engine, SessionId) {
         },
     );
     let engine = Engine::with_config(Arc::new(platform), store, config()).expect("a runtime");
-    let reference = ServerRef::link(&server.link(None))
-        .expect("a link")
-        .with_display_name("Owner")
-        .with_owner_claim(server.claim_token());
+    let reference = ServerRef::link(&server.code_with(server.claim.clone()))
+        .expect("a join code")
+        .with_display_name("Owner");
     let session = match soon(engine.connect(reference))
         .await
-        .expect("the claim admits")
+        .expect("the first join code admits")
     {
         Connect::Connected(session) => session,
-        Connect::TrustNeeded(_) => panic!("a link vouches for the key"),
+        Connect::TrustNeeded(_) => panic!("a join code vouches for the key"),
     };
     let revision = engine
         .session(session)
@@ -194,10 +193,19 @@ impl Lines {
     }
 }
 
-/// Types `text` into the address field of the join dialog, as the toolkit
-/// does: the field is written, and no command says so.
-fn type_address(live: &Live, text: &str) {
-    live.model.join_address_signal().set(text.to_owned());
+/// Types `text` into the field of the join dialog, as the toolkit does:
+/// the field is written, and no command says so.
+fn type_code(live: &Live, text: &str) {
+    live.model.join_code_dialog_signal().set(text.to_owned());
+}
+
+/// A join code without a secret of the party at `at` with the key `key`.
+fn code_of(at: core::net::SocketAddr, key: PublicKey) -> String {
+    let address = address_of(at);
+    JoinLink::new(address.host().clone(), at.port(), None, key)
+        .expect("a join code")
+        .to_code()
+        .to_string()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -396,12 +404,13 @@ async fn an_answer_signed_by_another_key_is_not_shown_as_the_partys() {
     tokio::time::sleep(2 * PERIOD).await;
     assert_eq!(link_of(&live.state()), &PartyLink::OtherServer);
 
-    // The same address typed into the join dialog is the saved party's:
-    // the answer of another key is not shown there either.
+    // A join code of the saved party, with the key the client pinned, in
+    // the join dialog: the answer of another key is not shown there
+    // either.
     live.dispatch(Command::ShowView(View::Settings));
     tokio::time::sleep(PERIOD).await;
-    live.dispatch(Command::AddPartyByAddress);
-    type_address(&live, &server.address.to_string());
+    live.dispatch(Command::JoinWithCode);
+    type_code(&live, &code_of(server.address, pinned));
     live.until("that the party does not answer", |state| {
         line(state) == Some(&JoinServer::Unreachable)
     })
@@ -420,7 +429,7 @@ async fn an_answer_signed_by_another_key_is_not_shown_as_the_partys() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_join_dialog_goes_from_looking_to_found_for_a_typed_address() {
+async fn the_join_dialog_goes_from_looking_to_found_for_a_typed_code() {
     let server = RealServer::start(213);
     let (lines, options) = Lines::options();
     let live = Live::with(Setup {
@@ -430,15 +439,17 @@ async fn the_join_dialog_goes_from_looking_to_found_for_a_typed_address() {
     })
     .await;
     lines.follow(&live);
-    live.dispatch(Command::AddPartyByAddress);
+    live.dispatch(Command::JoinWithCode);
     assert_eq!(line(&live.state()), Some(&JoinServer::Unknown));
 
-    // The user types the address, a character at a time. Every prefix of
-    // it is something a party could be reached at.
-    let typed = server.address.to_string();
+    // The user types the code, a few characters at a time. No part of it
+    // is a code: the check at its end does not fit.
+    let typed = server.link(None).to_code().to_string();
     let started = Instant::now();
-    for end in 1..=typed.len() {
-        type_address(&live, &typed[..end]);
+    let mut end = 0;
+    while end < typed.len() {
+        end = (end + 4).min(typed.len());
+        type_code(&live, &typed[..end]);
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let typing = started.elapsed();
@@ -446,6 +457,14 @@ async fn the_join_dialog_goes_from_looking_to_found_for_a_typed_address() {
     tokio::time::sleep(LOOKUP_STILL / 2).await;
     assert_eq!(asked(&server), 0, "a query was sent while the user typed");
     assert_eq!(line(&live.state()), Some(&JoinServer::Unknown));
+    // What the code holds is told all the same: it is read from the text.
+    assert_eq!(
+        live.state().join.map(|dialog| dialog.holds),
+        Some(JoinHolds::Party {
+            address: server.address.to_string(),
+            admits: false,
+        })
+    );
 
     // Once the field has been still for a moment: looking, then found.
     let state = live
@@ -454,16 +473,14 @@ async fn the_join_dialog_goes_from_looking_to_found_for_a_typed_address() {
         })
         .await;
     assert!(started.elapsed() >= typing + LOOKUP_STILL - Duration::from_millis(50));
-    // By default a party tells its name and no more.
+    // By default a party tells its name and no more. The answer is signed
+    // with the key of the code, or it would not be shown.
     assert_eq!(
         line(&state),
         Some(&JoinServer::Found {
             name: "Parties".to_owned(),
             online: None,
             needs_code: false,
-            // A typed address: the client has no key to check the answer
-            // against, and the dialog says that it is not verified.
-            verified: false,
         })
     );
     assert_eq!(
@@ -475,54 +492,63 @@ async fn the_join_dialog_goes_from_looking_to_found_for_a_typed_address() {
                 name: "Parties".to_owned(),
                 online: None,
                 needs_code: false,
-                verified: false,
             }
         ]
     );
-    // One query for the whole address: none for a keystroke.
+    // One query for the whole code: none for a keystroke.
     assert_eq!(asked(&server), 1);
     // The text of the field is the user's: the turns left it alone.
-    assert_eq!(live.model.join_address_signal().get_untracked(), typed);
+    assert_eq!(live.model.join_code_dialog_signal().get_untracked(), typed);
 
-    // Nobody vouches for that answer, and nothing was made of it: no party
-    // was saved, nothing was pinned, no notice is shown.
+    // Nothing was made of that answer: no party was saved, nothing was
+    // pinned, no notice is shown.
     let parties = live.store(|store| store.parties()).await.expect("readable");
     assert!(parties.is_empty());
     assert!(state.toasts.is_empty());
-    // "Continue" asks about the party's key as if no answer had come.
+    // "Join" asks nobody about a key: the code names it. This code only
+    // says where the party is, and the party lets no stranger in.
     live.dispatch(Command::ContinueJoin);
     let state = live
-        .until("the check of the party's key", |state| {
-            state.trust.is_some()
+        .until("that the code does not admit", |state| {
+            state
+                .join
+                .as_ref()
+                .is_some_and(|dialog| dialog.error.is_some())
         })
         .await;
-    assert_eq!(state.join, None);
-    live.dispatch(Command::CancelTrust);
+    assert_eq!(state.trust, None);
+    assert_eq!(
+        state.join.and_then(|dialog| dialog.error),
+        Some("This party needs a join code that admits you.".to_owned())
+    );
+    live.dispatch(Command::CancelJoin);
 
     // Typing on takes the line away until the new text has been asked
-    // about, and what is no address asks nothing.
-    live.dispatch(Command::AddPartyByAddress);
-    type_address(&live, &typed);
+    // about, and what is no code asks nothing.
+    tokio::time::sleep(PERIOD).await;
+    live.dispatch(Command::JoinWithCode);
+    type_code(&live, &typed);
     live.until("the party found again", |state| {
         matches!(line(state), Some(JoinServer::Found { .. }))
     })
     .await;
     // A character typed and taken back, while the window does something
     // else in between: the line was taken away for the other text, and it
-    // comes back for the address, which is asked about anew.
+    // comes back for the code, which is asked about anew.
+    tokio::time::sleep(PERIOD).await;
     let before = asked(&server);
-    type_address(&live, &format!("{typed}0"));
+    type_code(&live, &format!("{typed}0"));
     live.dispatch(Command::DismissToast(0));
     assert_eq!(line(&live.state()), Some(&JoinServer::Unknown));
-    type_address(&live, &typed);
+    type_code(&live, &typed);
     live.until("the party found once more", |state| {
         matches!(line(state), Some(JoinServer::Found { .. }))
     })
     .await;
     assert_eq!(asked(&server), before + 1);
     let before = asked(&server);
-    type_address(&live, &format!("{typed} and more"));
-    live.until("no line for what is no address", |state| {
+    type_code(&live, &format!("{typed} and more"));
+    live.until("no line for what is no code", |state| {
         line(state) == Some(&JoinServer::Unknown)
     })
     .await;
@@ -535,7 +561,7 @@ async fn the_join_dialog_goes_from_looking_to_found_for_a_typed_address() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_join_dialog_says_when_nobody_answers_at_an_address() {
+async fn the_join_dialog_says_when_nobody_answers_at_the_address_of_a_code() {
     // Something is at the address and says nothing.
     let mute = QueryPeer::bind(1).await;
     let (lines, options) = Lines::options();
@@ -546,8 +572,8 @@ async fn the_join_dialog_says_when_nobody_answers_at_an_address() {
     })
     .await;
     lines.follow(&live);
-    live.dispatch(Command::AddPartyByAddress);
-    type_address(&live, &mute.address.to_string());
+    live.dispatch(Command::JoinWithCode);
+    type_code(&live, &code_of(mute.address, mute.public_key()));
 
     let state = live
         .until("that nobody answers", |state| {
@@ -573,93 +599,86 @@ async fn the_join_dialog_says_when_nobody_answers_at_an_address() {
     assert_eq!(query.datagram.len(), 512);
     assert!(mute.asked_within(PERIOD).await.is_none());
 
-    // A name that is no host anywhere is never looked up: the field asks
-    // nothing, and the line stays as it is when nothing is known.
-    type_address(&live, "not an address");
+    // An address is no join code: the field asks nothing about it, and
+    // the line stays as it is when nothing is known.
+    type_code(&live, &mute.address.to_string());
     live.until("no line", |state| line(state) == Some(&JoinServer::Unknown))
         .await;
+    assert!(mute.asked_within(LOOKUP_STILL + PERIOD).await.is_none());
 
     live.core.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_link_with_a_code_fills_the_code_boxes_as_soon_as_it_is_there() {
+async fn a_pasted_link_says_what_it_holds_at_once_and_is_asked_about_with_its_key() {
     let server = RealServer::start(214);
     let live = Live::with(Setup {
         config: quick(),
         ..Setup::default()
     })
     .await;
-    // As the shell does for a link from outside, and as a paste does: the
-    // dialog opens, and the link is in its address field. Nothing is
-    // pressed.
-    live.dispatch(Command::AddPartyByAddress);
+    // As a paste does: the dialog opens, and the link is in its field.
+    // Nothing is pressed.
+    live.dispatch(Command::JoinWithCode);
     let link = server
         .link(Some("7KQ2M-9X01T"))
         .to_uri()
         .as_str()
         .to_owned();
     let pasted = Instant::now();
-    type_address(&live, &link);
+    type_code(&live, &link);
+    let holds = JoinHolds::Party {
+        address: server.address.to_string(),
+        admits: true,
+    };
     let state = live
-        .until("the code of the link in its boxes", |state| {
+        .until("what the link holds", |state| {
             state
                 .join
                 .as_ref()
-                .is_some_and(|dialog| dialog.code == "7KQ2M9X01T")
+                .is_some_and(|dialog| dialog.holds == holds)
         })
         .await;
-    // At once: the boxes do not wait for the field to be still.
+    // At once: the line does not wait for the field to be still, and
+    // nothing was sent for it.
     assert!(
         pasted.elapsed() < LOOKUP_STILL / 2,
-        "the boxes were filled after {:?}",
+        "the dialog said what the link holds after {:?}",
         pasted.elapsed()
     );
-    // The boxes are an input of the toolkit: it holds the code too.
-    assert_eq!(
-        live.model.join_code_dialog_signal().get_untracked(),
-        "7KQ2M9X01T"
-    );
+    assert_eq!(asked(&server), 0);
     let dialog = state.join.expect("the dialog");
-    assert_eq!(dialog.address, link, "the link stays in its field");
+    assert_eq!(dialog.code, link, "the link stays in its field");
     assert_eq!(dialog.error, None);
 
-    // The link brings the party's key: its answer is verified with it, and
-    // the party is found, without the note of an unverified answer.
+    // The link brings the party's key: its answer is checked with it, and
+    // the party is found. A code that admits is not told that the party
+    // asks new people for one.
     live.until(
         "the party of the link",
-        |state| matches!(line(state), Some(JoinServer::Found { name, verified: true, .. }) if name == "Parties"),
+        |state| matches!(line(state), Some(JoinServer::Found { name, needs_code: false, .. }) if name == "Parties"),
     )
     .await;
 
-    // What the user types into the boxes afterwards stays.
-    live.model.join_code_dialog_signal().set("7KQ2M".to_owned());
-    // Any turn takes what the boxes hold.
-    live.dispatch(Command::DismissToast(0));
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(
-        live.state().join.map(|dialog| dialog.code),
-        Some("7KQ2M".to_owned())
-    );
-
     // A link whose key is not the key of whoever answers there: the party
-    // the link names does not answer.
+    // the link names does not answer, whatever the server at its address
+    // says about itself.
     tokio::time::sleep(PERIOD).await;
     let forged = format!(
         "parties://{}/j/4XR2P-K7QMD#k={}",
         server.address,
         key(98).public_key()
     );
-    type_address(&live, &forged);
+    type_code(&live, &forged);
     let state = live
         .until("that the party of the link does not answer", |state| {
             line(state) == Some(&JoinServer::Unreachable)
         })
         .await;
     assert_eq!(
-        state.join.map(|dialog| dialog.code),
-        Some("4XR2PK7QMD".to_owned()),
-        "another link brought another code"
+        state.join.map(|dialog| dialog.holds),
+        Some(holds),
+        "the forged link reads as well as the true one: only the key tells them apart"
     );
 
     live.core.stop().await;
@@ -682,8 +701,9 @@ async fn nothing_of_a_dialog_outlives_it() {
         ..Setup::default()
     })
     .await;
-    live.dispatch(Command::AddPartyByAddress);
-    type_address(&live, &peer.address.to_string());
+    let code = code_of(peer.address, peer.public_key());
+    live.dispatch(Command::JoinWithCode);
+    type_code(&live, &code);
     live.until("the party being asked", |state| {
         line(state) == Some(&JoinServer::Looking)
     })
@@ -701,9 +721,9 @@ async fn nothing_of_a_dialog_outlives_it() {
     assert!(state.toasts.is_empty());
 
     // A new dialog starts with nothing: not with the line of the old one.
-    live.dispatch(Command::AddPartyByAddress);
+    live.dispatch(Command::JoinWithCode);
     assert_eq!(line(&live.state()), Some(&JoinServer::Unknown));
-    type_address(&live, &peer.address.to_string());
+    type_code(&live, &code);
     live.until("the party being asked again", |state| {
         line(state) == Some(&JoinServer::Looking)
     })
@@ -717,14 +737,13 @@ async fn nothing_of_a_dialog_outlives_it() {
                 name: "Friday Night".to_owned(),
                 online: Some(3),
                 needs_code: false,
-                verified: false,
             })
     })
     .await;
 
     // A query that is under way does not keep the core from stopping.
     let mute = QueryPeer::bind(2).await;
-    type_address(&live, &mute.address.to_string());
+    type_code(&live, &code_of(mute.address, mute.public_key()));
     mute.asked().await;
     let stopping = Instant::now();
     soon(live.core.stop()).await;
@@ -733,8 +752,9 @@ async fn nothing_of_a_dialog_outlives_it() {
 
 /// A link that was opened outside the window (the shell says so) is not
 /// asked about: its host is its author's choice, and nothing is sent there
-/// until the user acts. The code of the link is in the boxes all the same,
-/// and what the user then writes into the field is asked about as usual.
+/// until the user acts. What the link holds is told all the same, since
+/// that is read from its text, and what the user then writes into the
+/// field is asked about as usual.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_link_from_outside_contacts_nobody_until_the_user_acts() {
     let server = RealServer::start(216);
@@ -750,26 +770,28 @@ async fn a_link_from_outside_contacts_nobody_until_the_user_acts() {
         .to_owned();
     // As the shell does: the dialog, the link in its field, and the word
     // about where the link came from.
-    live.dispatch(Command::AddPartyByAddress);
-    type_address(&live, &link);
+    live.dispatch(Command::JoinWithCode);
+    type_code(&live, &link);
     live.core.link_from_outside(&link);
-    live.until("the code of the link in its boxes", |state| {
-        state
-            .join
-            .as_ref()
-            .is_some_and(|dialog| dialog.code == "7KQ2M9X01T")
+    live.until("what the link holds", |state| {
+        state.join.as_ref().is_some_and(|dialog| {
+            dialog.holds
+                == JoinHolds::Party {
+                    address: server.address.to_string(),
+                    admits: true,
+                }
+        })
     })
     .await;
 
-    // Well past the moment a typed address would have been asked about:
-    // the server heard nothing, and the line says that nothing was sent.
+    // Well past the moment a typed code would have been asked about: the
+    // server heard nothing, and the line says that nothing was sent.
     tokio::time::sleep(LOOKUP_STILL * 3).await;
     assert_eq!(asked(&server), 0, "a link from outside was asked about");
     assert_eq!(line(&live.state()), Some(&JoinServer::NotAsked));
 
-    // The user changes the field: that address is theirs to ask about.
-    let typed = format!("{}", server.address);
-    type_address(&live, &typed);
+    // The user changes the field: that code is theirs to ask about.
+    type_code(&live, &server.link(None).to_code());
     live.until("the party the user typed", |state| {
         matches!(line(state), Some(JoinServer::Found { .. }))
     })

@@ -484,8 +484,8 @@ fn describe_rest(source: &Source, meta_rows: u64, report: &mut Report) {
         "the bits of channel_permissions other than JoinChannel: 1.x never looked at them in a \
          channel",
         "the 1.x full-text index: 2.0 builds its own while the messages are written",
-        "[identity] root_fingerprints: used here once, to find the owner; a 2.0 host names the \
-         owner with `[owner] key` in server.toml",
+        "[identity] root_fingerprints: used here once, to find the owner by the fingerprint of \
+         each user's key; a 2.0 host names the owner by key, with `[owner] key` in server.toml",
         "[voice] default_bitrate: 2.0 has no server-wide voice bitrate",
         "[server] listen_ip and port, [tls] cert_file and key_file, [logging] level, \
          [auth] allow_legacy_auth: a 2.0 host sets its own in server.toml, and a 2.0 server has \
