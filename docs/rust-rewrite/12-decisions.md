@@ -623,25 +623,35 @@ What the owner decided:
   down continuously what is said there, as text, one record per day, so
   that what was discussed in a meeting is not forgotten.
 
-What is open and has to be settled before it is built (nobody was asked
-yet):
+What the owner added the same day, when asked where plugins run:
 
-- **Where plugins run**: in the server, in a client, or in a headless
-  client with a role (the bot of [09](09-feature-parity.md)). The server
-  forwards voice and never decodes it; a chronicler needs decoded sound, so
-  either the plugin host decodes, or the plugin runs where the sound is
-  decoded anyway.
+- **A plugin runs on the host**, that is in the server, not in a client.
+- **The host decodes the voices** of the channel for a plugin that needs
+  them and hands them to it as a stream. This is a deliberate exception to
+  "the server forwards and never decodes": it holds only for a channel a
+  plugin was turned on for, and only for the plugin host. The chronicler
+  streams that sound to the API of a speech-to-text service over HTTPS.
+- **The members must see it in the interface.** Two ways were named and
+  neither chosen: plugins get a part in the client as well, or a plugin can
+  set a status on a channel, which the client shows (a small microphone,
+  for the chronicler). The design of this is left to whoever builds it; the
+  second way needs no plugin code in the client and is the one to start
+  from.
+
+What is still open and has to be settled before it is built:
+
 - **What a plugin is given beyond files and HTTPS**: the interface through
-  which it receives the sound or the text of a channel, posts messages and
-  is configured. This is the plugin API proper and does not exist.
-- **Speech to text**: a model run locally is heavy for a sandboxed module;
-  a service reached over HTTPS sends what was said in the channel to a
-  third party. Which one, and who chooses.
-- **Consent.** A chronicler records. The members of the channel must see
-  that it is on, as for the recording row of the feature table.
+  which it receives the sound or the text of a channel, sets a channel's
+  status, posts messages and is configured. This is the plugin API proper
+  and does not exist.
+- **Which speech-to-text service**, who chooses it and who holds its key.
+  What is said in the channel goes to that third party; the indicator and
+  the text that explains it must say so.
 - **Who may install and turn on a plugin**, which web sites it may reach
   (any, or a list the plugin declares and the host approves), and the
   limits on its memory, processor time and disk.
+- **What decoding costs the server**: Opus decoding of every speaker of a
+  channel, for as long as the plugin is on.
 - **The state of WASI 0.3 in `wasmtime`** at the time the work starts, to
   be looked up then.
 
