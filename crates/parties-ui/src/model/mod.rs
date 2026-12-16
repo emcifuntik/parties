@@ -59,8 +59,8 @@ pub use self::{
         Confirm, ConfirmAction, CreateChannel, JoinQr, Nickname, NicknameOf, Prompt, RenameChannel,
     },
     settings::{
-        AppSettings, AppSwitch, CodecChoice, InputMode, SettingsGroup, SettingsPage, UpdateChannel,
-        VideoSettings, VoiceSettings,
+        AppSettings, AppSwitch, CodecChoice, InputMode, SettingsGroup, SettingsPage,
+        StorageSettings, UpdateChannel, VideoSettings, VoiceSettings,
     },
     share::{ShareKind, SharePicker, ShareSource},
 };
@@ -133,6 +133,8 @@ pub struct ShellState {
     pub hotkeys: Hotkeys,
     /// What the App and notifications page edits.
     pub app: AppSettings,
+    /// What the Storage page shows and edits.
+    pub storage: StorageSettings,
     pub party: PartyHeader,
     /// The page of the party's settings that is open in place of its
     /// channels and chat, if any.

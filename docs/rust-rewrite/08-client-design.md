@@ -189,9 +189,9 @@ not in it yet. What the documents left open and the crate settles:
   later attempt. Uploads that no message was sent with are cancelled when
   their chat closes.
 - **Pictures** are kept in memory, 16 MiB for the whole engine, least
-  recently used first out: the client database has no place for the
-  pictures of other members yet ([13](13-profiles-access-and-hardware-keys.md)
-  section 3.3). A fetched picture is taken only when it has its hash, is the
+  recently used first out, and behind that on disk (the next but one
+  item; [13](13-profiles-access-and-hardware-keys.md) section 3.3). A
+  fetched picture is taken only when it has its hash, is the
   format it claims and states no more than 256 by 256 pixels; the engine
   reads headers and decodes nothing.
 - **An attachment that is shown in place** (the picture of an image in a
@@ -202,10 +202,64 @@ not in it yet. What the documents left open and the crate settles:
   servers that carry it; two at a time, and never on one of the four file
   streams an upload or a download waits for; a file the server did not
   send is asked for again after a minute. The files are kept in a cache of
-  32 MiB and 256 files, least recently used first out, in memory only. The
+  32 MiB and 256 files, least recently used first out, in memory, and
+  behind that on disk (the next item). The
   engine fetches what it is asked for and nothing else, and does not look
   at what the bytes are: which images are on show, and decoding them, is
   the window's (section 6.4).
+- **Both are kept on disk as well**, so that the next entry to a party and
+  the next run of the client fetch neither again (`parties_core::cache`).
+  The two caches in memory stay the first level, with their bounds; what
+  they do not hold is looked for on disk before a server is asked, on the
+  blocking pool and with or without a connection, and what a server sent
+  and passed its checks is written there.
+  - *What is kept* is the bytes a server sent and nothing about them: not
+    which party, which member or which message. A file is named by the
+    SHA-512 of its bytes, which is how a member record and an attachment
+    record name it, so one file serves every party and every member that
+    has it. The small copies the window makes of images are not kept:
+    making one again costs 8 to 100 ms off the window's thread (measured:
+    a photograph of 12 megapixels 102 ms, a screenshot of 1920 by 1080
+    20 ms, with optimised codecs), once a run for an image, and a copy is
+    nothing a party vouched for, so nothing could check it when it is read.
+  - *Nothing is trusted for its name.* The bytes are hashed before they are
+    written and again every time they are read (10 ms for the longest
+    file); a file whose bytes do not have the hash of its name, changed on
+    disk or cut short, is removed and is not there. Whether the bytes are a
+    picture within the bounds of one, or as long as the attachment record
+    says, is checked by who asked, as for bytes of a server.
+  - *Where:* the folder `cache/pictures` of the data directory (section 3),
+    one folder for each first byte of a hash, a file under the 128
+    hexadecimal digits of its hash. A file gets its name only when it is
+    whole: it is written under `new/`, flushed and renamed, and what a
+    stopped client left there is removed by a later start. Nothing is
+    created before the first write, nothing is written outside the folder,
+    and an engine that was given no folder keeps nothing on disk.
+  - *The bound* is a setting of the client database
+    (`storage.picture_cache_mib`): 256 MiB unless set, 64 MiB at least
+    (twice what the engine holds of such files in memory: less would save
+    no fetch) and 4 GiB at most; and 32768 files whatever the setting. A
+    write that would pass it first removes the files that were used
+    longest ago. The engine follows the setting: lowered, the cache is
+    within it by the time the write of the setting returns.
+  - *Used* is read or written. The order is kept in memory and is exact
+    within a run. On disk it is the time of modification of each file,
+    which the cache sets itself: when the file is written, and on a read
+    only when what the file records is more than a day old, so a read is
+    a write once a day at most. The time of last access the file systems
+    keep is not used: Windows and Linux leave it stale on purpose.
+  - *What goes wrong.* A write that fails (a full disk, a folder that
+    cannot be written) is counted, nobody is told, the picture is shown
+    from memory, and nothing is written for a minute. A file that vanished
+    is not there. Two clients on one data directory, which the
+    single-instance check prevents on Windows and nothing prevents
+    elsewhere yet (section 7), do each other no harm: a name is given to
+    whole files only and every read checks the hash; each keeps the folder
+    within the bound as far as it knows what is in it, which it reads when
+    it starts.
+  - *Emptying it* (`CacheControl::clear`) removes every file and makes the
+    engine forget what it holds of them in memory; what is asked for
+    afterwards is fetched again.
 - **What a server gets wrong in the chat** (a message or a page that breaks
   a rule of [03](03-protocol-v2.md), a picture or a download that is not
   what was asked for) is dropped and counted, and the connection stays; the
@@ -426,6 +480,7 @@ not in it yet. What the documents left open and the crate settles:
 | Identity key kept in a passkey | The passkey provider holds the secret; the client stores the passkey's id and the expected fingerprint in the database, and, after the first unlock on the device, the derived entropy in the OS keystore ([13](13-profiles-access-and-hardware-keys.md) section 7) |
 | Servers: name, address, pinned server key, order | Client database |
 | Preferences, the profile picture, per-user volumes and local mutes, window state, drafts | Client database |
+| The profile pictures of other members and the images of chats that were on show | Files in the folder `cache/pictures` of the data directory, named by the hash of their bytes, within the limit the user set (section 2). A cache: the client works without it, and it may be deleted while the client does not run |
 
 The database moves to the platform's application-data directory on Windows
 (today it is relative to the working directory): `%LOCALAPPDATA%\Parties`,
@@ -1497,6 +1552,39 @@ has four parts, three of them pure:
   images) and no longer. The switch works at once on the chat on show,
   both ways. The engine is not told of it: it fetches a file when it is
   asked for, and the window stops asking.
+- **What keeping pictures on disk gives away, and to whom.** To a party,
+  less than before: a file is fetched once for all runs of the client, not
+  once a run, so the party no longer sees every time the chat came on
+  show, and never sees it again for a picture that is kept (section 2).
+  To somebody who can read the disk of the user, something new: the
+  profile pictures of the people in the user's parties and the images of
+  the chats the user had on show, as plain files, also those of a party
+  that was left and of a message that was deleted since, until they are
+  the oldest and make room or the user removes them. The time of each
+  file says within a day when it was last shown. The name of a file is
+  the hash of its bytes, so a reader who has a file of their own can tell
+  whether the user was shown it. Nothing says which party, member or
+  message a file belongs to, and no text of a chat is kept. The files are
+  not encrypted: the client database beside them is not either, and the
+  folder is the user's own (on a system with file modes the client makes
+  it for the user alone). With "Show images in chat" off only the images
+  the user asked to see are fetched, and so kept.
+- **The Storage page** of Settings is where the user bounds and empties
+  what is kept: one card, "Picture cache". "Keep up to" is a list of
+  limits (64, 128, 256 and 512 MB, 1, 2 and 4 GB; a row of the client
+  database, `storage.picture_cache_mib`); a lower limit removes what is
+  over it at once. "In use" says what is kept now ("38.2 MB in 412
+  pictures", or "Nothing kept right now") and has "Clear", which removes
+  every file; the pictures the window draws at that moment stay on show,
+  being the window's own copies, and are fetched again when they are next
+  needed. The last line says that the files are not encrypted. A turn
+  reads what is kept from the engine, which holds the numbers in memory;
+  a change of them starts a turn only while the page is in view. The
+  page is a page of its own because neither App and notifications (31
+  pixels left at the height the design is drawn at; a setting takes 68)
+  nor Appearance (8 pixels) has room for one more setting without
+  starting to scroll. A client whose engine was given no folder says
+  "Pictures are not kept on this computer" there and offers neither.
 - **Streams are state, frames are not.** The room the user is in lists
   the streams the session mirrors (who shares what, what was announced,
   and for the user's own how many watch); every other room lists who

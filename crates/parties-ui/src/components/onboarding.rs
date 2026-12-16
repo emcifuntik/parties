@@ -316,6 +316,10 @@ fn create_card(tokens: &Tokens, model: &ShellModel, create: &CreateIdentity) -> 
         .height(64.0)
         .spacing(16.0)
         .align_items(Alignment::Center)
+        // lurq clips a container's children to it, and the badge hangs two
+        // pixels over the picture, which is as high as this row: without
+        // this the row cut the badge's lower edge off.
+        .overflow_visible()
         .child(
             Stack::new()
                 .id("create-picture")
@@ -326,6 +330,7 @@ fn create_card(tokens: &Tokens, model: &ShellModel, create: &CreateIdentity) -> 
                 .child(avatar(tokens, &picture, AvatarLook::plain(64.0)))
                 .child(
                     Row::new()
+                        .id("create-picture-badge")
                         .absolute(42.0, 42.0, 24.0, 24.0)
                         .align_items(Alignment::Center)
                         .justify(Justify::Center)

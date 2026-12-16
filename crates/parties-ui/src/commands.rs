@@ -124,6 +124,9 @@ pub enum Command {
     SetBackdropBlur(bool),
     /// Open a page of Settings.
     ShowSettingsPage(SettingsPage),
+    /// Remove every picture kept on this computer ("Clear" on the Storage
+    /// page): the profile pictures of others and the images of chats.
+    ClearPictureCache,
     /// Go back to having no picture.
     RemovePicture,
     /// Open the list of a field that shows one of several choices.

@@ -104,12 +104,17 @@ impl VoiceBlock {
             .width(FILL)
             .spacing(8.0)
             .align_items(Alignment::Center)
+            // lurq clips a container's children to it. The presence dot
+            // hangs a pixel over the picture, which is as high as these two
+            // rows: without this they cut the dot's lower edge off.
+            .overflow_visible()
             .child(
                 Row::new()
                     .id("profile-line")
                     .flex(1.0)
                     .spacing(8.0)
                     .align_items(Alignment::Center)
+                    .overflow_visible()
                     .cursor(CursorIcon::Pointer)
                     // Focusable, so lurq takes it for a menu trigger: a press on
                     // it while the other menu is open switches menus at once.
@@ -122,7 +127,10 @@ impl VoiceBlock {
                         AvatarLook::plain(34.0).presence(me.presence),
                     ))
                     .child(
+                        // The rest of the line, and no more: a long name is
+                        // cut here, now that the line itself cuts nothing.
                         Column::new()
+                            .flex(1.0)
                             .child(text(TextRole::HeadingSmall, tokens.text, &me.name))
                             .child(text(TextRole::Caption, tokens.text_muted, &place)),
                     ),

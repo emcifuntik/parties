@@ -5,6 +5,12 @@
 //! The pictures themselves are in the cache of the engine
 //! ([`crate::pictures`]); the session holds the hashes it was asked for
 //! and the one request that is under way.
+//!
+//! A hash the cache in memory does not hold is looked for on disk first
+//! ([`crate::cache`]), when the engine keeps pictures there: some at a
+//! time, on the blocking pool, with or without a connection. Only what
+//! the disk does not have is asked of the server, and what the server
+//! sent and passed the checks is written to the disk.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -20,7 +26,7 @@ use tokio::time::Instant;
 use super::task::{Answer, BulkAnswer, BulkJob, Live, SessionTask};
 use super::transfers::WorkerOutput;
 use crate::error::RequestError;
-use crate::limits::{MAX_WANTED_PICTURES, PICTURE_RETRY_AFTER};
+use crate::limits::{DISK_LOOKUP_BATCH, MAX_WANTED_PICTURES, PICTURE_RETRY_AFTER};
 use crate::pictures::{self, Picture, PictureError, PictureHash};
 use crate::state::Change;
 use crate::transfer::worker::{self, StreamFailure};
@@ -45,6 +51,12 @@ struct Upload {
 
 /// The picture work of a session.
 pub(super) struct PictureJobs {
+    /// The hashes to look for on disk before the server is asked. With
+    /// `wanted`, at most [`MAX_WANTED_PICTURES`].
+    on_disk: BTreeSet<PictureHash>,
+    /// The hashes of the look at the disk that is under way: at most
+    /// [`DISK_LOOKUP_BATCH`].
+    looking: Vec<PictureHash>,
     /// The hashes to fetch, at most [`MAX_WANTED_PICTURES`].
     wanted: BTreeSet<PictureHash>,
     /// The hashes of the request that is under way.
@@ -57,6 +69,8 @@ pub(super) struct PictureJobs {
 impl PictureJobs {
     pub(super) const fn new() -> Self {
         Self {
+            on_disk: BTreeSet::new(),
+            looking: Vec::new(),
             wanted: BTreeSet::new(),
             in_flight: Vec::new(),
             uploads: Vec::new(),
@@ -65,13 +79,79 @@ impl PictureJobs {
 }
 
 impl SessionTask {
-    /// Someone asked for a picture the cache does not hold.
+    /// Someone asked for a picture the cache does not hold: it is looked
+    /// for on disk, and asked of the server when the disk does not have
+    /// it or nothing is kept there.
     pub(super) fn picture_wanted(&mut self, hash: PictureHash) {
         let jobs = &mut self.pictures;
         let known = jobs.in_flight.contains(&hash)
+            || jobs.looking.contains(&hash)
+            || jobs.on_disk.contains(&hash)
+            || jobs.wanted.contains(&hash)
             || self.shared.pictures.with(|cache| cache.contains(&hash));
-        if !known && jobs.wanted.len() < MAX_WANTED_PICTURES {
+        if known || jobs.on_disk.len() + jobs.wanted.len() >= MAX_WANTED_PICTURES {
+            return;
+        }
+        if self.shared.pictures.disk.is_some() {
+            jobs.on_disk.insert(hash);
+        } else {
             jobs.wanted.insert(hash);
+        }
+    }
+
+    /// Starts the next look at the disk: one at a time, for some of the
+    /// hashes that wait for it. It needs no connection.
+    pub(super) fn pictures_look(&mut self) {
+        let Some(disk) = self.shared.pictures.disk.clone() else {
+            return;
+        };
+        if !self.pictures.looking.is_empty() || self.pictures.on_disk.is_empty() {
+            return;
+        }
+        let batch: Vec<PictureHash> = self
+            .pictures
+            .on_disk
+            .iter()
+            .take(DISK_LOOKUP_BATCH)
+            .copied()
+            .collect();
+        for hash in &batch {
+            self.pictures.on_disk.remove(hash);
+        }
+        self.pictures.looking.clone_from(&batch);
+        let now = self.shared.unix_seconds();
+        self.transfers.workers.spawn(async move {
+            let found = tokio::task::spawn_blocking(move || {
+                batch
+                    .into_iter()
+                    .filter_map(|hash| disk.get(&hash, now).map(|bytes| (hash, bytes)))
+                    .collect()
+            })
+            .await
+            // The runtime is ending: nothing was found.
+            .unwrap_or_default();
+            WorkerOutput::KeptPictures { found }
+        });
+    }
+
+    /// The look at the disk ended. What it found and is a picture is in
+    /// the cache from now on; the rest is asked of the server.
+    pub(super) fn pictures_looked(&mut self, found: Vec<(PictureHash, Bytes)>) {
+        let mut found: std::collections::BTreeMap<PictureHash, Bytes> = found.into_iter().collect();
+        for hash in core::mem::take(&mut self.pictures.looking) {
+            // The bytes have the hash; whether they are a picture within
+            // the bounds of one is checked as for a server's.
+            match found.remove(&hash).and_then(pictures::from_kept) {
+                Some(picture) => {
+                    self.shared
+                        .pictures
+                        .with(|cache| cache.insert(hash, picture));
+                    self.batch.push(Change::Picture(hash));
+                }
+                None => {
+                    self.pictures.wanted.insert(hash);
+                }
+            }
         }
     }
 
@@ -177,6 +257,8 @@ impl SessionTask {
         };
         let retry_at = Instant::now() + PICTURE_RETRY_AFTER;
         let mut refused = 0;
+        // What passed the checks goes to the disk as well.
+        let mut kept = Vec::new();
         match fetched {
             Ok(fetched) => {
                 for (hash, picture) in asked.iter().zip(fetched) {
@@ -191,6 +273,9 @@ impl SessionTask {
                             None
                         }
                     });
+                    if let Some(picture) = &taken {
+                        kept.push((*hash, picture.bytes.clone()));
+                    }
                     self.shared.pictures.with(|cache| match taken {
                         Some(picture) => cache.insert(*hash, picture),
                         None => cache.set_missing(*hash, retry_at),
@@ -208,6 +293,7 @@ impl SessionTask {
                 });
             }
         }
+        self.shared.keep_on_disk(kept);
         self.chat.diagnostics.pictures_refused += refused;
         for hash in asked {
             self.batch.push(Change::Picture(hash));

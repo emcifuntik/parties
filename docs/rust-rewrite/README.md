@@ -37,7 +37,8 @@
 > speaking, devices and levels; the chat of a channel as a bounded window
 > with sending, editing, reactions, pins, read markers, typing and search;
 > uploads and downloads streamed with their hash checked; profile
-> pictures; video: sharing a screen and a camera through `parties-video`
+> pictures, which with the images of chats are kept on disk within a
+> limit the user sets; video: sharing a screen and a camera through `parties-video`
 > with the role limits applied, watching the streams the user chooses,
 > the own preview, verified with synthetic sources and software codecs;
 > real screens of 2160 lines and a window were shared through a hardware

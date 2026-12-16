@@ -20,6 +20,9 @@ pub enum ListField {
     NotificationSound,
     /// The language of the interface.
     Language,
+    /// How much room the pictures kept on this computer may take, on the
+    /// Storage page.
+    PictureCacheLimit,
     /// Who can join, and the room new members land in, on the Overview
     /// page of a party's settings.
     JoinPolicy,
@@ -48,7 +51,7 @@ pub enum ListField {
 }
 
 impl ListField {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::InputDevice,
         Self::OutputDevice,
         Self::Camera,
@@ -58,6 +61,7 @@ impl ListField {
         Self::ShareFrameRate,
         Self::NotificationSound,
         Self::Language,
+        Self::PictureCacheLimit,
         Self::JoinPolicy,
         Self::DefaultChannel,
         Self::ChannelBitrate,

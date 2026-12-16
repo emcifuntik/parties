@@ -74,3 +74,6 @@ parties-server = { path = "../parties-server" }
 # region (MIT): the check that a voice packet allocates nothing on the
 # session's side. `warn_debug` makes it count instead of aborting.
 assert_no_alloc = { version = "1.1", features = ["warn_debug"] }
+# Property tests: the bound and the order of the cache on disk, for every
+# sequence of writes, reads and limits (MIT OR Apache-2.0).
+proptest = { version = "1", default-features = false, features = ["std"] }

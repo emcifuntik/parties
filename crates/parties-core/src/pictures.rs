@@ -22,19 +22,27 @@
 //!   stores it in the client database and tells the servers
 //!   ([`Engine::set_picture`](crate::Engine::set_picture)).
 //!
-//! The cache is in memory: the client database has a place for the user's
-//! own picture and none for those of others.
+//! The cache here is in memory. Behind it is the cache on disk of the
+//! engine ([`crate::cache`]), when the host gave it a folder: a picture
+//! memory does not hold is looked for there before a server is asked, and
+//! a picture a server sent is written there once it passed the checks.
+//! What the disk hands out has the hash it was asked for by and is
+//! checked like a picture of a server otherwise ([`from_kept`]). The
+//! client database has a place for the user's own picture and none for
+//! those of others.
 
 use std::collections::BTreeMap;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use parties_proto::bytes::Bytes;
 use parties_proto::limits::{MAX_PICTURE_LEN, PICTURE_HASH_LEN, PICTURE_SIDE_PIXELS};
 use parties_proto::v2::PictureFormat;
 use sha2::{Digest, Sha512};
 use thiserror::Error;
+use tokio::runtime::Handle;
 use tokio::time::Instant;
 
+use crate::cache::DiskCache;
 use crate::engine::SessionId;
 use crate::error::RequestError;
 use crate::transfer::TransferError;
@@ -250,6 +258,20 @@ pub(crate) fn check_fetched(wanted: &PictureHash, format: PictureFormat, bytes: 
     })
 }
 
+/// The picture that bytes of the cache on disk are, when they are one:
+/// a JPEG or a PNG of at most 128 KiB that states no more than 256 by 256
+/// pixels. The bytes have the hash they were asked for by; the cache
+/// checked that.
+pub(crate) fn from_kept(bytes: Bytes) -> Option<Picture> {
+    if bytes.is_empty() || bytes.len() > MAX_PICTURE_LEN {
+        return None;
+    }
+    let (format, width, height) = inspect(&bytes)?;
+    let fits =
+        (1..=PICTURE_SIDE_PIXELS).contains(&width) && (1..=PICTURE_SIDE_PIXELS).contains(&height);
+    fits.then_some(Picture { format, bytes })
+}
+
 struct Cached {
     picture: Picture,
     /// When the picture was last asked for, on the cache's own counter.
@@ -365,6 +387,13 @@ impl PictureCache {
     pub(crate) const fn bytes(&self) -> usize {
         self.bytes
     }
+
+    /// Forgets every picture. What no server had is still not asked for
+    /// again before its time.
+    pub(crate) fn clear(&mut self) {
+        self.rows.clear();
+        self.bytes = 0;
+    }
 }
 
 /// The picture cache of an engine, shared by its sessions. The lock guards
@@ -375,10 +404,13 @@ pub(crate) struct PictureStore {
     /// ([`crate::transfer::inline`]): beside the profile pictures, because
     /// a session's handle hands out both, and with a budget of their own.
     pub(crate) inline: InlineStore,
+    /// The cache on disk behind both, when the host gave the engine a
+    /// folder for it. Its calls block: they are made on the blocking pool.
+    pub(crate) disk: Option<Arc<DiskCache>>,
 }
 
 impl PictureStore {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(disk: Option<Arc<DiskCache>>) -> Self {
         use crate::limits::{MAX_CACHED_PICTURES, MAX_MISSING_PICTURES, PICTURE_CACHE_BYTES};
         Self {
             cache: Mutex::new(PictureCache::new(
@@ -387,7 +419,38 @@ impl PictureStore {
                 MAX_MISSING_PICTURES,
             )),
             inline: InlineStore::new(),
+            disk,
         }
+    }
+
+    /// Forgets every picture and every attachment held in memory.
+    pub(crate) fn forget(&self) {
+        self.with(PictureCache::clear);
+        self.inline
+            .with(crate::transfer::inline::InlineCache::clear);
+    }
+
+    /// Writes bytes a server sent, which passed their checks, to the
+    /// cache on disk: on the blocking pool, and nobody waits for it. A
+    /// write that fails is the cache's to count; the bytes are in memory
+    /// all the same.
+    pub(crate) fn keep(&self, runtime: &Handle, now: u64, files: Vec<(PictureHash, Bytes)>) {
+        let Some(disk) = &self.disk else {
+            return;
+        };
+        if files.is_empty() {
+            return;
+        }
+        let disk = Arc::clone(disk);
+        // Not waited for: a write that the end of the runtime cuts off
+        // leaves a file without a name, which the next start removes.
+        drop(runtime.spawn_blocking(move || {
+            for (hash, bytes) in files {
+                if let Err(error) = disk.put(hash, &bytes, now) {
+                    tracing::debug!(%error, "a picture was not kept on disk");
+                }
+            }
+        }));
     }
 
     /// Runs `work` on the cache.

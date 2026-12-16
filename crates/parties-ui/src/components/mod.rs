@@ -15,7 +15,7 @@
 //! - [`settings`]: the Settings view; its navigation, the Appearance page
 //!   and what its pages are built from. The other pages: [`settings_account`]
 //!   (Profile and Keys), [`settings_voice`], [`settings_video`],
-//!   [`settings_hotkeys`], [`settings_app`].
+//!   [`settings_hotkeys`], [`settings_app`], [`settings_storage`].
 //! - [`channel_list`]: party header, voice rooms, text channels.
 //! - [`voice_block`] and [`voice_menus`]: the profile and voice block with
 //!   its Stream and presence menus.
@@ -70,6 +70,7 @@ pub mod settings;
 pub mod settings_account;
 pub mod settings_app;
 pub mod settings_hotkeys;
+pub mod settings_storage;
 pub mod settings_video;
 pub mod settings_voice;
 pub mod share_picker;

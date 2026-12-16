@@ -111,3 +111,11 @@ pub const BACKDROP_BLUR: bool = true;
 
 /// The images of a chat are fetched and shown without being asked for.
 pub const SHOW_CHAT_IMAGES: bool = true;
+
+// --- Storage ---
+
+/// 256 MiB of pictures on disk: some hundred photographs or a thousand
+/// screenshots, beside the profile pictures of several thousand members.
+/// Little against a disk, and enough that a chat that was read last week
+/// shows its images without a fetch.
+pub const PICTURE_CACHE_MIB: u32 = 256;

@@ -19,8 +19,8 @@ use crate::{
         KeyProblem, MAX_TOASTS, MessageId, Nickname, NicknameOf, Onboarding, PHRASE_WORDS, PartyId,
         PartyLink, PartySettingsPage, PictureCrop, Presence, Prompt, RestoreIdentity,
         RestoreMethod, RoomActivity, RoomId, RoomMember, RoomRef, ShareKind, ShellState,
-        StreamSource, StreamView, Streams, Toast, ToastKind, TrustDialog, TrustKind, UserId, View,
-        VoiceBlockMenu,
+        StorageSettings, StreamSource, StreamView, Streams, Toast, ToastKind, TrustDialog,
+        TrustKind, UserId, View, VoiceBlockMenu,
     },
 };
 
@@ -325,6 +325,10 @@ impl FixtureCore {
                 }
             }
             Command::ShowSettingsPage(page) => state.settings_page = page,
+            Command::ClearPictureCache => {
+                StorageSettings::NOTHING_KEPT.clone_into(&mut state.storage.pictures_kept);
+                state.storage.can_clear = false;
+            }
             Command::RemovePicture => {
                 state.profile.picture = None;
                 set_own_avatar(state, Avatar::monogram(&state.me.name));

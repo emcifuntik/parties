@@ -5,6 +5,12 @@
 //! what it was asked for and what is under way. A fetch is a step like
 //! those of the transfers and runs among them, but it has no row: nobody
 //! asked for a file, somebody looks at a message.
+//!
+//! A file the cache in memory does not hold is looked for on disk first
+//! ([`crate::cache`]), when the engine keeps pictures there: one at a
+//! time, on the blocking pool, with or without a connection. Only what
+//! the disk does not have is fetched, and what was fetched is written to
+//! the disk.
 
 use std::collections::VecDeque;
 
@@ -22,6 +28,11 @@ use crate::transfer::worker::{self, StreamFailure, WantedInline};
 
 /// The fetches into memory of a session.
 pub(super) struct InlineJobs {
+    /// What to look for on disk before the server is asked, in the order
+    /// it was asked for. With `wanted`, at most [`MAX_WANTED_INLINE`].
+    on_disk: VecDeque<WantedInline>,
+    /// The file that is being looked for on disk.
+    looking: Option<PictureHash>,
     /// What to fetch, in the order it was asked for: at most
     /// [`MAX_WANTED_INLINE`].
     wanted: VecDeque<WantedInline>,
@@ -32,6 +43,8 @@ pub(super) struct InlineJobs {
 impl InlineJobs {
     pub(super) const fn new() -> Self {
         Self {
+            on_disk: VecDeque::new(),
+            looking: None,
             wanted: VecDeque::new(),
             in_flight: Vec::new(),
         }
@@ -56,9 +69,11 @@ impl SessionTask {
         };
         let jobs = &mut self.inline;
         let known = jobs.in_flight.contains(&hash)
+            || jobs.looking == Some(hash)
             || jobs
                 .wanted
                 .iter()
+                .chain(&jobs.on_disk)
                 .any(|queued| queued.sha512 == wanted.sha512)
             || self
                 .shared
@@ -68,8 +83,63 @@ impl SessionTask {
                 // was on its way while the fetch failed must not start
                 // the fetch again.
                 .with(|cache| cache.contains(&hash) || cache.is_missing(&hash, Instant::now()));
-        if !known && jobs.wanted.len() < MAX_WANTED_INLINE {
+        if known || jobs.on_disk.len() + jobs.wanted.len() >= MAX_WANTED_INLINE {
+            return;
+        }
+        if self.shared.pictures.disk.is_some() {
+            jobs.on_disk.push_back(wanted);
+        } else {
             jobs.wanted.push_back(wanted);
+        }
+    }
+
+    /// Looks for the next file on disk: one at a time, in the order they
+    /// were asked for. It needs no connection.
+    pub(super) fn inline_look(&mut self) {
+        let Some(disk) = self.shared.pictures.disk.clone() else {
+            return;
+        };
+        if self.inline.looking.is_some() {
+            return;
+        }
+        let (wanted, hash) = loop {
+            let Some(wanted) = self.inline.on_disk.pop_front() else {
+                return;
+            };
+            if let Some(hash) = PictureHash::from_slice(&wanted.sha512) {
+                break (wanted, hash);
+            }
+        };
+        self.inline.looking = Some(hash);
+        let now = self.shared.unix_seconds();
+        self.transfers.workers.spawn(async move {
+            let found = tokio::task::spawn_blocking(move || disk.get(&hash, now))
+                .await
+                // The runtime is ending: nothing was found.
+                .ok()
+                .flatten();
+            WorkerOutput::KeptInline { wanted, found }
+        });
+    }
+
+    /// The look at the disk ended. A file that was found, and is as long
+    /// as its record says, is in the cache from now on; any other is
+    /// fetched.
+    pub(super) fn inline_looked(&mut self, wanted: WantedInline, found: Option<Bytes>) {
+        let Some(hash) = PictureHash::from_slice(&wanted.sha512) else {
+            return;
+        };
+        self.inline.looking = None;
+        match found {
+            // The bytes have the hash of the record: the cache checked.
+            Some(bytes) if bytes.len() as u64 == wanted.size => {
+                self.shared
+                    .pictures
+                    .inline
+                    .with(|cache| cache.insert(hash, bytes));
+                self.batch.push(Change::Inline(hash));
+            }
+            _ => self.inline.wanted.push_back(wanted),
         }
     }
 
@@ -111,11 +181,14 @@ impl SessionTask {
         };
         self.inline.in_flight.retain(|held| *held != hash);
         match result {
-            Ok(bytes) => self
-                .shared
-                .pictures
-                .inline
-                .with(|cache| cache.insert(hash, bytes)),
+            Ok(bytes) => {
+                // Whole and with its hash: it goes to the disk as well.
+                self.shared.keep_on_disk(vec![(hash, bytes.clone())]);
+                self.shared
+                    .pictures
+                    .inline
+                    .with(|cache| cache.insert(hash, bytes));
+            }
             Err(StreamFailure::Lost) => {
                 // Nothing is known about the file: it keeps its place.
                 self.inline.wanted.push_front(wanted);

@@ -4,6 +4,7 @@
 use core::net::SocketAddr;
 use core::time::Duration;
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use parties_identity::PublicKey;
@@ -16,6 +17,7 @@ use tokio::sync::watch;
 
 use crate::audio::AudioControl;
 use crate::audio::service::AudioService;
+use crate::cache::{CacheControl, DiskCache, mib};
 use crate::connect::{Connect, ServerRef};
 use crate::error::{ConnectError, EngineError, RequestError};
 use crate::limits::{BULK_TIMEOUT, REQUEST_TIMEOUT};
@@ -67,6 +69,12 @@ pub struct EngineConfig {
     /// The runtime the sessions run on. `None` takes the runtime
     /// [`Engine::with_config`] is called in.
     pub runtime: Option<Handle>,
+    /// The folder of the pictures kept on disk ([`crate::cache`]): the
+    /// profile pictures of others and the attachments that are shown in
+    /// place, so that they are not fetched again by the next run. The
+    /// engine creates it when it first writes, and writes nowhere else.
+    /// `None`, the default, keeps nothing on disk: a bot, a test.
+    pub picture_cache: Option<PathBuf>,
 }
 
 impl Default for EngineConfig {
@@ -79,6 +87,7 @@ impl Default for EngineConfig {
             queries: QueryPolicy::DEFAULT,
             resolver: Resolver::system(),
             runtime: None,
+            picture_cache: None,
         }
     }
 }
@@ -206,6 +215,19 @@ impl Shared {
     /// The picture cache, for a session's handle.
     pub(crate) fn pictures(&self) -> Arc<PictureStore> {
         Arc::clone(&self.pictures)
+    }
+
+    /// The wall clock in seconds since the Unix epoch, as the cache on
+    /// disk records when a file was used.
+    pub(crate) fn unix_seconds(&self) -> u64 {
+        u64::try_from(self.platform.now().unix_millis() / 1000).unwrap_or(0)
+    }
+
+    /// Writes bytes a server sent, which passed their checks, to the cache
+    /// on disk. Nobody waits for it.
+    pub(crate) fn keep_on_disk(&self, files: Vec<(PictureHash, Bytes)>) {
+        self.pictures
+            .keep(&self.runtime, self.unix_seconds(), files);
     }
 
     /// A receiver that turns `true` when the engine is dropped.
@@ -411,6 +433,20 @@ impl Engine {
         // Making the host opens nothing: no device is touched before a
         // caller lists what can be shared or starts a share.
         let video = VideoService::new(platform.video_host());
+        // The pictures on disk: limited to what the client database says.
+        // The folder is read on the blocking pool; until then the cache
+        // answers file by file.
+        let disk = config.picture_cache.clone().map(|dir| {
+            let limit = store.storage_settings().unwrap_or_else(|error| {
+                tracing::warn!(%error, "the storage settings could not be read");
+                Default::default()
+            });
+            let disk = Arc::new(DiskCache::in_folder(dir, mib(limit.picture_cache_mib)));
+            let now = u64::try_from(platform.now().unix_millis() / 1000).unwrap_or(0);
+            let opened = Arc::clone(&disk);
+            drop(runtime.spawn_blocking(move || opened.open(now)));
+            disk
+        });
         Ok(Self {
             shared: Arc::new(Shared {
                 platform,
@@ -423,7 +459,7 @@ impl Engine {
                 shutdown: watch::Sender::new(false),
                 audio,
                 microphone: Mutex::new(Microphone::default()),
-                pictures: Arc::new(PictureStore::new()),
+                pictures: Arc::new(PictureStore::new(disk)),
                 video,
                 queries: QueryService::new(),
             }),
@@ -466,6 +502,15 @@ impl Engine {
     #[must_use]
     pub fn queries(&self) -> QueryControl {
         QueryControl::new(Arc::clone(&self.shared))
+    }
+
+    /// The pictures the engine keeps on disk: how much there is, and the
+    /// control that empties it. An engine that was given no folder for
+    /// them ([`EngineConfig::picture_cache`]) keeps none, and the control
+    /// says so.
+    #[must_use]
+    pub fn picture_cache(&self) -> CacheControl {
+        CacheControl::new(Arc::clone(&self.shared))
     }
 
     /// A reader of the engine's state: the list of sessions, and each
@@ -589,11 +634,14 @@ impl Engine {
     /// connection itself; a pin is replaced only here, by the deliberate
     /// [`Store::repin_party`].
     ///
-    /// Two settings a caller changes here are followed at once: echo
-    /// cancellation and automatic gain of the row "Voice and audio". When
+    /// Three settings a caller changes here are followed at once. Echo
+    /// cancellation and automatic gain of the row "Voice and audio": when
     /// `work` left either of them other than it found it, the engine
     /// brings the audio to what the row says now
-    /// ([`AudioSettings`](crate::AudioSettings)).
+    /// ([`AudioSettings`](crate::AudioSettings)). And the limit of the
+    /// pictures kept on disk (`parties_store::StorageSettings`): when
+    /// `work` changed it, the cache has the new limit, and has removed
+    /// what is over it, by the time this returns.
     pub async fn with_store<R: Send + 'static>(
         &self,
         work: impl FnOnce(&mut Store) -> R + Send + 'static,
@@ -607,16 +655,31 @@ impl Engine {
                         .ok()
                         .map(|voice| (voice.echo_cancellation, voice.automatic_gain))
                 };
-                let before = switches(store);
+                let kept = |store: &Store| {
+                    store
+                        .storage_settings()
+                        .ok()
+                        .map(|storage| storage.picture_cache_mib)
+                };
+                let before = (switches(store), kept(store));
                 let result = work(store);
                 // Still holding the store, so that this and the engine's
                 // own write of the row cannot cross. Only a change is
                 // followed: the row may be behind what the engine was told
                 // and has not written yet.
                 if let Some((echo_cancellation, automatic_gain)) = switches(store)
-                    && before != Some((echo_cancellation, automatic_gain))
+                    && before.0 != Some((echo_cancellation, automatic_gain))
                 {
                     shared.audio.follow_store(echo_cancellation, automatic_gain);
+                }
+                // Still holding the store as well, so that two changes of
+                // the limit reach the cache in the order they were
+                // written. Files are deleted here, on the blocking pool.
+                if let Some(limit) = kept(store)
+                    && before.1 != Some(limit)
+                    && let Some(disk) = &shared.pictures.disk
+                {
+                    disk.set_limit(mib(limit));
                 }
                 result
             })

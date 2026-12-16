@@ -7,8 +7,9 @@ use common::dir;
 use parties_store::settings::{
     AccountSettings, AppSettings, AppearanceSettings, CameraResolution, Chord, CodecChoice,
     FrameRate, HotkeyAction, HotkeyBinding, HotkeySettings, InputMode, Key, Light, Modifiers,
-    PUSH_TO_TALK_RELEASE_RANGE, SENSITIVITY_RANGE, SHARE_BITRATE_RANGE, ShareScale, UpdateChannel,
-    VOLUME_RANGE, VideoSettings, VoiceSettings, defaults,
+    PICTURE_CACHE_RANGE_MIB, PUSH_TO_TALK_RELEASE_RANGE, SENSITIVITY_RANGE, SHARE_BITRATE_RANGE,
+    ShareScale, StorageSettings, UpdateChannel, VOLUME_RANGE, VideoSettings, VoiceSettings,
+    defaults,
 };
 use parties_store::{Settings, Store, StoreError, TextProblem};
 use rusqlite::Connection;
@@ -95,17 +96,21 @@ fn changed() -> Settings {
             backdrop_blur: false,
             show_chat_images: false,
         },
+        storage: StorageSettings {
+            picture_cache_mib: 1024,
+        },
     }
 }
 
 /// How many values each group has: one row each when none is the default.
-const ROWS: [(&str, i64); 6] = [
+const ROWS: [(&str, i64); 7] = [
     ("account", 2),
     ("voice", 12),
     ("video", 8),
     ("hotkeys", 7),
     ("app", 12),
     ("appearance", 3),
+    ("storage", 1),
 ];
 
 fn rows(conn: &Connection, group: &str) -> i64 {
@@ -171,6 +176,9 @@ fn the_defaults_are_the_documented_ones() {
     assert!(settings.appearance.backdrop_blur);
     assert!(settings.appearance.show_chat_images);
 
+    assert_eq!(settings.storage.picture_cache_mib, 256);
+    assert!(PICTURE_CACHE_RANGE_MIB.contains(&defaults::PICTURE_CACHE_MIB));
+
     // The constants are where the defaults come from, and they are inside
     // the ranges.
     assert_eq!(voice.sensitivity_db, defaults::SENSITIVITY_DB);
@@ -195,6 +203,7 @@ fn every_setting_survives_closing_and_opening_the_database() {
     assert_ne!(changed.hotkeys, default.hotkeys);
     assert_ne!(changed.app, default.app);
     assert_ne!(changed.appearance, default.appearance);
+    assert_ne!(changed.storage, default.storage);
 
     let mut store = Store::open(&path).unwrap();
     store.set_settings(&changed).unwrap();
@@ -236,6 +245,7 @@ fn each_group_is_written_by_itself() {
     store.set_hotkey_settings(&changed.hotkeys).unwrap();
     store.set_app_settings(&changed.app).unwrap();
     store.set_appearance_settings(&changed.appearance).unwrap();
+    store.set_storage_settings(&changed.storage).unwrap();
     assert_eq!(store.settings().unwrap(), changed);
 
     // Going back to the defaults, group by group.
@@ -419,6 +429,22 @@ fn a_number_outside_its_range_is_brought_to_the_nearest_bound() {
         };
         store.set_video_settings(&video).unwrap();
         assert_eq!(store.video_settings().unwrap().share_bitrate_kbps, stored);
+    }
+
+    // The limit of the picture cache has a floor and a ceiling.
+    for (asked, stored) in [
+        (0, 64),
+        (63, 64),
+        (64, 64),
+        (512, 512),
+        (4096, 4096),
+        (u32::MAX, 4096),
+    ] {
+        let storage = StorageSettings {
+            picture_cache_mib: asked,
+        };
+        store.set_storage_settings(&storage).unwrap();
+        assert_eq!(store.storage_settings().unwrap().picture_cache_mib, stored);
     }
 }
 

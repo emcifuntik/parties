@@ -53,7 +53,7 @@ const INPUT_BODY: f32 = 320.0;
 const OUTPUT_BODY: f32 = LABEL + LABEL_GAP + FIELD;
 /// How much of a control shows that has nothing to act on: what the window
 /// dims such controls to everywhere.
-const UNAVAILABLE: f32 = 0.45;
+pub(crate) const UNAVAILABLE: f32 = 0.45;
 
 /// The cards of the page, top to bottom.
 pub(crate) fn voice_cards(tokens: &Tokens, model: &ShellModel) -> [Stack; 2] {

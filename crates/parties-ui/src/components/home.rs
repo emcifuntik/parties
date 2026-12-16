@@ -5,6 +5,17 @@
 //! card with the parties and a column of two cards next to it. It is as wide
 //! as the design draws it (1136 px) and centred; a narrower window takes the
 //! width from the list of parties.
+//!
+//! # Many parties
+//!
+//! The card of the parties is as high as its rows, and at least as high as
+//! the two cards beside it. It never grows past the window: once the rows
+//! do not fit under the title any more, the card ends with the last row
+//! that fits whole and the list scrolls inside it, while the title and the
+//! cards beside it stay where they are ([`fit_list`]). So a list that has
+//! not been scrolled never shows half a row, whatever the number of
+//! parties and the height of the window. The page itself scrolls only in a
+//! window too low for the two cards beside the list.
 
 use lurq::{
     app::{component::Component, ctx::Ctx},
@@ -25,7 +36,7 @@ use crate::{
     model::{Avatar, IdentityCard, PartyCard, PartyIcon, PartyLink, RoomPreview, SelfState, View},
     theme::{
         Surface, TextRole, Tokens,
-        metrics::PANEL_GAP,
+        metrics::{PANEL_GAP, TITLE_BAR_HEIGHT},
         tokens::{RADIUS_CHIP, RADIUS_CONTROL},
         typography::{paragraph, text, text_input},
     },
@@ -47,8 +58,18 @@ const IDENTITY_HEIGHT: f32 = 206.0;
 const ADD_PARTY_HEIGHT: f32 = 232.0;
 /// Padding inside the list card, around the rows.
 const LIST_PADDING: f32 = 8.0;
+/// Space between two party rows.
+const ROW_GAP: f32 = 4.0;
 /// Padding inside a party row.
 const ROW_PADDING: f32 = 14.0;
+/// From the header of a connected party's row to its room lines.
+const ROW_SPACING: f32 = 8.0;
+/// From the title bar to the cards: the space above the title, the title
+/// with the line under it, and the space under them.
+const TITLE_TOP_TO_CARDS: f32 = TITLE_TOP + HEADING + HEADING_GAP;
+/// Height of the title and the line under it, and the space under them.
+const HEADING: f32 = 62.0;
+const HEADING_GAP: f32 = 28.0;
 /// Side of a party's tile.
 const TILE: f32 = 44.0;
 /// Width of the state column of a row (dot, state, detail).
@@ -65,6 +86,63 @@ const ROOM_NAME_WIDTH: f32 = 84.0;
 const ROOM_PICTURES_WIDTH: f32 = 88.0;
 /// Side of the user's picture on the identity card.
 const PROFILE_AVATAR: f32 = 52.0;
+
+/// How the list of parties sits in its card.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ListFit {
+    /// Height of the card.
+    pub card: f32,
+    /// Height of the part of the card the rows show in. Rows beyond it
+    /// are reached by scrolling.
+    pub shown: f32,
+}
+
+/// Fits rows of the heights `rows` into a card that has `room` to grow
+/// into (from its top edge to the margin at the bottom of the window),
+/// beside cards that are `side` high together.
+///
+/// - Rows that fit: the card is as high as they are, and at least as high
+///   as the cards beside it, as far as the window has room for that.
+/// - Rows that do not fit: the card shows as many whole rows as fit, one
+///   at least, and ends there. It is still at least as high as the cards
+///   beside it where the window has room; what is left under the last row
+///   is empty then, never half a row.
+pub(crate) fn fit_list(rows: &[f32], room: f32, side: f32) -> ListFit {
+    let padding = 2.0 * LIST_PADDING;
+    let all: f32 = rows.iter().sum::<f32>() + ROW_GAP * rows.len().saturating_sub(1) as f32;
+    // What a list with few rows is stretched to: the cards beside it, or
+    // the window when it is lower than they are.
+    let stretched = side.min(room);
+    if all + padding <= room {
+        return ListFit {
+            card: (all + padding).max(stretched),
+            shown: all,
+        };
+    }
+    // The rows that fit whole, the first one always.
+    let mut shown = rows.first().copied().unwrap_or(0.0);
+    for row in rows.iter().skip(1) {
+        if shown + ROW_GAP + row + padding > room {
+            break;
+        }
+        shown += ROW_GAP + row;
+    }
+    ListFit {
+        card: (shown + padding).max(stretched),
+        shown,
+    }
+}
+
+/// Height of a party row: its header, and under it the room lines of a
+/// party the client is connected to.
+fn row_height(party: &PartyCard) -> f32 {
+    let header = 2.0 * ROW_PADDING + TILE;
+    if party.link.is_connected() && !party.rooms.is_empty() {
+        header + ROW_SPACING + ROOM_LINE * party.rooms.len() as f32
+    } else {
+        header
+    }
+}
 
 pub(crate) struct Home;
 
@@ -84,20 +162,45 @@ impl Component for Home {
             .filter(|party| party.link.is_online())
             .count();
 
-        let mut list = Column::new()
+        // The card of the parties ends inside the window, whatever their
+        // number: the rows that do not fit are scrolled to inside it.
+        let heights: Vec<f32> = parties.iter().map(row_height).collect();
+        let room =
+            ctx.window().logical_height() - TITLE_BAR_HEIGHT - TITLE_TOP_TO_CARDS - PANEL_GAP;
+        let fit = fit_list(
+            &heights,
+            room,
+            IDENTITY_HEIGHT + PANEL_GAP + ADD_PARTY_HEIGHT,
+        );
+        let mut rows = Column::new().width(FILL).spacing(ROW_GAP);
+        for party in &parties {
+            rows = rows.child(party_row(&tokens, &model, party));
+        }
+        // The padding of the card stays where it is while the rows move:
+        // they are cut along a straight line inside the card, not by its
+        // round corners.
+        let list = Column::new()
             .width(FILL)
             .height(FILL)
             .padding(LIST_PADDING)
-            .spacing(4.0);
-        for party in &parties {
-            list = list.child(party_row(&tokens, &model, party));
-        }
+            .child(
+                ScrollVertical::new(rows)
+                    .scrollbar(scrollbar(&tokens))
+                    .id("home-parties-list")
+                    .width(FILL)
+                    .height(fit.shown),
+            );
 
         let cards = Row::new()
             .width(FILL)
             .spacing(PANEL_GAP)
-            .align_items(Alignment::Stretch)
-            .child(glass(&tokens.panel, list).id("home-parties").flex(1.0))
+            .align_items(Alignment::Start)
+            .child(
+                glass(&tokens.panel, list)
+                    .id("home-parties")
+                    .flex(1.0)
+                    .height(fit.card),
+            )
             .child(
                 Column::new()
                     .width(SIDE_WIDTH)
@@ -118,6 +221,7 @@ impl Component for Home {
             .padding_top(TITLE_TOP)
             .child(
                 Column::new()
+                    .height(HEADING)
                     .padding_left(4.0)
                     .spacing(6.0)
                     .child(text(TextRole::Display, tokens.text, "Your parties").id("home-title"))
@@ -130,7 +234,7 @@ impl Component for Home {
                         .id("home-online"),
                     ),
             )
-            .child(Spacer::new().height(28.0))
+            .child(Spacer::new().height(HEADING_GAP))
             .child(cards);
 
         ScrollVertical::new(
@@ -294,8 +398,10 @@ fn party_row(tokens: &Tokens, model: &ShellModel, party: &PartyCard) -> Column {
     let mut row = Column::new()
         .id(format!("party-{}", party.id.0))
         .width(FILL)
+        // As high as the card counts it, whatever the text in it measures.
+        .height(row_height(party))
         .padding(ROW_PADDING)
-        .spacing(8.0)
+        .spacing(ROW_SPACING)
         .child(header);
     if connected && !party.rooms.is_empty() {
         let mut rooms = Column::new()
@@ -626,4 +732,128 @@ fn add_party_card(tokens: &Tokens, model: &ShellModel) -> Stack {
         .id("home-add")
         .width(FILL)
         .height(ADD_PARTY_HEIGHT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The rows of the design: the lit row of the connected party with its
+    /// two rooms, then `more` plain ones.
+    fn rows(more: usize) -> Vec<f32> {
+        let mut rows = vec![136.0];
+        rows.extend(std::iter::repeat_n(72.0, more));
+        rows
+    }
+
+    /// The cards beside the list, as the design draws them.
+    const SIDE: f32 = 450.0;
+
+    #[test]
+    fn rows_that_fit_make_a_card_as_high_as_they_are() {
+        // The four parties of the design, in its window: the rows are 380
+        // high with the padding, and the card is as high as the cards
+        // beside it.
+        assert_eq!(
+            fit_list(&rows(3), 666.0, SIDE),
+            ListFit {
+                card: 450.0,
+                shown: 364.0
+            }
+        );
+        // Seven: higher than the cards beside it, and all of them show.
+        assert_eq!(
+            fit_list(&rows(6), 666.0, SIDE),
+            ListFit {
+                card: 608.0,
+                shown: 592.0
+            }
+        );
+        // No party at all: the card is still there.
+        assert_eq!(
+            fit_list(&[], 666.0, SIDE),
+            ListFit {
+                card: 450.0,
+                shown: 0.0
+            }
+        );
+        // Exactly as high as the window has room for: no row is left out.
+        let exact = fit_list(&rows(6), 608.0, SIDE);
+        assert_eq!((exact.card, exact.shown), (608.0, 592.0));
+    }
+
+    #[test]
+    fn rows_that_do_not_fit_end_with_the_last_whole_one() {
+        // Twelve and forty in the window of the design: seven rows show,
+        // and the card ends under the seventh.
+        for more in [11, 39, 199] {
+            assert_eq!(
+                fit_list(&rows(more), 666.0, SIDE),
+                ListFit {
+                    card: 608.0,
+                    shown: 592.0
+                }
+            );
+        }
+        // One pixel less room than seven rows take: six, and the card
+        // ends under the sixth.
+        assert_eq!(
+            fit_list(&rows(11), 607.0, SIDE),
+            ListFit {
+                card: 532.0,
+                shown: 516.0
+            }
+        );
+        // The smallest window: four whole rows, and the card is as high as
+        // the window has room for, which is less than the cards beside it.
+        assert_eq!(
+            fit_list(&rows(11), 406.0, SIDE),
+            ListFit {
+                card: 406.0,
+                shown: 364.0
+            }
+        );
+        // A first row that alone is higher than the room still shows.
+        let tall = fit_list(&[500.0, 72.0], 300.0, SIDE);
+        assert_eq!(tall.shown, 500.0);
+    }
+
+    #[test]
+    fn the_card_never_shows_half_a_row_and_never_grows_past_its_room() {
+        // Whatever the height of the window and the number of parties.
+        for room in (300..1500).step_by(7) {
+            let room = room as f32;
+            for more in [0, 1, 3, 6, 11, 39] {
+                let rows = rows(more);
+                let fit = fit_list(&rows, room, SIDE);
+                // What shows is the first k rows, whole, with the gaps
+                // between them.
+                let mut whole = 0.0;
+                let mut is_whole = false;
+                for (index, row) in rows.iter().enumerate() {
+                    whole += row + if index > 0 { ROW_GAP } else { 0.0 };
+                    if (whole - fit.shown).abs() < 0.01 {
+                        is_whole = true;
+                    }
+                }
+                assert!(is_whole, "{more} more rows in {room}: {fit:?}");
+                // The rows show inside the card, with its padding around
+                // them.
+                assert!(fit.shown + 2.0 * LIST_PADDING <= fit.card + 0.01);
+                // The card is within its room, unless one row alone is not.
+                assert!(
+                    fit.card <= room + 0.01 || fit.shown == rows[0],
+                    "{more} more rows in {room}: {fit:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_row_is_as_high_as_its_header_and_its_room_lines() {
+        let state = crate::fixtures::glass_home(&crate::fixtures::Pictures::none());
+        let heights: Vec<f32> = state.home.parties.iter().map(row_height).collect();
+        // The connected party lists two rooms; the others are one line.
+        assert_eq!(heights, [136.0, 72.0, 72.0, 72.0]);
+    }
 }

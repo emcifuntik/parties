@@ -217,6 +217,23 @@
 //!   ([`limits::MAX_REVEALED_IMAGES`]) and in no database. The engine
 //!   knows nothing of the switch: it fetches a file when it is asked for.
 //!   The switch works at once, both ways, on the chat on show.
+//! - **What was fetched is kept on disk, and the Storage page bounds and
+//!   empties it.** The engine keeps the files of the images, and the
+//!   profile pictures of members, in a folder its host names
+//!   (`parties_core::cache`), so the next run of the client fetches
+//!   neither again; the small copies the window makes are not kept and
+//!   are made anew, off the window's thread. The page shows the limit,
+//!   which is a row of the client database
+//!   (`storage.picture_cache_mib`, chosen from the list
+//!   `PictureCacheLimit`) that the engine follows by itself, and what is
+//!   kept right now, which every turn reads from the engine
+//!   ([`source::Sources::kept`]): two numbers the engine holds in memory.
+//!   A change of them starts a turn only while the page is in view
+//!   ([`route::kept_in_view`]). "Clear"
+//!   ([`Command::ClearPictureCache`](crate::Command)) removes every file
+//!   and makes the engine forget what it holds of them; the copies the
+//!   window draws at that moment are its own and stay until they are no
+//!   longer on show.
 //! - **An attached image shows itself in its chip.** The driver makes a
 //!   small copy of an image the user attaches, from the file on this
 //!   device, with the bounds of the picture of a message
@@ -451,6 +468,7 @@
 //! | `ProfileCard::volume`, `ProfileCard::muted_for_me` in the next run | Set of the engine and heard at once; a new session starts from the default | A row in the client database |
 //! | `TestMicrophone`, `TestOutput` | Nothing | A loopback of the microphone and a test sound in the engine |
 //! | The list `NotificationSound` | Does not open | Sounds the engine knows by name |
+//! | `StorageSettings` with an engine that was given no folder for pictures (`EngineConfig::picture_cache`) | "Pictures are not kept on this computer"; the list `PictureCacheLimit` does not open, and `ClearPictureCache` does nothing | Nothing in the window: the host names the folder, and the desktop client does |
 //! | `VideoSettings::camera`, `camera_preview`; `SetCameraPreview`; the list `Camera` | The stored name or "System default", kept in the view state only; does not open. The camera of a share is chosen in the share dialog | A camera chosen ahead of a share, and its preview outside a room, in the engine |
 //! | `VideoSettings::encoder` while nothing is shared | Empty. While a share runs it names its encoder: "OpenH264, software" | An encoder the engine looks for before one is needed |
 //! | `hotkeys`; `CaptureHotkey`, `CancelHotkeyCapture`, `SetHotkey`, `ResetHotkeys` | Kept in the view state only: not read from or written to the client database. A shell that keeps chords sees these commands ([`LiveOptions::observe`]) and sends `SetHotkey` with the text of a chord it captured or read | Nothing in the window: the database keeps chords, the window shows text, and the shell stands between them |
@@ -696,6 +714,7 @@ impl LiveCore {
             // Nothing was asked yet: the first turn tells the engine
             // whether Home is on show.
             reach: std::collections::BTreeMap::new(),
+            kept: engine.picture_cache().usage(),
         };
         let first = project(&sources, &view, platform.now().unix_millis());
         let (effects, queue) = mpsc::channel(EFFECT_QUEUE_CAPACITY);
@@ -727,6 +746,7 @@ impl LiveCore {
             tokio::spawn(driver::keep_pictures(Arc::clone(&shared), model.clone())),
             tokio::spawn(driver::keep_previews(Arc::clone(&shared))),
             tokio::spawn(driver::follow_queries(Arc::clone(&shared), model.clone())),
+            tokio::spawn(driver::follow_kept(Arc::clone(&shared), model.clone())),
             tokio::spawn(driver::keep_lookup(Arc::clone(&shared), model.clone())),
         ];
         // The composer's text is the toolkit's: it changes without a

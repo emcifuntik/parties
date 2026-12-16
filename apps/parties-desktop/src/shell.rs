@@ -118,7 +118,9 @@ pub struct Setup {
     /// Whether this client may write the autostart entry and the link
     /// handler ([`policy::may_register`]).
     pub may_register: bool,
-    /// The configuration of the engine.
+    /// The configuration of the engine. Where it names no folder for the
+    /// pictures kept on disk, they go to the data directory
+    /// ([`DataDir::picture_cache`]).
     pub engine: EngineConfig,
     /// Where a database of the 1.x client is looked for on a first run.
     pub v1_candidates: Vec<PathBuf>,
@@ -936,7 +938,13 @@ impl Shell {
             setup.audio.clone(),
             setup.video.clone(),
         ));
-        let engine = Engine::with_config(Arc::clone(&platform), store, setup.engine.clone())?;
+        // The pictures the engine keeps on disk live in the data directory,
+        // unless whoever set the engine up named another folder.
+        let mut engine_config = setup.engine.clone();
+        engine_config
+            .picture_cache
+            .get_or_insert_with(|| setup.data.picture_cache());
+        let engine = Engine::with_config(Arc::clone(&platform), store, engine_config)?;
         let audio = engine.audio();
         let state = engine.state();
 

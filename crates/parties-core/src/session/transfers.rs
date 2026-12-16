@@ -31,7 +31,7 @@ use crate::limits::{
     MAX_ACTIVE_DOWNLOADS, MAX_ACTIVE_UPLOADS, MAX_FINISHED_DOWNLOADS, MAX_QUEUED_DOWNLOADS,
     MAX_UPLOADS,
 };
-use crate::pictures::PictureError;
+use crate::pictures::{PictureError, PictureHash};
 use crate::state::{Change, Row};
 use crate::transfer::worker::{self, Hashed, StreamFailure, Token, Wanted, WantedInline};
 use crate::transfer::{
@@ -94,6 +94,14 @@ pub(super) enum WorkerOutput {
     Picture {
         reply: Option<oneshot::Sender<Result<(), PictureError>>>,
         result: Result<(), PictureError>,
+    },
+    /// A look at the disk for profile pictures ended: what it found, by
+    /// hash.
+    KeptPictures { found: Vec<(PictureHash, Bytes)> },
+    /// A look at the disk for an attachment that is shown in place ended.
+    KeptInline {
+        wanted: WantedInline,
+        found: Option<Bytes>,
     },
     /// A helper that has nothing to report.
     Quiet,
@@ -758,6 +766,8 @@ impl SessionTask {
             WorkerOutput::Quiet => {}
             WorkerOutput::Picture { reply, result } => self.picture_sent(reply, result),
             WorkerOutput::Inline { wanted, result } => self.inline_fetched(wanted, result),
+            WorkerOutput::KeptPictures { found } => self.pictures_looked(found),
+            WorkerOutput::KeptInline { wanted, found } => self.inline_looked(wanted, found),
             WorkerOutput::Cancelled { id } => {
                 if self
                     .transfers

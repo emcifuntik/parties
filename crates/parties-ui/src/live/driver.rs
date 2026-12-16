@@ -140,10 +140,10 @@ use super::picture;
 use super::preview;
 use super::project::{NoteBasis, note_basis, project, stream_source};
 use super::route::{
-    StreamWish, audio_changed, chat_changed, chat_upkeep, full_screen, join_upkeep, meter_effect,
-    route, sessions_changed, settings_changed, settle, shown_streams, slider_settings,
-    stats_in_view, stream_upkeep, stream_wish, wanted_chat, wanted_lookup, wanted_previews,
-    watch_effect, watch_steps, write_through,
+    StreamWish, audio_changed, chat_changed, chat_upkeep, full_screen, join_upkeep, kept_in_view,
+    meter_effect, route, sessions_changed, settings_changed, settle, shown_streams,
+    slider_settings, stats_in_view, stream_upkeep, stream_wish, wanted_chat, wanted_lookup,
+    wanted_previews, watch_effect, watch_steps, write_through,
 };
 use super::source::{
     AudioData, ClientData, Pictures, Previews, SessionKey, SessionRead, SessionSource, Sources,
@@ -436,6 +436,9 @@ pub(super) struct Shared {
     /// Whether the statistics of the video are on show: a new sample of
     /// them starts a turn only then.
     stats_shown: AtomicBool,
+    /// Whether what the engine keeps on disk is on show (the Storage
+    /// page): a change of it starts a turn only then.
+    kept_shown: AtomicBool,
     /// When the freezes of the watched streams were counted.
     freezes: Mutex<FreezeBook>,
     /// What the notes of each session's shares were last made from (a
@@ -523,6 +526,7 @@ impl Shared {
             stream_asked: watch::Sender::new(Asked::default()),
             streams_shown: watch::Sender::new(Vec::new()),
             stats_shown: AtomicBool::new(false),
+            kept_shown: AtomicBool::new(false),
             freezes: Mutex::default(),
             held: Mutex::default(),
             undecodable: Mutex::default(),
@@ -726,6 +730,14 @@ impl Shared {
         };
         write_through(&mut core.sources, &asked);
         effects.extend(asked);
+        // What the engine keeps on disk: read by every turn, which costs
+        // two looks at numbers in memory, and never the disk. A change of
+        // it starts a turn of its own only while its page is in view.
+        if let Some(engine) = self.engine() {
+            core.sources.kept = engine.picture_cache().usage();
+        }
+        self.kept_shown
+            .store(kept_in_view(&core.view), Ordering::Release);
         // A share that runs follows the page it was started from.
         effects.extend(settings_changed(&video_before, &core.sources));
         // The chat on show: what the window remembers of it, how far the
@@ -1979,6 +1991,10 @@ impl Shared {
                         store.set_video_settings(&settings.video)?;
                         store.set_app_settings(&settings.app)?;
                         store.set_appearance_settings(&settings.appearance)?;
+                        // The engine follows this row: when the limit of
+                        // the pictures on disk went down, what is over it
+                        // is gone by the time the write returns.
+                        store.set_storage_settings(&settings.storage)?;
                         // The row of the Voice and audio page is the
                         // engine's to write: the devices, the input mode,
                         // the sensitivity, noise suppression, the output
@@ -2248,6 +2264,15 @@ impl Shared {
             // parties while somebody looks, and stops when nobody does.
             Effect::WatchParties(watching) => {
                 engine.queries().set_watching(watching);
+                None
+            }
+            // The files are gone when this returns, and the engine has
+            // forgotten what it held of them in memory. What the window
+            // draws right now stays on show: it is the window's copy.
+            // Nothing is said: the page shows that nothing is kept.
+            Effect::ClearPictures => {
+                engine.picture_cache().clear().await;
+                self.background(model, Input::Refresh);
                 None
             }
             Effect::StopShare { session, kind } => {
@@ -2628,6 +2653,35 @@ pub(super) async fn keep_lookup(shared: Arc<Shared>, model: ShellModel) {
                 }
             }
             () = shared.address_changed.notified() => {}
+        }
+    }
+}
+
+/// Follows what the engine keeps of pictures on disk: a turn reads it
+/// when it changed, and only while the page that shows it is in view. An
+/// engine that keeps nothing on disk has nothing to follow.
+pub(super) async fn follow_kept(shared: Arc<Shared>, model: ShellModel) {
+    let Some(mut kept) = shared
+        .engine()
+        .and_then(|engine| engine.picture_cache().watch())
+    else {
+        return;
+    };
+    let mut stopped = shared.stopped();
+    loop {
+        if *stopped.borrow() {
+            break;
+        }
+        tokio::select! {
+            _ = stopped.changed() => break,
+            changed = kept.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+                if shared.kept_shown.load(Ordering::Acquire) {
+                    shared.background(&model, Input::Refresh);
+                }
+            }
         }
     }
 }

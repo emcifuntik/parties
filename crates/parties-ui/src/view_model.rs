@@ -22,9 +22,9 @@ use crate::{
         Hotkeys, IdentityCard, JoinDialog, KeyDialog, Keys, ListField, MemberList, MentionPicker,
         Onboarding, OpenList, PartyAdmin, PartyCard, PartyHeader, PartySettingsPage, PictureCrop,
         Profile, ProfileCard, Prompt, Reconnecting, ReplyDraft, RestoreIdentity, SelfState,
-        SettingsPage, SharePicker, ShellState, StreamSource, StreamView, Switcher, TextChannel,
-        Toast, TrustDialog, UpdateNotice, Upload, UserId, VideoSettings, View, VoiceBlockMenu,
-        VoiceRoom, VoiceSettings,
+        SettingsPage, SharePicker, ShellState, StorageSettings, StreamSource, StreamView, Switcher,
+        TextChannel, Toast, TrustDialog, UpdateNotice, Upload, UserId, VideoSettings, View,
+        VoiceBlockMenu, VoiceRoom, VoiceSettings,
     },
     theme::LightId,
 };
@@ -69,6 +69,7 @@ struct Signals {
     keys: Signal<Keys>,
     hotkeys: Signal<Hotkeys>,
     app: Signal<AppSettings>,
+    storage: Signal<StorageSettings>,
     party: Signal<PartyHeader>,
     party_settings: Signal<Option<PartySettingsPage>>,
     /// The party's settings; the name and the description are stale here,
@@ -468,6 +469,7 @@ impl ShellModel {
             keys: Signal::new(state.keys),
             hotkeys: Signal::new(state.hotkeys),
             app: Signal::new(state.app),
+            storage: Signal::new(state.storage),
             party: Signal::new(state.party),
             party_settings: Signal::new(state.party_settings),
             admin_texts: AdminTexts::of(&state.party_admin).map(Signal::new),
@@ -607,6 +609,7 @@ impl ShellModel {
             keys: signals.keys.get_untracked(),
             hotkeys: signals.hotkeys.get_untracked(),
             app: signals.app.get_untracked(),
+            storage: signals.storage.get_untracked(),
             party: signals.party.get_untracked(),
             party_settings: signals.party_settings.get_untracked(),
             party_admin: admin_now(
@@ -715,6 +718,7 @@ impl ShellModel {
         set_if_changed(&signals.keys, state.keys);
         set_if_changed(&signals.hotkeys, state.hotkeys);
         set_if_changed(&signals.app, state.app);
+        set_if_changed(&signals.storage, state.storage);
         set_if_changed(&signals.party, state.party);
         set_if_changed(&signals.party_settings, state.party_settings);
         signals
@@ -1092,6 +1096,11 @@ impl ShellModel {
     /// What the App and notifications page shows.
     pub fn app(&self) -> AppSettings {
         self.inner.signals.app.get()
+    }
+
+    /// What the Storage page shows.
+    pub fn storage(&self) -> StorageSettings {
+        self.inner.signals.storage.get()
     }
 
     /// The stored dialog with the texts its inputs hold. A refusal belongs
@@ -1587,6 +1596,7 @@ impl ShellModel {
         set_if_changed(&signals.keys, state.keys);
         set_if_changed(&signals.hotkeys, state.hotkeys);
         set_if_changed(&signals.app, state.app);
+        set_if_changed(&signals.storage, state.storage);
         set_if_changed(&signals.party, state.party);
         set_if_changed(&signals.party_settings, state.party_settings);
         set_if_changed(&signals.party_admin, state.party_admin);

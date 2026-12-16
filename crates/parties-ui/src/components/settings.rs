@@ -5,7 +5,10 @@
 //! under the title bar and runs to the bottom edge of the window. This file
 //! has the Appearance page (the light, the glass, and how a chat shows its
 //! images) and what every page is built from (the card, the switch); the
-//! other pages are in the `settings_*` modules next to it.
+//! other pages are in the `settings_*` modules next to it: the last of
+//! them, Storage, is where the pictures kept on this computer are bounded
+//! and removed (neither App and notifications nor Appearance has room for
+//! one more setting at the height the design is drawn at).
 
 use lurq::{
     app::{component::Component, ctx::Ctx},
@@ -19,6 +22,7 @@ use super::{
     settings_account::{keys_cards, profile_cards},
     settings_app::app_cards,
     settings_hotkeys::hotkeys_card,
+    settings_storage::storage_cards,
     settings_video::video_cards,
     settings_voice::voice_cards,
     surface::{FILL, glass, scrollbar, surfaced},
@@ -129,6 +133,11 @@ impl Component for Settings {
                     content = content.child(card);
                 }
             }
+            SettingsPage::Storage => {
+                for card in storage_cards(&tokens, &model) {
+                    content = content.child(card);
+                }
+            }
         }
 
         // The navigation ends above the window edge like every side panel;
@@ -162,6 +171,7 @@ const fn page_icon(page: SettingsPage) -> Icon {
         SettingsPage::Hotkeys => Icon::Keyboard,
         SettingsPage::AppAndNotifications => Icon::Bell,
         SettingsPage::Appearance => Icon::Palette,
+        SettingsPage::Storage => Icon::Storage,
     }
 }
 
@@ -182,6 +192,9 @@ const fn summary(page: SettingsPage) -> &'static str {
         SettingsPage::Profile => "Your picture and name. They follow you to every party you join.",
         SettingsPage::Keys => {
             "Your identity is a key, not a password. Manage the keys that sign you in."
+        }
+        SettingsPage::Storage => {
+            "What Parties keeps on this computer, and how much room it may take."
         }
     }
 }

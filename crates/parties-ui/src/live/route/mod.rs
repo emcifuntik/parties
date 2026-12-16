@@ -47,7 +47,8 @@ use crate::model::{
     CreateChannel, CreateIdentity, InputMode, JoinDialog, JoinServer, KeyDialog, KeyHome,
     KeyProblem, ListField, Nickname, NicknameOf, Onboarding, PHRASE_WORDS, PartyId,
     PartySettingsPage, PictureCrop, Presence, Prompt, RenameChannel, RestoreIdentity,
-    RestoreMethod, RoomId, TrustDialog, TrustKind, UpdateChannel, View, VoiceBlockMenu,
+    RestoreMethod, RoomId, SettingsPage, TrustDialog, TrustKind, UpdateChannel, View,
+    VoiceBlockMenu,
 };
 
 /// The first step of the first run. The key lives on this device: the
@@ -274,6 +275,14 @@ pub fn slider_settings(sources: &Sources, view: &ViewState, owned: &Owned) -> Ve
         }
     }));
     effects
+}
+
+/// Whether what the engine keeps on disk is in view: the Storage page is.
+/// A change of it starts a turn only then.
+pub fn kept_in_view(view: &ViewState) -> bool {
+    view.onboarding.is_none()
+        && view.view == View::Settings
+        && view.settings_page == SettingsPage::Storage
 }
 
 /// The input meter runs while the Voice and audio page is in view. `was`
@@ -1353,6 +1362,11 @@ pub fn route(
             view.settings_page = page;
             Vec::new()
         }
+        // Only where something is kept: the button is deaf otherwise.
+        Command::ClearPictureCache => match sources.kept {
+            Some(kept) if kept.files > 0 => vec![Effect::ClearPictures],
+            _ => Vec::new(),
+        },
         Command::CommitDisplayName => {
             let name = view.display_name.trim().to_owned();
             if name.is_empty() {
@@ -1616,6 +1630,8 @@ pub fn route(
 
 #[cfg(test)]
 mod chat_tests;
+#[cfg(test)]
+mod kept_tests;
 #[cfg(test)]
 mod lookup_tests;
 #[cfg(test)]

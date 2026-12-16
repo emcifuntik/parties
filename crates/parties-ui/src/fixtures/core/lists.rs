@@ -1,7 +1,9 @@
 //! The lists behind the fields: what each one offers on the machine and in
 //! the party of the design, and where a choice goes.
 
-use crate::model::{JoinPolicy, ListField, OpenList, Prompt, RoleId, RoleKind, ShellState};
+use crate::model::{
+    JoinPolicy, ListField, OpenList, Prompt, RoleId, RoleKind, ShellState, StorageSettings,
+};
 
 const FRAME_RATES: &[&str] = &["15 fps", "30 fps", "60 fps"];
 const CODE_LIFETIMES: &[&str] = &["1 hour", "24 hours", "7 days", "30 days"];
@@ -90,6 +92,10 @@ fn choices(state: &ShellState, field: ListField) -> Vec<String> {
         ListField::NotificationSound => owned(&["Soft chime", "Knock", "Pop", "None"]),
         // The one language there is until the interface is translated.
         ListField::Language => owned(&["English"]),
+        ListField::PictureCacheLimit => StorageSettings::LIMITS_MIB
+            .into_iter()
+            .map(StorageSettings::limit_label)
+            .collect(),
         ListField::JoinPolicy => JOIN_POLICIES
             .iter()
             .map(|policy| policy.label().to_owned())
@@ -139,6 +145,7 @@ fn current(state: &ShellState, field: ListField) -> Option<String> {
         ListField::ShareFrameRate => state.video.share_frame_rate.clone(),
         ListField::NotificationSound => state.app.notification_sound.clone(),
         ListField::Language => state.app.language.clone(),
+        ListField::PictureCacheLimit => state.storage.picture_limit.clone(),
         ListField::JoinPolicy => admin.join_policy.label().to_owned(),
         ListField::DefaultChannel => admin.default_channel.clone(),
         ListField::ChannelBitrate => admin.channels.bitrate.clone(),
@@ -175,6 +182,7 @@ fn set(state: &mut ShellState, field: ListField, index: usize, label: String) {
         ListField::ShareFrameRate => state.video.share_frame_rate = label,
         ListField::NotificationSound => state.app.notification_sound = label,
         ListField::Language => state.app.language = label,
+        ListField::PictureCacheLimit => state.storage.picture_limit = label,
         ListField::JoinPolicy => {
             if let Some(policy) = JOIN_POLICIES.get(index) {
                 admin.join_policy = *policy;

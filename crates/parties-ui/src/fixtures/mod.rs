@@ -25,9 +25,10 @@ use crate::{
         PartyTab, Picture, PictureCrop, Presence, Profile, Reaction, ReactionKind, Reconnecting,
         ReplyReference, RestoreIdentity, RestoreMethod, RoomActivity, RoomId, RoomMember,
         RoomPreview, RoomRef, RoomStream, SelfState, SettingsPage, ShareKind, SharePicker,
-        ShareSource, ShellState, StreamSource, StreamStats, StreamView, Streams, Switcher,
-        SystemLine, SystemPart, TextChannel, Toast, ToastKind, Transfer, TrustDialog, TrustKind,
-        UpdateChannel, UpdateNotice, UserId, VideoSettings, View, VoiceRoom, VoiceSettings,
+        ShareSource, ShellState, StorageSettings, StreamSource, StreamStats, StreamView, Streams,
+        Switcher, SystemLine, SystemPart, TextChannel, Toast, ToastKind, Transfer, TrustDialog,
+        TrustKind, UpdateChannel, UpdateNotice, UserId, VideoSettings, View, VoiceRoom,
+        VoiceSettings,
     },
     theme::LightId,
 };
@@ -293,6 +294,12 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
             language: "English".to_owned(),
             build: "Parties 0.8.0 \u{b7} protocol 2.0".to_owned(),
         },
+        storage: StorageSettings {
+            picture_limit: StorageSettings::limit_label(256),
+            pictures_kept: "38.2 MB in 412 pictures".to_owned(),
+            can_clear: true,
+            keeps_pictures: true,
+        },
         party: PartyHeader {
             name: "Night Shift".to_owned(),
             icon: PartyIcon::Moon,
@@ -445,6 +452,67 @@ pub fn glass_home(pictures: &Pictures) -> ShellState {
     state.update = Some(UpdateNotice {
         version: "0.8.0".to_owned(),
     });
+    state
+}
+
+/// Home with `count` saved parties: the four of the design first, then as
+/// many more as it takes, in every state a party can be in. Fewer than
+/// four keeps the first ones. The switcher of the title bar keeps the
+/// four of the design: this is for the list of Home.
+pub fn glass_home_with(pictures: &Pictures, count: usize) -> ShellState {
+    const NAMES: [&str; 8] = [
+        "Tabletop Thursday",
+        "Raid Night",
+        "Study Hall",
+        "Synth Lab",
+        "Chess Club",
+        "Film Crew",
+        "Trail Runners",
+        "Pixel Forge",
+    ];
+    const ICONS: [PartyIcon; 4] = [
+        PartyIcon::Server,
+        PartyIcon::Film,
+        PartyIcon::Shield,
+        PartyIcon::Moon,
+    ];
+    let mut state = glass_home(pictures);
+    state.home.parties.truncate(count);
+    let mut id = 100;
+    while state.home.parties.len() < count {
+        let at = state.home.parties.len();
+        // A second round of the names is told apart by a number.
+        let name = match at / NAMES.len() {
+            0 => NAMES[at % NAMES.len()].to_owned(),
+            round => format!("{} {}", NAMES[at % NAMES.len()], round + 1),
+        };
+        let link = match at % 4 {
+            0 => PartyLink::Reachable {
+                online: Some(u32::try_from(at).unwrap_or(0) % 9 + 1),
+                capacity: 16,
+                latency_ms: 20 + u32::try_from(at).unwrap_or(0) * 3 % 80,
+            },
+            1 => PartyLink::Offline {
+                last_seen: format!("{} days ago", at % 6 + 2),
+            },
+            2 => PartyLink::Reachable {
+                online: None,
+                capacity: 0,
+                latency_ms: 35,
+            },
+            _ => PartyLink::Reconnecting { attempt: 2 },
+        };
+        let mut card = party_card(
+            PartyId(id),
+            &name,
+            ICONS[at % ICONS.len()],
+            &format!("party-{id}.example.org:7800"),
+            link,
+        );
+        card.locked = at.is_multiple_of(3);
+        state.home.parties.push(card);
+        id += 1;
+    }
     state
 }
 

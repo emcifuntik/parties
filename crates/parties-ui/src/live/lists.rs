@@ -24,7 +24,7 @@ use super::source::{PartyData, Sources};
 use super::view::ViewState;
 use crate::model::{
     AdminChannel, CodecChoice, JoinPolicy, ListField, NewJoinCode, OpenList, Prompt, Role,
-    RoleKind, ShareKind,
+    RoleKind, ShareKind, StorageSettings,
 };
 
 /// How many people a voice room can be limited to, as the lists offer it.
@@ -275,6 +275,16 @@ pub fn listed(field: ListField, sources: &Sources, view: &ViewState) -> Option<L
             frame_rate_label(settings.video.share_frame_rate),
         ),
         ListField::Language => of([LANGUAGE], LANGUAGE),
+        // A client that keeps no pictures on disk has no limit to choose.
+        ListField::PictureCacheLimit => {
+            sources.kept?;
+            of(
+                StorageSettings::LIMITS_MIB
+                    .into_iter()
+                    .map(StorageSettings::limit_label),
+                StorageSettings::limit_label(settings.storage.picture_cache_mib),
+            )
+        }
 
         ListField::JoinPolicy => {
             let now = v2::JoinPolicy::try_from(party?.settings.join_policy).ok();
@@ -467,6 +477,13 @@ pub fn choose(view: &mut ViewState, sources: &Sources, index: usize) -> Vec<Effe
         // The language tag of the one language there is.
         ListField::Language => save(sources, |settings| {
             settings.app.language = Some("en".to_owned());
+        }),
+        // The engine follows the row: a lower limit removes at once what
+        // is over it.
+        ListField::PictureCacheLimit => save(sources, |settings| {
+            if let Some(limit) = StorageSettings::LIMITS_MIB.get(index) {
+                settings.storage.picture_cache_mib = *limit;
+            }
         }),
         ListField::JoinPolicy => match JOIN_POLICIES.get(index) {
             Some((_, wire)) => update("change who can join", &|update| {

@@ -32,7 +32,7 @@ use crate::{
 const ROW: f32 = 36.0;
 /// Height of a setting whose control is a list or a pair of choices, and
 /// the size of such a control.
-const TALL_ROW: f32 = 44.0;
+pub(crate) const TALL_ROW: f32 = 44.0;
 const LIST_WIDTH: f32 = 200.0;
 const CHOICE_WIDTH: f32 = 104.0;
 /// Height of the line under the settings of "Updates".
@@ -41,7 +41,7 @@ const FOOTNOTE: f32 = 16.0;
 const DIVIDER_GAP: (f32, f32) = (15.0, 16.0);
 
 /// One setting of a card and its height.
-type Setting = (Element, f32);
+pub(crate) type Setting = (Element, f32);
 
 /// The cards of the page, in two columns.
 pub(crate) fn app_cards(tokens: &Tokens, model: &ShellModel) -> Row {
@@ -74,6 +74,16 @@ pub(crate) fn app_cards(tokens: &Tokens, model: &ShellModel) -> Row {
 
 /// A card that is a list of settings with a hairline between them.
 fn settings_card(tokens: &Tokens, id: &'static str, title: &str, settings: Vec<Setting>) -> Stack {
+    described_settings_card(tokens, id, (title, None), settings)
+}
+
+/// The same, with a line under its title that says what the card is about.
+pub(crate) fn described_settings_card(
+    tokens: &Tokens,
+    id: &'static str,
+    (title, hint): (&str, Option<&str>),
+    settings: Vec<Setting>,
+) -> Stack {
     let mut list = Column::new().width(FILL);
     let mut height = 0.0;
     for (index, (setting, setting_height)) in settings.into_iter().enumerate() {
@@ -87,12 +97,12 @@ fn settings_card(tokens: &Tokens, id: &'static str, title: &str, settings: Vec<S
         list = list.child(setting);
         height += setting_height;
     }
-    card(tokens, id, title, None, None, height, list)
+    card(tokens, id, title, hint, None, height, list)
 }
 
 /// A setting: its name and a line about it, and `control` at the end.
 /// `hint_role` is the role of the line: a caption, or code for a version.
-fn setting(
+pub(crate) fn setting(
     tokens: &Tokens,
     (title, hint): (&str, &str),
     hint_role: TextRole,

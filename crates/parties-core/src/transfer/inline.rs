@@ -28,7 +28,13 @@
 //! - **Budget.** The cache holds at most
 //!   [`INLINE_CACHE_BYTES`](crate::limits::INLINE_CACHE_BYTES) in at most
 //!   [`MAX_CACHED_INLINE`](crate::limits::MAX_CACHED_INLINE) files; what was
-//!   asked for longest ago goes first. It is in memory only.
+//!   asked for longest ago goes first. It is in memory.
+//! - **On disk.** Behind it is the cache on disk of the engine
+//!   ([`crate::cache`]), when the host gave it a folder: a file memory
+//!   does not hold is looked for there before the server is asked, and a
+//!   file the server sent is written there. What the disk hands out has
+//!   the hash of the record, and is taken only when it is as long as the
+//!   record says.
 //! - **Cost.** A fetch runs on one of the four file streams of the
 //!   connection, at most
 //!   [`MAX_ACTIVE_INLINE_FETCHES`](crate::limits::MAX_ACTIVE_INLINE_FETCHES)
@@ -180,6 +186,13 @@ impl InlineCache {
     /// How many bytes of files the cache holds.
     pub(crate) const fn bytes(&self) -> usize {
         self.bytes
+    }
+
+    /// Forgets every file. What did not come is still not asked for again
+    /// before its time.
+    pub(crate) fn clear(&mut self) {
+        self.rows.clear();
+        self.bytes = 0;
     }
 }
 

@@ -8,6 +8,7 @@
 //! | [`HotkeySettings`] | Hotkeys | `hotkeys.*` |
 //! | [`AppSettings`] | App and notifications | `app.*` |
 //! | [`AppearanceSettings`] | Appearance | `appearance.*` |
+//! | [`StorageSettings`] | Storage | `storage.*` |
 //!
 //! The pages also show things that are not settings and are stored
 //! elsewhere or not at all: the picture ([`crate::picture`]), the name in
@@ -100,6 +101,15 @@ pub const PUSH_TO_TALK_RELEASE_RANGE: RangeInclusive<u16> = 0..=1000;
 
 /// The range of the average bitrate of a screen share, in kbit/s.
 pub const SHARE_BITRATE_RANGE: RangeInclusive<u32> = 500..=20_000;
+
+/// The range of the limit of the picture cache on disk, in mebibytes.
+///
+/// The floor is twice what the engine holds of such pictures in memory
+/// (eight of the longest images a chat shows in place): a cache on disk
+/// that held less than memory does would save no fetch. The ceiling keeps
+/// a setting that was written wrong from filling a disk: at the size of a
+/// usual screenshot it is some ten thousand images.
+pub const PICTURE_CACHE_RANGE_MIB: RangeInclusive<u32> = 64..=4096;
 
 choice! {
     /// How the microphone is opened.
@@ -528,6 +538,36 @@ impl Group for AppearanceSettings {
     }
 }
 
+/// What the Storage page edits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StorageSettings {
+    /// The most the pictures kept on disk may take (the profile pictures
+    /// of others and the images of chats), in mebibytes
+    /// ([`PICTURE_CACHE_RANGE_MIB`]). What was used longest ago goes
+    /// first.
+    pub picture_cache_mib: u32,
+}
+
+impl Default for StorageSettings {
+    fn default() -> Self {
+        Self {
+            picture_cache_mib: defaults::PICTURE_CACHE_MIB,
+        }
+    }
+}
+
+impl Group for StorageSettings {
+    const PREFIX: &'static str = "storage";
+
+    fn fields(&mut self, access: &mut Access<'_>) {
+        access.int(
+            "picture_cache_mib",
+            &mut self.picture_cache_mib,
+            PICTURE_CACHE_RANGE_MIB,
+        );
+    }
+}
+
 /// Every group of settings.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
@@ -543,6 +583,8 @@ pub struct Settings {
     pub app: AppSettings,
     /// Appearance.
     pub appearance: AppearanceSettings,
+    /// Storage.
+    pub storage: StorageSettings,
 }
 
 /// Declares the two methods of [`Store`] that read and write one group.
@@ -583,6 +625,7 @@ group_methods! {
     "the Hotkeys page": hotkey_settings, set_hotkey_settings => HotkeySettings;
     "the App and notifications page": app_settings, set_app_settings => AppSettings;
     "the Appearance page": appearance_settings, set_appearance_settings => AppearanceSettings;
+    "the Storage page": storage_settings, set_storage_settings => StorageSettings;
 }
 
 impl Store {
@@ -615,7 +658,8 @@ pub(crate) fn save_all(conn: &rusqlite::Connection, settings: &Settings) -> Resu
     access::save(conn, &settings.video)?;
     access::save(conn, &settings.hotkeys)?;
     access::save(conn, &settings.app)?;
-    access::save(conn, &settings.appearance)
+    access::save(conn, &settings.appearance)?;
+    access::save(conn, &settings.storage)
 }
 
 /// Reads every group. For use inside a transaction.
@@ -627,5 +671,6 @@ pub(crate) fn load_all(conn: &rusqlite::Connection) -> Result<Settings, StoreErr
         hotkeys: access::load(conn)?,
         app: access::load(conn)?,
         appearance: access::load(conn)?,
+        storage: access::load(conn)?,
     })
 }

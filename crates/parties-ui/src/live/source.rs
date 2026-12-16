@@ -33,8 +33,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use parties_core::{
-    AudioSettings, AudioState, Chat, ChatMessage, ConnectionState, DeviceState, EngineState,
-    MessageKey, PictureHash, QueryState, Reach, SessionState, SessionSummary, Share,
+    AudioSettings, AudioState, CacheUsage, Chat, ChatMessage, ConnectionState, DeviceState,
+    EngineState, MessageKey, PictureHash, QueryState, Reach, SessionState, SessionSummary, Share,
     ShareKind as VideoKind, Table, Transfer, TransferKind, TransferStatus, UserAudio,
     VideoDiagnostics, VideoStream, VoiceIntent,
 };
@@ -227,6 +227,9 @@ pub struct Sources {
     /// known any more, has no row. The name in an answer is text of a
     /// server: shown, never interpreted.
     pub reach: BTreeMap<u64, Reach>,
+    /// What the engine keeps of pictures on disk: how many files, how
+    /// many bytes, and the limit. `None` for an engine that keeps none.
+    pub kept: Option<CacheUsage>,
 }
 
 /// What the engine's server query knows of the saved parties, by the id
@@ -341,6 +344,7 @@ impl Sources {
             sessions: Vec::new(),
             audio: AudioData::silent(),
             reach: BTreeMap::new(),
+            kept: None,
         }
     }
 

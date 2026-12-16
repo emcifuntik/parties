@@ -113,7 +113,7 @@ each server once, however many members use it.
 
 | Cache | Limit |
 |---|---|
-| Client, on disk | 64 MiB, least recently used first |
+| Client, on disk | A setting: 256 MiB unless the user chose otherwise, 64 MiB to 4 GiB, least recently used first. The files of the images of chats are in the same cache and count against the same limit ([08](08-client-design.md) section 2) |
 | Client, decoded in memory | Part of the image budget in [08](08-client-design.md) section 9 |
 | Server, in its database | One row per distinct hash, at most 128 KiB; removed when no member refers to it |
 

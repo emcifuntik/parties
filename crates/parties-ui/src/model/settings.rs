@@ -1,5 +1,5 @@
 //! Settings: which page is open, and what the Voice and audio page, the Video
-//! and sharing page and the App and notifications page edit. The light and the blur of the Appearance
+//! and sharing page, the App and notifications page and the Storage page edit. The light and the blur of the Appearance
 //! page, and its switch for the images of a chat, are fields of
 //! [`ShellState`](super::ShellState).
 
@@ -14,6 +14,7 @@ pub enum SettingsPage {
     Hotkeys,
     AppAndNotifications,
     Appearance,
+    Storage,
 }
 
 /// The two groups of the navigation.
@@ -35,7 +36,7 @@ impl SettingsGroup {
 }
 
 impl SettingsPage {
-    pub const ALL: [SettingsPage; 7] = [
+    pub const ALL: [SettingsPage; 8] = [
         Self::Profile,
         Self::Keys,
         Self::VoiceAndAudio,
@@ -43,6 +44,7 @@ impl SettingsPage {
         Self::Hotkeys,
         Self::AppAndNotifications,
         Self::Appearance,
+        Self::Storage,
     ];
 
     /// The name in the navigation and the title of the page.
@@ -55,6 +57,7 @@ impl SettingsPage {
             Self::Hotkeys => "Hotkeys",
             Self::AppAndNotifications => "App and notifications",
             Self::Appearance => "Appearance",
+            Self::Storage => "Storage",
         }
     }
 
@@ -65,7 +68,8 @@ impl SettingsPage {
             | Self::VideoAndSharing
             | Self::Hotkeys
             | Self::AppAndNotifications
-            | Self::Appearance => SettingsGroup::App,
+            | Self::Appearance
+            | Self::Storage => SettingsGroup::App,
         }
     }
 
@@ -79,6 +83,7 @@ impl SettingsPage {
             Self::Hotkeys => "hotkeys",
             Self::AppAndNotifications => "app-and-notifications",
             Self::Appearance => "appearance",
+            Self::Storage => "storage",
         }
     }
 }
@@ -262,6 +267,45 @@ impl AppSettings {
     }
 }
 
+/// What the Storage page shows and edits: the pictures kept on this
+/// computer (the profile pictures of others and the images of chats), so
+/// that they are not fetched again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StorageSettings {
+    /// The most room the pictures may take, ready to show: "256 MB".
+    pub picture_limit: String,
+    /// How much is kept right now, ready to show: "38.2 MB in 412
+    /// pictures", or [`StorageSettings::NOTHING_KEPT`].
+    pub pictures_kept: String,
+    /// There is something to clear.
+    pub can_clear: bool,
+    /// Pictures are kept on this computer at all. A client that was given
+    /// no folder for them keeps none: the list of limits does not open and
+    /// there is nothing to clear.
+    pub keeps_pictures: bool,
+}
+
+impl StorageSettings {
+    /// What the page says is kept while nothing is.
+    pub const NOTHING_KEPT: &'static str = "Nothing kept right now";
+
+    /// What it says of a client that keeps no pictures on this computer.
+    pub const NOT_KEPT: &'static str = "Pictures are not kept on this computer";
+
+    /// The limits the list offers, in mebibytes, smallest first: from the
+    /// floor of the setting to its ceiling.
+    pub const LIMITS_MIB: [u32; 7] = [64, 128, 256, 512, 1024, 2048, 4096];
+
+    /// A limit as the list and its field show it: "256 MB", "1 GB".
+    pub fn limit_label(mebibytes: u32) -> String {
+        if mebibytes >= 1024 && mebibytes.is_multiple_of(1024) {
+            format!("{} GB", mebibytes / 1024)
+        } else {
+            format!("{mebibytes} MB")
+        }
+    }
+}
+
 /// The settings of the App and notifications page that are on or off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AppSwitch {
@@ -390,6 +434,21 @@ mod tests {
         voice.sensitivity_db = VoiceSettings::METER_FLOOR_DB;
         voice.input_level = 0.0;
         assert!(!voice.voice_detected());
+    }
+
+    #[test]
+    fn a_limit_is_shown_in_the_largest_unit_that_is_whole() {
+        let labels: Vec<String> = StorageSettings::LIMITS_MIB
+            .into_iter()
+            .map(StorageSettings::limit_label)
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "64 MB", "128 MB", "256 MB", "512 MB", "1 GB", "2 GB", "4 GB"
+            ]
+        );
+        assert_eq!(StorageSettings::limit_label(1536), "1536 MB");
     }
 
     #[test]

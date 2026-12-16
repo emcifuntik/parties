@@ -11,7 +11,7 @@ mod chat;
 mod party;
 mod video;
 
-use parties_core::{ConnectionState, DeviceProblem, DeviceState, Reach};
+use parties_core::{CacheUsage, ConnectionState, DeviceProblem, DeviceState, Reach};
 use parties_proto::v2::ChannelKind;
 use parties_store::settings as stored;
 
@@ -35,8 +35,8 @@ use crate::model::{
     AppSettings, AppSwitch, Avatar, CenterView, ChannelId, Chat, Home, IdentityCard, InputMode,
     KeyStorage, Keys, MemberList, Onboarding, PartyCard, PartyHeader, PartyIcon, PartyId,
     PartyLink, PartyName, PartyTab, PictureCrop, Presence, Profile, Reconnecting, RoomPreview,
-    SelfState, ShellState, Streams, Switcher, UpdateChannel, UserId, VideoSettings, View,
-    VoiceSettings,
+    SelfState, ShellState, StorageSettings, Streams, Switcher, UpdateChannel, UserId,
+    VideoSettings, View, VoiceSettings,
 };
 use crate::theme::LightId;
 
@@ -93,6 +93,7 @@ pub fn project(sources: &Sources, view: &ViewState, now_ms: i64) -> ShellState {
         ),
         hotkeys: view.hotkeys.clone(),
         app: app_settings(&settings.app, &view.update),
+        storage: storage_settings(&settings.storage, sources.kept),
         party: party.as_ref().map_or_else(no_party, PartyView::header),
         party_settings: view.party_settings.filter(|_| party.is_some()),
         party_admin: admin::party_admin(party.as_ref(), view, now_ms),
@@ -549,6 +550,33 @@ fn video_settings(
 /// A bitrate in whole Mbps, as the slider of the page holds it.
 pub fn mbps(kbps: u32) -> i32 {
     i32::try_from((kbps.saturating_add(500) / 1000).max(1)).unwrap_or(i32::MAX)
+}
+
+/// The Storage page: the limit the database keeps, and what the engine
+/// says it keeps on disk right now.
+fn storage_settings(
+    storage: &stored::StorageSettings,
+    kept: Option<CacheUsage>,
+) -> StorageSettings {
+    StorageSettings {
+        picture_limit: StorageSettings::limit_label(storage.picture_cache_mib),
+        pictures_kept: match kept {
+            None => StorageSettings::NOT_KEPT.to_owned(),
+            Some(kept) if kept.files == 0 => StorageSettings::NOTHING_KEPT.to_owned(),
+            Some(kept) => format!(
+                "{} in {} {}",
+                text::size(kept.bytes),
+                kept.files,
+                if kept.files == 1 {
+                    "picture"
+                } else {
+                    "pictures"
+                }
+            ),
+        },
+        can_clear: kept.is_some_and(|kept| kept.files > 0),
+        keeps_pictures: kept.is_some(),
+    }
 }
 
 fn app_settings(app: &stored::AppSettings, update: &super::UpdateStatus) -> AppSettings {

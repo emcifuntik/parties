@@ -684,6 +684,9 @@ impl SessionTask {
     fn pump(&mut self, mut live: Option<&mut Live>) {
         self.transfers_pump(live.as_deref_mut());
         self.chat_pump(live.as_deref_mut());
+        // What is kept on disk is read with or without a connection.
+        self.pictures_look();
+        self.inline_look();
         if let Some(live) = live {
             self.pictures_pump(live);
             // After the transfers: they take the file streams first.

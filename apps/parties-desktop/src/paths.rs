@@ -7,6 +7,7 @@
 //! | `client.sqlite` | The client database (`parties_store::DATABASE_FILE_NAME`) |
 //! | `logs/` | The log files |
 //! | `keystore/` | Identity keys, only with `--keystore file` |
+//! | `cache/pictures/` | The profile pictures and chat images the engine keeps so that it does not fetch them again (`parties_core::cache`). Made when the first one is kept; safe to delete while the client does not run |
 //!
 //! By default it is the per-user application data folder of the operating
 //! system, named by [`default_root`]. On Windows that is the *local* one
@@ -76,6 +77,14 @@ impl DataDir {
     #[must_use]
     pub fn keystore(&self) -> PathBuf {
         self.root.join("keystore")
+    }
+
+    /// The folder of the pictures the engine keeps on disk: the profile
+    /// pictures of others and the images of chats. A client started with
+    /// `--data-dir` keeps its own.
+    #[must_use]
+    pub fn picture_cache(&self) -> PathBuf {
+        self.root.join("cache").join("pictures")
     }
 
     /// Makes the directory and its log folder.
@@ -152,6 +161,10 @@ mod tests {
         assert_eq!(dir.database(), Path::new("trial").join("client.sqlite"));
         assert_eq!(dir.logs(), Path::new("trial").join("logs"));
         assert_eq!(dir.keystore(), Path::new("trial").join("keystore"));
+        assert_eq!(
+            dir.picture_cache(),
+            Path::new("trial").join("cache").join("pictures")
+        );
         assert!(DataDir::default_at(PathBuf::from("x")).is_default());
     }
 
@@ -203,6 +216,9 @@ mod tests {
         let dir = DataDir::custom(temp.path().join("deep").join("data"));
         dir.create().expect("created");
         assert!(dir.logs().is_dir());
+        // The folder of the picture cache is the engine's to make, when it
+        // first keeps something.
+        assert!(!dir.picture_cache().exists());
         dir.create().expect("creating twice is fine");
     }
 }

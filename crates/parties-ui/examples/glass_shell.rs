@@ -15,8 +15,11 @@
 //!   the check of a party's key). Home starts with an update waiting in the title bar, as
 //!   the design draws it.
 //! - `--page <name>`: the page Settings is on: profile, keys,
-//!   voice-and-audio, video-and-sharing, hotkeys, app-and-notifications or
-//!   appearance. It implies `--view settings`.
+//!   voice-and-audio, video-and-sharing, hotkeys, app-and-notifications,
+//!   appearance or storage. It implies `--view settings`.
+//! - `--parties <n>`: Home with that many saved parties (the four of the
+//!   design, then made-up ones), to see the list with many: 7, 12, 40. It
+//!   implies `--view home`.
 //! - `--party-page <name>`: open the settings of the party on a page:
 //!   overview, channels, roles, members, join-codes, bans or audit-log, each
 //!   as its frame of the design draws it.
@@ -349,6 +352,8 @@ struct Options {
     capture: Option<PathBuf>,
     view: StartView,
     page: SettingsPage,
+    /// How many saved parties Home lists; `None` is the four of the design.
+    parties: Option<usize>,
     party_page: PartySettingsPage,
     menu: Option<VoiceBlockMenu>,
     open: Option<String>,
@@ -366,7 +371,7 @@ struct Options {
 fn usage(problem: &str) -> ! {
     eprintln!("{problem}");
     eprintln!(
-        "usage: glass_shell [--capture <path>] [--view home|settings|party|room|stream|join|trust|key-changed] [--page <settings page>] [--party-page <party settings page>] [--menu \
+        "usage: glass_shell [--capture <path>] [--view home|settings|party|room|stream|join|trust|key-changed] [--page <settings page>] [--parties <n>] [--party-page <party settings page>] [--menu \
          stream|presence] [--light <name>] [--profile] [--seconds <n>] [--exercise] [--sweep] [--no-blur] \
          [--renderer wgpu|dx12] [--size <width>x<height>] [--position <x>,<y>]"
     );
@@ -378,6 +383,7 @@ fn parse_options() -> Options {
         capture: None,
         view: StartView::Party,
         page: SettingsPage::default(),
+        parties: None,
         party_page: PartySettingsPage::default(),
         menu: None,
         open: None,
@@ -427,6 +433,15 @@ fn parse_options() -> Options {
                     .find(|page| page.slug() == name)
                     .unwrap_or_else(|| usage(&format!("unknown settings page {name}")));
                 options.view = StartView::Settings;
+            }
+            "--parties" => {
+                let count: usize = value("--parties")
+                    .parse()
+                    .ok()
+                    .filter(|count| *count <= 1000)
+                    .unwrap_or_else(|| usage("--parties takes a number up to 1000"));
+                options.parties = Some(count);
+                options.view = StartView::Home;
             }
             "--party-page" => {
                 let name = value("--party-page");
@@ -599,7 +614,10 @@ fn main() {
     let images = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../images");
     let pictures = Pictures::from_dir(images);
     let mut state = match options.view {
-        StartView::Home => fixtures::glass_home(&pictures),
+        StartView::Home => match options.parties {
+            Some(count) => fixtures::glass_home_with(&pictures, count),
+            None => fixtures::glass_home(&pictures),
+        },
         StartView::Settings => fixtures::glass_settings(&pictures, options.page),
         StartView::Party => fixtures::glass_shell(&pictures),
         StartView::Room => fixtures::glass_room(&pictures),
