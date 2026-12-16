@@ -113,6 +113,7 @@ impl AudioActivity {
     }
 
     /// Takes a block of samples (`AudioActivity::observe_pcm`).
+    #[cfg(test)]
     pub fn observe_pcm(&mut self, samples: &[f32], now_us: i64) {
         if !samples.is_empty() {
             self.observe_level(rms(samples), now_us);

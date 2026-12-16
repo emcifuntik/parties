@@ -524,6 +524,7 @@ impl JitterBuffer {
 
     /// Whether the source is playing: it has buffered enough and has not
     /// run dry since.
+    #[cfg(test)]
     #[must_use]
     pub const fn is_primed(&self) -> bool {
         self.primed
@@ -550,6 +551,7 @@ impl JitterBuffer {
 
     /// The bytes a buffer of the depth of a voice holds for packets,
     /// queued or not: a constant.
+    #[cfg(test)]
     #[must_use]
     pub const fn capacity_bytes() -> usize {
         (MAX_JITTER_PACKETS + 1) * MAX_PACKET_LEN

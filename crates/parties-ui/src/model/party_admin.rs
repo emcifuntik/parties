@@ -517,15 +517,6 @@ impl Access {
     pub fn refused(&self, page: PartySettingsPage) -> bool {
         self.refused.contains(&page)
     }
-
-    /// `page` when the user may open it, else the first page they may.
-    pub fn page_or_first(&self, page: PartySettingsPage) -> Option<PartySettingsPage> {
-        if self.opens(page) {
-            Some(page)
-        } else {
-            self.pages.first().copied()
-        }
-    }
 }
 
 /// Where a member keeps the key they sign in with.

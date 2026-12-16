@@ -267,13 +267,6 @@ impl NvencEncoder {
         self.staging.is_some()
     }
 
-    /// The tuning the driver took: ultra-low latency, or low latency when it
-    /// refused that one.
-    #[must_use]
-    pub fn tuning_is_ultra_low_latency(&self) -> bool {
-        self.encoder.tuning() == Tuning::UltraLowLatency
-    }
-
     fn fail(&mut self, failure: Failure) -> EncodeError {
         let error = failure.encode_error(BACKEND);
         if error.is_device_lost() {

@@ -36,7 +36,7 @@ use core::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use bytes::{BufMut, Bytes, BytesMut};
+use bytes::{Bytes, BytesMut};
 use parties_media::video_seq_newer;
 use parties_proto::ids::TrackId;
 use parties_proto::limits::MAX_VIDEO_FRAME_STREAM_LEN;
@@ -304,6 +304,7 @@ pub fn pack_prefix(
 }
 
 /// The longest payload a frame stream of `track` may carry.
+#[cfg(test)]
 #[must_use]
 pub fn max_payload_len(track: TrackId) -> u64 {
     let stream = VideoStreamHeader {
@@ -357,12 +358,6 @@ pub enum UnpackError {
 #[must_use]
 pub const fn keyframe_request(track: TrackId, reason: KeyframeReason) -> KeyframeRequest {
     KeyframeRequest { track, reason }
-}
-
-/// Writes `request` as the datagram it is, for a sink that sends raw
-/// datagrams.
-pub fn encode_keyframe_request(request: &KeyframeRequest, dst: &mut impl BufMut) {
-    request.encode(dst);
 }
 
 #[cfg(test)]
@@ -435,7 +430,7 @@ mod tests {
     fn a_keyframe_request_is_the_datagram_of_the_protocol() {
         let request = keyframe_request(TrackId(5), KeyframeReason::LOSS);
         let mut datagram = BytesMut::new();
-        encode_keyframe_request(&request, &mut datagram);
+        request.encode(&mut datagram);
         assert_eq!(
             Datagram::decode(&datagram),
             Ok(Datagram::KeyframeRequest(request))

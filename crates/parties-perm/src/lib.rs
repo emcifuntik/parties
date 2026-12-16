@@ -79,13 +79,13 @@ pub mod resolve;
 pub use defaults::{Preset, RoleTemplate, ServerDefaults};
 pub use denied::{Denied, Rule};
 pub use escalation::{check_limit_change, check_permission_change};
-pub use gate::{Hierarchy, HierarchyTarget, Scope, check_hierarchy, require};
+pub use gate::{Hierarchy, HierarchyTarget, check_hierarchy, require};
 pub use hierarchy::{
     OverwriteSubject, check_assign_role, check_create_role, check_delete_overwrite,
     check_delete_role, check_edit_role, check_leave, check_moderate, check_move_role,
     check_revoke_role, check_role_below, check_set_overwrite,
 };
-pub use ids::{ChannelId, MessageId, RoleId, UserId};
+pub use ids::{ChannelId, RoleId, UserId};
 pub use limits::{LimitKind, RoleLimits, effective_limits, limit_grant_ceiling, role_limits};
 pub use model::{
     ChannelView, MemberView, NewMemberPolicy, OverlapError, Overwrite, OverwriteTarget, Role,

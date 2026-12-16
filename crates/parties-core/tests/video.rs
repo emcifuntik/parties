@@ -427,30 +427,6 @@ async fn a_share_reaches_the_member_who_watches_it_and_nobody_else() {
     assert!(sent.stats.frames_sent > 0 && sent.stats.keyframes_sent > 0);
     assert!(sample.counters.frames_delivered > 0);
 
-    // A setting changes while the share runs.
-    soon(mila.video().update_share(
-        mila.session,
-        ShareKind::Screen,
-        ShareSettings {
-            fps: 15,
-            ..settings()
-        },
-    ))
-    .await
-    .expect("a running share takes new settings");
-    let state = mila
-        .wait(|state| {
-            state
-                .shares
-                .get(ShareKind::Screen)
-                .is_some_and(|share| share.applied.fps == 15)
-        })
-        .await;
-    assert_eq!(
-        state.shares.get(ShareKind::Screen).map(|share| share.phase),
-        Some(SharePhase::Live)
-    );
-
     // Mila stops: the stream leaves every mirror, and Jonas's slot goes.
     let frames_sent = mila
         .handle

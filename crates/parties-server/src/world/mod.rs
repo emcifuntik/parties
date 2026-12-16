@@ -37,7 +37,6 @@ mod structure;
 mod view;
 mod voice;
 
-use core::net::IpAddr;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -111,7 +110,6 @@ struct Session {
     /// The channel binding of its connection: what a key link is verified
     /// against.
     exporter: Exporter,
-    address: IpAddr,
     connected_at: Timestamp,
     /// The presence this session asked to show.
     presence: v2::Presence,
@@ -638,13 +636,6 @@ impl World {
         (info, settings.query_visibility.to_wire())
     }
 
-    /// The sequence number of the last event. A snapshot made now is
-    /// current as of it.
-    #[must_use]
-    pub const fn event_seq(&self) -> u64 {
-        self.outbox.seq()
-    }
-
     /// Whether the server has an owner. While it has none, the host may
     /// have issued the join code that makes one
     /// ([`World::issue_owner_code`]).
@@ -678,12 +669,6 @@ impl World {
         self.sessions
             .get(&session)
             .is_some_and(|session| session.local)
-    }
-
-    /// The address a session is connected from.
-    #[must_use]
-    pub fn session_address(&self, session: SessionId) -> Option<IpAddr> {
-        self.sessions.get(&session).map(|session| session.address)
     }
 
     /// The voice channel a session is in.

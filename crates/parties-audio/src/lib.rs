@@ -30,7 +30,7 @@
 //! | [`sounds`] | `client/src/sound_player.cpp` | The cues |
 //! | [`ring`] | | The lock-free queues between callbacks, worker and network |
 //! | [`resample`] | (miniaudio did it) | Sample-rate conversion at the device edge |
-//! | [`device`] | device handling in `audio_engine.cpp` | Devices behind a trait: `cpal`, a null and a loopback device, selection, switching |
+//! | [`device`] | device handling in `audio_engine.cpp` | Devices behind a trait: `cpal`, a null and a loopback device, switching |
 //! | [`worker`] | (the device callbacks did it) | The audio worker that drives the chains from the devices |
 //! | [`stream_clock`] | | Which moment of each watched stream is heard right now: what its pictures are timed by |
 //! | [`diagnostics`] | | What the jitter buffers did, per source, copied for a diagnostics view while somebody looks |
@@ -73,7 +73,7 @@
 //! volume curves, the levels and the cues are ports: the same constants
 //! under their C++ names, the same decisions, and the C++ tests carried
 //! over under the names of their functions (`tests/voice_loss.rs`,
-//! `tests/aux_stream.rs`, `tests/device_selection.rs`). Each module lists
+//! `tests/aux_stream.rs`). Each module lists
 //! where it leaves the C++, and why.
 //!
 //! New are the device layer, the worker, the rings, the sample-rate

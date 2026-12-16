@@ -5,9 +5,9 @@ mod common;
 
 use common::{EVERYONE, OWNER, role};
 use parties_perm::{
-    ChannelId, Denied, Hierarchy, HierarchyTarget, LimitKind, MemberView, MessageId, Permissions,
-    Role, RoleId, RoleLimits, Scope, ServerView, UserId, check_hierarchy, check_limit_change,
-    check_permission_change, require,
+    Denied, Hierarchy, HierarchyTarget, LimitKind, MemberView, Permissions, Role, RoleId,
+    RoleLimits, ServerView, UserId, check_hierarchy, check_limit_change, check_permission_change,
+    require,
 };
 
 const VIEW: Permissions = Permissions::VIEW_CHANNEL;
@@ -154,19 +154,9 @@ fn the_hierarchy_test_dispatches_on_the_target() {
 }
 
 #[test]
-fn scope_and_hierarchy_are_plain_values() {
-    // The server's requirement table stores these; they must compare and
-    // copy like the ids they carry.
-    let scope = Scope::Channel(ChannelId(7));
-    let copy = scope;
-    assert_eq!(scope, copy);
-    assert_ne!(scope, Scope::Server);
-    assert_ne!(scope, Scope::Channel(ChannelId(8)));
-    assert_ne!(
-        Scope::ChannelOf(MessageId(7)),
-        Scope::ChannelOf(MessageId(8))
-    );
-
+fn hierarchy_is_a_plain_value() {
+    // The server's requirement table stores it; it must compare and copy
+    // like the ids it carries.
     let hierarchy = Hierarchy::TargetMember(UserId(3));
     let copy = hierarchy;
     assert_eq!(hierarchy, copy);

@@ -294,6 +294,7 @@ impl SessionState {
 
     /// The voice states of one channel, in ascending order of the session
     /// ids.
+    #[cfg(test)]
     pub fn voice_states_in(&self, channel_id: u64) -> impl Iterator<Item = &Arc<VoiceState>> {
         self.voice_states
             .values()

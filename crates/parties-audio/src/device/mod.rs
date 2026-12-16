@@ -4,7 +4,6 @@
 //! | Module | What it holds |
 //! |---|---|
 //! | this one | [`AudioBackend`], [`AudioStream`], the types they speak in, and [`DeviceWatcher`] |
-//! | [`selection`] | Which device the user chose, as pure logic: the model behind the settings page and the saved choice |
 //! | [`manager`] | Opening and switching streams with a way back when the new device fails |
 //! | [`virtual_device`] | The null device and the loopback device, for tests and for running without hardware |
 //! | [`cpal_backend`] | The real devices, through `cpal` |
@@ -46,7 +45,6 @@ use crate::ring::{SampleConsumer, SampleProducer};
 
 pub mod cpal_backend;
 pub mod manager;
-pub mod selection;
 pub mod virtual_device;
 
 /// How long a ring between a device and the worker is, in milliseconds of

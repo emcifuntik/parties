@@ -274,6 +274,7 @@ impl ForwardingCore {
     }
 
     /// Whether `viewer` is subscribed to `track`.
+    #[cfg(test)]
     #[must_use]
     pub fn is_subscribed(&self, viewer: SessionId, track: TrackId) -> bool {
         self.tracks

@@ -246,9 +246,7 @@ pub struct ShareSettings {
     pub codec: Codec,
     /// Whether the sound of what is shared goes with it: the system mix
     /// for a screen, the sound of its process for a window. A camera has
-    /// none. It may be changed while the share runs
-    /// ([`VideoControl::update_share`]); what became of it is
-    /// [`Share::sound`].
+    /// none. What became of it is [`Share::sound`].
     pub audio: bool,
 }
 
@@ -1017,33 +1015,6 @@ impl VideoControl {
     ) -> Result<(), VideoError> {
         self.ask(session, |reply| VideoCommand::Share {
             source,
-            settings,
-            reply,
-        })
-        .await
-    }
-
-    /// Changes the settings of a share that runs: the bitrate, the frame
-    /// rate, the scale, the height and the preferred codec follow without
-    /// a new share; a new size or codec makes a new encoder, and the next
-    /// frame is a keyframe. The sound follows too
-    /// ([`ShareSettings::audio`]): turned off, its capture stops and its
-    /// track is given back; turned on, the capture is started and the
-    /// server is asked for the track, and [`Share::sound`] says what
-    /// became of it.
-    ///
-    /// # Errors
-    ///
-    /// [`VideoError::NotSharing`], or [`VideoError::Limit`] when a limit
-    /// leaves nothing of the new settings; the share goes on as it was.
-    pub async fn update_share(
-        &self,
-        session: SessionId,
-        kind: ShareKind,
-        settings: ShareSettings,
-    ) -> Result<(), VideoError> {
-        self.ask(session, |reply| VideoCommand::Update {
-            kind,
             settings,
             reply,
         })

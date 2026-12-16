@@ -87,7 +87,7 @@ use crate::diagnostics::{AudioDiagnostics, PUBLISH_INTERVAL_US, SourceDiagnostic
 use crate::echo::{EchoFactory, EchoStage, default_factory};
 use crate::playback::{MixKind, PlaybackChain};
 use crate::resample::Resampler;
-use crate::ring::{AudioPacket, QueueConsumer, QueueProducer, RingStats, queue};
+use crate::ring::{AudioPacket, QueueConsumer, QueueProducer, queue};
 use crate::sounds::{Cue, SoundBank};
 use crate::stream_clock::StreamClocks;
 
@@ -509,13 +509,6 @@ impl WorkerCore {
     #[must_use]
     pub const fn diagnostics(&self) -> &Arc<AudioDiagnostics> {
         &self.diagnostics
-    }
-
-    /// The counters of the queue of events: its overflow is the number of
-    /// events that were dropped.
-    #[must_use]
-    pub fn event_stats(&self) -> &Arc<RingStats> {
-        self.events.stats()
     }
 
     fn emit(&mut self, event: WorkerEvent) {

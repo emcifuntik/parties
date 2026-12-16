@@ -735,22 +735,32 @@ async fn a_stream_that_is_neither_seen_nor_heard_costs_nothing() {
     );
     assert_eq!(jonas.voice().received, 0);
 
-    // The share gets its sound while it runs: the viewer who watches is
-    // subscribed again, for the sound alone, and hears it.
-    soon(
-        mila.video()
-            .update_share(mila.session, ShareKind::Screen, settings(true)),
-    )
-    .await
-    .expect("updated");
+    // The next share has its sound: the viewer who watches it with the
+    // pictures off is subscribed for the sound alone, and hears it.
+    soon(mila.video().stop_share(mila.session, ShareKind::Screen))
+        .await
+        .expect("stopped");
+    mila.wait(|state| state.shares.is_empty()).await;
+    // At once: the server's budget for joins (one a second, five at
+    // once) may refuse the sound's track for now, and it is asked for
+    // again, not given up.
+    let screen = mila.share(true).await;
     mila.sound_is_on(screen).await;
     assert_eq!((sound.started(), sound.running()), (1, 1));
+    jonas.watch(screen).await;
     mila.viewers(screen, 1).await;
+    soon(jonas.video().set_pictures(jonas.session, screen, false))
+        .await
+        .expect("the pictures are off");
+    jonas.hears().await;
+    mila.viewers(screen, 1).await;
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    let before = jonas.handle.video_diagnostics().counters;
     jonas.hears().await;
     let listening = jonas.handle.video_diagnostics().counters;
     assert_eq!(
         (listening.frames_received, listening.frames_unsubscribed),
-        (after.frames_received, after.frames_unsubscribed),
+        (before.frames_received, before.frames_unsubscribed),
         "the sound alone"
     );
 
@@ -766,30 +776,6 @@ async fn a_stream_that_is_neither_seen_nor_heard_costs_nothing() {
         .expect("unmuted");
     mila.viewers(screen, 1).await;
     jonas.hears().await;
-
-    // The sound is turned off again while the share runs: its capture
-    // stops, its track goes, and the listener is not subscribed any more.
-    soon(
-        mila.video()
-            .update_share(mila.session, ShareKind::Screen, settings(false)),
-    )
-    .await
-    .expect("updated");
-    mila.viewers(screen, 0).await;
-    tokio::time::sleep(ENDS_WITHIN).await;
-    jonas.hears_nothing(Duration::from_millis(500)).await;
-    soon(async {
-        while sound.running() != 0 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await;
-    let state = mila.handle.state();
-    let share = state.shares.get(ShareKind::Screen).expect("the share");
-    assert_eq!(
-        (share.phase, &share.sound),
-        (SharePhase::Live, &ShareSound::Off)
-    );
     party.server.shutdown().await;
 }
 
@@ -843,17 +829,18 @@ async fn a_share_goes_on_without_the_sound_it_cannot_have() {
             .all(|(_, track)| track.kind != v2::TrackKind::ScreenAudio as i32)
     );
 
-    // The capture works again: turning the sound off and on gets it.
+    // The capture works again: the next share has its sound.
     broken.set_failing(None);
-    for audio in [false, true] {
-        soon(
-            mila.video()
-                .update_share(mila.session, ShareKind::Screen, settings(audio)),
-        )
+    soon(mila.video().stop_share(mila.session, ShareKind::Screen))
         .await
-        .expect("updated");
-    }
+        .expect("stopped");
+    mila.wait(|state| state.shares.is_empty()).await;
+    // At once: the server's budget for joins (one a second, five at
+    // once) may refuse the sound's track for now, and it is asked for
+    // again, not given up.
+    let screen = mila.share(true).await;
     mila.sound_is_on(screen).await;
+    jonas.watch(screen).await;
     jonas.hears().await;
     soon(mila.video().stop_share(mila.session, ShareKind::Screen))
         .await

@@ -49,8 +49,3 @@ id_type! {
     /// Identifies a channel of any kind (category, voice, text).
     ChannelId
 }
-
-id_type! {
-    /// Identifies a chat message. Only used by [`crate::Scope::ChannelOf`].
-    MessageId
-}

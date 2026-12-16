@@ -300,6 +300,7 @@ impl Encoder {
     }
 
     /// Whether libopus reports in-band FEC as enabled.
+    #[cfg(test)]
     pub fn inband_fec_enabled(&mut self) -> Result<bool, CodecError> {
         let _opus = lock_opus();
         Ok(self.inner.get_inband_fec()?)

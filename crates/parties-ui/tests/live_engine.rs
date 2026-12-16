@@ -499,14 +499,18 @@ async fn being_removed_is_said_and_the_window_goes_home() {
         ban_expires_at_ms: 0,
     }))
     .await;
-    peer.close(CloseCode::Kicked);
+    // As the server does: the removal is delivered before the close.
+    peer.close_after_delivery(CloseCode::Kicked).await;
 
     let state = live
         .until("the notice and Home", |state| {
             !state.toasts.is_empty() && state.switcher.view == View::Home
         })
         .await;
-    assert_eq!(state.toasts[0].text, "You were removed from Night Shift.");
+    assert_eq!(
+        state.toasts[0].text,
+        "You were removed from Night Shift. Reason: text of the moderator"
+    );
     assert_eq!(state.toasts[0].kind, ToastKind::Failed);
     assert_eq!(state.reconnecting, None);
     let state = live

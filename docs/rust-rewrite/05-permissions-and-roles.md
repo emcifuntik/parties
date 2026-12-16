@@ -353,8 +353,9 @@ The world task calls `authorize(actor, requirement)` before it touches state.
 Handlers receive a proof-of-authorization value that only `authorize` can
 construct, so a handler cannot be called without the check.
 
-`Scope`, `Hierarchy`, the permission test and the hierarchy and escalation
-checks do not need the request types and live in `parties-perm`.
+`Hierarchy`, the permission test and the hierarchy and escalation checks do
+not need the request types and live in `parties-perm`. The scope (`Place` in
+the code, which also knows the voice channel of a session),
 `requirement()`, `authorize` and the proof-of-authorization value live in
 `parties-server`, which owns the request types.
 

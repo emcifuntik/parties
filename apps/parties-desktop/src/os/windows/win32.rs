@@ -336,6 +336,7 @@ pub fn release_focus() {
 }
 
 /// Whether a guard of [`guard_focus`] is in place.
+#[cfg(test)]
 #[must_use]
 pub fn focus_guarded() -> bool {
     !FOCUS_HOOK.load(Ordering::Acquire).is_null()

@@ -124,6 +124,7 @@ impl VoiceSettings {
     pub const NO_MICROPHONE: &'static str = "No microphone";
 
     /// The microphone level in dB.
+    #[cfg(test)]
     pub fn input_level_db(&self) -> f32 {
         Self::METER_FLOOR_DB as f32 * (1.0 - self.input_level.clamp(0.0, 1.0))
     }

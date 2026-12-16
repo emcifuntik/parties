@@ -434,11 +434,4 @@ impl LinkModel {
             }
         }
     }
-
-    /// When the next packet leaves the delay line, if one is in it. Packets
-    /// waiting in front of the cap have no time yet.
-    #[must_use]
-    pub fn next_release_us(&self) -> Option<i64> {
-        self.delay.peek().map(|next| next.release_us)
-    }
 }

@@ -569,50 +569,70 @@ async fn a_share_that_is_stopped_while_its_source_opens_never_goes_live() {
         Some(sound_tracks[0].id)
     );
 
-    // The sound is turned off while the share runs: its capture stops and
-    // its track goes back; the share goes on.
+    // The settings of a share are those it was started with: the next
+    // share without sound captures none and has no track of it; the one
+    // after it, with sound, has a new capture and a new track.
+    soon(mila.video().stop_share(session, ShareKind::Screen))
+        .await
+        .expect("stopped");
+    soon(async {
+        while sound.load(Ordering::SeqCst) != 0 || !server.sound_tracks(mila.user_id).is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    mila.wait(|state| state.shares.is_empty()).await;
     soon(
         mila.video()
-            .update_share(session, ShareKind::Screen, settings()),
+            .share(session, pattern(ShareKind::Screen), settings()),
     )
     .await
-    .expect("updated");
-    let state = mila
-        .wait(|state| {
-            state
-                .streams
-                .get(screen)
-                .is_some_and(|stream| stream.audio_track.is_none())
-        })
-        .await;
+    .expect("the share goes live");
+    let state = mila.handle.state();
     let share = state.shares.get(ShareKind::Screen).expect("the share");
     assert_eq!(
         (share.phase, &share.sound),
         (SharePhase::Live, &ShareSound::Off)
     );
-    soon(async {
-        while sound.load(Ordering::SeqCst) != 0 {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await;
+    let silent = share.track_id.expect("a live share has its track");
+    mila.wait(|state| state.streams.contains(silent)).await;
+    assert_eq!(
+        mila.handle
+            .state()
+            .streams
+            .get(silent)
+            .and_then(|stream| stream.audio_track),
+        None
+    );
+    assert_eq!(sound.load(Ordering::SeqCst), 0);
     assert!(server.sound_tracks(mila.user_id).is_empty());
-    // And on again: a new capture, a new track.
+    soon(mila.video().stop_share(session, ShareKind::Screen))
+        .await
+        .expect("stopped");
+    mila.wait(|state| state.shares.is_empty()).await;
     soon(
         mila.video()
-            .update_share(session, ShareKind::Screen, with_sound),
+            .share(session, pattern(ShareKind::Screen), with_sound),
     )
     .await
-    .expect("updated");
-    mila.wait(|state| {
-        state
-            .shares
-            .get(ShareKind::Screen)
-            .is_some_and(|share| share.audio())
-    })
-    .await;
+    .expect("the share goes live");
+    let state = mila
+        .wait(|state| {
+            state
+                .shares
+                .get(ShareKind::Screen)
+                .is_some_and(|share| share.audio())
+        })
+        .await;
+    let screen = state
+        .shares
+        .get(ShareKind::Screen)
+        .and_then(|share| share.track_id)
+        .expect("a live share has its track");
     assert_eq!(sound.load(Ordering::SeqCst), 1);
-    assert_eq!(server.sound_tracks(mila.user_id).len(), 1);
+    let sound_tracks = server.sound_tracks(mila.user_id);
+    assert_eq!(sound_tracks.len(), 1);
+    assert_eq!(sound_tracks[0].linked_track_id, screen);
     // A camera has no sound to capture.
     soon(mila.video().share(
         session,
@@ -830,22 +850,23 @@ async fn an_announcement_that_does_not_get_through_is_made_again() {
     );
     assert_eq!(announced(), 3, "what got through is not announced again");
 
-    // A refusal for good: the encoder changes its size, and the server
-    // will not have it. The frames of that size never leave, the share
-    // stays, and nothing is asked again.
+    // A refusal for good: the next share's format is one the server will
+    // not have. Its frames never leave, the share stays, and nothing is
+    // asked again.
+    soon(mila.video().stop_share(mila.session, ShareKind::Screen))
+        .await
+        .expect("stopped");
+    soon(async {
+        while !server.video_tracks(user).is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
     server.refuse_announcements(1, StatusCode::Invalid);
-    let half = ShareSettings {
-        scale: Scale::Half,
-        ..settings()
-    };
-    soon(
-        mila.video()
-            .update_share(mila.session, ShareKind::Screen, half),
-    )
-    .await
-    .expect("a running share takes new settings");
+    mila.share(ShareKind::Screen).await.expect("shared");
+    let refused = mila.track(ShareKind::Screen);
     until_announced(4).await;
-    // What was on its way at the full size arrives, and the counters are
+    // What the first share had on its way arrives, and the counters are
     // sampled twice a second.
     tokio::time::sleep(Duration::from_millis(1_200)).await;
     let before = mila.handle.video_diagnostics().counters;
@@ -862,20 +883,8 @@ async fn an_announcement_that_does_not_get_through_is_made_again() {
             .map(|share| share.phase),
         Some(SharePhase::Live)
     );
-    let listed = &server.video_tracks(mila.user_id)[0];
-    assert_eq!((listed.width, listed.height), SIZE, "as announced before");
-
-    // Back at the size the server knows: the frames flow again without a
-    // word, because that format is the one it confirmed.
-    soon(
-        mila.video()
-            .update_share(mila.session, ShareKind::Screen, settings()),
-    )
-    .await
-    .expect("a running share takes new settings");
-    mila.counters(|counters| counters.frames_delivered > after.frames_delivered + 10)
-        .await;
-    assert_eq!(announced(), 4);
+    let listed = &server.video_tracks(user)[0];
+    assert_eq!((listed.id, listed.codec), (refused, 0), "never announced");
     server.shutdown().await;
 }
 
@@ -911,13 +920,9 @@ async fn what_a_session_cannot_do_is_refused_with_its_reason() {
     })
     .await;
 
-    // Nothing to stop, to change or to watch.
+    // Nothing to stop or to watch.
     assert_eq!(
         soon(video.stop_share(session, ShareKind::Camera)).await,
-        Err(VideoError::NotSharing)
-    );
-    assert_eq!(
-        soon(video.update_share(session, ShareKind::Camera, settings())).await,
         Err(VideoError::NotSharing)
     );
     assert_eq!(

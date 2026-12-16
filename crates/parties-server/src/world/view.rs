@@ -989,7 +989,7 @@ impl World {
     // ------------------------------------------------------------------
 
     /// The state snapshot a session would get if it connected now: what
-    /// its member may see, as of [`World::event_seq`]. A client that has
+    /// its member may see, as of the last event. A client that has
     /// applied every event it was sent holds exactly this, except for the
     /// unread markers, which a client keeps current by counting. `None`
     /// for a session the world does not know, and when the database could

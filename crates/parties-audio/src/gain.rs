@@ -185,6 +185,7 @@ impl AutomaticGain {
 
     /// The level of speech the stage works from, in dB relative to full
     /// scale; `None` until speech was heard.
+    #[cfg(test)]
     #[must_use]
     pub fn speech_level_dbfs(&self) -> Option<f32> {
         self.level.map(mean_square_db)

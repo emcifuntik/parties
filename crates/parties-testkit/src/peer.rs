@@ -353,9 +353,6 @@ struct PublisherShared {
     forced_keyframes: AtomicU32,
     bitrate_bps: AtomicU32,
     voice_offered: AtomicU64,
-    voice_on: AtomicBool,
-    video_on: AtomicBool,
-    bulk_on: AtomicBool,
     bulk_bytes: AtomicU64,
     state: Mutex<PublisherState>,
 }
@@ -413,9 +410,6 @@ impl Publisher {
             forced_keyframes: AtomicU32::new(0),
             bitrate_bps: AtomicU32::new(0),
             voice_offered: AtomicU64::new(0),
-            voice_on: AtomicBool::new(false),
-            video_on: AtomicBool::new(false),
-            bulk_on: AtomicBool::new(false),
             bulk_bytes: AtomicU64::new(0),
             state: Mutex::new(PublisherState::default()),
         });
@@ -448,15 +442,9 @@ impl Publisher {
     /// Starts sending voice: a datagram of `payload_bytes` every 20 ms.
     /// Must be called inside the peer's runtime.
     pub fn start_voice(&self, payload_bytes: usize) {
-        self.shared.voice_on.store(true, Ordering::Relaxed);
         let shared = Arc::clone(&self.shared);
         let track = self.voice_track;
         lock(&self.tasks).push(tokio::spawn(voice_loop(shared, track, payload_bytes)));
-    }
-
-    /// Stops sending voice.
-    pub fn stop_voice(&self) {
-        self.shared.voice_on.store(false, Ordering::Relaxed);
     }
 
     /// Publishes a video track and starts sending it at `target_bps`.
@@ -486,16 +474,10 @@ impl Publisher {
                 .ok_or(StackError::Protocol("a published track"))?
                 .id,
         );
-        self.shared.video_on.store(true, Ordering::Relaxed);
         self.shared.bitrate_bps.store(target_bps, Ordering::Relaxed);
         let shared = Arc::clone(&self.shared);
         lock(&self.tasks).push(tokio::spawn(video_loop(shared, track, target_bps)));
         Ok(track)
-    }
-
-    /// Stops sending video.
-    pub fn stop_video(&self) {
-        self.shared.video_on.store(false, Ordering::Relaxed);
     }
 
     /// Opens a bulk stream with the given send priority and writes to it as
@@ -507,11 +489,10 @@ impl Publisher {
     /// A [`StackError`] when the stream could not be opened.
     pub async fn start_bulk(&self, send_priority: i32) -> Result<(), StackError> {
         let mut stream = self.shared.conn.open_bulk(send_priority).await?;
-        self.shared.bulk_on.store(true, Ordering::Relaxed);
         let shared = Arc::clone(&self.shared);
         lock(&self.tasks).push(tokio::spawn(async move {
             let chunk = Bytes::from(vec![0x55u8; BULK_CHUNK]);
-            while shared.bulk_on.load(Ordering::Relaxed) {
+            loop {
                 if stream.write(chunk.clone()).await.is_err() {
                     return;
                 }
@@ -519,14 +500,8 @@ impl Publisher {
                     .bulk_bytes
                     .fetch_add(BULK_CHUNK as u64, Ordering::Relaxed);
             }
-            stream.abort();
         }));
         Ok(())
-    }
-
-    /// Stops writing to the bulk stream and abandons it.
-    pub fn stop_bulk(&self) {
-        self.shared.bulk_on.store(false, Ordering::Relaxed);
     }
 
     /// Zeroes the counters a measurement starts from: frames sent,
@@ -565,12 +540,12 @@ impl Drop for Publisher {
     }
 }
 
-/// Sends a voice datagram every 20 ms while voice is on.
+/// Sends a voice datagram every 20 ms until the peer is dropped.
 async fn voice_loop(shared: Arc<PublisherShared>, track: TrackId, payload_bytes: usize) {
     let payload_bytes = payload_bytes.max(SEND_TIME_LEN);
     let mut seq: u16 = 0;
     let mut next_us = now_us();
-    while shared.voice_on.load(Ordering::Relaxed) {
+    loop {
         let header = AudioHeader {
             track,
             seq,
@@ -635,7 +610,7 @@ async fn video_loop(shared: Arc<PublisherShared>, track: TrackId, target_bps: u3
     let mut last_forced_us: Option<i64> = None;
     let mut seq: u32 = 0;
 
-    while shared.video_on.load(Ordering::Relaxed) {
+    loop {
         let now = now_us();
         // What the frame streams reported since the last frame.
         let completed = shared.completed_bytes.swap(0, Ordering::Relaxed);
@@ -938,11 +913,6 @@ impl Viewer {
     #[must_use]
     pub fn voice(&self) -> Vec<VoicePacket> {
         lock(&self.record).voice.kept().to_vec()
-    }
-
-    /// Forgets the voice datagrams recorded so far.
-    pub fn clear_voice(&self) {
-        lock(&self.record).voice.clear();
     }
 
     /// What the connection knows about its path.

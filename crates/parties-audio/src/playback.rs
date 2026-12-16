@@ -185,6 +185,7 @@ impl PlaybackChain {
     }
 
     /// The stream mix.
+    #[cfg(test)]
     pub fn streams_mut(&mut self) -> &mut VoiceMixer {
         &mut self.streams
     }

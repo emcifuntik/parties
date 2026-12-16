@@ -23,9 +23,9 @@ use parties_proto::media::{AudioFlags, AudioHeader};
 
 use crate::capture::EncodedPacket;
 use crate::codec::{ChannelLayout, CodecError, Encoder, EncoderConfig};
-use crate::constants::{
-    MAX_OPUS_PACKET, OPUS_FRAME_SIZE, VOLUME_MAX_POSITION, clamp_position, volume_position_to_gain,
-};
+use crate::constants::{MAX_OPUS_PACKET, OPUS_FRAME_SIZE, volume_position_to_gain};
+#[cfg(test)]
+use crate::constants::{VOLUME_MAX_POSITION, clamp_position};
 use crate::level::{AudioActivity, level_dbov, rms};
 
 /// The sending chain of the auxiliary stream.
@@ -93,6 +93,7 @@ impl AuxSendChain {
     /// Sets the send volume as a slider position from 0 to 2
     /// (`set_secondary_send_volume`). A value that is not a number is
     /// ignored.
+    #[cfg(test)]
     pub fn set_send_volume(&mut self, position: f32) {
         if let Some(position) = clamp_position(position, VOLUME_MAX_POSITION) {
             self.send_volume = position;
@@ -100,6 +101,7 @@ impl AuxSendChain {
     }
 
     /// The send volume as a slider position (`secondary_send_volume`).
+    #[cfg(test)]
     #[must_use]
     pub const fn send_volume(&self) -> f32 {
         self.send_volume

@@ -5,9 +5,8 @@ mod common;
 
 use common::{EVERYONE, OWNER, member_overwrite, role, role_overwrite};
 use parties_perm::{
-    ChannelId, ChannelView, MemberView, MessageId, OverlapError, Overwrite, OverwriteTarget,
-    Permissions, Role, RoleId, RoleLimits, ServerView, Timestamp, UserId, masks_for,
-    overwrites_synced,
+    ChannelId, ChannelView, MemberView, OverlapError, Overwrite, OverwriteTarget, Permissions,
+    Role, RoleId, RoleLimits, ServerView, Timestamp, UserId, masks_for, overwrites_synced,
 };
 
 const VIEW: Permissions = Permissions::VIEW_CHANNEL;
@@ -195,7 +194,6 @@ fn identifiers_are_distinct_types_over_u64() {
     assert_eq!(UserId::from(5).get(), 5);
     assert_eq!(u64::from(RoleId(6)), 6);
     assert_eq!(ChannelId(7).0, 7);
-    assert_eq!(MessageId::from(8), MessageId(8));
     assert!(RoleId(1) < RoleId(2));
     assert_eq!(UserId(u64::MAX).get(), u64::MAX);
     assert!(Timestamp(1) < Timestamp(2));

@@ -524,6 +524,18 @@ impl Peer {
         self.connection.close(code);
     }
 
+    /// Closes the connection as the server does after an event it must
+    /// deliver (a removal): the control stream is finished and
+    /// acknowledged first, so the client has read everything sent on it.
+    pub async fn close_after_delivery(mut self, code: CloseCode) {
+        let stream = self.tx.stream_mut();
+        stream.finish().expect("the control stream is open");
+        soon(stream.acknowledged())
+            .await
+            .expect("the client reads the control stream");
+        self.connection.close(code);
+    }
+
     /// Waits until the client has closed the connection, and says how.
     pub async fn closed(&self) -> parties_transport::ConnectionLost {
         soon(self.connection.closed()).await

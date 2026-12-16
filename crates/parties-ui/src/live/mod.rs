@@ -654,7 +654,6 @@ use std::sync::Arc;
 use lurq::core::effect::Effect as Watch;
 use parties_core::{Engine, PlatformServices};
 use parties_store::{Store, StoreError};
-use tokio::runtime::Handle;
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinHandle;
 
@@ -933,21 +932,6 @@ impl LiveCore {
             _typing: typing,
             _address: address,
         })
-    }
-
-    /// [`LiveCore::start`] for a caller outside the runtime, such as the
-    /// thread of the window before its event loop runs.
-    ///
-    /// # Errors
-    ///
-    /// As [`LiveCore::start`].
-    pub fn start_blocking(
-        engine: Engine,
-        platform: Arc<dyn PlatformServices>,
-        runtime: &Handle,
-        options: LiveOptions,
-    ) -> Result<Self, LiveError> {
-        runtime.block_on(Self::start(engine, platform, options))
     }
 
     /// The view model the core feeds. Its `dispatch` reaches the core.

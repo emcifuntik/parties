@@ -90,9 +90,7 @@ use super::access::Perm;
 use super::{Online, Scope, Session, World};
 use crate::audit::{AuditAction, AuditChanges, AuditTarget};
 use crate::bounds::{MAX_MEMBERS, RESERVED_SESSIONS};
-use crate::model::{
-    AccountKey, JoinCodeStatus, KeyAlgorithm, MemberState, PictureHash, canonical_ip,
-};
+use crate::model::{AccountKey, JoinCodeStatus, KeyAlgorithm, MemberState, PictureHash};
 use crate::outcome::{Admitted, Refused};
 use crate::settings::JoinPolicy;
 use crate::storage::{OwnerKeyMarks, SystemNotice};
@@ -273,7 +271,6 @@ impl World {
     ) -> Result<(v2::AuthOk, ReadyFrames, SessionId), Refusal> {
         let now = self.now;
         let key = request.user_key;
-        let address = canonical_ip(request.remote_address.ip());
         let login = &request.authenticate;
         let existing = self.keys.get(&key).copied();
         // While a member has a local session they have no other: what the
@@ -603,7 +600,6 @@ impl World {
                 user,
                 key,
                 exporter: request.exporter,
-                address,
                 connected_at: now,
                 presence: v2::Presence::Online,
                 seat: None,

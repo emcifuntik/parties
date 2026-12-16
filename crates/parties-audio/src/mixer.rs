@@ -517,6 +517,7 @@ impl VoiceMixer {
 
     /// The compression target of a source; 0.8 for a track without one
     /// (`get_user_compression_target`).
+    #[cfg(test)]
     #[must_use]
     pub fn track_compression_target(&self, track: TrackId) -> f32 {
         self.find(track)

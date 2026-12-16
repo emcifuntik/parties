@@ -226,6 +226,7 @@ impl SampleConsumer {
     }
 
     /// Throws away everything that is queued, and returns how much it was.
+    #[cfg(test)]
     pub fn discard(&mut self) -> usize {
         let available = self.inner.slots();
         match self.inner.read_chunk(available) {

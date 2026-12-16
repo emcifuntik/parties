@@ -3,29 +3,17 @@
 //!
 //! The table that maps every request type to its requirement belongs to the
 //! server, which owns the request types. What a requirement is made of does
-//! not need them and lives here: where the permission is evaluated
-//! ([`Scope`]), which hierarchy check applies ([`Hierarchy`],
-//! [`check_hierarchy`]) and the permission test itself ([`require`]). The
-//! "no escalation" checks are in [`crate::escalation`].
+//! not need them and lives here: which hierarchy check applies
+//! ([`Hierarchy`], [`check_hierarchy`]) and the permission test itself
+//! ([`require`]). Where the permissions are evaluated depends on the
+//! request and is the server's. The "no escalation" checks are in
+//! [`crate::escalation`].
 
 use crate::denied::Denied;
 use crate::hierarchy::{check_moderate, check_role_below};
-use crate::ids::{ChannelId, MessageId, RoleId, UserId};
+use crate::ids::{RoleId, UserId};
 use crate::model::{MemberView, Role, ServerView};
 use crate::permissions::Permissions;
-
-/// Where the permissions of a requirement are evaluated.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Scope {
-    /// Server-wide: [`crate::effective`] without a channel.
-    Server,
-    /// In this channel.
-    Channel(ChannelId),
-    /// In the channel that holds this message. The caller looks the channel
-    /// up; a message that does not exist has no channel and the request is
-    /// refused.
-    ChannelOf(MessageId),
-}
 
 /// Which hierarchy check a requirement names, by identifier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -72,7 +72,6 @@ async fn the_engine_is_shared_between_threads_and_its_futures_are_spawned() {
         ShareSource::Screen { id: 1 },
         ShareSettings::screen(),
     ));
-    is_send(&video.update_share(session, ShareKind::Screen, ShareSettings::screen()));
     is_send(&video.stop_share(session, ShareKind::Screen));
     is_send(&video.watch(session, 1));
     is_send(&video.unwatch(session, 1));

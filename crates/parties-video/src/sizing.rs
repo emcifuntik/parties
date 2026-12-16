@@ -41,17 +41,6 @@ impl Scale {
             Self::Quarter => 1,
         }
     }
-
-    /// The scale of the C++ setting index (0 to 3; others are clamped).
-    #[must_use]
-    pub const fn from_index(index: i32) -> Self {
-        match index {
-            i32::MIN..=0 => Self::Full,
-            1 => Self::ThreeQuarters,
-            2 => Self::Half,
-            _ => Self::Quarter,
-        }
-    }
 }
 
 /// `value` rounded up to an even number (`(v + 1) & ~1u`), saturating.
@@ -197,10 +186,6 @@ mod tests {
             (1024, 576)
         );
         assert_eq!(encode_size(2561, 1441, Scale::Half, None), (1282, 722));
-        assert_eq!(Scale::from_index(-3), Scale::Full);
-        assert_eq!(Scale::from_index(1), Scale::ThreeQuarters);
-        assert_eq!(Scale::from_index(2), Scale::Half);
-        assert_eq!(Scale::from_index(9), Scale::Quarter);
     }
 
     #[test]

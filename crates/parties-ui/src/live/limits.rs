@@ -74,10 +74,6 @@ pub const MAX_PAGE_ROWS: usize = 4096;
 /// How many pictures of people a party row on Home previews per room.
 pub const ROOM_PREVIEW_AVATARS: usize = 3;
 
-/// The port a party is reached at when the user types a host without one:
-/// the port a server listens on unless its host says otherwise.
-pub const DEFAULT_PORT: u16 = 7800;
-
 /// How often a stopping core looks whether the effects still queued have
 /// started.
 pub const STOP_POLL: Duration = Duration::from_millis(5);

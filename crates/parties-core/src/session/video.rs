@@ -193,12 +193,6 @@ pub(crate) enum VideoCommand {
         settings: ShareSettings,
         reply: VideoReply,
     },
-    /// Change the settings of a share.
-    Update {
-        kind: ShareKind,
-        settings: ShareSettings,
-        reply: VideoReply,
-    },
     /// Stop a share.
     Stop { kind: ShareKind, reply: VideoReply },
     /// Watch a stream of the room.
@@ -847,6 +841,9 @@ struct ShareSlot {
     sound: Sound,
     /// Why the share goes without the sound its settings ask for.
     sound_problem: Option<SoundProblem>,
+    /// How often the server said to ask for the track of the sound
+    /// later, in this attempt.
+    sound_tries: u8,
     /// When the share sends a preview picture of itself, and how far the
     /// one under way got.
     stills: StillSchedule,
@@ -879,6 +876,7 @@ impl ShareSlot {
             told: None,
             sound: Sound::Off,
             sound_problem: None,
+            sound_tries: 0,
             stills: StillSchedule::off(),
         }
     }
@@ -952,6 +950,9 @@ pub(crate) struct SessionVideo {
     /// end of the round, with the share and the attempt each is of: at
     /// most one per share.
     sound_requests: Vec<(ShareKind, u64, Body)>,
+    /// Those of them the server said to send later, with when: at most
+    /// one per share.
+    sound_retries: Vec<(Instant, ShareKind, u64, Body)>,
     /// The volumes and mutes of the engine's audio the video was last
     /// brought in line with (a number that changes when they do): a
     /// stream whose sound is muted is not asked for its sound.
@@ -1001,6 +1002,7 @@ impl SessionVideo {
             sound_tx,
             sound_rx,
             sound_requests: Vec::new(),
+            sound_retries: Vec::new(),
             users_seen: 0,
             wake: Arc::new(Notify::new()),
             link: None,
@@ -1021,6 +1023,7 @@ impl SessionVideo {
     pub(super) fn active(&self) -> bool {
         !self.pipelines.is_empty()
             || !self.retries.is_empty()
+            || !self.sound_retries.is_empty()
             || self.slots.iter().any(|slot| slot.machine.is_active())
             // A preview that could not be fetched is asked for again.
             || self.previews.waiting()
@@ -1229,6 +1232,7 @@ impl SessionTask {
         self.video.requests.clear();
         self.video.retries.clear();
         self.video.sound_requests.clear();
+        self.video.sound_retries.clear();
         self.video.moving = false;
         // The steps of preview pictures that still run report to nobody,
         // and the fetches went with the connection's streams.
@@ -1260,7 +1264,6 @@ impl SessionTask {
         let Some(live) = live else {
             let reply = match command {
                 VideoCommand::Share { reply, .. }
-                | VideoCommand::Update { reply, .. }
                 | VideoCommand::Stop { reply, .. }
                 | VideoCommand::Watch { reply, .. }
                 | VideoCommand::Unwatch { reply, .. }
@@ -1285,14 +1288,6 @@ impl SessionTask {
                 settings,
                 reply,
             } => self.video_share(live, source, settings, reply),
-            VideoCommand::Update {
-                kind,
-                settings,
-                reply,
-            } => {
-                let updated = self.video_update(kind, settings);
-                self.video.answers.push((reply, updated));
-            }
             VideoCommand::Stop { kind, reply } => {
                 let stopped = self.video_stop(kind);
                 self.video.answers.push((reply, stopped));
@@ -1369,32 +1364,6 @@ impl SessionTask {
             String::new(),
             Answer::VideoPublish { kind, generation },
         );
-    }
-
-    fn video_update(&mut self, kind: ShareKind, settings: ShareSettings) -> Result<(), VideoError> {
-        let channel = self.video.channel.ok_or(VideoError::NotSharing)?;
-        let limits = self.video_limits(channel);
-        let slot = &mut self.video.slots[kind.index()];
-        if !slot.machine.is_active() {
-            return Err(VideoError::NotSharing);
-        }
-        let applied = apply_limits(&settings, &limits).map_err(VideoError::Limit)?;
-        let mut sound_changed = false;
-        if let Some((_, current)) = &mut slot.wanted {
-            sound_changed = current.audio != settings.audio;
-            *current = settings;
-        }
-        slot.applied = applied;
-        self.video_tell_pipeline(kind);
-        if sound_changed {
-            if settings.audio {
-                self.video_sound_begin(kind);
-            } else {
-                self.video_sound_end(kind, true);
-                self.video.slots[kind.index()].sound_problem = None;
-            }
-        }
-        Ok(())
     }
 
     fn video_stop(&mut self, kind: ShareKind) -> Result<(), VideoError> {
@@ -1861,6 +1830,7 @@ impl SessionTask {
         match result {
             Ok(captured) => {
                 slot.sound = Sound::Publishing { attempt, captured };
+                slot.sound_tries = 0;
                 let publish = Body::PublishTrack(v2::PublishTrack {
                     kind: TrackKind::ScreenAudio as i32,
                     linked_track_id: track,
@@ -1912,6 +1882,30 @@ impl SessionTask {
             }
         };
         let Some(track) = track else {
+            // Asked too soon, as when a share is stopped and started
+            // again at once: asked again later, not given up.
+            let wait = match &result {
+                Err(RequestError::RateLimited { retry_after, .. }) => {
+                    Some((*retry_after).clamp(GIVE_BACK_RETRY_MIN, GIVE_BACK_RETRY_MAX))
+                }
+                Err(RequestError::Busy) => Some(GIVE_BACK_RETRY_MIN),
+                Ok(_) | Err(_) => None,
+            };
+            if let (Some(wait), Some(screen)) = (wait, slot.machine.track())
+                && slot.sound_tries < MAX_GIVE_BACK_ATTEMPTS
+            {
+                slot.sound_tries += 1;
+                slot.sound = Sound::Publishing { attempt, captured };
+                let publish = Body::PublishTrack(v2::PublishTrack {
+                    kind: TrackKind::ScreenAudio as i32,
+                    linked_track_id: screen,
+                    ..v2::PublishTrack::default()
+                });
+                self.video
+                    .sound_retries
+                    .push((Instant::now() + wait, kind, attempt, publish));
+                return;
+            }
             tracing::warn!(
                 session = self.id.get(),
                 error = ?result.err(),
@@ -2786,6 +2780,23 @@ impl SessionTask {
             }
         }
         self.video.retries = waiting;
+        // So is the sound of a share, unless its attempt was given up.
+        let mut waiting = Vec::new();
+        for (due, kind, attempt, body) in core::mem::take(&mut self.video.sound_retries) {
+            let current = matches!(
+                self.video.slots[kind.index()].sound,
+                Sound::Publishing { attempt: at, .. } if at == attempt
+            );
+            if !current {
+                continue;
+            }
+            if due <= now {
+                self.video.sound_requests.push((kind, attempt, body));
+            } else {
+                waiting.push((due, kind, attempt, body));
+            }
+        }
+        self.video.sound_retries = waiting;
         for kind in ShareKind::ALL {
             let slot = &mut self.video.slots[kind.index()];
             if slot.retry_at.is_some_and(|at| at <= now) {

@@ -166,12 +166,6 @@ impl Resampler {
         })
     }
 
-    /// The delay the filter adds, in input frames.
-    #[must_use]
-    pub const fn latency_frames(&self) -> usize {
-        self.taps / 2
-    }
-
     /// How many more input frames [`Resampler::process`] accepts now.
     #[must_use]
     pub fn input_room(&self) -> usize {

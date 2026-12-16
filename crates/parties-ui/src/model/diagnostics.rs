@@ -55,6 +55,7 @@ impl Reading {
     }
 
     /// Whether the reading is not known.
+    #[cfg(test)]
     pub fn is_unknown(&self) -> bool {
         self.value == UNKNOWN
     }
