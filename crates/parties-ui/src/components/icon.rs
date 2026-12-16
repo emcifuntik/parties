@@ -98,6 +98,8 @@ pub enum Icon {
     Expand,
     Watching,
     PopOut,
+    /// Back into the main window, from a window of its own.
+    PopIn,
     Fullscreen,
     FullscreenExit,
     Link,
@@ -210,6 +212,7 @@ impl Icon {
             Self::Expand => regular::ARROWS_OUT_SIMPLE,
             Self::Watching => regular::EYE,
             Self::PopOut => regular::PICTURE_IN_PICTURE,
+            Self::PopIn => regular::ARROW_SQUARE_IN,
             Self::Fullscreen => regular::CORNERS_OUT,
             Self::FullscreenExit => regular::CORNERS_IN,
             Self::Link => regular::LINK,

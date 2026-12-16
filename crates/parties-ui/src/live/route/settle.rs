@@ -627,7 +627,7 @@ pub fn settle(
             Vec::new()
         }
         Outcome::ShareTargets(targets) => {
-            video::listed(view, targets);
+            video::listed(view, sources, targets);
             Vec::new()
         }
         Outcome::VideoRefused { doing, error } => {

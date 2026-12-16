@@ -1,5 +1,6 @@
 //! "Share your screen": the dialog that asks what to share into the voice
-//! room, a screen, a window or a camera, and how.
+//! room, a screen or a window, and how. A camera is not here: it is a
+//! stream of its own, with a menu of its own (`camera_menu`).
 //!
 //! [`SIZE`] and [`content`] give the dialog layer what it needs.
 
@@ -47,11 +48,10 @@ const fn kind_icon(kind: ShareKind) -> Icon {
     match kind {
         ShareKind::Screen => Icon::Screen,
         ShareKind::Window => Icon::Window,
-        ShareKind::Camera => Icon::Camera,
     }
 }
 
-/// The three kinds of source, as one control.
+/// The two kinds of source, as one control.
 fn tabs(tokens: &Tokens, model: &ShellModel, current: ShareKind) -> Row {
     let mut tabs = surfaced!(
         Row::new()

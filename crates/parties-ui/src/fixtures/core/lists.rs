@@ -75,8 +75,8 @@ fn choices(state: &ShellState, field: ListField) -> Vec<String> {
             "Headphones (Arctis Nova 7)",
             "LG UltraGear (NVIDIA High Definition Audio)",
         ]),
-        ListField::Camera => owned(&["Logitech C920 HD Pro", "OBS Virtual Camera"]),
-        ListField::CameraResolution => owned(&[
+        ListField::Camera => owned(&super::super::CAMERAS),
+        ListField::CameraResolution | ListField::MenuCameraResolution => owned(&[
             "640 \u{d7} 360 (360p)",
             "1280 \u{d7} 720 (720p)",
             "1920 \u{d7} 1080 (1080p)",
@@ -86,9 +86,10 @@ fn choices(state: &ShellState, field: ListField) -> Vec<String> {
             "1920 \u{d7} 1080 (1080p)",
             "1280 \u{d7} 720 (720p)",
         ]),
-        ListField::CameraFrameRate | ListField::ShareFrameRate | ListField::PickerFrameRate => {
-            owned(FRAME_RATES)
-        }
+        ListField::CameraFrameRate
+        | ListField::ShareFrameRate
+        | ListField::PickerFrameRate
+        | ListField::MenuCameraFrameRate => owned(FRAME_RATES),
         ListField::NotificationSound => owned(&["Soft chime", "Knock", "Pop", "None"]),
         // The one language there is until the interface is translated.
         ListField::Language => owned(&["English"]),
@@ -141,6 +142,16 @@ fn current(state: &ShellState, field: ListField) -> Option<String> {
         ListField::Camera => state.video.camera.clone(),
         ListField::CameraResolution => state.video.camera_resolution.clone(),
         ListField::CameraFrameRate => state.video.camera_frame_rate.clone(),
+        // The camera menu shows the two settings of the page, while it is
+        // open.
+        ListField::MenuCameraResolution => {
+            state.camera_menu.as_ref()?;
+            state.video.camera_resolution.clone()
+        }
+        ListField::MenuCameraFrameRate => {
+            state.camera_menu.as_ref()?;
+            state.video.camera_frame_rate.clone()
+        }
         ListField::ShareResolution => state.video.share_resolution.clone(),
         ListField::ShareFrameRate => state.video.share_frame_rate.clone(),
         ListField::NotificationSound => state.app.notification_sound.clone(),
@@ -178,6 +189,19 @@ fn set(state: &mut ShellState, field: ListField, index: usize, label: String) {
         ListField::Camera => state.video.camera = label,
         ListField::CameraResolution => state.video.camera_resolution = label,
         ListField::CameraFrameRate => state.video.camera_frame_rate = label,
+        // What the camera menu chooses is the setting of the page.
+        ListField::MenuCameraResolution => {
+            state.video.camera_resolution.clone_from(&label);
+            if let Some(menu) = &mut state.camera_menu {
+                menu.resolution = label;
+            }
+        }
+        ListField::MenuCameraFrameRate => {
+            state.video.camera_frame_rate.clone_from(&label);
+            if let Some(menu) = &mut state.camera_menu {
+                menu.frame_rate = label;
+            }
+        }
         ListField::ShareResolution => state.video.share_resolution = label,
         ListField::ShareFrameRate => state.video.share_frame_rate = label,
         ListField::NotificationSound => state.app.notification_sound = label,

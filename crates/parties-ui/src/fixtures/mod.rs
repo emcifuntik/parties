@@ -16,19 +16,19 @@ pub use self::{
 };
 use crate::{
     model::{
-        AppSettings, AppSwitch, Attachment, Avatar, BackupPhrase, CenterView, ChannelId, Chat,
-        ChatItem, CodecChoice, CreateIdentity, Delivery, FileKind, HardwareKeyName, Home,
-        HotkeyAction, Hotkeys, IdentityCard, InputMode, JoinDialog, JoinServer, KeyDialog,
-        KeyEntry, KeyHome, KeyKind, KeyLinkState, KeyPin, KeyProblem, KeyStorage, KeyWait, Keys,
-        Member, MemberGroup, MemberList, Message, MessageId, Onboarding, PHRASE_WORDS, PartyCard,
-        PartyHeader, PartyIcon, PartyId, PartyLink, PartyLinkLine, PartyName, PartySettingsPage,
-        PartyTab, Picture, PictureCrop, Presence, Profile, Reaction, ReactionKind, Reconnecting,
-        ReplyReference, RestoreIdentity, RestoreMethod, RoomActivity, RoomId, RoomMember,
-        RoomPreview, RoomRef, RoomStream, SelfState, SettingsPage, ShareKind, SharePicker,
-        ShareSource, ShellState, StorageSettings, StreamSource, StreamStats, StreamView, Streams,
-        Switcher, SystemLine, SystemPart, TextChannel, Toast, ToastKind, Transfer, TrustDialog,
-        TrustKind, UpdateChannel, UpdateNotice, UserId, VideoSettings, View, VoiceRoom,
-        VoiceSettings,
+        AppSettings, AppSwitch, Attachment, Avatar, BackupPhrase, CameraChoice, CameraInset,
+        CameraMenu, CenterView, ChannelId, Chat, ChatItem, CodecChoice, Corner, CreateIdentity,
+        Delivery, FileKind, HardwareKeyName, Home, HotkeyAction, Hotkeys, IdentityCard, InputMode,
+        JoinDialog, JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind, KeyLinkState, KeyPin,
+        KeyProblem, KeyStorage, KeyWait, Keys, Member, MemberGroup, MemberList, Message, MessageId,
+        Onboarding, PHRASE_WORDS, PartyCard, PartyHeader, PartyIcon, PartyId, PartyLink,
+        PartyLinkLine, PartyName, PartySettingsPage, PartyTab, Picture, PictureCrop, Presence,
+        Profile, Reaction, ReactionKind, Reconnecting, ReplyReference, RestoreIdentity,
+        RestoreMethod, RoomActivity, RoomId, RoomMember, RoomPreview, RoomRef, RoomStream,
+        SelfState, SettingsPage, ShareKind, SharePicker, ShareSource, ShellState, StorageSettings,
+        StreamSource, StreamStats, StreamView, Streams, Switcher, SystemLine, SystemPart,
+        TextChannel, Toast, ToastKind, Transfer, TrustDialog, TrustKind, UpdateChannel,
+        UpdateNotice, UserId, VideoSettings, View, VoiceRoom, VoiceSettings,
     },
     theme::LightId,
 };
@@ -434,6 +434,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
         prompt: None,
         key_dialog: None,
         share: None,
+        camera_menu: None,
         channel_menu: None,
         renaming: None,
         profile_card: None,
@@ -594,12 +595,92 @@ pub fn glass_stream(pictures: &Pictures) -> ShellState {
         volume: 70,
         has_sound: true,
         muted: false,
-        quality: "Source".to_owned(),
         diagnostics_open: true,
         fullscreen: false,
         problem: String::new(),
+        camera: None,
+        popped_out: false,
         stats: stream_stats(),
     });
+    state
+}
+
+/// Watching the screen of a member who has a camera on as well: ivan's
+/// screen share in view, and his camera as a small picture in the bottom
+/// right corner of it.
+pub fn glass_stream_camera(pictures: &Pictures) -> ShellState {
+    let mut state = glass_stream(pictures);
+    if let Some(room) = state
+        .voice_rooms
+        .iter_mut()
+        .find(|room| room.id == ROOM_GENERAL)
+    {
+        room.streams.push(RoomStream {
+            owner: UserId(4),
+            source: StreamSource::Camera,
+            quality: "720p, 30 fps".to_owned(),
+            watching: None,
+            note: String::new(),
+            sound: false,
+            preview: None,
+        });
+    }
+    if let Some(view) = &mut state.stream_view {
+        view.diagnostics_open = false;
+        view.camera = Some(CameraInset {
+            hidden: false,
+            corner: Corner::default(),
+        });
+    }
+    state
+}
+
+/// A stream in a window of its own: ivan's screen share was popped out,
+/// and the room says where it went. The other window draws
+/// [`PopOut`](crate::PopOut) on the same state.
+pub fn glass_pop_out(pictures: &Pictures) -> ShellState {
+    let mut state = glass_stream(pictures);
+    if let Some(view) = &mut state.stream_view {
+        view.diagnostics_open = false;
+        view.popped_out = true;
+    }
+    state
+}
+
+/// The cameras of the fixture's machine, as the camera menu and the Video
+/// and sharing page list them.
+pub(crate) const CAMERAS: [&str; 2] = ["Logitech C920 HD Pro", "OBS Virtual Camera"];
+
+/// The camera menu on the fixture's cameras, for a camera that goes into
+/// `room`: the camera the Video and sharing page names is the one chosen.
+pub(crate) fn camera_menu(room: &str, video: &VideoSettings) -> CameraMenu {
+    let cameras: Vec<CameraChoice> = (1..)
+        .zip(CAMERAS)
+        .map(|(id, name)| CameraChoice {
+            id,
+            name: name.to_owned(),
+        })
+        .collect();
+    let selected = cameras
+        .iter()
+        .find(|camera| camera.name == video.camera)
+        .or_else(|| cameras.first())
+        .map(|camera| camera.id);
+    CameraMenu {
+        room: room.to_owned(),
+        cameras,
+        looking: false,
+        selected,
+        resolution: video.camera_resolution.clone(),
+        frame_rate: video.camera_frame_rate.clone(),
+    }
+}
+
+/// The camera menu of the Glass design: the voice room with "Turn on your
+/// camera" over it.
+pub fn glass_camera_menu(pictures: &Pictures) -> ShellState {
+    let mut state = glass_room(pictures);
+    state.camera_menu = Some(camera_menu("General", &state.video));
     state
 }
 
@@ -796,8 +877,8 @@ pub fn glass_key_dialog(pictures: &Pictures, name: &str) -> Option<ShellState> {
     Some(state)
 }
 
-/// What the fixture can share: six windows, two screens and a camera. The
-/// dialog opens on `tab`, with the window of the frame chosen.
+/// What the fixture can share: six windows and two screens. The dialog
+/// opens on `tab`, with the window of the frame chosen.
 pub(crate) fn share_picker(pictures: &Pictures, room: &str, tab: ShareKind) -> SharePicker {
     let source = |id, kind, title: &str, detail: &str, preview: Option<Picture>| ShareSource {
         id,
@@ -829,18 +910,10 @@ pub(crate) fn share_picker(pictures: &Pictures, room: &str, tab: ShareKind) -> S
             None,
         ),
         source(8, ShareKind::Screen, "Screen 2", "1920 \u{d7} 1080", None),
-        source(
-            9,
-            ShareKind::Camera,
-            "Integrated camera",
-            "1280 \u{d7} 720",
-            None,
-        ),
     ];
     let selected = match tab {
         ShareKind::Window => Some(2),
         ShareKind::Screen => Some(7),
-        ShareKind::Camera => Some(9),
     };
     SharePicker {
         room: room.to_owned(),

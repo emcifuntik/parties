@@ -9,7 +9,8 @@
 //!   [`join_dialog`]: "Join a party", which Home opens. [`trust_dialog`]:
 //!   the check of a party's key, which follows it. [`prompts`]: the small
 //!   dialogs of a party (a new channel, a new name, a join code, a
-//!   question). [`share_picker`]: "Share your screen". [`key_dialog`]: a
+//!   question). [`share_picker`]: "Share your screen". [`camera_menu`]:
+//!   which camera to turn on. [`key_dialog`]: a
 //!   passkey or a hardware key being made, asked for or named.
 //!   [`picture_crop`]: "Adjust your picture".
 //! - [`settings`]: the Settings view; its navigation, the Appearance page
@@ -23,7 +24,8 @@
 //!   [`file_name`]: the name of a file where it is too long for its place.
 //! - [`room_stage`]: the voice room in the middle panel; a tile for everyone
 //!   in it and for every stream. [`stream_view`]: the same panel while a
-//!   stream is watched.
+//!   stream is watched. [`pop_out`]: what the window of a stream that was
+//!   popped out draws.
 //! - [`member_list`]: the members panel. [`profile_card`]: the card of a
 //!   member, which opens next to their row.
 //! - [`notices`]: the banner of a reconnect and the short notices, over the
@@ -40,6 +42,7 @@
 //! [`Command`](crate::commands::Command).
 
 pub mod avatar;
+pub mod camera_menu;
 pub mod channel_list;
 pub mod chat_drawer;
 pub mod chat_panel;
@@ -62,6 +65,7 @@ pub mod party_members;
 pub mod party_roles;
 pub mod party_settings;
 pub mod picture_crop;
+pub mod pop_out;
 pub mod profile_card;
 pub mod prompts;
 pub mod qr;

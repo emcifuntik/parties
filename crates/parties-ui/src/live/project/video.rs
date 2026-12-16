@@ -1,5 +1,5 @@
 //! Video as the window shows it: what is shared into a room, the stream on
-//! show with its numbers, and the share dialog.
+//! show with its numbers, the share dialog and the camera menu.
 //!
 //! The pictures themselves are not here: a frame is not state. They reach
 //! the screen on their own way (`super::super::video`).
@@ -15,17 +15,13 @@ use super::super::source::{PartyData, Sources};
 use super::super::text;
 use super::super::view::{SharePick, ViewState};
 use crate::model::{
-    CodecChoice, RoomStream, ShareKind, SharePicker, ShareSource, StreamSource, StreamStats,
-    StreamView, Streams, UserId,
+    CameraChoice, CameraInset, CameraMenu, CodecChoice, RoomStream, ShareKind, SharePicker,
+    ShareSource, StreamSource, StreamStats, StreamView, Streams, UserId,
 };
 
 /// What stands where a number does not apply: the decode time of the
 /// user's own stream, which nothing decodes.
 const NOT_APPLICABLE: &str = "\u{2014}";
-
-/// What the stream view says about the quality asked for. The engine asks
-/// for none: a stream is watched as its publisher sends it.
-const QUALITY: &str = "Source";
 
 /// What a kind of video is to the window.
 pub(in crate::live) const fn stream_source(kind: VideoKind) -> StreamSource {
@@ -365,10 +361,16 @@ pub(super) fn stream_view(
         volume: super::volume_percent(heard.volume),
         has_sound: super::super::route::heard(stream),
         muted: heard.muted,
-        quality: QUALITY.to_owned(),
-        diagnostics_open: shown.diagnostics,
-        fullscreen: shown.fullscreen,
+        diagnostics_open: shown.diagnostics && !shown.popped_out,
+        fullscreen: shown.fullscreen && !shown.popped_out,
         problem: stream_problem(data, stream),
+        // The camera of the same member, while they share both: a small
+        // picture in the corner the user last let one go in.
+        camera: super::super::route::camera_on_show(view, data).map(|_| CameraInset {
+            hidden: shown.camera_hidden,
+            corner: view.camera_corner,
+        }),
+        popped_out: shown.popped_out,
         stats: stream_stats(data, stream),
     })
 }
@@ -404,20 +406,14 @@ pub(in crate::live) const fn codec_choice(codec: stored::CodecChoice) -> CodecCh
 }
 
 /// What the format lists of the share dialog show: the size and the frame
-/// rate of what the tab lists.
+/// rate of the screen or window that will be shared.
 pub(in crate::live) fn picker_resolution(pick: &SharePick) -> String {
-    match pick.tab {
-        ShareKind::Camera => lists::camera_resolution_label(pick.camera_resolution),
-        ShareKind::Screen | ShareKind::Window => lists::share_scale_label(pick.scale).to_owned(),
-    }
+    lists::share_scale_label(pick.scale).to_owned()
 }
 
 /// See [`picker_resolution`].
 pub(in crate::live) fn picker_frame_rate(pick: &SharePick) -> String {
-    lists::frame_rate_label(match pick.tab {
-        ShareKind::Camera => pick.camera_rate,
-        ShareKind::Screen | ShareKind::Window => pick.share_rate,
-    })
+    lists::frame_rate_label(pick.share_rate)
 }
 
 /// The share dialog, while it is open and the user is in a room to share
@@ -446,19 +442,48 @@ pub(super) fn share_picker(data: &PartyData, room: &str, view: &ViewState) -> Op
         resolution: picker_resolution(pick),
         frame_rate: picker_frame_rate(pick),
         codec: codec_choice(pick.codec).label().to_owned(),
-        // A camera is shared without sound.
-        share_audio: pick.audio && pick.tab != ShareKind::Camera,
+        share_audio: pick.audio,
         // The engine has one scope for each kind of source, the sound of
         // what is shared: of everything the computer plays but this
-        // client for a screen, of its application for a window. There is
-        // nothing to choose, so the line says which and is no list.
+        // client for a screen, of its application for a window, always.
+        // There is nothing to choose, so the line says which and is no
+        // list.
         audio_scope: match pick.tab {
             ShareKind::Screen => "Everything on this PC",
             ShareKind::Window => "This window only",
-            ShareKind::Camera => "",
         }
         .to_owned(),
         audio_scope_fixed: true,
+    })
+}
+
+/// The camera menu, while it is open and the user is in a room for the
+/// camera to go into. Its two formats are the ones of the Video and
+/// sharing page (`video`), which a choice in the menu changes.
+pub(super) fn camera_menu(
+    data: &PartyData,
+    room: &str,
+    view: &ViewState,
+    video: &stored::VideoSettings,
+) -> Option<CameraMenu> {
+    let pick = view.camera.as_ref()?;
+    if !data.in_room() {
+        return None;
+    }
+    Some(CameraMenu {
+        room: room.to_owned(),
+        cameras: pick
+            .targets
+            .iter()
+            .map(|target| CameraChoice {
+                id: target.id,
+                name: target.name.clone(),
+            })
+            .collect(),
+        looking: !pick.listed,
+        selected: pick.selected,
+        resolution: lists::camera_resolution_label(video.camera_resolution),
+        frame_rate: lists::frame_rate_label(video.camera_frame_rate),
     })
 }
 
@@ -683,7 +708,7 @@ mod tests {
         let shown = project(&sources, &view, NOW)
             .stream_view
             .expect("the stream is on show");
-        assert_eq!((shown.volume, shown.quality.as_str()), (100, "Source"));
+        assert_eq!(shown.volume, 100);
         assert!(shown.diagnostics_open);
         assert_eq!(
             shown.stats,

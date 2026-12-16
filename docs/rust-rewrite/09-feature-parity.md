@@ -67,8 +67,8 @@ Each feature gets a tier:
 | Camera | Yes | TS6 | Windows only | Launch | macOS at launch, iOS with the iOS release |
 | Quality limits by role | Paid tiers | Numeric permissions | No | Launch | Role limits |
 | Viewer list for the sharer | Yes | — | Count and sound | Launch | |
-| Pop-out stream window, fullscreen | Yes | — | Fullscreen | Soon | |
-| Simulcast or scalable layers for mixed viewers | Yes | — | No | Soon | Header fields are reserved |
+| Pop-out stream window, fullscreen | Yes | — | Fullscreen | Launch | Both are in the window: [08](08-client-design.md) section 6.4 |
+| Simulcast or scalable layers for mixed viewers | Yes | — | No | No | Decided by the owner (2026-12-16): nothing is transcoded and a viewer has no choice of quality; a stream is watched as it is sent. The header fields stay reserved |
 | Screen share from iOS | Yes | — | No | Soon | ReplayKit extension |
 | Background blur, virtual background | Yes | — | No | Later | |
 | Game overlay | Yes | Yes | No | Later | Windows only, high effort |

@@ -5,7 +5,8 @@
 //! moved and closed); a press on the scrim over the rest sends the dialog's
 //! way out. One dialog is open at a time: the join dialog, the check of a
 //! party's key that follows it, a dialog about a key, the picture being
-//! adjusted, the share dialog, or one of the small dialogs of a party.
+//! adjusted, the share dialog, the camera menu, or one of the small dialogs
+//! of a party.
 
 use lurq::{
     app::{component::Component, ctx::Ctx, events::MouseEvent},
@@ -14,7 +15,7 @@ use lurq::{
 };
 
 use super::{
-    join_dialog, key_dialog, picture_crop, prompts, share_picker,
+    camera_menu, join_dialog, key_dialog, picture_crop, prompts, share_picker,
     surface::{FILL, glass},
     tokens, trust_dialog,
 };
@@ -88,6 +89,15 @@ impl Component for DialogLayer {
                 ("share-dialog", share_picker::SIZE),
                 share_picker::content(&tokens, &model, &share),
                 Command::CancelShare,
+            )
+        } else if let Some(menu) = model.camera_menu() {
+            layer(
+                &tokens,
+                &model,
+                window,
+                ("camera-menu", camera_menu::size(&menu)),
+                camera_menu::content(&tokens, &model, &menu),
+                Command::CloseCameraMenu,
             )
         } else if let Some(prompt) = model.prompt() {
             let roles = model.party_admin().roles.list;

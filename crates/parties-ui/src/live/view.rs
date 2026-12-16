@@ -9,8 +9,9 @@
 //! here because nothing but the window's own requests produces them and the
 //! engine keeps no copy. The same holds for what the lists of a chat's
 //! header show (the pinned messages and what a search found) and for what
-//! the share dialog lists ([`SharePick::targets`]): the engine lists what
-//! can be shared when it is asked, and keeps no list.
+//! the share dialog and the camera menu list ([`SharePick::targets`],
+//! [`CameraPick::targets`]): the engine lists what can be shared when it is
+//! asked, and keeps no list.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -22,10 +23,10 @@ use parties_store::settings as stored;
 use super::effect::ChatKey;
 use super::limits::{MAX_PAGE_ROWS, TOAST_LIFETIME};
 use crate::model::{
-    AdminChannel, AuditFilter, CenterView, ChatDrawer, CodeFilter, Hotkeys, JoinDialog, KeyDialog,
-    ListField, MAX_TOASTS, MemberFilter, MentionQuery, MentionTarget, NewJoinCode, Onboarding,
-    PartySettingsPage, PictureCrop, Prompt, ReplyDraft, Role, RoleId, SettingsPage, ShareKind,
-    ShellState, Toast, ToastKind, TrustDialog, View, VoiceBlockMenu,
+    AdminChannel, AuditFilter, CenterView, ChatDrawer, CodeFilter, Corner, Hotkeys, JoinDialog,
+    KeyDialog, ListField, MAX_TOASTS, MemberFilter, MentionQuery, MentionTarget, NewJoinCode,
+    Onboarding, PartySettingsPage, PictureCrop, Prompt, ReplyDraft, Role, RoleId, SettingsPage,
+    ShareKind, ShellState, Toast, ToastKind, TrustDialog, View, VoiceBlockMenu,
 };
 
 /// The lists that hang from the header of a chat.
@@ -80,6 +81,14 @@ pub struct StreamOnShow {
     /// draws nothing but the stream
     /// ([`full_screen`](super::route::full_screen)).
     pub fullscreen: bool,
+    /// The user put the small picture of the owner's camera away. While it
+    /// is away the camera is not watched
+    /// ([`camera_wish`](super::route::camera_wish)).
+    pub camera_hidden: bool,
+    /// The stream is in a window of its own: the main window draws no
+    /// picture of it, and the pictures are taken whatever the main window
+    /// shows ([`wanted_stream`](super::route::wanted_stream)).
+    pub popped_out: bool,
 }
 
 impl StreamOnShow {
@@ -91,12 +100,14 @@ impl StreamOnShow {
             kind,
             diagnostics: false,
             fullscreen: false,
+            camera_hidden: false,
+            popped_out: false,
         }
     }
 }
 
-/// One thing the share dialog lists: a screen, a window, a camera, or a
-/// test pattern of a client without capture devices. Its texts are what
+/// One thing the share dialog lists: a screen, a window, or a test pattern
+/// of a client without capture devices. Its texts are what
 /// the system calls the thing, or the title another program gave its
 /// window: shown, never interpreted.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,10 +147,6 @@ pub struct SharePick {
     pub scale: stored::ShareScale,
     /// The frame rate of a shared screen or window.
     pub share_rate: stored::FrameRate,
-    /// The picture size of the camera.
-    pub camera_resolution: stored::CameraResolution,
-    /// The frame rate of the camera.
-    pub camera_rate: stored::FrameRate,
     /// The codec to try first.
     pub codec: stored::CodecChoice,
     /// The sound of what is shared goes with it.
@@ -158,8 +165,6 @@ impl SharePick {
             selected: None,
             scale: video.share_scale,
             share_rate: video.share_frame_rate,
-            camera_resolution: video.camera_resolution,
-            camera_rate: video.camera_frame_rate,
             codec: video.codec,
             audio: video.share_audio,
         }
@@ -186,6 +191,46 @@ impl SharePick {
     pub fn show(&mut self, tab: ShareKind) {
         self.tab = tab;
         self.selected = self.first_listed();
+    }
+}
+
+/// One camera the camera menu lists: a camera of the machine, or the test
+/// pattern a client without capture devices has in its place. Its name is
+/// what the system calls the device: shown, never interpreted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CameraTarget {
+    /// The number the window knows it by. A camera that is listed again
+    /// while the menu is open keeps its number, so that the choice stays
+    /// on it.
+    pub id: u32,
+    pub name: String,
+    /// What the engine is asked to share.
+    pub source: ShareSource,
+}
+
+/// The camera menu while it is open: the cameras the engine listed, and
+/// the one that will be turned on. The format of the camera is not here:
+/// the menu shows, and changes, the two settings of the Video and sharing
+/// page.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CameraPick {
+    /// The engine has answered. Until then the menu says that it is
+    /// looking; after that an empty list means that there is no camera.
+    pub listed: bool,
+    /// The cameras, as the engine last listed them: at most
+    /// [`MAX_SHARE_TARGETS`](super::limits::MAX_SHARE_TARGETS).
+    pub targets: Vec<CameraTarget>,
+    /// The number of the last camera that was given one.
+    pub last_id: u32,
+    /// The camera that will be turned on.
+    pub selected: Option<u32>,
+}
+
+impl CameraPick {
+    /// The camera that will be turned on, when it is one the menu lists.
+    pub fn chosen(&self) -> Option<&CameraTarget> {
+        let id = self.selected?;
+        self.targets.iter().find(|target| target.id == id)
     }
 }
 
@@ -333,6 +378,12 @@ pub struct ViewState {
     pub stream: Option<StreamOnShow>,
     /// The share dialog, while it is open.
     pub share: Option<SharePick>,
+    /// The camera menu, while it is open.
+    pub camera: Option<CameraPick>,
+    /// The corner the small picture of a camera rests in, on whichever
+    /// stream has one: where the user last let it go. Kept while the
+    /// client runs.
+    pub camera_corner: Corner,
     pub admin: AdminView,
 }
 
@@ -570,6 +621,8 @@ impl ViewState {
             claiming: false,
             stream: None,
             share: None,
+            camera: None,
+            camera_corner: Corner::default(),
             admin: AdminView::default(),
         }
     }
@@ -658,6 +711,7 @@ impl ViewState {
         // a share goes into that room.
         self.stream = None;
         self.share = None;
+        self.camera = None;
         self.leave_chat();
         self.member_search.clear();
         let pages = core::mem::take(&mut self.admin.pages);

@@ -8,12 +8,22 @@
 //! that cannot be shown right now says why in one quiet line where its
 //! picture would be ([`StreamView::problem`]).
 //!
+//! A stream is watched as it is sent: the bar has no choice of quality.
+//!
+//! When the one who shares the screen on show has a camera on as well, the
+//! camera is a small picture in a corner of the stream (`camera_layer`):
+//! it can be dragged, goes to the nearest corner when it is let go, and a
+//! button of the bar puts it away and brings it back.
+//!
 //! On the whole screen ([`StreamFullscreen`]) the stream is all the window
 //! draws: no title bar, no lists, no strip of people. What lies on the
 //! picture (who shares it, the bar of controls) comes when the pointer
 //! moves and leaves [`FULLSCREEN_BAR_LINGER`] after it stopped; Escape and
-//! the button of the bar go back into the window. Picture-in-picture sends
-//! its command and nothing opens yet.
+//! the button of the bar go back into the window.
+//!
+//! A stream that was moved to a window of its own
+//! ([`PopOut`](super::pop_out::PopOut)) is not drawn here: its place says
+//! where it is, and brings it back.
 
 use core::time::Duration;
 
@@ -21,25 +31,29 @@ use lurq::{
     app::{
         component::Component,
         ctx::{Ctx, Timeout},
-        events::{KeyboardEvent, MouseEvent},
+        events::{DragEvent, KeyboardEvent, MouseEvent},
     },
     components::{Column, Image, Rect, Row, Slider, Spacer, Stack, Video},
     core::Signal,
     images::{ImageKey, ImageSource},
     layout::{Alignment, layout_kind::Justify},
-    node::{CursorIcon, Element, color::Color},
+    node::{BoxShadow, CursorIcon, Element, HitTestBehavior, color::Color},
 };
 
 use super::{
     avatar::{AvatarLook, avatar},
     icon::{Icon, icon},
     icon_button,
+    party_settings::primary_button,
     surface::{FILL, surfaced},
     tokens,
 };
 use crate::{
     commands::Command,
-    model::{RoomActivity, RoomMember, RoomStream, StreamStats, StreamView, UserId, VoiceRoom},
+    model::{
+        CameraInset, InsetFrame, InsetMargins, RoomActivity, RoomMember, RoomStream, StreamSource,
+        StreamStats, StreamView, UserId, VoiceRoom,
+    },
     theme::{
         Surface, TextRole, Tokens,
         tokens::{RADIUS_BLOCK, RADIUS_CHIP, RADIUS_CONTROL, RADIUS_MENU},
@@ -66,6 +80,17 @@ const BAR_BUTTON: f32 = 34.0;
 /// the room it keeps to the edges of the picture.
 const PROBLEM_WIDTH: f32 = 420.0;
 const PROBLEM_INSET: f32 = 24.0;
+/// The room the small picture of a camera keeps to what lies along the top
+/// and the bottom of the stream while it rests in a corner.
+const CAMERA_CLEARANCE: f32 = 8.0;
+/// Where that picture rests: beside the edges of the stream, under who
+/// shares it and over the bar of controls.
+const CAMERA_MARGINS: InsetMargins = InsetMargins {
+    left: INSET,
+    top: INSET + CHIP + CAMERA_CLEARANCE,
+    right: INSET,
+    bottom: INSET + BAR + CAMERA_CLEARANCE,
+};
 
 /// How long what lies on a stream on the whole screen stays after the
 /// pointer last moved: who shares it, and the bar of controls.
@@ -165,13 +190,21 @@ fn picture(
     overlays: bool,
 ) -> Stack {
     let mut stack = surfaced!(
-        Stack::new().id("stream-view").clip(),
+        Stack::new()
+            .id("stream-view")
+            .clip()
+            .ref_element(model.stream_area()),
         Surface {
             // On the whole screen the picture reaches the corners.
             radius: if view.fullscreen { 0.0 } else { RADIUS_MENU },
             ..tokens.well
         }
     );
+    if view.popped_out {
+        // The stream is drawn in its own window, once: here is where it
+        // went, and the way back.
+        return stack.child(in_own_window(tokens, model));
+    }
     if view.problem.is_empty() {
         // The whole picture, as on a tile: a shared screen is not cropped.
         if let Some(picture) = stream_picture(model, stream) {
@@ -199,16 +232,165 @@ fn picture(
         .padding(INSET)
         .child(top)
         .child(Spacer::new().flex(1.0));
-    stack.child(if overlays {
+    let stack = stack.child(if overlays {
         layer.child(control_bar(tokens, model, stream, view))
     } else {
         layer
-    })
+    });
+    // The camera of the one who shares lies over all of it, so that it can
+    // be taken hold of wherever it is.
+    match view.camera {
+        Some(inset) if !inset.hidden => match camera_layer(tokens, model, stream, inset) {
+            Some(layer) => stack.child(layer),
+            None => stack,
+        },
+        _ => stack,
+    }
+}
+
+/// What stands where the stream would be while it is in a window of its
+/// own: that it is, and the way back.
+fn in_own_window(tokens: &Tokens, model: &ShellModel) -> Column {
+    Column::new()
+        .id("stream-popped-out")
+        .width(FILL)
+        .height(FILL)
+        .padding(PROBLEM_INSET)
+        .spacing(6.0)
+        .align_items(Alignment::Center)
+        .justify(Justify::Center)
+        .child(icon(Icon::PopOut, 28.0, tokens.text_muted))
+        .child(Spacer::new().height(6.0))
+        .child(
+            text(
+                TextRole::Title,
+                tokens.text,
+                "This stream is in its own window",
+            )
+            .id("stream-popped-out-line"),
+        )
+        .child(text(
+            TextRole::Detail,
+            tokens.text_muted,
+            "It stays on top of your other windows.",
+        ))
+        .child(Spacer::new().height(10.0))
+        .child(
+            primary_button(tokens, "stream-return", Some(Icon::PopIn), "Bring it back")
+                .on_click(model.command(Command::ReturnStream)),
+        )
+}
+
+/// The camera of the member whose screen is on show: a small picture in a
+/// corner of the stream, with rounded corners and the edge of a panel.
+///
+/// It lies in a layer of its own over the stream, which takes no press
+/// itself. A drag moves the picture with the pointer and never out of the
+/// stream's area; let go, it goes to the nearest corner
+/// ([`Command::MoveStreamCamera`]). The arithmetic is the model's
+/// ([`InsetFrame`]); where the picture is during a drag is the toolkit's
+/// ([`ShellModel::camera_drag_signal`]).
+///
+/// `None` until the area of the stream was laid out once: the picture is
+/// placed by the size of the area.
+fn camera_layer(
+    tokens: &Tokens,
+    model: &ShellModel,
+    stream: &RoomStream,
+    inset: CameraInset,
+) -> Option<Stack> {
+    let area = model.stream_area_size();
+    if area.0 <= 0.0 || area.1 <= 0.0 {
+        return None;
+    }
+    let live = model.stream_surface(stream.owner, StreamSource::Camera);
+    let size = InsetFrame::size_in(
+        area,
+        live.as_ref().map(|image| (image.width(), image.height())),
+    );
+    let frame = InsetFrame {
+        area,
+        size,
+        margins: CAMERA_MARGINS,
+    };
+    let drag = model.camera_drag_signal();
+    let rest = frame.rest(inset.corner);
+    let held = drag.get();
+    let (x, y) = held.unwrap_or(rest);
+
+    let picture: Element = match live {
+        Some(live) => Video::new(live)
+            .cover()
+            .id(format!("stream-camera-live-{}", stream.owner.0))
+            .width(FILL)
+            .height(FILL)
+            .into(),
+        // Asked for, and no picture yet.
+        None => Row::new()
+            .width(FILL)
+            .height(FILL)
+            .align_items(Alignment::Center)
+            .justify(Justify::Center)
+            .child(icon(Icon::Camera, 20.0, tokens.text_muted))
+            .into(),
+    };
+    let shadow = tokens.menu.shadow;
+    let let_go = model.clone();
+    let (moving, ending) = (drag.clone(), drag);
+    let small = Stack::new()
+        .id("stream-camera")
+        .class(inset.corner.slug())
+        .absolute(x, y, size.0, size.1)
+        .rounded(RADIUS_BLOCK)
+        .clip()
+        .background(tokens.well.fill)
+        .box_shadow(BoxShadow::new(
+            0.0,
+            shadow.offset_y,
+            shadow.blur,
+            shadow.color,
+        ))
+        .cursor(CursorIcon::Move)
+        .on_drag_move(move |event: DragEvent| {
+            // The render that made this handler may be a move behind: the
+            // signal says where the picture is now.
+            let from = moving.get_untracked().unwrap_or(rest);
+            moving.set(Some(frame.moved(from, (event.delta_x, event.delta_y))));
+        })
+        .on_drag_end(move |_: DragEvent| {
+            if let Some(at) = ending.get_untracked() {
+                ending.set(None);
+                let_go.dispatch(Command::MoveStreamCamera(frame.nearest(at)));
+            }
+        })
+        .child(picture)
+        // The edge of a panel, over the picture.
+        .child(
+            Rect::new(FILL, FILL)
+                .absolute(0.0, 0.0, FILL, FILL)
+                .rounded(RADIUS_BLOCK)
+                .border_inside(1.0, tokens.overlay_panel.border)
+                .pointer_events_none(),
+        );
+    let small = if held.is_some() {
+        small.class("dragged")
+    } else {
+        small
+    };
+    Some(
+        Stack::new()
+            .id("stream-camera-layer")
+            .absolute(0.0, 0.0, FILL, FILL)
+            // Only the small picture takes the pointer: everything else of
+            // the stream stays within reach under the layer.
+            .hit_test(HitTestBehavior::ContentOnly)
+            .child(small),
+    )
 }
 
 /// Why the stream has no picture right now, in the middle of where the
 /// picture would be: one quiet line, wrapped where the picture is narrow.
-fn problem(tokens: &Tokens, said: &str) -> Column {
+pub(crate) fn problem(tokens: &Tokens, said: &str) -> Column {
     Column::new()
         .width(FILL)
         .height(FILL)
@@ -438,23 +620,11 @@ fn sound_controls(
     }
 }
 
-/// The bar along the bottom: volume, who watches, quality and the buttons.
+/// The bar along the bottom: volume, who watches, and the buttons. A
+/// stream is watched as it is sent, so nothing here chooses a quality.
 fn control_bar(tokens: &Tokens, model: &ShellModel, stream: &RoomStream, view: &StreamView) -> Row {
     let (track, fill, thumb) = (tokens.switch_track, tokens.accent, tokens.slider_thumb);
     let watching = super::room_stage::watching_label(stream);
-    let quality: Element = surfaced!(
-        Row::new()
-            .id("stream-quality")
-            .height(BAR_BUTTON)
-            .padding_horizontal(12.0)
-            .spacing(8.0)
-            .align_items(Alignment::Center),
-        tokens.control
-    )
-    .child(text(TextRole::Label, tokens.text_muted, "Quality"))
-    .child(text(TextRole::Label, tokens.text, &view.quality))
-    .child(icon(Icon::CaretDown, 12.0, tokens.text_muted))
-    .into();
     let diagnostics = bar_button(tokens, Icon::Speaking, view.diagnostics_open)
         .id("stream-diagnostics-toggle")
         .on_click(model.command(Command::SetStreamDiagnostics(!view.diagnostics_open)));
@@ -487,7 +657,20 @@ fn control_bar(tokens: &Tokens, model: &ShellModel, stream: &RoomStream, view: &
             .child(text(TextRole::Caption, tokens.text_secondary, watching).id("stream-watching")),
         None => bar,
     };
-    let bar = bar.child(quality).child(diagnostics);
+    // The camera of the one who shares: lit while its small picture is on
+    // the stream; a press puts it away, or brings it back.
+    let bar = match view.camera {
+        Some(inset) => {
+            let shown = !inset.hidden;
+            let glyph = if shown { Icon::Camera } else { Icon::CameraOff };
+            let toggle = bar_button(tokens, glyph, shown)
+                .id("stream-camera-toggle")
+                .on_click(model.command(Command::SetStreamCameraShown(inset.hidden)));
+            bar.child(if shown { toggle.class("on") } else { toggle })
+        }
+        None => bar,
+    };
+    let bar = bar.child(diagnostics);
     // A window of its own is not for a stream that fills the screen.
     let bar = if view.fullscreen {
         bar

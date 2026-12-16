@@ -145,7 +145,7 @@ fn the_stream_menu_opens_upwards_and_marks_what_is_live() {
 
     // Music starts at once and leaves the menu open, so that several
     // sources can be switched in one go. A screen and a camera ask first
-    // (tests/share_picker.rs).
+    // (tests/share_picker.rs, tests/camera_menu.rs).
     shell.click("stream-music");
     let state = shell.model.snapshot();
     assert!(state.me.streams.is_live(StreamSource::Music));

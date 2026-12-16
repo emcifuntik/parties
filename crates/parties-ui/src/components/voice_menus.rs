@@ -54,9 +54,11 @@ const fn stream_icon(source: StreamSource) -> Icon {
     }
 }
 
-/// The Stream menu. A source that is on is tinted and marked "Live";
-/// choosing a row turns that source on or off and leaves the menu open, so
-/// several can be switched in one go.
+/// The Stream menu. A source that is on is tinted and marked "Live", and
+/// its row turns it off. A source that is off asks first: "Screen" opens
+/// the share dialog, "Camera" the camera menu (a camera is a stream of its
+/// own, next to a screen, and is not chosen where a screen is); music
+/// starts at once and leaves the menu open.
 pub(crate) fn stream_menu(tokens: &Tokens, model: &ShellModel, streams: Streams) -> Stack {
     let mut rows = Column::new()
         .width(FILL)

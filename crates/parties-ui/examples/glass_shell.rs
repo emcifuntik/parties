@@ -13,7 +13,12 @@
 //!   room in the middle panel, `stream` the same while a stream is watched, `join` Home with the join
 //!   dialog over it, `trust` and `key-changed` Home with the two forms of
 //!   the check of a party's key). Home starts with an update waiting in the title bar, as
-//!   the design draws it.
+//!   the design draws it. More views of streams: `share` (the share
+//!   dialog), `camera-menu` (the menu a camera is turned on from),
+//!   `stream-camera` (a watched screen with the camera of its owner in a
+//!   corner), `popped-out` (the room while its stream is in a window of
+//!   its own) and `pop-out` (what that window draws, as the whole of this
+//!   one: 480 x 270 unless `--size` says otherwise).
 //! - `--page <name>`: the page Settings is on: profile, keys,
 //!   voice-and-audio, video-and-sharing, hotkeys, app-and-notifications,
 //!   appearance or storage. It implies `--view settings`.
@@ -70,8 +75,9 @@ use lurq::{
     node::Element,
 };
 use parties_ui::{
-    Command, Shell, ShellModel,
+    Command, PopOut, Shell, ShellModel,
     commands::AdminCommand,
+    components::pop_out::PopOutProps,
     fixtures::{self, CHANNEL_CLIPS, CHANNEL_GENERAL, MESSAGE_SARA, Pictures, ROOM_LATE_NIGHT},
     model::{AdminChannel, ListField, PartySettingsPage, SettingsPage, UserId, VoiceBlockMenu},
     theme::LightId,
@@ -98,6 +104,9 @@ struct HarnessProps {
     capture: Option<PathBuf>,
     close_after: Option<Duration>,
     exercise: bool,
+    /// Draw what the window of a popped-out stream draws, in place of the
+    /// shell.
+    pop_out: bool,
 }
 
 /// Where a `--capture` run stands.
@@ -116,6 +125,8 @@ enum CaptureStage {
 struct Harness {
     _timeouts: Vec<Timeout>,
     _intervals: Vec<Interval>,
+    /// Whether the window of a popped-out stream was asked for.
+    pop_out_open: std::sync::atomic::AtomicBool,
 }
 
 impl Component for Harness {
@@ -190,12 +201,19 @@ impl Component for Harness {
         Self {
             _timeouts: timeouts,
             _intervals: intervals,
+            pop_out_open: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
     fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
-        let model = ctx.props::<HarnessProps>().model.clone();
-        ctx.mount::<Shell>(model)
+        let props = ctx.props::<HarnessProps>().clone();
+        if props.pop_out {
+            return ctx.mount::<PopOut>(PopOutProps::plain(props.model));
+        }
+        // A stream that is popped out gets its window, as an ordinary one:
+        // nothing here keeps it above the others.
+        window::follow_pop_out(ctx, &props.model, None, &self.pop_out_open);
+        ctx.mount::<Shell>(props.model)
     }
 }
 
@@ -342,6 +360,10 @@ enum StartView {
     PartySettings,
     Notices,
     Share,
+    CameraMenu,
+    StreamCamera,
+    PoppedOut,
+    PopOut,
     Streams,
     Welcome,
     Restore,
@@ -417,12 +439,16 @@ fn parse_options() -> Options {
                     "key-changed" => StartView::KeyChanged,
                     "notices" => StartView::Notices,
                     "share" => StartView::Share,
+                    "camera-menu" => StartView::CameraMenu,
+                    "stream-camera" => StartView::StreamCamera,
+                    "popped-out" => StartView::PoppedOut,
+                    "pop-out" => StartView::PopOut,
                     "streams" => StartView::Streams,
                     "welcome" => StartView::Welcome,
                     "restore" => StartView::Restore,
                     "backup" => StartView::Backup,
                     other => usage(&format!(
-                        "unknown view {other}: use home, settings, party, room, stream, join, trust or key-changed"
+                        "unknown view {other}: use home, settings, party, room, stream, stream-camera, popped-out, pop-out, share, camera-menu, join, trust or key-changed"
                     )),
                 };
             }
@@ -627,6 +653,9 @@ fn main() {
         StartView::KeyChanged => fixtures::glass_key_changed(&pictures),
         StartView::Notices => fixtures::glass_notices(&pictures),
         StartView::Share => fixtures::glass_share(&pictures),
+        StartView::CameraMenu => fixtures::glass_camera_menu(&pictures),
+        StartView::StreamCamera => fixtures::glass_stream_camera(&pictures),
+        StartView::PoppedOut | StartView::PopOut => fixtures::glass_pop_out(&pictures),
         StartView::Streams => fixtures::glass_streams(&pictures),
         StartView::Welcome => fixtures::glass_welcome(&pictures),
         StartView::Restore => fixtures::glass_restore(&pictures),
@@ -667,10 +696,15 @@ fn main() {
             capture: options.capture.clone(),
             close_after: options.close_after,
             exercise: options.exercise,
+            pop_out: options.view == StartView::PopOut,
         },
     );
 
     let mut shell = window::frameless(WinitWindow::new(app, tree));
+    if options.view == StartView::PopOut {
+        // The size a first window of a stream has.
+        shell = shell.with_min_size(240, 135).with_size(480, 270);
+    }
     if let Some((width, height)) = options.size {
         shell = shell.with_size(width, height);
     }

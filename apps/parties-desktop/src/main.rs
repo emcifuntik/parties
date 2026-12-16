@@ -278,6 +278,9 @@ fn run(options: Options) -> Result<(), String> {
         on_gpu_memory: options
             .log_memory
             .then(|| -> parties_ui::window::OnGpuMemory { Arc::new(log_memory) }),
+        // A stream that is popped out gets a window of its own, which
+        // the system keeps above the others.
+        pop_out: os::stream_window(),
     };
     parties_ui::window::run_with(shell.model(), start);
 

@@ -9,7 +9,10 @@
 //!
 //! [`room::RoomServer`] is the other server of the engine's tests, copied
 //! as well: it keeps voice rooms, answers by itself and forwards audio.
-//! [`sound`] makes tones for a virtual microphone. [`real::RealServer`],
+//! [`sound`] makes tones for a virtual microphone. [`video`] has what the
+//! tests of video share: clients on small test patterns, two of them in a
+//! room of the real server, and the reading of what a window is about to
+//! draw. [`real::RealServer`],
 //! copied too, is the real server in process: its world carries out every
 //! request, which is what the tests of the chat, of files, of pictures and
 //! of the ownership claim run against. [`query::QueryPeer`], copied as
@@ -31,6 +34,7 @@ pub mod query;
 pub mod real;
 pub mod room;
 pub mod sound;
+pub mod video;
 
 use core::future::Future;
 use core::net::SocketAddr;

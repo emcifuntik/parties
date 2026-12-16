@@ -36,6 +36,7 @@ pub mod view_model;
 pub mod window;
 
 pub use commands::Command;
+pub use components::pop_out::PopOut;
 pub use components::shell::Shell;
 pub use model::ShellState;
 pub use view_model::ShellModel;

@@ -466,8 +466,9 @@ second of the limit), then one keyframe, at a lower bitrate or frame rate.
 `last_frame_seq` lets it answer a refusal once when it hears of it both
 ways: frames older than a keyframe it has sent since are answered already.
 
-The `layer` field and the `discardable` flag are placeholders for simulcast
-and temporal scalability. 2.0 sends single-layer video.
+The `layer` field and the `discardable` flag are reserved. 2.0 sends
+single-layer video, and no use of them is planned: a stream is watched as
+its publisher sends it, and a viewer has no choice of quality.
 
 Codec choice: `JoinVoice` lists the codecs the participant can decode, and
 the room's voice states carry them. A publisher picks a codec every current

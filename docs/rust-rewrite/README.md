@@ -83,7 +83,9 @@
 > the share dialog, one watched stream with live pictures and the own
 > preview, all of it seen in a real window with a real server on
 > 2026-11-15 and 2026-11-16; a picture that stays on the graphics card is
-> still not drawn without a copy). A client
+> still not drawn without a copy; the camera menu, the camera in a corner
+> of a watched screen and the window of a popped-out stream are built and
+> tested without a window, and were not seen in one). A client
 > engine joins a real server process in the server's tests.
 > `apps/parties-desktop` is the client executable for Windows (`parties`):
 > it puts the engine, the client database, the audio devices and the

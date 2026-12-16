@@ -28,10 +28,11 @@ pub use self::chat::{
 };
 pub use self::lookup::{join_upkeep, parties_watched, wanted_lookup, watch_effect};
 pub use self::settle::{sessions_changed, settle};
+pub(super) use self::video::camera_on_show;
 pub(super) use self::video::heard;
 pub use self::video::{
-    StreamWish, full_screen, settings_changed, shown_streams, stats_in_view, stream_on_show,
-    stream_upkeep, stream_wish, wanted_stream, watch_steps,
+    StreamWish, camera_wish, full_screen, settings_changed, shown_streams, stats_in_view,
+    stream_on_show, stream_upkeep, stream_wish, wanted_stream, watch_steps,
 };
 use super::effect::{Ask, ClaimSecret, Effect, JoinTarget, Page, PartyRequest, Then};
 use super::lists;
@@ -1004,6 +1005,7 @@ pub fn route(
             // A stream stays in the room it was shared into.
             view.stream = None;
             view.share = None;
+            view.camera = None;
             vec![Effect::JoinVoice {
                 session: session.key,
                 party,
@@ -1014,6 +1016,7 @@ pub fn route(
             view.center = CenterView::Chat;
             view.stream = None;
             view.share = None;
+            view.camera = None;
             if view.open_menu == Some(VoiceBlockMenu::Stream) {
                 view.open_menu = None;
             }
@@ -1600,17 +1603,24 @@ pub fn route(
         | Command::RefreshShareSources
         | Command::StartSharing
         | Command::CancelShare
+        | Command::SelectCamera(_)
+        | Command::RefreshCameras
+        | Command::StartCamera
+        | Command::CloseCameraMenu
         | Command::WatchStream(..)
         | Command::SetStreamDiagnostics(_)
         | Command::SetStreamMuted(_)
-        | Command::SetStreamFullscreen(_) => video::route(view, sources, command, now_ms),
+        | Command::SetStreamFullscreen(_)
+        | Command::PopOutStream
+        | Command::ReturnStream
+        | Command::CloseStream
+        | Command::SetStreamCameraShown(_)
+        | Command::MoveStreamCamera(_) => video::route(view, sources, command, now_ms),
 
         // No source yet: see the table in the documentation of `live`.
         //
-        // A second window belongs to the shell.
-        Command::PopOutStream
         // A member's record does not carry their key.
-        | Command::CopyMemberFingerprint
+        Command::CopyMemberFingerprint
         // Passkeys and hardware keys cannot be added, so there is none to
         // remove.
         | Command::RemoveKey(_)

@@ -14,9 +14,9 @@
 //! | [`PICTURE_ASK_INTERVAL`] | A picture the engine does not have yet is not asked for again sooner |
 //! | [`TYPING_NOTICE_INTERVAL`] | The engine is told that the user types at most this often |
 //! | [`MAX_PICTURE_FILE_BYTES`], [`MAX_PICTURE_FILE_SIDE`], [`MAX_DECODE_BYTES`] | A file beyond these is refused as the user's picture before it is read or decoded |
-//! | [`MAX_SHARE_TARGETS`] | The share dialog lists no more screens, windows and cameras than this; the rest are left out |
+//! | [`MAX_SHARE_TARGETS`] | The share dialog lists no more screens and windows than this, and the camera menu no more cameras; the rest are left out |
 //! | [`MAX_TARGET_TEXT_CHARS`] | A title or a detail of the share dialog is cut there |
-//! | [`MAX_SHOWN_STREAMS`] | The window draws the pictures of no more streams than this at once: the stream it watches, or the user's own shares |
+//! | [`MAX_SHOWN_STREAMS`] | The window draws the pictures of no more streams than this at once: the stream it watches with the camera of its owner in a corner, or the user's own shares |
 //! | [`PICTURE_POLL`], [`SLOT_POLL`], [`QUIET_LOOKS`] | How often the pictures of the streams on show are looked for, and how often the engine is asked where they are; not bounds of anything that grows |
 //! | [`MAX_SURFACE_SIDE`] | A picture with a longer side is not drawn |
 //! | [`MAX_UNDRAWN_REMEMBERED`] | The streams the window has said it cannot draw are remembered up to this many; beyond it the oldest is forgotten, and would be said again |
@@ -102,8 +102,9 @@ pub const MAX_PICTURE_FILE_SIDE: u32 = 8192;
 /// largest size, with room for the decoder's own buffers.
 pub const MAX_DECODE_BYTES: u64 = 384 * 1024 * 1024;
 
-/// How many screens, windows and cameras the share dialog lists. A desktop
-/// has a few dozen windows; what is beyond this is left out.
+/// How many screens and windows the share dialog lists, and how many
+/// cameras the camera menu. A desktop has a few dozen windows; what is
+/// beyond this is left out.
 pub const MAX_SHARE_TARGETS: usize = 256;
 
 /// How many characters of a title or a detail the share dialog keeps. A
@@ -112,7 +113,8 @@ pub const MAX_SHARE_TARGETS: usize = 256;
 pub const MAX_TARGET_TEXT_CHARS: usize = 120;
 
 /// How many streams the window draws pictures of at once: the one stream
-/// it watches, or else the user's own screen and camera.
+/// it watches and, on a screen, the camera of the same member in a corner
+/// of it; or else the user's own screen and camera.
 pub const MAX_SHOWN_STREAMS: usize = 2;
 
 /// How often the driver looks for a new picture of the streams on show.

@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use parties_audio::device::cpal_backend::CpalBackend;
 use parties_audio::sounds::Cue;
-use parties_ui::window::Host;
+use parties_ui::window::{Host, PopOutPlatform};
 
 use crate::cues::{CueDevices, CueOutput};
 use crate::services::{
@@ -212,6 +212,42 @@ impl WindowControl for SystemWindow {
         if let Some(host) = &*self.host.lock().unwrap_or_else(PoisonError::into_inner) {
             host.close();
         }
+    }
+}
+
+/// What the system does for the window of a stream that was popped out,
+/// which the toolkit cannot: keep it from taking the keyboard focus when
+/// it opens, keep it above the other windows, and keep the proportions of
+/// its picture while one of its edges is dragged. `None` on a system that
+/// has none of it yet: the window is then an ordinary one.
+///
+/// Both parts run on the window's thread, which the window makes sure of.
+#[must_use]
+pub fn stream_window() -> Option<PopOutPlatform> {
+    #[cfg(windows)]
+    {
+        use parties_ui::model::PopOutPlace;
+        Some(PopOutPlatform {
+            opening: Arc::new(|| {
+                // The main window may be clicked meanwhile; every other
+                // window this thread opens is not activated.
+                if !windows::win32::guard_focus(parties_ui::window::TITLE) {
+                    tracing::warn!("the window of the stream may take the focus when it opens");
+                }
+            }),
+            settle: Arc::new(|proportions| {
+                windows::win32::settle_stream_window(
+                    parties_ui::window::POP_OUT_TITLE,
+                    proportions,
+                    PopOutPlace::MIN_WIDTH,
+                    PopOutPlace::MAX_WIDTH,
+                )
+            }),
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        None
     }
 }
 

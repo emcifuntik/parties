@@ -48,10 +48,14 @@ pub enum ListField {
     PickerFrameRate,
     PickerCodec,
     PickerAudioScope,
+    /// The format the camera is turned on with, in the camera menu: the
+    /// same two settings the Video and sharing page shows.
+    MenuCameraResolution,
+    MenuCameraFrameRate,
 }
 
 impl ListField {
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 27] = [
         Self::InputDevice,
         Self::OutputDevice,
         Self::Camera,
@@ -77,6 +81,8 @@ impl ListField {
         Self::PickerFrameRate,
         Self::PickerCodec,
         Self::PickerAudioScope,
+        Self::MenuCameraResolution,
+        Self::MenuCameraFrameRate,
     ];
 
     /// The place of the field in [`Self::ALL`].

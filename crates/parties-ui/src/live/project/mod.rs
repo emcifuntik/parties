@@ -132,6 +132,7 @@ pub fn project(sources: &Sources, view: &ViewState, now_ms: i64) -> ShellState {
         prompt: view.prompt.clone(),
         key_dialog: view.key_dialog.clone(),
         share: party.as_ref().and_then(PartyView::share_picker),
+        camera_menu: party.as_ref().and_then(PartyView::camera_menu),
         channel_menu: view
             .channel_menu
             .filter(|channel| party.as_ref().is_some_and(|party| party.has(*channel))),

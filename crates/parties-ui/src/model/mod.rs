@@ -5,9 +5,11 @@
 //! through [`crate::view_model::ShellModel`].
 
 mod account;
+mod camera;
 mod chat;
 mod home;
 mod hotkeys;
+mod inset;
 mod key_dialog;
 mod list;
 mod notice;
@@ -17,6 +19,7 @@ pub mod permission_copy;
 mod picker;
 mod picture;
 mod picture_crop;
+mod pop_out;
 mod profile_card;
 mod prompt;
 mod settings;
@@ -24,6 +27,7 @@ mod share;
 
 pub use self::{
     account::{KeyEntry, KeyKind, Keys, PartyName, Profile},
+    camera::{CameraChoice, CameraMenu},
     chat::{
         Attachment, Chat, ChatDrawer, ChatItem, ChatSearch, Delivery, FileKind, MentionPicker,
         MentionQuery, MentionRow, MentionTarget, Message, MessageSummary, Reaction, ReactionKind,
@@ -35,6 +39,7 @@ pub use self::{
         TrustDialog, TrustKind, UpdateNotice,
     },
     hotkeys::{HotkeyAction, Hotkeys, Shortcut},
+    inset::{CameraInset, Corner, InsetFrame, InsetMargins},
     key_dialog::{
         HardwareKeyName, KeyDialog, KeyLinkState, KeyPin, KeyProblem, KeyWait, PartyLinkLine,
     },
@@ -54,6 +59,7 @@ pub use self::{
     picker::{PickMark, PickPurpose, PickRow, Picker},
     picture::{Avatar, Picture},
     picture_crop::{CropRegion, PictureCrop},
+    pop_out::{Edge, PopOutPlace, Proportions},
     profile_card::ProfileCard,
     prompt::{
         Confirm, ConfirmAction, CreateChannel, JoinQr, Nickname, NicknameOf, Prompt, RenameChannel,
@@ -171,6 +177,8 @@ pub struct ShellState {
     pub key_dialog: Option<KeyDialog>,
     /// The "Share your screen" dialog, while it is open.
     pub share: Option<SharePicker>,
+    /// The camera menu, while it is open: which camera to turn on.
+    pub camera_menu: Option<CameraMenu>,
     /// The channel whose menu is open in the channel list. Never together
     /// with another menu.
     pub channel_menu: Option<AdminChannel>,
@@ -280,8 +288,6 @@ pub struct StreamView {
     pub has_sound: bool,
     /// The user muted the sound of this stream for themselves.
     pub muted: bool,
-    /// The quality asked for, ready to show: "Source".
-    pub quality: String,
     /// The diagnostics card is open.
     pub diagnostics_open: bool,
     /// The stream fills the whole screen: the window draws nothing but the
@@ -291,6 +297,13 @@ pub struct StreamView {
     /// place: "This device cannot decode H.265 right now. The stream will
     /// switch." Empty while nothing is wrong.
     pub problem: String,
+    /// The camera of the stream's owner, as a small picture in a corner of
+    /// the stream: there while the stream is their screen and they have a
+    /// camera on as well.
+    pub camera: Option<CameraInset>,
+    /// The stream is in a window of its own: the main window says so where
+    /// the stream would be, and draws no picture of it.
+    pub popped_out: bool,
     pub stats: StreamStats,
 }
 

@@ -14,8 +14,9 @@
 //!    the owner's claim token itself.
 //! 3. The user sits in a voice room. A chord of the fake keyboard opens
 //!    and closes push to talk, another mutes; a third is captured for the
-//!    Hotkeys page and kept. The share dialog lists the test patterns of
-//!    the trial's video and nothing of this machine; one of them goes into
+//!    Hotkeys page and kept. The share dialog and the camera menu list the
+//!    test patterns of the trial's video and nothing of this machine; the
+//!    one of the menu goes into
 //!    the room as the user's camera and comes out again. On show, it
 //!    fills the screen and comes back: the window is told each time, and
 //!    what it reports of itself meanwhile is not kept as its place.
@@ -481,8 +482,8 @@ async fn a_first_run_a_voice_room_and_a_second_run() {
     drop(core);
 
     // The video of the composition reached the engine: the share dialog
-    // lists the test patterns of a trial, and nothing of this machine.
-    model.dispatch(Command::ChooseShare(model::StreamSource::Camera));
+    // lists the test pattern of a trial, and nothing of this machine.
+    model.dispatch(Command::ChooseShare(model::StreamSource::Screen));
     let state = shows(&model, "what can be shared", |state| {
         state
             .share
@@ -498,16 +499,34 @@ async fn a_first_run_a_voice_room_and_a_second_run() {
             .iter()
             .map(|source| source.title.as_str())
             .collect::<Vec<_>>(),
-        ["Test pattern", "Test pattern (camera)"],
-        "no screen, no window and no camera of the machine"
+        ["Test pattern"],
+        "no screen and no window of the machine, and no camera at all"
     );
+    model.dispatch(Command::CancelShare);
+    // A camera has a menu of its own, which lists the trial's pattern for
+    // one and no camera of the machine.
+    model.dispatch(Command::ChooseShare(model::StreamSource::Camera));
+    let state = shows(&model, "the cameras", |state| {
+        state
+            .camera_menu
+            .as_ref()
+            .is_some_and(|menu| menu.chosen().is_some())
+    })
+    .await;
+    assert_eq!(state.share, None);
+    let menu = state.camera_menu.expect("the camera menu");
+    assert_eq!(menu.room, "General");
     assert_eq!(
-        share.chosen().map(|source| source.title.as_str()),
-        Some("Test pattern (camera)")
+        menu.cameras
+            .iter()
+            .map(|camera| camera.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Test pattern (camera)"],
+        "no camera of the machine"
     );
     // The pattern goes into the room as the user's camera, and comes out
     // of it again.
-    model.dispatch(Command::StartSharing);
+    model.dispatch(Command::StartCamera);
     let camera_of = |state: &model::ShellState| {
         state.voice_rooms.iter().any(|room| {
             room.streams.iter().any(|stream| {
@@ -516,7 +535,7 @@ async fn a_first_run_a_voice_room_and_a_second_run() {
         })
     };
     shows(&model, "the camera in the room", |state| {
-        state.share.is_none() && state.me.streams.camera && camera_of(state)
+        state.camera_menu.is_none() && state.me.streams.camera && camera_of(state)
     })
     .await;
 

@@ -5,7 +5,26 @@
 //! [`run_with`] is for the platform shell, which also decides where the
 //! window opens, whether it takes the focus, what a close does, and has
 //! work of its own for the window's thread ([`StartOptions`], [`Host`]).
+//!
+//! # The window of a popped-out stream
+//!
+//! A stream that was popped out ([`ShellModel::stream_popped_out`]) gets a
+//! second window of the same application: small, without a frame, drawing
+//! [`PopOut`] on the same view model. The root of the main window opens
+//! it when the state says that a stream is in a window of its own, once
+//! for each time it says so; the window closes itself when the state no
+//! longer does. It opens where the last one was while the client runs
+//! ([`ShellModel::pop_out_place`]), and the first time inside the bottom
+//! right corner of the main window ([`PopOutPlace::first`]).
+//!
+//! lurq opens a further window with a title, a size and no frame, and
+//! nothing else: it cannot keep one above the other windows, cannot open
+//! one without giving it the keyboard focus, and its resize by an edge
+//! does not keep proportions. Those three are the platform shell's
+//! ([`PopOutPlatform`]). Without it the window is an ordinary one that
+//! takes the focus when it opens.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -21,8 +40,12 @@ use lurq::{
     node::Element,
 };
 
+pub use crate::components::pop_out::{Settle, TITLE as POP_OUT_TITLE};
 use crate::{
-    Shell, ShellModel, theme,
+    PopOut, Shell, ShellModel,
+    components::pop_out::{self, PopOutProps},
+    model::{PopOutPlace, Proportions},
+    theme,
     theme::metrics::{WINDOW_HEIGHT, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH, WINDOW_WIDTH},
 };
 
@@ -220,12 +243,104 @@ pub fn frameless(window: WinitWindow) -> WinitWindow {
         .with_rounded_corners(true)
 }
 
-/// Opens the main window on `model` and runs until it is closed.
+/// Opens the main window on `model` and runs until it is closed. A stream
+/// that is popped out gets its window, as an ordinary one: nothing keeps
+/// it above the others ([`run_with`] and a [`PopOutPlatform`] do).
 pub fn run(model: ShellModel) {
-    let mut app = app();
-    let mut tree = tree();
-    tree.mount_root::<Shell>(&mut app, model);
-    frameless(WinitWindow::new(app, tree)).run();
+    run_with(model, StartOptions::default());
+}
+
+/// What the platform shell does for the window of a popped-out stream,
+/// which the toolkit cannot do. Both are called on the window's thread.
+#[derive(Clone)]
+pub struct PopOutPlatform {
+    /// Called right before the window of a stream is asked for. The
+    /// toolkit shows a new window in a way that gives it the keyboard
+    /// focus; the platform sees to it that this one does not take it.
+    pub opening: Arc<dyn Fn() + Send + Sync>,
+    /// Takes the window in hand once it is open: above the other windows,
+    /// and in the proportions of its picture while an edge is dragged.
+    pub settle: Settle,
+}
+
+impl core::fmt::Debug for PopOutPlatform {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("PopOutPlatform").finish_non_exhaustive()
+    }
+}
+
+/// Opens the window of a popped-out stream when the state says that a
+/// stream is in one, once for each time it says so. The root of the main
+/// window calls it from its `render`, which is then drawn again when a
+/// stream is popped out; `open` is the root's own, false to begin with.
+/// The window closes itself.
+///
+/// [`run`] and [`run_with`] do this themselves; it is here for a root of
+/// another making, such as the example's.
+pub fn follow_pop_out(
+    ctx: &mut Ctx,
+    model: &ShellModel,
+    platform: Option<&PopOutPlatform>,
+    open: &AtomicBool,
+) {
+    if !model.stream_popped_out() {
+        open.store(false, Ordering::Release);
+    } else if !open.swap(true, Ordering::AcqRel) {
+        open_pop_out(ctx, model, platform);
+    }
+}
+
+/// Asks for the window of the stream that was popped out: where the last
+/// one was, or for the first one inside the bottom right corner of the
+/// main window, whose root calls this.
+fn open_pop_out(ctx: &mut Ctx, model: &ShellModel, platform: Option<&PopOutPlatform>) {
+    let main = ctx.window().info();
+    let scale = main.scale_factor.max(0.1);
+    let scaled = |logical: u32| (logical as f32 * scale).round().max(1.0) as u32;
+    // In the proportions of the picture, where there is one already.
+    let proportions = model
+        .stream_view()
+        .and_then(|view| model.stream_surface(view.owner, view.source))
+        .map_or_else(Proportions::default, |image| {
+            Proportions::of(image.width(), image.height())
+        });
+    let place = model.pop_out_place().map_or_else(
+        || {
+            PopOutPlace::first(
+                PopOutPlace {
+                    x: main.x,
+                    y: main.y,
+                    width: main.resolved_width.round().max(0.0) as u32,
+                    height: main.resolved_height.round().max(0.0) as u32,
+                },
+                proportions,
+                scaled(PopOutPlace::WIDTH),
+                scaled(PopOutPlace::INSET),
+            )
+        },
+        // Where the last one was, as wide as it was, in the shape of
+        // what is shown now.
+        |last| last.fitted(proportions),
+    );
+    // The window reads where to go when it is made.
+    model.set_pop_out_place(place);
+    if let Some(platform) = platform {
+        (platform.opening)();
+    }
+    let props = PopOutProps {
+        model: model.clone(),
+        settle: platform.map(|platform| Arc::clone(&platform.settle)),
+    };
+    // The toolkit takes the size in logical pixels.
+    let logical = |physical: u32| (physical as f32 / scale).round().max(1.0) as u32;
+    ctx.window_opener().open_undecorated(
+        pop_out::TITLE,
+        logical(place.width),
+        logical(place.height),
+        move |app, tree| {
+            tree.mount_root::<PopOut>(app, props);
+        },
+    );
 }
 
 /// Work of the host, run on the window's thread.
@@ -269,6 +384,9 @@ pub struct StartOptions {
     /// [`GPU_MEMORY_INTERVAL`] while the window draws (the wgpu renderer
     /// only).
     pub on_gpu_memory: Option<OnGpuMemory>,
+    /// The platform's part of the window of a popped-out stream. Without
+    /// it that window is an ordinary one.
+    pub pop_out: Option<PopOutPlatform>,
 }
 
 impl core::fmt::Debug for StartOptions {
@@ -333,6 +451,7 @@ struct HostedProps {
     model: ShellModel,
     on_wake: Option<OnWake>,
     on_close: Option<OnClose>,
+    pop_out: Option<PopOutPlatform>,
     host: HostSlot,
 }
 
@@ -346,10 +465,13 @@ impl PartialEq for HostedProps {
 
 /// The shell, with what a host hangs on the window: a timer of no length
 /// that runs the host's work on the window's thread, and the answer to a
-/// close.
+/// close. It also opens the window of a stream that was popped out.
 struct Hosted {
     /// Kept so that the timer lives as long as the window.
     _wake: Timeout,
+    /// A window was asked for the stream that is popped out now: it is
+    /// asked for once each time a stream is popped out.
+    pop_out_open: AtomicBool,
 }
 
 impl Component for Hosted {
@@ -379,12 +501,21 @@ impl Component for Hosted {
             Arc::new(move || timer.start())
         };
         *props.host.lock().unwrap_or_else(PoisonError::into_inner) = Some(Host { window, wake });
-        Self { _wake: timer }
+        Self {
+            _wake: timer,
+            pop_out_open: AtomicBool::new(false),
+        }
     }
 
     fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
-        let model = ctx.props::<HostedProps>().model.clone();
-        ctx.mount::<Shell>(model)
+        let props = ctx.props::<HostedProps>().clone();
+        follow_pop_out(
+            ctx,
+            &props.model,
+            props.pop_out.as_ref(),
+            &self.pop_out_open,
+        );
+        ctx.mount::<Shell>(props.model)
     }
 }
 
@@ -402,6 +533,7 @@ pub fn run_with(model: ShellModel, options: StartOptions) {
             model,
             on_wake: options.on_wake,
             on_close: options.on_close,
+            pop_out: options.pop_out,
             host: Arc::clone(&slot),
         },
     );

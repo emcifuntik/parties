@@ -1,4 +1,5 @@
-//! Headless tests of the "Share your screen" dialog.
+//! Headless tests of the "Share your screen" dialog. A camera is not in
+//! it: `tests/camera_menu.rs` has the menu a camera is turned on from.
 
 mod common;
 
@@ -116,23 +117,57 @@ fn the_tabs_list_one_kind_and_the_choice_follows_them() {
     shell.model.dispatch(Command::SelectShareSource(2));
     assert_eq!(share(&shell).unwrap().selected, Some(7));
 
-    // A camera goes out as the camera.
-    shell.click("share-tab-camera");
-    assert_eq!(shell.text("share-count"), "1 camera");
+    // What goes out from here is the screen, and never the camera.
     shell.click("share-start");
     let streams = shell.model.snapshot().me.streams;
-    assert!(streams.is_live(StreamSource::Camera));
-    assert!(!streams.is_live(StreamSource::Screen));
+    assert!(streams.is_live(StreamSource::Screen));
+    assert!(!streams.is_live(StreamSource::Camera));
 }
 
 #[test]
-fn the_camera_row_opens_the_dialog_on_cameras_and_cancel_shares_nothing() {
+fn the_dialog_has_two_tabs_and_no_camera_anywhere() {
+    let mut shell = Harness::with(fixtures::glass_share(&Pictures::none()));
+    // Two kinds of thing to share, and two tabs for them.
+    assert_eq!(ShareKind::ALL, [ShareKind::Screen, ShareKind::Window]);
+    let tabs = shell.bounds("share-tabs");
+    let (screens, windows) = (
+        shell.bounds("share-tab-screens"),
+        shell.bounds("share-tab-windows"),
+    );
+    assert!(!shell.exists("share-tab-camera"));
+    // The two tabs fill the control: nothing stands behind the second.
+    assert!(close(screens.0, tabs.0 + 3.0));
+    assert!(close(windows.0, screens.0 + screens.2 + 2.0));
+    assert!(close(windows.0 + windows.2, tabs.0 + tabs.2 - 3.0));
+    assert_eq!(ShareKind::ALL.map(ShareKind::label), ["Screens", "Windows"]);
+
+    // Nothing the dialog lists on either tab is a camera, by its kind or by
+    // what it says.
+    let picker = share(&shell).expect("the dialog");
+    assert_eq!(picker.sources.len(), 8);
+    for tab in ShareKind::ALL {
+        shell.model.dispatch(Command::SetShareKind(tab));
+        shell.pass();
+        let picker = share(&shell).expect("the dialog");
+        assert!(!picker.listed().is_empty());
+        for source in picker.listed() {
+            assert_eq!(source.kind, tab);
+            for said in [&source.title, &source.detail] {
+                assert!(!said.to_lowercase().contains("camera"), "{said}");
+            }
+        }
+        assert!(!shell.text("share-count").contains("camera"));
+    }
+}
+
+#[test]
+fn the_screen_row_opens_the_dialog_and_cancel_shares_nothing() {
     let mut shell = Harness::room();
     shell
         .model
-        .dispatch(Command::ChooseShare(StreamSource::Camera));
+        .dispatch(Command::ChooseShare(StreamSource::Screen));
     shell.pass();
-    assert!(shell.has_class("share-tab-camera", "current"));
+    assert!(shell.has_class("share-tab-screens", "current"));
 
     shell.click("share-audio");
     assert!(!shell.has_class("share-audio", "on"));

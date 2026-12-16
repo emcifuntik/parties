@@ -192,18 +192,32 @@ fn the_dialog_opens_on_the_tab_of_the_row_that_was_chosen() {
         }]
     ));
 
-    // "Camera": the cameras.
+    // The desk has a camera, and the dialog has none: neither as a tab nor
+    // among what it lists.
     let mut view = on_party();
     go(
         &mut view,
         &sources,
-        Command::ChooseShare(StreamSource::Camera),
+        Command::ChooseShare(StreamSource::Screen),
     );
-    assert_eq!(tab_and_choice(&view, &sources), (ShareKind::Camera, None));
     settle(&mut view, &sources, Outcome::ShareTargets(desk()), NOW);
+    let dialog = project(&sources, &view, NOW).share.expect("the dialog");
+    assert_eq!(ShareKind::ALL, [ShareKind::Screen, ShareKind::Window]);
     assert_eq!(
-        tab_and_choice(&view, &sources),
-        (ShareKind::Camera, Some("Integrated camera".to_owned()))
+        dialog
+            .sources
+            .iter()
+            .map(|source| source.title.as_str())
+            .collect::<Vec<_>>(),
+        ["Screen 1", "Screen 2", "Tern", "Orbit"]
+    );
+    assert!(
+        view.share
+            .as_ref()
+            .expect("the dialog")
+            .targets
+            .iter()
+            .all(|target| target.source.kind() == VideoKind::Screen)
     );
 
     // The windows are one tab away, and a tab the user chose stays when
@@ -252,19 +266,22 @@ fn a_screen_share_without_a_screen_to_list_shows_the_windows() {
         tab_and_choice(&view, &sources),
         (ShareKind::Window, Some("Tern".to_owned()))
     );
-    // A camera has no other tab to fall to.
+    // A desk with a camera and nothing else to share has an empty dialog:
+    // a camera is not shared from here.
     let mut view = on_party();
     go(
         &mut view,
         &sources,
-        Command::ChooseShare(StreamSource::Camera),
+        Command::ChooseShare(StreamSource::Screen),
     );
-    let no_camera = ShareTargets {
-        cameras: Vec::new(),
+    let camera_only = ShareTargets {
+        screens: Vec::new(),
+        windows: Vec::new(),
         ..desk()
     };
-    settle(&mut view, &sources, Outcome::ShareTargets(no_camera), NOW);
-    assert_eq!(tab_and_choice(&view, &sources), (ShareKind::Camera, None));
+    settle(&mut view, &sources, Outcome::ShareTargets(camera_only), NOW);
+    assert_eq!(tab_and_choice(&view, &sources), (ShareKind::Screen, None));
+    assert!(go(&mut view, &sources, Command::StartSharing).is_empty());
 }
 
 #[test]
@@ -318,33 +335,26 @@ fn a_row_of_the_stream_menu_asks_what_to_share() {
         ("This window only", true)
     );
 
-    // The camera has its own tab, its own formats and no sound.
-    go(
-        &mut view,
-        &sources,
-        Command::SetShareKind(ShareKind::Camera),
-    );
-    let dialog = project(&sources, &view, NOW).share.expect("the dialog");
-    assert_eq!(
-        dialog.chosen().map(|source| source.title.as_str()),
-        Some("Test pattern (camera)")
-    );
+    // The pattern that stands for a camera is not in the dialog: one
+    // source is listed, the screen. The formats are a screen's on either
+    // tab, and the sound stays a choice of the share.
+    assert_eq!(windows.sources.len(), 1);
     assert_eq!(
         (
-            dialog.resolution.as_str(),
-            dialog.frame_rate.as_str(),
-            dialog.share_audio
+            windows.resolution.as_str(),
+            windows.frame_rate.as_str(),
+            windows.share_audio
         ),
-        ("1280 \u{d7} 720 (720p)", "30 fps", false)
+        ("Source", "60 fps", true)
     );
     // A source of another tab is not chosen by its number.
-    let screen = dialog.sources[0].id;
+    let screen = windows.sources[0].id;
     go(&mut view, &sources, Command::SelectShareSource(screen));
     assert_eq!(
         project(&sources, &view, NOW)
             .share
             .and_then(|dialog| dialog.chosen().map(|source| source.kind)),
-        Some(ShareKind::Camera)
+        None
     );
 
     go(&mut view, &sources, Command::CancelShare);
@@ -412,6 +422,8 @@ fn sharing_hands_the_engine_the_source_and_the_formats_of_the_dialog() {
 
 #[test]
 fn nothing_chosen_shares_nothing_and_a_share_is_not_started_twice() {
+    // The camera is on: that is a stream of its own, and no reason not to
+    // share a screen.
     let sources = room(vec![(VideoKind::Camera, 9)], Vec::new());
     let mut view = on_party();
     // Before the engine has listed anything there is nothing to share.
@@ -431,18 +443,29 @@ fn nothing_chosen_shares_nothing_and_a_share_is_not_started_twice() {
     );
     settle(&mut view, &sources, Outcome::ShareTargets(patterns()), NOW);
 
-    // The dialog of a screen lists the cameras too; the camera is on.
-    go(
-        &mut view,
-        &sources,
-        Command::SetShareKind(ShareKind::Camera),
+    // A screen was shared some other way while the dialog was open: it is
+    // not started a second time.
+    let sharing = room(
+        vec![(VideoKind::Camera, 9), (VideoKind::Screen, 8)],
+        Vec::new(),
     );
-    assert!(go(&mut view, &sources, Command::StartSharing).is_empty());
-    assert!(view.share.is_some());
+    let mut second = view.clone();
+    assert!(go(&mut second, &sharing, Command::StartSharing).is_empty());
+    assert!(second.share.is_some());
     assert_eq!(
-        texts(&view),
-        [("Your camera is on already.", ToastKind::Failed)]
+        texts(&second),
+        [("You are sharing your screen already.", ToastKind::Failed)]
     );
+
+    // With the camera on and no screen shared, the screen goes out.
+    assert!(matches!(
+        go(&mut view, &sources, Command::StartSharing).as_slice(),
+        [Effect::Share {
+            source: ShareSource::Synthetic(pattern),
+            ..
+        }] if pattern.kind == VideoKind::Screen
+    ));
+    assert!(view.share.is_none() && view.toasts.is_empty());
 }
 
 #[test]
@@ -759,7 +782,7 @@ fn a_stream_leaves_the_show_with_its_room_its_owner_and_its_connection() {
         go(
             &mut view,
             &sources,
-            Command::ChooseShare(StreamSource::Camera),
+            Command::ChooseShare(StreamSource::Screen),
         );
         assert!(view.stream.is_some() && view.share.is_some());
         view
@@ -1636,4 +1659,876 @@ fn a_stream_that_stays_without_a_decoder_is_said_once_it_lasts() {
     // picture would be, and is watched for the switch.
     assert!(view.stream.is_some());
     assert_eq!(wanted_stream(&view, &sources), Some(SCREEN_OF_JONAS));
+}
+
+// --- The camera menu ---
+
+/// The camera menu as the window shows it.
+fn camera_menu(view: &ViewState, sources: &Sources) -> crate::model::CameraMenu {
+    project(sources, view, NOW)
+        .camera_menu
+        .expect("the camera menu")
+}
+
+/// Opens the camera menu and lists what the desk has in it.
+fn open_camera_menu(view: &mut ViewState, sources: &Sources) {
+    assert_eq!(
+        go(view, sources, Command::ChooseShare(StreamSource::Camera)),
+        [Effect::ListShareTargets]
+    );
+    assert!(settle(view, sources, Outcome::ShareTargets(desk()), NOW).is_empty());
+}
+
+#[test]
+fn the_camera_row_opens_a_menu_of_its_own_with_the_cameras_of_the_engine() {
+    let sources = room(Vec::new(), Vec::new());
+    let mut view = on_party();
+    view.open_menu = Some(VoiceBlockMenu::Stream);
+    assert_eq!(
+        go(
+            &mut view,
+            &sources,
+            Command::ChooseShare(StreamSource::Camera)
+        ),
+        [Effect::ListShareTargets]
+    );
+    assert_eq!(view.open_menu, None, "the menu closes for the camera menu");
+    // It is not the share dialog, and the share dialog is not open.
+    assert_eq!(view.share, None);
+    let state = project(&sources, &view, NOW);
+    assert_eq!(state.share, None);
+    // Until the engine has answered the menu says that it is looking.
+    let menu = state.camera_menu.expect("the camera menu");
+    assert_eq!(menu.room, "Lobby");
+    assert!(menu.looking && menu.cameras.is_empty());
+    assert_eq!(menu.empty_line(), Some("Looking for cameras"));
+    // A start before the answer starts nothing.
+    assert!(go(&mut view, &sources, Command::StartCamera).is_empty());
+    assert!(view.camera.is_some());
+
+    // The desk has two screens, two windows and one camera: the menu lists
+    // the camera, chosen, with the formats of the Video and sharing page.
+    settle(&mut view, &sources, Outcome::ShareTargets(desk()), NOW);
+    let menu = camera_menu(&view, &sources);
+    assert!(!menu.looking);
+    assert_eq!(
+        menu.cameras
+            .iter()
+            .map(|camera| camera.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Integrated camera"]
+    );
+    assert_eq!(
+        menu.chosen().map(|camera| camera.name.as_str()),
+        Some("Integrated camera")
+    );
+    assert_eq!(
+        (menu.resolution.as_str(), menu.frame_rate.as_str()),
+        ("1280 \u{d7} 720 (720p)", "30 fps")
+    );
+    // Listed for the menu, the screens and windows went nowhere.
+    assert_eq!(view.share, None);
+
+    // "Start camera": the camera goes into the room in the formats of the
+    // page, and is remembered as the camera of the page.
+    let mut remembered = sources.client.settings.clone();
+    remembered.video.camera_device = Some("Integrated camera".to_owned());
+    assert_eq!(
+        go(&mut view, &sources, Command::StartCamera),
+        [
+            Effect::SaveSettings(Box::new(remembered)),
+            Effect::Share {
+                session: SESSION,
+                source: ShareSource::Camera {
+                    id: "usb#cam".to_owned()
+                },
+                settings: ShareSettings {
+                    max_height: Some(720),
+                    fps: 30,
+                    codec: Codec::Av1,
+                    ..ShareSettings::camera()
+                },
+            },
+        ]
+    );
+    assert_eq!(view.camera, None, "the menu closes");
+    assert_eq!(project(&sources, &view, NOW).camera_menu, None);
+}
+
+#[test]
+fn the_menu_chooses_the_camera_used_last_and_another_one_on_a_press() {
+    let two = || {
+        let mut targets = desk();
+        targets.cameras.push(parties_core::video::CameraTarget {
+            id: "usb#other".to_owned(),
+            name: "Desk camera".to_owned(),
+        });
+        targets
+    };
+    let mut sources = room(Vec::new(), Vec::new());
+    sources.client.settings.video.camera_device = Some("Desk camera".to_owned());
+    let mut view = on_party();
+    go(
+        &mut view,
+        &sources,
+        Command::ChooseShare(StreamSource::Camera),
+    );
+    settle(&mut view, &sources, Outcome::ShareTargets(two()), NOW);
+    let menu = camera_menu(&view, &sources);
+    assert_eq!(menu.cameras.len(), 2);
+    assert_eq!(
+        menu.chosen().map(|camera| camera.name.as_str()),
+        Some("Desk camera")
+    );
+
+    // A press chooses another one; a number that is not listed, nothing.
+    let other = menu.cameras[0].id;
+    go(&mut view, &sources, Command::SelectCamera(other));
+    go(&mut view, &sources, Command::SelectCamera(9000));
+    assert_eq!(camera_menu(&view, &sources).selected, Some(other));
+    // Looking again keeps the choice.
+    assert_eq!(
+        go(&mut view, &sources, Command::RefreshCameras),
+        [Effect::ListShareTargets]
+    );
+    settle(&mut view, &sources, Outcome::ShareTargets(two()), NOW);
+    assert_eq!(camera_menu(&view, &sources).selected, Some(other));
+    // What is started is the camera that is chosen now, and it is the one
+    // remembered from here on.
+    let effects = go(&mut view, &sources, Command::StartCamera);
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::SaveSettings(saved), Effect::Share { source: ShareSource::Camera { id }, .. }]
+            if saved.video.camera_device.as_deref() == Some("Integrated camera")
+                && id == "usb#cam"
+    ));
+    // Starting the camera that is remembered already writes nothing.
+    let mut again = on_party();
+    go(
+        &mut again,
+        &sources,
+        Command::ChooseShare(StreamSource::Camera),
+    );
+    settle(&mut again, &sources, Outcome::ShareTargets(two()), NOW);
+    assert!(matches!(
+        go(&mut again, &sources, Command::StartCamera).as_slice(),
+        [Effect::Share { source: ShareSource::Camera { id }, .. }] if id == "usb#other"
+    ));
+}
+
+#[test]
+fn a_machine_without_a_camera_says_so_and_starts_nothing() {
+    let sources = room(Vec::new(), Vec::new());
+    let mut view = on_party();
+    go(
+        &mut view,
+        &sources,
+        Command::ChooseShare(StreamSource::Camera),
+    );
+    let no_camera = ShareTargets {
+        cameras: Vec::new(),
+        ..desk()
+    };
+    settle(&mut view, &sources, Outcome::ShareTargets(no_camera), NOW);
+    let menu = camera_menu(&view, &sources);
+    assert!(!menu.looking && menu.cameras.is_empty());
+    assert_eq!(menu.chosen(), None);
+    assert_eq!(menu.empty_line(), Some("No camera found on this PC"));
+    // The command starts nothing, and the menu stays to say why.
+    assert!(go(&mut view, &sources, Command::StartCamera).is_empty());
+    assert!(view.camera.is_some() && view.toasts.is_empty());
+    // One is plugged in, and the user looks again.
+    go(&mut view, &sources, Command::RefreshCameras);
+    settle(&mut view, &sources, Outcome::ShareTargets(desk()), NOW);
+    assert_eq!(
+        camera_menu(&view, &sources)
+            .chosen()
+            .map(|camera| camera.name.as_str()),
+        Some("Integrated camera")
+    );
+    go(&mut view, &sources, Command::CloseCameraMenu);
+    assert_eq!(view.camera, None);
+    assert!(go(&mut view, &sources, Command::RefreshCameras).is_empty());
+}
+
+#[test]
+fn a_client_without_capture_devices_has_a_test_pattern_for_a_camera() {
+    let sources = room(Vec::new(), Vec::new());
+    let mut view = on_party();
+    go(
+        &mut view,
+        &sources,
+        Command::ChooseShare(StreamSource::Camera),
+    );
+    settle(&mut view, &sources, Outcome::ShareTargets(patterns()), NOW);
+    let menu = camera_menu(&view, &sources);
+    assert_eq!(
+        menu.cameras
+            .iter()
+            .map(|camera| camera.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Test pattern (camera)"]
+    );
+    // A pattern is no device: it is started, and nothing is remembered.
+    assert_eq!(
+        go(&mut view, &sources, Command::StartCamera),
+        [Effect::Share {
+            session: SESSION,
+            source: ShareSource::Synthetic(patterns().synthetic[1].pattern),
+            settings: ShareSettings {
+                max_height: Some(720),
+                fps: 30,
+                codec: Codec::Av1,
+                ..ShareSettings::camera()
+            },
+        }]
+    );
+}
+
+#[test]
+fn while_the_camera_is_on_the_same_row_stops_it() {
+    let sources = room(vec![(VideoKind::Camera, 9)], Vec::new());
+    let mut view = on_party();
+    view.open_menu = Some(VoiceBlockMenu::Stream);
+    for command in [
+        Command::ChooseShare(StreamSource::Camera),
+        Command::ToggleStream(StreamSource::Camera),
+    ] {
+        assert_eq!(
+            go(&mut view, &sources, command),
+            [Effect::StopShare {
+                session: SESSION,
+                kind: VideoKind::Camera,
+            }]
+        );
+        assert_eq!(view.camera, None, "no menu for a camera that is on");
+        assert_eq!(view.open_menu, Some(VoiceBlockMenu::Stream));
+    }
+    assert!(project(&sources, &view, NOW).me.streams.camera);
+
+    // A menu that was open while the camera came on some other way does
+    // not start a second one.
+    let off = room(Vec::new(), Vec::new());
+    let mut view = on_party();
+    open_camera_menu(&mut view, &off);
+    assert!(go(&mut view, &sources, Command::StartCamera).is_empty());
+    assert_eq!(view.camera, None);
+    assert_eq!(
+        texts(&view),
+        [("Your camera is on already.", ToastKind::Failed)]
+    );
+}
+
+#[test]
+fn a_screen_and_a_camera_run_at_once() {
+    // The screen is shared: the camera row still opens its menu, and the
+    // camera starts next to it.
+    let sharing = room(vec![(VideoKind::Screen, 5)], Vec::new());
+    let mut view = on_party();
+    open_camera_menu(&mut view, &sharing);
+    assert!(matches!(
+        go(&mut view, &sharing, Command::StartCamera).as_slice(),
+        [
+            Effect::SaveSettings(_),
+            Effect::Share {
+                source: ShareSource::Camera { .. },
+                ..
+            }
+        ]
+    ));
+    assert!(view.toasts.is_empty());
+
+    // The camera is on: the screen row opens the share dialog, and the
+    // screen goes out next to it.
+    let filming = room(vec![(VideoKind::Camera, 6)], Vec::new());
+    let mut view = on_party();
+    open_dialog(&mut view, &filming, StreamSource::Screen);
+    assert!(matches!(
+        go(&mut view, &filming, Command::StartSharing).as_slice(),
+        [Effect::Share {
+            source: ShareSource::Synthetic(_),
+            ..
+        }]
+    ));
+    assert!(view.toasts.is_empty());
+
+    // Both live: both rows of the Stream menu are lit, both tiles are in
+    // the room, and each row stops its own.
+    let both = room(
+        vec![(VideoKind::Screen, 5), (VideoKind::Camera, 6)],
+        Vec::new(),
+    );
+    let state = project(&both, &on_party(), NOW);
+    assert!(state.me.streams.screen && state.me.streams.camera);
+    assert_eq!(state.me.streams.live_count(), 2);
+    assert_eq!(
+        state.voice_rooms[0]
+            .streams
+            .iter()
+            .map(|stream| (stream.owner.0, stream.source))
+            .collect::<Vec<_>>(),
+        [(ME, StreamSource::Screen), (ME, StreamSource::Camera)]
+    );
+    let mut view = on_party();
+    assert_eq!(
+        go(&mut view, &both, Command::ChooseShare(StreamSource::Camera)),
+        [Effect::StopShare {
+            session: SESSION,
+            kind: VideoKind::Camera,
+        }]
+    );
+
+    // One of the two is open at a time: the row of the other closes it.
+    let nothing = room(Vec::new(), Vec::new());
+    let mut view = on_party();
+    open_camera_menu(&mut view, &nothing);
+    go(
+        &mut view,
+        &nothing,
+        Command::ChooseShare(StreamSource::Screen),
+    );
+    assert!(view.share.is_some() && view.camera.is_none());
+    go(
+        &mut view,
+        &nothing,
+        Command::ChooseShare(StreamSource::Camera),
+    );
+    assert!(view.share.is_none() && view.camera.is_some());
+}
+
+#[test]
+fn the_formats_of_the_camera_menu_are_the_settings_of_the_page() {
+    let mut sources = room(Vec::new(), Vec::new());
+    let mut view = on_party();
+    // Without the menu its lists do not open.
+    go(
+        &mut view,
+        &sources,
+        Command::OpenList(ListField::MenuCameraResolution),
+    );
+    assert_eq!(view.open_list, None);
+
+    open_camera_menu(&mut view, &sources);
+    for (field, index) in [
+        (ListField::MenuCameraResolution, 2),
+        (ListField::MenuCameraFrameRate, 0),
+    ] {
+        go(&mut view, &sources, Command::OpenList(field));
+        assert_eq!(view.open_list, Some(field));
+        let list = project(&sources, &view, NOW)
+            .open_list
+            .expect("the open list");
+        assert!(list.options.len() > index, "{field:?}");
+        // A choice is written, as a choice on the page is.
+        let saved = go(&mut view, &sources, Command::ChooseListOption(index));
+        assert!(
+            matches!(saved.as_slice(), [Effect::SaveSettings(_)]),
+            "{field:?}: {saved:?}"
+        );
+        write_through(&mut sources, &saved);
+    }
+    let video = &sources.client.settings.video;
+    assert_eq!(
+        (video.camera_resolution, video.camera_frame_rate),
+        (stored::CameraResolution::P1080, stored::FrameRate::Fps15)
+    );
+    // The menu shows them, and so does the page.
+    let state = project(&sources, &view, NOW);
+    let menu = state.camera_menu.expect("the menu");
+    assert_eq!(
+        (menu.resolution.as_str(), menu.frame_rate.as_str()),
+        ("1920 \u{d7} 1080 (1080p)", "15 fps")
+    );
+    assert_eq!(
+        (
+            state.video.camera_resolution.as_str(),
+            state.video.camera_frame_rate.as_str()
+        ),
+        ("1920 \u{d7} 1080 (1080p)", "15 fps")
+    );
+    // The camera starts with them.
+    assert!(matches!(
+        go(&mut view, &sources, Command::StartCamera).as_slice(),
+        [
+            Effect::SaveSettings(_),
+            Effect::Share { settings, .. }
+        ] if settings.max_height == Some(1080) && settings.fps == 15
+    ));
+}
+
+#[test]
+fn the_camera_menu_leaves_with_its_room() {
+    let sources = room(Vec::new(), vec![stream(5, JONAS, VideoKind::Screen)]);
+    let open = || {
+        let mut view = on_party();
+        open_camera_menu(&mut view, &sources);
+        assert!(view.camera.is_some());
+        view
+    };
+    // Nothing changed: it stays.
+    let mut view = open();
+    stream_upkeep(&mut view, &sources);
+    assert!(view.camera.is_some());
+    // The user is in no room any more.
+    let mut left = sources.clone();
+    data(&mut left).voice_states = parties_core::Table::default();
+    let mut view = open();
+    stream_upkeep(&mut view, &left);
+    assert_eq!(view.camera, None);
+    assert_eq!(project(&left, &view, NOW).camera_menu, None);
+    // Leaving the room, and another party in front.
+    let mut view = open();
+    go(&mut view, &sources, Command::LeaveRoom);
+    assert_eq!(view.camera, None);
+    let mut view = open();
+    view.leave_party_view();
+    assert_eq!(view.camera, None);
+}
+
+// --- The camera in a corner of the screen on show ---
+
+/// Jonas shares a screen with its sound (track 5) and has a camera on
+/// (track 8); somebody else has a camera on alone (track 9).
+fn screen_and_camera() -> Sources {
+    let mut screen = with_sound(5, JONAS);
+    screen.watch = WatchState::Watching;
+    let mut camera = stream(8, JONAS, VideoKind::Camera);
+    camera.watch = WatchState::Subscribing;
+    room(
+        Vec::new(),
+        vec![screen, camera, stream(9, 11, VideoKind::Camera)],
+    )
+}
+
+const CAMERA_OF_JONAS: StreamKey = StreamKey {
+    session: SESSION,
+    track: 8,
+};
+
+/// The camera in the corner of the stream on show, as the window shows it.
+fn inset(sources: &Sources, view: &ViewState) -> Option<crate::model::CameraInset> {
+    project(sources, view, NOW).stream_view?.camera
+}
+
+#[test]
+fn the_screen_of_a_member_with_a_camera_shows_the_camera_in_a_corner() {
+    use crate::model::{CameraInset, Corner};
+    let sources = screen_and_camera();
+    let mut view = on_party();
+    assert_eq!(camera_wish(&view, &sources), None, "nothing is on show");
+
+    go(&mut view, &sources, watch(JONAS));
+    assert_eq!(
+        inset(&sources, &view),
+        Some(CameraInset {
+            hidden: false,
+            corner: Corner::BottomRight,
+        })
+    );
+    // The window watches the pair: the screen as the stream on show, and
+    // the camera next to it.
+    assert_eq!(
+        stream_wish(&view, &sources).map(|wish| wish.stream),
+        Some(SCREEN_OF_JONAS)
+    );
+    assert_eq!(camera_wish(&view, &sources), Some(CAMERA_OF_JONAS));
+    // Both are drawn: the screen, and the camera on it.
+    let drawn: Vec<_> = shown_streams(&view, &sources)
+        .into_iter()
+        .map(|shown| (shown.stream.track, shown.owner, shown.kind, shown.own))
+        .collect();
+    assert_eq!(
+        drawn,
+        [
+            (5, JONAS, VideoKind::Screen, false),
+            (8, JONAS, VideoKind::Camera, false),
+        ]
+    );
+
+    // Only that pair. The camera opened as the stream on show has no
+    // second picture, and is watched as the one stream.
+    go(
+        &mut view,
+        &sources,
+        Command::WatchStream(UserId(JONAS), StreamSource::Camera),
+    );
+    assert_eq!(inset(&sources, &view), None);
+    assert_eq!(camera_wish(&view, &sources), None);
+    assert_eq!(
+        stream_wish(&view, &sources).map(|wish| wish.stream),
+        Some(CAMERA_OF_JONAS)
+    );
+    // Somebody who has a camera and no screen has no such pair, and
+    // neither has the screen of somebody without a camera.
+    go(
+        &mut view,
+        &sources,
+        Command::WatchStream(UserId(11), StreamSource::Camera),
+    );
+    assert_eq!(inset(&sources, &view), None);
+    assert_eq!(camera_wish(&view, &sources), None);
+    let alone = room(Vec::new(), vec![with_sound(5, JONAS)]);
+    let mut view = on_party();
+    go(&mut view, &alone, watch(JONAS));
+    assert_eq!(inset(&alone, &view), None);
+    assert_eq!(camera_wish(&view, &alone), None);
+    assert_eq!(shown_streams(&view, &alone).len(), 0, "not asked for yet");
+}
+
+#[test]
+fn the_camera_is_watched_only_while_its_small_picture_is_drawn() {
+    let sources = screen_and_camera();
+    let mut view = on_party();
+    go(&mut view, &sources, watch(JONAS));
+    let watched = Some(CAMERA_OF_JONAS);
+    assert_eq!(camera_wish(&view, &sources), watched);
+    let tracks = |view: &ViewState| -> Vec<u32> {
+        shown_streams(view, &sources)
+            .into_iter()
+            .map(|shown| shown.stream.track)
+            .collect()
+    };
+    assert_eq!(tracks(&view), [5, 8]);
+
+    // The user puts the picture away: the camera is given back, and the
+    // screen goes on. The button brings both back.
+    go(&mut view, &sources, Command::SetStreamCameraShown(false));
+    assert_eq!(camera_wish(&view, &sources), None);
+    assert_eq!(tracks(&view), [5]);
+    assert_eq!(
+        inset(&sources, &view).map(|inset| inset.hidden),
+        Some(true),
+        "the button of the bar stays, to bring it back"
+    );
+    assert!(stream_wish(&view, &sources).is_some_and(|wish| wish.pictures));
+    go(&mut view, &sources, Command::SetStreamCameraShown(true));
+    assert_eq!(camera_wish(&view, &sources), watched);
+    assert_eq!(tracks(&view), [5, 8]);
+
+    // The room leaves the middle of the window: the screen stays watched
+    // for its sound, without its pictures; the camera, which has no sound,
+    // is given back whole.
+    go(&mut view, &sources, Command::ShowChat);
+    assert_eq!(camera_wish(&view, &sources), None);
+    assert_eq!(
+        stream_wish(&view, &sources),
+        Some(StreamWish {
+            stream: SCREEN_OF_JONAS,
+            pictures: false,
+        })
+    );
+    assert!(tracks(&view).is_empty());
+    go(&mut view, &sources, Command::ShowRoom);
+    assert_eq!(camera_wish(&view, &sources), watched);
+    // The window is in the tray, or minimised.
+    view.shown = false;
+    assert_eq!(camera_wish(&view, &sources), None);
+    view.shown = true;
+    // Settings, Home, the settings of the party.
+    for hide in [
+        (|view: &mut ViewState| view.view = View::Settings) as fn(&mut ViewState),
+        |view| view.view = View::Home,
+        |view| view.party_settings = Some(PartySettingsPage::Overview),
+    ] {
+        let mut elsewhere = view.clone();
+        hide(&mut elsewhere);
+        assert_eq!(camera_wish(&elsewhere, &sources), None);
+        assert!(shown_streams(&elsewhere, &sources).is_empty());
+    }
+    assert_eq!(camera_wish(&view, &sources), watched);
+
+    // On the whole screen the picture is on the stream as in the window.
+    go(&mut view, &sources, Command::SetStreamFullscreen(true));
+    assert_eq!(camera_wish(&view, &sources), watched);
+    go(&mut view, &sources, Command::SetStreamFullscreen(false));
+
+    // A session that lost its connection watches nothing.
+    let mut lost = sources.clone();
+    data(&mut lost).connection = ConnectionState::Reconnecting {
+        attempt: 1,
+        retry_in: core::time::Duration::from_secs(1),
+    };
+    assert_eq!(camera_wish(&view, &lost), None);
+}
+
+#[test]
+fn the_small_picture_leaves_when_the_camera_ends_and_the_screen_stays() {
+    let sources = screen_and_camera();
+    let mut view = on_party();
+    go(&mut view, &sources, watch(JONAS));
+    assert!(inset(&sources, &view).is_some());
+
+    // Jonas turns his camera off: the screen is still what is watched.
+    let ended = room(Vec::new(), vec![with_sound(5, JONAS)]);
+    stream_upkeep(&mut view, &ended);
+    assert_eq!(
+        view.stream.map(|shown| (shown.owner, shown.kind)),
+        Some((JONAS, VideoKind::Screen))
+    );
+    assert_eq!(inset(&ended, &view), None);
+    assert_eq!(camera_wish(&view, &ended), None);
+    assert_eq!(
+        stream_wish(&view, &ended).map(|wish| wish.stream),
+        Some(SCREEN_OF_JONAS)
+    );
+    // It comes back on with the camera, as the user left it.
+    stream_upkeep(&mut view, &sources);
+    assert_eq!(camera_wish(&view, &sources), Some(CAMERA_OF_JONAS));
+
+    // The screen ends and the camera stays: the stream on show is gone,
+    // and nothing is watched in its place.
+    let camera_only = room(Vec::new(), vec![stream(8, JONAS, VideoKind::Camera)]);
+    stream_upkeep(&mut view, &camera_only);
+    assert_eq!(view.stream, None);
+    assert_eq!(camera_wish(&view, &camera_only), None);
+}
+
+#[test]
+fn the_corner_of_the_small_picture_is_remembered_while_the_client_runs() {
+    use crate::model::Corner;
+    let sources = screen_and_camera();
+    let mut view = on_party();
+    go(&mut view, &sources, watch(JONAS));
+    // Where a drag let the picture go: nothing is asked of the engine.
+    assert!(
+        go(
+            &mut view,
+            &sources,
+            Command::MoveStreamCamera(Corner::TopLeft)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        inset(&sources, &view).map(|inset| inset.corner),
+        Some(Corner::TopLeft)
+    );
+    // Hidden and back: where it was.
+    go(&mut view, &sources, Command::SetStreamCameraShown(false));
+    go(&mut view, &sources, Command::SetStreamCameraShown(true));
+    assert_eq!(
+        inset(&sources, &view).map(|inset| inset.corner),
+        Some(Corner::TopLeft)
+    );
+    // The stream is closed and opened again, and the room is left and
+    // another party comes in front: the corner is the window's, not the
+    // stream's.
+    go(&mut view, &sources, Command::SetStreamCameraShown(false));
+    go(&mut view, &sources, Command::CloseStream);
+    assert_eq!(view.stream, None);
+    go(&mut view, &sources, watch(JONAS));
+    assert_eq!(
+        inset(&sources, &view),
+        Some(crate::model::CameraInset {
+            // A stream that comes on show has its camera on show.
+            hidden: false,
+            corner: Corner::TopLeft,
+        })
+    );
+    view.leave_party_view();
+    assert_eq!(view.camera_corner, Corner::TopLeft);
+    // A new client starts with it at the bottom right.
+    assert_eq!(on_party().camera_corner, Corner::BottomRight);
+}
+
+#[test]
+fn the_users_own_screen_shows_their_own_camera_as_it_was_captured() {
+    let sources = room(
+        vec![(VideoKind::Screen, 7), (VideoKind::Camera, 6)],
+        Vec::new(),
+    );
+    let mut view = on_party();
+    go(&mut view, &sources, watch(ME));
+    assert!(inset(&sources, &view).is_some());
+    // Nothing is watched for it: neither stream is asked of the party.
+    assert_eq!(stream_wish(&view, &sources), None);
+    assert_eq!(camera_wish(&view, &sources), None);
+    // Both previews are drawn.
+    let drawn: Vec<_> = shown_streams(&view, &sources)
+        .into_iter()
+        .map(|shown| (shown.stream.track, shown.kind, shown.own))
+        .collect();
+    assert_eq!(
+        drawn,
+        [(7, VideoKind::Screen, true), (6, VideoKind::Camera, true)]
+    );
+    // Put away, only the screen is.
+    go(&mut view, &sources, Command::SetStreamCameraShown(false));
+    assert_eq!(shown_streams(&view, &sources).len(), 1);
+}
+
+// --- A stream in a window of its own ---
+
+#[test]
+fn a_popped_out_stream_is_watched_once_and_drawn_whatever_the_main_window_shows() {
+    let sources = screen_and_camera();
+    let mut view = on_party();
+    // Nothing on show: nothing to pop out.
+    go(&mut view, &sources, Command::PopOutStream);
+    assert_eq!(view.stream, None);
+
+    go(&mut view, &sources, watch(JONAS));
+    go(&mut view, &sources, Command::SetStreamDiagnostics(true));
+    go(&mut view, &sources, Command::SetStreamFullscreen(true));
+    assert!(full_screen(&view, &sources));
+    assert!(go(&mut view, &sources, Command::PopOutStream).is_empty());
+    let shown = project(&sources, &view, NOW)
+        .stream_view
+        .expect("the stream is still the one on show");
+    assert_eq!(
+        (shown.owner, shown.source),
+        (UserId(JONAS), StreamSource::Screen)
+    );
+    // In its own window it does not fill the screen of the main one, and
+    // the card of numbers that lay on its picture is closed.
+    assert!(shown.popped_out && !shown.fullscreen && !shown.diagnostics_open);
+    assert!(!full_screen(&view, &sources));
+    assert!(!stats_in_view(&view, &sources));
+    go(&mut view, &sources, Command::SetStreamFullscreen(true));
+    assert!(!full_screen(&view, &sources), "not while it is popped out");
+
+    // Watched once: one wish, for the one stream, with its pictures.
+    let seen = Some(StreamWish {
+        stream: SCREEN_OF_JONAS,
+        pictures: true,
+    });
+    assert_eq!(stream_wish(&view, &sources), seen);
+    let tracks = |view: &ViewState| -> Vec<u32> {
+        shown_streams(view, &sources)
+            .into_iter()
+            .map(|shown| shown.stream.track)
+            .collect()
+    };
+    // The window shows the screen alone: the camera of its owner is not
+    // drawn, and so it is not watched.
+    assert_eq!(tracks(&view), [5]);
+    assert_eq!(camera_wish(&view, &sources), None);
+    assert!(inset(&sources, &view).is_some(), "the member has one");
+
+    // Its own window is on the screen whatever the main window shows: a
+    // text channel, Settings, Home, the settings of the party, the tray.
+    for elsewhere in [
+        (|view: &mut ViewState| view.center = CenterView::Chat) as fn(&mut ViewState),
+        |view| view.view = View::Settings,
+        |view| view.view = View::Home,
+        |view| view.party_settings = Some(PartySettingsPage::Overview),
+        |view| view.shown = false,
+    ] {
+        let mut other = view.clone();
+        elsewhere(&mut other);
+        stream_upkeep(&mut other, &sources);
+        assert_eq!(stream_wish(&other, &sources), seen);
+        assert_eq!(tracks(&other), [5]);
+        assert_eq!(camera_wish(&other, &sources), None);
+        assert!(
+            project(&sources, &other, NOW)
+                .stream_view
+                .is_some_and(|shown| shown.popped_out)
+        );
+    }
+
+    // Back in the main window the rule of the room holds again: in view,
+    // the pair; out of view, the sound alone.
+    go(&mut view, &sources, Command::ReturnStream);
+    assert!(view.stream.is_some_and(|shown| !shown.popped_out));
+    assert_eq!(stream_wish(&view, &sources), seen);
+    assert_eq!(tracks(&view), [5, 8]);
+    assert_eq!(camera_wish(&view, &sources), Some(CAMERA_OF_JONAS));
+    go(&mut view, &sources, Command::ShowChat);
+    assert_eq!(
+        stream_wish(&view, &sources),
+        Some(StreamWish {
+            stream: SCREEN_OF_JONAS,
+            pictures: false,
+        })
+    );
+    // From the text channel into its own window: pictures again.
+    go(&mut view, &sources, Command::PopOutStream);
+    assert_eq!(stream_wish(&view, &sources), seen);
+}
+
+#[test]
+fn a_popped_out_stream_closes_with_its_control_its_end_and_its_room() {
+    let sources = screen_and_camera();
+    let popped = || {
+        let mut view = on_party();
+        go(&mut view, &sources, watch(JONAS));
+        go(&mut view, &sources, Command::PopOutStream);
+        assert!(view.stream.is_some_and(|shown| shown.popped_out));
+        view
+    };
+    let gone = |view: &ViewState, sources: &Sources| {
+        assert_eq!(view.stream, None);
+        assert_eq!(project(sources, view, NOW).stream_view, None);
+        assert_eq!(stream_wish(view, sources), None);
+        assert!(shown_streams(view, sources).is_empty());
+    };
+
+    // The control of the window that closes it: the stream is not watched
+    // any more.
+    let mut view = popped();
+    assert!(go(&mut view, &sources, Command::CloseStream).is_empty());
+    gone(&view, &sources);
+
+    // The stream ends while it is in its window.
+    let ended = room(Vec::new(), vec![stream(8, JONAS, VideoKind::Camera)]);
+    let mut view = popped();
+    stream_upkeep(&mut view, &ended);
+    gone(&view, &ended);
+
+    // The room is left, the connection is lost, another party comes in
+    // front.
+    let mut view = popped();
+    go(&mut view, &sources, Command::LeaveRoom);
+    gone(&view, &sources);
+    let mut lost = sources.clone();
+    data(&mut lost).connection = ConnectionState::Reconnecting {
+        attempt: 1,
+        retry_in: core::time::Duration::from_secs(1),
+    };
+    let mut view = popped();
+    stream_upkeep(&mut view, &lost);
+    gone(&view, &lost);
+    let mut view = popped();
+    view.leave_party_view();
+    gone(&view, &sources);
+
+    // A stream that could not be watched leaves, whichever window it was
+    // to be drawn in.
+    let mut view = popped();
+    settle(
+        &mut view,
+        &sources,
+        Outcome::WatchRefused {
+            stream: SCREEN_OF_JONAS,
+            error: VideoError::NoSuchStream,
+        },
+        NOW,
+    );
+    gone(&view, &sources);
+    // A refusal of the camera in the corner is nobody's news: the screen
+    // is what the user opened.
+    let mut view = on_party();
+    go(&mut view, &sources, watch(JONAS));
+    settle(
+        &mut view,
+        &sources,
+        Outcome::WatchRefused {
+            stream: CAMERA_OF_JONAS,
+            error: VideoError::TooManyWatched,
+        },
+        NOW,
+    );
+    assert!(view.stream.is_some() && view.toasts.is_empty());
+
+    // Another stream opened while one is in its window takes the window.
+    let mut view = popped();
+    go(
+        &mut view,
+        &sources,
+        Command::WatchStream(UserId(11), StreamSource::Camera),
+    );
+    assert_eq!(
+        view.stream.map(|shown| (shown.owner, shown.popped_out)),
+        Some((11, true))
+    );
 }

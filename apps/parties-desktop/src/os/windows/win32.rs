@@ -12,32 +12,57 @@
 //! - **Who serves a named pipe**: the process at the other end of the
 //!   single-instance pipe and the user it runs as, which decides whether
 //!   a join link may be written into it.
+//! - **The window of a popped-out stream**: lurq opens a further window
+//!   with a title and a size and nothing else. Three things it cannot do
+//!   are done here. The window must not take the keyboard focus when it
+//!   opens, but the toolkit shows it in the way that activates it: a hook
+//!   on the window's thread refuses that one activation
+//!   ([`guard_focus`]). It stays above the other windows
+//!   ([`settle_stream_window`]). And a drag of one of its edges keeps the
+//!   proportions of its picture: its window procedure is given a second
+//!   one in front that answers the system's question about the new size
+//!   ([`shaped`], with the arithmetic of `parties_ui`).
 //!
 //! Every function here is safe to call: it takes plain values, checks what
 //! it gets back, and keeps no handle. A window handle is used in the same
 //! function that found it; if the window is destroyed in between, the
 //! calls fail and say so, which Win32 defines for a handle that is no
-//! longer a window.
+//! longer a window. The two procedures the system calls back
+//! (`refuse_activation`, `keep_shape`) are given to it by this module
+//! alone and say at each step what they rely on.
 
 #![allow(unsafe_code)]
 
+use core::ffi::c_void;
 use core::ptr;
+use core::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
+use core::time::Duration;
 use std::os::windows::io::AsRawHandle;
+use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::Instant;
 
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HWND, POINT};
+use parties_ui::model::{Edge, PopOutPlace, Proportions};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+};
 use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromPoint};
 use windows_sys::Win32::Security::{
     EqualSid, GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
 use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken,
+    GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId, OpenProcess, OpenProcessToken,
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-    SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SetForegroundWindow, ShowWindow,
+    CallNextHookEx, FindWindowExW, GetClientRect, GetForegroundWindow, GetWindowRect,
+    GetWindowThreadProcessId, HCBT_ACTIVATE, HWND_TOPMOST, IsIconic, IsWindowVisible, SW_HIDE,
+    SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SetForegroundWindow, SetWindowPos, SetWindowsHookExW, ShowWindow, UnhookWindowsHookEx, WH_CBT,
+    WM_NCDESTROY, WM_SIZING, WMSZ_BOTTOM, WMSZ_BOTTOMLEFT, WMSZ_BOTTOMRIGHT, WMSZ_LEFT, WMSZ_RIGHT,
+    WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT,
 };
 
 /// The most top-level windows with the client's title that are looked at
@@ -160,6 +185,303 @@ pub fn point_on_monitor(x: i32, y: i32) -> bool {
     !monitor.is_null()
 }
 
+// --- The window of a popped-out stream ---
+
+/// How long at most the windows this thread opens are kept from taking the
+/// keyboard focus after [`guard_focus`]: long enough for the toolkit to
+/// make and show one window, and short enough that a guard nobody took
+/// away again is not noticed.
+pub const FOCUS_GUARD: Duration = Duration::from_secs(3);
+
+/// The hook that refuses activations, while one is installed.
+static FOCUS_HOOK: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
+/// The one window that may be activated while the hook refuses: the
+/// client's main window, which the user may click at any time.
+static FOCUS_KEEPER: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
+/// Until when the hook refuses, on [`clock_ms`]; 0 while it refuses
+/// nothing.
+static FOCUS_GUARD_UNTIL: AtomicU64 = AtomicU64::new(0);
+/// Where [`clock_ms`] counts from.
+static CLOCK: OnceLock<Instant> = OnceLock::new();
+
+/// Milliseconds on a clock of this module's own, never 0.
+fn clock_ms() -> u64 {
+    let since = CLOCK.get_or_init(Instant::now).elapsed().as_millis();
+    u64::try_from(since)
+        .unwrap_or(u64::MAX - 1)
+        .saturating_add(1)
+}
+
+/// Whether the guard refuses the activation of `window` right now: it is
+/// armed, its time is not up, and the window is not the one that may be
+/// activated.
+fn refuses(window: HWND) -> bool {
+    let until = FOCUS_GUARD_UNTIL.load(Ordering::Acquire);
+    until != 0 && clock_ms() < until && window != FOCUS_KEEPER.load(Ordering::Acquire)
+}
+
+/// The hook procedure of [`guard_focus`]: the system calls it on the
+/// hooked thread before it activates one of that thread's windows, and
+/// takes a non-zero answer as "do not".
+unsafe extern "system" fn refuse_activation(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    // For `HCBT_ACTIVATE` the first parameter is the handle of the window
+    // that is about to be activated. It is compared and never used.
+    if code == HCBT_ACTIVATE as i32 && refuses(wparam as HWND) {
+        return 1;
+    }
+    // SAFETY: the three values are passed on as the system gave them,
+    // which is what a hook procedure owes the next one; the first
+    // argument is documented as ignored.
+    unsafe { CallNextHookEx(ptr::null_mut(), code, wparam, lparam) }
+}
+
+/// Keeps the windows the calling thread opens from taking the keyboard
+/// focus, for [`FOCUS_GUARD`] or until [`release_focus`]. The client's
+/// main window, titled `keeper`, is left alone. Call it on the thread
+/// that is about to make the window, right before: the toolkit shows a
+/// new window in the way that activates it, and has no other.
+///
+/// Returns whether the guard is in place.
+pub fn guard_focus(keeper: &str) -> bool {
+    release_focus();
+    FOCUS_KEEPER.store(
+        own_window(keeper).unwrap_or(ptr::null_mut()),
+        Ordering::Release,
+    );
+    // SAFETY: the procedure is a function of this module, which lives as
+    // long as the program; a null module with the id of a thread of this
+    // process is the documented form of a hook on that one thread;
+    // `GetCurrentThreadId` has no precondition.
+    let hook = unsafe {
+        SetWindowsHookExW(
+            WH_CBT,
+            Some(refuse_activation),
+            ptr::null_mut(),
+            GetCurrentThreadId(),
+        )
+    };
+    if hook.is_null() {
+        return false;
+    }
+    let length = u64::try_from(FOCUS_GUARD.as_millis()).unwrap_or(u64::MAX);
+    FOCUS_GUARD_UNTIL.store(clock_ms().saturating_add(length), Ordering::Release);
+    FOCUS_HOOK.store(hook, Ordering::Release);
+    true
+}
+
+/// Takes the guard of [`guard_focus`] away. Without one it does nothing.
+pub fn release_focus() {
+    FOCUS_GUARD_UNTIL.store(0, Ordering::Release);
+    let hook = FOCUS_HOOK.swap(ptr::null_mut(), Ordering::AcqRel);
+    if !hook.is_null() {
+        // SAFETY: `hook` is a handle `SetWindowsHookExW` returned, taken
+        // out of its place by the swap, so it is removed once.
+        unsafe { UnhookWindowsHookEx(hook) };
+    }
+}
+
+/// Whether a guard of [`guard_focus`] is in place.
+#[must_use]
+pub fn focus_guarded() -> bool {
+    !FOCUS_HOOK.load(Ordering::Acquire).is_null()
+}
+
+/// What a drag of an edge of the stream's window is held to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Shape {
+    proportions: Proportions,
+    /// The narrowest and the widest the picture gets, in pixels.
+    widths: (u32, u32),
+}
+
+/// The shape the stream's window is kept in; `None` until
+/// [`settle_stream_window`] said one.
+static SHAPE: Mutex<Option<Shape>> = Mutex::new(None);
+
+/// The number `keep_shape` is known by among the procedures of a window.
+const SHAPE_SUBCLASS: usize = 0x5041_5254;
+
+/// The edge of a window a `WM_SIZING` is about, from its first parameter.
+fn edge_of(wparam: WPARAM) -> Option<Edge> {
+    match u32::try_from(wparam).ok()? {
+        WMSZ_LEFT => Some(Edge::Left),
+        WMSZ_RIGHT => Some(Edge::Right),
+        WMSZ_TOP => Some(Edge::Top),
+        WMSZ_BOTTOM => Some(Edge::Bottom),
+        WMSZ_TOPLEFT => Some(Edge::TopLeft),
+        WMSZ_TOPRIGHT => Some(Edge::TopRight),
+        WMSZ_BOTTOMLEFT => Some(Edge::BottomLeft),
+        WMSZ_BOTTOMRIGHT => Some(Edge::BottomRight),
+        _ => None,
+    }
+}
+
+/// What a drag of `edge` may make of a window: `asked` is the rectangle of
+/// the whole window the drag asks for, `frame` how much wider and higher
+/// the window is than what it draws. The answer has the picture in
+/// `shape`, and the edges the drag does not hold where they were.
+fn shaped(asked: RECT, frame: (i32, i32), edge: Edge, shape: Shape) -> RECT {
+    let inner =
+        |outer: i32, frame: i32| u32::try_from(outer.saturating_sub(frame).max(1)).unwrap_or(1);
+    let picture = PopOutPlace {
+        x: asked.left,
+        y: asked.top,
+        width: inner(asked.right.saturating_sub(asked.left), frame.0),
+        height: inner(asked.bottom.saturating_sub(asked.top), frame.1),
+    }
+    .sized(edge, shape.proportions, shape.widths.0, shape.widths.1);
+    let outer = |inner: u32, frame: i32| {
+        i32::try_from(inner)
+            .unwrap_or(i32::MAX)
+            .saturating_add(frame)
+    };
+    let (wide, high) = (
+        outer(picture.width, frame.0),
+        outer(picture.height, frame.1),
+    );
+    // The frame is on the far side of a corner that stays: a window whose
+    // left edge is dragged keeps its right one.
+    let (left, top) = (
+        if edge.moves_left() {
+            asked.right.saturating_sub(wide)
+        } else {
+            asked.left
+        },
+        if edge.moves_top() {
+            asked.bottom.saturating_sub(high)
+        } else {
+            asked.top
+        },
+    );
+    RECT {
+        left,
+        top,
+        right: left.saturating_add(wide),
+        bottom: top.saturating_add(high),
+    }
+}
+
+/// How much wider and higher `window` is than what it draws: its frame,
+/// where it has one. Zero for a handle that is no window.
+fn frame_of(window: HWND) -> (i32, i32) {
+    let empty = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    let (mut outer, mut inner) = (empty, empty);
+    // SAFETY: each pointer is a valid place for one `RECT` for the length
+    // of its call; a handle that is no longer a window makes the calls
+    // fail, which is checked.
+    let known = unsafe {
+        GetWindowRect(window, &raw mut outer) != 0 && GetClientRect(window, &raw mut inner) != 0
+    };
+    if !known {
+        return (0, 0);
+    }
+    let extra = |outer: i32, inner: i32| outer.saturating_sub(inner).max(0);
+    (
+        extra(outer.right - outer.left, inner.right - inner.left),
+        extra(outer.bottom - outer.top, inner.bottom - inner.top),
+    )
+}
+
+/// The procedure [`shape_window`] puts in front of the window's own: it
+/// answers `WM_SIZING`, which the system sends while the user drags an
+/// edge, with a rectangle in the proportions of the picture, and passes
+/// everything on.
+unsafe extern "system" fn keep_shape(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
+    if message == WM_SIZING {
+        let shape = *SHAPE.lock().unwrap_or_else(PoisonError::into_inner);
+        let asked = lparam as *mut RECT;
+        if let (Some(shape), Some(edge), false) = (shape, edge_of(wparam), asked.is_null()) {
+            let frame = frame_of(window);
+            // SAFETY: for `WM_SIZING` the second parameter points to a
+            // `RECT` the system holds for the length of the message and
+            // lets the window change; it was checked not to be null, and
+            // nothing else reads or writes it while this procedure runs.
+            unsafe { *asked = shaped(*asked, frame, edge, shape) };
+        }
+    }
+    if message == WM_NCDESTROY {
+        // SAFETY: the last message of a window; the procedure and the
+        // number are the ones `shape_window` installed on this window.
+        unsafe { RemoveWindowSubclass(window, Some(keep_shape), SHAPE_SUBCLASS) };
+    }
+    // SAFETY: the message is passed on to the window's own procedure with
+    // the values the system gave this one.
+    unsafe { DefSubclassProc(window, message, wparam, lparam) }
+}
+
+/// Makes `window` keep the shape of [`SHAPE`] while an edge is dragged.
+/// On the thread that owns the window: the system installs the procedure
+/// for that thread only, and refuses otherwise. Installing it again
+/// changes nothing.
+fn shape_window(window: HWND) -> bool {
+    // SAFETY: the procedure is a function of this module, which lives as
+    // long as the program; a handle that is no window, or one of another
+    // thread, makes the call fail, which is what is returned.
+    unsafe { SetWindowSubclass(window, Some(keep_shape), SHAPE_SUBCLASS, 0) != 0 }
+}
+
+/// Takes the window of a popped-out stream in hand, once the toolkit has
+/// shown it: it is put above the other windows without being given the
+/// focus, a drag of one of its edges is held to `proportions` and to a
+/// picture between `narrowest` and `widest` pixels wide, and the guard of
+/// [`guard_focus`] is taken away. Call it on the window's thread, and
+/// again when the proportions change.
+///
+/// `false` when this process has no window titled `title` on the screen
+/// yet: nothing was done, and the guard stays.
+pub fn settle_stream_window(
+    title: &str,
+    proportions: Proportions,
+    narrowest: u32,
+    widest: u32,
+) -> bool {
+    let Some(window) = own_window(title) else {
+        return false;
+    };
+    // SAFETY: the call takes a handle `own_window` just returned and
+    // answers "no" when it is no longer a window.
+    if unsafe { IsWindowVisible(window) } == 0 {
+        return false;
+    }
+    *SHAPE.lock().unwrap_or_else(PoisonError::into_inner) = Some(Shape {
+        proportions,
+        widths: (narrowest, widest),
+    });
+    // SAFETY: the handle is the one `own_window` returned;
+    // `HWND_TOPMOST` is the documented value for "above all windows that
+    // are not"; with the three flags neither the place, the size nor the
+    // active window changes. The call fails cleanly for a handle that is
+    // no longer a window.
+    unsafe {
+        SetWindowPos(
+            window,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
+    }
+    shape_window(window);
+    // The window is on the screen and was not activated: from here on a
+    // press on it may give it the focus like any window.
+    release_focus();
+    true
+}
+
 /// The bytes of a [`UserBuffer`].
 const USER_BUFFER_LEN: usize = 256;
 
@@ -251,7 +573,242 @@ pub fn pipe_server_is_this_user(pipe: &impl AsRawHandle) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::pipe_server_is_this_user;
+    use core::ptr;
+    use std::sync::Mutex;
+
+    use parties_ui::model::{Edge, PopOutPlace, Proportions};
+    use windows_sys::Win32::Foundation::{HWND, RECT};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, HWND_MESSAGE, SendMessageW, WM_SIZING, WMSZ_BOTTOM,
+        WMSZ_LEFT, WMSZ_RIGHT, WMSZ_TOPLEFT, WS_POPUP,
+    };
+
+    use super::{
+        SHAPE, Shape, edge_of, focus_guarded, guard_focus, pipe_server_is_this_user, release_focus,
+        settle_stream_window, shape_window, shaped,
+    };
+
+    /// The guard and the shape are one each for the process: the tests
+    /// that set them run one after the other.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+    const WIDE: Shape = Shape {
+        proportions: Proportions::WIDE,
+        widths: (PopOutPlace::MIN_WIDTH, PopOutPlace::MAX_WIDTH),
+    };
+
+    fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
+        RECT {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    fn sides(rect: RECT) -> (i32, i32, i32, i32) {
+        (rect.left, rect.top, rect.right, rect.bottom)
+    }
+
+    #[test]
+    fn a_drag_of_an_edge_is_answered_in_the_shape_of_the_picture() {
+        // A window without a frame, 480 by 270 at (100, 100): the right
+        // edge pulled out by 160.
+        let asked = rect(100, 100, 740, 370);
+        assert_eq!(
+            sides(shaped(asked, (0, 0), Edge::Right, WIDE)),
+            (100, 100, 740, 460)
+        );
+        // The left edge: the right one stays.
+        let asked = rect(-60, 100, 580, 370);
+        assert_eq!(
+            sides(shaped(asked, (0, 0), Edge::Left, WIDE)),
+            (-60, 100, 580, 460)
+        );
+        // The top left corner: the bottom right one stays.
+        let asked = rect(-60, 40, 580, 370);
+        assert_eq!(
+            sides(shaped(asked, (0, 0), Edge::TopLeft, WIDE)),
+            (-60, 10, 580, 370)
+        );
+        // The bottom edge decides by the height.
+        let asked = rect(100, 100, 580, 460);
+        assert_eq!(
+            sides(shaped(asked, (0, 0), Edge::Bottom, WIDE)),
+            (100, 100, 740, 460)
+        );
+        // A window with a frame of 16 by 39: the picture is what keeps
+        // the shape, and the frame stays around it.
+        let asked = rect(0, 0, 656, 309);
+        let answer = shaped(asked, (16, 39), Edge::Right, WIDE);
+        assert_eq!(sides(answer), (0, 0, 656, 399));
+        assert!(WIDE.proportions.fits(
+            (answer.right - answer.left - 16) as u32,
+            (answer.bottom - answer.top - 39) as u32
+        ));
+        // Never narrower than the narrowest, whatever is asked, and no
+        // rectangle of nonsense makes it panic.
+        let narrow = shaped(rect(100, 100, 110, 110), (0, 0), Edge::Right, WIDE);
+        assert_eq!(sides(narrow), (100, 100, 340, 235));
+        let turned = shaped(rect(500, 500, 100, 100), (0, 0), Edge::Left, WIDE);
+        assert_eq!(turned.right - turned.left, 240);
+        let far = shaped(
+            rect(i32::MIN, i32::MIN, i32::MAX, i32::MAX),
+            (i32::MAX, i32::MAX),
+            Edge::BottomRight,
+            WIDE,
+        );
+        assert!(far.right >= far.left && far.bottom >= far.top);
+    }
+
+    #[test]
+    fn the_edge_of_a_drag_is_read_from_what_the_system_says() {
+        assert_eq!(edge_of(WMSZ_LEFT as usize), Some(Edge::Left));
+        assert_eq!(edge_of(WMSZ_BOTTOM as usize), Some(Edge::Bottom));
+        assert_eq!(edge_of(WMSZ_TOPLEFT as usize), Some(Edge::TopLeft));
+        // Every edge the model knows has its number, and no other number
+        // is one: 1 to 8.
+        let known: Vec<Edge> = (0..32).filter_map(edge_of).collect();
+        assert_eq!(known.len(), Edge::ALL.len());
+        for edge in Edge::ALL {
+            assert!(known.contains(&edge), "{edge:?}");
+        }
+        assert_eq!(edge_of(0), None);
+        assert_eq!(edge_of(9), None);
+        assert_eq!(edge_of(usize::MAX), None);
+    }
+
+    #[test]
+    fn the_guard_of_the_focus_is_put_in_place_and_taken_away() {
+        let _alone = ONE_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // No window is opened here: the hook is on this thread, which has
+        // none, so it is never asked.
+        assert!(!focus_guarded());
+        assert!(guard_focus("no window of this process has this title"));
+        assert!(focus_guarded());
+        // A second guard takes the place of the first.
+        assert!(guard_focus("no window of this process has this title"));
+        assert!(focus_guarded());
+        release_focus();
+        assert!(!focus_guarded());
+        // Taking away what is not there does nothing.
+        release_focus();
+        assert!(!focus_guarded());
+    }
+
+    #[test]
+    fn a_window_that_is_not_on_the_screen_is_not_settled_and_the_guard_stays() {
+        let _alone = ONE_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(guard_focus("no window of this process has this title"));
+        assert!(!settle_stream_window(
+            "no window of this process has this title",
+            Proportions::WIDE,
+            PopOutPlace::MIN_WIDTH,
+            PopOutPlace::MAX_WIDTH,
+        ));
+        assert!(focus_guarded(), "the toolkit has not shown the window yet");
+        release_focus();
+    }
+
+    /// A window that is never on the screen: a message-only one of the
+    /// system's own "STATIC" class, without a frame. It has a window
+    /// procedure and takes messages, and that is all; it is on no desktop.
+    struct Unseen(HWND);
+
+    impl Unseen {
+        fn new() -> Self {
+            let class: Vec<u16> = "STATIC".encode_utf16().chain([0]).collect();
+            // SAFETY: the class name is a NUL-terminated UTF-16 string
+            // that outlives the call and names a class the system
+            // registers for every process; `HWND_MESSAGE` as the parent
+            // makes a message-only window, which is never shown; the
+            // other pointers are null, which each parameter allows.
+            let window = unsafe {
+                CreateWindowExW(
+                    0,
+                    class.as_ptr(),
+                    ptr::null(),
+                    WS_POPUP,
+                    0,
+                    0,
+                    0,
+                    0,
+                    HWND_MESSAGE,
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    ptr::null(),
+                )
+            };
+            assert!(!window.is_null(), "a message-only window");
+            Self(window)
+        }
+
+        /// Asks the window what a drag of `edge` may make of `asked`, as
+        /// the system does while the user drags.
+        fn sizing(&self, edge: u32, mut asked: RECT) -> RECT {
+            // SAFETY: the window is this test's own and of this thread;
+            // the pointer is to a `RECT` on this stack that lives past
+            // the call, which is what `WM_SIZING` carries. The message is
+            // delivered before the call returns.
+            unsafe {
+                SendMessageW(self.0, WM_SIZING, edge as usize, &raw mut asked as isize);
+            }
+            asked
+        }
+    }
+
+    impl Drop for Unseen {
+        fn drop(&mut self) {
+            // SAFETY: the handle is this test's own window, made on this
+            // thread and destroyed once.
+            unsafe { DestroyWindow(self.0) };
+        }
+    }
+
+    #[test]
+    fn the_second_procedure_of_a_window_answers_the_systems_question() {
+        let _alone = ONE_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let window = Unseen::new();
+        let asked = rect(100, 100, 740, 370);
+        // Without the procedure the window leaves the rectangle alone.
+        assert_eq!(sides(window.sizing(WMSZ_RIGHT, asked)), sides(asked));
+
+        *SHAPE.lock().expect("the shape") = Some(WIDE);
+        assert!(shape_window(window.0));
+        // Installed twice is installed once.
+        assert!(shape_window(window.0));
+        assert_eq!(
+            sides(window.sizing(WMSZ_RIGHT, asked)),
+            (100, 100, 740, 460)
+        );
+        assert_eq!(
+            sides(window.sizing(WMSZ_LEFT, rect(-60, 100, 580, 370))),
+            (-60, 100, 580, 460)
+        );
+        // A picture of 4 to 3 from here on.
+        *SHAPE.lock().expect("the shape") = Some(Shape {
+            proportions: Proportions::of(640, 480),
+            ..WIDE
+        });
+        assert_eq!(
+            sides(window.sizing(WMSZ_RIGHT, asked)),
+            (100, 100, 740, 580)
+        );
+        // An edge the system never names changes nothing.
+        assert_eq!(sides(window.sizing(0, asked)), sides(asked));
+        // Dropped here: the window goes, and takes the procedure off
+        // itself on its way.
+        drop(window);
+        // No window: nothing to install on.
+        assert!(!shape_window(ptr::null_mut()));
+        *SHAPE.lock().expect("the shape") = None;
+    }
 
     /// The other answer, a pipe this process serves itself, is what the
     /// tests of `crate::instance` rest on: a handover between two ends of

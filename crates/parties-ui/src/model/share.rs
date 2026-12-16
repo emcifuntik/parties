@@ -1,4 +1,6 @@
-//! Choosing what to share into a voice room: a screen, a window or a camera.
+//! Choosing what to share into a voice room: a screen or a window. A camera
+//! is a stream of its own and has a menu of its own
+//! ([`CameraMenu`](super::CameraMenu)).
 
 use super::Picture;
 
@@ -44,13 +46,12 @@ impl SharePicker {
             .find(|source| source.id == id && source.kind == self.tab)
     }
 
-    /// "6 windows open", "1 screen", "No cameras".
+    /// "6 windows open", "1 screen", "No screens".
     pub fn count_line(&self) -> String {
         let count = self.listed().len();
         let (one, many, tail) = match self.tab {
             ShareKind::Screen => ("screen", "screens", ""),
             ShareKind::Window => ("window", "windows", " open"),
-            ShareKind::Camera => ("camera", "cameras", ""),
         };
         match count {
             0 => format!("No {many}"),
@@ -60,22 +61,21 @@ impl SharePicker {
     }
 }
 
-/// The kinds of thing that can be shared: the tabs of the dialog.
+/// The kinds of thing that can be shared: the tabs of the dialog. A camera
+/// is not among them: it is never part of sharing a screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ShareKind {
     Screen,
     Window,
-    Camera,
 }
 
 impl ShareKind {
-    pub const ALL: [ShareKind; 3] = [Self::Screen, Self::Window, Self::Camera];
+    pub const ALL: [ShareKind; 2] = [Self::Screen, Self::Window];
 
     pub const fn label(self) -> &'static str {
         match self {
             Self::Screen => "Screens",
             Self::Window => "Windows",
-            Self::Camera => "Camera",
         }
     }
 
@@ -83,7 +83,6 @@ impl ShareKind {
         match self {
             Self::Screen => "screens",
             Self::Window => "windows",
-            Self::Camera => "camera",
         }
     }
 }
@@ -137,7 +136,7 @@ mod tests {
         picker.tab = ShareKind::Screen;
         assert_eq!(picker.count_line(), "1 screen");
         assert_eq!(picker.chosen(), None, "the choice is of another kind");
-        picker.tab = ShareKind::Camera;
-        assert_eq!(picker.count_line(), "No cameras");
+        picker.sources.clear();
+        assert_eq!(picker.count_line(), "No screens");
     }
 }

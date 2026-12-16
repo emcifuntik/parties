@@ -8,19 +8,19 @@ use std::collections::HashMap;
 
 use self::admin::AdminCore;
 use super::{
-    FIXTURE_PHRASE, Pictures, crop_of, hardware_key_wait, other_chat, passkey_links,
+    FIXTURE_PHRASE, Pictures, camera_menu, crop_of, hardware_key_wait, other_chat, passkey_links,
     sample_picture, share_picker,
 };
 use crate::{
     commands::{AdminCommand, Command},
     model::{
-        AdminChannel, Avatar, BackupPhrase, CenterView, ChannelId, Chat, ChatItem, CreateIdentity,
-        HardwareKeyName, Hotkeys, JoinDialog, JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind,
-        KeyProblem, MAX_TOASTS, MessageId, Nickname, NicknameOf, Onboarding, PHRASE_WORDS, PartyId,
-        PartyLink, PartySettingsPage, PictureCrop, Presence, Prompt, RestoreIdentity,
-        RestoreMethod, RoomActivity, RoomId, RoomMember, RoomRef, ShareKind, ShellState,
-        StorageSettings, StreamSource, StreamView, Streams, Toast, ToastKind, TrustDialog,
-        TrustKind, UserId, View, VoiceBlockMenu,
+        AdminChannel, Avatar, BackupPhrase, CameraInset, CenterView, ChannelId, Chat, ChatItem,
+        Corner, CreateIdentity, HardwareKeyName, Hotkeys, JoinDialog, JoinServer, KeyDialog,
+        KeyEntry, KeyHome, KeyKind, KeyProblem, MAX_TOASTS, MessageId, Nickname, NicknameOf,
+        Onboarding, PHRASE_WORDS, PartyId, PartyLink, PartySettingsPage, PictureCrop, Presence,
+        Prompt, RestoreIdentity, RestoreMethod, RoomActivity, RoomId, RoomMember, RoomRef,
+        ShareKind, ShellState, StorageSettings, StreamSource, StreamView, Streams, Toast,
+        ToastKind, TrustDialog, TrustKind, UserId, View, VoiceBlockMenu,
     },
 };
 
@@ -33,6 +33,9 @@ pub struct FixtureCore {
     next_upload: u64,
     /// The pictures of the images that "Show images in chat" took away.
     hidden_pictures: chat::HiddenPictures,
+    /// The corner the small picture of a camera rests in, for every stream
+    /// that has one: where the user last let it go.
+    camera_corner: Corner,
     admin: AdminCore,
 }
 
@@ -49,6 +52,7 @@ impl FixtureCore {
             next_message: 1000,
             next_upload: 100,
             hidden_pictures: chat::HiddenPictures::new(),
+            camera_corner: Corner::default(),
             admin: AdminCore::default(),
         }
     }
@@ -89,7 +93,9 @@ impl FixtureCore {
                 }
             }
             Command::ShowChat => state.center = CenterView::Chat,
-            Command::WatchStream(owner, source) => watch_stream(state, owner, source),
+            Command::WatchStream(owner, source) => {
+                watch_stream(state, owner, source, self.camera_corner);
+            }
             Command::SetStreamDiagnostics(open) => {
                 if let Some(view) = &mut state.stream_view {
                     view.diagnostics_open = open;
@@ -110,8 +116,41 @@ impl FixtureCore {
                     view.fullscreen = on && in_view;
                 }
             }
-            // A second window belongs to the shell.
-            Command::PopOutStream => {}
+            // The window on the screen is the shell's; the state says that
+            // the stream is in one of its own.
+            Command::PopOutStream => {
+                if let Some(view) = &mut state.stream_view {
+                    view.popped_out = true;
+                    view.fullscreen = false;
+                    view.diagnostics_open = false;
+                }
+            }
+            Command::ReturnStream => {
+                if let Some(view) = &mut state.stream_view {
+                    view.popped_out = false;
+                }
+            }
+            Command::CloseStream => state.stream_view = None,
+            Command::SetStreamCameraShown(shown) => {
+                if let Some(inset) = state
+                    .stream_view
+                    .as_mut()
+                    .and_then(|view| view.camera.as_mut())
+                {
+                    inset.hidden = !shown;
+                }
+            }
+            Command::MoveStreamCamera(corner) => {
+                // The corner is remembered for every stream that comes.
+                self.camera_corner = corner;
+                if let Some(inset) = state
+                    .stream_view
+                    .as_mut()
+                    .and_then(|view| view.camera.as_mut())
+                {
+                    inset.corner = corner;
+                }
+            }
             Command::ToggleMute => {
                 state.me.muted = !state.me.muted;
                 if !state.me.muted {
@@ -238,6 +277,17 @@ impl FixtureCore {
             Command::RefreshShareSources => {}
             Command::StartSharing => start_sharing(state),
             Command::CancelShare => state.share = None,
+            Command::SelectCamera(id) => {
+                if let Some(menu) = &mut state.camera_menu
+                    && menu.cameras.iter().any(|camera| camera.id == id)
+                {
+                    menu.selected = Some(id);
+                }
+            }
+            // A fixture has nothing new to find.
+            Command::RefreshCameras => {}
+            Command::StartCamera => start_camera(state),
+            Command::CloseCameraMenu => state.camera_menu = None,
             Command::StartRename => {
                 close_menus(state);
                 state.renaming = Some(state.me.name.clone());
@@ -613,7 +663,8 @@ fn restore_identity(state: &mut ShellState) {
 }
 
 /// The row of the Stream menu for `source`: stop it when it is live; else
-/// ask what to share (a screen, a camera) or start at once (music).
+/// ask what to share (a screen in the share dialog, a camera in the camera
+/// menu) or start at once (music).
 fn choose_share(state: &mut ShellState, source: StreamSource) {
     // Streams go to a voice room; outside one there is nothing to start.
     let Some(room) = state.me.room.as_ref().map(|room| room.name.clone()) else {
@@ -623,38 +674,53 @@ fn choose_share(state: &mut ShellState, source: StreamSource) {
         state.me.streams.set(source, false);
         return;
     }
-    // The dialog opens on what the row names: the screens, or the cameras.
-    let tab = match source {
-        StreamSource::Screen => ShareKind::Screen,
-        StreamSource::Camera => ShareKind::Camera,
-        StreamSource::Music => {
-            state.me.streams.set(source, true);
-            return;
+    match source {
+        StreamSource::Screen => {
+            close_menus(state);
+            // The fixture's pictures are loaded when the window starts; the
+            // dialog opened from a click has none.
+            state.share = Some(share_picker(&Pictures::none(), &room, ShareKind::Screen));
         }
-    };
-    close_menus(state);
-    // The fixture's pictures are loaded when the window starts; the dialog
-    // opened from a click has none.
-    state.share = Some(share_picker(&Pictures::none(), &room, tab));
+        // A camera is a stream of its own, with a menu of its own.
+        StreamSource::Camera => {
+            close_menus(state);
+            state.camera_menu = Some(camera_menu(&room, &state.video));
+        }
+        StreamSource::Music => state.me.streams.set(source, true),
+    }
 }
 
-/// Shares what the dialog has chosen: a camera goes out as the camera,
-/// a screen or a window as the screen.
+/// Shares what the dialog has chosen: a screen or a window goes out as
+/// the screen.
 fn start_sharing(state: &mut ShellState) {
     let Some(share) = &state.share else {
         return;
     };
-    let Some(chosen) = share.chosen() else {
+    if share.chosen().is_none() {
         // Nothing is chosen: the dialog stays.
         return;
-    };
-    let source = match chosen.kind {
-        ShareKind::Camera => StreamSource::Camera,
-        ShareKind::Screen | ShareKind::Window => StreamSource::Screen,
-    };
+    }
     state.share = None;
     if state.me.room.is_some() {
-        state.me.streams.set(source, true);
+        state.me.streams.set(StreamSource::Screen, true);
+    }
+}
+
+/// Turns on the camera the menu has chosen, and remembers it as the Video
+/// and sharing page does.
+fn start_camera(state: &mut ShellState) {
+    let Some(chosen) = state
+        .camera_menu
+        .as_ref()
+        .and_then(|menu| menu.chosen().cloned())
+    else {
+        // No camera is chosen: the menu stays.
+        return;
+    };
+    state.camera_menu = None;
+    state.video.camera = chosen.name;
+    if state.me.room.is_some() {
+        state.me.streams.set(StreamSource::Camera, true);
     }
 }
 
@@ -809,6 +875,7 @@ fn leave_room(state: &mut ShellState) {
     state.me.room = None;
     // Leaving a room ends whatever was being shared into it.
     state.me.streams = Streams::default();
+    state.camera_menu = None;
     if state.open_menu == Some(VoiceBlockMenu::Stream) {
         state.open_menu = None;
     }
@@ -994,35 +1061,45 @@ fn watch_stream(
     state: &mut ShellState,
     owner: crate::model::UserId,
     source: crate::model::StreamSource,
+    camera_corner: Corner,
 ) {
-    let shared = state.me.room.as_ref().is_some_and(|own| {
-        state
-            .voice_rooms
-            .iter()
-            .filter(|room| room.id == own.id)
-            .flat_map(|room| &room.streams)
-            .any(|stream| stream.owner == owner && stream.source == source)
-    });
-    if !shared {
+    let shares = |what: StreamSource| {
+        state.me.room.as_ref().is_some_and(|own| {
+            state
+                .voice_rooms
+                .iter()
+                .filter(|room| room.id == own.id)
+                .flat_map(|room| &room.streams)
+                .any(|stream| stream.owner == owner && stream.source == what)
+        })
+    };
+    if !shares(source) {
         return;
     }
+    // The camera of who shares the screen is a small picture on it.
+    let camera =
+        (source == StreamSource::Screen && shares(StreamSource::Camera)).then_some(CameraInset {
+            hidden: false,
+            corner: camera_corner,
+        });
     state.center = CenterView::Room;
     // Another stream comes on show as the one before was: in the window,
-    // or on the whole screen.
-    let fullscreen = state
+    // on the whole screen, or in the window of its own.
+    let (fullscreen, popped_out) = state
         .stream_view
         .as_ref()
-        .is_some_and(|view| view.fullscreen);
+        .map_or((false, false), |view| (view.fullscreen, view.popped_out));
     state.stream_view = Some(StreamView {
         owner,
         source,
         volume: 100,
         has_sound: true,
         muted: false,
-        quality: "Source".to_owned(),
         diagnostics_open: false,
         fullscreen,
         problem: String::new(),
+        camera,
+        popped_out,
         stats: super::stream_stats(),
     });
 }

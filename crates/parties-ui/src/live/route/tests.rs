@@ -2552,17 +2552,24 @@ fn commands_without_a_source_change_nothing() {
     view.draft = "kept".to_owned();
     let before = view.clone();
     for command in [
-        // A second window is the shell's.
-        Command::PopOutStream,
         // Nothing sends music.
         Command::ToggleStream(StreamSource::Music),
         Command::ChooseShare(StreamSource::Music),
-        // Nobody shares, so nothing can fill the screen either, and no
-        // share dialog is open.
+        // Nobody shares, so nothing can fill the screen or go to a window
+        // of its own, there is no camera to put away, and neither the
+        // share dialog nor the camera menu is open.
         Command::WatchStream(UserId(JONAS), StreamSource::Screen),
         Command::SetStreamFullscreen(true),
         Command::SetStreamDiagnostics(true),
-        Command::SetShareKind(ShareKind::Camera),
+        Command::PopOutStream,
+        Command::ReturnStream,
+        Command::CloseStream,
+        Command::SetStreamCameraShown(false),
+        Command::SetShareKind(ShareKind::Window),
+        Command::SelectCamera(1),
+        Command::RefreshCameras,
+        Command::StartCamera,
+        Command::CloseCameraMenu,
         Command::SelectShareSource(1),
         Command::SetShareWithAudio(false),
         Command::RefreshShareSources,

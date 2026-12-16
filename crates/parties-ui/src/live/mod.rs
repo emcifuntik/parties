@@ -253,11 +253,47 @@
 //!   room in place of its tiles ([`route::stream_wish`]). Like the chat
 //!   that is open it is a wish the driver follows, not an effect in the
 //!   queue: the latest wish wins, and a stream that left the show is given
-//!   back. The engine would watch sixteen; the window shows one. The
-//!   user's own stream is never watched: its pictures are what was
-//!   captured. A stream is named by who shares it and what it is
-//!   ([`Command::WatchStream`]): the screen and the camera of one member
-//!   are two streams, each with its tile.
+//!   back. The engine would watch sixteen; the window shows one, and with
+//!   it one pair (the next point). The user's own stream is never
+//!   watched: its pictures are what was captured. A stream is named by
+//!   who shares it and what it is ([`Command::WatchStream`]): the screen
+//!   and the camera of one member are two streams, each with its tile.
+//! - **A stream is watched as it is sent.** There is no transcoding and
+//!   no choice of quality for a viewer: the stream view has no such
+//!   control, the model no such field, and no command asks for one. What
+//!   a stream is sent as is the choice of the one who shares it.
+//! - **The camera of who shares the screen on show is a small picture in
+//!   a corner of it** ([`StreamView::camera`](crate::model::StreamView::camera)),
+//!   for a member who shares a screen and has a camera on. It is the one
+//!   pair of streams the window watches at once
+//!   ([`route::camera_wish`]): the screen as the stream on show, the
+//!   camera as a second wish with a task of its own. The camera is
+//!   watched only while its picture is drawn: not while the user put it
+//!   away ([`Command::SetStreamCameraShown`]), the room is out of view,
+//!   the window is in the tray, or the stream is in a window of its own.
+//!   A camera has no sound, so nothing of it is kept in between. The
+//!   picture is dragged in the window (the toolkit's drag, the model's
+//!   arithmetic: [`InsetFrame`](crate::model::InsetFrame)) and goes to
+//!   the nearest corner when it is let go
+//!   ([`Command::MoveStreamCamera`]); the corner is the window's, for
+//!   every stream, while the client runs ([`ViewState::camera_corner`]),
+//!   and in no database. The user's own screen shows their own camera
+//!   the same way, from what was captured: nothing is watched for it.
+//! - **A stream can be popped out** ([`Command::PopOutStream`]): the
+//!   state says that the stream on show is in a window of its own
+//!   ([`StreamView::popped_out`](crate::model::StreamView::popped_out)),
+//!   the window layer opens a second window that draws it alone
+//!   ([`PopOut`](crate::PopOut)), and the main window says where the
+//!   stream is and brings it back ([`Command::ReturnStream`]). It is
+//!   still the one stream on show: watched once. Its own window is on
+//!   the screen for as long as it is open, so its pictures are taken
+//!   whatever the main window shows, the tray included; the camera of
+//!   its owner is not drawn there and so not watched. The window closes
+//!   when the state no longer says so: the user closed it
+//!   ([`Command::CloseStream`], which stops the watching), put the stream
+//!   back, the stream ended, the room was left. Where the window was is
+//!   remembered while the client runs
+//!   ([`ShellModel::pop_out_place`]).
 //! - **Watching is the user's choice; the view decides only about the
 //!   pictures.** The stream on show is watched until the user closes it,
 //!   leaves the room, or the stream ends, and its sound is played all
@@ -269,7 +305,8 @@
 //!   behind another one is on the screen. Without its pictures a stream
 //!   is not decoded and the party sends no frame of it, only its sound;
 //!   one that has no sound, or that the user muted, costs the party
-//!   nothing either. The stream stays the one on show
+//!   nothing either. A stream in a window of its own is the exception:
+//!   that window is always on the screen. The stream stays the one on show
 //!   ([`ViewState::stream`]), so its pictures are asked for again when
 //!   the user comes back, and start with a keyframe. Until its first
 //!   picture the stream has none: the pictures of a watched stream are
@@ -315,20 +352,37 @@
 //!   as large as its screen and brings it back. It ends with the stream:
 //!   when it ends, when the user is moved, when the room is left, and
 //!   when something else takes the middle of the window.
-//! - **Sharing** asks first: a row of the Stream menu opens the share
-//!   dialog, and the engine lists what there is
-//!   ([`Effect::ListShareTargets`]). The dialog opens on what the row
-//!   names: "Screen" on the screens, "Camera" on the cameras; the lists
-//!   arrive after it has opened and do not move the tab while the tab has
-//!   something to show. What the engine listed is kept in the view
-//!   state, as the pages of the party settings are, bounded
+//! - **Sharing** asks first: the "Screen" row of the Stream menu opens
+//!   the share dialog, and the engine lists what there is
+//!   ([`Effect::ListShareTargets`]). The dialog has two tabs, the screens
+//!   and the windows, and opens on the screens; the lists arrive after
+//!   it has opened and do not move the tab while the tab has something
+//!   to show. What the engine listed is kept in the view state, as the
+//!   pages of the party settings are, bounded
 //!   ([`limits::MAX_SHARE_TARGETS`]); a title is the text of another
 //!   program, cut and shown and nothing else. A screen is listed by its
 //!   number, as the engine names and orders them ("Screen 1" is the main
 //!   one, the others follow from left to right), with its size under it:
 //!   "3840 × 2160, main". The dialog starts from the formats of the Video
 //!   and sharing page; what is chosen in it is this share's own. A second
-//!   press of the row stops the share.
+//!   press of the row stops the share. A window is shared with the sound
+//!   of its application, always: the dialog says "This window only" and
+//!   offers no choice.
+//! - **A camera is a stream of its own**, never part of sharing a screen:
+//!   it is not in the share dialog. The "Camera" row of the Stream menu
+//!   opens the camera menu ([`CameraMenu`](crate::model::CameraMenu)),
+//!   which lists the cameras the engine lists (the same call: it lists
+//!   everything at once), with the one that was used last chosen
+//!   (`video.camera_device` of the client database, the row the Video
+//!   and sharing page shows), and the two formats of that page, which a
+//!   choice in the menu writes. It says that it is looking until the
+//!   engine has answered, and that the machine has no camera when that
+//!   is the answer; then it has no start. "Start camera" shares the
+//!   camera and writes its name to that row. While the camera is on, the
+//!   row of the Stream menu stops it. A screen and a camera run at once:
+//!   the engine has a share of each kind for a session. The menu has no
+//!   preview: the engine has pictures of a camera only once it is
+//!   shared.
 //! - **A share that goes out lower than it was set says so**, to the one
 //!   who shares, in one line ([`RoomStream::note`](crate::model::RoomStream::note)):
 //!   on the tile of the share in place of "Sharing a screen", and whole
@@ -435,13 +489,14 @@
 //! | `PartyCard::name` of a party that is not connected, when it answered with another name | The name on record: a connect brings the new one | The engine writing the name of a verified answer to the record |
 //! | Pictures that live on the graphics card. Today: the user's own preview of a captured screen or window when the engine's small copy of it failed (it normally arrives in memory), a Direct3D 11 texture | Not drawn: the stream is shown without a picture, and a notice says so once for the stream. Pictures in memory are drawn: a test pattern, a camera, and what every decoder hands out as long as the engine gives it no render device | lurq taking a texture of another device (`08-client-design.md` section 6.1), or the codec library reading a picture back |
 //! | `RoomStream::preview`; `ShareSource::preview` | `None`. The picture of a stream on show is not in the state: it is a surface of the view model. A stream that is not on show has no picture, and neither has what could be shared | A picture of a stream the engine has without subscribing; thumbnails for the picker |
-//! | The pictures of several streams of others at once | One: the stream that was opened. The tiles of the others have none | A stage that asks for the streams it shows (the engine watches up to sixteen) |
+//! | The pictures of several streams of others at once | One: the stream that was opened, and with a screen the camera of the same member in its corner. The tiles of the others have none | A stage that asks for the streams it shows (the engine watches up to sixteen) |
 //! | `RoomStream::watching` of somebody else's stream | `None`: no number is shown | Nothing in the window: the party tells only the one who shares how many watch |
 //! | `SharePicker::audio_scope`; the list `PickerAudioScope` | Says whose sound a share carries, "Everything on this PC" for a screen and "This window only" for a window, and is no list (`SharePicker::audio_scope_fixed`): it does not open | A choice of the scope in the engine: the sound follows from what is shared |
 //! | `StreamView::volume`, `muted` in the next run | Set of the engine and heard at once; a new session starts from the default | A row in the client database |
-//! | `StreamView::quality` | "Source" | A choice of quality in the protocol: a stream is watched as it is sent |
 //! | `StreamStats::loss` | The session's, not the stream's: of the frames the party began to send since the session connected, the share that did not arrive whole | A count per stream in the engine's statistics |
-//! | `PopOutStream` | Nothing | A second window, in the shell |
+//! | The window of a popped-out stream above the other windows, opened without the keyboard focus, and in the proportions of its picture while an edge is dragged | Without the host's `window::PopOutPlatform`: an ordinary window, which takes the focus when it opens. With it (the desktop shell on Windows) all three | A window level, a start without the focus and an aspect ratio for a further window in the toolkit |
+//! | The place of the window of a popped-out stream, the corner of the camera's small picture and whether it was put away, in the next run | Remembered while the client runs; a new run starts from the bottom right corner | Rows in the client database |
+//! | A preview in the camera menu | None: the menu lists names | A camera the engine opens outside a share |
 //! | `SetStreamFullscreen` without [`LiveOptions::full_screen`] | The window draws the stream alone, at the size the window has | Nothing in the window: the window on the screen is the shell's |
 //! | The pointer over a stream on the whole screen | Stays visible when the bar has left | A way to hide the pointer over one element in the toolkit |
 //! | `ToggleStream` and `ChooseShare` of `Music`; `Streams::music` beyond the session's own tracks | Nothing | Sending auxiliary audio in the engine |
@@ -469,7 +524,7 @@
 //! | `TestMicrophone`, `TestOutput` | Nothing | A loopback of the microphone and a test sound in the engine |
 //! | The list `NotificationSound` | Does not open | Sounds the engine knows by name |
 //! | `StorageSettings` with an engine that was given no folder for pictures (`EngineConfig::picture_cache`) | "Pictures are not kept on this computer"; the list `PictureCacheLimit` does not open, and `ClearPictureCache` does nothing | Nothing in the window: the host names the folder, and the desktop client does |
-//! | `VideoSettings::camera`, `camera_preview`; `SetCameraPreview`; the list `Camera` | The stored name or "System default", kept in the view state only; does not open. The camera of a share is chosen in the share dialog | A camera chosen ahead of a share, and its preview outside a room, in the engine |
+//! | `VideoSettings::camera_preview`; `SetCameraPreview`; the list `Camera` of the Video and sharing page | The preview is kept in the view state only, and the list does not open: the page shows the camera that was last started from the camera menu of the Stream menu, which is where a camera is chosen | A list of cameras the engine gives without listing screens and windows too, and a preview outside a room |
 //! | `VideoSettings::encoder` while nothing is shared | Empty. While a share runs it names its encoder: "OpenH264, software" | An encoder the engine looks for before one is needed |
 //! | `hotkeys`; `CaptureHotkey`, `CancelHotkeyCapture`, `SetHotkey`, `ResetHotkeys` | Kept in the view state only: not read from or written to the client database. A shell that keeps chords sees these commands ([`LiveOptions::observe`]) and sends `SetHotkey` with the text of a chord it captured or read | Nothing in the window: the database keeps chords, the window shows text, and the shell stands between them |
 //! | Push to talk: the key itself | No command of the window carries a key going down or up. The input mode is the engine's; the shell calls [`LiveCore::set_talking`] for the key | Nothing: the key is the shell's |
@@ -743,6 +798,7 @@ impl LiveCore {
             tokio::spawn(driver::follow_audio(Arc::clone(&shared), model.clone())),
             tokio::spawn(driver::keep_chat(Arc::clone(&shared), model.clone())),
             tokio::spawn(driver::keep_stream(Arc::clone(&shared), model.clone())),
+            tokio::spawn(driver::keep_camera(Arc::clone(&shared))),
             tokio::spawn(driver::keep_pictures(Arc::clone(&shared), model.clone())),
             tokio::spawn(driver::keep_previews(Arc::clone(&shared))),
             tokio::spawn(driver::follow_queries(Arc::clone(&shared), model.clone())),

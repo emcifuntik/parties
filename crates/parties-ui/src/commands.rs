@@ -9,10 +9,11 @@ use parties_perm::Permissions;
 
 use crate::{
     model::{
-        AdminChannel, AppSwitch, AuditFilter, ChannelId, CodeFilter, CodecChoice, HotkeyAction,
-        InputMode, KeyHome, ListField, MemberFilter, MentionQuery, MessageId, OverrideState,
-        PartyId, PartySettingsPage, Presence, ReactionKind, RestoreMethod, RoleColor, RoleId,
-        RoomId, SettingsPage, ShareKind, StreamSource, UpdateChannel, UserId, View,
+        AdminChannel, AppSwitch, AuditFilter, ChannelId, CodeFilter, CodecChoice, Corner,
+        HotkeyAction, InputMode, KeyHome, ListField, MemberFilter, MentionQuery, MessageId,
+        OverrideState, PartyId, PartySettingsPage, Presence, ReactionKind, RestoreMethod,
+        RoleColor, RoleId, RoomId, SettingsPage, ShareKind, StreamSource, UpdateChannel, UserId,
+        View,
     },
     theme::LightId,
 };
@@ -101,8 +102,21 @@ pub enum Command {
     SetStreamDiagnostics(bool),
     /// Do not hear the sound of the watched stream, or hear it again.
     SetStreamMuted(bool),
-    /// Move the watched stream to a window of its own.
+    /// Move the watched stream to a window of its own: a small one that
+    /// stays above the others. The main window says where the stream is.
     PopOutStream,
+    /// Put the stream that is in a window of its own back into the main
+    /// window.
+    ReturnStream,
+    /// Stop watching the stream on show: the control that closes its own
+    /// window. The room shows its tiles again.
+    CloseStream,
+    /// Show the camera of the member whose screen is watched as a small
+    /// picture on the stream, or put it away.
+    SetStreamCameraShown(bool),
+    /// Let that small picture rest in a corner of the stream: where a drag
+    /// let it go.
+    MoveStreamCamera(Corner),
     /// Show the watched stream on the whole screen, or back in the window.
     SetStreamFullscreen(bool),
     ToggleMute,
@@ -257,7 +271,8 @@ pub enum Command {
     /// Send a short notice away, by its id.
     DismissToast(u32),
     /// Start sharing a source after asking what exactly, or stop sharing
-    /// it. A screen and a camera ask; music starts at once.
+    /// it. A screen asks in the share dialog, a camera in the camera menu;
+    /// music starts at once.
     ChooseShare(StreamSource),
     /// Show the sources of one kind in the share dialog.
     SetShareKind(ShareKind),
@@ -271,6 +286,14 @@ pub enum Command {
     StartSharing,
     /// Close the share dialog without sharing.
     CancelShare,
+    /// Choose a camera in the camera menu, by its id.
+    SelectCamera(u32),
+    /// Look again for the cameras of the machine.
+    RefreshCameras,
+    /// Turn the chosen camera on: it becomes a stream of the room.
+    StartCamera,
+    /// Close the camera menu without turning a camera on.
+    CloseCameraMenu,
     /// Choose where the new key will live.
     SetKeyHome(KeyHome),
     /// Make an identity with the name in the field.

@@ -84,7 +84,7 @@ fn the_stream_fills_the_window_and_the_panels_are_gone() {
     assert!(!shell.exists("members-panel"));
 
     // What lies on the picture is there when it opens: who shares, the
-    // bar with its volume, quality, diagnostics and the way back, and the
+    // bar with its volume, diagnostics and the way back, and the
     // card that was open. All of it inside the window.
     assert_eq!(shell.text("stream-view-owner"), "ivan");
     let bar = shell.bounds("stream-bar");
@@ -93,7 +93,6 @@ fn the_stream_fills_the_window_and_the_panels_are_gone() {
     assert_eq!(bar.1 + bar.3, HEIGHT as f32 - 12.0);
     for id in [
         "stream-volume",
-        "stream-quality",
         "stream-diagnostics-toggle",
         "stream-fullscreen",
     ] {

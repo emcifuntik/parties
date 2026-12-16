@@ -68,6 +68,13 @@
 //! that is the stream, so the last picture from before a pause is never
 //! drawn as the first one after it.
 //!
+//! One second stream is watched next to it, and only one: the camera of
+//! the member whose screen is on show, while it is drawn as a small
+//! picture in a corner of that screen. It is a wish of its own with a
+//! task of its own ([`keep_camera`]): watched while the picture is drawn,
+//! given back when it is not. A camera has no sound, so there is nothing
+//! to keep of it in between.
+//!
 //! The pictures of the streams on show have a task of their own
 //! ([`keep_pictures`]): it copies each new picture of the engine's slots
 //! into the picture the window draws, and no turn runs for a frame. The slots do not say when a picture arrives, so while a stream
@@ -140,8 +147,8 @@ use super::picture;
 use super::preview;
 use super::project::{NoteBasis, note_basis, project, stream_source};
 use super::route::{
-    StreamWish, audio_changed, chat_changed, chat_upkeep, full_screen, join_upkeep, kept_in_view,
-    meter_effect, route, sessions_changed, settings_changed, settle, shown_streams,
+    StreamWish, audio_changed, camera_wish, chat_changed, chat_upkeep, full_screen, join_upkeep,
+    kept_in_view, meter_effect, route, sessions_changed, settings_changed, settle, shown_streams,
     slider_settings, stats_in_view, stream_upkeep, stream_wish, wanted_chat, wanted_lookup,
     wanted_previews, watch_effect, watch_steps, write_through,
 };
@@ -431,6 +438,13 @@ pub(super) struct Shared {
     /// from the picture slot of the round named here: a stream whose
     /// pictures were off and are on again has a new slot.
     stream_asked: watch::Sender<Asked>,
+    /// The camera that is to be watched next to the stream on show: the
+    /// one of the member whose screen that is, while its small picture is
+    /// drawn. The latest wish wins.
+    camera_wanted: watch::Sender<Option<StreamKey>>,
+    /// The camera the engine is asked for right now, as `stream_asked`
+    /// says it for the stream on show.
+    camera_asked: watch::Sender<Asked>,
     /// The streams the window draws pictures of right now.
     streams_shown: watch::Sender<Vec<ShownStream>>,
     /// Whether the statistics of the video are on show: a new sample of
@@ -524,6 +538,8 @@ impl Shared {
             upload_decoding: Semaphore::new(1),
             stream_wanted: watch::Sender::new(None),
             stream_asked: watch::Sender::new(Asked::default()),
+            camera_wanted: watch::Sender::new(None),
+            camera_asked: watch::Sender::new(Asked::default()),
             streams_shown: watch::Sender::new(Vec::new()),
             stats_shown: AtomicBool::new(false),
             kept_shown: AtomicBool::new(false),
@@ -779,6 +795,15 @@ impl Shared {
         stream_upkeep(&mut core.view, &core.sources);
         let wanted = stream_wish(&core.view, &core.sources);
         self.stream_wanted.send_if_modified(|watched| {
+            let changed = *watched != wanted;
+            *watched = wanted;
+            changed
+        });
+        // The camera of the member whose screen is on show, while it is a
+        // small picture in a corner of the screen: the one second stream
+        // the window watches, and only while that picture is drawn.
+        let wanted = camera_wish(&core.view, &core.sources);
+        self.camera_wanted.send_if_modified(|watched| {
             let changed = *watched != wanted;
             *watched = wanted;
             changed
@@ -2812,6 +2837,77 @@ pub(super) async fn keep_stream(shared: Arc<Shared>, model: ShellModel) {
     }
 }
 
+/// Keeps the camera that goes with the stream on show watched in the
+/// engine while its small picture is drawn, and not otherwise: the camera
+/// of the member whose screen is on show
+/// ([`camera_wish`](super::route::camera_wish)). It is the one stream the
+/// window watches next to the stream on show.
+///
+/// The wish is to watch or not: a camera has no sound, so nothing of it
+/// is kept while its picture is not drawn, and the engine and the party
+/// are told to stop sending it. A camera that cannot be watched (the
+/// party refused, the stream just ended) simply has no picture: the
+/// screen it belongs to is what the user opened, and stays.
+pub(super) async fn keep_camera(shared: Arc<Shared>) {
+    let mut wanted = shared.camera_wanted.subscribe();
+    let mut stopped = shared.stopped();
+    // The camera that was last asked for, watched or not.
+    let mut asked: Option<StreamKey> = None;
+    'follow: loop {
+        if *stopped.borrow() {
+            break;
+        }
+        let wish = *wanted.borrow_and_update();
+        let (give_back, ask) = watch_steps(asked, wish);
+        if let Some(old) = give_back {
+            asked = None;
+            // No picture of it is read from here on.
+            shared.camera_asked.send_modify(|asked| asked.stream = None);
+            shared.unwatch(old).await;
+        }
+        if let Some(stream) = ask {
+            asked = Some(stream);
+            shared.camera_asked.send_modify(|asked| {
+                asked.stream = Some(stream);
+                asked.round += 1;
+            });
+            // The party confirms a subscription. A wish that changes
+            // meanwhile is not kept waiting: the next round gives the
+            // camera back.
+            let watching = shared.watch(stream);
+            tokio::pin!(watching);
+            loop {
+                tokio::select! {
+                    _ = stopped.changed() => break 'follow,
+                    changed = wanted.changed() => {
+                        if changed.is_err() {
+                            break 'follow;
+                        }
+                        if *wanted.borrow() != Some(stream) {
+                            continue 'follow;
+                        }
+                    }
+                    // Refused or not, it stays asked for until the wish
+                    // changes: nothing is tried again in a loop, and
+                    // nothing is said.
+                    _ = &mut watching => break,
+                }
+            }
+        }
+        if *wanted.borrow() != asked {
+            continue;
+        }
+        tokio::select! {
+            _ = stopped.changed() => break,
+            changed = wanted.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+            }
+        }
+    }
+}
+
 /// One stream on show: where its pictures are drawn, and how long it has
 /// had none.
 struct Drawn {
@@ -2834,6 +2930,7 @@ struct Drawn {
 pub(super) async fn keep_pictures(shared: Arc<Shared>, model: ShellModel) {
     let mut shown = shared.streams_shown.subscribe();
     let mut asked = shared.stream_asked.subscribe();
+    let mut camera = shared.camera_asked.subscribe();
     let mut stopped = shared.stopped();
     // At most `MAX_SHOWN_STREAMS`: the list of the streams on show is.
     let mut drawn: Vec<Drawn> = Vec::new();
@@ -2843,15 +2940,26 @@ pub(super) async fn keep_pictures(shared: Arc<Shared>, model: ShellModel) {
         if *stopped.borrow() {
             break;
         }
-        // The user's own shares, and of the streams of others the one the
-        // engine is asked for right now: a stream that was given back and
-        // is not asked for again yet has only its last picture to show.
-        let watched = *asked.borrow_and_update();
-        let round = |stream: &ShownStream| if stream.own { 0 } else { watched.round };
+        // The user's own shares, and of the streams of others the ones
+        // the engine is asked for right now (the stream on show, and the
+        // camera in its corner): a stream that was given back and is not
+        // asked for again yet has only its last picture to show.
+        let watched = [*asked.borrow_and_update(), *camera.borrow_and_update()];
+        // Which time of asking for a stream its pictures are of; `None`
+        // for one that is not asked for.
+        let round = |stream: &ShownStream| {
+            if stream.own {
+                return Some(0);
+            }
+            watched
+                .iter()
+                .find(|asked| asked.stream == Some(stream.stream))
+                .map(|asked| asked.round)
+        };
         let wanted: Vec<ShownStream> = shown
             .borrow_and_update()
             .iter()
-            .filter(|stream| stream.own || watched.stream == Some(stream.stream))
+            .filter(|stream| round(stream).is_some())
             .copied()
             .collect();
         // A stream that left the show gives its surface up: the last
@@ -2860,17 +2968,19 @@ pub(super) async fn keep_pictures(shared: Arc<Shared>, model: ShellModel) {
         // however quickly: its surface held the pictures of the
         // subscription before.
         let before = drawn.len();
-        drawn.retain(|entry| wanted.contains(&entry.stream) && entry.round == round(&entry.stream));
+        drawn.retain(|entry| {
+            wanted.contains(&entry.stream) && Some(entry.round) == round(&entry.stream)
+        });
         let mut changed = drawn.len() != before;
         // A stream that came gets one once the engine has its pictures.
         for stream in &wanted {
             if drawn.iter().any(|entry| entry.stream == *stream) {
                 continue;
             }
-            if let Some(frames) = shared.frames_of(stream.stream) {
+            if let (Some(round), Some(frames)) = (round(stream), shared.frames_of(stream.stream)) {
                 drawn.push(Drawn {
                     stream: *stream,
-                    round: round(stream),
+                    round,
                     surface: Surface::new(frames),
                     quiet: 0,
                 });
@@ -2958,6 +3068,11 @@ pub(super) async fn keep_pictures(shared: Arc<Shared>, model: ShellModel) {
                 }
             }
             changed = asked.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+            }
+            changed = camera.changed() => {
                 if changed.is_err() {
                     break;
                 }

@@ -18,13 +18,14 @@ use crate::{
     commands::{AdminCommand, Command},
     fixtures::FixtureCore,
     model::{
-        AdminChannel, AppSettings, CenterView, ChannelId, Chat, ChatDrawer, CreateIdentity, Home,
-        Hotkeys, IdentityCard, JoinDialog, KeyDialog, Keys, ListField, MemberList, MentionPicker,
-        Onboarding, OpenList, PartyAdmin, PartyCard, PartyHeader, PartySettingsPage, PictureCrop,
-        Profile, ProfileCard, Prompt, Reconnecting, ReplyDraft, RestoreIdentity, SelfState,
-        SettingsPage, SharePicker, ShellState, StorageSettings, StreamSource, StreamView, Switcher,
-        TextChannel, Toast, TrustDialog, UpdateNotice, Upload, UserId, VideoSettings, View,
-        VoiceBlockMenu, VoiceRoom, VoiceSettings,
+        AdminChannel, AppSettings, CameraMenu, CenterView, ChannelId, Chat, ChatDrawer,
+        CreateIdentity, Home, Hotkeys, IdentityCard, JoinDialog, KeyDialog, Keys, ListField,
+        MemberList, MentionPicker, Onboarding, OpenList, PartyAdmin, PartyCard, PartyHeader,
+        PartySettingsPage, PictureCrop, PopOutPlace, Profile, ProfileCard, Prompt, Reconnecting,
+        ReplyDraft, RestoreIdentity, SelfState, SettingsPage, SharePicker, ShellState,
+        StorageSettings, StreamSource, StreamView, Switcher, TextChannel, Toast, TrustDialog,
+        UpdateNotice, Upload, UserId, VideoSettings, View, VoiceBlockMenu, VoiceRoom,
+        VoiceSettings,
     },
     theme::LightId,
 };
@@ -126,6 +127,7 @@ struct Signals {
     prompt: Signal<Option<Prompt>>,
     prompt_name: Signal<String>,
     share: Signal<Option<SharePicker>>,
+    camera_menu: Signal<Option<CameraMenu>>,
     /// The dialog about a key; the text of its field is stale here, the
     /// input owns it.
     key_dialog: Signal<Option<KeyDialog>>,
@@ -142,6 +144,14 @@ struct Signals {
     /// The live pictures of the streams on show. Not part of the state: a
     /// frame is not state ([`ShellModel::set_stream_surfaces`]).
     stream_surfaces: Signal<Vec<StreamSurface>>,
+    /// Where the small picture of a camera is while it is dragged over
+    /// its stream: its top left corner in the stream's area. `None` while
+    /// it rests in its corner. Not part of the state: the drag is the
+    /// toolkit's until it ends.
+    camera_drag: Signal<Option<(f32, f32)>>,
+    /// Width and height of the area the watched stream is drawn in, as it
+    /// was last laid out: (0, 0) before that. Not part of the state.
+    stream_area_size: Signal<(f32, f32)>,
 }
 
 /// Where the live picture of one stream is drawn: a picture of the toolkit
@@ -367,6 +377,13 @@ struct Inner {
     handler: CommandHandler,
     /// What the list of each field hangs from, by [`ListField::index`].
     list_anchors: [ElementRef; ListField::ALL.len()],
+    /// The area the watched stream is drawn in: the drag of the camera's
+    /// small picture reads its size.
+    stream_area: ElementRef,
+    /// Where the window of a popped-out stream was last, for as long as
+    /// the client runs. Not part of the state: the window on the screen
+    /// is the shell's, and nothing is drawn from this.
+    pop_out_place: Mutex<Option<PopOutPlace>>,
 }
 
 /// A cheap handle to the window's state; clones share it.
@@ -384,6 +401,17 @@ impl PartialEq for ShellModel {
 impl std::fmt::Debug for ShellModel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ShellModel").finish_non_exhaustive()
+    }
+}
+
+/// A drag of the camera's small picture ends with the picture: when the
+/// stream on show has none to draw (the camera ended, the user put it
+/// away, another stream came), where the drag had it is forgotten.
+fn end_camera_drag(signals: &Signals, view: Option<&StreamView>) {
+    let drawn =
+        view.is_some_and(|view| !view.popped_out && view.camera.is_some_and(|inset| !inset.hidden));
+    if !drawn {
+        set_if_changed(&signals.camera_drag, None);
     }
 }
 
@@ -513,6 +541,7 @@ impl ShellModel {
             ),
             prompt: Signal::new(state.prompt),
             share: Signal::new(state.share),
+            camera_menu: Signal::new(state.camera_menu),
             key_dialog_text: Signal::new(
                 state
                     .key_dialog
@@ -533,12 +562,23 @@ impl ShellModel {
             list_open: Signal::new(state.open_list.is_some()),
             open_list: Signal::new(state.open_list),
             stream_surfaces: Signal::new(Vec::new()),
+            camera_drag: Signal::new(None),
+            stream_area_size: Signal::new((0.0, 0.0)),
         };
+        // The toolkit says when the area of the stream was laid out anew;
+        // what is drawn by its size is drawn again then.
+        let stream_area = ElementRef::new();
+        stream_area.observe_rect({
+            let size = signals.stream_area_size.clone();
+            move |rect| set_if_changed(&size, (rect.width, rect.height))
+        });
         Self {
             inner: Arc::new(Inner {
                 signals,
                 handler,
                 list_anchors: std::array::from_fn(|_| ElementRef::new()),
+                stream_area,
+                pop_out_place: Mutex::new(None),
             }),
         }
     }
@@ -663,6 +703,7 @@ impl ShellModel {
                 signals.prompt_name.get_untracked(),
             ),
             share: signals.share.get_untracked(),
+            camera_menu: signals.camera_menu.get_untracked(),
             key_dialog: key_dialog_now(
                 signals.key_dialog.get_untracked(),
                 signals.key_dialog_text.get_untracked(),
@@ -740,6 +781,7 @@ impl ShellModel {
         if let Some(view) = &state.stream_view {
             set_if_changed(&signals.stream_volume, view.volume);
         }
+        end_camera_drag(signals, state.stream_view.as_ref());
         set_if_changed(&signals.stream_view, state.stream_view);
         set_if_changed(&signals.composer_mode, ComposerMode::of(&state.chat));
         set_if_changed(&signals.uploads, state.chat.uploads.clone());
@@ -794,6 +836,7 @@ impl ShellModel {
         }
         set_if_changed(&signals.prompt, state.prompt);
         set_if_changed(&signals.share, state.share);
+        set_if_changed(&signals.camera_menu, state.camera_menu);
         if let Some(text) = state.key_dialog.as_ref().and_then(KeyDialog::text) {
             set_if_changed(&signals.key_dialog_text, text.to_owned());
         }
@@ -960,6 +1003,54 @@ impl ShellModel {
             && matches!(signals.switcher.get().view, View::Party(_))
             && signals.party_settings.get().is_none()
             && signals.center.get() == CenterView::Room
+    }
+
+    /// Whether the watched stream is in a window of its own. A view that
+    /// reads it is drawn again when the stream on show changes.
+    pub fn stream_popped_out(&self) -> bool {
+        self.inner
+            .signals
+            .stream_view
+            .with(|view: &Option<StreamView>| view.as_ref().is_some_and(|view| view.popped_out))
+    }
+
+    /// The area the watched stream is drawn in, for the stream view to
+    /// mark: the toolkit then says how large it is.
+    pub fn stream_area(&self) -> ElementRef {
+        self.inner.stream_area.clone()
+    }
+
+    /// Width and height of that area as it was last laid out, in logical
+    /// pixels; (0, 0) until it was. A view that reads it is drawn again
+    /// when the area changes its size.
+    pub fn stream_area_size(&self) -> (f32, f32) {
+        self.inner.signals.stream_area_size.get()
+    }
+
+    /// Where the camera's small picture is while it is dragged; the drag
+    /// edits it in place, and writes `None` when it ends.
+    pub fn camera_drag_signal(&self) -> Signal<Option<(f32, f32)>> {
+        self.inner.signals.camera_drag.clone()
+    }
+
+    /// Where the window of a popped-out stream was when it last moved or
+    /// changed its size: a new one opens there. `None` until one was
+    /// open. Kept for as long as the client runs.
+    pub fn pop_out_place(&self) -> Option<PopOutPlace> {
+        *self
+            .inner
+            .pop_out_place
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Remembers where the window of a popped-out stream is.
+    pub fn set_pop_out_place(&self, place: PopOutPlace) {
+        *self
+            .inner
+            .pop_out_place
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(place);
     }
 
     /// The volume of the watched stream in percent. The slider edits it in
@@ -1133,6 +1224,9 @@ impl ShellModel {
                 .share
                 .with(|share: &Option<SharePicker>| share.is_some())
             || signals
+                .camera_menu
+                .with(|menu: &Option<CameraMenu>| menu.is_some())
+            || signals
                 .key_dialog
                 .with(|dialog: &Option<KeyDialog>| dialog.is_some())
             || signals
@@ -1204,6 +1298,11 @@ impl ShellModel {
     /// The share dialog, while it is open.
     pub fn share(&self) -> Option<SharePicker> {
         self.inner.signals.share.get()
+    }
+
+    /// The camera menu, while it is open.
+    pub fn camera_menu(&self) -> Option<CameraMenu> {
+        self.inner.signals.camera_menu.get()
     }
 
     /// The small dialog with the text its name field holds right now.
@@ -1604,6 +1703,7 @@ impl ShellModel {
         set_if_changed(&signals.text_channels, state.text_channels);
         set_if_changed(&signals.selected_channel, state.selected_channel);
         set_if_changed(&signals.center, state.center);
+        end_camera_drag(signals, state.stream_view.as_ref());
         set_if_changed(&signals.stream_view, state.stream_view);
         set_if_changed(&signals.composer_mode, ComposerMode::of(&state.chat));
         set_if_changed(&signals.uploads, state.chat.uploads.clone());
@@ -1619,6 +1719,7 @@ impl ShellModel {
         set_if_changed(&signals.toasts, state.toasts);
         set_if_changed(&signals.prompt, state.prompt);
         set_if_changed(&signals.share, state.share);
+        set_if_changed(&signals.camera_menu, state.camera_menu);
         set_if_changed(&signals.key_dialog, state.key_dialog);
         set_if_changed(&signals.crop, state.crop);
         set_if_changed(&signals.open_list, state.open_list);

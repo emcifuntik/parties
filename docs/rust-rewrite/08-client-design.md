@@ -1595,6 +1595,60 @@ has four parts, three of them pure:
   would watch sixteen. A stream is named by who shares it and what it
   is (`Command::WatchStream(UserId, StreamSource)`): a member who shares
   a screen and a camera has two tiles, and either opens its own stream.
+- **A stream is watched as it is sent.** Nothing is transcoded, and a
+  viewer has no choice of quality: the bar of the stream view has no
+  such control, the model no such field, and there is no command for
+  one. What a stream is sent as is chosen by the one who shares it.
+- **A camera next to a screen is a picture in a corner of it.** When the
+  member whose screen is on show has a camera on, the camera is a small
+  picture in a corner of the stream's area, with rounded corners and the
+  edge of a panel. It is the one pair of streams the window watches at
+  once, a second wish of the driver with a task of its own
+  (`route::video::camera_wish`). The rule of the next point holds for it:
+  the camera is watched only while its picture is drawn, so not while the
+  user put it away (a button of the stream's bar puts it away and brings
+  it back), not while the room is out of view or the window in the tray,
+  and not while the stream is in a window of its own. A camera has no
+  sound, so nothing of it is kept in between. The picture is dragged
+  with the pointer and never leaves the stream's area; let go, it goes
+  to the nearest of the four corners, where it rests clear of the bar
+  and of who shares. The drag is the toolkit's and the arithmetic the
+  model's (`InsetFrame`: where a corner is, how far a drag goes, which
+  corner is nearest), so that it is tested without a window. The corner
+  is the window's, for whichever stream has a camera, while the client
+  runs; it is in no database, and neither is that a picture was put
+  away, which holds for the stream it was put away on. The picture
+  leaves when the camera ends. The user's own screen shows their own
+  camera the same way, from what was captured, with nothing watched.
+- **A stream can be popped out.** The button of the stream's bar moves
+  the stream on show to a window of its own (`Command::PopOutStream`):
+  small, without a frame, above the other windows, drawing the stream
+  alone (a screen without the camera of its owner). It is moved by its
+  picture and resized by its edges in the proportions of the picture;
+  two controls come while the pointer is over it, one that puts the
+  stream back into the main window and one that closes it, which stops
+  the watching. Meanwhile the main window says where the stream is, with
+  the way back, and draws no picture of it: the stream is still the one
+  stream on show, and is watched once. Its own window is on the screen
+  for as long as it is open, so its pictures are taken whatever the main
+  window shows, the tray included. The window leaves with the stream:
+  when it ends, when the room is left, when another party comes in
+  front. What is decided is in the state (`StreamView::popped_out`) and
+  tested there; the root of the main window opens the second window
+  when the state says so (`window::follow_pop_out`), and that window
+  closes itself when it no longer does. Where it was is remembered while
+  the client runs, and a first one opens inside the bottom right corner
+  of the main window. lurq opens a further window with a title, a size
+  and no frame, and nothing else (section 6.1), so three things are the
+  platform shell's (`window::PopOutPlatform`, on Windows the Win32 calls
+  of `apps/parties-desktop/src/os/windows/win32.rs`): the window is put
+  above the others (`SetWindowPos` with `HWND_TOPMOST`); the toolkit
+  shows a new window in the way that activates it, so a hook on the
+  window's thread refuses that one activation, for at most three seconds
+  and until the window is on the screen; and a second window procedure
+  answers `WM_SIZING` in the proportions of the picture. **Not seen in a
+  window**: built, and tested as far as a tree without a window and a
+  message-only window go.
 - **The pictures of a stream that is not in view are not taken; the
   stream stays watched.** The wish has two parts
   (`route::video::stream_wish`). The stream on show is watched for as
@@ -1678,7 +1732,7 @@ has four parts, three of them pure:
   (`LiveOptions::full_screen`, carried out with lurq's borderless full
   screen; the system puts the window back to the place, the size and the
   maximised state it had). Who shares the stream and the bar of controls
-  (volume, quality, diagnostics, the way back) come when the pointer
+  (volume, diagnostics, the way back) come when the pointer
   moves and leave three seconds after it stopped. Escape and the button
   of the bar go back into the window; so does the end of the stream, a
   move to another room and leaving the room. What the window reports of
@@ -1688,12 +1742,13 @@ has four parts, three of them pure:
   pointer stays visible (lurq has no hidden cursor), and a window that
   did not have the focus when it went full screen stays behind the
   windows above it.
-- **Sharing.** A row of the Stream menu stops a share that runs, and
-  otherwise opens the share dialog, for which the engine lists what there
-  is: screens, windows, cameras, or the test patterns of a client without
-  capture devices. The dialog opens on what the row names, "Screen" on
-  the screens and "Camera" on the cameras; the lists arrive after it has
-  opened and do not move the tab while the tab has something to show.
+- **Sharing.** A row of the Stream menu stops a share that runs. The
+  "Screen" row otherwise opens the share dialog, for which the engine
+  lists what there is: screens and windows, or the test pattern of a
+  client without capture devices. The dialog has those two tabs and
+  opens on the screens; the lists arrive after it has opened and do not
+  move the tab while the tab has something to show. A camera is not in
+  it (the next point).
   What the engine listed is kept in the view state, bounded; a window's
   title is text of another program, cut and shown. A screen is listed by
   its number and not by the name of its device: the engine names and
@@ -1708,6 +1763,21 @@ has four parts, three of them pure:
   share that ended without the user is said once, with its reason, from
   the session's changes; a refusal of the party or of a role limit is one
   notice in the window's words.
+- **A camera is a stream of its own.** It is never part of sharing a
+  screen: the "Camera" row of the Stream menu opens a small dialog of
+  its own, the camera menu, and stops a camera that is on. The menu
+  lists the cameras the engine lists, with the one that was used last
+  chosen (the row `video.camera_device` of the client database, which
+  the Video and sharing page shows), and the resolution and the frame
+  rate of that page, which a choice in the menu writes as a choice on
+  the page does. Until the engine has answered it says that it is
+  looking; a machine without a camera is told so there ("No camera found
+  on this PC") and is offered no start. "Start camera" shares the camera
+  and writes its name to that row. It has no preview: the engine has
+  pictures of a camera only once it is shared. A screen and a camera
+  run at once (section 2: one screen and one camera per session). The
+  engine lists everything that can be shared in one call, so the menu
+  asks for all of it and keeps the cameras.
 - **A share that goes out lower than it was set says so** to the one who
   shares, in one line on the tile of the share and, whole, in its
   diagnostics card. The server refused frames of the share for a limit
@@ -1767,8 +1837,8 @@ has four parts, three of them pure:
   waiting for the field to be still. Once for each link: what the user
   types into the boxes afterwards stays.
 - **No source yet.** What the window shows that nothing can give yet
-  (pictures on the graphics card, a second window for a stream, a
-  choice of the quality of one, a camera chosen ahead of a share, the microphone and output
+  (pictures on the graphics card, a preview of a camera before it is
+  shared, the microphone and output
   tests, passkeys and hardware keys, reactions beyond the two the model
   draws, the pictures of images beyond the bounds) is listed in one table
   in the documentation of the

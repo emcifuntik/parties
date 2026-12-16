@@ -9,9 +9,9 @@ use super::super::text;
 use super::super::view::ViewState;
 use super::{capacity, locked, online_count, video};
 use crate::model::{
-    AdminChannel, Avatar, ChannelId, Member, MemberGroup, MemberKey, MemberList, PartyHeader,
-    PartyIcon, Presence, ProfileCard, RoleId, RoomActivity, RoomId, RoomMember, RoomRef, SelfState,
-    SharePicker, StreamSource, StreamView, TextChannel, UserId, VoiceRoom,
+    AdminChannel, Avatar, CameraMenu, ChannelId, Member, MemberGroup, MemberKey, MemberList,
+    PartyHeader, PartyIcon, Presence, ProfileCard, RoleId, RoomActivity, RoomId, RoomMember,
+    RoomRef, SelfState, SharePicker, StreamSource, StreamView, TextChannel, UserId, VoiceRoom,
 };
 
 /// The presence a member's record carries. A value this version does not
@@ -379,6 +379,17 @@ impl<'a> PartyView<'a> {
     pub fn share_picker(&self) -> Option<SharePicker> {
         let room = self.own_room()?;
         video::share_picker(self.data, &room.name, self.view)
+    }
+
+    /// The camera menu, while it is open.
+    pub fn camera_menu(&self) -> Option<CameraMenu> {
+        let room = self.own_room()?;
+        video::camera_menu(
+            self.data,
+            &room.name,
+            self.view,
+            &self.sources.client.settings.video,
+        )
     }
 
     /// Whether the user may mute, kick or ban this member, as far as the

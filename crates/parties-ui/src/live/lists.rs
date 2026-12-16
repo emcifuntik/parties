@@ -5,9 +5,11 @@
 //! database keeps as one of a few values offer those values; the lists of a
 //! party's settings offer what the session mirrors and send a request. The
 //! lists of the share dialog offer the formats a share can have, and keep
-//! the choice for the share the dialog starts. The lists of cameras, of
-//! notification sounds and of whose sound a share carries have no source
-//! yet: [`listed`] gives `None` for them.
+//! the choice for the share the dialog starts. The two lists of the camera
+//! menu are the ones of the Video and sharing page, and write the same
+//! settings. The lists of cameras on that page, of notification sounds and
+//! of whose sound a share carries have no source yet: [`listed`] gives
+//! `None` for them.
 
 use core::time::Duration;
 
@@ -24,7 +26,7 @@ use super::source::{PartyData, Sources};
 use super::view::ViewState;
 use crate::model::{
     AdminChannel, CodecChoice, JoinPolicy, ListField, NewJoinCode, OpenList, Prompt, Role,
-    RoleKind, ShareKind, StorageSettings,
+    RoleKind, StorageSettings,
 };
 
 /// How many people a voice room can be limited to, as the lists offer it.
@@ -217,7 +219,7 @@ pub fn listed(field: ListField, sources: &Sources, view: &ViewState) -> Option<L
     let listed = match field {
         ListField::InputDevice => devices(&sources.audio.input)?,
         ListField::OutputDevice => devices(&sources.audio.output)?,
-        // No camera is chosen ahead of a share and no sound is known by
+        // The camera is chosen in the camera menu and no sound is known by
         // name yet; the engine has one scope for the sound of a share.
         ListField::Camera
         | ListField::NotificationSound
@@ -227,24 +229,13 @@ pub fn listed(field: ListField, sources: &Sources, view: &ViewState) -> Option<L
         | ListField::ChannelBitrate
         | ListField::CodeDefaultExpiry => return None,
 
-        // The formats of the share dialog: those of what its tab lists.
-        ListField::PickerResolution => {
-            let pick = view.share.as_ref()?;
-            match pick.tab {
-                ShareKind::Camera => of(
-                    stored::CameraResolution::ALL
-                        .iter()
-                        .map(|resolution| camera_resolution_label(*resolution)),
-                    picker_resolution(pick),
-                ),
-                ShareKind::Screen | ShareKind::Window => of(
-                    stored::ShareScale::ALL
-                        .iter()
-                        .map(|scale| share_scale_label(*scale)),
-                    picker_resolution(pick),
-                ),
-            }
-        }
+        // The formats of the share dialog: those of a screen or a window.
+        ListField::PickerResolution => of(
+            stored::ShareScale::ALL
+                .iter()
+                .map(|scale| share_scale_label(*scale)),
+            picker_resolution(view.share.as_ref()?),
+        ),
         ListField::PickerFrameRate => of(
             stored::FrameRate::ALL.iter().map(|rate| frame_rate_label(*rate)),
             picker_frame_rate(view.share.as_ref()?),
@@ -254,13 +245,20 @@ pub fn listed(field: ListField, sources: &Sources, view: &ViewState) -> Option<L
             codec_choice(view.share.as_ref()?.codec).label(),
         ),
 
-        ListField::CameraResolution => of(
+        // The camera menu shows the two formats of the page, while it is
+        // open.
+        ListField::MenuCameraResolution | ListField::MenuCameraFrameRate
+            if view.camera.is_none() =>
+        {
+            return None;
+        }
+        ListField::CameraResolution | ListField::MenuCameraResolution => of(
             stored::CameraResolution::ALL
                 .iter()
                 .map(|resolution| camera_resolution_label(*resolution)),
             camera_resolution_label(settings.video.camera_resolution),
         ),
-        ListField::CameraFrameRate => of(
+        ListField::CameraFrameRate | ListField::MenuCameraFrameRate => of(
             stored::FrameRate::ALL.iter().map(|rate| frame_rate_label(*rate)),
             frame_rate_label(settings.video.camera_frame_rate),
         ),
@@ -454,12 +452,16 @@ pub fn choose(view: &mut ViewState, sources: &Sources, index: usize) -> Vec<Effe
     match field {
         ListField::InputDevice => device(true, &sources.audio.input),
         ListField::OutputDevice => device(false, &sources.audio.output),
-        ListField::CameraResolution => save(sources, |settings| {
-            if let Some(resolution) = stored::CameraResolution::ALL.get(index) {
-                settings.video.camera_resolution = *resolution;
-            }
-        }),
-        ListField::CameraFrameRate => save(sources, |settings| {
+        // What the camera menu chooses is the setting of the page: it is
+        // remembered, and a camera that runs follows it.
+        ListField::CameraResolution | ListField::MenuCameraResolution => {
+            save(sources, |settings| {
+                if let Some(resolution) = stored::CameraResolution::ALL.get(index) {
+                    settings.video.camera_resolution = *resolution;
+                }
+            })
+        }
+        ListField::CameraFrameRate | ListField::MenuCameraFrameRate => save(sources, |settings| {
             if let Some(rate) = stored::FrameRate::ALL.get(index) {
                 settings.video.camera_frame_rate = *rate;
             }
@@ -561,28 +563,15 @@ pub fn choose(view: &mut ViewState, sources: &Sources, index: usize) -> Vec<Effe
         // The dialog keeps the choice until it shares: it is this share's,
         // not the Video and sharing page's.
         ListField::PickerResolution => {
-            if let Some(pick) = &mut view.share {
-                match pick.tab {
-                    ShareKind::Camera => {
-                        if let Some(resolution) = stored::CameraResolution::ALL.get(index) {
-                            pick.camera_resolution = *resolution;
-                        }
-                    }
-                    ShareKind::Screen | ShareKind::Window => {
-                        if let Some(scale) = stored::ShareScale::ALL.get(index) {
-                            pick.scale = *scale;
-                        }
-                    }
-                }
+            if let (Some(pick), Some(scale)) = (&mut view.share, stored::ShareScale::ALL.get(index))
+            {
+                pick.scale = *scale;
             }
             Vec::new()
         }
         ListField::PickerFrameRate => {
             if let (Some(pick), Some(rate)) = (&mut view.share, stored::FrameRate::ALL.get(index)) {
-                match pick.tab {
-                    ShareKind::Camera => pick.camera_rate = *rate,
-                    ShareKind::Screen | ShareKind::Window => pick.share_rate = *rate,
-                }
+                pick.share_rate = *rate;
             }
             Vec::new()
         }
