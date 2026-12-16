@@ -273,8 +273,6 @@ pub struct ViewState {
     pub home_menu: Option<u64>,
     /// The member whose card is open.
     pub profile_card: Option<u64>,
-    /// The text in Home's join code field.
-    pub home_join_code: String,
     pub join: Option<JoinDialog>,
     /// A connect of the join dialog is under way and the user still waits
     /// for it: they have not closed the dialog it belongs to.
@@ -591,7 +589,6 @@ impl ViewState {
             channel_menu: None,
             home_menu: None,
             profile_card: None,
-            home_join_code: String::new(),
             join: None,
             joining: false,
             join_line: None,
@@ -776,9 +773,6 @@ impl ViewState {
     /// and the window has not been given yet is not undone by the old text
     /// of a field.
     pub fn absorb(&mut self, seen: &mut Owned, now: Owned) {
-        if now.home_join_code != seen.home_join_code {
-            self.home_join_code.clone_from(&now.home_join_code);
-        }
         if now.join != seen.join
             && let (Some(dialog), Some((code, name, error))) = (&mut self.join, &now.join)
         {
@@ -903,7 +897,6 @@ impl ViewState {
 /// state; this takes them back out.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Owned {
-    pub home_join_code: String,
     /// Code, name and refusal of the join dialog.
     pub join: Option<(String, String, Option<String>)>,
     pub onboarding: Option<Onboarding>,
@@ -944,7 +937,6 @@ impl Owned {
     /// What the toolkit holds, out of a snapshot of the view model.
     pub fn of(state: &ShellState) -> Self {
         Self {
-            home_join_code: state.home.join_code.clone(),
             join: state.join.as_ref().map(|dialog| {
                 (
                     dialog.code.clone(),

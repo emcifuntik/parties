@@ -43,7 +43,7 @@ use crate::{
         Surface, TextRole, Tokens,
         metrics::{PANEL_GAP, TITLE_BAR_HEIGHT},
         tokens::{RADIUS_CHIP, RADIUS_CONTROL},
-        typography::{paragraph, text, text_input},
+        typography::{paragraph, text},
     },
     view_model::ShellModel,
 };
@@ -56,11 +56,14 @@ const SIDE_WIDTH: f32 = 380.0;
 const TITLE_TOP: f32 = 80.0;
 /// Padding inside the two side cards.
 const CARD_PADDING: f32 = 20.0;
-/// Heights of the two side cards, as the design draws them. A glass surface
-/// cannot take its height from its content (see `surface::glass`), and both
-/// cards hold fixed text at a fixed width.
+/// Heights of the two side cards. A glass surface cannot take its height
+/// from its content (see `surface::glass`), and both cards hold fixed text
+/// at a fixed width: each is as high as what it holds. Together they are as
+/// high as the four rows of the design's parties beside them.
 const IDENTITY_HEIGHT: f32 = 206.0;
-const ADD_PARTY_HEIGHT: f32 = 232.0;
+const ADD_PARTY_HEIGHT: f32 = 162.0;
+/// From the sentence of "Add a party" to its button.
+const ADD_PARTY_GAP: f32 = 28.0;
 /// Padding inside the list card, around the rows.
 const LIST_PADDING: f32 = 8.0;
 /// Space between two party rows.
@@ -748,31 +751,11 @@ fn card_button(surface: Surface, label: &str, label_color: Color) -> Row {
     .child(text(TextRole::LabelStrong, label_color, label))
 }
 
-/// "Add a party": the join code field and the one way in. A join code
-/// names the party's address and key, so there is nothing else to ask.
+/// "Add a party": the one way in, a button that opens the join dialog with
+/// its field empty and the caret in it. A join code names the party's
+/// address and key, so there is nothing else to ask; the dialog has the
+/// only field a code is pasted into.
 fn add_party_card(tokens: &Tokens, model: &ShellModel) -> Stack {
-    let field = surfaced!(
-        Row::new()
-            .id("home-join-code")
-            .width(FILL)
-            .height(40.0)
-            .padding_horizontal(13.0)
-            .spacing(11.0)
-            .align_items(Alignment::Center),
-        tokens.field
-    )
-    .child(icon(Icon::Ticket, 14.0, tokens.text_muted))
-    .child(
-        text_input(
-            TextRole::CodeBody,
-            tokens.text,
-            tokens.text_faint,
-            model.join_code_signal(),
-        )
-        .placeholder("Paste a join code")
-        .flex(1.0),
-    );
-
     let content = Column::new()
         .width(FILL)
         .padding(CARD_PADDING)
@@ -786,11 +769,7 @@ fn add_party_card(tokens: &Tokens, model: &ShellModel) -> Stack {
             )
             .width(FILL),
         )
-        .child(Spacer::new().height(18.0))
-        .child(text(TextRole::Control, tokens.text_secondary, "Join code"))
-        .child(Spacer::new().height(8.0))
-        .child(field)
-        .child(Spacer::new().height(16.0))
+        .child(Spacer::new().height(ADD_PARTY_GAP))
         .child(
             Row::new()
                 .width(FILL)
@@ -819,7 +798,7 @@ mod tests {
         rows
     }
 
-    /// The cards beside the list, as the design draws them.
+    /// Cards beside the list that are higher than the design's four rows.
     const SIDE: f32 = 450.0;
 
     #[test]

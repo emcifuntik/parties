@@ -35,6 +35,8 @@
 //!   start with the menu of the party or of a channel open, with the card
 //!   of a member, or with one of the small dialogs: a new voice room, a new text channel, a new name for a room,
 //!   the join code the menu creates, the question before a kick.
+//! - `--open join`: start with the join dialog open and its field empty,
+//!   as the button of Home's "Add a party" opens it (with `--view home`).
 //! - `--open diagnostics|share-diagnostics|overlay`: start with the
 //!   diagnostics on show, on the numbers of a made-up evening: the card
 //!   of the stream the user watches (ivan's screen), the card of the
@@ -601,6 +603,8 @@ fn open_at_start(model: &ShellModel, what: &str) {
             ROOM_LATE_NIGHT,
         ))),
         "kick" => model.dispatch(Command::Admin(AdminCommand::KickMember(UserId(5)))),
+        // The join dialog as Home's button opens it: its field empty.
+        "join" => model.dispatch(Command::JoinWithCode),
         "crop" => {
             model.dispatch(Command::ChangePicture);
             model.crop_zoom_signal().set(160);
@@ -657,7 +661,7 @@ fn open_at_start(model: &ShellModel, what: &str) {
             }
         }
         other => usage(&format!(
-            "unknown --open {other}: use party-menu, channel-menu, profile, create-room, create-channel, rename, join-code-ask, join-code, kick, crop, phrase, qr, list, pick-holder, pick-roles, nickname, message-menu, pinned, search, reply, diagnostics, share-diagnostics, overlay or key-<name>"
+            "unknown --open {other}: use party-menu, channel-menu, profile, create-room, create-channel, rename, join-code-ask, join-code, kick, join, crop, phrase, qr, list, pick-holder, pick-roles, nickname, message-menu, pinned, search, reply, diagnostics, share-diagnostics, overlay or key-<name>"
         )),
     }
 }

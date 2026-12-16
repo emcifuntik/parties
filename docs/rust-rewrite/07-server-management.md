@@ -30,7 +30,7 @@ sequenceDiagram
 
     Op->>S: writes the public address into server.toml, starts for the first time
     S->>Op: prints a join code (console, first-join-code.txt)
-    Op->>C: pastes the code into "Add a party"
+    Op->>C: pastes the code into "Join a party" (Home, "Join with a code")
     Note over C: The code carries the address and the server key, so first contact is pinned
     C->>S: connect, authenticate with the secret of the code
     S->>C: you are the owner

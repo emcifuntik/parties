@@ -571,7 +571,7 @@ fn a_connect_that_failed_leaves_the_party_to_be_asked_about_again() {
 }
 
 #[test]
-fn a_new_dialog_starts_without_a_line_and_with_the_code_of_home() {
+fn a_new_dialog_starts_empty_and_without_a_line() {
     let text = night();
     let (mut view, sources) = dialog_with(&text);
     turn(&mut view);
@@ -582,26 +582,18 @@ fn a_new_dialog_starts_without_a_line_and_with_the_code_of_home() {
         Looked::Found(answer("Night Shift", 12, false, true)),
     );
     assert!(view.join_line.is_some());
-    // The dialog is opened again, from Home's code field this time: what
-    // the code holds is on show at once, before any turn asked anybody.
-    let second = other();
-    view.home_join_code.clone_from(&second);
+    // The dialog is opened again: its field is empty and its line says
+    // nothing, whatever the last dialog held.
+    go(&mut view, &sources, Command::CancelJoin);
     go(&mut view, &sources, Command::JoinWithCode);
     assert_eq!(view.join_line, None);
     assert_eq!(server(&view), &JoinServer::Unknown);
-    assert_eq!(view.join.as_ref().expect("the dialog").code, second);
-    assert_eq!(
-        holds(&view),
-        &JoinHolds::Party {
-            address: "other.example.org:7800".to_owned(),
-            admits: true,
-        }
-    );
-    // An empty field of Home opens an empty dialog.
-    view.home_join_code.clear();
-    go(&mut view, &sources, Command::JoinWithCode);
+    assert_eq!(view.join.as_ref().expect("the dialog").code, "");
     assert_eq!(holds(&view), &JoinHolds::Nothing);
     assert_eq!(turn(&mut view), None, "the field is empty");
+    // Another code pasted into it is asked about.
+    set(&mut view, &other());
+    assert!(turn(&mut view).is_some());
 }
 
 #[test]

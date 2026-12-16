@@ -1313,9 +1313,10 @@ panel, where a click watches a stream and the header says what is live), with th
 (the stream over the panel, its diagnostics card and bar of controls, the
 people in a strip under it; on fixture data the picture is a still, and fed
 by the engine it is the live picture of the stream, section 6.4).
-Home's two buttons open the "Join a party" dialog over a scrim (one field
-for the join code or its link, the name in the party, the refusal of a
-code), and a key that changed can only be refused, as
+Home's "Join with a code" opens the "Join a party" dialog over a scrim,
+empty and with the caret in its field (the only field a join code or its
+link is pasted into; the name in the party, the refusal of a code; the
+dialog is as high as what it shows), and a key that changed can only be refused, as
 [04](04-connection-security.md) section 4 asks, unless a join code the user
 pasted names the new key and the user trusts it. The switcher in the title bar moves
 between Home, Settings and the party. The settings of a party (2026-11-14)
@@ -1615,7 +1616,11 @@ has four parts, three of them pure:
   with already: JPEG, or PNG when the picture has transparency and fits.
 - **The join dialog has one field** (owner's decision of 2026-12-16,
   [12](12-decisions.md) D-34): a join code, or the link that spells the
-  same. There is no way to add a party by its address. What the text holds
+  same. It is the only field of the window a code is pasted into: Home's
+  "Add a party" has a button, "Join with a code", that opens the dialog
+  empty with the caret in the field, and a link from outside (the command
+  line, a second instance) opens it with the link in the field. There is
+  no way to add a party by its address. What the text holds
   is read from the text alone, at every keystroke, and shown before
   anything is sent: where the code leads, that a server with another key
   is refused, whether the code admits, or what is wrong with it (a typing

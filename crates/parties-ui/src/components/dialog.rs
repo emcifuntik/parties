@@ -7,10 +7,16 @@
 //! party's key that follows it, a dialog about a key, the picture being
 //! adjusted, the share dialog, the camera menu, or one of the small dialogs
 //! of a party.
+//!
+//! As the join dialog opens, the caret goes into its field: a join code on
+//! the clipboard is one paste away.
+
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use lurq::{
     app::{component::Component, ctx::Ctx, events::MouseEvent},
     components::{Rect, Stack},
+    core::ElementRef,
     node::Element,
 };
 
@@ -31,13 +37,23 @@ const LIFT: f32 = 20.0;
 /// The layer over the window while a dialog is open. The shell mounts it;
 /// it follows the dialog's state itself, so that typing in a dialog redraws
 /// the dialog and not the window.
-pub(crate) struct DialogLayer;
+pub(crate) struct DialogLayer {
+    /// The text input of the join dialog's code.
+    join_code: ElementRef,
+    /// The join dialog was open at the last render: the focus is given
+    /// once as it opens, not on every keystroke, which would take it from
+    /// the field of the name.
+    join_open: AtomicBool,
+}
 
 impl Component for DialogLayer {
     type Props = ShellModel;
 
     fn create(_ctx: &mut Ctx) -> Self {
-        Self
+        Self {
+            join_code: ElementRef::new(),
+            join_open: AtomicBool::new(false),
+        }
     }
 
     fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
@@ -45,13 +61,18 @@ impl Component for DialogLayer {
         let model = ctx.props::<ShellModel>().clone();
         let window = ctx.window();
         let window = (window.logical_width(), window.logical_height());
-        if let Some(dialog) = model.join_dialog() {
+        let join = model.join_dialog();
+        let opens = !self.join_open.swap(join.is_some(), Ordering::Relaxed);
+        if let Some(dialog) = join {
+            if opens {
+                ctx.focus(&self.join_code);
+            }
             layer(
                 &tokens,
                 &model,
                 window,
                 ("join-dialog", join_dialog::size(&dialog)),
-                join_dialog::content(&tokens, &model, &dialog),
+                join_dialog::content(&tokens, &model, &dialog, &self.join_code),
                 Command::CancelJoin,
             )
         } else if let Some(trust) = model.trust() {
@@ -128,7 +149,10 @@ fn layer(
 ) -> Stack {
     let (width, height) = size;
     let x = ((window.0 - width) / 2.0).max(0.0);
-    let y = ((window.1 - height) / 2.0 - LIFT).max(TITLE_BAR_HEIGHT);
+    // On whole pixels: a dialog as high as its content may be odd.
+    let y = ((window.1 - height) / 2.0 - LIFT)
+        .round()
+        .max(TITLE_BAR_HEIGHT);
     Stack::new()
         .id("dialog-layer")
         .absolute(0.0, 0.0, FILL, FILL)

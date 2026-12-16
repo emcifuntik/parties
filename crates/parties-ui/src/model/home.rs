@@ -9,8 +9,6 @@ use super::{Avatar, PartyIcon, PartyId};
 pub struct Home {
     pub parties: Vec<PartyCard>,
     pub identity: IdentityCard,
-    /// The text in the join code field: a join code, or its link.
-    pub join_code: String,
 }
 
 /// One row of "Your parties".

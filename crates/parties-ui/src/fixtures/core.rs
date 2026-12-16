@@ -499,19 +499,15 @@ impl FixtureCore {
             Command::PickMention(place) => chat::pick_mention(state, place),
             Command::CloseMentions => chat::close_mentions(state),
             Command::RetryParty(party) => retry_party(state, party),
-            Command::JoinWithCode => {
-                let code = state.home.join_code.clone();
-                open_join(state, code);
-            }
+            Command::JoinWithCode => open_join(state),
             Command::CancelJoin => state.join = None,
             Command::ContinueJoin => continue_join(state),
             Command::TrustParty => {
                 // The party is trusted: the client enters it.
-                if state.trust.take().is_some() {
-                    state.home.join_code.clear();
-                    if let Some(party) = state.switcher.connected {
-                        state.switcher.view = View::Party(party);
-                    }
+                if state.trust.take().is_some()
+                    && let Some(party) = state.switcher.connected
+                {
+                    state.switcher.view = View::Party(party);
                 }
             }
             Command::CancelTrust => state.trust = None,
@@ -1201,11 +1197,13 @@ pub(super) fn holds(text: &str) -> JoinHolds {
     }
 }
 
-fn open_join(state: &mut ShellState, code: String) {
+/// Opens the join dialog with its field empty: Home has no field of its
+/// own, the code is pasted into the dialog's.
+fn open_join(state: &mut ShellState) {
     state.join = Some(JoinDialog {
-        holds: holds(&code),
+        holds: JoinHolds::Nothing,
         server: JoinServer::Unknown,
-        code,
+        code: String::new(),
         name: state.me.name.clone(),
         error: None,
     });
@@ -1226,7 +1224,6 @@ fn continue_join(state: &mut ShellState) {
         dialog.error = Some("This code was already used or has expired.".to_owned());
     } else {
         state.join = None;
-        state.home.join_code.clear();
         if let Some(party) = state.switcher.connected {
             state.switcher.view = View::Party(party);
         }

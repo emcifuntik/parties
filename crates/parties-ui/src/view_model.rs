@@ -46,7 +46,6 @@ struct Signals {
     onboarding_phrase: Signal<String>,
     home_parties: Signal<Vec<PartyCard>>,
     identity: Signal<IdentityCard>,
-    join_code: Signal<String>,
     /// The join dialog; its three texts are stale here, their inputs own
     /// them.
     join: Signal<Option<JoinDialog>>,
@@ -468,7 +467,6 @@ impl ShellModel {
             onboarding: Signal::new(state.onboarding),
             home_parties: Signal::new(state.home.parties),
             identity: Signal::new(state.home.identity),
-            join_code: Signal::new(state.home.join_code),
             dialog_code: Signal::new(
                 state
                     .join
@@ -623,7 +621,6 @@ impl ShellModel {
             home: Home {
                 parties: signals.home_parties.get_untracked(),
                 identity: signals.identity.get_untracked(),
-                join_code: signals.join_code.get_untracked(),
             },
             join: signals.join.get_untracked().map(|stored| {
                 Self::dialog_with(
@@ -748,7 +745,6 @@ impl ShellModel {
         set_if_changed(&signals.onboarding, state.onboarding);
         set_if_changed(&signals.home_parties, state.home.parties);
         set_if_changed(&signals.identity, state.home.identity);
-        set_if_changed(&signals.join_code, state.home.join_code);
         if let Some(dialog) = &state.join {
             set_if_changed(&signals.dialog_code, dialog.code.clone());
             set_if_changed(&signals.dialog_name, dialog.name.clone());
@@ -1482,11 +1478,6 @@ impl ShellModel {
         self.inner.signals.dialog_name.clone()
     }
 
-    /// The join code on Home. The text input edits it in place.
-    pub fn join_code_signal(&self) -> Signal<String> {
-        self.inner.signals.join_code.clone()
-    }
-
     /// The member search text. The text input edits it in place.
     pub fn member_search_signal(&self) -> Signal<String> {
         self.inner.signals.member_search.clone()
@@ -1595,11 +1586,6 @@ impl ShellModel {
             let kept = phrase_of(&base.onboarding).as_ref() == Some(&phrase);
             set_unless_kept(&signals.onboarding_phrase, phrase, kept);
         }
-        set_unless_kept(
-            &signals.join_code,
-            state.home.join_code.clone(),
-            state.home.join_code == base.home.join_code,
-        );
         if let Some(dialog) = &state.join {
             let before = base.join.as_ref();
             set_unless_kept(

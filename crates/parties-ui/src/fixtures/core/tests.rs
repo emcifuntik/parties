@@ -193,12 +193,11 @@ fn retrying_only_changes_a_party_that_is_offline() {
 }
 
 #[test]
-fn the_join_dialog_opens_with_the_code_from_home_and_closes_on_cancel() {
+fn the_join_dialog_opens_empty_and_closes_on_cancel() {
     use crate::fixtures::FIXTURE_JOIN_CODE;
     use crate::model::JoinHolds;
 
     let (mut core, mut state) = fixture();
-    state.home.join_code = FIXTURE_JOIN_CODE.to_owned();
     let mut before = state.clone();
 
     // The clipboard belongs to the shell; the window only says it was done.
@@ -208,31 +207,21 @@ fn the_join_dialog_opens_with_the_code_from_home_and_closes_on_cancel() {
     before.toasts.clone_from(&state.toasts);
     assert_eq!(state, before);
 
+    // Home has no field of its own: the dialog opens empty, for the code
+    // to be pasted into its one field.
     core.handle(&mut state, Command::JoinWithCode);
     let dialog = state.join.clone().expect("the dialog is open");
-    assert_eq!(dialog.code, FIXTURE_JOIN_CODE);
+    assert_eq!(
+        (dialog.code.as_str(), &dialog.holds),
+        ("", &JoinHolds::Nothing)
+    );
     assert_eq!(dialog.name, state.me.name);
     assert_eq!(dialog.error, None);
-    // What the code holds is on show as the dialog opens.
-    assert_eq!(
-        dialog.holds,
-        JoinHolds::Party {
-            address: "night.example.org:7800".to_owned(),
-            admits: true,
-        }
-    );
 
+    // Cancel drops what was pasted and leaves everything as it was.
+    state.join.as_mut().expect("still open").code = FIXTURE_JOIN_CODE.to_owned();
     core.handle(&mut state, Command::CancelJoin);
     assert_eq!(state, before, "cancel leaves everything as it was");
-
-    // With nothing in Home's field the dialog opens empty.
-    state.home.join_code.clear();
-    core.handle(&mut state, Command::JoinWithCode);
-    let dialog = state.join.clone().expect("the dialog is open");
-    assert_eq!(
-        (dialog.code.as_str(), dialog.holds),
-        ("", JoinHolds::Nothing)
-    );
 }
 
 #[test]
@@ -246,8 +235,8 @@ fn continuing_refuses_what_is_no_code_and_a_used_code_and_enters_with_a_good_one
     state.switcher.view = View::Home;
     let error = |state: &ShellState| state.join.as_ref().and_then(|dialog| dialog.error.clone());
 
-    state.home.join_code = "FRE0g".to_owned();
     core.handle(&mut state, Command::JoinWithCode);
+    state.join.as_mut().expect("open").code = "FRE0g".to_owned();
     core.handle(&mut state, Command::ContinueJoin);
     assert_eq!(
         error(&state).as_deref(),
@@ -291,7 +280,6 @@ fn continuing_refuses_what_is_no_code_and_a_used_code_and_enters_with_a_good_one
     core.handle(&mut state, Command::ContinueJoin);
     assert_eq!(state.join, None);
     assert_eq!(state.trust, None);
-    assert_eq!(state.home.join_code, "");
     assert_eq!(state.switcher.view, View::Party(NIGHT_SHIFT));
 
     // The check of a key is for a saved party the client has no key for:

@@ -47,10 +47,11 @@ use super::view::{Owned, ViewState};
 use crate::commands::Command;
 use crate::model::{
     AdminChannel, AppSwitch, CenterView, ChannelId, CodecChoice, Confirm, ConfirmAction,
-    CreateChannel, CreateIdentity, HotkeyClash, InputMode, JoinDialog, JoinServer, KeyDialog,
-    KeyHome, KeyProblem, ListField, NewJoinCode, Nickname, NicknameOf, Onboarding, PHRASE_WORDS,
-    PartyId, PartySettingsPage, PictureCrop, Presence, Prompt, RenameChannel, RestoreIdentity,
-    RestoreMethod, RoleId, RoomId, SettingsPage, TrustDialog, TrustKind, View, VoiceBlockMenu,
+    CreateChannel, CreateIdentity, HotkeyClash, InputMode, JoinDialog, JoinHolds, JoinServer,
+    KeyDialog, KeyHome, KeyProblem, ListField, NewJoinCode, Nickname, NicknameOf, Onboarding,
+    PHRASE_WORDS, PartyId, PartySettingsPage, PictureCrop, Presence, Prompt, RenameChannel,
+    RestoreIdentity, RestoreMethod, RoleId, RoomId, SettingsPage, TrustDialog, TrustKind, View,
+    VoiceBlockMenu,
 };
 
 /// The first step of the first run. The key lives on this device: the
@@ -376,14 +377,16 @@ fn connect(view: &mut ViewState, sources: &Sources, party: u64) -> Vec<Effect> {
     vec![Effect::Connect { party }]
 }
 
-fn open_join(view: &mut ViewState, sources: &Sources, code: String) {
+/// Opens the join dialog with its field empty: Home has no field of its
+/// own, the code is pasted into the dialog's.
+fn open_join(view: &mut ViewState, sources: &Sources) {
     view.join_line = None;
     // A new dialog asks anew, also about a code the last one held.
     view.join_asks = view.join_asks.wrapping_add(1);
     view.join = Some(JoinDialog {
-        holds: target::holds(&code),
+        holds: JoinHolds::Nothing,
         server: JoinServer::Unknown,
-        code,
+        code: String::new(),
         name: sources.client.settings.account.display_name.clone(),
         error: None,
     });
@@ -1678,8 +1681,7 @@ pub fn route(
             Vec::new()
         }
         Command::JoinWithCode => {
-            let code = view.home_join_code.clone();
-            open_join(view, sources, code);
+            open_join(view, sources);
             Vec::new()
         }
         Command::CancelJoin => {

@@ -228,19 +228,17 @@ fn night_code() -> String {
 fn the_join_dialog_takes_one_code_and_joins_with_it_alone() {
     let sources = sources(vec![]);
     let mut view = ViewState::new(true, "Mila");
-    // Home's field holds the start of a code.
-    view.home_join_code = "FRE0g".to_owned();
+    // Home has no field of its own: the dialog opens empty.
     go(&mut view, &sources, Command::JoinWithCode);
     let dialog = view.join.clone().expect("the dialog is open");
-    assert_eq!(
-        (dialog.code.as_str(), dialog.name.as_str()),
-        ("FRE0g", "Mila")
-    );
-    assert_eq!(dialog.holds, JoinHolds::Unfinished);
+    assert_eq!((dialog.code.as_str(), dialog.name.as_str()), ("", "Mila"));
+    assert_eq!(dialog.holds, JoinHolds::Nothing);
 
     // Less than a code joins nothing, and so does what is none: what is
     // wrong stands under the field, and nothing is sent.
+    view.join.as_mut().unwrap().code = "FRE0g".to_owned();
     assert!(go(&mut view, &sources, Command::ContinueJoin).is_empty());
+    assert_eq!(view.join.as_ref().unwrap().holds, JoinHolds::Unfinished);
     assert!(!view.joining);
     let other_start = format!("Q{}", &night_code()[1..]);
     for (text, said) in [
@@ -322,8 +320,8 @@ fn a_name_for_this_party_only_goes_with_the_join() {
 fn joining() -> (ViewState, Sources) {
     let sources = sources(vec![]);
     let mut view = ViewState::new(true, "Mila");
-    view.home_join_code = night_code();
     go(&mut view, &sources, Command::JoinWithCode);
+    view.join.as_mut().unwrap().code = night_code();
     assert_eq!(go(&mut view, &sources, Command::ContinueJoin).len(), 1);
     (view, sources)
 }
@@ -354,7 +352,6 @@ fn a_join_code_leads_into_its_party_without_a_question_about_the_key() {
     assert_eq!(view.trust, None);
     assert_eq!(view.view, View::Party(PartyId(1)));
     assert_eq!(view.front, Some(1));
-    assert_eq!(view.home_join_code, "");
     assert_eq!(view.join, None);
 }
 
@@ -550,8 +547,9 @@ fn a_code_the_party_refuses_is_said_in_the_dialog() {
     // A code that only says where the party is, at a party that asks new
     // people for a join code: the refusal says what is missing.
     let mut view = ViewState::new(true, "Mila");
-    view.home_join_code = join_code(None).to_code().as_str().to_owned();
     go(&mut view, &sources, Command::JoinWithCode);
+    view.join.as_mut().unwrap().code = join_code(None).to_code().as_str().to_owned();
+    assert_eq!(go(&mut view, &sources, Command::ContinueJoin).len(), 1);
     assert_eq!(
         view.join.as_ref().unwrap().holds,
         JoinHolds::Party {
@@ -559,7 +557,6 @@ fn a_code_the_party_refuses_is_said_in_the_dialog() {
             admits: false,
         }
     );
-    assert_eq!(go(&mut view, &sources, Command::ContinueJoin).len(), 1);
     settle(
         &mut view,
         &sources,
@@ -2996,7 +2993,6 @@ fn a_missing_key_takes_its_phrase_and_another_identity_asks_first() {
 fn what_the_user_typed_is_taken_and_what_routing_changed_is_kept() {
     let sources = one_party();
     let mut view = on_party();
-    view.home_join_code = "K7QMD4XR2P".to_owned();
     let mut seen = Owned::of(&project(&sources, &view, NOW));
 
     // The user types into the composer and the search field.
@@ -3012,13 +3008,10 @@ fn what_the_user_typed_is_taken_and_what_routing_changed_is_kept() {
 
     // Routing clears a field; the window has not been given the state yet.
     // The old text of the field does not come back.
-    view.home_join_code.clear();
+    view.member_search.clear();
     view.draft.clear();
     view.absorb(&mut seen, now.clone());
-    assert_eq!(
-        (view.home_join_code.as_str(), view.draft.as_str()),
-        ("", "")
-    );
+    assert_eq!((view.member_search.as_str(), view.draft.as_str()), ("", ""));
 
     // The user typed on in the meantime: what they typed stands.
     let mut later = now.clone();

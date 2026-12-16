@@ -256,7 +256,6 @@ fn join_dialog(view: &mut ViewState, sources: &Sources) -> JoinDialog {
 fn enter(view: &mut ViewState, party: Option<u64>) {
     view.join = None;
     view.trust = None;
-    view.home_join_code.clear();
     if let Some(party) = party {
         view.connecting.remove(&party);
         view.unreachable.remove(&party);

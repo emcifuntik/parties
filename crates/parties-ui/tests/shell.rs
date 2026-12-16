@@ -380,20 +380,24 @@ fn home_sits_where_the_design_draws_it() {
 
     // The page is 1136 px wide and centred; the cards start 170 px under the
     // title bar.
-    assert_eq!(shell.bounds("home-parties"), (152.0, 222.0, 744.0, 450.0));
+    // The two cards beside the list are as high as what they hold, and
+    // together as high as the four rows of the list.
+    assert_eq!(shell.bounds("home-parties"), (152.0, 222.0, 744.0, 380.0));
     assert_eq!(shell.bounds("home-identity"), (908.0, 222.0, 380.0, 206.0));
-    assert_eq!(shell.bounds("home-add"), (908.0, 440.0, 380.0, 232.0));
+    assert_eq!(shell.bounds("home-add"), (908.0, 440.0, 380.0, 162.0));
     let (x, _, _, _) = shell.bounds("home-title");
     assert_eq!(x, 156.0);
-    // "Add a party" has one field and one way in: a join code holds the
-    // party's address, so there is no "Add by address" beside it. The
-    // button is as wide as the field.
-    assert!(shell.exists("home-join-code"));
+    // "Add a party" has one way in and no field: its button opens the join
+    // dialog, whose field is the only one a code is pasted into. A join
+    // code holds the party's address, so there is no "Add by address"
+    // beside it. The button spans the card inside its padding and ends at
+    // it.
     assert!(shell.exists("home-join"));
+    assert!(!shell.exists("home-join-code"));
     assert!(!shell.exists("home-add-by-address"));
-    let (field_x, _, field_width, _) = shell.bounds("home-join-code");
-    let (button_x, _, button_width, _) = shell.bounds("home-join");
-    assert_eq!((button_x, button_width), (field_x, field_width));
+    let (button_x, button_y, button_width, button_height) = shell.bounds("home-join");
+    assert_eq!((button_x, button_width), (928.0, 340.0));
+    assert_eq!(button_y + button_height, 440.0 + 162.0 - 20.0);
 
     assert_eq!(shell.text("home-online"), "2 of 4 online");
     assert_eq!(shell.text("home-fingerprint"), "5E:7A:91:C2:4D:3F:08:B1");
@@ -527,7 +531,7 @@ impl lurq::app::ClipboardReader for Clipboard {
 }
 
 #[test]
-fn a_join_code_is_pasted_into_both_of_its_fields() {
+fn a_join_code_is_pasted_into_the_dialog_that_home_opens() {
     // The paste a shortcut (Ctrl+V, Shift+Insert) makes, from the
     // clipboard the test installs.
     let mut shell = Harness::home();
@@ -536,53 +540,66 @@ fn a_join_code_is_pasted_into_both_of_its_fields() {
         .set_clipboard_reader(Some(std::sync::Arc::new(Clipboard(
             fixtures::FIXTURE_JOIN_CODE,
         ))));
-    shell.click("home-join-code");
-    assert!(shell.tree.paste_from_os_clipboard(false));
-    shell.pass();
-    assert_eq!(
-        shell.model.join_code_signal().get(),
-        fixtures::FIXTURE_JOIN_CODE
-    );
-
-    shell.model.join_code_signal().set(String::new());
-    shell.pass();
     shell.click("home-join");
     assert!(shell.exists("join-dialog"));
-    shell.click("join-code");
+    assert_eq!(shell.model.join_code_dialog_signal().get(), "");
+    // The caret is in the dialog's field as it opens: the code is pasted
+    // without a click into the field first.
+    assert_eq!(focused(&shell).as_deref(), Some("join-code-input"));
+    // And the caret is drawn there.
+    assert!(caret_in(&mut shell, "join-code"), "no caret in the code");
     assert!(shell.tree.paste_from_os_clipboard(false));
     shell.pass();
     assert_eq!(
         shell.model.join_code_dialog_signal().get(),
         fixtures::FIXTURE_JOIN_CODE
     );
+
+    // Typing in the field of the name keeps the caret there: the focus
+    // is given as the dialog opens, not on every change.
+    shell.click("join-name");
+    shell.model.join_name_signal().set("Night Owl".to_owned());
+    shell.pass();
+    assert_eq!(focused(&shell).as_deref(), Some("join-name-input"));
+    assert!(caret_in(&mut shell, "join-name"));
+    assert!(!caret_in(&mut shell, "join-code"));
+}
+
+/// Whether a caret, a line one pixel wide, is drawn inside the element
+/// with `id`.
+fn caret_in(shell: &mut Harness, id: &str) -> bool {
+    let (x, y, width, height) = shell.bounds(id);
+    shell.tree.painted_quads().iter().any(|quad| {
+        matches!(quad.content, lurq::layout::quad::QuadContent::Rect { .. })
+            && quad.width == 1.0
+            && quad.x > x
+            && quad.x < x + width
+            && quad.y > y
+            && quad.y + quad.height < y + height
+    })
+}
+
+/// The id of the element that has the keyboard focus.
+fn focused(shell: &Harness) -> Option<String> {
+    shell
+        .tree
+        .focused_element()
+        .and_then(|element| element.id().map(str::to_owned))
 }
 
 #[test]
 fn joining_with_a_code_goes_through_the_dialog_and_into_the_party() {
     let mut shell = Harness::home();
     assert!(!shell.exists("join-dialog"));
+    shell.click("home-join");
+    assert!(shell.exists("join-dialog"));
     // As a message wrapped it: white space is no part of a code.
     let (first, second) = fixtures::FIXTURE_JOIN_CODE.split_at(30);
     let typed = format!("{first}\n{second}");
-    shell.model.join_code_signal().set(typed.clone());
+    shell.model.join_code_dialog_signal().set(typed.clone());
     shell.pass();
-
-    shell.click("home-join");
     let dialog = shell.model.snapshot().join.expect("the dialog is open");
     assert_eq!(dialog.code, typed);
-    assert!(shell.exists("join-dialog"));
-    // What the code holds is on show before anything is asked of anyone:
-    // where it leads, and that a server with another key is refused.
-    assert_eq!(
-        shell.text("join-leads"),
-        "Leads to the party at night.example.org:7800"
-    );
-    assert_eq!(shell.text("join-key"), JoinHolds::KEY_LINE);
-
-    assert_eq!(
-        shell.text("join-key"),
-        "The code names the party's key: a server with another key is refused."
-    );
 
     // "Join" takes the code and enters the party. The code names the
     // party's key: no key is shown for the user to compare.
@@ -591,7 +608,6 @@ fn joining_with_a_code_goes_through_the_dialog_and_into_the_party() {
     assert!(!shell.exists("trust-dialog"));
     let state = shell.model.snapshot();
     assert_eq!(state.trust, None);
-    assert_eq!(state.home.join_code, "");
     assert_eq!(state.switcher.view, View::Party(NIGHT_SHIFT));
 }
 
@@ -1627,7 +1643,8 @@ fn the_tile_of_a_stream_with_sound_says_so() {
 fn the_join_dialog_sits_in_the_middle_over_a_scrim() {
     let mut shell = Harness::join();
 
-    // 500 x 486, centred across the window and 20 px above its middle.
+    // 500 wide and as high as what it shows, centred across the window
+    // and 20 px above its middle.
     assert_eq!(shell.bounds("join-dialog"), JOIN_DIALOG);
     // The scrim that closes the dialog starts under the title bar, which
     // stays in reach.
@@ -1637,12 +1654,12 @@ fn the_join_dialog_sits_in_the_middle_over_a_scrim() {
 
     // One field for the code, as wide as the dialog inside its padding,
     // and none for an address: the code holds it.
-    assert_eq!(shell.bounds("join-code"), (494.0, 299.0, 452.0, 40.0));
+    assert_eq!(shell.bounds("join-code"), (494.0, 337.0, 452.0, 40.0));
     assert!(!shell.exists("join-address"));
     assert!(shell.exists("join-name"));
     let (_, name_y, name_width, _) = shell.bounds("join-name");
     assert_eq!(name_width, 452.0);
-    assert!(name_y > 299.0 + 40.0);
+    assert!(name_y > 337.0 + 40.0);
 
     // What the code holds, and under it what the party answered: its
     // name, once it did.
@@ -1658,7 +1675,7 @@ fn the_join_dialog_sits_in_the_middle_over_a_scrim() {
     let (_, leads_y, _, _) = shell.bounds("join-leads");
     let (_, key_y, _, _) = shell.bounds("join-key");
     let (_, server_y, _, _) = shell.bounds("join-server");
-    assert!(leads_y > 339.0 && key_y > leads_y && server_y > key_y);
+    assert!(leads_y > 377.0 && key_y > leads_y && server_y > key_y);
     for absent in [
         "join-hint",
         "join-invalid",
@@ -1674,11 +1691,124 @@ fn the_join_dialog_sits_in_the_middle_over_a_scrim() {
     assert_eq!(continue_y + continue_height, y + height - 24.0);
 }
 
-/// Where the join dialog stands, whatever it says.
-const JOIN_DIALOG: (f32, f32, f32, f32) = (470.0, 187.0, 500.0, 486.0);
+/// Where the join dialog of the design stands: a whole code, and the
+/// party's answer.
+const JOIN_DIALOG: (f32, f32, f32, f32) = (470.0, 225.0, 500.0, 410.0);
+
+/// The padding of the join dialog, and the spaces of its column: between
+/// the field of the code and what it holds, above the line of the party
+/// and above a refusal, from the last of those to the field of the name
+/// (a space, the label and a space), from that field to the line about
+/// codes, and from it to the buttons.
+const JOIN_PADDING: f32 = 24.0;
+const JOIN_GAPS: [f32; 6] = [10.0, 8.0, 36.0, 18.0, 20.0, JOIN_PADDING];
+
+/// Checks that the join dialog in `shell` is as high as what it shows: it
+/// is centred as the layer puts a dialog, every part of it lies inside it,
+/// and from the field of the code down each part follows the one above it
+/// after the space the design gives them, with nothing kept for a part
+/// that is not there. Returns the dialog's height.
+fn join_dialog_fits(shell: &mut Harness) -> f32 {
+    let (x, y, width, height) = shell.bounds("join-dialog");
+    assert_eq!(width, 500.0);
+    assert_eq!(x, (1440.0 - width) / 2.0);
+    assert_eq!(y, ((900.0 - height) / 2.0 - 20.0).round());
+
+    // The parts from top to bottom, with the space above each.
+    let mut parts = vec![("join-code", 0.0), ("join-holds", JOIN_GAPS[0])];
+    if shell.exists("join-server") {
+        parts.push(("join-server", JOIN_GAPS[1]));
+    }
+    if shell.exists("join-error") {
+        parts.push(("join-error", JOIN_GAPS[1]));
+    }
+    parts.extend([
+        ("join-name", JOIN_GAPS[2]),
+        ("join-no-code", JOIN_GAPS[3]),
+        ("join-continue", JOIN_GAPS[4]),
+    ]);
+    let mut above: Option<(&str, f32)> = None;
+    for (id, gap) in parts {
+        let (part_x, part_y, part_width, part_height) = shell.bounds(id);
+        // Nothing is cut off by the dialog's edge.
+        assert!(
+            part_x >= x + JOIN_PADDING - 0.5
+                && part_x + part_width <= x + width - JOIN_PADDING + 0.5
+                && part_y + part_height <= y + height - JOIN_PADDING + 0.5,
+            "{id} at {:?} is not inside the dialog at {:?}",
+            (part_x, part_y, part_width, part_height),
+            (x, y, width, height)
+        );
+        if let Some((above_id, bottom)) = above {
+            // The line of the party is a line of text in a row of its
+            // height, which it may sit half a pixel inside.
+            assert!(
+                (part_y - bottom - gap).abs() <= 0.5,
+                "{id} starts {} under {above_id}, not {gap}",
+                part_y - bottom
+            );
+        }
+        above = Some((id, part_y + part_height));
+    }
+    // The buttons end at the padding: nothing under them.
+    let (_, bottom) = above.expect("the buttons");
+    assert_eq!(bottom, y + height - JOIN_GAPS[5]);
+
+    // What the code holds ends with its last line: the column keeps no
+    // room for a line that is not there.
+    let (_, holds_y, _, holds_height) = shell.bounds("join-holds");
+    let last = ["join-hint", "join-invalid", "join-address-only", "join-key"]
+        .into_iter()
+        .find(|id| shell.exists(id))
+        .expect("a line of what the code holds");
+    let (_, last_y, _, last_height) = shell.bounds(last);
+    assert!(
+        last_y + last_height <= holds_y + holds_height + 0.5,
+        "{last} is cut off"
+    );
+    if last != "join-invalid" {
+        // A typing mistake may take one line of the two kept for it.
+        assert!(
+            holds_y + holds_height - (last_y + last_height) <= 1.0,
+            "{} px are kept under {last}",
+            holds_y + holds_height - (last_y + last_height)
+        );
+    }
+    height
+}
 
 #[test]
-fn the_dialog_says_what_its_text_holds_and_keeps_its_size() {
+fn the_join_dialog_is_as_high_as_what_it_shows() {
+    // The field empty, as Home's button opens it: the hint under it and
+    // nothing else.
+    let mut shell = Harness::home();
+    shell.click("home-join");
+    assert!(shell.exists("join-hint"));
+    assert!(!shell.exists("join-server") && !shell.exists("join-error"));
+    let empty = join_dialog_fits(&mut shell);
+    assert_eq!(empty, 369.0);
+
+    // Nothing pasted and "Join": the refusal stands under the hint.
+    shell.click("join-continue");
+    assert!(shell.exists("join-error"));
+    let refused = join_dialog_fits(&mut shell);
+    assert_eq!(refused, empty + 8.0 + 34.0);
+
+    // A whole code and the party's answer, as the design draws it.
+    let mut shell = Harness::join();
+    assert!(shell.exists("join-server") && !shell.exists("join-error"));
+    assert_eq!(join_dialog_fits(&mut shell), JOIN_DIALOG.3);
+
+    // A whole code the party refused: its answer and the refusal.
+    let mut state = fixtures::glass_join(&Pictures::none());
+    state.join.as_mut().expect("the dialog").error =
+        Some("This code was already used or has expired.".to_owned());
+    let mut shell = Harness::with(state);
+    assert_eq!(join_dialog_fits(&mut shell), JOIN_DIALOG.3 + 8.0 + 34.0);
+}
+
+#[test]
+fn the_dialog_says_what_its_text_holds_and_is_as_high_as_that() {
     let with = |holds: JoinHolds, server: JoinServer| {
         let mut state = fixtures::glass_join(&Pictures::none());
         let dialog = state.join.as_mut().expect("the dialog");
@@ -1701,14 +1831,14 @@ fn the_dialog_says_what_its_text_holds_and_keeps_its_size() {
     );
     assert!(!shell.exists("join-server"));
     assert!(!shell.exists("join-leads") && !shell.exists("join-key"));
-    assert_eq!(shell.bounds("join-dialog"), JOIN_DIALOG);
+    assert_eq!(join_dialog_fits(&mut shell), 369.0);
 
     let mut shell = with(JoinHolds::Unfinished, JoinServer::Unknown);
     assert_eq!(
         shell.text("join-hint"),
         "This is not a whole join code yet."
     );
-    assert_eq!(shell.bounds("join-dialog"), JOIN_DIALOG);
+    assert_eq!(join_dialog_fits(&mut shell), 369.0);
 
     // A typing mistake is told under the field, in the place of what the
     // code would hold: nothing was sent, and nothing can be.
@@ -1723,7 +1853,8 @@ fn the_dialog_says_what_its_text_holds_and_keeps_its_size() {
         "This code has a typing mistake. Compare it with the one you were given."
     );
     assert!(!shell.exists("join-leads") && !shell.exists("join-server"));
-    assert_eq!(shell.bounds("join-dialog"), JOIN_DIALOG);
+    // Two lines are kept for what is wrong.
+    assert_eq!(join_dialog_fits(&mut shell), 352.0 + 32.0);
 
     // A code without a secret says so, on the lines under the key line,
     // and all of it stays above the line of the party.
@@ -1751,7 +1882,12 @@ fn the_dialog_says_what_its_text_holds_and_keeps_its_size() {
         "the note ends at {} and the line of the party starts at {server_y}",
         note_y + note_height
     );
-    assert_eq!(shell.bounds("join-dialog"), JOIN_DIALOG);
+    // The two lines of where it leads and the key, the two of the note,
+    // and the line of the party.
+    assert_eq!(
+        join_dialog_fits(&mut shell),
+        352.0 + 2.0 * 17.0 + 32.0 + 8.0 + 16.0
+    );
 }
 
 #[test]
@@ -1801,7 +1937,7 @@ fn the_line_of_the_join_dialog_says_what_the_party_told_and_no_more() {
         line_x + line_width <= JOIN_DIALOG.0 + JOIN_DIALOG.2 - 24.0,
         "the line is {line_width} wide"
     );
-    assert_eq!(shell.bounds("join-dialog"), JOIN_DIALOG);
+    assert_eq!(join_dialog_fits(&mut shell), JOIN_DIALOG.3);
     assert_eq!(
         line(JoinServer::Unreachable),
         "No party with this key answers at this address."

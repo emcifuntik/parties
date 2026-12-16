@@ -203,7 +203,6 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
                 fingerprint: FIXTURE_FINGERPRINT.to_owned(),
                 key: KeyStorage::HardwareKey,
             },
-            join_code: String::new(),
         },
         settings_page: SettingsPage::default(),
         profile: Profile {

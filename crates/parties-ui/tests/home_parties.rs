@@ -120,9 +120,10 @@ fn painted_names(shell: &Harness) -> Vec<(String, bool)> {
 #[test]
 fn the_design_s_four_parties_sit_where_they_sat() {
     let mut shell = home(4, SIZES[0]);
-    assert_eq!(shell.bounds("home-parties"), (152.0, 222.0, 744.0, 450.0));
+    // The four rows and the two cards beside them end on one line.
+    assert_eq!(shell.bounds("home-parties"), (152.0, 222.0, 744.0, 380.0));
     assert_eq!(shell.bounds("home-identity"), (908.0, 222.0, 380.0, 206.0));
-    assert_eq!(shell.bounds("home-add"), (908.0, 440.0, 380.0, 232.0));
+    assert_eq!(shell.bounds("home-add"), (908.0, 440.0, 380.0, 162.0));
     assert_eq!(shell.bounds("party-1"), (160.0, 230.0, 728.0, 136.0));
     assert_eq!(shell.bounds("party-4"), (160.0, 522.0, 728.0, 72.0));
     assert_eq!(rows(&mut shell), [Shown::Whole; 4]);
@@ -204,7 +205,7 @@ fn how_many_rows_show_at_each_size() {
     // At the size of the design the card has room for the lit row of the
     // connected party and six more.
     for (count, whole, card_height) in
-        [(4, 4, 450.0), (7, 7, 608.0), (12, 7, 608.0), (40, 7, 608.0)]
+        [(4, 4, 380.0), (7, 7, 608.0), (12, 7, 608.0), (40, 7, 608.0)]
     {
         let mut shell = home(count, SIZES[0]);
         let rows = rows(&mut shell);
@@ -216,8 +217,9 @@ fn how_many_rows_show_at_each_size() {
         );
         assert_eq!(shell.bounds("home-parties").3, card_height, "{what}");
     }
-    // In the smallest window, four; the card reaches the margin at the
-    // bottom of the window and no further.
+    // In the smallest window, four; the card ends under the fourth row,
+    // with the cards beside it, inside the margin at the bottom of the
+    // window.
     for count in [4, 7, 12, 40] {
         let mut shell = home(count, SIZES[1]);
         let rows = rows(&mut shell);
@@ -227,7 +229,8 @@ fn how_many_rows_show_at_each_size() {
             "{count} parties"
         );
         let card = shell.bounds("home-parties");
-        assert_eq!(bottom(card), WINDOW_MIN_HEIGHT as f32 - PANEL_GAP);
+        assert_eq!(bottom(card), bottom(shell.bounds("home-add")));
+        assert!(bottom(card) <= WINDOW_MIN_HEIGHT as f32 - PANEL_GAP);
     }
 }
 
@@ -255,10 +258,10 @@ fn the_list_scrolls_inside_its_card_and_the_cards_beside_it_stay() {
         let last_row = format!("party-{}", last.0);
         assert_eq!(shown(shell.bounds(&last_row), list), Shown::Hidden);
         // How far the page itself can scroll: by what the two cards
-        // beside the list are higher than the window has room for. At the
-        // size of the design that is nothing.
+        // beside the list are higher than the window has room for. They
+        // fit the smallest window too, so that is nothing.
         let page_room = (bottom(add) + PANEL_GAP - size.1 as f32).max(0.0);
-        assert_eq!(page_room == 0.0, size == SIZES[0], "{what}");
+        assert_eq!(page_room, 0.0, "{what}");
 
         // The wheel turns over the list, one notch at a time, until the
         // last row is in view.

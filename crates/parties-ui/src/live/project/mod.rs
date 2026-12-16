@@ -307,7 +307,6 @@ fn home(sources: &Sources, view: &ViewState, now_ms: i64) -> Home {
                 .as_ref()
                 .map_or(KeyStorage::Device, |identity| identity.storage),
         },
-        join_code: view.home_join_code.clone(),
     }
 }
 

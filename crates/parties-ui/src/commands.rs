@@ -229,9 +229,9 @@ pub enum Command {
     /// Ask before a party is taken off this device's list. The membership
     /// stays: nothing is sent to the party.
     AskForgetParty(PartyId),
-    /// Open the join dialog with the code in Home's join code field. A
-    /// join code names the party's address and key: there is no other way
-    /// to add a party, and none is needed.
+    /// Open the join dialog with its field empty, the only field a join
+    /// code is pasted into. A join code names the party's address and key:
+    /// there is no other way to add a party, and none is needed.
     JoinWithCode,
     /// Close the join dialog without joining.
     CancelJoin,
