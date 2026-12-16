@@ -300,11 +300,9 @@ pub(crate) fn card(
         ),
     };
     if let Some(hint) = hint {
-        head = head.child(Spacer::new().height(4.0)).child(text(
-            TextRole::Detail,
-            tokens.text_muted,
-            hint,
-        ));
+        head = head
+            .child(Spacer::new().height(4.0))
+            .child(text(TextRole::Detail, tokens.text_muted, hint).id(format!("{id}-hint")));
         head_height += 4.0 + CARD_HINT;
     }
     glass(

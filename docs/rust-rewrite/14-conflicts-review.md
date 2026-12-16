@@ -208,28 +208,28 @@ streams. Where one of them conflicts with an older rule, it is listed.
 - **Where:** `crates/parties-ui/src/live/route/mod.rs:68-74` (here), `337-343`, `997-1059`; `live/route/video.rs:391-398`; `crates/parties-core/src/engine.rs:112-124`; `apps/parties-desktop/src/shell.rs:614-643,1224-1225`.
 - **Conflict:** in a room of party A the user clicks party B. The voice block shows "not in a room"; mute, by button, hotkey or tray, sets B's flag while A keeps hearing the user; A's share cannot be stopped and "Leave" does nothing.
 - **Decision:** the voice block, the hotkeys and the tray follow the session that has the microphone, whichever party is in front.
-- **Checked:** here. **State:** open.
+- **Checked:** here. **State:** fixed.
 
 ### C-26. A share ends without a word; a server mute is invisible
 
 - **Where:** `crates/parties-core/src/session/video.rs:2368-2378`; `crates/parties-ui/src/live/text.rs:403-411`; `live/project/party.rs:364-365`; `crates/parties-core/src/voice/gating.rs:53-55`.
 - **Conflict:** a moderator's move, joining voice in a second party, or a deleted room end every share as if the user had left, with no notice. A server-muted user sees the microphone "on".
 - **Decision:** `LeftRoom` says who caused it; a move by somebody else and a deleted room give a notice. The voice block shows the server's mute and deafen, with the button disabled and a line that says so.
-- **Checked:** twice. **State:** open.
+- **Checked:** twice. **State:** fixed.
 
 ### C-27. Notifications, cues and "Do not disturb"
 
 - **Where:** `apps/parties-desktop/src/shell.rs:752-770`; `crates/parties-ui/src/model/settings.rs:341-342`; `live/route/mod.rs:854-869`.
 - **Conflict:** the three switches gate the toast, not the sound their text names; the sound list never opens and the cue volume has no control. "Do not disturb" is sent once to the sessions connected at that moment, not kept, and silences nothing.
 - **Decision:** the switches gate both; cues get a volume and an off; "Do not disturb" is a stored state of the client that silences both and is sent again on connect.
-- **Checked:** twice. **State:** open.
+- **Checked:** twice. **State:** fixed.
 
 ### C-28. A shortcut capture never ends
 
 - **Where:** `apps/parties-desktop/src/hotkeys.rs:596-618`; `crates/parties-ui/src/live/route/mod.rs:1346-1349`.
 - **Conflict:** click a shortcut field, then elsewhere: push to talk and every toggle are dead, and the next key pressed anywhere is saved as that shortcut.
 - **Decision:** a capture ends on a change of page or view, on loss of focus and after ten seconds.
-- **Checked:** twice. **State:** open.
+- **Checked:** twice. **State:** fixed.
 
 ### C-29. A new join code is made twice
 
@@ -256,13 +256,13 @@ streams. Where one of them conflicts with an older rule, it is listed.
 - **Where:** `crates/parties-ui/src/live/route/video.rs:147-195`.
 - **Conflict:** flipping "Share audio by default" during a share without sound puts the computer's sound on air.
 - **Decision:** defaults apply to the next share. A live share is changed by its own controls.
-- **Checked:** twice. **State:** open.
+- **Checked:** twice. **State:** fixed.
 
 ### C-33. The Updates card says "up to date"; there is no updater
 
 - **Where:** `apps/parties-desktop/src/services.rs:254-265`.
 - **Decision:** the card says that updates are not built into this version and shows no controls, until the updater exists.
-- **Checked:** twice. **State:** open.
+- **Checked:** twice. **State:** fixed.
 
 ### C-34. Smaller ones
 
@@ -282,6 +282,8 @@ Each read once by the reviewing pass; all decided as written.
 - A shortcut cannot be unset, and two actions can share a chord.
 - Timeout, move, server deafen, and a ban with a reason or a duration have no control in the window.
 
+Fixed in the client: the popped-out stream stays; the draft, the answer and the mentions are kept per channel, the attached files while the engine keeps the chat open (eight chats); the share grid lists every source and scrolls; frame rates above the limit are marked in their lists and the bitrate says the limit; a shortcut can be unset, and a chord another action has is asked about. The rest is open.
+
 ## 6. The decisions of 2026-12-16 against older rules
 
 ### C-35. Previews show a screen to people who did not choose to watch
@@ -289,7 +291,7 @@ Each read once by the reviewing pass; all decided as written.
 - **Where:** `08-client-design.md:383-387,416-420`; `05-permissions-and-roles.md` §3, §7.2, §7.5; `crates/parties-server/src/gate.rs:249`.
 - **Conflict:** "Watching is the user's choice", and the sharer's list of viewers shows nobody while every member has a picture of the screen each minute. No permission says who "may watch".
 - **Decision:** the audience of a preview is who holds `ViewChannel` and `Connect` on the channel. It is dropped when the stream ends and for a member who loses either. The share dialog and the camera menu say that a still picture is shown to the members of the room's channel.
-- **Checked:** reviewer. **State:** open.
+- **Checked:** reviewer. **State:** open. The line of the share dialog and of the camera menu is built; the audience on the server is not.
 
 ### C-36. Previews and D-35 against "end-to-end encryption can be added later"
 

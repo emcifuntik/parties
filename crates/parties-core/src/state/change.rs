@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use parties_proto::v2;
 
+use crate::LeaveCause;
 use crate::chat::{Chat, ChatMessage, MessageKey};
 use crate::error::RequestError;
 use crate::pictures::PictureHash;
@@ -124,6 +125,25 @@ pub enum Change {
         kind: ShareKind,
         /// Why it ended.
         reason: ShareEnd,
+    },
+    /// The session left its voice room, and why. It comes before the
+    /// [`Change::ShareEnded`] of the shares that ended with the room, in
+    /// the same batch. A leave the session did not ask for may come up to
+    /// [`LEAVE_CAUSE_GRACE`](crate::limits::LEAVE_CAUSE_GRACE) after the
+    /// voice state that said so: the server says whether the room was
+    /// deleted after it.
+    LeftRoom {
+        /// The room the session was in.
+        channel_id: u64,
+        /// Its name when the session left it: a deleted room is gone from
+        /// the state.
+        name: String,
+        /// The room the session went to, when it went to one.
+        to: Option<u64>,
+        /// Who or what caused it.
+        cause: LeaveCause,
+        /// The shares that ended with the room.
+        shares: Vec<ShareKind>,
     },
     /// A session in the user's voice room started or stopped speaking
     /// ([`SessionState::speaking`](crate::SessionState::speaking)). The id

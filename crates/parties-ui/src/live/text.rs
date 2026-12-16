@@ -14,8 +14,8 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use parties_core::video::{Codec, LimitKind, SourceError};
 use parties_core::{
-    ChatError, ConnectError, DisconnectReason, PictureError, RemovalKind, RequestError, ShareEnd,
-    ShareKind as VideoKind, TransferError, VideoError,
+    ChatError, ConnectError, DisconnectReason, LeaveCause, PictureError, RemovalKind, RequestError,
+    ShareEnd, ShareKind as VideoKind, TransferError, VideoError,
 };
 use parties_identity::{Fingerprint, PhraseError};
 use parties_proto::codes::CloseCode;
@@ -395,23 +395,64 @@ pub fn still_cannot_decode(codec: Codec) -> String {
     )
 }
 
-/// The sentences for a share that ended without the user stopping it:
-/// what ended, and why. `None` for a share that ended with the room the
-/// user left: the room going is what they see, and a share that went
-/// with it is no news, least of all a warning after their own "Leave".
-pub fn share_ended_text(kind: VideoKind, reason: &ShareEnd) -> Option<String> {
-    let what = match kind {
+/// What ended of a share, as the first sentence of its notice.
+const fn share_ended(kind: VideoKind) -> &'static str {
+    match kind {
         VideoKind::Screen => "Your screen share ended.",
         VideoKind::Camera => "Your camera was turned off.",
-    };
+    }
+}
+
+/// The sentences for a share that ended without the user stopping it:
+/// what ended, and why. `None` for a share that ended with the room the
+/// user left: the notice of the leave says that ([`left_room_text`]), and
+/// after their own "Leave" a share that went with the room is no news.
+pub fn share_ended_text(kind: VideoKind, reason: &ShareEnd) -> Option<String> {
+    let what = share_ended(kind);
     let why = match reason {
-        ShareEnd::LeftRoom => return None,
+        ShareEnd::LeftRoom(_) => return None,
         ShareEnd::Disconnected => "The connection to the party was lost.",
         ShareEnd::Unpublished => "The party ended it.",
         ShareEnd::Source(error) => source_error_text(error),
         ShareEnd::Limit(limit) => limit_text(*limit),
     };
     Some(format!("{what} {why}"))
+}
+
+/// The notice for a leave of the user's voice room they did not make in
+/// this party: who or what took them out, and the shares that ended with
+/// it. `room` is the room left, `to` the room a move took them to.
+/// `None` for the user's own leave, and for one into a room of another
+/// party that ended no share: the user did it, and sees where they are.
+pub fn left_room_text(
+    cause: LeaveCause,
+    room: &str,
+    to: Option<&str>,
+    shares: &[VideoKind],
+) -> Option<String> {
+    let room = if room.is_empty() { "the room" } else { room };
+    let mut said = match cause {
+        LeaveCause::User => return None,
+        LeaveCause::OtherParty if shares.is_empty() => return None,
+        LeaveCause::OtherParty => String::new(),
+        LeaveCause::Moved => match to.filter(|to| !to.is_empty()) {
+            Some(to) => format!("You were moved to {to}."),
+            None => "You were moved to another room.".to_owned(),
+        },
+        LeaveCause::Removed => format!("You were taken out of {room}."),
+        LeaveCause::Deleted if room == "the room" => "The room was deleted.".to_owned(),
+        LeaveCause::Deleted => format!("{room} was deleted."),
+    };
+    for kind in shares {
+        if !said.is_empty() {
+            said.push(' ');
+        }
+        said.push_str(share_ended(*kind));
+    }
+    if cause == LeaveCause::OtherParty {
+        said.push_str(" You joined a room in another party.");
+    }
+    Some(said)
 }
 
 /// A bitrate: "8.2 Mbps", "640 kbps".

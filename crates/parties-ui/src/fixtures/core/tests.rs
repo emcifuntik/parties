@@ -352,7 +352,7 @@ fn the_voice_settings_follow_their_commands() {
 
 #[test]
 fn the_app_settings_follow_their_commands() {
-    use crate::model::{AppSwitch, UpdateChannel};
+    use crate::model::AppSwitch;
 
     let (mut core, mut state) = fixture();
     assert!(state.app.is_on(AppSwitch::CloseToTray));
@@ -369,12 +369,8 @@ fn the_app_settings_follow_their_commands() {
     assert!(!state.app.is_on(AppSwitch::CloseToTray));
     assert!(state.app.is_on(AppSwitch::StartMinimised));
 
-    core.handle(&mut state, Command::SetUpdateChannel(UpdateChannel::Beta));
-    assert_eq!(state.app.update_channel, UpdateChannel::Beta);
-
     // What opens outside the window changes nothing in it.
     let before = state.clone();
-    core.handle(&mut state, Command::ShowWhatsNew);
     core.handle(&mut state, Command::OpenLogsFolder);
     assert_eq!(state, before);
 }

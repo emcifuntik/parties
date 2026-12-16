@@ -23,8 +23,8 @@ use parties_ui::window::{Host, PopOutPlatform};
 
 use crate::cues::{CueDevices, CueOutput};
 use crate::services::{
-    Autostart, Clipboard, CueSink, FileDialogs, FileManager, LinkHandler, NoUpdater, Notification,
-    Notifier, ServiceError, Services, TimeZone, WindowControl, suggested_file_name,
+    Autostart, Clipboard, CueSink, FileDialogs, FileManager, LinkHandler, Notification, Notifier,
+    ServiceError, Services, TimeZone, WindowControl, suggested_file_name,
 };
 
 pub mod tray;
@@ -372,7 +372,6 @@ pub fn system(options: &SystemOptions) -> (Services, Arc<SystemWindow>) {
         files: Arc::new(SystemFiles),
         time_zone: Arc::new(SystemZone),
         window: Arc::clone(&window) as Arc<dyn WindowControl>,
-        updater: Arc::new(NoUpdater),
     };
     (services, window)
 }

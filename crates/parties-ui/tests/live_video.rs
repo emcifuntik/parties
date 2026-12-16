@@ -173,48 +173,33 @@ async fn one_window_shares_and_the_other_watches() {
     assert!(again == watched, "the same surface as before");
     assert!(again.image.version() > 12);
 
-    // ----- The Video and sharing page changes the share that runs -----
-    // Half the size: the encoder is made anew, the party is told the new
-    // size, and both windows show it.
+    // ----- The Video and sharing page is for the next share -----
+    // Half the size on the page: the share that runs keeps its own format,
+    // and the window that watches keeps drawing the same pictures.
     mila.dispatch(Command::OpenList(ListField::ShareResolution));
     assert_eq!(
         mila.state().open_list.map(|list| list.options.len()),
         Some(4)
     );
     mila.dispatch(Command::ChooseListOption(2));
+    mila.until("the page at half", |state| {
+        state.video.share_resolution == "Half"
+    })
+    .await;
+    mila.settled().await;
+    jonas.settled().await;
     for live in [mila, jonas] {
-        live.until("the stream at half its size", |state| {
-            stream_of(state, mila_id, StreamSource::Screen)
-                .is_some_and(|stream| stream.quality == "90p, H.264")
-        })
-        .await;
+        assert!(
+            stream_of(&live.state(), mila_id, StreamSource::Screen)
+                .is_some_and(|stream| stream.quality == "180p, H.264"),
+            "the share keeps its size"
+        );
     }
-    assert_eq!(mila.state().video.share_resolution, "Half");
-    // The pictures of the stream have another size now: the window that
-    // watches draws them on a new surface, without being asked.
-    let smaller = soon(async {
-        loop {
-            let found = surface(&jonas.model, mila_id, StreamSource::Screen).await;
-            if (found.image.width(), found.image.height()) == (SCREEN.0 / 2, SCREEN.1 / 2) {
-                break found;
-            }
-            tokio::time::sleep(POLL).await;
-        }
-    })
-    .await;
-    assert!(smaller != watched, "another picture of the toolkit");
-    let drawn = smaller.image.version();
-    soon(async {
-        while smaller.image.version() < drawn + 4 {
-            tokio::time::sleep(POLL).await;
-        }
-    })
-    .await;
-    // The preview is what was captured, before it is scaled.
-    let preview = surface(&mila.model, mila_id, StreamSource::Screen).await;
-    assert_eq!((preview.image.width(), preview.image.height()), SCREEN);
+    let same = surface(&jonas.model, mila_id, StreamSource::Screen).await;
+    assert!(same == watched, "the same surface as before");
+    assert_eq!((same.image.width(), same.image.height()), SCREEN);
+    assert_moving(&numbers(&same, 4).await, "the watched stream, unchanged");
     assert_eq!(jonas.core.picture_counters().undrawable, 0);
-
     // ----- The share stops, and leaves both windows -----
     mila.dispatch(Command::ChooseShare(StreamSource::Screen));
     for live in [mila, jonas] {

@@ -2,13 +2,15 @@
 //! user does mid-conversation.
 //!
 //! A click on a shortcut starts capturing a new one, and a click on the
-//! capturing field stops it. Reading the keys themselves is the work of the
+//! capturing field stops it; the cross beside a shortcut takes it away. Keys
+//! that another action has are not taken from it unasked: the page asks
+//! which of the two keeps them. Reading the keys themselves is the work of the
 //! client core and its shell (the shortcuts work while the window is in the
 //! background); this page shows the state they report.
 
 use lurq::{
     components::{Column, Rect, Row, Spacer, Stack},
-    layout::Alignment,
+    layout::{Alignment, layout_kind::Justify},
     node::{CursorIcon, Element},
 };
 
@@ -20,7 +22,7 @@ use super::{
 };
 use crate::{
     commands::Command,
-    model::{HotkeyAction, Hotkeys, Shortcut},
+    model::{HotkeyAction, HotkeyClash, Hotkeys, Shortcut},
     theme::{
         Surface, TextRole, Tokens,
         tokens::{RADIUS_CHIP, RADIUS_CONTROL},
@@ -39,6 +41,8 @@ const DIVIDER_GAP: (f32, f32) = (9.0, 10.0);
 /// above it.
 const NOTICE: f32 = 38.0;
 const NOTICE_GAP: f32 = 9.0;
+/// Width of the cross that takes a shortcut away.
+const UNSET: f32 = 24.0;
 
 /// The card of the page.
 pub(crate) fn hotkeys_card(tokens: &Tokens, model: &ShellModel) -> Stack {
@@ -55,7 +59,16 @@ pub(crate) fn hotkeys_card(tokens: &Tokens, model: &ShellModel) -> Stack {
         }
         list = list.child(shortcut_row(tokens, model, &hotkeys, shortcut));
         height += ROW;
-        if let (true, Some(keys)) = (shortcut.conflict, &shortcut.keys) {
+        if let Some(clash) = hotkeys
+            .clash
+            .as_ref()
+            .filter(|clash| clash.action == shortcut.action)
+        {
+            list = list
+                .child(Spacer::new().height(NOTICE_GAP))
+                .child(clash_question(tokens, model, clash));
+            height += NOTICE_GAP + NOTICE;
+        } else if let (true, Some(keys)) = (shortcut.conflict, &shortcut.keys) {
             list = list
                 .child(Spacer::new().height(NOTICE_GAP))
                 .child(conflict_notice(tokens, model, shortcut.action, keys));
@@ -157,7 +170,28 @@ fn shortcut_row(
                 )),
         )
         .child(note)
+        .child(unset_button(tokens, model, shortcut, capturing))
         .child(shortcut_field(tokens, model, shortcut, capturing))
+}
+
+/// The cross that takes a shortcut away. It holds its place while there is
+/// nothing to take, so that the fields stand in one column.
+fn unset_button(tokens: &Tokens, model: &ShellModel, shortcut: &Shortcut, capturing: bool) -> Row {
+    let button = Row::new()
+        .size(UNSET, ROW)
+        .align_items(Alignment::Center)
+        .justify(Justify::Center);
+    if capturing || shortcut.keys.is_none() {
+        return button;
+    }
+    let hover = tokens.control_hover.fill;
+    button
+        .id(format!("hotkey-{}-unset", shortcut.action.slug()))
+        .rounded(RADIUS_CHIP)
+        .cursor(CursorIcon::Pointer)
+        .hovered(move |style| style.background(hover))
+        .on_click(model.command(Command::SetHotkey(shortcut.action, None)))
+        .child(icon(Icon::Close, 12.0, tokens.text_muted))
 }
 
 /// Says that another application has taken the shortcut, and offers to
@@ -202,4 +236,54 @@ fn conflict_notice(tokens: &Tokens, model: &ShellModel, action: HotkeyAction, ke
         )
         .child(text(TextRole::CaptionStrong, tokens.text, "Change")),
     )
+}
+
+/// Asks which of two actions keeps the keys that were captured for one of
+/// them: a button for each.
+fn clash_question(tokens: &Tokens, model: &ShellModel, clash: &HotkeyClash) -> Row {
+    let hover = tokens.control_hover.fill;
+    let choice = |action: HotkeyAction, which: &str| {
+        surfaced!(
+            Row::new()
+                .id(format!("hotkey-clash-{which}"))
+                .height(28.0)
+                .padding_horizontal(10.0)
+                .align_items(Alignment::Center)
+                .cursor(CursorIcon::Pointer)
+                .hovered(move |style| style.background(hover))
+                .on_click(model.command(Command::KeepHotkeyFor(action))),
+            Surface {
+                radius: RADIUS_CHIP,
+                ..tokens.control
+            }
+        )
+        .child(text(TextRole::CaptionStrong, tokens.text, action.title()))
+    };
+    surfaced!(
+        Row::new()
+            .id(format!("hotkey-{}-clash", clash.action.slug()))
+            .width(FILL)
+            .height(NOTICE)
+            .padding_left(12.0)
+            .padding_right(5.0)
+            .spacing(8.0)
+            .align_items(Alignment::Center),
+        tokens.card
+    )
+    .child(icon(Icon::Warning, 14.0, tokens.idle))
+    .child(
+        text(
+            TextRole::Caption,
+            tokens.text_secondary,
+            &format!(
+                "{} is the shortcut of {}. Which keeps it?",
+                clash.keys,
+                clash.holder.title()
+            ),
+        )
+        .id("hotkey-clash-text"),
+    )
+    .child(Spacer::new().flex(1.0))
+    .child(choice(clash.action, "new"))
+    .child(choice(clash.holder, "old"))
 }

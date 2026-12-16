@@ -31,6 +31,13 @@
 //! again. Escape cancels. The left and right mouse buttons are not taken:
 //! they are what the user clicks the page with.
 //!
+//! A capture also ends without a chord when the window no longer shows it
+//! (the page or the view changed), when the window loses the focus, and
+//! after [`CAPTURE_TIMEOUT`] ([`capture_ends`]): keys pressed in another
+//! program are not an answer to the page. A chord another action already
+//! has is not taken from it: the page asks which of the two keeps it
+//! ([`holder_of`]).
+//!
 //! # Key codes
 //!
 //! A [`Key::Code`] is the code of the system that captured it
@@ -52,6 +59,9 @@ use parties_store::settings::{
 /// How often the keys are read while a shortcut is registered or a chord
 /// is being captured: the cadence of the C++ client's message loop.
 pub const POLL_INTERVAL: Duration = Duration::from_millis(8);
+
+/// How long a capture waits for keys before it ends by itself.
+pub const CAPTURE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The most keys a capture looks at in one reading. More than a chord
 /// holds, so that a hand on the keyboard does not hide the keys that
@@ -116,6 +126,27 @@ pub fn chord_of(settings: &HotkeySettings, action: HotkeyAction) -> Option<Chord
     }
 }
 
+/// Whether a capture that runs must end without a chord: `elapsed` since
+/// it started, whether the window is the one in front, and whether the
+/// window still shows the capture.
+#[must_use]
+pub fn capture_ends(elapsed: Duration, window_in_front: bool, window_shows_it: bool) -> bool {
+    elapsed >= CAPTURE_TIMEOUT || !window_in_front || !window_shows_it
+}
+
+/// The action other than `action` that has `chord` now, if one has.
+#[must_use]
+pub fn holder_of(
+    settings: &HotkeySettings,
+    action: HotkeyAction,
+    chord: &Chord,
+) -> Option<HotkeyAction> {
+    HotkeyAction::ALL
+        .iter()
+        .copied()
+        .filter(|other| *other != action)
+        .find(|other| chord_of(settings, *other).as_ref() == Some(chord))
+}
 /// A shortcut that is watched for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Binding {
@@ -950,6 +981,46 @@ mod tests {
         events.clear();
         matcher.release(&mut events);
         assert!(events.is_empty(), "nothing is held any more");
+    }
+
+    #[test]
+    fn a_capture_ends_with_its_page_its_focus_or_its_time() {
+        let second = Duration::from_secs(1);
+        assert!(!capture_ends(Duration::ZERO, true, true));
+        assert!(!capture_ends(CAPTURE_TIMEOUT - second, true, true));
+        assert!(capture_ends(CAPTURE_TIMEOUT, true, true), "ten seconds");
+        assert!(capture_ends(second, false, true), "the focus went");
+        assert!(capture_ends(second, true, false), "the page went");
+        assert_eq!(CAPTURE_TIMEOUT, Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_chord_has_one_holder_at_most() {
+        let mut settings = HotkeySettings::default();
+        let mute = default_chord(HotkeyAction::ToggleMute).expect("a default");
+        // The default of another action is held by it.
+        assert_eq!(
+            holder_of(&settings, HotkeyAction::ToggleCamera, &mute),
+            Some(HotkeyAction::ToggleMute)
+        );
+        // An action is not in its own way.
+        assert_eq!(holder_of(&settings, HotkeyAction::ToggleMute, &mute), None);
+        // Nobody holds keys nobody has; an unset action holds nothing.
+        let free = chord(Modifiers::ALT, &[G]);
+        assert_eq!(
+            holder_of(&settings, HotkeyAction::ToggleCamera, &free),
+            None
+        );
+        settings.set(HotkeyAction::ToggleMute, HotkeyBinding::Unset);
+        assert_eq!(
+            holder_of(&settings, HotkeyAction::ToggleCamera, &mute),
+            None
+        );
+        settings.set(HotkeyAction::PushToMute, HotkeyBinding::Chord(free.clone()));
+        assert_eq!(
+            holder_of(&settings, HotkeyAction::ToggleCamera, &free),
+            Some(HotkeyAction::PushToMute)
+        );
     }
 
     #[test]

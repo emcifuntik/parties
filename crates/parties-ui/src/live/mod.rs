@@ -73,7 +73,7 @@
 //! whatever starts it, and by [`LiveCore::stop`]. The sensitivity, the
 //! output volume, the volume of a member and the volume of the stream on
 //! show go to the engine; the bitrate of a share goes to the client
-//! database, and to the share that runs.
+//! database, for the next share.
 //!
 //! A host that wants every write of a signal on the window's thread starts
 //! the core with [`ApplyOn::Pump`] and calls [`LiveCore::pump`] there
@@ -118,9 +118,12 @@
 //! - **One chat is open**: the text channel selected in the party in
 //!   front. The driver opens it in the engine when it comes on show and
 //!   closes the one that was ([`route::wanted_chat`]). The engine would
-//!   keep eight; the window shows one, a closed chat costs nothing, its
-//!   unread marker stays current, and a draft belongs to its channel, so
-//!   leaving a channel drops the uploads of its draft with its text.
+//!   keep eight; the window shows one, a closed chat costs nothing, and its
+//!   unread marker stays current. A draft belongs to its channel: the
+//!   text, the answer and the mentions of a chat that was left are kept
+//!   for it while the client runs (`ViewState::kept_drafts`), and a chat
+//!   whose draft has files is left open in the engine, which keeps the
+//!   files with it, up to the eight chats the engine keeps open.
 //! - **The rows of the panel** are projected whole from the window the
 //!   engine keeps (at most a few hundred messages): day rules, the "new
 //!   messages" rule, system lines, answers, reactions, files. A message
@@ -292,8 +295,10 @@
 //!   its owner is not drawn there and so not watched. The window closes
 //!   when the state no longer says so: the user closed it
 //!   ([`Command::CloseStream`], which stops the watching), put the stream
-//!   back, the stream ended, the room was left. Where the window was is
-//!   remembered while the client runs
+//!   back, the stream ended, the room was left. It stays when another
+//!   party comes in front or the row of its room is pressed again: it is
+//!   a stream of the room the user's voice is in (`route::voice`).
+//!   Where the window was is remembered while the client runs
 //!   ([`ShellModel::pop_out_place`]).
 //! - **Watching is the user's choice; the view decides only about the
 //!   pictures.** The stream on show is watched until the user closes it,
@@ -416,10 +421,8 @@
 //!   of your roles". The numbers come with the statistics; a sample that
 //!   changes what the note is made from starts a turn whether or not the
 //!   statistics are on show.
-//! - **The Video and sharing page changes a share that runs**: its frame
-//!   rate, its size, its bitrate and the codec it prefers. Only what was
-//!   changed goes to the share ([`route::settings_changed`],
-//!   [`effect::ShareChange`]), so what the dialog chose otherwise stays.
+//! - **The Video and sharing page is for the next share only**: a change of
+//!   it is saved and never reaches a share that runs.
 //! - **A share that ended without the user** (the room was left, the
 //!   connection lost, the window that was shared closed, a role changed)
 //!   is said once, with its reason. The state only says that the share is
@@ -594,17 +597,16 @@
 //! | `VoiceSettings::echo_cancellation`, `automatic_gain`; `SetEchoCancellation`, `SetAutomaticGain` | Read from and written to the client database by the window itself; the engine follows a change of the row at once, so both are heard: what the client plays is taken out of the microphone, and the user's speech is brought to one level | Nothing in the engine. Both were tested on computed signals only, never on a microphone and loudspeakers (decisions D-16 and D-32 of `docs/rust-rewrite/12-decisions.md`); and the window would better set them through the engine's audio settings, as it does noise suppression |
 //! | `ProfileCard::volume`, `ProfileCard::muted_for_me` in the next run | Set of the engine and heard at once; a new session starts from the default | A row in the client database |
 //! | `TestMicrophone`, `TestOutput` | Nothing | A loopback of the microphone and a test sound in the engine |
-//! | The list `NotificationSound` | Does not open | Sounds the engine knows by name |
+//! | The list `NotificationSound` | "Soft chime", the one set of cues there is, and "Off" | More sets of cues |
 //! | `StorageSettings` with an engine that was given no folder for pictures (`EngineConfig::picture_cache`) | "Pictures are not kept on this computer"; the list `PictureCacheLimit` does not open, and `ClearPictureCache` does nothing | Nothing in the window: the host names the folder, and the desktop client does |
 //! | `VideoSettings::camera_preview`; `SetCameraPreview`; the list `Camera` of the Video and sharing page | The preview is kept in the view state only, and the list does not open: the page shows the camera that was last started from the camera menu of the Stream menu, which is where a camera is chosen | A list of cameras the engine gives without listing screens and windows too, and a preview outside a room |
 //! | `VideoSettings::encoder` while nothing is shared | Empty. While a share runs it names its encoder: "OpenH264, software" | An encoder the engine looks for before one is needed |
-//! | `hotkeys`; `CaptureHotkey`, `CancelHotkeyCapture`, `SetHotkey`, `ResetHotkeys` | Kept in the view state only: not read from or written to the client database. A shell that keeps chords sees these commands ([`LiveOptions::observe`]) and sends `SetHotkey` with the text of a chord it captured or read | Nothing in the window: the database keeps chords, the window shows text, and the shell stands between them |
+//! | `hotkeys`; `CaptureHotkey`, `CancelHotkeyCapture`, `SetHotkey`, `ResetHotkeys`, `HotkeyClash`, `KeepHotkeyFor` | Kept in the view state only: not read from or written to the client database. A shell that keeps chords sees these commands ([`LiveOptions::observe`]), sends `SetHotkey` with the text of a chord it captured or read, and `HotkeyClash` when another action has the chord. A capture ends in the window when the page or the view changes ([`route::capture_upkeep`]); the shell ends it on a loss of focus and after ten seconds | Nothing in the window: the database keeps chords, the window shows text, and the shell stands between them |
 //! | Push to talk: the key itself | No command of the window carries a key going down or up. The input mode is the engine's; the shell calls [`LiveCore::set_talking`] for the key | Nothing: the key is the shell's |
 //! | `Keys::keys` beyond what the database lists; `AddPasskey`, `AddHardwareKey`, `KeyDialogAccept`, `RemoveKey`, `CreateIdentity` with a passkey or a hardware key, `RestoreIdentity` by anything but the phrase | The dialog that says it cannot be done | Passkeys and hardware keys in the shell |
 //! | `ShowRecoveryPhrase` with an identity behind a passkey or a hardware key | A notice that the phrase cannot be shown | The same |
-//! | `update`; `RestartToUpdate`, `ShowWhatsNew` | `None`; nothing | An updater |
-//! | `AppSettings::update_state`, `AppSettings::last_checked` | Empty, unless the host gave [`LiveOptions::update`]: then its words | An updater that tells the window while it runs |
-//! | `CheckForUpdates`, `OpenLogsFolder`, `ChooseKeyFile`, `SaveRecoveryPhrase` | Nothing in the window. A shell sees them ([`LiveOptions::observe`]), carries them out and says what came of it ([`LiveCore::notice`]) | Nothing: they are the shell's |
+//! | The Updates card of the App page | "Updates are not built into this version." beside the version that runs, and no control | An updater |
+//! | `OpenLogsFolder`, `ChooseKeyFile`, `SaveRecoveryPhrase` | Nothing in the window. A shell sees them ([`LiveOptions::observe`]), carries them out and says what came of it ([`LiveCore::notice`]) | Nothing: they are the shell's |
 //! | `AppSettings::language`; the list `Language` | "English"; the list has that one choice | Translations |
 //! | `CopyFingerprint`, `CopyPartyKey`, `CopyRecoveryPhrase`, `CopyMessage`, `AdminCommand::CopyPartyAddress`, `CopyNewJoinCode`, `CopyJoinLink` | Nothing, unless the host gave [`LiveOptions::clipboard`]: then the text is copied and the notice says so | A clipboard in `PlatformServices` |
 //! | `PartyStats::storage_*` without `ManageServer` | Empty | Nothing: only who may ask sees them |
@@ -678,16 +680,6 @@ pub type FullScreen = Arc<dyn Fn(bool) + Send + Sync>;
 /// it was sent from (the window's). It changes nothing of the command.
 pub type Observer = Arc<dyn Fn(&Command) + Send + Sync>;
 
-/// What the App and notifications page says about updates, ready to show.
-/// The updater is the shell's; the window only shows its words.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct UpdateStatus {
-    /// What is known about a newer version: "up to date".
-    pub state: String,
-    /// When updates were last looked for: "today at 14:02", "never".
-    pub last_checked: String,
-}
-
 /// What the core asks the shell's file dialogs for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FileRequest {
@@ -724,9 +716,6 @@ pub struct LiveOptions {
     /// that starts the client with the system. What it has to say
     /// afterwards it says with [`LiveCore::notice`].
     pub observe: Option<Observer>,
-    /// What the App and notifications page says about updates. Without it
-    /// the two lines are empty.
-    pub update: Option<UpdateStatus>,
     /// Asks the user for files. The engine's platform has no file dialogs
     /// yet; without this nothing can be attached, saved or chosen as a
     /// picture.
@@ -750,7 +739,6 @@ impl core::fmt::Debug for LiveOptions {
             .field("wake", &self.wake.is_some())
             .field("clipboard", &self.clipboard.is_some())
             .field("observe", &self.observe.is_some())
-            .field("update", &self.update)
             .field("files", &self.files.is_some())
             .field("full_screen", &self.full_screen.is_some())
             .finish()
@@ -827,17 +815,17 @@ impl LiveCore {
             .await
             .ok_or(LiveError::ShuttingDown)?
             .map_err(LiveError::Store)?;
-        let mut view = ViewState::new(
+        let view = ViewState::new(
             client.identity.is_some(),
             &client.settings.account.display_name,
         );
-        view.update = options.update.clone().unwrap_or_default();
         // The first use of the engine's audio lists the devices; none is
         // opened for it.
         let audio = AudioData::of(&engine.audio().state(), 0.0);
         let sources = Sources {
             client,
             sessions: Vec::new(),
+            microphone: None,
             audio,
             // Nothing was asked yet: the first turn tells the engine
             // whether Home is on show.

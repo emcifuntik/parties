@@ -234,12 +234,6 @@ pub enum JoinServer {
     Unreachable,
 }
 
-/// A downloaded update that a restart installs. The title bar shows it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct UpdateNotice {
-    pub version: String,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

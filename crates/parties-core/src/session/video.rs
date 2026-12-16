@@ -180,6 +180,7 @@ use crate::video::{
     SharePreview, ShareSettings, ShareSound, ShareSource, SoundProblem, VideoCounters,
     VideoDiagnostics, VideoError, VideoFrames, VideoHost, VideoStream, WatchState, WatchedStream,
 };
+use crate::voice::departure::Settled;
 
 /// Where the answer to a video command goes.
 pub(crate) type VideoReply = oneshot::Sender<Result<(), VideoError>>;
@@ -1219,7 +1220,10 @@ impl SessionTask {
     /// The connection is gone, and every share and subscription with it.
     /// A reconnect brings neither back.
     pub(super) fn video_disconnected(&mut self) {
-        self.video_end_all(&ShareEnd::Disconnected);
+        // What waited for the server to say why it ended is told now.
+        let settled = self.departure.disconnected();
+        self.video_tell_departure(settled);
+        self.video_end_all(Some(&ShareEnd::Disconnected));
         self.video.link = None;
         self.video.channel = None;
         self.video.requests.clear();
@@ -2269,12 +2273,19 @@ impl SessionTask {
     }
 
     /// The room or the connection is gone: every share and every
-    /// subscription ends. The server ended its side of them already.
-    fn video_end_all(&mut self, reason: &ShareEnd) {
+    /// subscription ends. The server ended its side of them already. With
+    /// a reason the end of each share is told at once; without one the
+    /// shares that ended are returned, for the caller to tell.
+    fn video_end_all(&mut self, reason: Option<&ShareEnd>) -> Vec<ShareKind> {
+        let mut ended = Vec::new();
         for kind in ShareKind::ALL {
             let slot = &mut self.video.slots[kind.index()];
             let track = slot.machine.track();
-            let announced = slot.machine.reset().then(|| reason.clone());
+            let ran = slot.machine.reset();
+            if ran && reason.is_none() {
+                ended.push(kind);
+            }
+            let announced = reason.filter(|_| ran).cloned();
             self.video_end_slot(kind, track, announced);
         }
         for track_id in self.video.watches.clear() {
@@ -2282,6 +2293,24 @@ impl SessionTask {
         }
         lock(&self.video.ingress.routes).clear();
         self.video.viewers.clear();
+        ended
+    }
+
+    /// Tells what the reading of a leave settled: the leave of the room
+    /// first, then the shares that ended.
+    fn video_tell_departure(&mut self, settled: Settled) {
+        if let Some(left) = settled.left {
+            self.batch.push(Change::LeftRoom {
+                channel_id: left.channel_id,
+                name: left.name,
+                to: left.to,
+                cause: left.cause,
+                shares: left.shares,
+            });
+        }
+        for (kind, reason) in settled.shares {
+            self.batch.push(Change::ShareEnded { kind, reason });
+        }
     }
 
     // -----------------------------------------------------------------
@@ -2438,12 +2467,35 @@ impl SessionTask {
         } else {
             None
         };
+        let now = self.since_origin();
         if channel != self.video.channel {
             // A share goes into the room the user is in, and stays there.
-            self.video_end_all(&ShareEnd::LeftRoom);
+            let ended = self.video_end_all(None);
+            let from = self.video.channel.map(|id| {
+                let name = self
+                    .state
+                    .channels
+                    .get(id)
+                    .map(|room| room.name.clone())
+                    .unwrap_or_default();
+                (id, name)
+            });
+            let gone = self
+                .video
+                .channel
+                .is_some_and(|id| !self.state.channels.contains(id));
+            let settled = self
+                .departure
+                .room_changed(from, channel, gone, &ended, now);
+            self.video_tell_departure(settled);
             self.video.channel = channel;
             self.video.moving = false;
         }
+        // A leave that waited for the room to go, or a track that ended
+        // alone, is explained by now.
+        let channels = &self.state.channels;
+        let settled = self.departure.poll(|id| channels.contains(id), now);
+        self.video_tell_departure(settled);
 
         // A share whose track the server ended.
         for kind in ShareKind::ALL {
@@ -2455,13 +2507,18 @@ impl SessionTask {
                 slot.listed = true;
             } else if slot.listed && slot.machine.ended(track) {
                 // The server ends the tracks of a session before it says
-                // that the session left its room.
-                let reason = if self.video.moving {
-                    ShareEnd::LeftRoom
-                } else {
-                    ShareEnd::Unpublished
-                };
-                self.video_end_slot(kind, Some(track), Some(reason));
+                // that the session left its room: during a join or a leave
+                // of the session's own, that is why; otherwise the share
+                // stops now, and the events that follow say why.
+                match self.departure.own() {
+                    Some(cause) => {
+                        self.video_end_slot(kind, Some(track), Some(ShareEnd::LeftRoom(cause)));
+                    }
+                    None => {
+                        self.video_end_slot(kind, Some(track), None);
+                        self.departure.track_ended(kind, now);
+                    }
+                }
             }
         }
 

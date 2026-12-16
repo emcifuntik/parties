@@ -158,6 +158,9 @@ pub fn chat_upkeep(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
             read_line: None,
             marked: 0,
         });
+        if let Some(chat) = wanted {
+            view.enter_chat(chat);
+        }
     }
     let Some((chat, session, window)) = shown(view, sources) else {
         return Vec::new();

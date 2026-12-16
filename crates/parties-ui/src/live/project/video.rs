@@ -418,7 +418,7 @@ pub(in crate::live) fn picker_resolution(pick: &SharePick) -> String {
 }
 
 /// See [`picker_resolution`].
-pub(in crate::live) fn picker_frame_rate(pick: &SharePick) -> String {
+fn picker_frame_rate(pick: &SharePick) -> String {
     lists::frame_rate_label(pick.share_rate)
 }
 

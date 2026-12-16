@@ -14,9 +14,7 @@
 //!
 //! [`HotkeyBinding::Default`]: super::HotkeyBinding::Default
 
-use super::{
-    CameraResolution, CodecChoice, FrameRate, InputMode, Light, ShareScale, UpdateChannel,
-};
+use super::{CameraResolution, CodecChoice, FrameRate, InputMode, Light, ShareScale};
 
 // --- Profile and Keys ---
 
@@ -83,11 +81,11 @@ pub const NOTIFY_STREAMS: bool = false;
 /// The sound played with notifications.
 pub const NOTIFICATION_SOUND: &str = "soft-chime";
 
-/// Updates are installed the next time the client starts.
-pub const INSTALL_UPDATES: bool = true;
+/// The sound that is none: the client plays no sound at all.
+pub const NO_SOUND: &str = "off";
 
-/// Releases only.
-pub const UPDATE_CHANNEL: UpdateChannel = UpdateChannel::Stable;
+/// "Do not disturb" is off.
+pub const DO_NOT_DISTURB: bool = false;
 
 /// The client does not register itself to start with the system.
 pub const START_WITH_SYSTEM: bool = false;

@@ -25,13 +25,21 @@
 //! | A message mentioned the user | none: there is no cue for it |
 //!
 //! `ViewerJoined` is never played: the engine has no video yet, so nobody
-//! can watch the user. Cues play at the notification volume of the
-//! settings; at volume 0 none plays ([`cue_volume`]).
+//! can watch the user. Cues play at the volume of the sounds of the
+//! settings; with the sound "Off" or at volume 0 none plays
+//! ([`cue_volume`]).
+//!
+//! The switches of the App page gate the sound as well as the notification
+//! ([`cue`]): "Someone joins your room" the sounds of others coming and
+//! going, "A stream started" the sound of a stream. "Do not disturb"
+//! silences both, and every notification: what the user does still has
+//! its sound.
 //!
 //! # When a notification is shown
 //!
-//! Only while the window is not the one in front, and only for what the
-//! App settings ask for ([`notification`]): someone joined the user's room
+//! Only while the window is not the one in front, never while "Do not
+//! disturb" is on, and only for what the App settings ask for
+//! ([`notification`]): someone joined the user's room
 //! ("Notify when someone joins my room"), a stream started ("Notify when a
 //! stream goes live"), a message mentioned the user ("Mentions").
 //!
@@ -303,33 +311,39 @@ pub fn changes(before: &Facts, after: &Facts) -> Vec<Happening> {
     happened
 }
 
-/// The cue of a happening; `None` for one that makes no sound.
+/// The cue of a happening; `None` for one that makes no sound, or whose
+/// sound the settings turned off.
 #[must_use]
-pub const fn cue(happening: &Happening) -> Option<Cue> {
+pub const fn cue(happening: &Happening, wanted: NotifyFor) -> Option<Cue> {
+    let others = !wanted.do_not_disturb;
     Some(match happening {
         Happening::Connected => Cue::ServerConnected,
         Happening::Disconnected => Cue::ServerDisconnected,
         Happening::JoinedRoom => Cue::JoinChannel,
         Happening::LeftRoom => Cue::LeaveChannel,
-        Happening::OthersJoined { .. } => Cue::UserJoined,
-        Happening::OthersLeft => Cue::UserLeft,
+        Happening::OthersJoined { .. } if others && wanted.room_joins => Cue::UserJoined,
+        Happening::OthersLeft if others && wanted.room_joins => Cue::UserLeft,
         Happening::Muted(true) => Cue::Mute,
         Happening::Muted(false) => Cue::Unmute,
         Happening::Deafened(true) => Cue::Deafen,
         Happening::Deafened(false) => Cue::Undeafen,
-        Happening::StreamsStarted { .. } => Cue::StreamStarted,
+        Happening::StreamsStarted { .. } if others && wanted.streams => Cue::StreamStarted,
         // The interface sounds have none for a mention.
-        Happening::Mentioned { .. } => return None,
+        Happening::OthersJoined { .. }
+        | Happening::OthersLeft
+        | Happening::StreamsStarted { .. }
+        | Happening::Mentioned { .. } => return None,
     })
 }
 
 /// The volume cues play at, as a slider position from 0 to 2, from the
-/// notification volume of the settings in percent; `None` when the volume
-/// is 0, which plays nothing.
+/// volume of the sounds in percent; `None` when the sounds are off or the
+/// volume is 0, which plays nothing.
 #[must_use]
-pub fn cue_volume(notification_volume: u16) -> Option<f32> {
-    let percent = notification_volume.min(*parties_store::settings::VOLUME_RANGE.end());
-    (percent > 0).then(|| f32::from(percent) / 100.0)
+pub fn cue_volume(sounds: bool, percent: i32) -> Option<f32> {
+    let most = i32::from(*parties_store::settings::VOLUME_RANGE.end());
+    let percent = percent.clamp(0, most);
+    (sounds && percent > 0).then(|| percent as f32 / 100.0)
 }
 
 /// Which notifications the App settings ask for.
@@ -341,6 +355,8 @@ pub struct NotifyFor {
     pub room_joins: bool,
     /// "Notify when a stream goes live".
     pub streams: bool,
+    /// "Do not disturb": no notification, and no sound of what others do.
+    pub do_not_disturb: bool,
 }
 
 /// "Mila", "Mila and Juno", "Mila and 2 others".
@@ -377,7 +393,7 @@ pub fn notification(
     wanted: NotifyFor,
     window_in_front: bool,
 ) -> Option<Notification> {
-    if window_in_front {
+    if window_in_front || wanted.do_not_disturb {
         return None;
     }
     let (party, body) = match happening {
@@ -447,8 +463,23 @@ mod tests {
         Facts::from([(1, facts)])
     }
 
+    /// Every switch on, "Do not disturb" off.
+    const ALL: NotifyFor = NotifyFor {
+        mentions: true,
+        room_joins: true,
+        streams: true,
+        do_not_disturb: false,
+    };
+
     fn cues(before: &Facts, after: &Facts) -> Vec<Cue> {
-        changes(before, after).iter().filter_map(cue).collect()
+        cues_for(before, after, ALL)
+    }
+
+    fn cues_for(before: &Facts, after: &Facts, wanted: NotifyFor) -> Vec<Cue> {
+        changes(before, after)
+            .iter()
+            .filter_map(|happening| cue(happening, wanted))
+            .collect()
     }
 
     #[test]
@@ -559,11 +590,52 @@ mod tests {
 
     #[test]
     fn the_volume_of_the_settings_is_the_volume_of_the_cues() {
-        assert_eq!(cue_volume(0), None);
-        assert_eq!(cue_volume(100), Some(1.0));
-        assert_eq!(cue_volume(50), Some(0.5));
-        assert_eq!(cue_volume(200), Some(2.0));
-        assert_eq!(cue_volume(9000), Some(2.0), "never above the range");
+        assert_eq!(cue_volume(true, 0), None);
+        assert_eq!(cue_volume(true, 100), Some(1.0));
+        assert_eq!(cue_volume(true, 50), Some(0.5));
+        assert_eq!(cue_volume(true, 200), Some(2.0));
+        assert_eq!(cue_volume(true, 9000), Some(2.0), "never above the range");
+        assert_eq!(cue_volume(true, -5), None);
+        // The sound "Off": nothing plays, at any volume.
+        assert_eq!(cue_volume(false, 100), None);
+    }
+
+    #[test]
+    fn a_switch_gates_the_sound_it_names_and_do_not_disturb_those_of_others() {
+        let alone = one(session(Some(room(5, &[], &[]))));
+        let joined = one(session(Some(room(5, &[(2, "Juno")], &[]))));
+        let live = one(session(Some(room(5, &[(2, "Juno")], &[(9, "Juno")]))));
+        let no_joins = NotifyFor {
+            room_joins: false,
+            ..ALL
+        };
+        assert_eq!(cues_for(&alone, &joined, no_joins), []);
+        assert_eq!(cues_for(&joined, &alone, no_joins), [], "nor who leaves");
+        assert_eq!(cues_for(&joined, &live, no_joins), [Cue::StreamStarted]);
+        let no_streams = NotifyFor {
+            streams: false,
+            ..ALL
+        };
+        assert_eq!(cues_for(&joined, &live, no_streams), []);
+        assert_eq!(cues_for(&alone, &joined, no_streams), [Cue::UserJoined]);
+
+        // "Do not disturb": nothing of others, while what the user does
+        // keeps its sound.
+        let quiet = NotifyFor {
+            do_not_disturb: true,
+            ..ALL
+        };
+        assert_eq!(cues_for(&alone, &live, quiet), []);
+        assert_eq!(cues_for(&live, &alone, quiet), []);
+        let muted = one(SessionFacts {
+            muted: true,
+            ..session(Some(room(5, &[], &[])))
+        });
+        assert_eq!(cues_for(&alone, &muted, quiet), [Cue::Mute]);
+        assert_eq!(
+            cues_for(&Facts::new(), &alone, quiet),
+            [Cue::ServerConnected, Cue::JoinChannel]
+        );
     }
 
     #[test]
@@ -578,11 +650,7 @@ mod tests {
             room: "Lobby".to_owned(),
             names: vec!["Mila".to_owned(), "Juno".to_owned(), String::new()],
         };
-        let all = NotifyFor {
-            mentions: true,
-            room_joins: true,
-            streams: true,
-        };
+        let all = ALL;
         assert_eq!(
             notification(&joined, all, false),
             Some(Notification {
@@ -607,6 +675,13 @@ mod tests {
         assert_eq!(notification(&joined, only_streams, false), None);
         assert!(notification(&live, only_streams, false).is_some());
         assert_eq!(notification(&live, NotifyFor::default(), false), None);
+        // "Do not disturb" shows nothing, whatever the switches.
+        let quiet = NotifyFor {
+            do_not_disturb: true,
+            ..ALL
+        };
+        assert_eq!(notification(&joined, quiet, false), None);
+        assert_eq!(notification(&live, quiet, false), None);
         // What has no notification never gets one.
         for quiet in [
             Happening::Connected,

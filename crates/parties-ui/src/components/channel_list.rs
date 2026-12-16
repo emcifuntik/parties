@@ -77,7 +77,7 @@ impl Component for ChannelList {
         let model = ctx.props::<ShellModel>().clone();
         let me = model.me();
         let party = model.party();
-        let own_room = me.room.as_ref().map(|room| room.id);
+        let own_room = me.room_here().map(|room| room.id);
         // No channel is marked while the middle panel shows the voice room.
         let selected = (model.center() == CenterView::Chat).then(|| model.selected_channel());
 

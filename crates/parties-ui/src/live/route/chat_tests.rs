@@ -398,10 +398,72 @@ fn the_chat_on_show_is_the_selected_channel_of_the_party_in_front() {
         ("", &None, None)
     );
 
-    // The window turns away from the party: nothing is on show.
+    // Back in general, the composer holds what it held; the list that
+    // hung from the header is not kept.
+    view.draft = "a word for clips".to_owned();
+    go(
+        &mut view,
+        &sources,
+        Command::SelectChannel(ChannelId(GENERAL)),
+    );
+    chat_upkeep(&mut view, &sources);
+    assert_eq!(view.draft, "half a thought");
+    assert!(
+        view.replying
+            .as_ref()
+            .is_some_and(|reply| reply.message == MessageId(1))
+    );
+    assert_eq!(view.chat_drawer, None);
+    assert_eq!(view.kept_drafts.len(), 1, "the one of clips");
+
+    // The window turns away from the party: nothing is on show, and the
+    // draft waits for the party to come back.
+    view.leave_party_view();
     view.front = None;
     chat_upkeep(&mut view, &sources);
     assert_eq!((wanted_chat(&view, &sources), view.chat_seen), (None, None));
+    assert_eq!(view.draft, "");
+    view.front = Some(1);
+    chat_upkeep(&mut view, &sources);
+    assert_eq!(view.draft, "half a thought");
+    assert!(view.replying.is_some());
+
+    // A message being edited is no draft: nothing of it is kept.
+    go(&mut view, &sources, Command::SelectChannel(ChannelId(52)));
+    chat_upkeep(&mut view, &sources);
+    assert_eq!(view.draft, "a word for clips");
+    view.editing = Some(1);
+    view.draft = "one, edited".to_owned();
+    go(
+        &mut view,
+        &sources,
+        Command::SelectChannel(ChannelId(GENERAL)),
+    );
+    chat_upkeep(&mut view, &sources);
+    go(&mut view, &sources, Command::SelectChannel(ChannelId(52)));
+    chat_upkeep(&mut view, &sources);
+    assert_eq!((view.draft.as_str(), view.editing), ("", None));
+}
+
+#[test]
+fn the_drafts_kept_are_bounded() {
+    let mut view = on_party();
+    for channel in 0..=crate::live::limits::MAX_KEPT_DRAFTS as u64 {
+        view.chat_seen = Some(crate::live::view::ChatSeen {
+            chat: ChatKey { channel, ..KEY },
+            arrived: false,
+            read_line: None,
+            marked: 0,
+        });
+        view.draft = format!("draft {channel}");
+        view.leave_chat();
+    }
+    assert_eq!(view.kept_drafts.len(), crate::live::limits::MAX_KEPT_DRAFTS);
+    // The one left longest ago went.
+    view.enter_chat(ChatKey { channel: 0, ..KEY });
+    assert_eq!(view.draft, "");
+    view.enter_chat(ChatKey { channel: 1, ..KEY });
+    assert_eq!(view.draft, "draft 1");
 }
 
 #[test]

@@ -43,9 +43,9 @@ pub use self::{
     },
     home::{
         Home, IdentityCard, JoinDialog, JoinHolds, JoinServer, KeyStorage, PartyCard, PartyLink,
-        RoomPreview, TrustDialog, TrustKind, UpdateNotice,
+        RoomPreview, TrustDialog, TrustKind,
     },
-    hotkeys::{HotkeyAction, Hotkeys, Shortcut},
+    hotkeys::{HotkeyAction, HotkeyClash, Hotkeys, Shortcut},
     inset::{CameraInset, Corner, InsetFrame, InsetMargins},
     key_dialog::{
         HardwareKeyName, KeyDialog, KeyLinkState, KeyPin, KeyProblem, KeyWait, PartyLinkLine,
@@ -73,7 +73,7 @@ pub use self::{
     },
     settings::{
         AppSettings, AppSwitch, CodecChoice, InputMode, SettingsGroup, SettingsPage,
-        StorageSettings, UpdateChannel, VideoSettings, VoiceSettings,
+        StorageSettings, VideoSettings, VoiceSettings,
     },
     share::{ShareKind, SharePicker, ShareSource},
 };
@@ -120,8 +120,6 @@ pub struct ShellState {
     /// file card until the user asks to see it.
     pub show_chat_images: bool,
     pub switcher: Switcher,
-    /// A downloaded update, shown as a chip in the title bar.
-    pub update: Option<UpdateNotice>,
     /// The first run, while the user has no identity. It takes the place
     /// of every view, and the title bar has no switcher.
     pub onboarding: Option<Onboarding>,
@@ -479,18 +477,63 @@ pub struct SelfState {
     pub name: String,
     pub avatar: Avatar,
     pub presence: Presence,
-    /// The voice room the user is in.
+    /// The voice room the user is in: in the party in front, or in
+    /// another one ([`RoomRef::party`]). The voice block, mute, deafen,
+    /// "Leave" and the Stream menu act on it.
     pub room: Option<RoomRef>,
+    /// The latency, the flags and the streams of the user's voice: of the
+    /// party of [`Self::room`], or of the party in front outside a room.
     pub latency_ms: Option<u32>,
     pub muted: bool,
     pub deafened: bool,
+    /// A moderator muted the user: they cannot unmute themselves.
+    pub server_muted: bool,
+    /// A moderator deafened the user: they cannot undeafen themselves.
+    pub server_deafened: bool,
     pub streams: Streams,
+}
+
+impl SelfState {
+    /// The voice room the user is in, when it is a room of the party in
+    /// front: the one its room list marks and its middle shows.
+    pub fn room_here(&self) -> Option<&RoomRef> {
+        self.room.as_ref().filter(|room| room.party.is_none())
+    }
+
+    /// What the voice block says under the user's name: the room they
+    /// are in, with its party when that is not the party in front, or
+    /// their presence.
+    pub fn place(&self) -> String {
+        match &self.room {
+            Some(RoomRef {
+                name,
+                party: Some(party),
+                ..
+            }) => format!("In {name} \u{b7} {party}"),
+            Some(room) => format!("In {}", room.name),
+            None => self.presence.label().to_owned(),
+        }
+    }
+
+    /// The line under the call controls while a moderator holds the
+    /// microphone or the sound off.
+    pub fn held_by_moderator(&self) -> Option<&'static str> {
+        match (self.server_muted, self.server_deafened) {
+            (true, true) => Some("A moderator muted and deafened you."),
+            (true, false) => Some("A moderator muted you."),
+            (false, true) => Some("A moderator deafened you."),
+            (false, false) => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct RoomRef {
     pub id: RoomId,
     pub name: String,
+    /// The name of the party the room is in, when that is not the party in
+    /// front.
+    pub party: Option<String>,
 }
 
 /// Which of the user's stream sources are live.

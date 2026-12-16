@@ -888,7 +888,6 @@ fn what_has_no_source_is_neutral() {
     let state = project(&sources, &on_party(), NOW);
     assert_eq!(state.stream_view, None);
     assert_eq!(state.share, None);
-    assert_eq!(state.update, None);
     assert_eq!(state.me.streams, Streams::default());
     assert_eq!(state.voice.input_level, 0.0);
     assert_eq!(state.video.encoder, "");
@@ -1411,7 +1410,8 @@ fn an_open_list_offers_what_its_field_has_and_marks_the_choice_in_use() {
             ("15 fps", false),
             ("30 fps", false),
             ("60 fps", true),
-            ("120 fps", false)
+            // Above the limit of the default roles: marked.
+            ("120 fps (your roles allow 60)", false)
         ]
     );
 

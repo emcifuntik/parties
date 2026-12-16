@@ -650,6 +650,22 @@ pub fn settle(
             }
             Vec::new()
         }
+        Outcome::LeftRoom {
+            session,
+            room,
+            to,
+            cause,
+            shares,
+        } => {
+            let to = to.and_then(|to| {
+                let session = sources.sessions.iter().find(|s| s.key == session)?;
+                Some(session.data.channel(to, ChannelKind::Voice)?.name.as_str())
+            });
+            if let Some(said) = text::left_room_text(cause, &room, to, &shares) {
+                view.failed(said, now_ms);
+            }
+            Vec::new()
+        }
         Outcome::Undrawable { own } => {
             view.failed(
                 if own {
@@ -705,6 +721,29 @@ pub fn sessions_changed(
     now_ms: i64,
 ) -> Vec<Effect> {
     let mut effects = Vec::new();
+    // "Do not disturb" is a state of the client: every party hears of it
+    // each time the client is signed in to it, again after a loss too.
+    if after.client.settings.app.do_not_disturb {
+        for session in &after.sessions {
+            let was_connected = before
+                .iter()
+                .any(|old| old.key == session.key && old.data.connection.is_connected());
+            if let Some(party) = session.party
+                && session.data.connection.is_connected()
+                && !was_connected
+            {
+                effects.push(ask(
+                    party,
+                    session,
+                    PartyRequest::SetPresence(v2::SetPresence {
+                        presence: v2::Presence::DoNotDisturb as i32,
+                    }),
+                    "change your status",
+                    Then::Nothing,
+                ));
+            }
+        }
+    }
     for session in &after.sessions {
         let ConnectionState::Disconnected(reason) = &session.data.connection else {
             continue;

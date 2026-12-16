@@ -33,6 +33,7 @@
 //! | [`SPEAKING_RELEASE`], [`SPEAKING_MIN_INTERVAL`], [`SPEAKING_TICK`] | A speaking row turns off this long after the last audible packet, changes at most this often, and is looked at this often |
 //! | [`MAX_SEQUENCE_GAP`] | A jump of sequence numbers beyond it is a sender that started over, not loss |
 //! | [`DIAGNOSTICS_INTERVAL`] | The diagnostics of a session are published at most this often |
+//! | [`LEAVE_CAUSE_GRACE`] | A leave of the voice room the session did not ask for, and the end of a share's track, wait this long for the event that says why; then the leave counts as a removal and the share as ended by the server ([`LeaveCause`](crate::LeaveCause)) |
 //!
 //! # Audio service
 //!
@@ -274,6 +275,14 @@ pub const MAX_SEQUENCE_GAP: u16 = 3_000;
 
 /// How often the diagnostics of a session are sampled and published.
 pub const DIAGNOSTICS_INTERVAL: Duration = Duration::from_secs(1);
+
+/// How long the session waits, after the server took it out of its voice
+/// room or ended the track of a share without a request of its own, for
+/// the event that says why: the server ends the tracks first, then says
+/// where the session went, then deletes a room that was deleted, one
+/// event after the other. What has not been explained by then was a
+/// removal (or, for a track alone, the server ending the share).
+pub const LEAVE_CAUSE_GRACE: Duration = Duration::from_secs(1);
 
 // ---------------------------------------------------------------------
 // Audio service

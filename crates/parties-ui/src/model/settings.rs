@@ -187,6 +187,9 @@ pub struct VideoSettings {
     pub share_frame_rate: String,
     /// The average bitrate of a screen share, in Mbps.
     pub share_bitrate_mbps: i32,
+    /// The highest bitrate the user's roles allow where the user shares,
+    /// in whole Mbps, when the slider reaches above it.
+    pub share_bitrate_limit_mbps: Option<i32>,
     /// A share sends the sound of what is shared, unless turned off.
     pub share_audio: bool,
 }
@@ -239,15 +242,18 @@ impl CodecChoice {
 pub struct AppSettings {
     /// The switches of the page that are on.
     pub switches: Vec<AppSwitch>,
-    /// The name of the sound played with notifications.
+    /// The name of the sound played with notifications and the other cues,
+    /// or "Off".
     pub notification_sound: String,
-    pub update_channel: UpdateChannel,
-    /// The version that runs, and what is known about a newer one: "0.8.0",
-    /// "up to date".
+    /// The cues play: a sound other than "Off" is chosen.
+    pub sounds: bool,
+    /// How loud the cues play, in percent. Stale here: its slider owns it.
+    pub sound_volume: i32,
+    /// "Do not disturb" is on: no notification and no sound of what others
+    /// do.
+    pub do_not_disturb: bool,
+    /// The version that runs: "0.8.0".
     pub version: String,
-    pub update_state: String,
-    /// When updates were last looked for, ready to show: "today at 14:02".
-    pub last_checked: String,
     /// The name of the language of the interface.
     pub language: String,
     /// What a bug report should quote: "Parties 0.8.0 · protocol 2.0".
@@ -312,7 +318,6 @@ pub enum AppSwitch {
     NotifyMentions,
     NotifyRoomJoins,
     NotifyStreams,
-    InstallUpdates,
     StartWithSystem,
     StartMinimised,
     CloseToTray,
@@ -326,7 +331,6 @@ impl AppSwitch {
             Self::NotifyMentions => "Mentions",
             Self::NotifyRoomJoins => "Someone joins your room",
             Self::NotifyStreams => "A stream started",
-            Self::InstallUpdates => "Install automatically",
             Self::StartWithSystem => "Start with the system",
             Self::StartMinimised => "Start minimised",
             Self::CloseToTray => "Close to tray",
@@ -338,9 +342,8 @@ impl AppSwitch {
     pub const fn hint(self) -> &'static str {
         match self {
             Self::NotifyMentions => "When someone @mentions you.",
-            Self::NotifyRoomJoins => "A short sound while you are in voice.",
-            Self::NotifyStreams => "A screen share or camera goes live.",
-            Self::InstallUpdates => "Applied the next time Parties starts.",
+            Self::NotifyRoomJoins => "A sound in voice, a notice in the background.",
+            Self::NotifyStreams => "A sound in voice, a notice in the background.",
             Self::StartWithSystem => "Open Parties when you sign in.",
             Self::StartMinimised => "Open straight to the tray.",
             Self::CloseToTray => "Closing the window keeps you in voice.",
@@ -354,30 +357,10 @@ impl AppSwitch {
             Self::NotifyMentions => "notify-mentions",
             Self::NotifyRoomJoins => "notify-room-joins",
             Self::NotifyStreams => "notify-streams",
-            Self::InstallUpdates => "install-updates",
             Self::StartWithSystem => "start-with-system",
             Self::StartMinimised => "start-minimised",
             Self::CloseToTray => "close-to-tray",
             Self::DiagnosticsOverlay => "diagnostics-overlay",
-        }
-    }
-}
-
-/// Which releases the client updates to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum UpdateChannel {
-    Stable,
-    /// Gets features earlier.
-    Beta,
-}
-
-impl UpdateChannel {
-    pub const ALL: [UpdateChannel; 2] = [Self::Stable, Self::Beta];
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Stable => "Stable",
-            Self::Beta => "Beta",
         }
     }
 }
@@ -391,10 +374,10 @@ mod tests {
         let mut app = AppSettings {
             switches: vec![AppSwitch::CloseToTray],
             notification_sound: String::new(),
-            update_channel: UpdateChannel::Stable,
+            sounds: true,
+            sound_volume: 100,
+            do_not_disturb: false,
             version: String::new(),
-            update_state: String::new(),
-            last_checked: String::new(),
             language: String::new(),
             build: String::new(),
         };

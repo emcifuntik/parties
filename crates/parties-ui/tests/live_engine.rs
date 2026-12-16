@@ -24,7 +24,7 @@ use parties_store::settings::Light;
 use parties_store::{NewParty, Timestamp};
 use parties_ui::Command;
 use parties_ui::commands::AdminCommand;
-use parties_ui::live::{ApplyOn, LiveOptions, UpdateStatus};
+use parties_ui::live::{ApplyOn, LiveOptions};
 use parties_ui::model::{
     AdminChannel, CodeStatus, JoinHolds, JoinServer, Onboarding, PartyId, PartyLink,
     PartySettingsPage, Presence, Prompt, RoleId, RoomId, ToastKind, View,
@@ -1317,20 +1317,11 @@ async fn the_shell_sees_every_command_and_says_what_came_of_its_part() {
                 let seen = Arc::clone(&seen);
                 Arc::new(move |command: &Command| seen.lock().unwrap().push(command.clone()))
             }),
-            update: Some(UpdateStatus {
-                state: "Up to date".to_owned(),
-                last_checked: "never".to_owned(),
-            }),
             ..LiveOptions::default()
         },
         ..Setup::default()
     })
     .await;
-
-    // The words of the updater are on the App page from the start.
-    let state = live.state();
-    assert_eq!(state.app.update_state, "Up to date");
-    assert_eq!(state.app.last_checked, "never");
 
     // A command that is the shell's alone and one the window carries out
     // itself: the shell is shown both, in the order they were sent.
@@ -1358,11 +1349,6 @@ async fn the_shell_sees_every_command_and_says_what_came_of_its_part() {
     assert!(state.toasts.iter().any(|toast| {
         toast.text == "Could not open the logs folder" && toast.kind == ToastKind::Failed
     }));
-
-    // Without the words of an updater the two lines are empty.
-    let plain = Live::start().await;
-    let state = plain.state();
-    assert!(state.app.update_state.is_empty() && state.app.last_checked.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

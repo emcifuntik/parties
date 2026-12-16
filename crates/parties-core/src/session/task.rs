@@ -92,6 +92,7 @@ use crate::state::{
 };
 use crate::transfer::TransferId;
 use crate::video::{ShareKind, VideoDiagnostics};
+use crate::voice::departure::{Departure, LeaveCause};
 
 /// Acknowledges a `Close` command once the session is gone.
 type Done = Option<oneshot::Sender<()>>;
@@ -469,6 +470,9 @@ pub(crate) struct SessionTask {
     /// The session was told to leave its voice channel for another
     /// session and the server has not answered yet.
     yielding: bool,
+    /// Why the session left its voice room, read from its own requests
+    /// and the order of the server's events.
+    pub(super) departure: Departure,
     /// The open chats.
     pub(super) chat: ChatHub,
     /// The chats whose window fell behind the events while a page was
@@ -558,6 +562,7 @@ impl SessionTask {
             engine,
             diagnostics,
             yielding: false,
+            departure: Departure::default(),
             chat: ChatHub::new(),
             chat_stale: Vec::new(),
             chat_diagnostics,
@@ -972,6 +977,7 @@ impl SessionTask {
         let ended = loop {
             let deadline = live.wire.next_deadline();
             let chat_timer = self.chat.next_timer();
+            let departure_due = self.departure.deadline().map(|due| after(self.origin, due));
             tokio::select! {
                 () = stopped(&mut self.shutdown) => {
                     leave(&mut live, &mut control_rx).await;
@@ -1122,6 +1128,11 @@ impl SessionTask {
                 // A read marker is due, or a typing row ends.
                 () = sleep_until(chat_timer.unwrap_or_else(Instant::now)), if chat_timer.is_some() => {
                     self.chat_timers(Some(&mut live));
+                }
+                // A leave or the end of a share's track waited long enough
+                // for the server to say why: the round's sync tells it.
+                () = sleep_until(departure_due.unwrap_or_else(Instant::now)), if departure_due.is_some() => {
+                    self.video.stale = true;
                 }
                 // A step of a transfer ended.
                 Some(output) = self.transfers.workers.join_next(), if !self.transfers.workers.is_empty() => {
@@ -1378,6 +1389,12 @@ impl SessionTask {
         self.state.own_voice_state().map(|own| own.channel_id)
     }
 
+    /// The time since the origin of the task's clock: what the pure
+    /// machines of the task are given as now.
+    pub(super) fn since_origin(&self) -> Duration {
+        Instant::now().saturating_duration_since(self.origin)
+    }
+
     /// The response to a request.
     fn answered(&mut self, response: Response, wire: &mut Wire) {
         let Some(pending) = wire.pending.remove(&response.request_id) else {
@@ -1396,6 +1413,8 @@ impl SessionTask {
             .map(|status| RequestError::from_status(status, pending.kind));
         if matches!(pending.effect, Effect::Joined { .. } | Effect::Left) {
             self.video.moving = false;
+            // Its events came before the answer.
+            self.departure.own_answered();
         }
         let result = match refused {
             Some(error) => Err(error),
@@ -1542,6 +1561,12 @@ impl SessionTask {
             // The session is on its way to another room, or out of its
             // room: what it shares there ends with that.
             self.video.moving = true;
+            self.departure
+                .own_request(if matches!(answer, Answer::Yield) {
+                    LeaveCause::OtherParty
+                } else {
+                    LeaveCause::User
+                });
         }
         let request_id = live.wire.allocate();
         let frame = ClientFrame {
@@ -1583,6 +1608,9 @@ impl SessionTask {
             }
             wire.deadlines.pop_front();
             if let Some(pending) = wire.pending.remove(&request_id) {
+                if matches!(pending.effect, Effect::Joined { .. } | Effect::Left) {
+                    self.departure.own_answered();
+                }
                 self.deliver(pending.answer, Err(RequestError::TimedOut));
             }
         }

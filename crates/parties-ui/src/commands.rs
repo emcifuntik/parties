@@ -12,8 +12,7 @@ use crate::{
         AdminChannel, AppSwitch, AuditFilter, ChannelId, CodeFilter, CodecChoice, Corner,
         HotkeyAction, InputMode, KeyHome, ListField, MemberFilter, MentionQuery, MessageId,
         OverrideState, PartyId, PartySettingsPage, Presence, ReactionKind, RestoreMethod,
-        RoleColor, RoleId, RoomId, SettingsPage, ShareKind, StreamSource, UpdateChannel, UserId,
-        View,
+        RoleColor, RoleId, RoomId, SettingsPage, ShareKind, StreamSource, UserId, View,
     },
     theme::LightId,
 };
@@ -195,13 +194,20 @@ pub enum Command {
     SetHotkey(HotkeyAction, Option<String>),
     /// Put every shortcut back to what a new installation has.
     ResetHotkeys,
+    /// The keys captured for `action` (ready to show) are the shortcut of
+    /// `holder`: the page asks which of the two keeps them. The shell sends
+    /// it.
+    HotkeyClash {
+        action: HotkeyAction,
+        holder: HotkeyAction,
+        keys: String,
+    },
+    /// The answer to a clash: this action keeps the keys, the other has none
+    /// any more, or the capture is dropped when it is the action that had
+    /// them.
+    KeepHotkeyFor(HotkeyAction),
     /// Turn a setting of the App and notifications page on or off.
     SetAppSwitch(AppSwitch, bool),
-    SetUpdateChannel(UpdateChannel),
-    /// Look for a newer version now.
-    CheckForUpdates,
-    /// Show what changed in the version that runs.
-    ShowWhatsNew,
     /// Open the folder with the log files in the file manager.
     OpenLogsFolder,
     /// Switch to the next light of the table.
@@ -236,8 +242,6 @@ pub enum Command {
     CopyPartyKey,
     /// Copy the user's key fingerprint to the clipboard.
     CopyFingerprint,
-    /// Restart into the downloaded update.
-    RestartToUpdate,
     /// Open the settings of the party in view, on a page.
     ShowPartySettings(PartySettingsPage),
     /// Go back from the party's settings to its channels.

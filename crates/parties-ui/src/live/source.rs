@@ -39,7 +39,7 @@ use parties_core::{
     VideoDiagnostics, VideoStream, VoiceIntent,
 };
 use parties_identity::{Fingerprint, PublicKey};
-use parties_perm::Permissions;
+use parties_perm::{Permissions, RoleLimits};
 use parties_proto::v2::{self, ChannelKind};
 use parties_store::{
     KeyHome, PartyAddress, PartyIcon as StoredIcon, Settings, Store, StoreError, Timestamp,
@@ -237,6 +237,10 @@ pub struct Sources {
     pub client: ClientData,
     /// The sessions of the engine, in the order they were connected.
     pub sessions: Vec<SessionSource>,
+    /// The session that has the microphone: the one in a voice room. The
+    /// voice block, mute, deafen, "Leave", the hotkeys, the tray and the
+    /// controls of a share act on it, whichever party is in front.
+    pub microphone: Option<SessionKey>,
     /// The audio of the engine: one microphone and one pair of speakers,
     /// whatever the number of sessions.
     pub audio: AudioData,
@@ -365,6 +369,7 @@ impl Sources {
         Self {
             client: ClientData::empty(),
             sessions: Vec::new(),
+            microphone: None,
             audio: AudioData::silent(),
             reach: BTreeMap::new(),
             kept: None,
@@ -377,6 +382,14 @@ impl Sources {
         self.sessions
             .iter()
             .find(|session| session.party == Some(party))
+    }
+
+    /// The session that has the microphone, with the id of its party's
+    /// record.
+    pub fn microphone_session(&self) -> Option<(u64, &SessionSource)> {
+        let key = self.microphone?;
+        let session = self.sessions.iter().find(|session| session.key == key)?;
+        Some((session.party?, session))
     }
 
     /// The record of a party.
@@ -501,6 +514,10 @@ pub struct PartyData {
     pub read_states: Table<u64, v2::ReadState>,
     pub server_permissions: Permissions,
     pub channel_permissions: Arc<BTreeMap<u64, Permissions>>,
+    /// The limits of the user's roles on video where the user shares: in
+    /// the channel of the user's room, under its caps, and server-wide out
+    /// of a room.
+    pub video_limits: RoleLimits,
     pub voice: VoiceIntent,
     /// The sessions of the user's voice room that are speaking right now,
     /// by the id the server gave each connection.
@@ -556,6 +573,12 @@ impl PartyData {
             read_states: state.read_states.clone(),
             server_permissions: state.server_permissions,
             channel_permissions: Arc::clone(&state.channel_permissions),
+            video_limits: state
+                .voice_states
+                .get(state.server_session_id)
+                .map(|own| own.channel_id)
+                .filter(|room| *room != 0)
+                .map_or(state.limits, |room| state.limits_in(room)),
             voice: state.voice.clone(),
             speaking: Arc::clone(&state.speaking),
             rtt,

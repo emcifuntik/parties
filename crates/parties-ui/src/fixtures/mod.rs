@@ -28,8 +28,8 @@ use crate::{
         RestoreMethod, RoomActivity, RoomId, RoomMember, RoomPreview, RoomRef, RoomStream,
         SelfState, SettingsPage, ShareKind, SharePicker, ShareSource, ShellState, StorageSettings,
         StreamSource, StreamStats, StreamView, Streams, Switcher, SystemLine, SystemPart,
-        TextChannel, Toast, ToastKind, Transfer, TrustDialog, TrustKind, UpdateChannel,
-        UpdateNotice, UserId, VideoSettings, View, VoiceRoom, VoiceSettings,
+        TextChannel, Toast, ToastKind, Transfer, TrustDialog, TrustKind, UserId, VideoSettings,
+        View, VoiceRoom, VoiceSettings,
     },
     theme::LightId,
 };
@@ -137,7 +137,6 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
             ],
             connected: Some(NIGHT_SHIFT),
         },
-        update: None,
         onboarding: None,
         join: None,
         trust: None,
@@ -276,6 +275,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
             share_resolution: "Same as source (2560 \u{d7} 1440)".to_owned(),
             share_frame_rate: "60 fps".to_owned(),
             share_bitrate_mbps: 8,
+            share_bitrate_limit_mbps: None,
             share_audio: true,
         },
         hotkeys: glass_hotkeys(),
@@ -283,15 +283,14 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
             switches: vec![
                 AppSwitch::NotifyMentions,
                 AppSwitch::NotifyRoomJoins,
-                AppSwitch::InstallUpdates,
                 AppSwitch::StartWithSystem,
                 AppSwitch::CloseToTray,
             ],
             notification_sound: "Soft chime".to_owned(),
-            update_channel: UpdateChannel::Stable,
+            sounds: true,
+            sound_volume: 100,
+            do_not_disturb: false,
             version: "0.8.0".to_owned(),
-            update_state: "up to date".to_owned(),
-            last_checked: "today at 14:02".to_owned(),
             language: "English".to_owned(),
             build: "Parties 0.8.0 \u{b7} protocol 2.0".to_owned(),
         },
@@ -425,10 +424,13 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
             room: Some(RoomRef {
                 id: ROOM_GENERAL,
                 name: "General".to_owned(),
+                party: None,
             }),
             latency_ms: Some(24),
             muted: false,
             deafened: false,
+            server_muted: false,
+            server_deafened: false,
             streams: Streams::default(),
         },
         open_menu: None,
@@ -448,14 +450,10 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
     }
 }
 
-/// The Home view of the Glass design: the same state on the Home view, with
-/// an update waiting in the title bar.
+/// The Home view of the Glass design: the same state on the Home view.
 pub fn glass_home(pictures: &Pictures) -> ShellState {
     let mut state = glass_shell(pictures);
     state.switcher.view = View::Home;
-    state.update = Some(UpdateNotice {
-        version: "0.8.0".to_owned(),
-    });
     state
 }
 
@@ -805,7 +803,6 @@ pub const FIXTURE_PHRASE: [&str; PHRASE_WORDS] = [
 /// a passkey.
 pub fn glass_welcome(pictures: &Pictures) -> ShellState {
     let mut state = glass_home(pictures);
-    state.update = None;
     state.onboarding = Some(Onboarding::Create(CreateIdentity {
         name: "tuxick".to_owned(),
         picture: None,
@@ -946,7 +943,6 @@ pub fn glass_key_dialog(pictures: &Pictures, name: &str) -> Option<ShellState> {
         _ => return None,
     };
     let mut state = glass_home(pictures);
-    state.update = None;
     state.key_dialog = Some(dialog);
     Some(state)
 }
@@ -1061,7 +1057,6 @@ pub(crate) fn first_contact(address: String, matches_link: bool) -> TrustDialog 
 /// the key of Night Shift" over it, the key matching the invite link.
 pub fn glass_trust(pictures: &Pictures) -> ShellState {
     let mut state = glass_home(pictures);
-    state.update = None;
     state.trust = Some(first_contact(FIXTURE_PARTY_ADDRESS.to_owned(), true));
     state
 }
@@ -1069,7 +1064,6 @@ pub fn glass_trust(pictures: &Pictures) -> ShellState {
 /// The second form: a party the client knows presents another key.
 pub fn glass_key_changed(pictures: &Pictures) -> ShellState {
     let mut state = glass_home(pictures);
-    state.update = None;
     state.trust = Some(TrustDialog {
         party_name: "Night Shift".to_owned(),
         address: FIXTURE_PARTY_ADDRESS.to_owned(),
@@ -1086,7 +1080,6 @@ pub fn glass_key_changed(pictures: &Pictures) -> ShellState {
 /// join code pasted, what it holds read from it, and the party's answer.
 pub fn glass_join(pictures: &Pictures) -> ShellState {
     let mut state = glass_home(pictures);
-    state.update = None;
     state.join = Some(JoinDialog {
         code: FIXTURE_JOIN_CODE.to_owned(),
         holds: JoinHolds::Party {

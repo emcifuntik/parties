@@ -1,0 +1,132 @@
+//! The capture of a shortcut for the Hotkeys page, end to end on the fake
+//! keyboard: it ends with its page and with the focus, and keys another
+//! action has are not taken from it unasked.
+
+mod support;
+
+use parties_desktop::services::fake::Fakes;
+use parties_desktop::shell::Shell;
+use parties_store::settings::{Chord, HotkeyAction, HotkeyBinding, Key, Modifiers};
+use parties_ui::Command;
+use parties_ui::model::{self, SettingsPage, View};
+use support::{POLL, STEP, setup, shows, soon, start, until};
+
+/// Lets go of every key, and gives the thread that reads the keys the
+/// time to see them up: it looks every eight milliseconds.
+async fn let_go(fakes: &Fakes) {
+    fakes.keys.release();
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+}
+
+/// Gives the thread that reads the keys the time to begin a capture: it
+/// begins once a reading has seen no key.
+async fn pause() {
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+}
+
+/// The keys the Hotkeys page shows for an action.
+fn shown_keys(shell: &Shell, action: model::HotkeyAction) -> Option<String> {
+    shell
+        .model()
+        .hotkeys()
+        .shortcut(action)
+        .and_then(|shortcut| shortcut.keys.clone())
+}
+
+/// Waits until the database holds `wanted` for `action`.
+async fn stored(shell: &Shell, action: HotkeyAction, wanted: &HotkeyBinding) {
+    let core = shell.core().expect("running");
+    let deadline = tokio::time::Instant::now() + STEP;
+    loop {
+        let settings = soon(core.with_store(|store| store.hotkey_settings().expect("readable")))
+            .await
+            .expect("the core is running");
+        if settings.binding(action) == wanted {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the database never held {wanted:?} for {action:?}"
+        );
+        tokio::time::sleep(POLL).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_capture_ends_with_its_page_and_its_focus_and_asks_about_a_clash() {
+    let data = tempfile::tempdir().expect("a directory");
+    let fakes = Fakes::new();
+    let shell = start(setup(data.path(), false), &fakes).await;
+    let model = shell.model();
+    model.dispatch(Command::ShowView(View::Settings));
+    model.dispatch(Command::ShowSettingsPage(SettingsPage::Hotkeys));
+    let camera = model::HotkeyAction::ToggleCamera;
+
+    // Another page of Settings ends the capture: in the window at once,
+    // and for the keys too.
+    model.dispatch(Command::CaptureHotkey(camera));
+    assert!(shell.capturing_shortcut());
+    model.dispatch(Command::ShowSettingsPage(SettingsPage::VoiceAndAudio));
+    assert_eq!(model.hotkeys().capturing, None);
+    until("the keys are no longer captured", || {
+        !shell.capturing_shortcut()
+    })
+    .await;
+    // Keys pressed now are no answer to anything.
+    fakes.keys.hold(Modifiers::ALT, &[Key::Code(0x47)]);
+    pause().await;
+    let_go(&fakes).await;
+    assert_eq!(shown_keys(&shell, camera), None);
+
+    // The window loses the focus: the capture ends.
+    model.dispatch(Command::ShowSettingsPage(SettingsPage::Hotkeys));
+    model.dispatch(Command::CaptureHotkey(camera));
+    fakes.window.set_in_front(false);
+    shows(&model, "the capture ended with the focus", |_| {
+        model.hotkeys().capturing.is_none()
+    })
+    .await;
+    until("the keys are no longer captured", || {
+        !shell.capturing_shortcut()
+    })
+    .await;
+    fakes.window.set_in_front(true);
+
+    // The keys of "Toggle mute", captured for the camera: the page asks,
+    // and the camera keeps them.
+    model.dispatch(Command::CaptureHotkey(camera));
+    pause().await;
+    fakes
+        .keys
+        .hold(Modifiers::CTRL.with(Modifiers::SHIFT), &[Key::Code(0x4D)]);
+    pause().await;
+    let_go(&fakes).await;
+    shows(&model, "the question", |_| model.hotkeys().clash.is_some()).await;
+    let clash = model.hotkeys().clash.expect("a clash");
+    assert_eq!(
+        (clash.action, clash.holder, clash.keys.as_str()),
+        (camera, model::HotkeyAction::ToggleMute, "Ctrl + Shift + M")
+    );
+    assert_eq!(shown_keys(&shell, camera), None, "nothing is taken unasked");
+    model.dispatch(Command::KeepHotkeyFor(camera));
+    until("the keys on the camera", || {
+        shown_keys(&shell, camera).as_deref() == Some("Ctrl + Shift + M")
+            && shown_keys(&shell, model::HotkeyAction::ToggleMute).is_none()
+    })
+    .await;
+    let ctrl_shift_m =
+        Chord::new(Modifiers::CTRL.with(Modifiers::SHIFT), &[Key::Code(0x4D)]).expect("a chord");
+    stored(
+        &shell,
+        HotkeyAction::ToggleCamera,
+        &HotkeyBinding::Chord(ctrl_shift_m),
+    )
+    .await;
+    stored(&shell, HotkeyAction::ToggleMute, &HotkeyBinding::Unset).await;
+
+    // The cross of the page takes a shortcut away.
+    model.dispatch(Command::SetHotkey(model::HotkeyAction::ToggleDeafen, None));
+    stored(&shell, HotkeyAction::ToggleDeafen, &HotkeyBinding::Unset).await;
+
+    soon(shell.stop()).await;
+}

@@ -660,8 +660,7 @@ impl Component for StreamFullscreen {
         let me = model.me();
         let rooms = model.voice_rooms();
         let room = me
-            .room
-            .as_ref()
+            .room_here()
             .and_then(|own| rooms.iter().find(|room| room.id == own.id));
         let watched = model.stream_view().and_then(|view| {
             room?

@@ -14,9 +14,9 @@
 //!    opened (a new database is created, with its migrations).
 //! 2. The engine is made on the platform services
 //!    ([`crate::platform::DesktopPlatform`]), and `parties_ui::live` is
-//!    started on it. The shell gives it the clipboard, the time zone, the
-//!    words of the updater, an observer of the user's commands, and the
-//!    way to make the window fill its screen for a stream.
+//!    started on it. The shell gives it the clipboard, the time zone, an
+//!    observer of the user's commands, and the way to make the window fill
+//!    its screen for a stream.
 //! 3. The shortcuts stored in the database are shown on the Hotkeys page
 //!    and registered; the autostart entry and the link handler are brought
 //!    in line, where this client may touch them.
@@ -51,12 +51,12 @@ use std::io::Read as _;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use parties_core::{
     AudioControl, Engine, EngineConfig, EngineError, PlatformServices, StateReader,
 };
-use parties_store::settings::{HotkeyAction, HotkeyBinding, HotkeySettings, InputMode};
+use parties_store::settings::{Chord, HotkeyAction, HotkeyBinding, HotkeySettings, InputMode};
 use parties_store::{KeystoreError, Store, StoreError, Window, WindowState};
 use parties_ui::live::{FileRequest, LiveCore, LiveError, LiveOptions};
 use parties_ui::model::{self, AppSwitch, KeyDialog, Onboarding, RestoreMethod, StreamSource};
@@ -74,7 +74,7 @@ use crate::platform::{AudioChoice, DesktopPlatform, KeystoreChoice, VideoChoice}
 use crate::policy::{self, AutostartStep, Close, Start};
 use crate::services::{
     Autostart, Clipboard, CueSink, FileDialogs, FileManager, LinkHandler, Notifier, Services,
-    TrayEvent, Updater, WindowControl,
+    TrayEvent, WindowControl,
 };
 
 /// The most jobs that may wait for the window's thread. One more is
@@ -247,7 +247,6 @@ struct Inner {
     cues: Arc<dyn CueSink>,
     files: Arc<dyn FileManager>,
     window: Arc<dyn WindowControl>,
-    updater: Arc<dyn Updater>,
     /// The engine's audio: push to talk sets it.
     audio: AudioControl,
     /// The live core, until the shell stops.
@@ -257,6 +256,12 @@ struct Inner {
     shortcuts: Mutex<Shortcuts>,
     /// The thread that reads the keys; `None` without shortcuts.
     hotkeys: Mutex<Option<HotkeyService>>,
+    /// The capture of a shortcut under way: for which action, and since
+    /// when.
+    capture: Mutex<Option<(HotkeyAction, Instant)>>,
+    /// A chord captured for an action that another action has, while the
+    /// page asks which keeps it: the action, the other, the chord.
+    clash: Mutex<Option<(HotkeyAction, HotkeyAction, Chord)>>,
     /// Whether there is a tray icon.
     tray: AtomicBool,
     /// A link that waits for an identity: the join dialog cannot open
@@ -269,8 +274,6 @@ struct Inner {
     showing_hotkeys: AtomicBool,
     /// Push to mute muted the user, and lifts it when the key goes up.
     push_muted: AtomicBool,
-    /// The volume of the cues, in percent.
-    notification_volume: u16,
     /// Where the window was when the client last ran.
     stored_place: Option<WindowState>,
     place: Mutex<Place>,
@@ -347,7 +350,11 @@ impl Inner {
             Command::OpenLogsFolder => self.open_logs(),
             Command::SaveRecoveryPhrase => self.save_phrase(),
             Command::ChooseKeyFile => self.choose_key_file(),
-            Command::CaptureHotkey(action) => self.capture(Some(stored(*action))),
+            Command::CaptureHotkey(action) => {
+                *lock(&self.clash) = None;
+                self.capture(Some(stored(*action)));
+            }
+            Command::KeepHotkeyFor(keep) => self.keep_hotkey_for(stored(*keep)),
             Command::CancelHotkeyCapture => self.capture(None),
             Command::SetHotkey(action, None) if !self.showing_hotkeys.load(Ordering::Acquire) => {
                 self.bind(stored(*action), HotkeyBinding::Unset);
@@ -364,7 +371,6 @@ impl Inner {
                 self.register();
             }
             Command::SetAppSwitch(AppSwitch::StartWithSystem, on) => self.set_autostart(*on),
-            Command::CheckForUpdates => self.updater.check(),
             _ => {}
         }
     }
@@ -503,6 +509,7 @@ impl Inner {
     }
 
     fn capture(self: &Arc<Self>, action: Option<HotkeyAction>) {
+        *lock(&self.capture) = action.map(|action| (action, Instant::now()));
         let reading = match &*lock(&self.hotkeys) {
             Some(service) => {
                 service.capture(action);
@@ -550,14 +557,96 @@ impl Inner {
                 self.ui.post(move || inner.toggle(action));
             }
             HotkeySignal::Captured(action, chord) => {
-                self.bind(action, HotkeyBinding::Chord(chord));
                 let inner = Arc::clone(self);
-                self.ui.post(move || inner.show_hotkey(action));
+                self.ui.post(move || inner.captured(action, chord));
             }
-            HotkeySignal::CaptureCancelled(_) => self.send(Command::CancelHotkeyCapture),
+            HotkeySignal::CaptureCancelled(_) => {
+                *lock(&self.capture) = None;
+                self.send(Command::CancelHotkeyCapture);
+            }
         }
     }
 
+    /// The thread that reads the keys took a chord. On the window's thread.
+    /// The chord is the answer only while the capture still stands: the
+    /// window shows it, is in front, and the time is not up. A chord that
+    /// another action has is not taken from it: the page asks.
+    fn captured(self: &Arc<Self>, action: HotkeyAction, chord: Chord) {
+        let Some(model) = self.model() else { return };
+        let started = lock(&self.capture).take();
+        let stands = started.is_some_and(|(asked, since)| {
+            asked == action
+                && !hotkeys::capture_ends(
+                    since.elapsed(),
+                    self.window.is_in_front(),
+                    model.hotkeys().capturing == Some(shown(action)),
+                )
+        });
+        if !stands {
+            return;
+        }
+        let holder = hotkeys::holder_of(&lock(&self.shortcuts).settings, action, &chord);
+        match holder {
+            None => {
+                lock(&self.shortcuts)
+                    .settings
+                    .set(action, HotkeyBinding::Chord(chord));
+                self.shortcuts_changed();
+                self.show_hotkey(action);
+            }
+            Some(holder) => {
+                let keys = hotkeys::label(&chord);
+                *lock(&self.clash) = Some((action, holder, chord));
+                model.dispatch(Command::HotkeyClash {
+                    action: shown(action),
+                    holder: shown(holder),
+                    keys,
+                });
+            }
+        }
+    }
+
+    /// The user answered which action keeps a chord two of them wanted. On
+    /// the window's thread, before the window routes the answer.
+    fn keep_hotkey_for(self: &Arc<Self>, keep: HotkeyAction) {
+        let Some((action, holder, chord)) = lock(&self.clash).take() else {
+            return;
+        };
+        if keep == action {
+            {
+                let mut shortcuts = lock(&self.shortcuts);
+                shortcuts.settings.set(holder, HotkeyBinding::Unset);
+                shortcuts.settings.set(action, HotkeyBinding::Chord(chord));
+            }
+            self.shortcuts_changed();
+        }
+        // The page shows what the database holds now, once the answer is
+        // routed.
+        let inner = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let ui = Arc::clone(&inner);
+            inner.ui.post(move || {
+                ui.show_hotkey(action);
+                ui.show_hotkey(holder);
+            });
+        });
+    }
+
+    /// Ends a capture that no longer stands. On the window's thread; the
+    /// watch on the window asks twice a second while one runs.
+    fn check_capture(self: &Arc<Self>) {
+        let Some(model) = self.model() else { return };
+        let Some((action, since)) = *lock(&self.capture) else {
+            return;
+        };
+        let shown_capturing = model.hotkeys().capturing == Some(shown(action));
+        if hotkeys::capture_ends(since.elapsed(), self.window.is_in_front(), shown_capturing) {
+            self.capture(None);
+            if shown_capturing {
+                model.dispatch(Command::CancelHotkeyCapture);
+            }
+        }
+    }
     /// A toggle was pressed. On the window's thread.
     fn toggle(&self, action: HotkeyAction) {
         let Some(model) = self.model() else { return };
@@ -700,18 +789,21 @@ impl Inner {
         if happenings.is_empty() {
             return;
         }
-        let volume = facts::cue_volume(self.notification_volume);
-        let wanted = self.model().map_or_else(NotifyFor::default, |model| {
-            let app = model.app();
-            NotifyFor {
-                mentions: app.is_on(AppSwitch::NotifyMentions),
-                room_joins: app.is_on(AppSwitch::NotifyRoomJoins),
-                streams: app.is_on(AppSwitch::NotifyStreams),
-            }
-        });
+        // The settings as the window holds them now: a switch, the volume
+        // slider or "Do not disturb" counts from the next sound on.
+        let Some(app) = self.model().map(|model| model.app()) else {
+            return;
+        };
+        let volume = facts::cue_volume(app.sounds, app.sound_volume);
+        let wanted = NotifyFor {
+            mentions: app.is_on(AppSwitch::NotifyMentions),
+            room_joins: app.is_on(AppSwitch::NotifyRoomJoins),
+            streams: app.is_on(AppSwitch::NotifyStreams),
+            do_not_disturb: app.do_not_disturb,
+        };
         let in_front = self.window.is_in_front();
         for happening in happenings {
-            if let (Some(volume), Some(cue)) = (volume, facts::cue(happening)) {
+            if let (Some(volume), Some(cue)) = (volume, facts::cue(happening, wanted)) {
                 self.cues.play(cue, volume);
             }
             if let Some(notification) = facts::notification(happening, wanted, in_front)
@@ -775,6 +867,11 @@ async fn attend(inner: Weak<Inner>) {
         {
             attended = now;
             core.set_attended(now);
+        }
+        // A capture of a shortcut ends with the focus, the page or its time.
+        if lock(&inner.capture).is_some() {
+            let ui = Arc::clone(&inner);
+            inner.ui.post(move || ui.check_capture());
         }
         let visible = inner.window.is_visible();
         if visible != shown
@@ -904,9 +1001,7 @@ impl Shell {
             files,
             time_zone,
             window,
-            updater,
         } = services;
-        let update = updater.status();
         let inner = Arc::new(Inner {
             runtime: runtime.clone(),
             data: setup.data.clone(),
@@ -920,7 +1015,6 @@ impl Shell {
             cues,
             files,
             window,
-            updater,
             audio,
             core: Mutex::new(None),
             model: OnceLock::new(),
@@ -933,12 +1027,13 @@ impl Shell {
                 )),
             }),
             hotkeys: Mutex::new(None),
+            capture: Mutex::new(None),
+            clash: Mutex::new(None),
             tray: AtomicBool::new(false),
             pending_link: Mutex::new(None),
             link_waits: AtomicBool::new(false),
             showing_hotkeys: AtomicBool::new(false),
             push_muted: AtomicBool::new(false),
-            notification_volume: settings.app.notification_volume,
             stored_place,
             // What the window reports replaces this bit by bit: a window
             // that only moved keeps the size it had.
@@ -1001,7 +1096,6 @@ impl Shell {
                     }
                 })
             }),
-            update: Some(update),
             ..LiveOptions::default()
         };
         let core = LiveCore::start(engine, platform, options)
@@ -1080,6 +1174,12 @@ impl Shell {
         lock(&self.inner.hotkeys)
             .as_ref()
             .is_none_or(HotkeyService::is_idle)
+    }
+
+    /// Whether the shell is capturing a shortcut for the Hotkeys page.
+    #[must_use]
+    pub fn capturing_shortcut(&self) -> bool {
+        lock(&self.inner.capture).is_some()
     }
 
     /// Says whether there is a tray icon. Without one a close quits.

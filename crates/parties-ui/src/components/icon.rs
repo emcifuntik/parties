@@ -68,14 +68,13 @@ pub enum Icon {
     Attach,
     Emoji,
     Send,
-    // Home and the update notice.
+    // Home.
     ArrowRight,
     ArrowUp,
     ArrowDown,
     Retry,
     Copy,
     Key,
-    Update,
     // Settings.
     Profile,
     Keyboard,
@@ -191,7 +190,6 @@ impl Icon {
             Self::Retry => regular::ARROW_CLOCKWISE,
             Self::Copy => regular::COPY,
             Self::Key => regular::KEY,
-            Self::Update => regular::ARROW_CIRCLE_UP,
             Self::Profile => regular::USER_CIRCLE,
             Self::Keyboard => regular::KEYBOARD,
             Self::Bell => regular::BELL,

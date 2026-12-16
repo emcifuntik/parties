@@ -5,7 +5,7 @@
 //! [`SIZE`] and [`content`] give the dialog layer what it needs.
 
 use lurq::{
-    components::{Column, Image, Rect, Row, Spacer, Stack, TextOverflow},
+    components::{Column, Image, Rect, Row, ScrollVertical, Spacer, Stack, TextOverflow},
     images::{ImageKey, ImageSource},
     layout::{Alignment, layout_kind::Justify},
     node::{CursorIcon, Element},
@@ -18,7 +18,7 @@ use super::{
     party_settings::{list_field, plain_button, primary_button},
     settings::switch,
     settings_voice::field_label,
-    surface::{FILL, surfaced},
+    surface::{FILL, scrollbar, surfaced},
 };
 use crate::{
     commands::Command,
@@ -31,7 +31,8 @@ use crate::{
     view_model::ShellModel,
 };
 
-/// The dialog. Its grid always has room for two rows of three sources.
+/// The dialog. Its grid always has room for two rows of three sources,
+/// and scrolls when there are more.
 pub(crate) const SIZE: (f32, f32) = (720.0, 660.0);
 const PADDING: f32 = 24.0;
 const GAP: f32 = 12.0;
@@ -41,8 +42,10 @@ const PREVIEW: f32 = 112.0;
 /// The side of a picture as it is decoded.
 const PREVIEW_DECODE: u32 = 432;
 const FIELD: f32 = 40.0;
-/// How many sources the grid shows.
+/// How many sources the grid shows before it scrolls.
 const GRID: usize = 6;
+/// The sources of a row of the grid.
+const PER_ROW: usize = 3;
 
 const fn kind_icon(kind: ShareKind) -> Icon {
     match kind {
@@ -187,14 +190,12 @@ fn tile(tokens: &Tokens, model: &ShellModel, source: &ShareSource, chosen: bool)
     tile
 }
 
-/// Two rows of three sources; what is missing leaves its place empty.
+/// Rows of three sources, two in view; what is missing leaves its place
+/// empty. Every source is listed: past six the grid scrolls.
 fn grid(tokens: &Tokens, model: &ShellModel, picker: &SharePicker) -> Column {
     let listed = picker.listed();
-    let mut grid = Column::new()
-        .id("share-grid")
-        .width(FILL)
-        .height(TILE.1 * 2.0 + GAP)
-        .spacing(GAP);
+    let height = TILE.1 * 2.0 + GAP;
+    let grid = Column::new().id("share-grid").width(FILL).height(height);
     if listed.is_empty() {
         return grid.child(
             Row::new()
@@ -210,7 +211,8 @@ fn grid(tokens: &Tokens, model: &ShellModel, picker: &SharePicker) -> Column {
                 )),
         );
     }
-    for row in listed.chunks(3).take(GRID / 3) {
+    let mut rows = Column::new().width(FILL).spacing(GAP);
+    for row in listed.chunks(PER_ROW) {
         let mut line = Row::new().width(FILL).height(TILE.1).spacing(GAP);
         for source in row {
             line = line.child(tile(
@@ -220,9 +222,19 @@ fn grid(tokens: &Tokens, model: &ShellModel, picker: &SharePicker) -> Column {
                 picker.selected == Some(source.id),
             ));
         }
-        grid = grid.child(line);
+        rows = rows.child(line);
     }
-    grid
+    if listed.len() > GRID {
+        grid.child(
+            ScrollVertical::new(rows)
+                .id("share-grid-scroll")
+                .scrollbar(scrollbar(tokens))
+                .width(FILL)
+                .height(height),
+        )
+    } else {
+        grid.child(rows)
+    }
 }
 
 fn labelled(tokens: &Tokens, label: &str, width: f32, control: impl Into<Element>) -> Column {
@@ -269,6 +281,12 @@ fn audio_scope(
     } else {
         scope.opacity(0.45).class("inert").into()
     }
+}
+
+/// The line that says who sees a still of the stream: the members who may
+/// join the room see one before they open the stream.
+pub(crate) fn still_line(room: &str) -> String {
+    format!("Members who can join {room} see a still of it until they open it.")
 }
 
 /// What the dialog holds.
@@ -412,7 +430,17 @@ pub(crate) fn content(tokens: &Tokens, model: &ShellModel, picker: &SharePicker)
                 .width(FILL)
                 .height(FIELD)
                 .spacing(11.0)
-                .justify(Justify::End)
+                .align_items(Alignment::Center)
+                .child(
+                    text(
+                        TextRole::Caption,
+                        tokens.text_muted,
+                        &still_line(&picker.room),
+                    )
+                    .id("share-still")
+                    .flex_shrink(1.0),
+                )
+                .child(Spacer::new().flex(1.0))
                 .child(
                     plain_button(tokens, "share-cancel", "Cancel")
                         .height(FIELD)

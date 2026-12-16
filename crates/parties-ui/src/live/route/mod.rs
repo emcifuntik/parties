@@ -31,9 +31,9 @@ pub use self::settle::{sessions_changed, settle};
 pub(super) use self::video::camera_on_show;
 pub(super) use self::video::heard;
 pub use self::video::{
-    DiagnosticsWish, StreamWish, camera_wish, diagnostics_in_view, full_screen, settings_changed,
-    shown_streams, stats_in_view, stream_on_show, stream_upkeep, stream_wish, wanted_stills,
-    wanted_stream, watch_steps,
+    DiagnosticsWish, StreamWish, camera_wish, diagnostics_in_view, full_screen, shown_streams,
+    stats_in_view, stream_on_show, stream_upkeep, stream_wish, wanted_stills, wanted_stream,
+    watch_steps,
 };
 use super::effect::{Ask, Effect, JoinTarget, Page, PartyRequest, Then};
 use super::lists;
@@ -47,11 +47,10 @@ use super::view::{Owned, ViewState};
 use crate::commands::Command;
 use crate::model::{
     AdminChannel, AppSwitch, CenterView, ChannelId, CodecChoice, Confirm, ConfirmAction,
-    CreateChannel, CreateIdentity, InputMode, JoinDialog, JoinServer, KeyDialog, KeyHome,
-    KeyProblem, ListField, Nickname, NicknameOf, Onboarding, PHRASE_WORDS, PartyId,
+    CreateChannel, CreateIdentity, HotkeyClash, InputMode, JoinDialog, JoinServer, KeyDialog,
+    KeyHome, KeyProblem, ListField, Nickname, NicknameOf, Onboarding, PHRASE_WORDS, PartyId,
     PartySettingsPage, PictureCrop, Presence, Prompt, RenameChannel, RestoreIdentity,
-    RestoreMethod, RoomId, SettingsPage, TrustDialog, TrustKind, UpdateChannel, View,
-    VoiceBlockMenu,
+    RestoreMethod, RoomId, SettingsPage, TrustDialog, TrustKind, View, VoiceBlockMenu,
 };
 
 /// The first step of the first run. The key lives on this device: the
@@ -73,6 +72,27 @@ pub(super) fn front<'a>(
     Some((party, sources.session_of(party)?))
 }
 
+/// The session of the user's voice and its party: the one that has the
+/// microphone, which is the one in a voice room, whichever party is in
+/// front; without one, the party in front. Mute, deafen, "Leave", the
+/// Stream menu and the controls of a share act on it.
+pub(in crate::live) fn voice<'a>(
+    view: &ViewState,
+    sources: &'a Sources,
+) -> Option<(u64, &'a SessionSource)> {
+    sources
+        .microphone_session()
+        .or_else(|| front(view, sources))
+}
+
+/// Ends a capture of a shortcut when the turn changed the view or the page
+/// of Settings: the keys pressed after that are not an answer to the
+/// Hotkeys page. `before` is the view and the page before the turn.
+pub fn capture_upkeep(view: &mut ViewState, before: (View, SettingsPage)) {
+    if (view.view, view.settings_page) != before {
+        view.hotkeys.capturing = None;
+    }
+}
 /// A request on the session of the party in front.
 pub(super) fn ask(
     party: u64,
@@ -275,6 +295,11 @@ pub fn slider_settings(sources: &Sources, view: &ViewState, owned: &Owned) -> Ve
                     *stored::SHARE_BITRATE_RANGE.start(),
                     *stored::SHARE_BITRATE_RANGE.end(),
                 );
+        }
+        if owned.sound_volume != i32::from(settings.app.notification_volume) {
+            settings.app.notification_volume = u16::try_from(owned.sound_volume.max(0))
+                .unwrap_or(u16::MAX)
+                .clamp(*stored::VOLUME_RANGE.start(), *stored::VOLUME_RANGE.end());
         }
     }));
     effects
@@ -995,14 +1020,20 @@ pub fn route(
             }]
         }
         Command::LeaveRoom => {
-            view.center = CenterView::Chat;
-            view.stream = None;
+            // The share dialog and the camera menu are the room's; the
+            // middle of the window and the stream on show are the party in
+            // front's, and go only when that is the room that is left.
+            let voice = voice(view, sources);
+            if voice.map(|(party, _)| party) == view.front {
+                view.center = CenterView::Chat;
+                view.stream = None;
+            }
             view.share = None;
             view.camera = None;
             if view.open_menu == Some(VoiceBlockMenu::Stream) {
                 view.open_menu = None;
             }
-            match front(view, sources) {
+            match voice {
                 Some((party, session)) if session.data.own_room().is_some() => {
                     vec![Effect::LeaveVoice {
                         session: session.key,
@@ -1016,8 +1047,11 @@ pub fn route(
             if front(view, sources).is_some_and(|(_, session)| session.data.own_room().is_some()) {
                 if view.center == CenterView::Room {
                     // Already on the room: back from the stream to its
-                    // tiles. The stream is not watched any more.
-                    view.stream = None;
+                    // tiles. The stream is not watched any more, unless it
+                    // is in a window of its own: that one stays.
+                    if view.stream.is_some_and(|shown| !shown.popped_out) {
+                        view.stream = None;
+                    }
                 } else {
                     view.center = CenterView::Room;
                 }
@@ -1029,9 +1063,14 @@ pub fn route(
             Vec::new()
         }
         Command::ToggleMute => {
-            let Some((party, session)) = front(view, sources) else {
+            let Some((party, session)) = voice(view, sources) else {
                 return Vec::new();
             };
+            // A moderator muted the user: the button is off, and so is the
+            // hotkey, until they take it back.
+            if session.data.own().server_muted {
+                return Vec::new();
+            }
             let voice = &session.data.voice;
             let mut effects = vec![Effect::SetMuted {
                 session: session.key,
@@ -1049,13 +1088,13 @@ pub fn route(
             }
             effects
         }
-        Command::ToggleDeafen => match front(view, sources) {
-            Some((party, session)) => vec![Effect::SetDeafened {
+        Command::ToggleDeafen => match voice(view, sources) {
+            Some((party, session)) if !session.data.own().server_deafened => vec![Effect::SetDeafened {
                 session: session.key,
                 party,
                 deafened: !session.data.voice.deafened,
             }],
-            None => Vec::new(),
+            _ => Vec::new(),
         },
         Command::ToggleStreamMenu => {
             toggle_menu(view, VoiceBlockMenu::Stream);
@@ -1222,13 +1261,19 @@ pub fn route(
         | Command::AskDeleteChannel(_)
         | Command::AskLeaveParty => ask_prompt(view, sources, &command),
         Command::AcceptPrompt => accept_prompt(view, sources),
+        // "Do not disturb" is a state of the client: kept, and told to
+        // every party it connects to from now on.
         Command::SetPresence(presence) => {
             view.open_menu = None;
-            everywhere(sources, "change your status", || {
+            let mut effects = save(sources, |settings| {
+                settings.app.do_not_disturb = presence == Presence::DoNotDisturb;
+            });
+            effects.extend(everywhere(sources, "change your status", || {
                 PartyRequest::SetPresence(v2::SetPresence {
                     presence: wire_presence(presence) as i32,
                 })
-            })
+            }));
+            effects
         }
         // The shell chooses the file; the dialog that adjusts it opens once
         // it was read.
@@ -1454,6 +1499,25 @@ pub fn route(
         }),
         Command::CaptureHotkey(action) => {
             view.hotkeys.capturing = Some(action);
+            view.hotkeys.clash = None;
+            Vec::new()
+        }
+        Command::HotkeyClash {
+            action,
+            holder,
+            keys,
+        } => {
+            view.hotkeys.capturing = None;
+            view.hotkeys.clash = Some(HotkeyClash {
+                action,
+                holder,
+                keys,
+            });
+            Vec::new()
+        }
+        // The shell keeps the chords and answers with `SetHotkey`.
+        Command::KeepHotkeyFor(_) => {
+            view.hotkeys.clash = None;
             Vec::new()
         }
         Command::CancelHotkeyCapture => {
@@ -1474,18 +1538,11 @@ pub fn route(
                 AppSwitch::NotifyMentions => &mut app.notify_mentions,
                 AppSwitch::NotifyRoomJoins => &mut app.notify_room_joins,
                 AppSwitch::NotifyStreams => &mut app.notify_streams,
-                AppSwitch::InstallUpdates => &mut app.install_updates,
                 AppSwitch::StartWithSystem => &mut app.start_with_system,
                 AppSwitch::StartMinimised => &mut app.start_minimised,
                 AppSwitch::CloseToTray => &mut app.close_to_tray,
                 AppSwitch::DiagnosticsOverlay => &mut app.diagnostics_overlay,
             } = on;
-        }),
-        Command::SetUpdateChannel(channel) => save(sources, |settings| {
-            settings.app.update_channel = match channel {
-                UpdateChannel::Stable => stored::UpdateChannel::Stable,
-                UpdateChannel::Beta => stored::UpdateChannel::Beta,
-            };
         }),
         Command::ToggleMembersPanel => {
             view.members_panel_open = !view.members_panel_open;
@@ -1602,14 +1659,10 @@ pub fn route(
         // Audio devices.
         | Command::TestMicrophone
         | Command::TestOutput
-        // File dialogs, the updater and the file manager belong to the
-        // shell.
+        // File dialogs and the file manager belong to the shell.
         | Command::ChooseKeyFile
         | Command::SaveRecoveryPhrase
-        | Command::CheckForUpdates
-        | Command::ShowWhatsNew
-        | Command::OpenLogsFolder
-        | Command::RestartToUpdate => Vec::new(),
+        | Command::OpenLogsFolder => Vec::new(),
     }
 }
 

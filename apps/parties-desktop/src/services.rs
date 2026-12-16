@@ -19,7 +19,6 @@
 //! | [`FileManager`] | Show a folder | Explorer |
 //! | [`TimeZone`] | The user's offset from UTC at an instant | The `time` crate |
 //! | [`WindowControl`] | Show, hide and end the main window, and make it fill its screen | lurq and three Win32 calls |
-//! | [`Updater`] | Look for a newer version | Nothing yet: [`NoUpdater`] |
 //!
 //! The tray is not here: its icon lives on the window's thread and is made
 //! by `main` ([`crate::os::tray`]); what it reports is a [`TrayEvent`] for
@@ -29,7 +28,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use parties_audio::sounds::Cue;
-use parties_ui::live::UpdateStatus;
 
 use crate::hotkeys::KeySource;
 
@@ -239,31 +237,6 @@ pub trait WindowControl: Send + Sync {
     fn quit(&self);
 }
 
-/// Something that looks for newer versions. No updater exists yet
-/// (decision D-17); this is where one goes.
-pub trait Updater: Send + Sync {
-    /// What the App and notifications page says about updates.
-    fn status(&self) -> UpdateStatus;
-
-    /// Looks for a newer version now.
-    fn check(&self);
-}
-
-/// The updater of a client without one: it never looked, and it says so.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct NoUpdater;
-
-impl Updater for NoUpdater {
-    fn status(&self) -> UpdateStatus {
-        UpdateStatus {
-            state: "up to date".to_owned(),
-            last_checked: "never".to_owned(),
-        }
-    }
-
-    fn check(&self) {}
-}
-
 /// What the tray reports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayEvent {
@@ -299,8 +272,6 @@ pub struct Services {
     pub time_zone: Arc<dyn TimeZone>,
     /// The main window.
     pub window: Arc<dyn WindowControl>,
-    /// The updater.
-    pub updater: Arc<dyn Updater>,
 }
 
 impl core::fmt::Debug for Services {
@@ -712,8 +683,8 @@ pub mod fake {
             Self::default()
         }
 
-        /// The services a shell is started with: these fakes, a time zone
-        /// of `offset_seconds`, and no updater.
+        /// The services a shell is started with: these fakes, and a time
+        /// zone of `offset_seconds`.
         #[must_use]
         pub fn services(&self, offset_seconds: i32) -> Services {
             Services {
@@ -727,7 +698,6 @@ pub mod fake {
                 files: self.files.clone(),
                 time_zone: Arc::new(FixedZone(offset_seconds)),
                 window: self.window.clone(),
-                updater: Arc::new(NoUpdater),
             }
         }
     }

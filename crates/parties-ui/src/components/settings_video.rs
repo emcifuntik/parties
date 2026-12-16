@@ -53,6 +53,15 @@ const SHARING_BODY: f32 =
 /// The bitrates the slider reaches, in Mbps.
 const BITRATE_RANGE: (i32, i32) = (1, 20);
 
+/// The line under the bitrate: what the user's roles allow, when the
+/// slider reaches above it.
+pub(crate) fn bitrate_hint(video: &VideoSettings) -> String {
+    match video.share_bitrate_limit_mbps {
+        Some(limit) => format!("Average. Your roles allow up to {limit} Mbps; more is not sent."),
+        None => "Average. Lowered automatically on a weak connection.".to_owned(),
+    }
+}
+
 /// The cards of the page, top to bottom.
 pub(crate) fn video_cards(tokens: &Tokens, model: &ShellModel) -> [Stack; 2] {
     let video = model.video();
@@ -341,10 +350,15 @@ fn sharing_card(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) -> S
             BITRATE_RANGE,
         ))
         .child(Spacer::new().height(10.0))
-        .child(caption(
-            tokens.text_muted,
-            "Average. Lowered automatically on a weak connection.",
-        ))
+        .child(
+            Row::new()
+                .height(16.0)
+                .align_items(Alignment::Center)
+                .child(
+                    text(TextRole::Caption, tokens.text_muted, &bitrate_hint(video))
+                        .id("video-bitrate-hint"),
+                ),
+        )
         .child(Spacer::new().height(24.0))
         .child(switch_row(
             tokens,

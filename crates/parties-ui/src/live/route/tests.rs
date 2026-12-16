@@ -1298,17 +1298,60 @@ fn a_presence_goes_to_every_connected_party() {
         Command::SetPresence(Presence::DoNotDisturb),
     );
     assert_eq!(view.open_menu, None);
-    let sent: Vec<_> = effects
-        .iter()
-        .map(|effect| match effect {
-            Effect::Request(ask) => (ask.party, ask.request.clone()),
-            other => panic!("a request was expected, not {other:?}"),
-        })
-        .collect();
+    // "Do not disturb" is kept in the client database first.
+    let Some((Effect::SaveSettings(saved), requests)) = effects.split_first() else {
+        panic!("the choice is kept: {effects:?}");
+    };
+    assert!(saved.app.do_not_disturb);
+    let sent = |requests: &[Effect]| -> Vec<(u64, PartyRequest)> {
+        requests
+            .iter()
+            .map(|effect| match effect {
+                Effect::Request(ask) => (ask.party, ask.request.clone()),
+                other => panic!("a request was expected, not {other:?}"),
+            })
+            .collect()
+    };
     let wanted = PartyRequest::SetPresence(v2::SetPresence {
         presence: v2::Presence::DoNotDisturb as i32,
     });
-    assert_eq!(sent, [(1, wanted.clone()), (2, wanted)]);
+    assert_eq!(sent(requests), [(1, wanted.clone()), (2, wanted.clone())]);
+
+    // Kept, it is told to a party each time the client is signed in to
+    // it: the one that was reconnecting, and not the two that stayed.
+    let mut kept = sources.clone();
+    kept.client.settings.app.do_not_disturb = true;
+    let mut back = kept.clone();
+    let lost = back
+        .sessions
+        .iter_mut()
+        .find(|session| session.party == Some(3))
+        .expect("the third party");
+    lost.data.connection = party_data("Old Guild").connection;
+    let effects = sessions_changed(&mut view, &kept.sessions, &back, NOW);
+    assert_eq!(sent(&effects), [(3, wanted)]);
+    assert!(sessions_changed(&mut view, &back.sessions, &back, NOW).is_empty());
+    // Without it, a connect tells nothing.
+    assert!(
+        sessions_changed(
+            &mut view,
+            &sources.sessions,
+            &{
+                let mut plain = back.clone();
+                plain.client.settings.app.do_not_disturb = false;
+                plain
+            },
+            NOW
+        )
+        .is_empty()
+    );
+
+    // "Online" takes it back.
+    let effects = go(&mut view, &kept, Command::SetPresence(Presence::Online));
+    assert!(matches!(
+        effects.first(),
+        Some(Effect::SaveSettings(saved)) if !saved.app.do_not_disturb
+    ));
 }
 
 #[test]
@@ -1427,9 +1470,6 @@ fn a_setting_is_written_and_shown_at_once() {
         (Command::SetShowChatImages(false), |settings| {
             !settings.appearance.show_chat_images
         }),
-        (Command::SetUpdateChannel(UpdateChannel::Beta), |settings| {
-            settings.app.update_channel == stored::UpdateChannel::Beta
-        }),
         (Command::SetAlwaysAskHardwareKey(true), |settings| {
             settings.account.hardware_key_only
         }),
@@ -1547,6 +1587,69 @@ fn hotkeys_stay_in_the_window() {
     assert_eq!(view.hotkeys.capturing, None);
     go(&mut view, &sources, Command::ResetHotkeys);
     assert_eq!(view.hotkeys, crate::model::Hotkeys::defaults());
+}
+
+#[test]
+fn a_capture_ends_with_its_page_and_a_clash_is_asked() {
+    let sources = one_party();
+    let mut view = ViewState::new(true, "Mila");
+    view.view = View::Settings;
+    view.settings_page = SettingsPage::Hotkeys;
+    let capture = |view: &mut ViewState, command: Command| {
+        let before = (view.view, view.settings_page);
+        go(view, &sources, command);
+        capture_upkeep(view, before);
+    };
+
+    // A turn that stays on the page leaves the capture alone.
+    capture(&mut view, Command::CaptureHotkey(HotkeyAction::ToggleMute));
+    capture(&mut view, Command::ShowSettingsPage(SettingsPage::Hotkeys));
+    assert_eq!(view.hotkeys.capturing, Some(HotkeyAction::ToggleMute));
+    // Another page of Settings ends it, and so does another view.
+    capture(
+        &mut view,
+        Command::ShowSettingsPage(SettingsPage::VoiceAndAudio),
+    );
+    assert_eq!(view.hotkeys.capturing, None);
+    capture(&mut view, Command::ShowSettingsPage(SettingsPage::Hotkeys));
+    capture(&mut view, Command::CaptureHotkey(HotkeyAction::ToggleMute));
+    capture(&mut view, Command::ShowView(View::Home));
+    assert_eq!(view.hotkeys.capturing, None);
+
+    // Keys another action has: the capture ends in a question, which an
+    // answer or a new capture takes away.
+    capture(&mut view, Command::ShowView(View::Settings));
+    capture(
+        &mut view,
+        Command::CaptureHotkey(HotkeyAction::ToggleCamera),
+    );
+    let clash = Command::HotkeyClash {
+        action: HotkeyAction::ToggleCamera,
+        holder: HotkeyAction::ToggleMute,
+        keys: "Ctrl + Shift + M".to_owned(),
+    };
+    assert!(go(&mut view, &sources, clash.clone()).is_empty());
+    assert_eq!(view.hotkeys.capturing, None);
+    assert_eq!(
+        view.hotkeys.clash.as_ref().map(|clash| clash.holder),
+        Some(HotkeyAction::ToggleMute)
+    );
+    assert!(
+        go(
+            &mut view,
+            &sources,
+            Command::KeepHotkeyFor(HotkeyAction::ToggleCamera)
+        )
+        .is_empty()
+    );
+    assert_eq!(view.hotkeys.clash, None);
+    go(&mut view, &sources, clash);
+    go(
+        &mut view,
+        &sources,
+        Command::CaptureHotkey(HotkeyAction::PushToMute),
+    );
+    assert_eq!(view.hotkeys.clash, None);
 }
 
 // --- Party settings ---
@@ -2672,10 +2775,7 @@ fn commands_without_a_source_change_nothing() {
         Command::TestOutput,
         Command::ChooseKeyFile,
         Command::SaveRecoveryPhrase,
-        Command::CheckForUpdates,
-        Command::ShowWhatsNew,
         Command::OpenLogsFolder,
-        Command::RestartToUpdate,
         Command::NudgeCropZoom(20),
         Command::ResetCrop,
         Command::CancelCrop,
@@ -2683,7 +2783,6 @@ fn commands_without_a_source_change_nothing() {
         Command::Pick(8),
         // The lists that have no source do not open.
         Command::OpenList(ListField::Camera),
-        Command::OpenList(ListField::NotificationSound),
         Command::OpenList(ListField::ChannelBitrate),
         Command::OpenList(ListField::CodeDefaultExpiry),
         Command::OpenList(ListField::PickerAudioScope),
@@ -3371,6 +3470,9 @@ fn a_list_of_settings_offers_what_the_database_keeps_and_saves_the_choice() {
         (ListField::Language, 0, |settings| {
             settings.app.language.as_deref() == Some("en")
         }),
+        (ListField::NotificationSound, 1, |settings| {
+            settings.app.notification_sound == stored::defaults::NO_SOUND
+        }),
     ] {
         go(&mut view, &sources, Command::OpenList(field));
         assert_eq!(view.open_list, Some(field));
@@ -3391,6 +3493,121 @@ fn a_list_of_settings_offers_what_the_database_keeps_and_saves_the_choice() {
     );
     assert!(go(&mut view, &sources, Command::ChooseListOption(99)).is_empty());
     assert_eq!(view.open_list, None);
+}
+
+#[test]
+fn a_frame_rate_or_bitrate_above_the_limit_of_the_roles_is_marked() {
+    let mut sources = one_party();
+    let view = on_party();
+    let listed = |sources: &Sources, field| {
+        super::super::lists::listed(field, sources, &view).expect("the list opens")
+    };
+    // The defaults of `everyone`: 60 fps and 8 Mbit/s.
+    for field in [ListField::ShareFrameRate, ListField::CameraFrameRate] {
+        assert_eq!(
+            listed(&sources, field).options,
+            [
+                "15 fps",
+                "30 fps",
+                "60 fps",
+                "120 fps (your roles allow 60)"
+            ],
+            "{field:?}"
+        );
+    }
+    assert_eq!(
+        project(&sources, &view, NOW).video.share_bitrate_limit_mbps,
+        Some(8)
+    );
+
+    // The default chosen above the limit is marked where it is in use.
+    sources.client.settings.video.share_frame_rate = stored::FrameRate::Fps120;
+    assert_eq!(
+        listed(&sources, ListField::ShareFrameRate).current,
+        "120 fps (your roles allow 60)"
+    );
+
+    // Lower limits where the user is, such as the caps of the channel of
+    // the room, mark lower rates.
+    data(&mut sources).video_limits = parties_perm::RoleLimits {
+        max_video_fps: 30,
+        max_video_bitrate: 25_000,
+        ..parties_perm::RoleLimits::EVERYONE_DEFAULT
+    };
+    assert_eq!(
+        listed(&sources, ListField::ShareFrameRate).options[2],
+        "60 fps (your roles allow 30)"
+    );
+    // A limit the slider does not reach is not said.
+    assert_eq!(
+        project(&sources, &view, NOW).video.share_bitrate_limit_mbps,
+        None
+    );
+
+    // A party that is not connected knows no limit.
+    data(&mut sources).connection = ConnectionState::Reconnecting {
+        attempt: 1,
+        retry_in: Duration::from_secs(1),
+    };
+    assert_eq!(
+        listed(&sources, ListField::ShareFrameRate).options[3],
+        "120 fps"
+    );
+}
+
+#[test]
+fn the_sound_list_turns_the_sounds_off_and_the_slider_sets_their_volume() {
+    let mut sources = one_party();
+    let mut view = on_party();
+    let offered = super::super::lists::listed(ListField::NotificationSound, &sources, &view)
+        .expect("the list opens");
+    assert_eq!(offered.options, ["Soft chime", "Off"]);
+    assert_eq!(offered.current, "Soft chime");
+    let app = project(&sources, &view, NOW).app;
+    assert!(app.sounds && !app.do_not_disturb);
+    assert_eq!(
+        (app.notification_sound.as_str(), app.sound_volume),
+        ("Soft chime", 100)
+    );
+
+    go(
+        &mut view,
+        &sources,
+        Command::OpenList(ListField::NotificationSound),
+    );
+    let effects = go(&mut view, &sources, Command::ChooseListOption(1));
+    write_through(&mut sources, &effects);
+    let app = project(&sources, &view, NOW).app;
+    assert_eq!(app.notification_sound, "Off");
+    assert!(!app.sounds, "no sound plays");
+
+    // The slider of the volume is saved, within its range.
+    let state = project(&sources, &view, NOW);
+    let mut owned = Owned::of(&state);
+    owned.sound_volume = 35;
+    let effects = slider_settings(&sources, &view, &owned);
+    let [Effect::SaveSettings(saved)] = &effects[..] else {
+        panic!("the volume is saved: {effects:?}");
+    };
+    assert_eq!(saved.app.notification_volume, 35);
+    owned.sound_volume = 900;
+    let effects = slider_settings(&sources, &view, &owned);
+    let [Effect::SaveSettings(saved)] = &effects[..] else {
+        panic!("the volume is saved: {effects:?}");
+    };
+    assert_eq!(saved.app.notification_volume, *stored::VOLUME_RANGE.end());
+    owned.sound_volume = 100;
+    assert!(slider_settings(&sources, &view, &owned).is_empty());
+
+    // "Do not disturb" kept: the page says so, and so does the user's
+    // presence while no party is in front.
+    sources.client.settings.app.do_not_disturb = true;
+    assert!(project(&sources, &view, NOW).app.do_not_disturb);
+    let home = ViewState::new(true, "Mila");
+    assert_eq!(
+        project(&sources, &home, NOW).me.presence,
+        Presence::DoNotDisturb
+    );
 }
 
 #[test]

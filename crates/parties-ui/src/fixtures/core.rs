@@ -15,12 +15,12 @@ use crate::{
     commands::{AdminCommand, Command},
     model::{
         AdminChannel, Avatar, BackupPhrase, CameraInset, CenterView, ChannelId, Chat, ChatItem,
-        Corner, CreateIdentity, HardwareKeyName, Hotkeys, JoinDialog, JoinHolds, JoinServer,
-        KeyDialog, KeyEntry, KeyHome, KeyKind, KeyProblem, MAX_TOASTS, MessageId, Nickname,
-        NicknameOf, Onboarding, PHRASE_WORDS, PartyId, PartyLink, PartySettingsPage, PictureCrop,
-        Presence, Prompt, RestoreIdentity, RestoreMethod, RoomActivity, RoomId, RoomMember,
-        RoomRef, ShareKind, ShellState, StorageSettings, StreamSource, StreamView, Streams, Toast,
-        ToastKind, TrustDialog, TrustKind, UserId, View, VoiceBlockMenu,
+        Corner, CreateIdentity, HardwareKeyName, HotkeyClash, Hotkeys, JoinDialog, JoinHolds,
+        JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind, KeyProblem, MAX_TOASTS, MessageId,
+        Nickname, NicknameOf, Onboarding, PHRASE_WORDS, PartyId, PartyLink, PartySettingsPage,
+        PictureCrop, Presence, Prompt, RestoreIdentity, RestoreMethod, RoomActivity, RoomId,
+        RoomMember, RoomRef, ShareKind, ShellState, StorageSettings, StreamSource, StreamView,
+        Streams, Toast, ToastKind, TrustDialog, TrustKind, UserId, View, VoiceBlockMenu,
     },
 };
 
@@ -423,16 +423,38 @@ impl FixtureCore {
             Command::SetCameraPreview(on) => state.video.camera_preview = on,
             Command::SetPreferredCodec(codec) => state.video.codec = codec,
             Command::SetShareAudio(on) => state.video.share_audio = on,
-            Command::CaptureHotkey(action) => state.hotkeys.capturing = Some(action),
+            Command::CaptureHotkey(action) => {
+                state.hotkeys.capturing = Some(action);
+                state.hotkeys.clash = None;
+            }
+            Command::HotkeyClash {
+                action,
+                holder,
+                keys,
+            } => {
+                state.hotkeys.capturing = None;
+                state.hotkeys.clash = Some(HotkeyClash {
+                    action,
+                    holder,
+                    keys,
+                });
+            }
+            // The fixture keeps the keys as the shell would: the action that
+            // keeps them has them, and the other has none.
+            Command::KeepHotkeyFor(keep) => {
+                if let Some(clash) = state.hotkeys.clash.take()
+                    && keep == clash.action
+                {
+                    state.hotkeys.set(clash.holder, None);
+                    state.hotkeys.set(clash.action, Some(clash.keys));
+                }
+            }
             Command::CancelHotkeyCapture => state.hotkeys.capturing = None,
             Command::SetHotkey(action, keys) => state.hotkeys.set(action, keys),
             Command::ResetHotkeys => state.hotkeys = Hotkeys::defaults(),
             Command::SetAppSwitch(switch, on) => state.app.set(switch, on),
-            Command::SetUpdateChannel(channel) => state.app.update_channel = channel,
-            // A fixture has no update server: looking only moves the time.
-            Command::CheckForUpdates => "just now".clone_into(&mut state.app.last_checked),
-            // Release notes and the log folder open outside the window.
-            Command::ShowWhatsNew | Command::OpenLogsFolder => {}
+            // The log folder opens outside the window.
+            Command::OpenLogsFolder => {}
             Command::CycleLight => state.light = state.light.next(),
             Command::ToggleReaction { message, index } => toggle_reaction(state, message, index),
             Command::ToggleMembersPanel => state.members_panel_open = !state.members_panel_open,
@@ -500,9 +522,6 @@ impl FixtureCore {
                     *kept = remember;
                 }
             }
-            // An update restarts the process, which a fixture cannot do; it
-            // takes the notice away as the restart would.
-            Command::RestartToUpdate => state.update = None,
             // The clipboard belongs to the shell; the notice is what a
             // person sees of it.
             Command::CopyFingerprint => toast(state, ToastKind::Done, "Fingerprint copied"),
@@ -869,6 +888,7 @@ fn join_room(state: &mut ShellState, room: RoomId) {
     state.me.room = Some(RoomRef {
         id: room,
         name: target.name.clone(),
+        party: None,
     });
     set_own_status(state);
 }

@@ -44,6 +44,9 @@ const EMPTY: f32 = 92.0;
 const FIELD: f32 = 40.0;
 /// The label over a list field, and the space between the two.
 const LABEL: f32 = 16.0 + 8.0;
+/// The line that says who sees a still of the camera, and the space over
+/// it.
+const STILL_LINE: f32 = 4.0 + 18.0;
 
 /// The height of the list of cameras: as many rows as there are, up to
 /// [`CameraMenu::VISIBLE_ROWS`]; beyond that it scrolls.
@@ -63,8 +66,17 @@ pub(crate) fn size(menu: &CameraMenu) -> (f32, f32) {
     } else {
         16.0 + LABEL + FIELD
     };
-    let height =
-        PADDING + 24.0 + 6.0 + 20.0 + 16.0 + list_height(menu) + formats + 20.0 + FIELD + PADDING;
+    let height = PADDING
+        + 24.0
+        + 6.0
+        + 20.0
+        + STILL_LINE
+        + 16.0
+        + list_height(menu)
+        + formats
+        + 20.0
+        + FIELD
+        + PADDING;
     (WIDTH, height)
 }
 
@@ -254,6 +266,20 @@ pub(crate) fn content(tokens: &Tokens, model: &ShellModel, menu: &CameraMenu) ->
                         &format!("Everyone in {} will see it.", menu.room),
                     )
                     .id("camera-room"),
+                ),
+        )
+        .child(Spacer::new().height(4.0))
+        .child(
+            Row::new()
+                .height(18.0)
+                .align_items(Alignment::Center)
+                .child(
+                    text(
+                        TextRole::Caption,
+                        tokens.text_muted,
+                        &super::share_picker::still_line(&menu.room),
+                    )
+                    .id("camera-still"),
                 ),
         )
         .child(Spacer::new().height(16.0))

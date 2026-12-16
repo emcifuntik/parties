@@ -209,10 +209,6 @@ async fn a_first_run_a_voice_room_and_a_second_run() {
     // The time zone of the (fake) system reaches the dates of the window:
     // one hour behind UTC, the first instant of 1970 is still 1969.
     assert_eq!(parties_ui::live::text::date(0), "31 Dec 1969");
-    // The updater's words are on the App page.
-    let app = model.app();
-    assert_eq!(app.update_state, "up to date");
-    assert_eq!(app.last_checked, "never");
 
     model.onboarding_name_signal().set("Mila".to_owned());
     model.dispatch(Command::CreateIdentity);

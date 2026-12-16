@@ -32,6 +32,7 @@
 //! | [`PREVIEW_BOX`], [`MAX_PREVIEW_PICTURE_BYTES`] | The copy of an image that is kept for its message is no larger than this in pixels and in bytes, whatever the file was |
 //! | [`MAX_HELD_PREVIEWS`], [`PREVIEW_PICTURES_BYTES`] | The copies that were on show longest ago are dropped; they are made again from the file the engine holds, or fetched again |
 //! | [`PREVIEW_ASK_INTERVAL`] | A file the engine could not fetch is not asked for again sooner |
+//! | [`MAX_KEPT_DRAFTS`] | What was being written is kept for this many chats that were left; one more drops the one left longest ago |
 //! | [`MAX_REVEALED_IMAGES`] | With "Show images in chat" off, the images the user asked to see are remembered up to this many; one more makes the one asked for longest ago a file card again |
 //! | [`MAX_UPLOAD_PICTURES`] | The images attached to the message being written have a small copy in their chip up to this many; one more keeps the sign of an image |
 //!
@@ -232,6 +233,9 @@ pub const PREVIEW_ASK_INTERVAL: Duration = Duration::from_secs(5);
 /// in chat" is off: as many as a chat shows pictures of. They are kept
 /// while the client runs.
 pub const MAX_REVEALED_IMAGES: usize = MAX_SHOWN_PREVIEWS;
+
+/// How many chats that were left keep what was being written in them.
+pub const MAX_KEPT_DRAFTS: usize = 64;
 
 /// How many small copies of images attached to the message being written
 /// the window holds: more than one message takes files. A copy is at most

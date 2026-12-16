@@ -24,8 +24,8 @@ use crate::{
         PartyAdmin, PartyCard, PartyHeader, PartySettingsPage, PictureCrop, PopOutPlace, Profile,
         ProfileCard, Prompt, Reconnecting, ReplyDraft, RestoreIdentity, SelfState, SettingsPage,
         SharePicker, ShellState, StorageSettings, StreamSource, StreamView, Switcher, TextChannel,
-        Toast, TrustDialog, UpdateNotice, Upload, UserId, VideoSettings, View, VoiceBlockMenu,
-        VoiceRoom, VoiceSettings,
+        Toast, TrustDialog, Upload, UserId, VideoSettings, View, VoiceBlockMenu, VoiceRoom,
+        VoiceSettings,
     },
     theme::LightId,
 };
@@ -39,7 +39,6 @@ struct Signals {
     backdrop_blur: Signal<bool>,
     show_chat_images: Signal<bool>,
     switcher: Signal<Switcher>,
-    update: Signal<Option<UpdateNotice>>,
     /// The first run; the name and the phrase are stale here, their inputs
     /// own them.
     onboarding: Signal<Option<Onboarding>>,
@@ -63,12 +62,15 @@ struct Signals {
     /// The video settings; the bitrate is stale here, its slider owns it.
     video: Signal<VideoSettings>,
     share_bitrate: Signal<i32>,
+    /// The App settings; the volume of the sounds is stale here, its slider
+    /// owns it.
+    app: Signal<AppSettings>,
+    sound_volume: Signal<i32>,
     /// The profile; its display name is stale here, the text input owns it.
     profile: Signal<Profile>,
     display_name: Signal<String>,
     keys: Signal<Keys>,
     hotkeys: Signal<Hotkeys>,
-    app: Signal<AppSettings>,
     storage: Signal<StorageSettings>,
     party: Signal<PartyHeader>,
     party_settings: Signal<Option<PartySettingsPage>>,
@@ -452,7 +454,6 @@ impl ShellModel {
             backdrop_blur: Signal::new(state.backdrop_blur),
             show_chat_images: Signal::new(state.show_chat_images),
             switcher: Signal::new(state.switcher),
-            update: Signal::new(state.update),
             onboarding_name: Signal::new(match &state.onboarding {
                 Some(Onboarding::Create(create)) => create.name.clone(),
                 _ => String::new(),
@@ -491,6 +492,7 @@ impl ShellModel {
             profile: Signal::new(state.profile),
             keys: Signal::new(state.keys),
             hotkeys: Signal::new(state.hotkeys),
+            sound_volume: Signal::new(state.app.sound_volume),
             app: Signal::new(state.app),
             storage: Signal::new(state.storage),
             party: Signal::new(state.party),
@@ -608,7 +610,6 @@ impl ShellModel {
             backdrop_blur: signals.backdrop_blur.get_untracked(),
             show_chat_images: signals.show_chat_images.get_untracked(),
             switcher: signals.switcher.get_untracked(),
-            update: signals.update.get_untracked(),
             onboarding: onboarding_now(
                 signals.onboarding.get_untracked(),
                 signals.onboarding_name.get_untracked(),
@@ -643,7 +644,10 @@ impl ShellModel {
             },
             keys: signals.keys.get_untracked(),
             hotkeys: signals.hotkeys.get_untracked(),
-            app: signals.app.get_untracked(),
+            app: AppSettings {
+                sound_volume: signals.sound_volume.get_untracked(),
+                ..signals.app.get_untracked()
+            },
             storage: signals.storage.get_untracked(),
             party: signals.party.get_untracked(),
             party_settings: signals.party_settings.get_untracked(),
@@ -723,7 +727,6 @@ impl ShellModel {
         set_if_changed(&signals.backdrop_blur, state.backdrop_blur);
         set_if_changed(&signals.show_chat_images, state.show_chat_images);
         set_if_changed(&signals.switcher, state.switcher);
-        set_if_changed(&signals.update, state.update);
         match &state.onboarding {
             Some(Onboarding::Create(create)) => {
                 set_if_changed(&signals.onboarding_name, create.name.clone());
@@ -760,6 +763,7 @@ impl ShellModel {
         set_if_changed(&signals.profile, state.profile);
         set_if_changed(&signals.keys, state.keys);
         set_if_changed(&signals.hotkeys, state.hotkeys);
+        set_if_changed(&signals.sound_volume, state.app.sound_volume);
         set_if_changed(&signals.app, state.app);
         set_if_changed(&signals.storage, state.storage);
         set_if_changed(&signals.party, state.party);
@@ -875,11 +879,6 @@ impl ShellModel {
 
     pub fn switcher(&self) -> Switcher {
         self.inner.signals.switcher.get()
-    }
-
-    /// The downloaded update the title bar offers, if any.
-    pub fn update(&self) -> Option<UpdateNotice> {
-        self.inner.signals.update.get()
     }
 
     /// The step of the first run, with the texts its inputs hold.
@@ -1201,9 +1200,19 @@ impl ShellModel {
         self.inner.signals.hotkeys.get()
     }
 
-    /// What the App and notifications page shows.
+    /// What the App and notifications page shows, with the volume its
+    /// slider holds right now.
     pub fn app(&self) -> AppSettings {
-        self.inner.signals.app.get()
+        let signals = &self.inner.signals;
+        AppSettings {
+            sound_volume: signals.sound_volume.get(),
+            ..signals.app.get()
+        }
+    }
+
+    /// The volume of the sounds in percent. The slider edits it in place.
+    pub fn sound_volume_signal(&self) -> Signal<i32> {
+        self.inner.signals.sound_volume.clone()
     }
 
     /// What the Storage page shows.
@@ -1594,6 +1603,11 @@ impl ShellModel {
             state.video.share_bitrate_mbps == base.video.share_bitrate_mbps,
         );
         set_unless_kept(
+            &signals.sound_volume,
+            state.app.sound_volume,
+            state.app.sound_volume == base.app.sound_volume,
+        );
+        set_unless_kept(
             &signals.display_name,
             state.profile.display_name.clone(),
             state.profile.display_name == base.profile.display_name,
@@ -1700,7 +1714,6 @@ impl ShellModel {
         set_if_changed(&signals.backdrop_blur, state.backdrop_blur);
         set_if_changed(&signals.show_chat_images, state.show_chat_images);
         set_if_changed(&signals.switcher, state.switcher);
-        set_if_changed(&signals.update, state.update);
         set_if_changed(&signals.onboarding, state.onboarding);
         set_if_changed(&signals.home_parties, state.home.parties);
         set_if_changed(&signals.identity, state.home.identity);

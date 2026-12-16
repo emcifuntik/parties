@@ -150,11 +150,11 @@ use super::picture;
 use super::preview;
 use super::project::{NoteBasis, note_basis, project, stream_source};
 use super::route::{
-    DiagnosticsWish, StreamWish, audio_changed, camera_wish, chat_changed, chat_upkeep,
-    diagnostics_in_view, full_screen, join_upkeep, kept_in_view, meter_effect, route,
-    sessions_changed, settings_changed, settle, shown_streams, slider_settings, stats_in_view,
-    stream_upkeep, stream_wish, wanted_chat, wanted_lookup, wanted_previews, wanted_stills,
-    watch_effect, watch_steps, write_through,
+    DiagnosticsWish, StreamWish, audio_changed, camera_wish, capture_upkeep, chat_changed,
+    chat_upkeep, diagnostics_in_view, full_screen, join_upkeep, kept_in_view, meter_effect, route,
+    sessions_changed, settle, shown_streams, slider_settings, stats_in_view, stream_upkeep,
+    stream_wish, wanted_chat, wanted_lookup, wanted_previews, wanted_stills, watch_effect,
+    watch_steps, write_through,
 };
 use super::source::{
     AudioData, ClientData, Pictures, Previews, SessionKey, SessionRead, SessionSource, Sources,
@@ -742,14 +742,12 @@ impl Shared {
 
         let base = model.snapshot();
         let now = Owned::of(&base);
-        // The Video and sharing page as it was: what the turn changes of it
-        // changes the shares that run.
-        let video_before = core.sources.client.settings.video.clone();
         // What a slider holds is a setting before the input is looked at:
         // a command that changes another setting writes both.
         let mut effects = slider_settings(&core.sources, &core.view, &now);
         write_through(&mut core.sources, &effects);
         core.view.absorb(&mut core.seen, now);
+        let place = (core.view.view, core.view.settings_page);
         let asked = match input {
             Input::Command(command) => route(&mut core.view, &core.sources, command, now_ms),
             Input::Outcome(outcome) => settle(&mut core.view, &core.sources, outcome, now_ms),
@@ -830,6 +828,8 @@ impl Shared {
         };
         write_through(&mut core.sources, &asked);
         effects.extend(asked);
+        // A capture of a shortcut ends with the page it was started on.
+        capture_upkeep(&mut core.view, place);
         // What the engine keeps on disk: read by every turn, which costs
         // two looks at numbers in memory, and never the disk. A change of
         // it starts a turn of its own only while its page is in view.
@@ -838,8 +838,6 @@ impl Shared {
         }
         self.kept_shown
             .store(kept_in_view(&core.view), Ordering::Release);
-        // A share that runs follows the page it was started from.
-        effects.extend(settings_changed(&video_before, &core.sources));
         // The chat on show: what the window remembers of it, how far the
         // user has read, and which chat the engine is to have open.
         effects.extend(chat_upkeep(&mut core.view, &core.sources));
@@ -1014,9 +1012,10 @@ impl Shared {
     /// Reads the sessions of the engine into the sources of a turn, and
     /// says what their change asks for.
     fn take_sessions(&self, core: &mut Core, now_ms: i64) -> Vec<Effect> {
-        let Some(sessions) = self.read_sessions() else {
+        let Some((sessions, microphone)) = self.read_sessions() else {
             return Vec::new();
         };
+        core.sources.microphone = microphone;
         let before = core::mem::replace(&mut core.sources.sessions, sessions);
         let effects = sessions_changed(&mut core.view, &before, &core.sources, now_ms);
         chat_changed(&mut core.view, &before, &core.sources, now_ms);
@@ -1030,9 +1029,10 @@ impl Shared {
         Some(Duration::from_millis(left.unsigned_abs()))
     }
 
-    /// The sessions of the engine with their state, as they are now.
-    /// Nothing here waits: the engine hands out what it holds.
-    fn read_sessions(&self) -> Option<Vec<SessionSource>> {
+    /// The sessions of the engine with their state, as they are now, and
+    /// the one that has the microphone. Nothing here waits: the engine
+    /// hands out what it holds.
+    fn read_sessions(&self) -> Option<(Vec<SessionSource>, Option<SessionKey>)> {
         let engine = self.engine()?;
         let state = engine.state().engine();
         let now = self.started.elapsed();
@@ -1088,12 +1088,11 @@ impl Shared {
             }
             Arc::clone(&held)
         };
-        Some(sessions_of(
-            &state,
-            (&pictures, &previews),
-            &uploads,
-            |summary| read.get(&summary.id.get()).map(|(_, read)| read.clone()),
-        ))
+        let sessions = sessions_of(&state, (&pictures, &previews), &uploads, |summary| {
+            read.get(&summary.id.get()).map(|(_, read)| read.clone())
+        });
+        let microphone = state.microphone.map(|id| SessionKey(id.get()));
+        Some((sessions, microphone))
     }
 
     /// Makes the small copies of the images that were just attached, for
@@ -2452,31 +2451,6 @@ impl Shared {
                     error,
                 })
             }
-            Effect::UpdateShare {
-                session,
-                kind,
-                change,
-            } => {
-                let id = Self::session_id(&engine, session)?;
-                // The change is made on what the share has now: the
-                // changes before this one have been taken by then, since
-                // they run one after the other and the engine answers once
-                // its state has them.
-                let current = engine.session(id)?.state().shares.get(kind)?.settings;
-                let settings = change.applied_to(current);
-                if settings == current {
-                    return None;
-                }
-                let updated = engine.video().update_share(id, kind, settings).await;
-                updated.err().map(|error| Outcome::VideoRefused {
-                    doing: match kind {
-                        VideoKind::Screen => "change your screen share",
-                        VideoKind::Camera => "change your camera",
-                    }
-                    .to_owned(),
-                    error,
-                })
-            }
             // The engine takes the word at once: it asks the saved
             // parties while somebody looks, and stops when nobody does.
             Effect::WatchParties(watching) => {
@@ -2627,8 +2601,16 @@ pub(super) async fn keep_chat(shared: Arc<Shared>, model: ShellModel) {
         }
         let wish = *wanted.borrow_and_update();
         if wish != open {
+            // A chat whose draft has files stays open: closing it would
+            // cancel them. The engine closes the one used longest ago once
+            // more than it keeps are open.
             if let Some(old) = open.take()
                 && let Some(session) = handle(old)
+                && session
+                    .state()
+                    .chats
+                    .get(old.channel)
+                    .is_none_or(|chat| chat.uploads.is_empty())
             {
                 session.close_chat(old.channel).await;
             }
@@ -3520,6 +3502,26 @@ pub(super) async fn follow(shared: Arc<Shared>, model: ShellModel) {
                                                     Input::Outcome(Outcome::ShareEnded {
                                                         kind: *kind,
                                                         reason: reason.clone(),
+                                                    }),
+                                                );
+                                            }
+                                            // So is who took the user out
+                                            // of their room.
+                                            Change::LeftRoom {
+                                                name,
+                                                to,
+                                                cause,
+                                                shares,
+                                                ..
+                                            } => {
+                                                shared.background(
+                                                    &model,
+                                                    Input::Outcome(Outcome::LeftRoom {
+                                                        session: SessionKey(key),
+                                                        room: name.clone(),
+                                                        to: *to,
+                                                        cause: *cause,
+                                                        shares: shares.clone(),
                                                     }),
                                                 );
                                             }

@@ -12,8 +12,8 @@ use parties_ui::{
     },
     model::{
         AppSwitch, CenterView, CodecChoice, HotkeyAction, InputMode, JoinHolds, JoinServer,
-        ListField, PartyLink, Presence, SettingsPage, StreamSource, UpdateChannel, View,
-        VoiceBlockMenu, VoiceSettings,
+        ListField, PartyLink, Presence, SettingsPage, StreamSource, View, VoiceBlockMenu,
+        VoiceSettings,
     },
     theme::{LightId, Tokens},
 };
@@ -87,6 +87,40 @@ fn toggling_mute_changes_the_button_state() {
     shell.click("mic-button");
     assert!(!shell.has_class("mic-button", "off"));
     assert!(!shell.has_class("sound-button", "off"));
+}
+
+#[test]
+fn the_voice_block_names_the_party_of_a_room_elsewhere_and_what_a_moderator_holds() {
+    let mut state = fixtures::glass_shell(&Pictures::none());
+    assert_eq!(state.me.place(), "In General");
+    // The user's voice is in a room of another party than the one in
+    // front.
+    if let Some(room) = &mut state.me.room {
+        room.party = Some("Old Guild".to_owned());
+    }
+    let mut shell = Harness::with(state.clone());
+    assert_eq!(shell.text("voice-place"), "In General \u{b7} Old Guild");
+    assert!(!shell.exists("held-by-moderator"));
+
+    // A moderator muted the user: the button is off and does nothing, and
+    // a line says why.
+    state.me.server_muted = true;
+    let mut shell = Harness::with(state.clone());
+    assert!(shell.has_class("mic-button", "off"));
+    assert!(shell.has_class("mic-button", "held"));
+    shell.click("mic-button");
+    assert!(!shell.model.snapshot().me.muted, "the click asked nothing");
+    assert_eq!(shell.text("held-by-moderator"), "A moderator muted you.");
+    assert!(!shell.has_class("sound-button", "held"));
+
+    state.me.server_deafened = true;
+    let mut shell = Harness::with(state);
+    assert!(shell.has_class("sound-button", "off"));
+    assert!(shell.has_class("sound-button", "held"));
+    assert_eq!(
+        shell.text("held-by-moderator"),
+        "A moderator muted and deafened you."
+    );
 }
 
 #[test]
@@ -469,23 +503,15 @@ fn a_party_at_whose_address_another_server_answers_has_its_own_row() {
 }
 
 #[test]
-fn the_update_notice_leaves_with_the_restart() {
-    let mut shell = Harness::home();
-    // The chip ends 7 px before the window buttons.
-    let (x, _, width, height) = shell.bounds("update-chip");
-    let (buttons_x, _, _, _) = shell.bounds("window-minimise");
-    assert_eq!(x + width + 7.0, buttons_x);
-    assert_eq!(height, 36.0);
-
-    shell.click("update-restart");
-    assert_eq!(shell.model.snapshot().update, None);
-    assert!(!shell.exists("update-chip"));
-
-    // The party window has no update waiting, so no chip.
-    let mut party = Harness::new();
-    assert!(!party.exists("update-chip"));
+fn the_title_bar_offers_no_update() {
+    // The client has no updater: nothing in the bar says there is one.
+    for mut shell in [Harness::home(), Harness::new()] {
+        assert!(!shell.exists("update-chip"));
+        let (x, _, width, _) = shell.bounds("switcher");
+        let (buttons_x, _, _, _) = shell.bounds("window-minimise");
+        assert!(x + width < buttons_x);
+    }
 }
-
 #[test]
 fn joining_with_a_code_goes_through_the_dialog_and_into_the_party() {
     let mut shell = Harness::home();
@@ -869,10 +895,10 @@ fn the_app_page_stands_in_two_columns_of_cards() {
     // its settings.
     assert_eq!(
         shell.bounds("settings-notifications"),
-        (288.0, 160.0, 564.0, 343.0)
+        (288.0, 160.0, 564.0, 411.0)
     );
     let (x, y, width, _) = shell.bounds("settings-updates");
-    assert_eq!((x, y, width), (288.0, 515.0, 564.0));
+    assert_eq!((x, y, width), (288.0, 583.0, 564.0));
     assert_eq!(
         shell.bounds("settings-start-up"),
         (864.0, 160.0, 564.0, 267.0)
@@ -885,9 +911,65 @@ fn the_app_page_stands_in_two_columns_of_cards() {
     // A list is 200 x 44 at the end of its setting.
     assert_eq!(shell.bounds("app-sound"), (624.0, 431.0, 200.0, 44.0));
     assert_eq!(shell.text("app-build"), "Parties 0.8.0 \u{b7} protocol 2.0");
+    // Updates: the version, and that there is no updater; no control.
+    assert_eq!(shell.text("app-version"), "0.8.0");
     assert_eq!(
-        shell.text("app-last-checked"),
-        "Last checked today at 14:02"
+        shell.text("app-no-updater"),
+        "Updates are not built into this version."
+    );
+    for gone in [
+        "app-check-now",
+        "app-channel-beta",
+        "app-whats-new",
+        "app-install-updates",
+    ] {
+        assert!(!shell.exists(gone), "{gone}");
+    }
+}
+
+#[test]
+fn the_sounds_have_a_volume_and_do_not_disturb_is_said_on_the_page() {
+    let mut shell = Harness::settings(SettingsPage::AppAndNotifications);
+    // The volume of the sounds: a slider at the end of its setting, under
+    // the list of sounds, with the value beside it.
+    let (x, y, width, _) = shell.bounds("app-sound-volume-row");
+    let (list_x, list_y, list_width, list_height) = shell.bounds("app-sound");
+    assert_eq!((x, width), (316.0, 508.0));
+    assert_eq!(y, list_y + list_height + 32.0);
+    let (slider_x, _, slider_width, _) = shell.bounds("app-sound-volume");
+    assert!(slider_x >= list_x && slider_x + slider_width <= list_x + list_width);
+    assert_eq!(shell.text("app-sound-volume-value"), "100%");
+    shell.model.sound_volume_signal().set(40);
+    shell.pass();
+    assert_eq!(shell.model.app().sound_volume, 40);
+    // The list of sounds has "Off".
+    shell.click("app-sound");
+    shell.pass();
+    assert_eq!(
+        shell
+            .model
+            .snapshot()
+            .open_list
+            .map(|list| list.options.len()),
+        Some(2)
+    );
+    assert!(
+        shell
+            .tree
+            .get_element_by_id("settings-notifications-hint")
+            .is_none()
+    );
+
+    // "Do not disturb", chosen in the presence menu, is said under the
+    // title of the card.
+    let mut state = fixtures::glass_shell(&Pictures::none());
+    state.settings_page = SettingsPage::AppAndNotifications;
+    state.switcher.view = View::Settings;
+    state.app.do_not_disturb = true;
+    let mut shell = Harness::with(state);
+    assert_eq!(
+        shell.text("settings-notifications-hint"),
+        "Do not disturb is on: no sounds or notices of others."
     );
 }
 
@@ -898,7 +980,6 @@ fn every_app_switch_follows_a_click_on_its_row() {
         AppSwitch::NotifyMentions,
         AppSwitch::NotifyRoomJoins,
         AppSwitch::NotifyStreams,
-        AppSwitch::InstallUpdates,
         AppSwitch::StartWithSystem,
         AppSwitch::StartMinimised,
         AppSwitch::CloseToTray,
@@ -913,23 +994,6 @@ fn every_app_switch_follows_a_click_on_its_row() {
         assert_eq!(shell.model.snapshot().app.is_on(switch), !was, "{id}");
         assert_eq!(shell.has_class(&id, "on"), !was, "{id} after the click");
     }
-}
-
-#[test]
-fn the_update_channel_and_the_check_button_reach_the_state() {
-    let mut shell = Harness::settings(SettingsPage::AppAndNotifications);
-    assert!(shell.has_class("app-channel-stable", "current"));
-
-    shell.click("app-channel-beta");
-    assert_eq!(
-        shell.model.snapshot().app.update_channel,
-        UpdateChannel::Beta
-    );
-    assert!(shell.has_class("app-channel-beta", "current"));
-    assert!(!shell.has_class("app-channel-stable", "current"));
-
-    shell.click("app-check-now");
-    assert_eq!(shell.text("app-last-checked"), "Last checked just now");
 }
 
 // --- Settings: Video and sharing ---
@@ -992,6 +1056,29 @@ fn the_sharing_defaults_follow_their_controls() {
     assert!(!shell.has_class("video-codec-automatic", "current"));
     assert!(!shell.has_class("video-share-audio", "on"));
     assert_eq!(shell.text("video-bitrate-value"), "14 Mbps");
+}
+
+#[test]
+fn the_bitrate_says_what_the_roles_allow_when_the_slider_reaches_above_it() {
+    let mut shell = Harness::settings(SettingsPage::VideoAndSharing);
+    assert_eq!(
+        shell.text("video-bitrate-hint"),
+        "Average. Lowered automatically on a weak connection."
+    );
+
+    let mut state = fixtures::glass_shell(&Pictures::none());
+    state.settings_page = SettingsPage::VideoAndSharing;
+    state.switcher.view = View::Settings;
+    state.video.share_bitrate_limit_mbps = Some(8);
+    let mut shell = Harness::with(state);
+    assert_eq!(
+        shell.text("video-bitrate-hint"),
+        "Average. Your roles allow up to 8 Mbps; more is not sent."
+    );
+    // The line stays inside its card.
+    let (x, _, width, _) = shell.bounds("video-bitrate-hint");
+    let (card_x, _, card_width, _) = shell.bounds("settings-sharing");
+    assert!(x + width <= card_x + card_width - 28.0, "{x} {width}");
 }
 
 // --- Settings: Hotkeys ---
@@ -1062,6 +1149,49 @@ fn a_new_shortcut_and_a_reset_reach_the_page() {
     assert_eq!(shell.text("hotkey-toggle-camera-keys"), "Add shortcut");
     // The defaults know of no conflict: the notice is gone.
     assert!(!shell.exists("hotkey-toggle-mute-conflict"));
+}
+
+#[test]
+fn a_shortcut_can_be_unset_and_a_clash_is_asked_on_the_page() {
+    let mut shell = Harness::settings(SettingsPage::Hotkeys);
+    // The cross stands before a field that has keys, and takes them away.
+    let (x, _, width, _) = shell.bounds("hotkey-toggle-deafen-unset");
+    assert!(x + width <= 1200.0, "before the field");
+    assert!(
+        !shell.exists("hotkey-push-to-mute-unset"),
+        "nothing to take"
+    );
+    shell.click("hotkey-toggle-deafen-unset");
+    assert_eq!(shell.text("hotkey-toggle-deafen-keys"), "Add shortcut");
+    assert!(!shell.exists("hotkey-toggle-deafen-unset"));
+
+    // Keys captured for the camera are the shortcut of mute: the page asks
+    // which of the two keeps them.
+    shell.model.dispatch(Command::HotkeyClash {
+        action: HotkeyAction::ToggleCamera,
+        holder: HotkeyAction::ToggleMute,
+        keys: "Ctrl + Shift + M".to_owned(),
+    });
+    shell.pass();
+    assert!(!shell.has_class("hotkey-toggle-camera", "capturing"));
+    assert_eq!(
+        shell.text("hotkey-clash-text"),
+        "Ctrl + Shift + M is the shortcut of Toggle mute. Which keeps it?"
+    );
+    let (_, y, _, _) = shell.bounds("hotkey-toggle-camera-clash");
+    let (_, row_y, _, row_height) = shell.bounds("hotkey-toggle-camera");
+    assert_eq!(y, row_y + row_height + 9.0);
+    assert!(shell.exists("hotkey-clash-old"));
+    shell.click("hotkey-clash-new");
+    assert!(!shell.exists("hotkey-toggle-camera-clash"));
+    assert_eq!(
+        shell.model.snapshot().hotkeys.clash,
+        None,
+        "the answer closes the question"
+    );
+    // The fixture keeps the keys as the shell does: moved, not shared.
+    assert_eq!(shell.text("hotkey-toggle-camera-keys"), "Ctrl + Shift + M");
+    assert_eq!(shell.text("hotkey-toggle-mute-keys"), "Add shortcut");
 }
 
 // --- Settings: Profile and Keys ---

@@ -7,21 +7,21 @@
 //! lists of the share dialog offer the formats a share can have, and keep
 //! the choice for the share the dialog starts. The two lists of the camera
 //! menu are the ones of the Video and sharing page, and write the same
-//! settings. The lists of cameras on that page, of notification sounds and
-//! of whose sound a share carries have no source yet: [`listed`] gives
-//! `None` for them.
+//! settings. A frame rate above what the user's roles allow where the user
+//! shares is marked in its list ([`frame_rate_choice`]). The lists of
+//! cameras on that page and of whose sound a share carries have no source
+//! yet: [`listed`] gives `None` for them.
 
 use core::time::Duration;
 
 use parties_core::{DeviceChoice, DeviceState};
+use parties_perm::RoleLimits;
 use parties_proto::v2::{self, ChannelKind};
 use parties_store::settings as stored;
 
 use super::effect::{Effect, PartyRequest, Then};
-use super::project::{
-    admin_channel, channel_row, codec_choice, picker_frame_rate, picker_resolution, role_list,
-};
-use super::route::{ask, front, save};
+use super::project::{admin_channel, channel_row, codec_choice, picker_resolution, role_list};
+use super::route::{ask, front, save, voice};
 use super::source::{PartyData, Sources};
 use super::view::ViewState;
 use crate::model::{
@@ -66,6 +66,22 @@ const JOIN_POLICIES: [(JoinPolicy, v2::JoinPolicy); 4] = [
     (JoinPolicy::Approval, v2::JoinPolicy::Approval),
 ];
 
+/// The sounds of the cues, as the database and the list name them: the
+/// one set the client has, and none.
+pub const SOUNDS: [(&str, &str); 2] = [
+    (stored::defaults::NOTIFICATION_SOUND, "Soft chime"),
+    (stored::defaults::NO_SOUND, "Off"),
+];
+
+/// The label of a sound the database names; a name this version does not
+/// know is the sound there is.
+pub fn sound_label(name: &str) -> &'static str {
+    SOUNDS
+        .iter()
+        .find(|(known, _)| *known == name)
+        .map_or(SOUNDS[0].1, |(_, label)| *label)
+}
+
 /// The language of the interface: the one there is until it is translated.
 pub const LANGUAGE: &str = "English";
 
@@ -83,6 +99,27 @@ pub fn camera_resolution_label(resolution: stored::CameraResolution) -> String {
 /// "30 fps".
 pub fn frame_rate_label(rate: stored::FrameRate) -> String {
     format!("{} fps", rate.fps())
+}
+
+/// A frame rate as its list offers it: marked when the limits of the
+/// user's roles (`limits`) hold the video below it, since more is not sent.
+pub fn frame_rate_choice(rate: stored::FrameRate, limits: Option<&RoleLimits>) -> String {
+    match limits.map(|limits| limits.max_video_fps) {
+        Some(allowed) if rate.fps() > allowed => {
+            format!("{} fps (your roles allow {allowed})", rate.fps())
+        }
+        _ => frame_rate_label(rate),
+    }
+}
+
+/// The limits of the user's roles on video where the user shares: those of
+/// the session that has the microphone, else of the party in front, while
+/// it is connected. `None` says nothing is known to hold the video.
+pub fn video_limits<'a>(view: &ViewState, sources: &'a Sources) -> Option<&'a RoleLimits> {
+    voice(view, sources)
+        .map(|(_, session)| &session.data)
+        .filter(|data| data.connection.is_connected())
+        .map(|data| &data.video_limits)
 }
 
 /// How large a screen share starts, next to what is shared.
@@ -219,10 +256,9 @@ pub fn listed(field: ListField, sources: &Sources, view: &ViewState) -> Option<L
     let listed = match field {
         ListField::InputDevice => devices(&sources.audio.input)?,
         ListField::OutputDevice => devices(&sources.audio.output)?,
-        // The camera is chosen in the camera menu and no sound is known by
-        // name yet; the engine has one scope for the sound of a share.
+        // The camera is chosen in the camera menu; the engine has one scope
+        // for the sound of a share.
         ListField::Camera
-        | ListField::NotificationSound
         | ListField::PickerAudioScope
         // A channel has no voice bitrate on the wire, and how long a code
         // lives when nobody chooses is the protocol's seven days.
@@ -236,10 +272,15 @@ pub fn listed(field: ListField, sources: &Sources, view: &ViewState) -> Option<L
                 .map(|scale| share_scale_label(*scale)),
             picker_resolution(view.share.as_ref()?),
         ),
-        ListField::PickerFrameRate => of(
-            stored::FrameRate::ALL.iter().map(|rate| frame_rate_label(*rate)),
-            picker_frame_rate(view.share.as_ref()?),
-        ),
+        ListField::PickerFrameRate => {
+            let limits = video_limits(view, sources);
+            of(
+                stored::FrameRate::ALL
+                    .iter()
+                    .map(|rate| frame_rate_choice(*rate, limits)),
+                frame_rate_choice(view.share.as_ref()?.share_rate, limits),
+            )
+        }
         ListField::PickerCodec => of(
             CodecChoice::ALL.iter().map(|codec| codec.label()),
             codec_choice(view.share.as_ref()?.codec).label(),
@@ -258,19 +299,33 @@ pub fn listed(field: ListField, sources: &Sources, view: &ViewState) -> Option<L
                 .map(|resolution| camera_resolution_label(*resolution)),
             camera_resolution_label(settings.video.camera_resolution),
         ),
-        ListField::CameraFrameRate | ListField::MenuCameraFrameRate => of(
-            stored::FrameRate::ALL.iter().map(|rate| frame_rate_label(*rate)),
-            frame_rate_label(settings.video.camera_frame_rate),
-        ),
+        ListField::CameraFrameRate | ListField::MenuCameraFrameRate => {
+            let limits = video_limits(view, sources);
+            of(
+                stored::FrameRate::ALL
+                    .iter()
+                    .map(|rate| frame_rate_choice(*rate, limits)),
+                frame_rate_choice(settings.video.camera_frame_rate, limits),
+            )
+        }
         ListField::ShareResolution => of(
             stored::ShareScale::ALL
                 .iter()
                 .map(|scale| share_scale_label(*scale)),
             share_scale_label(settings.video.share_scale),
         ),
-        ListField::ShareFrameRate => of(
-            stored::FrameRate::ALL.iter().map(|rate| frame_rate_label(*rate)),
-            frame_rate_label(settings.video.share_frame_rate),
+        ListField::ShareFrameRate => {
+            let limits = video_limits(view, sources);
+            of(
+                stored::FrameRate::ALL
+                    .iter()
+                    .map(|rate| frame_rate_choice(*rate, limits)),
+                frame_rate_choice(settings.video.share_frame_rate, limits),
+            )
+        }
+        ListField::NotificationSound => of(
+            SOUNDS.iter().map(|(_, label)| *label),
+            sound_label(&settings.app.notification_sound),
         ),
         ListField::Language => of([LANGUAGE], LANGUAGE),
         // A client that keeps no pictures on disk has no limit to choose.
@@ -583,9 +638,13 @@ pub fn choose(view: &mut ViewState, sources: &Sources, index: usize) -> Vec<Effe
             }
             Vec::new()
         }
+        ListField::NotificationSound => save(sources, |settings| {
+            if let Some((name, _)) = SOUNDS.get(index) {
+                (*name).clone_into(&mut settings.app.notification_sound);
+            }
+        }),
         // No list of these opens, so there is no choice to take.
         ListField::Camera
-        | ListField::NotificationSound
         | ListField::ChannelBitrate
         | ListField::CodeDefaultExpiry
         | ListField::PickerAudioScope => Vec::new(),

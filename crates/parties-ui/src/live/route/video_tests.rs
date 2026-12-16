@@ -3,18 +3,19 @@
 
 use parties_core::video::{Codec, LimitKind, Scale, SourceError};
 use parties_core::{
-    ConnectionState, RequestError, ShareEnd, ShareKind as VideoKind, ShareSettings, ShareSource,
-    ShareTargets, SyntheticPattern, SyntheticTarget, VideoError, WatchState,
+    ConnectionState, LeaveCause, RequestError, ShareEnd, ShareKind as VideoKind, ShareSettings,
+    ShareSource, ShareTargets, SyntheticPattern, SyntheticTarget, VideoError, WatchState,
 };
 use parties_perm::Permissions;
 use parties_store::settings as stored;
 
-use super::super::effect::{Outcome, ShareChange, ShownStream, StreamKey};
+use super::super::effect::{Outcome, ShownStream, StreamKey};
 use super::super::limits::MAX_SHOWN_STILLS;
 use super::super::project::project;
 use super::super::source::SessionKey;
 use super::super::testing::{
-    GENERAL, JONAS, LOBBY, ME, NOW, data, in_lobby, one_party, party_data, sources, stream,
+    GENERAL, JONAS, LOBBY, ME, NOW, data, in_lobby, member, one_party, party_data, sources, stream,
+    table,
 };
 use super::super::view::StreamOnShow;
 use super::*;
@@ -508,99 +509,31 @@ fn a_second_press_stops_a_share_and_music_has_no_source() {
 }
 
 #[test]
-fn a_change_of_the_page_changes_the_share_that_runs() {
+fn a_change_of_the_page_is_for_the_next_share_only() {
     let mut sources = room(
         vec![(VideoKind::Screen, 5), (VideoKind::Camera, 6)],
         Vec::new(),
     );
-    let before = sources.client.settings.video.clone();
-    assert!(settings_changed(&before, &sources).is_empty());
-
-    // Only what was changed goes to the share: what its dialog chose
-    // otherwise stays.
-    let video = &mut sources.client.settings.video;
-    video.share_bitrate_kbps = 4000;
-    video.camera_frame_rate = stored::FrameRate::Fps60;
-    assert_eq!(
-        settings_changed(&before, &sources),
-        [
-            Effect::UpdateShare {
-                session: SESSION,
-                kind: VideoKind::Screen,
-                change: ShareChange {
-                    bitrate_bps: Some(4_000_000),
-                    ..ShareChange::default()
-                },
-            },
-            Effect::UpdateShare {
-                session: SESSION,
-                kind: VideoKind::Camera,
-                change: ShareChange {
-                    fps: Some(60),
-                    ..ShareChange::default()
-                },
-            },
-        ]
-    );
-
-    // The codec is both shares'. The switch of the sound is the screen's:
-    // the engine starts or stops the capture while the share runs, and a
-    // camera has no sound.
-    let before = sources.client.settings.video.clone();
-    let video = &mut sources.client.settings.video;
-    video.codec = stored::CodecChoice::H265;
-    video.share_scale = stored::ShareScale::Quarter;
-    video.camera_resolution = stored::CameraResolution::P480;
-    assert!(video.share_audio, "a new installation shares with sound");
-    video.share_audio = false;
-    let changes: Vec<ShareChange> = settings_changed(&before, &sources)
-        .into_iter()
-        .map(|effect| match effect {
-            Effect::UpdateShare { change, .. } => change,
-            other => panic!("a change of a share was expected, not {other:?}"),
-        })
-        .collect();
-    assert_eq!(
-        changes,
-        [
-            ShareChange {
-                scale: Some(Scale::Quarter),
-                codec: Some(Codec::H265),
-                audio: Some(false),
-                ..ShareChange::default()
-            },
-            ShareChange {
-                max_height: Some(480),
-                codec: Some(Codec::H265),
-                ..ShareChange::default()
-            },
-        ]
-    );
-    // A change is made on the settings the share has.
-    let screen = ShareSettings::screen();
-    assert_eq!(
-        changes[0].applied_to(screen),
-        ShareSettings {
-            scale: Scale::Quarter,
-            codec: Codec::H265,
-            audio: false,
-            ..screen
-        }
-    );
-    assert_eq!(ShareChange::default().applied_to(screen), screen);
-
-    // A command that changes the page is such a change.
-    let before = sources.client.settings.video.clone();
     let mut view = on_party();
-    let saved = go(
-        &mut view,
-        &sources,
+    // Each command of the page is saved, and nothing else: the shares
+    // that run keep what they were started with.
+    for command in [
         Command::SetPreferredCodec(crate::model::CodecChoice::H264),
-    );
-    write_through(&mut sources, &saved);
-    assert_eq!(settings_changed(&before, &sources).len(), 2);
+        Command::SetShareAudio(false),
+    ] {
+        let effects = go(&mut view, &sources, command.clone());
+        assert!(
+            matches!(effects.as_slice(), [Effect::SaveSettings(_)]),
+            "{command:?}: {effects:?}"
+        );
+        write_through(&mut sources, &effects);
+    }
+    let video = &sources.client.settings.video;
+    assert_eq!(video.codec, stored::CodecChoice::H264);
+    assert!(!video.share_audio);
+    // The next camera starts from the page as it is now.
+    assert_eq!(super::video::camera_settings(video).codec, Codec::H264);
 }
-
 // --- Refusals and what ends by itself ---
 
 #[test]
@@ -679,18 +612,27 @@ fn a_share_that_ended_by_itself_is_said_with_its_reason() {
         assert_eq!(view.toasts[0].toast.kind, ToastKind::Failed);
         view.toasts[0].toast.text.clone()
     };
-    // A share that went with the room the user left is no news.
-    let mut view = on_party();
-    settle(
-        &mut view,
-        &sources,
-        Outcome::ShareEnded {
-            kind: VideoKind::Screen,
-            reason: ShareEnd::LeftRoom,
-        },
-        NOW,
-    );
-    assert!(view.toasts.is_empty());
+    // A share that went with the room the user left is said with the
+    // leave, if at all.
+    for cause in [
+        LeaveCause::User,
+        LeaveCause::OtherParty,
+        LeaveCause::Moved,
+        LeaveCause::Removed,
+        LeaveCause::Deleted,
+    ] {
+        let mut view = on_party();
+        settle(
+            &mut view,
+            &sources,
+            Outcome::ShareEnded {
+                kind: VideoKind::Screen,
+                reason: ShareEnd::LeftRoom(cause),
+            },
+            NOW,
+        );
+        assert!(view.toasts.is_empty());
+    }
     assert_eq!(
         said(VideoKind::Camera, ShareEnd::Disconnected),
         "Your camera was turned off. The connection to the party was lost."
@@ -707,6 +649,183 @@ fn a_share_that_ended_by_itself_is_said_with_its_reason() {
         said(VideoKind::Camera, ShareEnd::Limit(LimitKind::MaxVideoFps)),
         "Your camera was turned off. Your roles allow no frame rate to share with."
     );
+}
+
+/// Two parties: Night Shift (1) in front, and the user's voice in the
+/// Lobby of Cinema Sunday (2), sharing a screen there.
+fn voice_elsewhere() -> Sources {
+    let mut sources = sources(vec![
+        (1, "Night Shift", Some(party_data("Night Shift"))),
+        (2, "Cinema Sunday", Some(party_data("Cinema Sunday"))),
+    ]);
+    in_lobby(
+        &mut sources.sessions[1].data,
+        vec![(VideoKind::Screen, 9)],
+        Vec::new(),
+    );
+    sources.microphone = Some(SessionKey(2));
+    sources
+}
+
+#[test]
+fn the_voice_controls_act_on_the_party_that_has_the_microphone() {
+    const ELSEWHERE: SessionKey = SessionKey(2);
+    let sources = voice_elsewhere();
+    let mut view = on_party();
+    view.center = CenterView::Chat;
+
+    // The voice block shows the room, and says which party it is in.
+    let state = project(&sources, &view, NOW);
+    let room = state.me.room.clone().expect("the user's room");
+    assert_eq!(room.name, "Lobby");
+    assert_eq!(room.party.as_deref(), Some("Cinema Sunday"));
+    assert_eq!(state.me.place(), "In Lobby \u{b7} Cinema Sunday");
+    assert_eq!(state.me.room_here(), None, "no room of Night Shift");
+    assert!(state.me.streams.screen);
+
+    // Mute and deafen.
+    assert_eq!(
+        go(&mut view, &sources, Command::ToggleMute),
+        [Effect::SetMuted {
+            session: ELSEWHERE,
+            party: 2,
+            muted: true,
+        }]
+    );
+    assert_eq!(
+        go(&mut view, &sources, Command::ToggleDeafen),
+        [Effect::SetDeafened {
+            session: ELSEWHERE,
+            party: 2,
+            deafened: true,
+        }]
+    );
+    // The Stream menu stops the share that runs there, and opens the
+    // share dialog for that room.
+    assert_eq!(
+        go(
+            &mut view,
+            &sources,
+            Command::ChooseShare(StreamSource::Screen)
+        ),
+        [Effect::StopShare {
+            session: ELSEWHERE,
+            kind: VideoKind::Screen,
+        }]
+    );
+    assert_eq!(
+        go(
+            &mut view,
+            &sources,
+            Command::ChooseShare(StreamSource::Camera)
+        ),
+        [Effect::ListShareTargets]
+    );
+    let state = project(&sources, &view, NOW);
+    assert_eq!(
+        state.camera_menu.map(|menu| menu.room).as_deref(),
+        Some("Lobby")
+    );
+    // "Leave" leaves that room; Night Shift stays as it was.
+    view.close_menus();
+    assert_eq!(
+        go(&mut view, &sources, Command::LeaveRoom),
+        [Effect::LeaveVoice {
+            session: ELSEWHERE,
+            party: 2,
+        }]
+    );
+    assert_eq!(view.camera, None);
+
+    // A moderator of Cinema Sunday muted and deafened the user: neither
+    // toggle asks anything.
+    let mut held = voice_elsewhere();
+    let mut mila = member(ME, "Mila");
+    mila.server_muted = true;
+    mila.server_deafened = true;
+    let data = &mut held.sessions[1].data;
+    data.members = table(vec![mila.clone(), member(JONAS, "Jonas")], |member| {
+        member.user_id
+    });
+    data.me = std::sync::Arc::new(mila);
+    assert!(go(&mut view, &held, Command::ToggleMute).is_empty());
+    assert!(go(&mut view, &held, Command::ToggleDeafen).is_empty());
+    let state = project(&held, &view, NOW);
+    assert!(state.me.server_muted && state.me.server_deafened);
+    assert_eq!(
+        state.me.held_by_moderator(),
+        Some("A moderator muted and deafened you.")
+    );
+
+    // Without a room anywhere the voice is the party in front's.
+    let mut none = voice_elsewhere();
+    none.microphone = None;
+    let effects = go(&mut view, &none, Command::ToggleMute);
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::SetMuted {
+            session: SessionKey(1),
+            party: 1,
+            ..
+        }]
+    ));
+}
+
+#[test]
+fn a_leave_the_user_did_not_make_here_says_who_made_it() {
+    // In the Lobby now, after a move.
+    let sources = room(Vec::new(), Vec::new());
+    let left = |cause, to, shares: &[VideoKind]| {
+        let mut view = on_party();
+        settle(
+            &mut view,
+            &sources,
+            Outcome::LeftRoom {
+                session: SESSION,
+                room: "Stage".to_owned(),
+                to,
+                cause,
+                shares: shares.to_vec(),
+            },
+            NOW,
+        );
+        assert!(view.toasts.len() <= 1);
+        view.toasts
+            .first()
+            .map(|entry| {
+                assert_eq!(entry.toast.kind, ToastKind::Failed);
+                entry.toast.text.clone()
+            })
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        left(LeaveCause::Moved, Some(LOBBY), &[VideoKind::Screen]),
+        "You were moved to Lobby. Your screen share ended."
+    );
+    assert_eq!(
+        left(LeaveCause::Moved, Some(999), &[]),
+        "You were moved to another room."
+    );
+    assert_eq!(
+        left(LeaveCause::Removed, None, &[]),
+        "You were taken out of Stage."
+    );
+    assert_eq!(
+        left(
+            LeaveCause::Deleted,
+            None,
+            &[VideoKind::Screen, VideoKind::Camera]
+        ),
+        "Stage was deleted. Your screen share ended. Your camera was turned off."
+    );
+    assert_eq!(
+        left(LeaveCause::OtherParty, None, &[VideoKind::Camera]),
+        "Your camera was turned off. You joined a room in another party."
+    );
+    // The user's own leave is no news, and neither is a room of another
+    // party that ended nothing.
+    assert_eq!(left(LeaveCause::User, None, &[VideoKind::Screen]), "");
+    assert_eq!(left(LeaveCause::OtherParty, None, &[]), "");
 }
 
 // --- Watching ---
@@ -2556,6 +2675,57 @@ fn a_popped_out_stream_is_watched_once_and_drawn_whatever_the_main_window_shows(
 }
 
 #[test]
+fn a_popped_out_stream_stays_when_another_party_comes_in_front() {
+    const ELSEWHERE: SessionKey = SessionKey(2);
+    let mut sources = sources(vec![
+        (1, "Night Shift", Some(party_data("Night Shift"))),
+        (2, "Cinema Sunday", Some(party_data("Cinema Sunday"))),
+    ]);
+    in_lobby(
+        &mut sources.sessions[1].data,
+        Vec::new(),
+        vec![with_sound(5, JONAS)],
+    );
+    sources.microphone = Some(ELSEWHERE);
+    let mut view = on_party();
+    go(
+        &mut view,
+        &sources,
+        Command::ShowView(View::Party(PartyId(2))),
+    );
+    go(&mut view, &sources, Command::ShowRoom);
+    go(&mut view, &sources, watch(JONAS));
+    go(&mut view, &sources, Command::PopOutStream);
+    let watched = StreamKey {
+        session: ELSEWHERE,
+        track: 5,
+    };
+    assert_eq!(stream_on_show(&view, &sources), Some(watched));
+
+    // Night Shift in front: the window of the stream stays, with its
+    // pictures and its sound.
+    go(
+        &mut view,
+        &sources,
+        Command::ShowView(View::Party(PartyId(1))),
+    );
+    assert_eq!(view.front, Some(1));
+    stream_upkeep(&mut view, &sources);
+    assert!(view.stream.is_some_and(|shown| shown.popped_out));
+    assert_eq!(
+        stream_wish(&view, &sources),
+        Some(StreamWish {
+            stream: watched,
+            pictures: true,
+        })
+    );
+    assert!(
+        project(&sources, &view, NOW)
+            .stream_view
+            .is_some_and(|shown| shown.popped_out && shown.owner == UserId(JONAS))
+    );
+}
+#[test]
 fn a_popped_out_stream_closes_with_its_control_its_end_and_its_room() {
     let sources = screen_and_camera();
     let popped = || {
@@ -2584,8 +2754,7 @@ fn a_popped_out_stream_closes_with_its_control_its_end_and_its_room() {
     stream_upkeep(&mut view, &ended);
     gone(&view, &ended);
 
-    // The room is left, the connection is lost, another party comes in
-    // front.
+    // The room is left, the connection is lost.
     let mut view = popped();
     go(&mut view, &sources, Command::LeaveRoom);
     gone(&view, &sources);
@@ -2597,8 +2766,23 @@ fn a_popped_out_stream_closes_with_its_control_its_end_and_its_room() {
     let mut view = popped();
     stream_upkeep(&mut view, &lost);
     gone(&view, &lost);
+
+    // Another party coming in front, or a press on the row of the room it
+    // shows, leaves it in its window: it is of the room the user is in.
     let mut view = popped();
     view.leave_party_view();
+    assert!(view.stream.is_some_and(|shown| shown.popped_out));
+    assert_eq!(
+        stream_wish(&view, &sources).map(|wish| wish.stream),
+        Some(SCREEN_OF_JONAS)
+    );
+    let mut view = popped();
+    view.center = CenterView::Room;
+    go(&mut view, &sources, Command::ShowRoom);
+    assert!(view.stream.is_some_and(|shown| shown.popped_out));
+    // In the main window the same press goes back to the tiles.
+    go(&mut view, &sources, Command::ReturnStream);
+    go(&mut view, &sources, Command::ShowRoom);
     gone(&view, &sources);
 
     // A stream that could not be watched leaves, whichever window it was

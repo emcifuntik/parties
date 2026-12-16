@@ -41,6 +41,48 @@ fn the_share_dialog_shows_the_windows_in_two_rows_of_three() {
     let start = shell.bounds("share-start");
     assert!(close(start.1 + start.3, dialog.1 + dialog.3 - 24.0));
     assert!(close(start.0 + start.2, dialog.0 + dialog.2 - 24.0));
+    // Beside them, one line says who sees a still of the share.
+    assert_eq!(
+        shell.text("share-still"),
+        "Members who can join General see a still of it until they open it."
+    );
+    let still = shell.bounds("share-still");
+    let cancel = shell.bounds("share-cancel");
+    assert!(close(still.0, dialog.0 + 24.0));
+    assert!(still.0 + still.2 < cancel.0);
+    assert!(close(still.1 + still.3 / 2.0, cancel.1 + cancel.3 / 2.0));
+}
+
+#[test]
+fn every_source_is_listed_and_the_grid_scrolls_past_six() {
+    let mut state = fixtures::glass_share(&Pictures::none());
+    let picker = state.share.as_mut().expect("the dialog");
+    let more: Vec<_> = picker
+        .listed()
+        .into_iter()
+        .map(|source| parties_ui::model::ShareSource {
+            id: source.id + 100,
+            ..source.clone()
+        })
+        .collect();
+    picker.sources.extend(more);
+    let mut shell = Harness::with(state);
+    assert_eq!(share(&shell).expect("the dialog").listed().len(), 12);
+    // All twelve are there, in a grid as high as two rows, which scrolls.
+    let grid = shell.bounds("share-grid");
+    assert_eq!(grid.3, 172.0 * 2.0 + 12.0);
+    assert!(shell.exists("share-grid-scroll"));
+    for id in [1, 6, 101, 106] {
+        assert!(shell.exists(&format!("share-source-{id}")), "{id}");
+    }
+    let last = shell.bounds("share-source-106");
+    assert!(last.1 > grid.1 + grid.3, "below the fold until scrolled");
+    shell.click("share-source-1");
+    assert_eq!(share(&shell).expect("the dialog").selected, Some(1));
+
+    // Six or fewer do not scroll.
+    let mut shell = Harness::with(fixtures::glass_share(&Pictures::none()));
+    assert!(!shell.exists("share-grid-scroll"));
 }
 
 #[test]

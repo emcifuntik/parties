@@ -1298,7 +1298,7 @@ height) are worked around in the crate and should be reported upstream.
 
 Built on the same shell since (2026-11-13), from the Glass frames and still
 on fixture data: the Home view (the user's parties with their state, the
-identity card, "Add a party", the update notice in the title bar) and
+identity card, "Add a party") and
 Settings with its navigation and its seven pages (Profile, Keys, Voice and
 audio, Video and sharing, Hotkeys, App and notifications, Appearance), and
 the voice room in the middle panel of a party (a tile for everyone in the
@@ -1577,7 +1577,10 @@ has four parts, three of them pure:
   party in front, and that chat is the one the engine has open: a task of
   the driver closes the chat that was on show and opens the one that is,
   always the latest wish. A closed chat costs nothing and its unread marker
-  stays current. The rows of the panel are projected whole from the
+  stays current. A draft belongs to its channel: the text, the answer and
+  the mentions of a chat that was left are kept for it while the client
+  runs (at most 64 chats), and a chat whose draft has files is not closed,
+  so that the engine keeps them, up to the eight chats it keeps open. The rows of the panel are projected whole from the
   engine's window of the chat, which is bounded; the row-level changes of
   the engine are not used for it, because the panel is not virtualised.
 - **Read is "on show".** The window is not told how far the list of
@@ -1927,8 +1930,11 @@ has four parts, three of them pure:
   lists what there is: screens and windows, or the test pattern of a
   client without capture devices. The dialog has those two tabs and
   opens on the screens; the lists arrive after it has opened and do not
-  move the tab while the tab has something to show. A camera is not in
-  it (the next point).
+  move the tab while the tab has something to show. Every source is
+  listed; past six the grid scrolls. A line under it says that the
+  members who can join the room see a still of the share until they open
+  it; the camera menu says the same under the name of its room. A camera
+  is not in it (the next point).
   What the engine listed is kept in the view state, bounded; a window's
   title is text of another program, cut and shown. A screen is listed by
   its number and not by the name of its device: the engine names and
@@ -1937,9 +1943,12 @@ has four parts, three of them pure:
   line under the name says its size and which is the main one
   ("3840 × 2160, main"). The dialog
   starts from the formats of the Video and sharing page, and what is
-  chosen in it is this share's own. While a share runs, a change of the
-  page (frame rate, size, bitrate, the preferred codec) changes the
-  share: only what was changed, so that what the dialog chose stays. A
+  chosen in it is this share's own. The page holds the defaults of the
+  next share: a change of it while a share runs does not touch that
+  share, which only its own controls change. A frame rate above what the
+  user's roles allow where the user shares is marked in its list ("120
+  fps (your roles allow 60)"), and the bitrate of the page says the limit
+  when the slider reaches above it. A
   share that ended without the user is said once, with its reason, from
   the session's changes; a refusal of the party or of a role limit is one
   notice in the window's words.
@@ -2073,8 +2082,9 @@ has four parts, three of them pure:
   the profile picture ask for, whether somebody looks at the window
   (what arrives in the chat is read only then), whether the window is on
   the screen at all (the saved parties are asked how they are only then),
-  the words of the updater for the App page, and the user's time zone for
-  dates. The clipboard was the first such hook.
+  and the user's time zone for dates. The client has no updater: the
+  Updates card of the App page says so and has no control. The clipboard
+  was the first such hook.
 
 ## 7. Platform shells
 
@@ -2121,7 +2131,11 @@ implementations. What the table leaves open and the shell settles:
 - **Shortcuts.** Held actions and toggles follow the rules of the C++
   client (`hotkey_combo.h`), with up to four keys. The chords of a new
   installation are the ones the Hotkeys page shows. Push to talk and push
-  to mute are watched only in their input mode.
+  to mute are watched only in their input mode. A capture for the page
+  ends when the page or the view changes, when the window loses the focus
+  and after ten seconds; keys another action has are not taken from it:
+  the page asks which of the two keeps them. A shortcut can be unset from
+  the page.
 - **Cues and notifications.** The shell follows the engine's state and
   plays the cues where the C++ client plays them, on an output of its own
   that is open only while a cue sounds, until the engine's audio plays
@@ -2132,7 +2146,14 @@ implementations. What the table leaves open and the shell settles:
   rose while the session stayed signed in. The notification names the
   channel and not the author, which the marker does not say; it has no
   cue. Channels have no notification setting of their own yet, so there is
-  nothing for a mention to override.
+  nothing for a mention to override. A switch gates the sound as well as
+  the notification: "Someone joins your room" the sounds of others coming
+  and going, "A stream started" the sound of a stream. The cues play at
+  the volume of their slider on the App page, and not at all with the
+  sound "Off". "Do not disturb", chosen in the presence menu, is kept in
+  the client database, silences every notification and the sounds of what
+  others do, and is sent again to a party each time the client connects to
+  it.
 - **A key file** is, for now, the text file the backup step saves: the
   recovery phrase. Choosing it puts the words into the boxes of the phrase.
 - **Audio.** The shell gives the engine the audio devices of the machine,

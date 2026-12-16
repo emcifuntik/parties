@@ -2,11 +2,11 @@
 //! ([`Outcome`]). Both are plain values, so that routing and the handling of
 //! outcomes are tested without an engine.
 
-use parties_core::video::{Codec, Scale};
+use parties_core::video::Codec;
 use parties_core::{
-    AudioSettings, ChatError, ChatMessage, KeyChange, PictureHash, RequestError, ServerAnswer,
-    ShareEnd, ShareKind as VideoKind, ShareSettings, ShareSource, ShareTargets, TransferError,
-    VideoError,
+    AudioSettings, ChatError, ChatMessage, KeyChange, LeaveCause, PictureHash, RequestError,
+    ServerAnswer, ShareEnd, ShareKind as VideoKind, ShareSettings, ShareSource, ShareTargets,
+    TransferError, VideoError,
 };
 use parties_identity::PublicKey;
 use parties_proto::v2;
@@ -137,13 +137,6 @@ pub enum Effect {
         source: ShareSource,
         settings: ShareSettings,
     },
-    /// Change settings of a share that runs: the Video and sharing page
-    /// changed them.
-    UpdateShare {
-        session: SessionKey,
-        kind: VideoKind,
-        change: ShareChange,
-    },
     /// Stop a share.
     StopShare {
         session: SessionKey,
@@ -161,9 +154,7 @@ impl Effect {
     /// Whether the effect runs in its turn: one after the other, in the
     /// order they were asked for. Those are the writes to the client
     /// database, each of which is the whole of what it writes, what is
-    /// set of the engine's audio, which waits for nothing, and a change of
-    /// the settings of a share that runs, which is made on the settings
-    /// the change before it left.
+    /// set of the engine's audio, which waits for nothing.
     ///
     /// Starting a share is not among them: a capture may take seconds to
     /// open, and nothing else waits for it.
@@ -181,7 +172,6 @@ impl Effect {
                 | Self::SetUserMuted { .. }
                 | Self::SetStreamVolume { .. }
                 | Self::SetStreamMuted { .. }
-                | Self::UpdateShare { .. }
                 | Self::WatchParties(_)
                 // After a limit that was set before it, and before one
                 // that is set after it.
@@ -264,53 +254,6 @@ pub struct ChatKey {
     pub session: SessionKey,
     pub party: u64,
     pub channel: u64,
-}
-
-/// What changes of the settings of a share that runs: only what the Video
-/// and sharing page changed. Everything else stays as the share has it,
-/// which is what the share dialog chose.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ShareChange {
-    pub scale: Option<Scale>,
-    /// The highest picture, in pixels.
-    pub max_height: Option<u32>,
-    pub fps: Option<u32>,
-    pub bitrate_bps: Option<u32>,
-    pub codec: Option<Codec>,
-    /// Whether the sound of what is shared goes with it: the engine starts
-    /// or stops its capture while the share runs.
-    pub audio: Option<bool>,
-}
-
-impl ShareChange {
-    /// Whether nothing changes.
-    pub fn is_empty(&self) -> bool {
-        *self == Self::default()
-    }
-
-    /// The settings with the change made.
-    #[must_use]
-    pub fn applied_to(&self, mut settings: ShareSettings) -> ShareSettings {
-        if let Some(scale) = self.scale {
-            settings.scale = scale;
-        }
-        if let Some(height) = self.max_height {
-            settings.max_height = Some(height);
-        }
-        if let Some(fps) = self.fps {
-            settings.fps = fps;
-        }
-        if let Some(bitrate) = self.bitrate_bps {
-            settings.bitrate_bps = bitrate;
-        }
-        if let Some(codec) = self.codec {
-            settings.codec = codec;
-        }
-        if let Some(audio) = self.audio {
-            settings.audio = audio;
-        }
-        settings
-    }
 }
 
 /// A stream of a voice room: the track, and the session whose room it is
@@ -688,6 +631,18 @@ pub enum Outcome {
     },
     /// A share of the user ended without the user stopping it.
     ShareEnded { kind: VideoKind, reason: ShareEnd },
+    /// The session left its voice room, and why
+    /// ([`Change::LeftRoom`](parties_core::Change::LeftRoom)).
+    LeftRoom {
+        session: SessionKey,
+        /// The room left, by name: a deleted one is gone from the state.
+        room: String,
+        /// The room a move took the user to.
+        to: Option<u64>,
+        cause: LeaveCause,
+        /// The shares that ended with the room.
+        shares: Vec<VideoKind>,
+    },
     /// A stream on show delivers pictures the window cannot draw: they
     /// live on the graphics card.
     Undrawable { own: bool },

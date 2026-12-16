@@ -608,6 +608,63 @@ async fn the_unread_dot_of_another_channel_appears_and_clears() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_draft_keeps_its_text_and_its_files_while_another_channel_is_open() {
+    let dir = TempDir::new("live-chat-kept");
+    let Kitchen {
+        server,
+        mila,
+        milas,
+        jonas,
+        channel,
+        ..
+    } = kitchen().await;
+    let other = text_channel(&mila, "garden").await;
+    open(&mila, channel).await;
+
+    let source = dir.file("plan.txt");
+    std::fs::write(&source, b"half a plan").expect("the file is written");
+    milas.lock().unwrap().attach = vec![source];
+    mila.dispatch(Command::AttachFile);
+    mila.until("the upload", |state| {
+        state
+            .chat
+            .uploads
+            .first()
+            .is_some_and(|upload| upload.state == Transfer::Done)
+    })
+    .await;
+    mila.model.draft_signal().set("the plan".to_owned());
+    mila.settled().await;
+
+    // Another channel: an empty composer.
+    open(&mila, other).await;
+    let state = mila.state();
+    assert!(state.chat.uploads.is_empty());
+    assert_eq!(state.draft, "");
+
+    // Back: the text and the file are there, and the message goes out
+    // with both.
+    open(&mila, channel).await;
+    let state = mila
+        .until("the draft again", |state| {
+            state.draft == "the plan" && state.chat.uploads.len() == 1
+        })
+        .await;
+    assert_eq!(state.chat.uploads[0].name, "plan.txt");
+    mila.dispatch(Command::SendDraft);
+    jonas
+        .until("the message with its file", |state| {
+            messages(state)
+                .iter()
+                .any(|row| row.text == "the plan" && row.attachments.len() == 1)
+        })
+        .await;
+
+    mila.core.stop().await;
+    jonas.core.stop().await;
+    server.shutdown().await;
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_file_is_uploaded_by_one_window_and_saved_by_the_other() {
     let dir = TempDir::new("live-chat-files");
     let Kitchen {

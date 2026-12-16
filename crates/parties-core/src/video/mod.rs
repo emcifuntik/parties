@@ -407,8 +407,10 @@ impl Share {
 /// ([`Change::ShareEnded`](crate::Change::ShareEnded)).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ShareEnd {
-    /// The session left its voice room, or went to another.
-    LeftRoom,
+    /// The session left its voice room, or went to another, for the reason
+    /// given ([`Change::LeftRoom`](crate::Change::LeftRoom) says the same
+    /// of the room).
+    LeftRoom(crate::LeaveCause),
     /// The connection ended. A reconnect does not bring the share back.
     Disconnected,
     /// The server ended the track: the member lost the permission to

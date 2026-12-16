@@ -20,7 +20,7 @@ use parties_proto::v2;
 use parties_store::settings as stored;
 
 use super::effect::ChatKey;
-use super::limits::{MAX_PAGE_ROWS, TOAST_LIFETIME};
+use super::limits::{MAX_KEPT_DRAFTS, MAX_PAGE_ROWS, TOAST_LIFETIME};
 use crate::model::{
     AdminChannel, AuditFilter, CenterView, ChatDrawer, CodeFilter, Corner, Hotkeys, JoinDialog,
     KeyDialog, ListField, MAX_TOASTS, MemberFilter, MentionQuery, MentionTarget, NewJoinCode,
@@ -310,8 +310,6 @@ pub struct ViewState {
     pub hotkeys: Hotkeys,
     /// The camera preview of the Video and sharing page is asked for.
     pub camera_preview: bool,
-    /// What the shell says about updates; empty when it says nothing.
-    pub update: super::UpdateStatus,
     /// The picture being adjusted, while its dialog is open.
     pub crop: Option<PictureCrop>,
     /// The field whose list is open. What the list offers is the
@@ -343,6 +341,11 @@ pub struct ViewState {
     pub chat_found: Option<Vec<ChatMessage>>,
     /// The chat on show, and what the window remembers of it.
     pub chat_seen: Option<ChatSeen>,
+    /// What was being written in the chats that were left, by chat, the
+    /// one left last at the end: at most [`MAX_KEPT_DRAFTS`]. Back in a
+    /// chat its composer holds it again. Kept while the client runs, and
+    /// nowhere else.
+    pub kept_drafts: Vec<(ChatKey, KeptDraft)>,
     /// The images the user asked to see while "Show images in chat" is
     /// off, by the party they were asked for in and the hash of their
     /// file, in the order they were asked for: at most
@@ -390,6 +393,15 @@ pub struct MentionAsk {
 }
 
 /// A mention that was taken from the list: the text it reads in the
+/// What the composer held in a chat that was left: its text, the message
+/// it answered, and the mentions taken for the text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeptDraft {
+    pub text: String,
+    pub replying: Option<ReplyDraft>,
+    pub picked: Vec<Picked>,
+}
+
 /// composer, and who it names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Picked {
@@ -589,7 +601,6 @@ impl ViewState {
             last_toast: 0,
             hotkeys: Hotkeys::defaults(),
             camera_preview: false,
-            update: super::UpdateStatus::default(),
             crop: None,
             open_list: None,
             chat_drawer: None,
@@ -603,6 +614,7 @@ impl ViewState {
             chat_pins: None,
             chat_found: None,
             chat_seen: None,
+            kept_drafts: Vec::new(),
             revealed: Vec::new(),
             attended: true,
             shown: true,
@@ -667,8 +679,29 @@ impl ViewState {
 
     /// What is about one chat is put away: the window turns to another
     /// channel, or to none. A draft belongs to the channel it was typed
-    /// in, and so does what hangs from the header of its chat.
+    /// in, and so does what hangs from the header of its chat: the draft,
+    /// the answer and the mentions are kept for that chat (`kept_drafts`),
+    /// what hangs from the header is not. A message being edited is no
+    /// draft: its text is not kept.
     pub fn leave_chat(&mut self) {
+        if let Some(seen) = self.chat_seen.take() {
+            self.kept_drafts.retain(|(chat, _)| *chat != seen.chat);
+            let kept = KeptDraft {
+                text: if self.editing.is_some() {
+                    String::new()
+                } else {
+                    core::mem::take(&mut self.draft)
+                },
+                replying: self.replying.take(),
+                picked: core::mem::take(&mut self.picked),
+            };
+            if !kept.text.is_empty() || kept.replying.is_some() {
+                if self.kept_drafts.len() == MAX_KEPT_DRAFTS {
+                    self.kept_drafts.remove(0);
+                }
+                self.kept_drafts.push((seen.chat, kept));
+            }
+        }
         self.draft.clear();
         self.chat_drawer = None;
         self.chat_search.clear();
@@ -680,6 +713,18 @@ impl ViewState {
         self.picked.clear();
         self.chat_pins = None;
         self.chat_found = None;
+    }
+
+    /// A chat comes on show: its composer holds what was being written in
+    /// it when it was left.
+    pub fn enter_chat(&mut self, chat: ChatKey) {
+        let Some(place) = self.kept_drafts.iter().position(|(kept, _)| *kept == chat) else {
+            return;
+        };
+        let (_, kept) = self.kept_drafts.remove(place);
+        self.draft = kept.text;
+        self.replying = kept.replying;
+        self.picked = kept.picked;
     }
 
     /// The pages of the party in front.
@@ -695,9 +740,13 @@ impl ViewState {
         self.center = CenterView::Chat;
         self.renaming = None;
         self.prompt = None;
-        // A stream belongs to the room of the party it was watched in, and
-        // a share goes into that room.
-        self.stream = None;
+        // A stream in the main window belongs to the room of the party it
+        // was watched in, and goes with it. One in a window of its own
+        // stays: it follows the room the user is in, whichever party is in
+        // front.
+        if self.stream.is_some_and(|shown| !shown.popped_out) {
+            self.stream = None;
+        }
         self.share = None;
         self.camera = None;
         self.leave_chat();
@@ -868,6 +917,7 @@ pub struct Owned {
     pub sensitivity_db: i32,
     pub output_volume: i32,
     pub share_bitrate_mbps: i32,
+    pub sound_volume: i32,
     pub admin_name: String,
     pub admin_description: String,
     pub admin_member_search: String,
@@ -920,6 +970,7 @@ impl Owned {
             sensitivity_db: state.voice.sensitivity_db,
             output_volume: state.voice.output_volume,
             share_bitrate_mbps: state.video.share_bitrate_mbps,
+            sound_volume: state.app.sound_volume,
             admin_name: state.party_admin.name.clone(),
             admin_description: state.party_admin.description.clone(),
             admin_member_search: state.party_admin.members.search.clone(),

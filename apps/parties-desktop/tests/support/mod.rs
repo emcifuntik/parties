@@ -198,7 +198,13 @@ pub struct TestServer {
 impl TestServer {
     /// Starts a new server over the data in `dir`.
     pub fn start(dir: &Path) -> Self {
-        let key = Arc::new(SigningKey::from_seed(&[200; 32]));
+        Self::start_with_key(dir, 200)
+    }
+
+    /// Starts a new server over the data in `dir`, with a key of its own
+    /// made from `seed`: two servers of one test are two parties.
+    pub fn start_with_key(dir: &Path, seed: u8) -> Self {
+        let key = Arc::new(SigningKey::from_seed(&[seed; 32]));
         let mut storage = Storage::open(&dir.join("parties.db")).expect("the database opens");
         storage.migrate().expect("the database migrates");
         // The address the server puts into its join codes: the loopback
@@ -333,6 +339,28 @@ impl Wire {
                     response.status
                 );
                 return response.payload;
+            }
+        }
+    }
+
+    /// Reads until an event that `wanted` takes, and returns what it made
+    /// of it; responses and other events on the way are dropped.
+    pub async fn event<T>(
+        &mut self,
+        what: &str,
+        wanted: impl Fn(&v2::event::Body) -> Option<T>,
+    ) -> T {
+        let deadline = tokio::time::Instant::now() + STEP;
+        loop {
+            let frame = tokio::time::timeout_at(deadline, self.session.control_rx.next())
+                .await
+                .unwrap_or_else(|_| panic!("the event never came: {what}"))
+                .expect("a frame")
+                .expect("the stream is open");
+            if let Some(Kind::Event(event)) = frame.kind
+                && let Some(found) = event.body.as_ref().and_then(&wanted)
+            {
+                return found;
             }
         }
     }

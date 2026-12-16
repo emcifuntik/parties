@@ -8,8 +8,7 @@ use parties_store::settings::{
     AccountSettings, AppSettings, AppearanceSettings, CameraResolution, Chord, CodecChoice,
     FrameRate, HotkeyAction, HotkeyBinding, HotkeySettings, InputMode, Key, Light, Modifiers,
     PICTURE_CACHE_RANGE_MIB, PUSH_TO_TALK_RELEASE_RANGE, SENSITIVITY_RANGE, SHARE_BITRATE_RANGE,
-    ShareScale, StorageSettings, UpdateChannel, VOLUME_RANGE, VideoSettings, VoiceSettings,
-    defaults,
+    ShareScale, StorageSettings, VOLUME_RANGE, VideoSettings, VoiceSettings, defaults,
 };
 use parties_store::{Settings, Store, StoreError, TextProblem};
 use rusqlite::Connection;
@@ -83,8 +82,7 @@ fn changed() -> Settings {
             notify_streams: true,
             notification_sound: "glass".to_owned(),
             notification_volume: 0,
-            install_updates: false,
-            update_channel: UpdateChannel::Beta,
+            do_not_disturb: true,
             start_with_system: true,
             start_minimised: true,
             close_to_tray: false,
@@ -108,7 +106,7 @@ const ROWS: [(&str, i64); 7] = [
     ("voice", 12),
     ("video", 8),
     ("hotkeys", 7),
-    ("app", 12),
+    ("app", 11),
     ("appearance", 3),
     ("storage", 1),
 ];
@@ -164,8 +162,6 @@ fn the_defaults_are_the_documented_ones() {
     assert!(!app.notify_streams);
     assert_eq!(app.notification_sound, "soft-chime");
     assert_eq!(app.notification_volume, 100);
-    assert!(app.install_updates);
-    assert_eq!(app.update_channel, UpdateChannel::Stable);
     assert!(!app.start_with_system);
     assert!(!app.start_minimised);
     assert!(app.close_to_tray);
@@ -321,14 +317,6 @@ fn every_named_value_reads_back() {
             store.set_video_settings(&video).unwrap();
             assert_eq!(store.video_settings().unwrap(), video);
         }
-    }
-    for &update_channel in UpdateChannel::ALL {
-        let app = AppSettings {
-            update_channel,
-            ..AppSettings::default()
-        };
-        store.set_app_settings(&app).unwrap();
-        assert_eq!(store.app_settings().unwrap().update_channel, update_channel);
     }
     for &light in Light::ALL {
         for backdrop_blur in [true, false] {

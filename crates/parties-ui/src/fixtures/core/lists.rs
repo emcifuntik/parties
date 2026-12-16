@@ -91,7 +91,7 @@ fn choices(state: &ShellState, field: ListField) -> Vec<String> {
         | ListField::ShareFrameRate
         | ListField::PickerFrameRate
         | ListField::MenuCameraFrameRate => owned(FRAME_RATES),
-        ListField::NotificationSound => owned(&["Soft chime", "Knock", "Pop", "None"]),
+        ListField::NotificationSound => owned(&["Soft chime", "Off"]),
         // The one language there is until the interface is translated.
         ListField::Language => owned(&["English"]),
         ListField::PictureCacheLimit => StorageSettings::LIMITS_MIB
@@ -205,7 +205,10 @@ fn set(state: &mut ShellState, field: ListField, index: usize, label: String) {
         }
         ListField::ShareResolution => state.video.share_resolution = label,
         ListField::ShareFrameRate => state.video.share_frame_rate = label,
-        ListField::NotificationSound => state.app.notification_sound = label,
+        ListField::NotificationSound => {
+            state.app.sounds = label != "Off";
+            state.app.notification_sound = label;
+        }
         ListField::Language => state.app.language = label,
         ListField::PictureCacheLimit => state.storage.picture_limit = label,
         ListField::JoinPolicy => {

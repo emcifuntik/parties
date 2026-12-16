@@ -6,8 +6,23 @@ pub struct Hotkeys {
     /// One entry per action, in the order of the page.
     pub shortcuts: Vec<Shortcut>,
     /// The action whose shortcut is being captured: the next keys the user
-    /// presses become it.
+    /// presses become it. A capture ends when the page or the view changes,
+    /// when the window loses the focus, and after ten seconds.
     pub capturing: Option<HotkeyAction>,
+    /// Keys were captured that another action has: the page asks which of
+    /// the two keeps them.
+    pub clash: Option<HotkeyClash>,
+}
+
+/// Keys captured for one action that another action already has.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HotkeyClash {
+    /// The action the keys were captured for.
+    pub action: HotkeyAction,
+    /// The action that has them now.
+    pub holder: HotkeyAction,
+    /// The keys, ready to show.
+    pub keys: String,
 }
 
 impl Hotkeys {
@@ -29,6 +44,13 @@ impl Hotkeys {
         }
         if self.capturing == Some(action) {
             self.capturing = None;
+        }
+        if self
+            .clash
+            .as_ref()
+            .is_some_and(|clash| clash.action == action || clash.holder == action)
+        {
+            self.clash = None;
         }
     }
 }
@@ -131,6 +153,7 @@ impl Hotkeys {
                 })
                 .collect(),
             capturing: None,
+            clash: None,
         }
     }
 }

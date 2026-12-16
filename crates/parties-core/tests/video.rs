@@ -20,10 +20,10 @@ use parties_core::video::{
     Codec, DisplayFrame, OpenedSource, Scale, SourceError, SyntheticSources,
 };
 use parties_core::{
-    AppliedSettings, Change, ChangeStream, Connect, RequestError, ServerRef, SessionHandle,
-    SessionId, SessionReader, SessionState, ShareEnd, ShareKind, SharePhase, ShareSettings,
-    ShareSource, ShareTargets, SyntheticPattern, Update, VideoControl, VideoError, VideoFrames,
-    VideoHost, VideoSources, VideoStream, WatchState,
+    AppliedSettings, Change, ChangeStream, Connect, LeaveCause, RequestError, ServerRef,
+    SessionHandle, SessionId, SessionReader, SessionState, ShareEnd, ShareKind, SharePhase,
+    ShareSettings, ShareSource, ShareTargets, SyntheticPattern, Update, VideoControl, VideoError,
+    VideoFrames, VideoHost, VideoSources, VideoStream, WatchState,
 };
 use parties_encdec::{CodecSet, I420Frame};
 use parties_identity::JoinLink;
@@ -512,7 +512,7 @@ async fn leaving_the_room_ends_the_share_and_the_subscription() {
     soon(mila.handle.leave_voice()).await.expect("left");
     assert_eq!(
         ended(&mut changes, ShareKind::Screen).await,
-        ShareEnd::LeftRoom
+        ShareEnd::LeftRoom(LeaveCause::User)
     );
     mila.wait(|state| state.shares.is_empty() && state.streams.is_empty())
         .await;
@@ -541,6 +541,183 @@ async fn leaving_the_room_ends_the_share_and_the_subscription() {
     jonas
         .wait(|state| stream(state, again).viewers == Some(0))
         .await;
+    party.server.shutdown().await;
+}
+
+/// What the session said of a leave of its room: the room, where it went,
+/// why, the shares that ended with it, and why those ended.
+#[derive(Debug, PartialEq, Eq)]
+struct Departed {
+    name: String,
+    to: Option<u64>,
+    cause: LeaveCause,
+    shares: Vec<ShareKind>,
+    ended: Vec<(ShareKind, ShareEnd)>,
+}
+
+/// The next leave of a room the session tells, with the ends of the
+/// shares told in the same batch.
+async fn departed(changes: &mut ChangeStream) -> Departed {
+    soon(async {
+        loop {
+            match changes.next().await {
+                Some(Update::Batch(batch)) => {
+                    let mut left = None;
+                    let mut ended = Vec::new();
+                    for change in batch.changes.iter() {
+                        match change {
+                            Change::LeftRoom {
+                                name,
+                                to,
+                                cause,
+                                shares,
+                                ..
+                            } => {
+                                // The room first, then its shares.
+                                assert!(ended.is_empty(), "the shares came first");
+                                left = Some((name.clone(), *to, *cause, shares.clone()));
+                            }
+                            Change::ShareEnded { kind, reason } => {
+                                ended.push((*kind, reason.clone()));
+                            }
+                            _ => {}
+                        }
+                    }
+                    if let Some((name, to, cause, shares)) = left {
+                        return Departed {
+                            name,
+                            to,
+                            cause,
+                            shares,
+                            ended,
+                        };
+                    }
+                    assert!(ended.is_empty(), "a share ended before its room: {ended:?}");
+                }
+                Some(Update::Resync) => {}
+                None => panic!("the session ended"),
+            }
+        }
+    })
+    .await
+}
+
+/// Makes a request of the voice until the server's limit of joins lets it
+/// through.
+async fn patiently<F, R>(mut request: impl FnMut() -> F) -> R
+where
+    F: Future<Output = Result<R, RequestError>>,
+{
+    loop {
+        match soon(request()).await {
+            Err(RequestError::RateLimited { retry_after, .. }) => {
+                tokio::time::sleep(retry_after).await;
+            }
+            answered => return answered.expect("the server carries it out"),
+        }
+    }
+}
+
+/// Joins a room and shares a pattern into it, waiting out the server's
+/// limit of joins and publishes: the test makes more of them in a row than
+/// a member does.
+async fn join_and_share(seat: &mut Seat, room: u64, kind: ShareKind) {
+    let codecs = seat.video().decode_codecs();
+    patiently(|| seat.handle.join_voice(room, &codecs)).await;
+    loop {
+        match seat.share(pattern(kind, SIZE), settings()).await {
+            Err(VideoError::Request(RequestError::RateLimited { retry_after, .. })) => {
+                tokio::time::sleep(retry_after).await;
+            }
+            shared => {
+                shared.expect("the share goes live");
+                break;
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_leave_of_the_room_says_who_caused_it() {
+    let (party, mila) = Party::start(222, 41).await;
+    let mut jonas = party.member(42, "Jonas").await;
+    let lounge = soon(mila.handle.request(v2::CreateChannel {
+        kind: ChannelKind::Voice as i32,
+        name: "lounge".to_owned(),
+        ..v2::CreateChannel::default()
+    }))
+    .await
+    .expect("a second voice room")
+    .id;
+    jonas.wait(|state| state.channels.contains(lounge)).await;
+    let mut changes = jonas.reader.changes();
+
+    // A moderator moves Jonas while he shares: the share ends with the
+    // room, and both say that he was moved, and where to.
+    join_and_share(&mut jonas, party.room, ShareKind::Screen).await;
+    soon(mila.handle.request(v2::MoveMember {
+        user_id: jonas.user_id,
+        channel_id: lounge,
+        session_id: 0,
+    }))
+    .await
+    .expect("moved");
+    assert_eq!(
+        departed(&mut changes).await,
+        Departed {
+            name: "stage".to_owned(),
+            to: Some(lounge),
+            cause: LeaveCause::Moved,
+            shares: vec![ShareKind::Screen],
+            ended: vec![(ShareKind::Screen, ShareEnd::LeftRoom(LeaveCause::Moved))],
+        }
+    );
+    jonas.wait(|state| state.shares.is_empty()).await;
+
+    // A moderator takes him out of voice: no room follows, the room
+    // stays, and the grace says it was a removal.
+    soon(mila.handle.request(v2::DisconnectMember {
+        user_id: jonas.user_id,
+        session_id: 0,
+    }))
+    .await
+    .expect("taken out");
+    assert_eq!(
+        departed(&mut changes).await,
+        Departed {
+            name: "lounge".to_owned(),
+            to: None,
+            cause: LeaveCause::Removed,
+            shares: Vec::new(),
+            ended: Vec::new(),
+        }
+    );
+
+    // The room he is in, with his camera on, is deleted: the room is
+    // gone from the state, and its name is told all the same.
+    join_and_share(&mut jonas, lounge, ShareKind::Camera).await;
+    soon(
+        mila.handle
+            .request(v2::DeleteChannel { channel_id: lounge }),
+    )
+    .await
+    .expect("deleted");
+    assert_eq!(
+        departed(&mut changes).await,
+        Departed {
+            name: "lounge".to_owned(),
+            to: None,
+            cause: LeaveCause::Deleted,
+            shares: vec![ShareKind::Camera],
+            ended: vec![(ShareKind::Camera, ShareEnd::LeftRoom(LeaveCause::Deleted))],
+        }
+    );
+
+    // His own leave is his.
+    let codecs = jonas.video().decode_codecs();
+    patiently(|| jonas.handle.join_voice(party.room, &codecs)).await;
+    patiently(|| jonas.handle.leave_voice()).await;
+    assert_eq!(departed(&mut changes).await.cause, LeaveCause::User);
     party.server.shutdown().await;
 }
 

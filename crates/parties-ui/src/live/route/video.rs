@@ -13,9 +13,8 @@
 //! hands the chosen source and those settings to the engine
 //! ([`Effect::Share`]). The camera menu has no formats of its own: it shows
 //! the two of the page, and the camera it starts is remembered as the
-//! page's. While a share runs, a change of the page changes the share
-//! ([`settings_changed`]): only what was changed, so that what the dialog
-//! chose otherwise stays.
+//! page's. The page is what the next share starts from: a change of it
+//! never reaches a share that runs.
 //!
 //! # Watching
 //!
@@ -82,7 +81,7 @@ use parties_core::{
 };
 use parties_store::settings as stored;
 
-use super::super::effect::{Effect, ShareChange, ShownStream, StreamKey};
+use super::super::effect::{Effect, ShownStream, StreamKey};
 use super::super::limits::{
     MAX_SHARE_TARGETS, MAX_SHOWN_STILLS, MAX_SHOWN_STREAMS, MAX_TARGET_TEXT_CHARS,
 };
@@ -90,7 +89,7 @@ use super::super::source::{PartyData, Sources};
 use super::super::view::{
     CameraPick, CameraTarget, SharePick, ShareTarget, StreamOnShow, ViewState,
 };
-use super::{front, save};
+use super::{front, save, voice};
 use crate::commands::Command;
 use crate::model::{CenterView, PartyId, SettingsPage, ShareKind, StreamSource, UserId, View};
 
@@ -151,59 +150,6 @@ pub(super) fn camera_settings(video: &stored::VideoSettings) -> ShareSettings {
         codec: codec(video.codec),
         ..ShareSettings::camera()
     }
-}
-
-/// What the Video and sharing page changed, as changes of the shares that
-/// run. `before` is the page before the turn; the sources hold it as it is
-/// now.
-pub fn settings_changed(before: &stored::VideoSettings, sources: &Sources) -> Vec<Effect> {
-    let after = &sources.client.settings.video;
-    if before == after {
-        return Vec::new();
-    }
-    let mut effects = Vec::new();
-    for session in &sources.sessions {
-        for share in session.data.shares.values() {
-            let mut change = ShareChange::default();
-            match share.kind {
-                VideoKind::Screen => {
-                    if before.share_scale != after.share_scale {
-                        change.scale = Some(scale(after.share_scale));
-                    }
-                    if before.share_frame_rate != after.share_frame_rate {
-                        change.fps = Some(after.share_frame_rate.fps());
-                    }
-                    if before.share_bitrate_kbps != after.share_bitrate_kbps {
-                        change.bitrate_bps = Some(share_bitrate(after));
-                    }
-                    // The sound of a screen follows its switch while the
-                    // share runs: the engine starts or stops the capture.
-                    if before.share_audio != after.share_audio {
-                        change.audio = Some(after.share_audio);
-                    }
-                }
-                VideoKind::Camera => {
-                    if before.camera_resolution != after.camera_resolution {
-                        change.max_height = Some(after.camera_resolution.height());
-                    }
-                    if before.camera_frame_rate != after.camera_frame_rate {
-                        change.fps = Some(after.camera_frame_rate.fps());
-                    }
-                }
-            }
-            if before.codec != after.codec {
-                change.codec = Some(codec(after.codec));
-            }
-            if !change.is_empty() {
-                effects.push(Effect::UpdateShare {
-                    session: session.key,
-                    kind: share.kind,
-                    change,
-                });
-            }
-        }
-    }
-    effects
 }
 
 /// A text of the system, or of another program, as the share dialog keeps
@@ -401,7 +347,7 @@ pub(super) fn listed(view: &mut ViewState, sources: &Sources, targets: ShareTarg
 /// The row of the Stream menu for `source`: stop it when it is shared,
 /// else ask what to share.
 fn choose_share(view: &mut ViewState, sources: &Sources, source: StreamSource) -> Vec<Effect> {
-    let Some((_, session)) = front(view, sources) else {
+    let Some((_, session)) = voice(view, sources) else {
         return Vec::new();
     };
     // Streams go to a voice room; outside one there is nothing to start.
@@ -450,7 +396,7 @@ fn start_camera(view: &mut ViewState, sources: &Sources, now_ms: i64) -> Vec<Eff
     let Some(pick) = &view.camera else {
         return Vec::new();
     };
-    let Some((_, session)) = front(view, sources) else {
+    let Some((_, session)) = voice(view, sources) else {
         return Vec::new();
     };
     // No camera is chosen: the menu stays, and says that there is none.
@@ -490,7 +436,7 @@ fn start_sharing(view: &mut ViewState, sources: &Sources, now_ms: i64) -> Vec<Ef
     let Some(pick) = &view.share else {
         return Vec::new();
     };
-    let Some((_, session)) = front(view, sources) else {
+    let Some((_, session)) = voice(view, sources) else {
         return Vec::new();
     };
     // Nothing is chosen: the dialog stays.
@@ -678,7 +624,7 @@ pub(super) fn route(
             // The sound of the stream on show, for this user alone. Only
             // a stream that has sound the user hears can be muted: not a
             // camera, and not the user's own share.
-            let Some((shown, (_, session))) = view.stream.zip(front(view, sources)) else {
+            let Some((shown, (_, session))) = view.stream.zip(voice(view, sources)) else {
                 return Vec::new();
             };
             if !session
@@ -712,7 +658,7 @@ pub(super) fn stream_volume(
     view: &ViewState,
     slider: Option<i32>,
 ) -> Option<Effect> {
-    let (shown, volume, (_, session)) = match (view.stream, slider, front(view, sources)) {
+    let (shown, volume, (_, session)) = match (view.stream, slider, voice(view, sources)) {
         (Some(shown), Some(volume), Some(front)) => (shown, volume, front),
         _ => return None,
     };
@@ -728,17 +674,18 @@ pub(super) fn stream_volume(
 }
 
 /// What ends by itself: the stream on show when its owner no longer shares
-/// it into the room the user is in, and the share dialog when there is no
-/// room to share into. A session that lost its connection is in no room:
+/// it into the room the user is in, and the share dialog and the camera
+/// menu when the user's voice is in no room to share into. A session that lost its connection is in no room:
 /// after a reconnect it watches nothing until asked again. The whole
 /// screen is given back when the room is no longer what the middle of the
 /// window draws: the stream stays on show, in the window.
 pub fn stream_upkeep(view: &mut ViewState, sources: &Sources) {
-    let front = front(view, sources);
-    let room = front
+    // The stream on show is one of the room the user's voice is in.
+    let voiced = voice(view, sources);
+    let room = voiced
         .map(|(_, session)| &session.data)
         .filter(|data| data.in_room());
-    let on_show = front.is_some_and(|(party, session)| room_on_show(view, party, &session.data));
+    let on_show = voiced.is_some_and(|(party, session)| room_on_show(view, party, &session.data));
     if let Some(shown) = view.stream
         && room.is_none_or(|data| data.stream(shown.owner, shown.kind).is_none())
     {
@@ -749,7 +696,9 @@ pub fn stream_upkeep(view: &mut ViewState, sources: &Sources) {
     {
         shown.fullscreen = false;
     }
-    if room.is_none() {
+    // The share dialog and the camera menu are for the room the user's
+    // voice is in, whichever party is in front.
+    if !voiced.is_some_and(|(_, session)| session.data.in_room()) {
         view.share = None;
         view.camera = None;
     }
@@ -801,7 +750,7 @@ fn camera_in_view<'a>(
 /// The user's own camera is never watched: its pictures are what was
 /// captured.
 pub fn camera_wish(view: &ViewState, sources: &Sources) -> Option<StreamKey> {
-    let (party, session) = front(view, sources)?;
+    let (party, session) = voice(view, sources)?;
     let camera = camera_in_view(view, party, &session.data)?;
     (!camera.own).then_some(StreamKey {
         session: session.key,
@@ -824,7 +773,7 @@ const fn video_kind(source: StreamSource) -> Option<VideoKind> {
 /// not anybody can see it right now ([`wanted_stream`]).
 pub fn stream_on_show(view: &ViewState, sources: &Sources) -> Option<StreamKey> {
     let shown = view.stream?;
-    let (_, session) = front(view, sources)?;
+    let (_, session) = voice(view, sources)?;
     if !session.data.in_room() {
         return None;
     }
@@ -853,7 +802,7 @@ pub fn stream_on_show(view: &ViewState, sources: &Sources) -> Option<StreamKey> 
 /// on the screen for as long as it is open, above the other windows: its
 /// pictures are wanted whatever the main window shows.
 pub fn wanted_stream(view: &ViewState, sources: &Sources) -> Option<StreamKey> {
-    let (party, session) = front(view, sources)?;
+    let (party, session) = voice(view, sources)?;
     if !stream_in_view(view, party, &session.data) {
         return None;
     }

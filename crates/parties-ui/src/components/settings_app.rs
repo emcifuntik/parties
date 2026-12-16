@@ -3,12 +3,13 @@
 //!
 //! Its cards stand in two columns. Every card is a list of settings: a name
 //! and a line about it on the left, the control on the right, a hairline
-//! between two settings. The two lists (sound, language) show the value in
-//! use: picking another is not built yet.
+//! between two settings. "Do not disturb", chosen in the presence menu,
+//! is said under the title of Notifications: nothing of the card plays or
+//! shows while it is on.
 
 use lurq::{
     components::{Column, Rect, Row, Spacer, Stack},
-    layout::{Alignment, layout_kind::Justify},
+    layout::Alignment,
     node::{CursorIcon, Element},
 };
 
@@ -16,15 +17,13 @@ use super::{
     icon::Icon,
     list_popup::opens_list,
     settings::{card, switch},
-    settings_voice::{device_field, icon_text_button, radio_mark},
-    surface::{FILL, surfaced},
+    settings_voice::{device_field, icon_text_button, slider},
+    surface::FILL,
 };
 use crate::{
     commands::Command,
-    model::{AppSettings, AppSwitch, ListField, UpdateChannel},
-    theme::{
-        Surface, TextRole, Tokens, metrics::PANEL_GAP, tokens::RADIUS_CONTROL, typography::text,
-    },
+    model::{AppSettings, AppSwitch, ListField},
+    theme::{TextRole, Tokens, metrics::PANEL_GAP, typography::text},
     view_model::ShellModel,
 };
 
@@ -34,9 +33,6 @@ const ROW: f32 = 36.0;
 /// the size of such a control.
 pub(crate) const TALL_ROW: f32 = 44.0;
 const LIST_WIDTH: f32 = 200.0;
-const CHOICE_WIDTH: f32 = 104.0;
-/// Height of the line under the settings of "Updates".
-const FOOTNOTE: f32 = 16.0;
 /// Space above and below the hairline between two settings.
 const DIVIDER_GAP: (f32, f32) = (15.0, 16.0);
 
@@ -59,7 +55,7 @@ pub(crate) fn app_cards(tokens: &Tokens, model: &ShellModel) -> Row {
                 .spacing(PANEL_GAP)
                 .overflow_visible()
                 .child(notifications(tokens, model, &app))
-                .child(updates(tokens, model, &app)),
+                .child(updates(tokens, &app)),
         )
         .child(
             Column::new()
@@ -167,11 +163,37 @@ fn list_setting(
     )
 }
 
+/// What the Notifications card says while "Do not disturb" is on.
+pub(crate) const QUIET: &str = "Do not disturb is on: no sounds or notices of others.";
+
+/// The volume of the sounds, in percent: as loud as voices can be.
+const SOUND_VOLUME_RANGE: (i32, i32) = (0, 200);
+
 fn notifications(tokens: &Tokens, model: &ShellModel, app: &AppSettings) -> Stack {
-    settings_card(
+    let volume = text(
+        TextRole::Caption,
+        tokens.text_muted,
+        &format!("{}%", app.sound_volume),
+    )
+    .id("app-sound-volume-value");
+    let slider = Row::new()
+        .width(LIST_WIDTH)
+        .spacing(10.0)
+        .align_items(Alignment::Center)
+        .child(
+            slider(
+                tokens,
+                "app-sound-volume",
+                model.sound_volume_signal(),
+                SOUND_VOLUME_RANGE,
+            )
+            .flex(1.0),
+        )
+        .child(volume);
+    described_settings_card(
         tokens,
         "settings-notifications",
-        "Notifications",
+        ("Notifications", app.do_not_disturb.then_some(QUIET)),
         vec![
             switch_setting(tokens, model, app, AppSwitch::NotifyMentions),
             switch_setting(tokens, model, app, AppSwitch::NotifyRoomJoins),
@@ -180,123 +202,50 @@ fn notifications(tokens: &Tokens, model: &ShellModel, app: &AppSettings) -> Stac
                 tokens,
                 model,
                 ("app-sound", ListField::NotificationSound),
-                ("Sound", "Played with notifications."),
+                ("Sound", "For calls and notifications."),
                 Icon::Speaker,
                 &app.notification_sound,
+            ),
+            (
+                setting(
+                    tokens,
+                    ("Sound volume", "How loud the sounds play."),
+                    TextRole::Caption,
+                    slider,
+                    ROW,
+                )
+                .id("app-sound-volume-row")
+                .into(),
+                ROW,
             ),
         ],
     )
 }
 
-/// One update channel, as a small card with a radio mark.
-fn channel_choice(
-    tokens: &Tokens,
-    model: &ShellModel,
-    channel: UpdateChannel,
-    current: bool,
-) -> Row {
-    let surface = if current {
-        Surface {
-            radius: RADIUS_CONTROL,
-            ..tokens.block_lit
-        }
-    } else {
-        tokens.card
-    };
-    let slug = match channel {
-        UpdateChannel::Stable => "app-channel-stable",
-        UpdateChannel::Beta => "app-channel-beta",
-    };
-    let choice = surfaced!(
-        Row::new()
-            .id(slug)
-            .size(CHOICE_WIDTH, TALL_ROW)
-            .padding_horizontal(12.0)
-            .spacing(10.0)
-            .align_items(Alignment::Center)
-            .cursor(CursorIcon::Pointer)
-            .on_click(model.command(Command::SetUpdateChannel(channel))),
-        surface
-    )
-    .child(radio_mark(tokens, current))
-    .child(text(TextRole::Label, tokens.text, channel.label()));
-    if current {
-        choice.class("current")
-    } else {
-        choice
-    }
-}
+/// What the card says while the client has no updater.
+pub(crate) const NO_UPDATER: &str = "Updates are not built into this version.";
 
-fn updates(tokens: &Tokens, model: &ShellModel, app: &AppSettings) -> Stack {
-    let mut channels = Row::new().spacing(8.0);
-    for channel in UpdateChannel::ALL {
-        channels = channels.child(channel_choice(
-            tokens,
-            model,
-            channel,
-            channel == app.update_channel,
-        ));
-    }
-    let footnote = Row::new()
+/// "Updates": the version that runs, and that this version has no updater.
+/// No control: nothing could carry one out.
+fn updates(tokens: &Tokens, app: &AppSettings) -> Stack {
+    let row = Row::new()
+        .id("app-updates")
         .width(FILL)
-        .height(FOOTNOTE)
+        .height(ROW)
         .align_items(Alignment::Center)
-        .justify(Justify::SpaceBetween)
         .child(
-            text(
-                TextRole::Caption,
-                tokens.text_muted,
-                &format!("Last checked {}", app.last_checked),
-            )
-            .id("app-last-checked"),
+            Column::new()
+                .flex(1.0)
+                .spacing(3.0)
+                .child(text(TextRole::Label, tokens.text, "Current version"))
+                .child(text(TextRole::Caption, tokens.text_muted, NO_UPDATER).id("app-no-updater")),
         )
-        .child(
-            Row::new()
-                .id("app-whats-new")
-                .cursor(CursorIcon::Pointer)
-                .on_click(model.command(Command::ShowWhatsNew))
-                .child(text(
-                    TextRole::Control,
-                    tokens.accent_text,
-                    &format!("What's new in {}", app.version),
-                )),
-        );
+        .child(text(TextRole::Code, tokens.text_secondary, &app.version).id("app-version"));
     settings_card(
         tokens,
         "settings-updates",
         "Updates",
-        vec![
-            (
-                setting(
-                    tokens,
-                    ("Channel", "Beta gets features earlier."),
-                    TextRole::Caption,
-                    channels,
-                    TALL_ROW,
-                )
-                .into(),
-                TALL_ROW,
-            ),
-            (
-                setting(
-                    tokens,
-                    (
-                        "Current version",
-                        &format!("{}, {}", app.version, app.update_state),
-                    ),
-                    TextRole::Code,
-                    icon_text_button(tokens, Icon::Refresh, "Check now")
-                        .id("app-check-now")
-                        .height(ROW)
-                        .on_click(model.command(Command::CheckForUpdates)),
-                    ROW,
-                )
-                .into(),
-                ROW,
-            ),
-            switch_setting(tokens, model, app, AppSwitch::InstallUpdates),
-            (footnote.into(), FOOTNOTE),
-        ],
+        vec![(row.into(), ROW)],
     )
 }
 

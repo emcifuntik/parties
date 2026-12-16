@@ -223,6 +223,12 @@
 //!   ([`Change::ShareEnded`]). After a reconnect the session is back in
 //!   its room and lists the streams there; it shares and watches nothing
 //!   until asked again, as in 1.x.
+//! - **A leave says who caused it.** The server does not name who took
+//!   the user out of a room; the session reads it from its own requests
+//!   and the order of the server's events: the user, a room of another
+//!   party, a move, a removal, a deleted room ([`LeaveCause`],
+//!   [`Change::LeftRoom`]). A share that ended with the room says the same
+//!   ([`ShareEnd::LeftRoom`]).
 //! - **What the window needs** is state: the streams of the room and
 //!   whether the user watches them, the user's shares, who watches them
 //!   ([`VideoStream::viewers`]), and per stream the statistics of its
@@ -478,3 +484,4 @@ pub use video::{
     VideoDiagnostics, VideoError, VideoFrames, VideoHost, VideoSources, VideoStream, WatchState,
     WatchedStream,
 };
+pub use voice::departure::LeaveCause;

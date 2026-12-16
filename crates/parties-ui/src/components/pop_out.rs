@@ -221,7 +221,8 @@ impl Component for PopOut {
             .stream_view()
             .filter(|view| view.popped_out)
             .and_then(|view| {
-                let own = model.me().room?;
+                let me = model.me();
+                let own = me.room_here()?;
                 let stream = rooms
                     .iter()
                     .find(|room| room.id == own.id)?

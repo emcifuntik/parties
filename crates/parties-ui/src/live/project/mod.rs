@@ -27,7 +27,7 @@ pub(in crate::live) use self::chat::{
 };
 use self::party::PartyView;
 pub(in crate::live) use self::video::{
-    NoteBasis, codec_choice, note_basis, picker_frame_rate, picker_resolution, stream_source,
+    NoteBasis, codec_choice, note_basis, picker_resolution, stream_source,
 };
 use super::limits::ROOM_PREVIEW_AVATARS;
 use super::lists;
@@ -38,8 +38,8 @@ use crate::model::{
     AppSettings, AppSwitch, Avatar, CenterView, ChannelId, Chat, Home, IdentityCard, InputMode,
     KeyStorage, Keys, MemberList, Onboarding, PartyCard, PartyHeader, PartyIcon, PartyId,
     PartyLink, PartyName, PartyTab, PictureCrop, Presence, Profile, Reconnecting, RoomPreview,
-    SelfState, ShellState, StorageSettings, Streams, Switcher, UpdateChannel, UserId,
-    VideoSettings, View, VoiceSettings,
+    RoomRef, SelfState, ShellState, StorageSettings, Streams, Switcher, UserId, VideoSettings,
+    View, VoiceSettings,
 };
 use crate::theme::LightId;
 
@@ -48,6 +48,8 @@ use crate::theme::LightId;
 pub fn project(sources: &Sources, view: &ViewState, now_ms: i64) -> ShellState {
     let front = view.front.and_then(|party| sources.session_of(party));
     let party = front.map(|session| PartyView::new(session, sources, view, now_ms));
+    let voice = super::route::voice(view, sources)
+        .map(|(_, session)| PartyView::new(session, sources, view, now_ms));
     let settings = &sources.client.settings;
     let shown = shown_view(sources, view);
 
@@ -71,7 +73,6 @@ pub fn project(sources: &Sources, view: &ViewState, now_ms: i64) -> ShellState {
             connected: front.and_then(|session| session.party).map(PartyId),
         },
         // Nothing looks for updates yet.
-        update: None,
         onboarding: onboarding(sources, view),
         home: home(sources, view, now_ms),
         join: view.join.clone(),
@@ -93,9 +94,10 @@ pub fn project(sources: &Sources, view: &ViewState, now_ms: i64) -> ShellState {
             &settings.video,
             view.camera_preview,
             video::encoder(sources),
+            lists::video_limits(view, sources),
         ),
         hotkeys: view.hotkeys.clone(),
-        app: app_settings(&settings.app, &view.update),
+        app: app_settings(&settings.app),
         storage: storage_settings(&settings.storage, sources.kept),
         party: party.as_ref().map_or_else(no_party, PartyView::header),
         party_settings: view.party_settings.filter(|_| party.is_some()),
@@ -114,7 +116,8 @@ pub fn project(sources: &Sources, view: &ViewState, now_ms: i64) -> ShellState {
             (Some(party), CenterView::Room) if party.own_room().is_some() => CenterView::Room,
             _ => CenterView::Chat,
         },
-        stream_view: party.as_ref().and_then(PartyView::stream_view),
+        // The stream on show is one of the room the user is in.
+        stream_view: voice.as_ref().and_then(PartyView::stream_view),
         chat: party.as_ref().map_or_else(no_chat, PartyView::chat),
         draft: view.draft.clone(),
         mention: party.as_ref().and_then(PartyView::mention),
@@ -127,15 +130,14 @@ pub fn project(sources: &Sources, view: &ViewState, now_ms: i64) -> ShellState {
         ),
         member_search: view.member_search.clone(),
         members_panel_open: view.members_panel_open,
-        me: party
-            .as_ref()
-            .map_or_else(|| nobody(sources), PartyView::me),
+        me: me(sources, party.as_ref(), voice.as_ref()),
         open_menu: view.open_menu,
         party_menu_open: view.party_menu_open && party.is_some(),
         prompt: view.prompt.clone(),
         key_dialog: view.key_dialog.clone(),
-        share: party.as_ref().and_then(PartyView::share_picker),
-        camera_menu: party.as_ref().and_then(PartyView::camera_menu),
+        // What the Stream menu opens is for the room of the user's voice.
+        share: voice.as_ref().and_then(PartyView::share_picker),
+        camera_menu: voice.as_ref().and_then(PartyView::camera_menu),
         channel_menu: view
             .channel_menu
             .filter(|channel| party.as_ref().is_some_and(|party| party.has(*channel))),
@@ -443,13 +445,45 @@ fn nobody(sources: &Sources) -> SelfState {
                 .map(|own| own.picture.clone()),
         ),
         name,
-        presence: Presence::Online,
+        // What the user chose is what every party is told on connect.
+        presence: if sources.client.settings.app.do_not_disturb {
+            Presence::DoNotDisturb
+        } else {
+            Presence::Online
+        },
         room: None,
         latency_ms: None,
         muted: false,
         deafened: false,
+        server_muted: false,
+        server_deafened: false,
         streams: Streams::default(),
     }
+}
+
+/// The user as the window shows them: the name, the picture and the
+/// presence of the party in front (or of the profile), and the voice of
+/// the party the user's voice is in ([`route::voice`]): its room, with the
+/// name of the party when that is not the one in front, its latency, its
+/// flags and its streams.
+fn me(sources: &Sources, front: Option<&PartyView>, voice: Option<&PartyView>) -> SelfState {
+    let mut me = front.map_or_else(|| nobody(sources), PartyView::me);
+    let Some(voice) = voice.filter(|voice| Some(voice.party) != front.map(|front| front.party))
+    else {
+        return me;
+    };
+    let theirs = voice.me();
+    me.room = theirs.room.map(|room| RoomRef {
+        party: Some(sources.party_name(voice.party)),
+        ..room
+    });
+    me.latency_ms = theirs.latency_ms;
+    me.muted = theirs.muted;
+    me.deafened = theirs.deafened;
+    me.server_muted = theirs.server_muted;
+    me.server_deafened = theirs.server_deafened;
+    me.streams = theirs.streams;
+    me
 }
 
 /// The light the database names.
@@ -536,6 +570,7 @@ fn video_settings(
     video: &stored::VideoSettings,
     camera_preview: bool,
     encoder: String,
+    limits: Option<&parties_perm::RoleLimits>,
 ) -> VideoSettings {
     VideoSettings {
         camera: device(video.camera_device.as_ref()),
@@ -548,6 +583,10 @@ fn video_settings(
         share_resolution: lists::share_scale_label(video.share_scale).to_owned(),
         share_frame_rate: lists::frame_rate_label(video.share_frame_rate),
         share_bitrate_mbps: mbps(video.share_bitrate_kbps),
+        share_bitrate_limit_mbps: limits
+            .map(|limits| limits.max_video_bitrate / 1000)
+            .filter(|limit| *limit < *stored::SHARE_BITRATE_RANGE.end() / 1000)
+            .map(|limit| i32::try_from(limit).unwrap_or(i32::MAX)),
         share_audio: video.share_audio,
     }
 }
@@ -584,12 +623,11 @@ fn storage_settings(
     }
 }
 
-fn app_settings(app: &stored::AppSettings, update: &super::UpdateStatus) -> AppSettings {
+fn app_settings(app: &stored::AppSettings) -> AppSettings {
     let switches = [
         (AppSwitch::NotifyMentions, app.notify_mentions),
         (AppSwitch::NotifyRoomJoins, app.notify_room_joins),
         (AppSwitch::NotifyStreams, app.notify_streams),
-        (AppSwitch::InstallUpdates, app.install_updates),
         (AppSwitch::StartWithSystem, app.start_with_system),
         (AppSwitch::StartMinimised, app.start_minimised),
         (AppSwitch::CloseToTray, app.close_to_tray),
@@ -602,15 +640,11 @@ fn app_settings(app: &stored::AppSettings, update: &super::UpdateStatus) -> AppS
             .filter(|(_, on)| *on)
             .map(|(switch, _)| switch)
             .collect(),
-        notification_sound: app.notification_sound.clone(),
-        update_channel: match app.update_channel {
-            stored::UpdateChannel::Stable => UpdateChannel::Stable,
-            stored::UpdateChannel::Beta => UpdateChannel::Beta,
-        },
+        notification_sound: lists::sound_label(&app.notification_sound).to_owned(),
+        sounds: app.notification_sound != stored::defaults::NO_SOUND,
+        sound_volume: i32::from(app.notification_volume),
+        do_not_disturb: app.do_not_disturb,
         version: version.to_owned(),
-        // The updater is the shell's: these are its words, or nothing.
-        update_state: update.state.clone(),
-        last_checked: update.last_checked.clone(),
         // The one language there is until the interface is translated.
         language: lists::LANGUAGE.to_owned(),
         build: format!("Parties {version}"),

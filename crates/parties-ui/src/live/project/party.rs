@@ -359,10 +359,13 @@ impl<'a> PartyView<'a> {
             room: self.own_room().map(|room| RoomRef {
                 id: RoomId(room.id),
                 name: room.name.clone(),
+                party: None,
             }),
             latency_ms: data.latency_ms(),
             muted: data.voice.muted,
             deafened: data.voice.deafened,
+            server_muted: own.server_muted,
+            server_deafened: own.server_deafened,
             streams: video::own_streams(data),
         }
     }

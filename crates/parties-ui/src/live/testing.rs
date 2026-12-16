@@ -281,6 +281,7 @@ pub fn party_data(name: &str) -> PartyData {
             | Permissions::SPEAK
             | Permissions::SEND_MESSAGES,
         channel_permissions: Arc::new(BTreeMap::new()),
+        video_limits: parties_perm::RoleLimits::EVERYONE_DEFAULT,
         voice: VoiceIntent::default(),
         speaking: Arc::default(),
         rtt: None,
@@ -338,6 +339,9 @@ pub fn sources(parties: Vec<(u64, &str, Option<PartyData>)>) -> Sources {
             picture: None,
         },
         sessions,
+        // Without one the voice follows the party in front: a test that
+        // has rooms in two parties says which has it.
+        microphone: None,
         audio: super::source::AudioData::silent(),
         reach: BTreeMap::new(),
         kept: None,

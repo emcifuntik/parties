@@ -202,16 +202,6 @@ choice! {
 }
 
 choice! {
-    /// Which releases the client updates to.
-    UpdateChannel {
-        /// Releases.
-        Stable => "stable",
-        /// Releases and what comes before them.
-        Beta => "beta",
-    }
-}
-
-choice! {
     /// The light of the Glass design: the backdrop and the accent colour.
     Light {
         /// Night.
@@ -435,10 +425,9 @@ pub struct AppSettings {
     pub notification_sound: String,
     /// The volume of notification sounds, in percent ([`VOLUME_RANGE`]).
     pub notification_volume: u16,
-    /// Install updates the next time the client starts.
-    pub install_updates: bool,
-    /// Which releases the client updates to.
-    pub update_channel: UpdateChannel,
+    /// "Do not disturb": no notification and no sound of what others do,
+    /// and the presence sent to every party the client connects to.
+    pub do_not_disturb: bool,
     /// Open the client when the user signs in to the system.
     pub start_with_system: bool,
     /// Open straight to the tray.
@@ -460,8 +449,7 @@ impl Default for AppSettings {
             notify_streams: defaults::NOTIFY_STREAMS,
             notification_sound: defaults::NOTIFICATION_SOUND.to_owned(),
             notification_volume: defaults::VOLUME,
-            install_updates: defaults::INSTALL_UPDATES,
-            update_channel: defaults::UPDATE_CHANNEL,
+            do_not_disturb: defaults::DO_NOT_DISTURB,
             start_with_system: defaults::START_WITH_SYSTEM,
             start_minimised: defaults::START_MINIMISED,
             close_to_tray: defaults::CLOSE_TO_TRAY,
@@ -489,8 +477,7 @@ impl Group for AppSettings {
             &mut self.notification_volume,
             VOLUME_RANGE,
         );
-        access.bool("install_updates", &mut self.install_updates);
-        access.choice("update_channel", &mut self.update_channel);
+        access.bool("do_not_disturb", &mut self.do_not_disturb);
         access.bool("start_with_system", &mut self.start_with_system);
         access.bool("start_minimised", &mut self.start_minimised);
         access.bool("close_to_tray", &mut self.close_to_tray);

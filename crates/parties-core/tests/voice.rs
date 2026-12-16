@@ -22,8 +22,8 @@ use std::sync::Arc;
 
 use parties_audio::device::virtual_device::VirtualBackend;
 use parties_core::{
-    AudioControl, Change, ConnectionState, InputMode, RequestError, SessionId, SessionState,
-    Update, VoiceDiagnostics,
+    AudioControl, Change, ChangeStream, ConnectionState, InputMode, LeaveCause, RequestError,
+    SessionId, SessionState, Update, VoiceDiagnostics,
 };
 use parties_proto::bytes::{BufMut, Bytes, BytesMut};
 use parties_proto::codes::CloseCode;
@@ -572,6 +572,26 @@ async fn a_member_of_another_room_is_not_heard() {
     carol.hears_no(A_HZ).await;
 }
 
+/// Why the session says it left its room, the next time it does.
+async fn left_for(changes: &mut ChangeStream) -> LeaveCause {
+    soon(async {
+        loop {
+            match changes.next().await {
+                Some(Update::Batch(batch)) => {
+                    for change in batch.changes.iter() {
+                        if let Change::LeftRoom { cause, .. } = change {
+                            return *cause;
+                        }
+                    }
+                }
+                Some(Update::Resync) => {}
+                None => panic!("the session ended"),
+            }
+        }
+    })
+    .await
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_room_on_another_server_moves_the_microphone() {
     let night = RoomServer::start(1, "Night Shift");
@@ -595,8 +615,10 @@ async fn a_room_on_another_server_moves_the_microphone() {
     carol.hears_no(A_HZ).await;
 
     // A room on the second: the microphone moves, and the first session
-    // leaves its room, on the server and in its own state.
+    // leaves its room, on the server and in its own state, and says why.
+    let mut night_changes = client.reader(night_session).changes();
     join(&client, day_session, LOBBY).await;
+    assert_eq!(left_for(&mut night_changes).await, LeaveCause::OtherParty);
     soon(engine.wait_for(|state| state.microphone == Some(day_session))).await;
     let mut reader = client.reader(night_session);
     wait_for(&mut reader, |state| {
