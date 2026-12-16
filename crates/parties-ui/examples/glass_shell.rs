@@ -33,6 +33,11 @@
 //!   start with the menu of the party or of a channel open, with the card
 //!   of a member, or with one of the small dialogs: a new voice room, a new text channel, a new name for a room,
 //!   the join code the menu creates, the question before a kick.
+//! - `--open diagnostics|share-diagnostics|overlay`: start with the
+//!   diagnostics on show, on the numbers of a made-up evening: the card
+//!   of the stream the user watches (ivan's screen), the card of the
+//!   user's own screen share over the tiles of the room, or the overlay
+//!   that shows the session as a whole. The overlay goes with any view.
 //! - `--light <name>`: Night, Ember, Smoke, Ocean, Dusk, Rose, Honey or Moss.
 //! - `--profile`: print the timings of every presented frame, and a summary
 //!   at exit (with the GPU time of the frames, where the renderer measures
@@ -79,7 +84,10 @@ use parties_ui::{
     commands::AdminCommand,
     components::pop_out::PopOutProps,
     fixtures::{self, CHANNEL_CLIPS, CHANNEL_GENERAL, MESSAGE_SARA, Pictures, ROOM_LATE_NIGHT},
-    model::{AdminChannel, ListField, PartySettingsPage, SettingsPage, UserId, VoiceBlockMenu},
+    model::{
+        AdminChannel, AppSwitch, ListField, PartySettingsPage, SettingsPage, StreamSource, UserId,
+        VoiceBlockMenu,
+    },
     theme::LightId,
     window,
 };
@@ -614,6 +622,19 @@ fn open_at_start(model: &ShellModel, what: &str) {
                 .draft_signal()
                 .set("Both are in the pins now".to_owned());
         }
+        // The card of the stream the user watches: ivan's screen.
+        "diagnostics" => {
+            model.dispatch(Command::WatchStream(UserId(4), StreamSource::Screen));
+            model.dispatch(Command::SetStreamDiagnostics(true));
+        }
+        // The card of the user's own screen share, over the tiles.
+        "share-diagnostics" => {
+            let mut now = model.snapshot();
+            fixtures::diagnostics::open_share(&mut now);
+            model.apply(now);
+        }
+        // The overlay, as the switch of the App page and the hotkey show it.
+        "overlay" => model.dispatch(Command::SetAppSwitch(AppSwitch::DiagnosticsOverlay, true)),
         // "key-unlock", "key-pin" and the others: a dialog about a key.
         key if key.starts_with("key-") => {
             let name = &key["key-".len()..];
@@ -627,7 +648,7 @@ fn open_at_start(model: &ShellModel, what: &str) {
             }
         }
         other => usage(&format!(
-            "unknown --open {other}: use party-menu, channel-menu, profile, create-room, create-channel, rename, join-code, kick, crop, phrase, qr, list, pick-holder, pick-roles, nickname, message-menu, pinned, search, reply or key-<name>"
+            "unknown --open {other}: use party-menu, channel-menu, profile, create-room, create-channel, rename, join-code, kick, crop, phrase, qr, list, pick-holder, pick-roles, nickname, message-menu, pinned, search, reply, diagnostics, share-diagnostics, overlay or key-<name>"
         )),
     }
 }

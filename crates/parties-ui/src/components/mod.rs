@@ -26,6 +26,8 @@
 //!   in it and for every stream. [`stream_view`]: the same panel while a
 //!   stream is watched. [`pop_out`]: what the window of a stream that was
 //!   popped out draws.
+//! - [`diagnostics`]: the diagnostics card of a stream and of a share of
+//!   the user, and the overlay that shows the session as a whole.
 //! - [`member_list`]: the members panel. [`profile_card`]: the card of a
 //!   member, which opens next to their row.
 //! - [`notices`]: the banner of a reconnect and the short notices, over the
@@ -47,6 +49,7 @@ pub mod channel_list;
 pub mod chat_drawer;
 pub mod chat_panel;
 pub mod composer;
+pub mod diagnostics;
 pub mod dialog;
 pub mod file_name;
 pub mod home;

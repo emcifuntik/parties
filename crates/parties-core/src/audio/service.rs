@@ -26,6 +26,8 @@ use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use parties_audio::device::{DeviceChoice, DeviceId, DeviceList, Direction};
+use parties_audio::diagnostics::AudioDiagnostics;
+use parties_audio::playback::MixKind;
 use parties_audio::ring::{AudioPacket, QueueConsumer, QueueProducer};
 use parties_audio::stream_clock::StreamClocks;
 use parties_audio::worker::IncomingPacket;
@@ -37,7 +39,7 @@ use tokio::sync::{Notify, watch};
 use super::host::AudioHostFactory;
 use super::{
     AudioError, AudioFault, AudioLevels, AudioSettings, AudioState, DeviceState, InputMode,
-    UserAudio,
+    PlayedSource, Playout, UserAudio,
 };
 use crate::engine::SessionId;
 use crate::limits::{MAX_STREAM_AUDIO_ENTRIES, MAX_USER_AUDIO_ENTRIES};
@@ -309,6 +311,10 @@ pub(super) struct Inner {
     pub(super) levels: watch::Sender<AudioLevels>,
     pub(super) io: Io,
     pub(super) sound: Arc<StreamSound>,
+    /// Where the audio worker copies what its jitter buffers did while a
+    /// diagnostics view is on show: one table for every worker the
+    /// service makes.
+    pub(super) diagnostics: Arc<AudioDiagnostics>,
     pub(super) stop: AtomicBool,
     thread: Mutex<ThreadSlot>,
     /// A write of the settings to the client database is on its way.
@@ -373,6 +379,7 @@ impl AudioService {
                 levels: watch::Sender::new(AudioLevels::default()),
                 io,
                 sound: Arc::new(StreamSound::new()),
+                diagnostics: Arc::default(),
                 stop: AtomicBool::new(false),
                 thread: Mutex::new(ThreadSlot::Idle(host)),
                 persisting: AtomicBool::new(false),
@@ -386,6 +393,42 @@ impl AudioService {
 
     pub(crate) fn levels(&self) -> watch::Receiver<AudioLevels> {
         self.inner.levels.subscribe()
+    }
+
+    /// A diagnostics view came on show, or left: the audio worker copies
+    /// the counters of its jitter buffers only while one is.
+    pub(crate) fn set_diagnostics_wanted(&self, wanted: bool) {
+        self.inner.diagnostics.set_wanted(wanted);
+    }
+
+    /// What the jitter buffers of the playback chain did, as the audio
+    /// worker last copied it, with the member each track belongs to.
+    pub(crate) fn playout(&self) -> Playout {
+        let table = &self.inner.diagnostics;
+        let route = lock(&self.inner.wanted).route.clone();
+        let sources = table
+            .sources()
+            .into_iter()
+            .map(|stats| {
+                let users = route.as_ref().and_then(|route| match stats.kind {
+                    MixKind::Voice => Some(&route.tracks),
+                    MixKind::Stream => Some(&route.streams),
+                    MixKind::Aux => None,
+                });
+                PlayedSource {
+                    track_id: stats.track.0,
+                    user_id: users.and_then(|users| users.get(&stats.track.0).copied()),
+                    stream: stats.kind == MixKind::Stream,
+                    stats,
+                }
+            })
+            .collect();
+        Playout {
+            session: route.as_ref().map(|route| route.session),
+            sources,
+            unlisted: table.unlisted(),
+            copies: table.published(),
+        }
     }
 
     /// Which moment of each watched stream is heard: for the receive

@@ -45,6 +45,7 @@ use parties_store::{
     KeyHome, PartyAddress, PartyIcon as StoredIcon, Settings, Store, StoreError, Timestamp,
 };
 
+use super::diagnostics::DiagnosticsData;
 use crate::model::{Avatar, KeyEntry, KeyKind, KeyStorage, PartyIcon, Picture};
 
 /// The profile pictures the engine has handed out, by their hash.
@@ -230,6 +231,10 @@ pub struct Sources {
     /// What the engine keeps of pictures on disk: how many files, how
     /// many bytes, and the limit. `None` for an engine that keeps none.
     pub kept: Option<CacheUsage>,
+    /// What the driver sampled for the diagnostics: the newest sample and
+    /// the values of the last minute. Empty while no diagnostics are on
+    /// show: nothing is sampled then.
+    pub diagnostics: Arc<DiagnosticsData>,
 }
 
 /// What the engine's server query knows of the saved parties, by the id
@@ -345,6 +350,7 @@ impl Sources {
             audio: AudioData::silent(),
             reach: BTreeMap::new(),
             kept: None,
+            diagnostics: Arc::default(),
         }
     }
 

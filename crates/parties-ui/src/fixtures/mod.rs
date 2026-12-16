@@ -6,6 +6,7 @@
 //! same [`ShellState`] and this module stays for tests and screenshots.
 
 mod core;
+pub mod diagnostics;
 mod party_admin;
 
 use std::path::{Path, PathBuf};
@@ -442,6 +443,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
         toasts: Vec::new(),
         crop: None,
         open_list: None,
+        diagnostics: diagnostics::none(),
     }
 }
 
@@ -602,6 +604,24 @@ pub fn glass_stream(pictures: &Pictures) -> ShellState {
         popped_out: false,
         stats: stream_stats(),
     });
+    diagnostics::sync(&mut state);
+    state
+}
+
+/// The room with the diagnostics card of the user's own screen share open
+/// over its tiles: the user shares a screen, and nothing is watched.
+pub fn glass_share_diagnostics(pictures: &Pictures) -> ShellState {
+    let mut state = glass_room(pictures);
+    diagnostics::open_share(&mut state);
+    state
+}
+
+/// The party with the diagnostics overlay over its chat: "Show overlay" of
+/// the App page is on.
+pub fn glass_overlay(pictures: &Pictures) -> ShellState {
+    let mut state = glass_shell(pictures);
+    state.app.set(AppSwitch::DiagnosticsOverlay, true);
+    diagnostics::sync(&mut state);
     state
 }
 

@@ -90,6 +90,10 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # already, behind `parties-core`.
 parties-video = { path = "../parties-video" }
 parties-encdec = { path = "../parties-encdec" }
+# The impaired UDP relay: the tests of the diagnostics put loss, an outage
+# and a narrow link between a client and the server, so that the numbers
+# they read are not all zero.
+parties-testkit = { path = "../parties-testkit" }
 # `examples/memory_baseline.rs` opens a bare window with a wgpu surface,
 # without lurq, to measure the client's memory against. The versions are the
 # ones lurq builds with, so they add nothing to the build.

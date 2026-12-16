@@ -22,6 +22,7 @@
 //! | [`MAX_UNDRAWN_REMEMBERED`] | The streams the window has said it cannot draw are remembered up to this many; beyond it the oldest is forgotten, and would be said again |
 //! | [`UNDECODABLE_NOTICE_AFTER`], [`MAX_UNDECODABLE_REMEMBERED`] | A watched stream this device cannot decode says so in place of its picture at once, and in a notice only once it has lasted this long; the streams that were given the notice are remembered up to this many, and beyond it the oldest would be told again |
 //! | [`FREEZE_WINDOW`], [`MAX_FREEZE_MARKS`] | The freezes of a watched stream are counted over this long; a stream that freezes more often than the marks hold is shown with fewer freezes than it had |
+//! | [`DIAGNOSTICS_SAMPLE_INTERVAL`], [`DIAGNOSTICS_SETTLE`], [`LINK_REPORT_TIMEOUT`] | While a diagnostics card or the overlay is on show the engine is sampled this often, the first time this long after it was told that somebody looks; the server is given this long to say how it sees the connection, and its answer is a dash after that. Not bounds of anything that grows: a graph holds 60 samples ([`GRAPH_SAMPLES`](crate::model::GRAPH_SAMPLES)) |
 //! | [`LOOKUP_STILL`] | The address in the join dialog is asked about only once it has been left alone for this long: a keystroke before that starts the wait again, and ends a query that was under way |
 //! | [`MAX_PICKED_MENTIONS`] | A message names no more members and roles than this: one more is not put into the text, and a notice says so |
 //! | [`MAX_PREVIEW_FILE_BYTES`] | A longer file of a message is not fetched by itself: it is a file card, to be saved like any file |
@@ -155,6 +156,22 @@ pub const MAX_UNDECODABLE_REMEMBERED: usize = 64;
 
 /// How far back the freezes of a watched stream are counted.
 pub const FREEZE_WINDOW: Duration = Duration::from_secs(5 * 60);
+
+/// How often the engine is sampled for the diagnostics while a card or
+/// the overlay is on show: once a second, so that a number stands long
+/// enough to be read. Nothing is sampled while none is.
+pub const DIAGNOSTICS_SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
+
+/// How long the first sample waits after the engine was told that the
+/// diagnostics are on show: the sessions and the audio worker sample for
+/// them only from then on, and the first sample is to find what they
+/// sampled.
+pub const DIAGNOSTICS_SETTLE: Duration = Duration::from_millis(120);
+
+/// How long the server is given to say how it sees the connection
+/// (`LinkReport`), which the overlay asks once a sample. An answer that
+/// takes longer is left out of that sample.
+pub const LINK_REPORT_TIMEOUT: Duration = Duration::from_millis(800);
 
 /// How many moments at which the count of freezes of one stream moved are
 /// remembered. The engine publishes the count at most twice a second.

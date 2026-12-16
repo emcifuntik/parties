@@ -20,6 +20,7 @@
 //! | [`picture`] | From the picture file the user chose to the 256 by 256 picture that is kept: the arithmetic of the square, and the pixels |
 //! | [`preview`] | From the file of an image in a message to the small copy the chat draws: what the bytes are, the bounds of decoding, the cut and the scale |
 //! | [`video`] | The pictures of a stream on their way to the screen ([`video::Surface`]), and how often a stream froze lately. Nothing in it waits |
+//! | [`diagnostics`] | What the diagnostics are projected from: a sample of everything the engine says, taken once a second while they are on show, and the values of the last minute ([`diagnostics::DiagnosticsBook`]). Pure |
 //! | `driver` | [`LiveCore`]: the part that waits. It runs effects and follows the engine |
 //! | [`limits`] | Every bound |
 //!
@@ -405,16 +406,60 @@
 //!   is said once, with its reason. The state only says that the share is
 //!   gone; the reason is in the session's changes, which the driver reads.
 //!   Stopping one's own share says nothing.
-//! - **The statistics** of a session's video take a turn only while they
-//!   are on show ([`route::stats_in_view`]): the engine publishes them
-//!   twice a second. The freezes "of the last 5 min" are counted by the
-//!   driver from every sample, shown or not ([`video::FreezeWindow`]): the
-//!   engine counts them from the start of a stream.
+//! - **The statistics** of a session's video take a turn only while the
+//!   Video and sharing page names the encoder of a share
+//!   ([`route::stats_in_view`]): the engine publishes them twice a second.
+//!   The diagnostics have a clock of their own (below). The freezes "of
+//!   the last 5 min" of `StreamStats` are counted by the driver from every
+//!   sample, shown or not ([`video::FreezeWindow`]): the engine counts
+//!   them from the start of a stream.
 //! - **Nothing outlives its room.** The stream on show, the share dialog,
 //!   the surfaces and the last picture in them leave with the room, the
 //!   connection, the party in front and the core
 //!   ([`route::stream_upkeep`]). After a reconnect nothing is watched
 //!   until the user opens a stream again, as the engine has it.
+//!
+//! # Diagnostics
+//!
+//! Three views show numbers: the card of the stream in the stream view,
+//! the card of a share of the user over the tiles of the room, and the
+//! overlay that shows the session as a whole
+//! (`08-client-design.md` sections 6.4 and 9).
+//!
+//! - **Nothing is sampled while none of them is on show**
+//!   ([`route::diagnostics_in_view`]). A card is on show while it is open
+//!   and its room is what the middle of the window draws; the overlay
+//!   while its switch is on, on every view; nothing during the first run
+//!   or in a window that is in the tray or minimised. While nothing is,
+//!   the task that samples waits for that to change, the engine is told
+//!   that nobody looks (`parties_core::DiagnosticsControl::set_on_show`),
+//!   and what was sampled is forgotten.
+//! - **A sample a second** ([`limits::DIAGNOSTICS_SAMPLE_INTERVAL`]), each
+//!   of them one turn. A sample is everything the engine says at that
+//!   moment ([`diagnostics::Sample`]): per session its connection and the
+//!   counts of its audio tracks, its voice and its video; the jitter
+//!   buffers of the audio worker; the input meter; the memory of the
+//!   process. The numbers of a card are read from the sample and not from
+//!   the engine, so they stand still between two samples whatever else
+//!   starts a turn.
+//! - **Rates and graphs are made here** ([`diagnostics::DiagnosticsBook`]):
+//!   traffic and loss from the counts of two samples, the pictures the
+//!   window drew a second, and for the few values that move the last
+//!   minute, sixty values each and no more.
+//! - **The overlay asks the server**, once a sample and only for the
+//!   session it is about, how it sees the connection (`LinkReport`): the
+//!   loss on the way down, and the video it holds for this client. An
+//!   answer that takes longer than [`limits::LINK_REPORT_TIMEOUT`] is a
+//!   dash in that sample.
+//! - **The switch and the hotkey are one thing.** "Show overlay" of the
+//!   App page is a row of the client database (`app.diagnostics_overlay`),
+//!   the hotkey "Show diagnostics overlay" turns it
+//!   ([`Command::SetAppSwitch`]), and so does the close button of the
+//!   overlay: it is shown again in the next run if it was left on.
+//! - **A value that is not known is a dash**, never a zero
+//!   ([`UNKNOWN`](crate::model::UNKNOWN)): before the first sample, for a
+//!   stream without sound, for the server's view from a server that did
+//!   not answer.
 //!
 //! # The server query
 //!
@@ -493,7 +538,13 @@
 //! | `RoomStream::watching` of somebody else's stream | `None`: no number is shown | Nothing in the window: the party tells only the one who shares how many watch |
 //! | `SharePicker::audio_scope`; the list `PickerAudioScope` | Says whose sound a share carries, "Everything on this PC" for a screen and "This window only" for a window, and is no list (`SharePicker::audio_scope_fixed`): it does not open | A choice of the scope in the engine: the sound follows from what is shared |
 //! | `StreamView::volume`, `muted` in the next run | Set of the engine and heard at once; a new session starts from the default | A row in the client database |
-//! | `StreamStats::loss` | The session's, not the stream's: of the frames the party began to send since the session connected, the share that did not arrive whole | A count per stream in the engine's statistics |
+//! | `StreamStats::loss` | The session's, not the stream's: of the frames the party began to send since the session connected, the share that did not arrive whole. The diagnostics card has the stream's own (`ReceiveStats::frames_lost`) and no longer draws `StreamStats` | Nothing; the summary can go once nothing reads it |
+//! | The memory of the process, in the overlay | A dash | `PlatformServices::process_memory` in the shell: the default says nothing |
+//! | The last lines of the log, which the overlay of 1.x listed | Not shown. "Open logs folder" of the App page leads to them | A ring of the last log lines the window can read: the client logs through `tracing`, to whatever the shell subscribed |
+//! | A stall of the window's own drawing, "render" among the freezes of 1.x | Not told: a freeze is the sender's, the network's, lost frames' or the decoder's (`parties_video::freeze`) | A sign of the toolkit's render loop that a frame took long |
+//! | The server's view of the connection (`Overlay::server`, "loss down") on a server that does not answer `LinkReport` in time | Dashes | Nothing |
+//! | The diagnostics of several sessions at once | The overlay is about one: the session whose room is played, else the party in front | A choice of the session in the overlay |
+//! | What echo cancellation and automatic gain do while they run (the delay found, the gain applied) | The overlay says whether each is on | Numbers of the audio worker the engine does not publish |
 //! | The window of a popped-out stream above the other windows, opened without the keyboard focus, and in the proportions of its picture while an edge is dragged | Without the host's `window::PopOutPlatform`: an ordinary window, which takes the focus when it opens. With it (the desktop shell on Windows) all three | A window level, a start without the focus and an aspect ratio for a further window in the toolkit |
 //! | The place of the window of a popped-out stream, the corner of the camera's small picture and whether it was put away, in the next run | Remembered while the client runs; a new run starts from the bottom right corner | Rows in the client database |
 //! | A preview in the camera menu | None: the menu lists names | A camera the engine opens outside a share |
@@ -538,6 +589,7 @@
 //! | `PartyStats::storage_*` without `ManageServer` | Empty | Nothing: only who may ask sees them |
 //! | Dates and times | UTC, unless the shell gave the time zone ([`text::set_local_offset`]) | Nothing |
 
+pub mod diagnostics;
 mod driver;
 pub mod effect;
 pub mod limits;
@@ -770,6 +822,7 @@ impl LiveCore {
             // whether Home is on show.
             reach: std::collections::BTreeMap::new(),
             kept: engine.picture_cache().usage(),
+            diagnostics: Arc::default(),
         };
         let first = project(&sources, &view, platform.now().unix_millis());
         let (effects, queue) = mpsc::channel(EFFECT_QUEUE_CAPACITY);
@@ -800,6 +853,7 @@ impl LiveCore {
             tokio::spawn(driver::keep_stream(Arc::clone(&shared), model.clone())),
             tokio::spawn(driver::keep_camera(Arc::clone(&shared))),
             tokio::spawn(driver::keep_pictures(Arc::clone(&shared), model.clone())),
+            tokio::spawn(driver::keep_diagnostics(Arc::clone(&shared), model.clone())),
             tokio::spawn(driver::keep_previews(Arc::clone(&shared))),
             tokio::spawn(driver::follow_queries(Arc::clone(&shared), model.clone())),
             tokio::spawn(driver::follow_kept(Arc::clone(&shared), model.clone())),
@@ -927,6 +981,16 @@ impl LiveCore {
     #[must_use]
     pub fn picture_counters(&self) -> video::PictureCounters {
         self.shared.picture_counters()
+    }
+
+    /// How many samples of the diagnostics the core has taken since it
+    /// started. A sample is taken once a second while a diagnostics card
+    /// or the overlay is on show, and none otherwise: the count then
+    /// stands still, and so do the counts of what the engine samples for
+    /// a diagnostics view (`parties_core::DiagnosticsControl`).
+    #[must_use]
+    pub fn diagnostics_samples(&self) -> u64 {
+        self.shared.diagnostics_samples()
     }
 
     /// Whether every effect a command asked for has been run to its end.

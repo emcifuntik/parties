@@ -14,6 +14,7 @@ use lurq::{
 use super::{
     channel_list::ChannelList,
     chat_panel::ChatPanel,
+    diagnostics::DiagnosticsOverlay,
     dialog::DialogLayer,
     home::Home,
     list_popup::ListLayer,
@@ -90,6 +91,13 @@ impl Component for Shell {
                 }
             };
             backdrop.child(chrome(ctx, &model, body))
+        };
+        // The diagnostics overlay lies over the view and under everything
+        // the window says or asks.
+        let root = if model.diagnostics_overlay_shown() {
+            root.child(ctx.mount::<DiagnosticsOverlay>(model.clone()))
+        } else {
+            root
         };
         // The card of a member lies over the view, like a menu.
         let root = if model.profile_card_user().is_some() {

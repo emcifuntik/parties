@@ -137,6 +137,23 @@ impl MixerPush {
     }
 }
 
+/// What one source of a mixer did so far ([`VoiceMixer::sources`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SourceStats {
+    /// The track of the source.
+    pub track: TrackId,
+    /// How its frames were produced: from their own packet, from the
+    /// forward error correction of the next one, or concealed.
+    pub decode: DecodeStats,
+    /// The packets it did not play, by reason.
+    pub drops: DropStats,
+    /// How many packets wait in its jitter buffer right now: its depth,
+    /// in frames of 20 ms.
+    pub queued: usize,
+    /// The root mean square of its last decoded frame, before any volume.
+    pub level: f32,
+}
+
 /// One source (`VoiceMixer::UserStream`).
 struct Stream {
     track: TrackId,
@@ -512,6 +529,20 @@ impl VoiceMixer {
         self.streams
             .iter()
             .map(|stream| (stream.track, stream.level))
+    }
+
+    /// Every source with what its jitter buffer did so far: how its
+    /// frames were produced, which packets it did not play, how many
+    /// packets wait in it right now and how loud its last frame was. For
+    /// a diagnostics view; it reads plain fields and allocates nothing.
+    pub fn sources(&self) -> impl Iterator<Item = SourceStats> + '_ {
+        self.streams.iter().map(|stream| SourceStats {
+            track: stream.track,
+            decode: stream.jitter.stats(),
+            drops: stream.jitter.drops(),
+            queued: stream.jitter.len(),
+            level: stream.level,
+        })
     }
 
     /// The sources that were audible within the last 500 ms before

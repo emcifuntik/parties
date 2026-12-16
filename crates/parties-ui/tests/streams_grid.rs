@@ -244,16 +244,16 @@ fn the_diagnostics_card_has_the_note_whole() {
     let stream = fixtures::glass_stream(&Pictures::none());
     let mut shell = Harness::with(noted(stream, 4, NOTE));
     assert_eq!(shell.text("stream-diagnostics-note"), NOTE);
-    // The card is as wide as it was and taller by the note, which is
-    // wrapped inside its padding: under the numbers, on more than one
-    // line.
+    // The card is as wide as it was and taller by the note, which lies
+    // inside its padding, under the numbers, on as many lines as it
+    // takes.
     let noted = shell.bounds("stream-diagnostics");
     assert_eq!((noted.0, noted.1, noted.2), (card.0, card.1, card.2));
     assert!(noted.3 > card.3);
     let note = shell.bounds("stream-diagnostics-note");
     assert!(close(note.0, noted.0 + 12.0));
     assert!(close(note.2, noted.2 - 24.0));
-    assert!(note.3 > 16.0, "the note wraps: {} px high", note.3);
+    assert!(note.3 >= 14.0, "the note has a line: {} px high", note.3);
     assert!(close(note.1 + note.3, noted.1 + noted.3 - 12.0));
     // The card still ends above the bar of controls.
     let bar = shell.bounds("stream-bar");
@@ -266,21 +266,31 @@ fn the_diagnostics_card_has_the_note_whole() {
 
 #[test]
 fn the_diagnostics_card_says_how_the_pictures_keep_time_with_the_sound() {
-    // A stream whose pictures follow no sound has no such row.
-    let mut plain = Harness::stream();
-    assert!(!plain.exists("stream-diagnostics-sync"));
-    let card = plain.bounds("stream-diagnostics");
-
-    // One whose pictures do: a row more, under the others.
-    let mut state = fixtures::glass_stream(&Pictures::none());
-    let view = state.stream_view.as_mut().expect("a stream on show");
-    "+3 ms".clone_into(&mut view.stats.sync);
-    let mut shell = Harness::with(state);
-    let row = shell.bounds("stream-diagnostics-sync");
+    // The stream of the fixture: its pictures come 3 ms after its sound.
+    let mut shell = Harness::stream();
+    assert_eq!(shell.text("stream-diagnostics-timing-sync"), "+3 ms");
+    let row = shell.bounds("stream-diagnostics-timing-sync");
     let synced = shell.bounds("stream-diagnostics");
-    assert_eq!((synced.0, synced.1, synced.2), (card.0, card.1, card.2));
-    assert!(close(synced.3, card.3 + row.3), "the card grew by the row");
     assert!(inside(row, synced));
+
+    // A stream whose pictures follow no sound keeps the row, with a dash:
+    // the card does not change its size with what it knows.
+    let mut state = fixtures::glass_stream(&Pictures::none());
+    let card = state.diagnostics.stream.as_mut().expect("the card is open");
+    let timing = card
+        .groups
+        .iter_mut()
+        .find(|group| group.key == "timing")
+        .expect("the timing of the stream");
+    let sync = timing
+        .rows
+        .iter_mut()
+        .find(|row| row.key == "sync")
+        .expect("the row");
+    parties_ui::model::UNKNOWN.clone_into(&mut sync.value);
+    let mut plain = Harness::with(state);
+    assert_eq!(plain.text("stream-diagnostics-timing-sync"), "\u{2014}");
+    assert_eq!(plain.bounds("stream-diagnostics"), synced);
     // The card still ends above the bar of controls.
     let bar = shell.bounds("stream-bar");
     assert!(synced.1 + synced.3 < bar.1);

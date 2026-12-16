@@ -986,12 +986,12 @@ fn the_statistics_take_a_turn_only_while_they_are_on_show() {
     );
     let mut view = on_party();
     assert!(!stats_in_view(&view, &sources));
+    // The card of a stream has a clock of its own: a sample a second,
+    // not a turn for every sample of the engine.
     go(&mut view, &sources, watch(JONAS));
-    assert!(!stats_in_view(&view, &sources), "the card is closed");
     go(&mut view, &sources, Command::SetStreamDiagnostics(true));
-    assert!(stats_in_view(&view, &sources));
-    go(&mut view, &sources, Command::ShowChat);
-    assert!(!stats_in_view(&view, &sources), "the room is not in view");
+    assert!(!stats_in_view(&view, &sources));
+    assert!(diagnostics_in_view(&view, &sources).stream);
 
     // The Video and sharing page names the encoder of a share that runs.
     let mut page = on_party();
@@ -2531,4 +2531,130 @@ fn a_popped_out_stream_closes_with_its_control_its_end_and_its_room() {
         view.stream.map(|shown| (shown.owner, shown.popped_out)),
         Some((11, true))
     );
+}
+
+#[test]
+fn the_diagnostics_are_on_show_while_a_card_or_the_overlay_is() {
+    let nothing = DiagnosticsWish::default();
+    let mut sources = room(
+        vec![(VideoKind::Screen, 7)],
+        vec![stream(5, JONAS, VideoKind::Screen)],
+    );
+    let mut view = on_party();
+    assert_eq!(diagnostics_in_view(&view, &sources), nothing);
+    assert!(!nothing.any());
+
+    // The card of a watched stream: open, in a room that is in view.
+    go(&mut view, &sources, watch(JONAS));
+    assert_eq!(diagnostics_in_view(&view, &sources), nothing);
+    go(&mut view, &sources, Command::SetStreamDiagnostics(true));
+    let card = DiagnosticsWish {
+        stream: true,
+        ..nothing
+    };
+    assert_eq!(diagnostics_in_view(&view, &sources), card);
+    assert!(card.any());
+    go(&mut view, &sources, Command::ShowChat);
+    assert_eq!(diagnostics_in_view(&view, &sources), nothing);
+    go(&mut view, &sources, Command::ShowRoom);
+    assert_eq!(diagnostics_in_view(&view, &sources), card);
+    // A window in the tray shows nobody anything.
+    view.shown = false;
+    assert_eq!(diagnostics_in_view(&view, &sources), nothing);
+    view.shown = true;
+    go(&mut view, &sources, Command::SetStreamDiagnostics(false));
+    assert_eq!(diagnostics_in_view(&view, &sources), nothing);
+
+    // The overlay: with its switch, which the hotkey turns too, on every
+    // view.
+    let effects = go(
+        &mut view,
+        &sources,
+        Command::SetAppSwitch(AppSwitch::DiagnosticsOverlay, true),
+    );
+    write_through(&mut sources, &effects);
+    assert!(sources.client.settings.app.diagnostics_overlay);
+    let overlay = DiagnosticsWish {
+        overlay: true,
+        ..nothing
+    };
+    assert_eq!(diagnostics_in_view(&view, &sources), overlay);
+    view.view = View::Home;
+    assert_eq!(diagnostics_in_view(&view, &sources), overlay);
+    view.view = View::Settings;
+    assert_eq!(diagnostics_in_view(&view, &sources), overlay);
+    view.shown = false;
+    assert_eq!(diagnostics_in_view(&view, &sources), nothing);
+    view.shown = true;
+    // What the window draws says the same.
+    assert!(project(&sources, &view, NOW).diagnostics.overlay.is_some());
+    assert!(
+        project(&sources, &view, NOW)
+            .app
+            .is_on(AppSwitch::DiagnosticsOverlay)
+    );
+    let effects = go(
+        &mut view,
+        &sources,
+        Command::SetAppSwitch(AppSwitch::DiagnosticsOverlay, false),
+    );
+    write_through(&mut sources, &effects);
+    assert_eq!(diagnostics_in_view(&view, &sources), nothing);
+    assert!(project(&sources, &view, NOW).diagnostics.overlay.is_none());
+}
+
+#[test]
+fn the_card_of_a_share_opens_over_the_tiles_and_closes_with_the_share() {
+    let mut sources = room(
+        vec![(VideoKind::Screen, 7)],
+        vec![stream(5, JONAS, VideoKind::Screen)],
+    );
+    let mut view = on_party();
+    view.center = CenterView::Room;
+    let open = |source| Command::SetShareDiagnostics(Some(source));
+
+    // Only a share that runs has a card.
+    go(&mut view, &sources, open(StreamSource::Camera));
+    assert_eq!(view.share_diagnostics, None);
+    go(&mut view, &sources, open(StreamSource::Music));
+    assert_eq!(view.share_diagnostics, None);
+    go(&mut view, &sources, open(StreamSource::Screen));
+    assert_eq!(view.share_diagnostics, Some(VideoKind::Screen));
+    let share = DiagnosticsWish {
+        share: true,
+        ..DiagnosticsWish::default()
+    };
+    assert_eq!(diagnostics_in_view(&view, &sources), share);
+    let shown = project(&sources, &view, NOW).diagnostics;
+    assert_eq!(
+        shown.share.map(|card| card.source),
+        Some(StreamSource::Screen)
+    );
+
+    // It closes with its button.
+    go(&mut view, &sources, Command::SetShareDiagnostics(None));
+    assert_eq!(view.share_diagnostics, None);
+    assert!(!diagnostics_in_view(&view, &sources).any());
+
+    // A stream that takes the place of the tiles closes it, and it does
+    // not open over a stream: that one has a card of its own.
+    go(&mut view, &sources, open(StreamSource::Screen));
+    go(&mut view, &sources, watch(JONAS));
+    assert_eq!(view.share_diagnostics, None);
+    go(&mut view, &sources, open(StreamSource::Screen));
+    assert_eq!(view.share_diagnostics, None);
+    go(&mut view, &sources, Command::ShowRoom);
+    assert!(view.stream.is_none(), "back from the stream to the tiles");
+
+    // It leaves with the share.
+    go(&mut view, &sources, open(StreamSource::Screen));
+    assert_eq!(view.share_diagnostics, Some(VideoKind::Screen));
+    in_lobby(
+        data(&mut sources),
+        Vec::new(),
+        vec![stream(5, JONAS, VideoKind::Screen)],
+    );
+    stream_upkeep(&mut view, &sources);
+    assert_eq!(view.share_diagnostics, None);
+    assert!(project(&sources, &view, NOW).diagnostics.share.is_none());
 }

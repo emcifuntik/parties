@@ -38,6 +38,8 @@
 //! | [`STATS_INTERVAL_US`] | 250 ms | Statistics are published at most this often |
 //! | [`RATE_WINDOW_US`] | 1 s | Rates (frames and bits per second) are counted over this window |
 //! | [`FREEZE_US`] | 100 ms | A gap between two pictures this long is a freeze |
+//! | [`SENDER_FREEZE_US`] | 200 ms | A gap in which the one who shares produced no frames is a freeze only from this length ([`crate::freeze`]) |
+//! | [`FREEZE_LOG_LEN`] | 32 | The statistics of a watched stream carry its last freezes with what each was; an older one leaves the log and stays counted |
 //! | [`MAX_SOURCE_WAIT`] | 100 ms | The longest a capture thread waits on its source before it looks at its stop flag |
 //! | [`MAX_SHARE_TARGETS`] | 256 | Enumeration lists at most this many screens, windows or cameras of each kind |
 
@@ -228,6 +230,18 @@ pub const RATE_WINDOW_US: i64 = 1_000_000;
 /// A gap between two pictures of a stream this long, in microseconds, is a
 /// freeze: 100 ms, `DiagnosticsRecorder::FREEZE_US` of the C++.
 pub const FREEZE_US: i64 = 100_000;
+
+/// A gap in which the one who shares produced no frames is a freeze only
+/// from this length, in microseconds: 200 ms,
+/// `DiagnosticsRecorder::SENDER_FREEZE_US` of the C++. A screen that does
+/// not change makes its capture deliver nothing, and a short pause in a
+/// picture that stands still is not seen.
+pub const SENDER_FREEZE_US: i64 = 200_000;
+
+/// How many freezes the statistics of a watched stream carry with what
+/// each was ([`FreezeLog`](crate::freeze::FreezeLog)): 32,
+/// `DiagnosticsRecorder::MAX_FREEZES` of the C++.
+pub const FREEZE_LOG_LEN: usize = 32;
 
 /// The longest a capture thread waits on its source before it looks at its
 /// stop flag again.

@@ -8,6 +8,9 @@
 
 mod admin;
 mod chat;
+mod diagnostics;
+#[cfg(test)]
+mod diagnostics_tests;
 mod party;
 mod video;
 
@@ -148,6 +151,7 @@ pub fn project(sources: &Sources, view: &ViewState, now_ms: i64) -> ShellState {
             .collect(),
         crop: view.crop.clone(),
         open_list: lists::open_list(sources, view),
+        diagnostics: diagnostics::diagnostics(sources, view),
     }
 }
 

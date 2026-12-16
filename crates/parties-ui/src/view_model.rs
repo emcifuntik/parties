@@ -19,12 +19,12 @@ use crate::{
     fixtures::FixtureCore,
     model::{
         AdminChannel, AppSettings, CameraMenu, CenterView, ChannelId, Chat, ChatDrawer,
-        CreateIdentity, Home, Hotkeys, IdentityCard, JoinDialog, KeyDialog, Keys, ListField,
-        MemberList, MentionPicker, Onboarding, OpenList, PartyAdmin, PartyCard, PartyHeader,
-        PartySettingsPage, PictureCrop, PopOutPlace, Profile, ProfileCard, Prompt, Reconnecting,
-        ReplyDraft, RestoreIdentity, SelfState, SettingsPage, SharePicker, ShellState,
-        StorageSettings, StreamSource, StreamView, Switcher, TextChannel, Toast, TrustDialog,
-        UpdateNotice, Upload, UserId, VideoSettings, View, VoiceBlockMenu, VoiceRoom,
+        CreateIdentity, Diagnostics, Home, Hotkeys, IdentityCard, JoinDialog, KeyDialog, Keys,
+        ListField, MemberList, MentionPicker, Onboarding, OpenList, PartyAdmin, PartyCard,
+        PartyHeader, PartySettingsPage, PictureCrop, PopOutPlace, Profile, ProfileCard, Prompt,
+        Reconnecting, ReplyDraft, RestoreIdentity, SelfState, SettingsPage, SharePicker,
+        ShellState, StorageSettings, StreamSource, StreamView, Switcher, TextChannel, Toast,
+        TrustDialog, UpdateNotice, Upload, UserId, VideoSettings, View, VoiceBlockMenu, VoiceRoom,
         VoiceSettings,
     },
     theme::LightId,
@@ -141,6 +141,9 @@ struct Signals {
     /// popup closes by writing `false`.
     open_list: Signal<Option<OpenList>>,
     list_open: Signal<bool>,
+    /// The diagnostics that are on show: a slice of its own, so that a
+    /// sample a second draws the diagnostics again and nothing else.
+    diagnostics: Signal<Diagnostics>,
     /// The live pictures of the streams on show. Not part of the state: a
     /// frame is not state ([`ShellModel::set_stream_surfaces`]).
     stream_surfaces: Signal<Vec<StreamSurface>>,
@@ -561,6 +564,7 @@ impl ShellModel {
             crop: Signal::new(state.crop),
             list_open: Signal::new(state.open_list.is_some()),
             open_list: Signal::new(state.open_list),
+            diagnostics: Signal::new(state.diagnostics),
             stream_surfaces: Signal::new(Vec::new()),
             camera_drag: Signal::new(None),
             stream_area_size: Signal::new((0.0, 0.0)),
@@ -717,6 +721,7 @@ impl ShellModel {
                 .open_list
                 .get_untracked()
                 .filter(|_| signals.list_open.get_untracked()),
+            diagnostics: signals.diagnostics.get_untracked(),
         }
     }
 
@@ -853,6 +858,7 @@ impl ShellModel {
         }
         set_if_changed(&signals.open_list, state.open_list);
         set_if_changed(&signals.list_open, list_open);
+        set_if_changed(&signals.diagnostics, state.diagnostics);
     }
 
     // --- Slices. Reading one during `render` subscribes the component. ---
@@ -1051,6 +1057,20 @@ impl ShellModel {
             .pop_out_place
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(place);
+    }
+
+    /// The diagnostics that are on show: the card of the watched stream,
+    /// the card of a share of the user, the overlay.
+    pub fn diagnostics(&self) -> Diagnostics {
+        self.inner.signals.diagnostics.get()
+    }
+
+    /// Whether the diagnostics overlay is shown.
+    pub fn diagnostics_overlay_shown(&self) -> bool {
+        self.inner
+            .signals
+            .diagnostics
+            .with(|diagnostics| diagnostics.overlay.is_some())
     }
 
     /// The volume of the watched stream in percent. The slider edits it in
@@ -1723,6 +1743,7 @@ impl ShellModel {
         set_if_changed(&signals.key_dialog, state.key_dialog);
         set_if_changed(&signals.crop, state.crop);
         set_if_changed(&signals.open_list, state.open_list);
+        set_if_changed(&signals.diagnostics, state.diagnostics);
 
         set_unless_kept(&signals.member_menu_open, menu_open, menu_kept);
         set_unless_kept(

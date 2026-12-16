@@ -73,8 +73,13 @@ sessions, the mirror of each server's state, a typed request for everything,
 server trust, reconnect, `Engine::audio()` with the voice datagrams of each
 session, the chat windows, file transfers, profile pictures,
 `Engine::video()` with the frame streams of each session, and
-`Engine::queries()`. The diagnostics recorder with its freeze classifier is
-not in it yet. What the documents left open and the crate settles:
+`Engine::queries()`. Of the diagnostics of 1.x, the freeze classifier is
+in `parties-video` (`freeze`: fed by the receive pipeline, its verdicts in
+the statistics of a watched stream, and each written to the log as it
+ends), and the recorder's history of the
+last minute is the window's (`parties-ui`, `live::diagnostics`, section
+6.4): the engine says what is, the window remembers a minute of it while
+somebody looks. What the documents left open and the crate settles:
 
 - **State out** is two things per session. The whole state is an immutable
   snapshot that shares its rows (latest wins, a `watch` channel); the changes
@@ -417,6 +422,18 @@ not in it yet. What the documents left open and the crate settles:
   published beside the state, at most every 500 ms, and with them for each
   share its current ceiling of bitrate and frame rate next to the
   configured one.
+- **What only a diagnostics view shows is sampled only while one is on
+  show** (`Engine::diagnostics()`, `DiagnosticsControl::set_on_show`):
+  per session the statistics of its connection (the server's address,
+  round-trip times, the congestion window and the controller's estimate,
+  packets and bytes sent, received and lost) and what became of the audio
+  datagrams of each track of the room (`SessionDiagnostics`, once a
+  second), and from the audio worker what the jitter buffer of each
+  source did (`AudioControl::playout`, copied four times a second).
+  Off, a session's task waits on one more channel that does not fire and
+  the audio worker reads one flag a step; section 9 lists what each of
+  them costs. The memory of the process is the platform's to say
+  (`PlatformServices::process_memory`); the default says nothing.
 
 - **The server query asks two things, and only while somebody asks.**
   ([03](03-protocol-v2.md) section 8.) The saved parties the engine has no
@@ -1792,11 +1809,55 @@ has four parts, three of them pure:
   nothing is scaled and nothing is said for it. A sample of the
   statistics that changes what the line is made from starts a turn
   whether or not the statistics are on show.
-- **The statistics of the video** take a turn only while they are on
-  show: the diagnostics card of the stream, and the encoder the Video and
-  sharing page names while a share runs. The freezes "of the last five
-  minutes" are counted by the driver from every sample; the engine counts
-  them from the start of a stream.
+- **The statistics of the video** take a turn only while the Video and
+  sharing page names the encoder of a share that runs. The freezes "of
+  the last five minutes" are counted by the driver from every sample; the
+  engine counts them from the start of a stream.
+- **The diagnostics** are in three places, built from one set of parts
+  (groups of readings, graphs of the last minute, a line about health,
+  the last freezes with what each was). *The card of a watched stream*
+  (the button of the stream's bar) has what belongs to that stream: the
+  picture (size, codec, the decoder and whether it is hardware, frames
+  received, decoded, shown, lost and dropped with each reason that has a
+  count, keyframes and the requests for them), its sound (packets, lost,
+  concealed, late, the depth of its jitter buffer), timing (jitter, the
+  playout delay, the decode time, the offset to the sound) and network
+  (bitrate, the share of its frames that was lost, round trip), with
+  graphs of the frame rate, the bitrate, the playout delay and the frames
+  lost. *The card of a share of the user* (the same button when the own
+  stream is opened, and a button on the tile of the share, which lays the
+  card over the tiles) has the encoder (encoded and captured size, codec,
+  encoder and whether hardware, the target, what the roles leave of it,
+  the ceiling after refusals, how it is scaled), the frames (captured,
+  paced out, encoded, sent, dropped with the reasons, keyframes and the
+  requests of viewers, encode time), the network (bitrate, acknowledged
+  rate, queueing delay, bytes in flight, loss, round trip, decreases, how
+  many watch) and its sound, with graphs of frame rate, bitrate, queue
+  and loss. *The overlay* ("Show overlay" of the App page, and the hotkey
+  "Show diagnostics overlay", which turns the same switch; its close
+  button turns it off) lies over the window on every view and shows the
+  session as a whole: the connection (address family, round trip,
+  traffic, loss each way, congestion window, the controller's estimate,
+  datagrams queued, datagram size), the server's view of it
+  (`LinkReport`), the microphone (level, gate, what was sent and not
+  sent, echo cancellation and noise suppression on or off), the voice
+  received, a row for everyone who is heard (packets, lost, concealed,
+  late, buffer), one line for every stream sent and received, the last
+  freezes, and the memory of the process. It takes no input but on its
+  close button, as in 1.x.
+- **The diagnostics are sampled once a second, and only while one of the
+  three is on show**: a card while it is open and its room is what the
+  window draws, the overlay while its switch is on in a window that is
+  on the screen. The driver then takes one sample of everything the
+  engine says and one turn for it; rates (traffic, loss, pictures drawn)
+  and the values of the last minute are made from the samples, sixty of
+  each at most. Between two samples the numbers stand still whatever
+  else starts a turn, since they are read from the sample. With nothing
+  on show nothing is sampled, in the window or in the engine (section
+  2), and the minute is forgotten. A value that is not known is a dash,
+  never a zero. Of the screen of 1.x two things have no source: the last
+  lines of the log, and a stall of the window's own drawing among the
+  freezes.
 - **The server query: Home.** While Home is on show in a window that is
   on the screen, the engine asks the saved parties it is not connected to
   how they are, and a turn takes what they answered. A card says "online"
@@ -1966,6 +2027,27 @@ passkey.
 
 These are targets to measure against the C++ client on the same hardware
 during Phases 2 and 3.
+
+The diagnostics are inside these budgets. What they added to the paths
+that run whether or not anybody looks:
+
+| Where | What | Cost |
+|---|---|---|
+| `parties-video`, receive | The freeze classifier (`freeze`): a lock held for a few comparisons per frame handed to the decoder and per picture shown, and 32 freezes of 24 bytes in the statistics; a line in the log for each freeze | Two uncontended locks a frame; no allocation |
+| `parties-video`, send | A count of the frames the encoder produced | One addition a frame |
+| `parties-media`, playout clock | The jitter it already computes is kept | One store a frame |
+| `parties-core`, voice | Per track of the room: datagrams received, lost and late | Three additions a datagram |
+| `parties-audio`, worker | Whether somebody looks at the diagnostics | One atomic read a step (2 ms) |
+| `parties-core`, session | One more channel the task waits on | Nothing while it does not fire |
+| `parties-ui`, driver | A count of the pictures drawn per stream on show | One uncontended lock a picture drawn |
+
+And only while a diagnostics view is on show: once a second per session
+the statistics of its connection (one copy of the transport's counters and
+of the congestion controller's state) and a list of its tracks; four times
+a second eleven atomic stores per source of the audio worker; once a
+second one turn of the window; and for the overlay one `LinkReport`
+request a second to the server of the session it is about. None of this
+was measured as processor time yet.
 
 ### 9.1 First measurement (2026-11-16)
 

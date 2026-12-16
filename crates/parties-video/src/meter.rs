@@ -136,10 +136,9 @@ impl DurationMeter {
 /// Freezes of a stream: gaps of at least [`FREEZE_US`] between two
 /// pictures handed to the display.
 ///
-/// The cause of a freeze (the sender, the network, lost frames, the
-/// decoder, the renderer) is classified by the diagnostics of the engine,
-/// which sees all of them (`client/src/diagnostics.cpp`); the pipeline
-/// reports the gaps it can see itself.
+/// What a freeze was (the sender, the network, lost frames, the decoder)
+/// is said by [`FreezeClassifier`](crate::freeze::FreezeClassifier), which
+/// is fed the frames as well as the pictures; this counts the gaps.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FreezeDetector {
     last_picture_us: Option<i64>,

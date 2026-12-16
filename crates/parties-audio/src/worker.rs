@@ -34,7 +34,9 @@
 //! | [`WorkerEvent`] | from the worker | [`EVENT_QUEUE_LEN`] | the event is dropped and counted |
 //!
 //! and through [`WorkerShared`], a few atomics for what a meter reads many
-//! times a second.
+//! times a second, and [`AudioDiagnostics`], where the counters of the
+//! jitter buffers are copied four times a second while somebody looks at
+//! them and not otherwise ([`crate::diagnostics`]).
 //!
 //! The worker does not sleep on its queues: a device callback may not make
 //! the system call that would wake it. It polls, and after a step that
@@ -81,6 +83,7 @@ use crate::codec::{ChannelLayout, CodecError};
 use crate::constants::{FRAME_SIZE, SAMPLE_RATE};
 use crate::device::Direction;
 use crate::device::manager::{CaptureEnd, PlaybackEnd};
+use crate::diagnostics::{AudioDiagnostics, PUBLISH_INTERVAL_US, SourceDiagnostics};
 use crate::echo::{EchoFactory, EchoStage, default_factory};
 use crate::playback::{MixKind, PlaybackChain};
 use crate::resample::Resampler;
@@ -325,6 +328,10 @@ pub struct WorkerConfig {
     /// heard. A client that shows the pictures of streams gives one table
     /// to every worker it makes and reads it.
     pub stream_clocks: Arc<StreamClocks>,
+    /// Where the worker copies the counters of the jitter buffers while
+    /// somebody looks at them ([`crate::diagnostics`]). A client that
+    /// shows them gives one table to every worker it makes and reads it.
+    pub diagnostics: Arc<AudioDiagnostics>,
     /// Called after a step that queued packets for the network, so that
     /// the network task can wait instead of polling. It runs on the
     /// worker: it must not block.
@@ -334,8 +341,8 @@ pub struct WorkerConfig {
 impl WorkerConfig {
     /// A worker for the microphone track `track`: mono auxiliary mix, no
     /// cues, the echo canceller of this crate
-    /// ([`default_factory`]), a table of stream clocks of its own, nobody
-    /// to wake.
+    /// ([`default_factory`]), a table of stream clocks and one of
+    /// diagnostics of its own, nobody to wake.
     #[must_use]
     pub fn new(track: TrackId) -> Self {
         Self {
@@ -344,6 +351,7 @@ impl WorkerConfig {
             cues: None,
             echo: default_factory(),
             stream_clocks: Arc::default(),
+            diagnostics: Arc::default(),
             wake: None,
         }
     }
@@ -388,6 +396,10 @@ pub struct WorkerCore {
     playback: PlaybackChain,
     echo: EchoStage,
     stream_clocks: Arc<StreamClocks>,
+    diagnostics: Arc<AudioDiagnostics>,
+    /// When the counters were last copied for a diagnostics view; `None`
+    /// before the first time, and after nobody looked.
+    diagnosed_at_us: Option<i64>,
     wake: Option<Box<dyn Fn() + Send>>,
     input: Option<CaptureInput>,
     output: Option<PlaybackOutput>,
@@ -439,6 +451,8 @@ impl WorkerCore {
             playback,
             echo,
             stream_clocks: config.stream_clocks,
+            diagnostics: config.diagnostics,
+            diagnosed_at_us: None,
             wake: config.wake,
             input: None,
             output: None,
@@ -490,6 +504,13 @@ impl WorkerCore {
         &self.stream_clocks
     }
 
+    /// Where the worker copies the counters of the jitter buffers while
+    /// somebody looks ([`WorkerConfig::diagnostics`]).
+    #[must_use]
+    pub const fn diagnostics(&self) -> &Arc<AudioDiagnostics> {
+        &self.diagnostics
+    }
+
     /// The counters of the queue of events: its overflow is the number of
     /// events that were dropped.
     #[must_use]
@@ -527,6 +548,33 @@ impl WorkerCore {
         self.step_capture();
         self.step_playback(now_us);
         self.report_speaking(now_us);
+        self.report_diagnostics(now_us);
+    }
+
+    /// Copies the counters of the jitter buffers for a diagnostics view,
+    /// at most every [`PUBLISH_INTERVAL_US`] and only while somebody
+    /// looks: otherwise this reads one flag.
+    fn report_diagnostics(&mut self, now_us: i64) {
+        if !self.diagnostics.wanted() {
+            // The next look starts with a fresh copy.
+            self.diagnosed_at_us = None;
+            return;
+        }
+        if self
+            .diagnosed_at_us
+            .is_some_and(|last| now_us.saturating_sub(last) < PUBLISH_INTERVAL_US)
+        {
+            return;
+        }
+        self.diagnosed_at_us = Some(now_us);
+        let playback = &self.playback;
+        self.diagnostics
+            .publish(MixKind::ALL.into_iter().flat_map(|kind| {
+                playback
+                    .mixer(kind)
+                    .sources()
+                    .map(move |stats| SourceDiagnostics::of(kind, &stats))
+            }));
     }
 
     fn apply(&mut self, command: Command) {

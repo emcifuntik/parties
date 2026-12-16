@@ -3368,6 +3368,7 @@ dependencies = [
  "parties-proto",
  "parties-server",
  "parties-store",
+ "parties-testkit",
  "parties-transport",
  "parties-video",
  "phosphor-svgs",

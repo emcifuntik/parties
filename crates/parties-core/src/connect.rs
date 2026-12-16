@@ -503,7 +503,8 @@ fn start(
         let (diagnostics, sampled) = watch::channel(VoiceDiagnostics::default());
         let (chat_diagnostics, counted) = watch::channel(ChatDiagnostics::default());
         let (video_diagnostics, watched) = watch::channel(Arc::default());
-        let reader = SessionReader::new(snapshots, subscription, sampled, counted, watched);
+        let (session_diagnostics, linked) = watch::channel(Arc::default());
+        let reader = SessionReader::new(snapshots, subscription, sampled, counted, watched, linked);
         let handle = SessionHandle::new(id, commands, reader, shared.pictures());
         let outputs = Outputs {
             snapshot,
@@ -511,6 +512,7 @@ fn start(
             diagnostics,
             chat_diagnostics,
             video_diagnostics,
+            session_diagnostics,
         };
         let task = SessionTask::new(id, Arc::clone(shared), queue, state, outputs);
         let task = if once { task.signed_in_once() } else { task };

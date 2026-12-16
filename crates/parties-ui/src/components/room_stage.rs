@@ -208,13 +208,17 @@ impl Component for RoomStage {
                 grid.into()
             }
         };
-        stage.child(
+        // The diagnostics card of a share of the user lies over the stage
+        // while it is open.
+        stage.child(super::diagnostics::over_stage(
+            &tokens,
+            &model,
             Column::new()
                 .width(FILL)
-                .flex(1.0)
+                .height(FILL)
                 .padding(PADDING)
                 .child(body),
-        )
+        ))
     }
 }
 
@@ -492,6 +496,11 @@ fn stream_tile(
                     }
                 )),
         );
+    // A share of the user has the way to its diagnostics next to that.
+    let picture = match super::diagnostics::share_button_on_picture(tokens, model, id, stream) {
+        Some(diagnostics) => picture.child(diagnostics),
+        None => picture,
+    };
 
     let watching = watching_label(stream);
     let footer = Row::new()
@@ -714,6 +723,11 @@ fn grid_tile(
                 tokens.text_secondary
             },
         ));
+    // A share of the user has the way to its diagnostics here.
+    let footer = match super::diagnostics::share_button(tokens, model, id, stream) {
+        Some(diagnostics) => footer.child(diagnostics),
+        None => footer,
+    };
 
     let surface = Surface {
         radius: RADIUS_MENU,

@@ -74,6 +74,7 @@ use parties_transport::Connection;
 use tokio::time::Instant;
 
 use crate::audio::service::{AudioService, Route};
+use crate::diagnostics::TrackDiagnostics;
 use crate::engine::SessionId;
 use crate::limits::{
     DIAGNOSTICS_INTERVAL, MAX_ROUTED_TRACKS, SPEAKING_MAX_LEVEL_DBOV, VOICE_SEND_BACKLOG,
@@ -122,11 +123,24 @@ enum Publishing {
 struct RouteEntry {
     /// The session that publishes the track.
     session_id: u64,
+    /// The member it belongs to.
+    user_id: u64,
     kind: MixKind,
     /// The user muted the member for themselves.
     muted: bool,
     bucket: RateBucket,
     sequence: SequenceTracker,
+    /// What became of the track's datagrams, for a diagnostics view.
+    counts: TrackCounts,
+}
+
+/// The datagrams of one track since it was first routed.
+#[derive(Clone, Copy, Debug, Default)]
+struct TrackCounts {
+    /// Those that arrived within the rate cap.
+    received: u64,
+    /// Loss and order, from the sequence numbers.
+    sequence: SequenceStats,
 }
 
 /// What the routes were built from. They are built again when any of it
@@ -399,10 +413,10 @@ impl Media {
                 if !in_room {
                     continue;
                 }
-                let (bucket, sequence) = self
+                let (bucket, sequence, counts) = self
                     .routes
                     .remove(&id)
-                    .map(|entry| (entry.bucket, entry.sequence))
+                    .map(|entry| (entry.bucket, entry.sequence, entry.counts))
                     .unwrap_or_default();
                 match kind {
                     MixKind::Voice => {
@@ -417,6 +431,7 @@ impl Media {
                     id,
                     RouteEntry {
                         session_id: track.session_id,
+                        user_id: track.user_id,
                         kind,
                         // A stream is muted by itself: muting what a
                         // member says leaves what they share.
@@ -427,6 +442,7 @@ impl Media {
                         },
                         bucket,
                         sequence,
+                        counts,
                     },
                 );
             }
@@ -538,7 +554,10 @@ impl Media {
             return None;
         }
         self.stats.received = self.stats.received.saturating_add(1);
-        self.sequence.count(entry.sequence.observe(header.seq));
+        let arrival = entry.sequence.observe(header.seq);
+        self.sequence.count(arrival);
+        entry.counts.received = entry.counts.received.saturating_add(1);
+        entry.counts.sequence.count(arrival);
         if entry.kind == MixKind::Voice && audible(&header) {
             self.speaking.heard(entry.session_id, now);
         }
@@ -669,6 +688,28 @@ impl Media {
     /// The speaking rows that changed since the last call.
     pub(crate) fn take_spoken(&mut self) -> impl Iterator<Item = (u64, bool)> + '_ {
         self.spoken.drain(..)
+    }
+
+    /// Voice datagrams believed to wait in the transport's send queue.
+    pub(crate) fn datagrams_queued(&self) -> u32 {
+        u32::try_from(self.gate.queued()).unwrap_or(u32::MAX)
+    }
+
+    /// What became of the audio datagrams of each track of the room, by
+    /// track id: for a diagnostics view, which asks only while it is on
+    /// show.
+    pub(crate) fn track_diagnostics(&self) -> Vec<TrackDiagnostics> {
+        self.routes
+            .iter()
+            .map(|(&track_id, entry)| TrackDiagnostics {
+                track_id,
+                user_id: entry.user_id,
+                stream: entry.kind == MixKind::Stream,
+                received: entry.counts.received,
+                lost: entry.counts.sequence.lost,
+                late: entry.counts.sequence.late,
+            })
+            .collect()
     }
 
     /// The diagnostics, when they are due: at most every

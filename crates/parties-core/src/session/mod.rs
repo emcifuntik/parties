@@ -56,6 +56,7 @@ use crate::chat::{
     ChatDiagnostics, ChatError, ChatMessage, HistoryLoad, MessageKey, NewMessage, SearchQuery,
     SearchResults,
 };
+use crate::diagnostics::SessionDiagnostics;
 use crate::engine::SessionId;
 use crate::error::RequestError;
 use crate::pictures::{PictureHash, PictureLookup, PictureStore};
@@ -232,6 +233,14 @@ impl SessionHandle {
     #[must_use]
     pub fn video_diagnostics(&self) -> Arc<VideoDiagnostics> {
         self.reader.video_diagnostics()
+    }
+
+    /// The connection of the session and the counts of the audio tracks
+    /// it receives, as last sampled: only while a diagnostics view is on
+    /// show ([`SessionReader::session_diagnostics`]).
+    #[must_use]
+    pub fn session_diagnostics(&self) -> Arc<SessionDiagnostics> {
+        self.reader.session_diagnostics()
     }
 
     /// Queues a command of the video service. `false` when the session
@@ -887,6 +896,7 @@ pub struct SessionReader {
     diagnostics: watch::Receiver<VoiceDiagnostics>,
     chat_diagnostics: watch::Receiver<ChatDiagnostics>,
     video_diagnostics: watch::Receiver<Arc<VideoDiagnostics>>,
+    session_diagnostics: watch::Receiver<Arc<SessionDiagnostics>>,
 }
 
 impl Clone for SessionReader {
@@ -897,6 +907,7 @@ impl Clone for SessionReader {
             diagnostics: self.diagnostics.clone(),
             chat_diagnostics: self.chat_diagnostics.clone(),
             video_diagnostics: self.video_diagnostics.clone(),
+            session_diagnostics: self.session_diagnostics.clone(),
         }
     }
 }
@@ -914,6 +925,7 @@ impl SessionReader {
         diagnostics: watch::Receiver<VoiceDiagnostics>,
         chat_diagnostics: watch::Receiver<ChatDiagnostics>,
         video_diagnostics: watch::Receiver<Arc<VideoDiagnostics>>,
+        session_diagnostics: watch::Receiver<Arc<SessionDiagnostics>>,
     ) -> Self {
         Self {
             snapshot,
@@ -921,7 +933,29 @@ impl SessionReader {
             diagnostics,
             chat_diagnostics,
             video_diagnostics,
+            session_diagnostics,
         }
+    }
+
+    /// The connection of the session and the counts of the audio tracks
+    /// it receives, as last sampled. They are sampled only while a
+    /// diagnostics view is on show
+    /// ([`DiagnosticsControl::set_on_show`](crate::DiagnosticsControl::set_on_show)),
+    /// at most every
+    /// [`DIAGNOSTICS_INTERVAL`](crate::limits::DIAGNOSTICS_INTERVAL); what
+    /// is read otherwise is from the last time one was, or empty. Like the
+    /// other diagnostics they are not part of the snapshot.
+    #[must_use]
+    pub fn session_diagnostics(&self) -> Arc<SessionDiagnostics> {
+        Arc::clone(&self.session_diagnostics.borrow())
+    }
+
+    /// Waits for a sample of [`Self::session_diagnostics`] newer than the
+    /// last one this reader returned from here. `None` once the session
+    /// has ended.
+    pub async fn session_diagnostics_changed(&mut self) -> Option<Arc<SessionDiagnostics>> {
+        self.session_diagnostics.changed().await.ok()?;
+        Some(Arc::clone(&self.session_diagnostics.borrow_and_update()))
     }
 
     /// The diagnostics of the session's video, as last sampled: the

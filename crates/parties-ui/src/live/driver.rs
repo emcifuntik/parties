@@ -133,12 +133,14 @@ use parties_transport::Refusal;
 use tokio::sync::{Notify, Semaphore, mpsc, watch};
 use tokio::task::JoinHandle;
 
+use super::diagnostics::{DiagnosticsBook, DiagnosticsData, Sample, SessionSample};
 use super::effect::{
     Answer, Ask, ChatAsk, ChatCall, ChatDone, ChatKey, Connected, Effect, Looked, Lookup, Outcome,
     Page, PageKind, PartyRequest, Rows, ShownStream, StreamKey, WantedPreview,
 };
 use super::limits::{
-    AUDIT_PAGE, BAN_PAGE, CODE_PAGE, LOOKUP_STILL, MAX_DEFERRED_COMMANDS, MAX_HELD_PREVIEWS,
+    AUDIT_PAGE, BAN_PAGE, CODE_PAGE, DIAGNOSTICS_SAMPLE_INTERVAL, DIAGNOSTICS_SETTLE,
+    LINK_REPORT_TIMEOUT, LOOKUP_STILL, MAX_DEFERRED_COMMANDS, MAX_HELD_PREVIEWS,
     MAX_PREVIEW_FILE_BYTES, MAX_SHOWN_PICTURES, MAX_UNDRAWN_REMEMBERED, MAX_UPLOAD_PICTURES,
     MEMBER_PAGE, PICTURE_ASK_INTERVAL, PICTURE_POLL, PREVIEW_ASK_INTERVAL, PREVIEW_PICTURES_BYTES,
     QUIET_LOOKS, SLOT_POLL, TYPING_NOTICE_INTERVAL,
@@ -147,10 +149,11 @@ use super::picture;
 use super::preview;
 use super::project::{NoteBasis, note_basis, project, stream_source};
 use super::route::{
-    StreamWish, audio_changed, camera_wish, chat_changed, chat_upkeep, full_screen, join_upkeep,
-    kept_in_view, meter_effect, route, sessions_changed, settings_changed, settle, shown_streams,
-    slider_settings, stats_in_view, stream_upkeep, stream_wish, wanted_chat, wanted_lookup,
-    wanted_previews, watch_effect, watch_steps, write_through,
+    DiagnosticsWish, StreamWish, audio_changed, camera_wish, chat_changed, chat_upkeep,
+    diagnostics_in_view, full_screen, join_upkeep, kept_in_view, meter_effect, route,
+    sessions_changed, settings_changed, settle, shown_streams, slider_settings, stats_in_view,
+    stream_upkeep, stream_wish, wanted_chat, wanted_lookup, wanted_previews, watch_effect,
+    watch_steps, write_through,
 };
 use super::source::{
     AudioData, ClientData, Pictures, Previews, SessionKey, SessionRead, SessionSource, Sources,
@@ -243,6 +246,9 @@ pub(super) enum Input {
     /// turn reads it, under the lock of the core, as it reads the
     /// sessions.
     Reach,
+    /// The diagnostics were sampled, or left the show: what they are
+    /// projected from now.
+    Diagnostics(Arc<DiagnosticsData>),
     /// Nothing but a new projection.
     Refresh,
 }
@@ -453,6 +459,20 @@ pub(super) struct Shared {
     /// Whether what the engine keeps on disk is on show (the Storage
     /// page): a change of it starts a turn only then.
     kept_shown: AtomicBool,
+    /// Which of the diagnostics are on show: the engine is sampled for
+    /// them once a second while any is, and not at all otherwise. The
+    /// latest wish wins.
+    diagnostics_wanted: watch::Sender<DiagnosticsWish>,
+    /// The samples of the diagnostics and the values of the last minute:
+    /// emptied when the diagnostics leave the show.
+    diagnostics: Mutex<DiagnosticsBook>,
+    /// How many samples of the diagnostics were taken since the core
+    /// started: it stands still while none is on show.
+    diagnostics_samples: AtomicU64,
+    /// How many pictures of each stream on show the window has drawn
+    /// since the stream came on show: at most as many rows as streams are
+    /// drawn at once.
+    shown_counts: Mutex<BTreeMap<StreamKey, u64>>,
     /// When the freezes of the watched streams were counted.
     freezes: Mutex<FreezeBook>,
     /// What the notes of each session's shares were last made from (a
@@ -543,6 +563,10 @@ impl Shared {
             streams_shown: watch::Sender::new(Vec::new()),
             stats_shown: AtomicBool::new(false),
             kept_shown: AtomicBool::new(false),
+            diagnostics_wanted: watch::Sender::new(DiagnosticsWish::default()),
+            diagnostics: Mutex::default(),
+            diagnostics_samples: AtomicU64::new(0),
+            shown_counts: Mutex::default(),
             freezes: Mutex::default(),
             held: Mutex::default(),
             undecodable: Mutex::default(),
@@ -667,15 +691,7 @@ impl Shared {
         let asked = match input {
             Input::Command(command) => route(&mut core.view, &core.sources, command, now_ms),
             Input::Outcome(outcome) => settle(&mut core.view, &core.sources, outcome, now_ms),
-            Input::Sessions => match self.read_sessions() {
-                Some(sessions) => {
-                    let before = core::mem::replace(&mut core.sources.sessions, sessions);
-                    let effects = sessions_changed(&mut core.view, &before, &core.sources, now_ms);
-                    chat_changed(&mut core.view, &before, &core.sources, now_ms);
-                    effects
-                }
-                None => Vec::new(),
-            },
+            Input::Sessions => self.take_sessions(core, now_ms),
             Input::Rows {
                 seq,
                 rows,
@@ -741,6 +757,12 @@ impl Shared {
                     core.sources.reach = reach_of(&engine.queries().state());
                 }
                 Vec::new()
+            }
+            Input::Diagnostics(data) => {
+                core.sources.diagnostics = data;
+                // The sample is of now, and so is what else the window
+                // says of the sessions with it.
+                self.take_sessions(core, now_ms)
             }
             Input::Refresh => Vec::new(),
         };
@@ -833,6 +855,14 @@ impl Shared {
         } else if !stats {
             self.stats_shown.store(false, Ordering::Release);
         }
+        // The diagnostics are sampled while a card or the overlay is on
+        // show, and not at all otherwise.
+        let wish = diagnostics_in_view(&core.view, &core.sources);
+        self.diagnostics_wanted.send_if_modified(|shown| {
+            let changed = *shown != wish;
+            *shown = wish;
+            changed
+        });
         // The input meter follows its page: on while the page is in view,
         // off when it is left.
         if let Some(effect) = meter_effect(core.meter, &core.view) {
@@ -907,6 +937,18 @@ impl Shared {
         if let Some(wake) = &self.options.wake {
             wake();
         }
+    }
+
+    /// Reads the sessions of the engine into the sources of a turn, and
+    /// says what their change asks for.
+    fn take_sessions(&self, core: &mut Core, now_ms: i64) -> Vec<Effect> {
+        let Some(sessions) = self.read_sessions() else {
+            return Vec::new();
+        };
+        let before = core::mem::replace(&mut core.sources.sessions, sessions);
+        let effects = sessions_changed(&mut core.view, &before, &core.sources, now_ms);
+        chat_changed(&mut core.view, &before, &core.sources, now_ms);
+        effects
     }
 
     /// When the next notice leaves, as a wait from now.
@@ -1073,6 +1115,81 @@ impl Shared {
                 wake();
             }
         }
+    }
+
+    /// How many samples of the diagnostics were taken since the core
+    /// started.
+    pub(super) fn diagnostics_samples(&self) -> u64 {
+        self.diagnostics_samples.load(Ordering::Acquire)
+    }
+
+    /// One sample of the diagnostics: everything the engine says right
+    /// now, and what the minute before it makes of it. `audio` is the
+    /// handle the sampler keeps: making one wakes the audio thread.
+    ///
+    /// The server is asked how it sees the connection only for the
+    /// overlay, which is what shows it, and only of the session the
+    /// overlay is about; it is given [`LINK_REPORT_TIMEOUT`].
+    async fn sample_diagnostics(
+        &self,
+        audio: &parties_core::AudioControl,
+        wish: DiagnosticsWish,
+    ) -> DiagnosticsData {
+        let Some(engine) = self.engine() else {
+            return DiagnosticsData::default();
+        };
+        let playout = audio.playout();
+        // The session the overlay is about: the one whose room is played,
+        // else the party in front.
+        let front = {
+            let core = lock(&self.core);
+            core.view
+                .front
+                .and_then(|party| core.sources.session_of(party))
+                .map(|session| session.key.0)
+        };
+        let asked = wish
+            .overlay
+            .then(|| playout.session.map(|id| id.get()).or(front))
+            .flatten();
+        let shown = lock(&self.shown_counts).clone();
+        let mut sessions = Vec::new();
+        for id in engine.sessions() {
+            let Some(session) = engine.session(id) else {
+                continue;
+            };
+            let connected = session.state().connection.is_connected();
+            let report = if asked == Some(id.get()) && connected {
+                tokio::time::timeout(LINK_REPORT_TIMEOUT, engine.request(id, v2::LinkReport {}))
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+            } else {
+                None
+            };
+            sessions.push(SessionSample {
+                key: id.get(),
+                link: session.session_diagnostics(),
+                voice: session.voice_diagnostics(),
+                video: session.video_diagnostics(),
+                report,
+                shown: shown
+                    .iter()
+                    .filter(|(stream, _)| stream.session.0 == id.get())
+                    .map(|(stream, drawn)| (stream.track, *drawn))
+                    .collect(),
+            });
+        }
+        let sample = Sample {
+            at: self.started.elapsed(),
+            sessions,
+            played: playout.session.map(|id| id.get()),
+            playout,
+            levels: audio.levels(),
+            memory: engine.diagnostics().process_memory(),
+        };
+        self.diagnostics_samples.fetch_add(1, Ordering::AcqRel);
+        lock(&self.diagnostics).record(sample)
     }
 
     /// What became of the pictures of the streams on show so far.
@@ -2972,6 +3089,11 @@ pub(super) async fn keep_pictures(shared: Arc<Shared>, model: ShellModel) {
             wanted.contains(&entry.stream) && Some(entry.round) == round(&entry.stream)
         });
         let mut changed = drawn.len() != before;
+        if changed {
+            // The count of a stream leaves with its surface.
+            lock(&shared.shown_counts)
+                .retain(|stream, _| drawn.iter().any(|entry| entry.stream.stream == *stream));
+        }
         // A stream that came gets one once the engine has its pictures.
         for stream in &wanted {
             if drawn.iter().any(|entry| entry.stream == *stream) {
@@ -2993,11 +3115,17 @@ pub(super) async fn keep_pictures(shared: Arc<Shared>, model: ShellModel) {
                 Look::Drawn => {
                     entry.quiet = 0;
                     shared.pictures_copied.fetch_add(1, Ordering::Relaxed);
+                    *lock(&shared.shown_counts)
+                        .entry(entry.stream.stream)
+                        .or_default() += 1;
                 }
                 Look::Remade => {
                     entry.quiet = 0;
                     changed = true;
                     shared.pictures_copied.fetch_add(1, Ordering::Relaxed);
+                    *lock(&shared.shown_counts)
+                        .entry(entry.stream.stream)
+                        .or_default() += 1;
                 }
                 Look::Undrawable { first } => {
                     entry.quiet = 0;
@@ -3082,6 +3210,73 @@ pub(super) async fn keep_pictures(shared: Arc<Shared>, model: ShellModel) {
     }
     // The pictures leave the window with the core.
     shared.show_surfaces(&model, Vec::new());
+}
+
+/// Samples the engine for the diagnostics while a card or the overlay is
+/// on show: once every [`DIAGNOSTICS_SAMPLE_INTERVAL`], each sample one
+/// turn. While nothing of the diagnostics is on show this task waits for
+/// the wish to change and does nothing else, and the engine is told that
+/// nobody looks, so that it samples nothing for them either.
+pub(super) async fn keep_diagnostics(shared: Arc<Shared>, model: ShellModel) {
+    let Some(engine) = shared.engine() else {
+        return;
+    };
+    // One handle for all samples: making one wakes the audio thread.
+    let audio = engine.audio();
+    let control = engine.diagnostics();
+    drop(engine);
+    let mut wanted = shared.diagnostics_wanted.subscribe();
+    let mut stopped = shared.stopped();
+    // When the next sample is due; `None` while nothing is on show.
+    let mut due: Option<tokio::time::Instant> = None;
+    loop {
+        if *stopped.borrow() {
+            break;
+        }
+        let wish = *wanted.borrow_and_update();
+        match (wish.any(), due) {
+            (true, None) => {
+                // The engine samples for a view from now on; the first
+                // sample is taken once it has.
+                control.set_on_show(true);
+                due = Some(tokio::time::Instant::now() + DIAGNOSTICS_SETTLE);
+            }
+            (false, Some(_)) => {
+                control.set_on_show(false);
+                due = None;
+                // What was sampled is nothing to come back to.
+                lock(&shared.diagnostics).clear();
+                shared.background(&model, Input::Diagnostics(Arc::default()));
+            }
+            _ => {}
+        }
+        if let Some(at) = due
+            && tokio::time::Instant::now() >= at
+        {
+            let data = shared.sample_diagnostics(&audio, wish).await;
+            due = Some(
+                at.max(tokio::time::Instant::now() - DIAGNOSTICS_SAMPLE_INTERVAL / 2)
+                    + DIAGNOSTICS_SAMPLE_INTERVAL,
+            );
+            // The wish may have gone while the server was asked: a sample
+            // of something that left the show is not shown.
+            if wanted.borrow().any() {
+                shared.background(&model, Input::Diagnostics(Arc::new(data)));
+            }
+            continue;
+        }
+        tokio::select! {
+            _ = stopped.changed() => break,
+            changed = wanted.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+            }
+            () = tokio::time::sleep_until(due.unwrap_or_else(tokio::time::Instant::now)), if due.is_some() => {}
+        }
+    }
+    // The engine is not left sampling for a window that is gone.
+    control.set_on_show(false);
 }
 
 /// Follows the audio of the engine: its state through a turn, its level

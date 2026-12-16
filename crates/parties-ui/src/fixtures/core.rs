@@ -101,6 +101,7 @@ impl FixtureCore {
                     view.diagnostics_open = open;
                 }
             }
+            Command::SetShareDiagnostics(source) => super::diagnostics::set_share(state, source),
             Command::SetStreamMuted(muted) => {
                 if let Some(view) = &mut state.stream_view {
                     view.muted = muted && view.has_sound;
@@ -521,6 +522,9 @@ impl FixtureCore {
                 self.admin.refresh_card(state);
             }
         }
+        // The diagnostics follow what is open now: the card of the stream
+        // with its button, the overlay with its switch.
+        super::diagnostics::sync(state);
     }
 
     fn select_channel(&mut self, state: &mut ShellState, channel: ChannelId) {

@@ -499,6 +499,10 @@ impl Control {
                     // One table for every worker this service makes: the
                     // video reads which moment of a stream is heard.
                     stream_clocks: self.inner.sound.clocks(),
+                    // And one table for what the jitter buffers did, which
+                    // a worker fills only while a diagnostics view is on
+                    // show.
+                    diagnostics: Arc::clone(&self.inner.diagnostics),
                     // The session stamps the track the server assigned;
                     // the echo canceller is the one of `parties-audio`.
                     ..WorkerConfig::new(TrackId(0))

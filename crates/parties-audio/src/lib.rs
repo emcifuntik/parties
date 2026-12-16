@@ -33,6 +33,7 @@
 //! | [`device`] | device handling in `audio_engine.cpp` | Devices behind a trait: `cpal`, a null and a loopback device, selection, switching |
 //! | [`worker`] | (the device callbacks did it) | The audio worker that drives the chains from the devices |
 //! | [`stream_clock`] | | Which moment of each watched stream is heard right now: what its pictures are timed by |
+//! | [`diagnostics`] | | What the jitter buffers did, per source, copied for a diagnostics view while somebody looks |
 //! | [`clock`] | | The monotonic clock the worker on its thread is stepped with |
 //! | [`system_capture`] | `client/src/windows/stream_audio_capture.cpp` | The sound of the system, or of one process tree, for a shared screen or window: WASAPI process loopback |
 //!
@@ -183,6 +184,7 @@ pub mod codec;
 pub mod constants;
 pub mod denoise;
 pub mod device;
+pub mod diagnostics;
 pub mod echo;
 pub mod gain;
 pub mod gate;

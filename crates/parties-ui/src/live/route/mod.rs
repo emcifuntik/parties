@@ -31,8 +31,9 @@ pub use self::settle::{sessions_changed, settle};
 pub(super) use self::video::camera_on_show;
 pub(super) use self::video::heard;
 pub use self::video::{
-    StreamWish, camera_wish, full_screen, settings_changed, shown_streams, stats_in_view,
-    stream_on_show, stream_upkeep, stream_wish, wanted_stream, watch_steps,
+    DiagnosticsWish, StreamWish, camera_wish, diagnostics_in_view, full_screen, settings_changed,
+    shown_streams, stats_in_view, stream_on_show, stream_upkeep, stream_wish, wanted_stream,
+    watch_steps,
 };
 use super::effect::{Ask, ClaimSecret, Effect, JoinTarget, Page, PartyRequest, Then};
 use super::lists;
@@ -1609,6 +1610,7 @@ pub fn route(
         | Command::CloseCameraMenu
         | Command::WatchStream(..)
         | Command::SetStreamDiagnostics(_)
+        | Command::SetShareDiagnostics(_)
         | Command::SetStreamMuted(_)
         | Command::SetStreamFullscreen(_)
         | Command::PopOutStream

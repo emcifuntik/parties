@@ -104,6 +104,9 @@ pub struct VideoPlayoutClock {
     /// `None` until the first frame with a capture time.
     capture: Option<CaptureClock>,
     delay_us: i64,
+    /// The jitter of the window as of the last frame: the percentile of
+    /// `transit - base` the delay follows.
+    jitter_us: i64,
     /// The arrival of the last frame with a capture time. `None`: none yet.
     last_update_us: Option<i64>,
     samples: VecDeque<Sample>,
@@ -127,6 +130,7 @@ impl VideoPlayoutClock {
             cfg,
             capture: None,
             delay_us: 0,
+            jitter_us: 0,
             last_update_us: None,
             samples: VecDeque::new(),
             excess: Vec::new(),
@@ -185,7 +189,8 @@ impl VideoPlayoutClock {
                 .map(|sample| sample.transit_us.saturating_sub(base)),
         );
         let max_delay = i64::from(self.cfg.max_delay_ms) * 1000;
-        let target = self.percentile_of_excess().min(max_delay);
+        self.jitter_us = self.percentile_of_excess();
+        let target = self.jitter_us.min(max_delay);
 
         // Up at once (a late frame now would stall), down slowly (a quiet
         // spell must not take the cushion away right before the next
@@ -214,10 +219,21 @@ impl VideoPlayoutClock {
         self.delay_us
     }
 
+    /// The jitter of the last [`window_ms`](VideoPlayoutConfig::window_ms)
+    /// in microseconds, as of the last frame: the percentile of how much
+    /// longer than the fastest one a frame took. The delay goes up to it at
+    /// once and comes down to it slowly, and never exceeds
+    /// [`max_delay_ms`](VideoPlayoutConfig::max_delay_ms); this does.
+    #[must_use]
+    pub const fn jitter_us(&self) -> i64 {
+        self.jitter_us
+    }
+
     /// Forgets every frame: the track restarted. The settings stay.
     pub fn reset(&mut self) {
         self.capture = None;
         self.delay_us = 0;
+        self.jitter_us = 0;
         self.last_update_us = None;
         self.samples.clear();
         self.excess.clear();
@@ -236,5 +252,45 @@ impl VideoPlayoutClock {
         let k = ((self.cfg.percentile * last as f64) as usize).min(last);
         let (_, kth, _) = self.excess.select_nth_unstable(k);
         *kth
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_jitter_is_what_the_delay_follows_and_is_not_capped() {
+        let mut clock = VideoPlayoutClock::default();
+        assert_eq!(clock.jitter_us(), 0);
+        // Sixty frames a second that all take the same time: no jitter.
+        let mut now = 0_i64;
+        for frame in 0..120_u32 {
+            clock.playout_time(Some(frame * 16), now);
+            now += 16_000;
+        }
+        assert_eq!(clock.jitter_us(), 0);
+        assert_eq!(clock.delay_us(), 0);
+        // One frame in ten arrives 40 ms late: the percentile sees it, and
+        // the delay goes up to it at once.
+        for frame in 120..240_u32 {
+            let late = if frame % 10 == 0 { 40_000 } else { 0 };
+            clock.playout_time(Some(frame * 16), now + late);
+            now += 16_000;
+        }
+        assert_eq!(clock.jitter_us(), 40_000);
+        assert_eq!(clock.delay_us(), 40_000);
+        // A frame that takes longer than the delay may be: the jitter says
+        // how long, the delay stays at its bound.
+        let max = i64::from(PLAYOUT_MAX_DELAY_MS) * 1000;
+        for frame in 240..360_u32 {
+            let late = if frame % 4 == 0 { 2 * max } else { 0 };
+            clock.playout_time(Some(frame * 16), now + late);
+            now += 16_000;
+        }
+        assert_eq!(clock.jitter_us(), 2 * max);
+        assert_eq!(clock.delay_us(), max);
+        clock.reset();
+        assert_eq!(clock.jitter_us(), 0);
     }
 }

@@ -66,12 +66,13 @@ use super::transfers::Transfers;
 use super::video::{SessionVideo, codec_set};
 use super::{Command, Reply};
 use crate::chat::{ChatDiagnostics, MessageKey};
+use crate::diagnostics::{LinkDiagnostics, SessionDiagnostics};
 use crate::engine::{EngineState, SessionId, Shared};
 use crate::error::RequestError;
 use crate::limits::{
-    CODEC_ANNOUNCE_RETRY, CONTROL_END_GRACE, DATAGRAM_READ_BATCH, LEAVE_TIMEOUT, MAX_BULK_STREAMS,
-    MAX_IN_FLIGHT_REQUESTS, MAX_QUEUED_BULK_REQUESTS, MAX_REQUEST_OUTBOX_BYTES, SPEAKING_TICK,
-    TRANSFER_PROGRESS_INTERVAL, VIDEO_TICK,
+    CODEC_ANNOUNCE_RETRY, CONTROL_END_GRACE, DATAGRAM_READ_BATCH, DIAGNOSTICS_INTERVAL,
+    LEAVE_TIMEOUT, MAX_BULK_STREAMS, MAX_IN_FLIGHT_REQUESTS, MAX_QUEUED_BULK_REQUESTS,
+    MAX_REQUEST_OUTBOX_BYTES, SPEAKING_TICK, TRANSFER_PROGRESS_INTERVAL, VIDEO_TICK,
 };
 use crate::reconnect::{Reconnect, Step, Verdict, verdict_of_loss};
 use crate::state::{
@@ -459,6 +460,10 @@ pub(crate) struct SessionTask {
     /// The shares of the session and the streams it watches.
     pub(super) video: SessionVideo,
     pub(super) video_diagnostics: watch::Sender<Arc<VideoDiagnostics>>,
+    /// Whether a diagnostics view is on show: the connection is sampled
+    /// only then.
+    diagnostics_wanted: watch::Receiver<bool>,
+    session_diagnostics: watch::Sender<Arc<SessionDiagnostics>>,
 }
 
 /// Where a session task publishes: the sending ends of what a
@@ -474,6 +479,9 @@ pub(crate) struct Outputs {
     pub chat_diagnostics: watch::Sender<ChatDiagnostics>,
     /// The diagnostics of the video.
     pub video_diagnostics: watch::Sender<Arc<VideoDiagnostics>>,
+    /// The connection and the counts of the tracks, for a diagnostics
+    /// view.
+    pub session_diagnostics: watch::Sender<Arc<SessionDiagnostics>>,
 }
 
 impl SessionTask {
@@ -490,8 +498,10 @@ impl SessionTask {
             diagnostics,
             chat_diagnostics,
             video_diagnostics,
+            session_diagnostics,
         } = outputs;
         let shutdown = shared.shutdown();
+        let diagnostics_wanted = shared.diagnostics_wanted();
         let reconnect = Reconnect::new(shared.config.reconnect, Duration::ZERO);
         let media = Media::new(id, shared.config.transport.profile.datagram_send_buffer);
         let engine = shared.engine_state();
@@ -526,6 +536,8 @@ impl SessionTask {
             inline: InlineJobs::new(),
             video: SessionVideo::new(),
             video_diagnostics,
+            diagnostics_wanted,
+            session_diagnostics,
         }
     }
 
@@ -856,6 +868,10 @@ impl SessionTask {
         // The video of this connection: its frame streams are accepted.
         let mut video_ticker = interval(VIDEO_TICK);
         video_ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        // The connection as a diagnostics view shows it: read only while
+        // one is on show.
+        let mut link_ticker = interval(DIAGNOSTICS_INTERVAL);
+        link_ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
         self.video_connected(&live.connection);
         self.video_sync(true);
         self.pump(Some(&mut live));
@@ -1046,6 +1062,18 @@ impl SessionTask {
                 // A probe found a hardware decoder, or one was withdrawn:
                 // the room is told below.
                 Ok(()) = self.offered.changed() => {}
+                // A diagnostics view is on show: it reads the connection.
+                _ = link_ticker.tick(), if *self.diagnostics_wanted.borrow() => {
+                    self.sample_link(Some(&live.connection));
+                }
+                // One came on show, or the last one left: the tick above
+                // follows, and the first sample does not wait for it.
+                Ok(()) = self.diagnostics_wanted.changed() => {
+                    if *self.diagnostics_wanted.borrow_and_update() {
+                        link_ticker.reset();
+                        self.sample_link(Some(&live.connection));
+                    }
+                }
             }
             self.sync_media(&mut live);
             self.video_sync(true);
@@ -1103,6 +1131,11 @@ impl SessionTask {
         self.apply_spoken();
         if let Some(sample) = self.media.diagnostics(None, &shared.audio, true) {
             self.report(sample);
+        }
+        // A diagnostics view that is on show says that the connection is
+        // gone; otherwise the next one finds out when it samples.
+        if *self.diagnostics_wanted.borrow() {
+            self.sample_link(None);
         }
         self.publish();
         self.video_answer();
@@ -1174,6 +1207,27 @@ impl SessionTask {
                 speaking,
             });
         }
+    }
+
+    /// Samples what a diagnostics view shows of the session beyond its
+    /// voice and its video: the statistics of the connection, and what
+    /// became of the audio of each track of the room. Called only while
+    /// such a view is on show ([`crate::diagnostics`]).
+    fn sample_link(&self, connection: Option<&Connection>) {
+        let link = connection.map(|connection| LinkDiagnostics {
+            remote: connection.remote_address(),
+            stats: connection.stats(),
+            datagrams_queued: self.media.datagrams_queued(),
+            datagram_space: connection.datagram_send_buffer_space(),
+        });
+        let tracks = self.media.track_diagnostics();
+        self.session_diagnostics.send_modify(|current| {
+            *current = Arc::new(SessionDiagnostics {
+                samples: current.samples.saturating_add(1),
+                link,
+                tracks,
+            });
+        });
     }
 
     /// Publishes a sample of the diagnostics, when it differs from the

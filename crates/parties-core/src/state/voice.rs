@@ -11,11 +11,13 @@ use core::time::Duration;
 /// [`DIAGNOSTICS_INTERVAL`](crate::limits::DIAGNOSTICS_INTERVAL), and only
 /// while the session is in a voice room.
 ///
-/// What is not here, because the crates below do not say it: how many
-/// packets wait in the jitter buffers, and how many of the packets that
-/// arrived were too late to be played or had to be concealed. The audio
-/// worker of `parties-audio` counts those and keeps the counts to its own
-/// thread.
+/// What is not here: how many packets wait in the jitter buffers, and how
+/// many of the packets that arrived were too late to be played or had to
+/// be concealed. The audio worker of `parties-audio` counts those per
+/// source and copies them out while a diagnostics view is on show
+/// ([`AudioControl::playout`](crate::AudioControl::playout)); what became
+/// of the datagrams of each track on the way is in
+/// [`SessionDiagnostics`](crate::SessionDiagnostics), sampled then too.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct VoiceDiagnostics {
     /// The round-trip time of the connection, as the transport estimates

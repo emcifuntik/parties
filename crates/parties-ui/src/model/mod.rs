@@ -7,6 +7,7 @@
 mod account;
 mod camera;
 mod chat;
+mod diagnostics;
 mod home;
 mod hotkeys;
 mod inset;
@@ -33,6 +34,10 @@ pub use self::{
         MentionQuery, MentionRow, MentionTarget, Message, MessageSummary, Reaction, ReactionKind,
         ReplyDraft, ReplyReference, SystemLine, SystemPart, Transfer, Upload, mention_order,
         name_matches,
+    },
+    diagnostics::{
+        Diagnostics, FreezeKind, FreezeLine, GRAPH_FULL, GRAPH_SAMPLES, Graph, Health, Overlay,
+        Reading, ReadingGroup, ShareCard, SpeakerRow, StreamCard, StreamLine, UNKNOWN,
     },
     home::{
         Home, IdentityCard, JoinDialog, JoinServer, KeyStorage, PartyCard, PartyLink, RoomPreview,
@@ -197,6 +202,10 @@ pub struct ShellState {
     /// The list that is open under its field, if any. Never together with
     /// a menu.
     pub open_list: Option<OpenList>,
+    /// The diagnostics that are on show: the card of the watched stream,
+    /// the card of a share of the user, the overlay. Each is there only
+    /// while it is shown.
+    pub diagnostics: Diagnostics,
 }
 
 // --- Title bar ---

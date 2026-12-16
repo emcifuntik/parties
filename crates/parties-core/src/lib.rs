@@ -27,6 +27,7 @@
 //! | [`audio`] | 08, 2 and 4 | [`AudioControl`], which is [`Engine::audio`]: devices, settings, push-to-talk, members' volumes, the input meter. [`AudioHost`]: where the devices come from |
 //! | [`video`] | 08, 2 and 5; 03, 6.3 | [`VideoControl`], which is [`Engine::video`]: what can be shared, sharing and watching, the picture slots ([`VideoFrames`]). [`VideoHost`]: where sources and codecs come from. The pure parts: the state machine of a share, the subscriptions, the routing of frames |
 //! | `voice` (private) | 03, 6; 08, 2 | The decisions of the voice path as pure logic: the owner of the microphone, the gating table, speaking with hysteresis, the datagram backlog gate, loss and order |
+//! | [`diagnostics`] | 08, 6.4 and 9 | [`DiagnosticsControl`], which is [`Engine::diagnostics`]: what is sampled only while a diagnostics view is on show. [`SessionDiagnostics`]: the connection of a session and the counts of its audio tracks |
 //! | [`request`] | 03, 5.1, 5.4 and 7 | [`Request`] and [`BulkRequest`]: every request of the protocol with its typed result |
 //! | [`query`] | 03, 8; 04, 2 | [`QueryControl`], which is [`Engine::queries`]: how the saved parties are that the engine is not connected to, while somebody looks at them ([`QueryState`], [`Reach`]), and one-off queries for an address the user named ([`Lookups`]). [`QueryPolicy`]: its times |
 //! | [`reconnect`] | 08, 2; 03, 10 | [`Reconnect`]: backoff and flap guard as a pure state machine, keyed off close codes |
@@ -137,7 +138,11 @@
 //!   ([`SessionState::speaking`], [`Change::Speaking`]), the input meter
 //!   ([`AudioControl::levels`]), the devices and what is wrong with them
 //!   ([`AudioState`]), and per session the round-trip time and what became
-//!   of its datagrams ([`SessionReader::voice_diagnostics`]).
+//!   of its datagrams ([`SessionReader::voice_diagnostics`]). While a
+//!   diagnostics view is on show ([`Engine::diagnostics`]), also the
+//!   connection of each session and the counts of each track it receives
+//!   ([`SessionReader::session_diagnostics`]), and what the jitter buffer
+//!   of each track did ([`AudioControl::playout`]).
 //! - **Mute and deafen** take effect at once and are the user's: the
 //!   server is told, and a refusal puts them back
 //!   ([`SessionHandle::set_muted`]). A reconnect returns to the room with
@@ -345,8 +350,10 @@
 //!   ([`VideoHost::system`]) shared a real screen and decoded it for a
 //!   viewer with NVDEC; its cameras have not run. A bound on
 //!   hardware decoders per device class. Thumbnails for the picker.
-//!   Keeping the share settings between runs. Classifying freezes by
-//!   cause: the statistics say that a stream froze, not why.
+//!   Keeping the share settings between runs. A freeze is said with what
+//!   it was (the sender, the network, lost frames, the decoder:
+//!   `parties_video::freeze`); a stall of the window that draws the
+//!   pictures is not seen by the engine.
 //! - Of audio: sending auxiliary audio (music, a sound board); received
 //!   auxiliary tracks are played, at the output volume. Cues (the sounds
 //!   of joining, leaving, muting). Per-member compression. The
@@ -355,9 +362,11 @@
 //!   and automatic gain are there ([`AudioSettings`]) and were never heard
 //!   on real devices: the listening test of decision D-16 is still to be
 //!   done.
-//! - Of the diagnostics: the depth of the jitter buffers and what they
-//!   concealed. `parties-audio` counts both on its worker's thread and
-//!   does not publish them.
+//! - Of the diagnostics: the memory of the process, which the platform
+//!   is asked for ([`PlatformServices::process_memory`]) and no platform
+//!   says yet. What the echo canceller and the automatic gain do while
+//!   they run (the delay found, the gain applied): `parties-audio` knows
+//!   both on its worker's thread and publishes neither.
 //! - Keeping the volumes of members and the local mutes: the client
 //!   database has no row for them yet, so a caller sets them after it
 //!   connects.
@@ -402,6 +411,7 @@ pub mod audio;
 pub mod cache;
 pub mod chat;
 pub mod connect;
+pub mod diagnostics;
 pub mod engine;
 pub mod error;
 pub mod limits;
@@ -427,7 +437,7 @@ static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisable
 pub use audio::{
     AudioControl, AudioError, AudioFault, AudioHost, AudioHostFactory, AudioLevels, AudioSettings,
     AudioState, DeviceChoice, DeviceError, DeviceId, DeviceInfo, DeviceProblem, DeviceState,
-    InputMode, UserAudio,
+    InputMode, PlayedSource, Playout, UserAudio,
 };
 pub use cache::{CacheControl, CacheCounters, CacheUsage};
 pub use chat::{
@@ -435,6 +445,7 @@ pub use chat::{
     NewMessage, SearchQuery, SearchResults,
 };
 pub use connect::{Connect, ServerRef, TrustPrompt};
+pub use diagnostics::{DiagnosticsControl, LinkDiagnostics, SessionDiagnostics, TrackDiagnostics};
 pub use engine::{Engine, EngineConfig, EngineState, SessionId, SessionSummary, StateReader};
 pub use error::{ConnectError, EngineError, KeyChange, RequestError};
 /// The local token of a running server, for

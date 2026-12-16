@@ -118,6 +118,7 @@ use parties_proto::media::{KeyframeReason, KeyframeRequest, VideoFrameHeader};
 use crate::clock::{now_us, sleep_until_us, wire_ms};
 use crate::codecs::Codecs;
 use crate::display::{DisplayFrame, LatestFrame, PictureQueue};
+use crate::freeze::{Freeze, FreezeClassifier};
 use crate::limits::{
     DECODE_BACKLOG_WARNING_FRAMES, DECODE_QUEUE_MAX_FRAMES, FREEZE_US, MAX_FPS,
     RECEIVE_EVENT_QUEUE, ROUTER_POLL_STEP, ROUTER_TICK_US, SOUND_DECODE_MARGIN_US,
@@ -287,6 +288,13 @@ impl Timing {
     fn playout_delay_us(&self) -> i64 {
         self.playout.as_ref().map_or(0, VideoPlayoutClock::delay_us)
     }
+
+    /// The jitter the playout clock measured, in microseconds.
+    fn jitter_us(&self) -> i64 {
+        self.playout
+            .as_ref()
+            .map_or(0, VideoPlayoutClock::jitter_us)
+    }
 }
 
 /// The decode queue and what guards it, shared by both threads.
@@ -364,6 +372,10 @@ struct ReceiveShared {
     decode_lead_us: AtomicI64,
     router_part: Mutex<RouterPart>,
     decode_part: Mutex<DecodePart>,
+    /// What each freeze was: fed by the router thread with the frames it
+    /// hands to the decoder and by the decode thread with the pictures it
+    /// shows. Held for a few comparisons, and never with another lock.
+    freeze: Mutex<FreezeClassifier>,
 }
 
 /// A clonable handle that feeds a receive pipeline: what the transport
@@ -445,6 +457,7 @@ impl ReceiveInput {
         let router = lock(&self.shared.router_part);
         let decode = lock(&self.shared.decode_part);
         let mut drops = lock(&self.shared.decode).drops;
+        let freeze = *lock(&self.shared.freeze);
         drops.add_n(
             ReceiveDrop::EventQueueFull,
             self.shared.events_dropped.load(Ordering::Acquire),
@@ -478,6 +491,9 @@ impl ReceiveInput {
                 let last = self.shared.last_shown_us.load(Ordering::Acquire);
                 last != NOTHING_SHOWN && now.saturating_sub(last) >= FREEZE_US
             },
+            frozen_for_us: freeze.stalled_us(now),
+            frames_lost: freeze.frames_lost(),
+            freeze_log: freeze.log(),
             sound: SoundSyncStats {
                 // The offset is of pictures that had a sound to keep time
                 // with: it says nothing once they have none.
@@ -534,6 +550,7 @@ impl ReceivePipeline {
                 hardware_disabled: config.hardware == HardwareDecode::Disabled,
                 ..DecodePart::default()
             }),
+            freeze: Mutex::new(FreezeClassifier::new()),
         });
 
         let decode_shared = Arc::clone(&shared);
@@ -752,6 +769,7 @@ fn router_loop(
             part.router = router.stats(track);
             // The router does not run the playout clock here.
             part.router.playout_delay_us = timing.playout_delay_us();
+            part.router.jitter_us = timing.jitter_us();
             part.sound = SoundSyncStats {
                 following: timing.sync.following(),
                 hold_us: timing.sync.hold_us(),
@@ -795,6 +813,20 @@ fn router_loop(
     router.close(track);
 }
 
+/// Writes a freeze that was just recorded to the log, as 1.x did: what
+/// it was stays readable after the stream is closed.
+fn log_freeze(track: TrackId, frozen: Option<Freeze>) {
+    if let Some(freeze) = frozen {
+        tracing::info!(
+            track = track.0,
+            ms = freeze.duration_us / 1000,
+            cause = ?freeze.cause,
+            frames_lost = freeze.frames_lost,
+            "a stream froze"
+        );
+    }
+}
+
 /// Acts on what the router and the clocks decided: the frames whose time
 /// has come to the decode queue through the gate, keyframe requests to the
 /// wire. Returns whether a keyframe reached the gate.
@@ -810,6 +842,17 @@ fn act(
     let mut discontinuity = false;
     let mut keyframe_seen = false;
     if !ready.is_empty() {
+        let frozen = {
+            // What the decoder is handed, and when: the gaps between
+            // these say what a freeze was.
+            let mut freeze = lock(&shared.freeze);
+            let before = freeze.recorded();
+            for held in ready.iter() {
+                freeze.on_delivered(held.header.frame_seq, held.header.capture_ts_ms, now);
+            }
+            freeze.recorded_since(before)
+        };
+        log_freeze(track, frozen);
         let mut state = lock(&shared.decode);
         for Held {
             header,
@@ -1320,6 +1363,13 @@ impl DecodeCore {
             .cast_signed();
         self.latency.add(now, i64::from(age_ms) * 1000);
         self.freezes.on_picture(now);
+        let frozen = {
+            let mut freeze = lock(&shared.freeze);
+            let before = freeze.recorded();
+            freeze.on_presented(now);
+            freeze.recorded_since(before)
+        };
+        log_freeze(self.track, frozen);
         shared.last_shown_us.store(now, Ordering::Release);
         let frame = Arc::new(DisplayFrame {
             track: self.track,

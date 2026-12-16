@@ -580,6 +580,8 @@ pub(super) fn route(
                 return Vec::new();
             }
             view.center = CenterView::Room;
+            // The stream takes the place of the tiles the card lay over.
+            view.share_diagnostics = None;
             if view.stream.map(|shown| (shown.owner, shown.kind)) != Some((owner, kind)) {
                 // Another stream comes on show as the one before was: in
                 // the window, on the whole screen, or in the window of its
@@ -647,6 +649,17 @@ pub(super) fn route(
             if let Some(shown) = &mut view.stream {
                 shown.diagnostics = open;
             }
+            Vec::new()
+        }
+        Command::SetShareDiagnostics(source) => {
+            // Only a share of the user that runs has a card, and only
+            // over the tiles: a stream on show has the card of its own.
+            view.share_diagnostics = source.and_then(video_kind).filter(|kind| {
+                view.stream.is_none()
+                    && front(view, sources).is_some_and(|(_, session)| {
+                        session.data.in_room() && session.data.shares.get(*kind).is_some()
+                    })
+            });
             Vec::new()
         }
         Command::SetStreamMuted(muted) => {
@@ -727,6 +740,12 @@ pub fn stream_upkeep(view: &mut ViewState, sources: &Sources) {
     if room.is_none() {
         view.share = None;
         view.camera = None;
+    }
+    // The card of a share closes with the share.
+    if let Some(kind) = view.share_diagnostics
+        && room.is_none_or(|data| data.shares.get(kind).is_none())
+    {
+        view.share_diagnostics = None;
     }
 }
 
@@ -952,26 +971,62 @@ pub fn shown_streams(view: &ViewState, sources: &Sources) -> Vec<ShownStream> {
         .collect()
 }
 
-/// Whether the statistics of the video are on show: the diagnostics card
-/// of the stream is open, or the Video and sharing page names the encoder
-/// of a share that runs. The engine publishes them twice a second; the
-/// window takes a turn for them only then.
+/// Whether the statistics of the video are on show outside the
+/// diagnostics: the Video and sharing page names the encoder of a share
+/// that runs. The engine publishes them twice a second; the window takes
+/// a turn for them only then. The diagnostics have a clock of their own:
+/// a sample a second while a card or the overlay is on show
+/// ([`diagnostics_in_view`]).
 pub fn stats_in_view(view: &ViewState, sources: &Sources) -> bool {
-    if view.onboarding.is_some() {
-        return false;
-    }
-    let card = view
-        .stream
-        .is_some_and(|shown| shown.diagnostics && !shown.popped_out)
-        && front(view, sources)
-            .is_some_and(|(party, session)| room_in_view(view, party, &session.data));
-    let page = view.view == View::Settings
+    view.onboarding.is_none()
+        && view.view == View::Settings
         && view.settings_page == SettingsPage::VideoAndSharing
         && sources
             .sessions
             .iter()
-            .any(|session| !session.data.shares.is_empty());
-    card || page
+            .any(|session| !session.data.shares.is_empty())
+}
+
+/// Which of the diagnostics are on show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DiagnosticsWish {
+    /// The card of the stream in the stream view.
+    pub stream: bool,
+    /// The card of a share of the user, over the tiles of the room.
+    pub share: bool,
+    /// The overlay.
+    pub overlay: bool,
+}
+
+impl DiagnosticsWish {
+    /// Whether anything of the diagnostics is on show.
+    pub const fn any(self) -> bool {
+        self.stream || self.share || self.overlay
+    }
+}
+
+/// Which of the diagnostics are on show: the driver samples the engine
+/// for them once a second while any is, and not at all otherwise.
+///
+/// A card is on show while it is open and its room is what the middle of
+/// the window draws. The overlay is on show while "Show overlay" of the
+/// App page is on, on every view. Nothing is on show during the first
+/// run, or in a window that is in the tray or minimised: nobody reads a
+/// number there.
+pub fn diagnostics_in_view(view: &ViewState, sources: &Sources) -> DiagnosticsWish {
+    if view.onboarding.is_some() || !view.shown {
+        return DiagnosticsWish::default();
+    }
+    let room = front(view, sources)
+        .is_some_and(|(party, session)| room_in_view(view, party, &session.data));
+    DiagnosticsWish {
+        stream: room
+            && view
+                .stream
+                .is_some_and(|shown| shown.diagnostics && !shown.popped_out),
+        share: room && view.stream.is_none() && view.share_diagnostics.is_some(),
+        overlay: sources.client.settings.app.diagnostics_overlay,
+    }
 }
 
 #[cfg(test)]

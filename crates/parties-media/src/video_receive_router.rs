@@ -149,6 +149,10 @@ pub struct VideoReceiveStats {
     pub requests_paced: u64,
     /// The current jitter cushion of the playout clock, in microseconds.
     pub playout_delay_us: i64,
+    /// The jitter the playout clock measured over its window, in
+    /// microseconds: what the cushion follows
+    /// ([`VideoPlayoutClock::jitter_us`]).
+    pub jitter_us: i64,
 }
 
 /// The pacing of one track's keyframe requests, with its two counters.
@@ -170,6 +174,7 @@ struct StreamState<F> {
     frames_delivered: u64,
     keyframes_delivered: u64,
     playout_delay_us: i64,
+    jitter_us: i64,
 }
 
 /// A frame that left the reorder buffer and waits for its playout time.
@@ -251,6 +256,7 @@ impl<F: AsRef<[u8]>> VideoReceiveRouter<F> {
                 frames_delivered: 0,
                 keyframes_delivered: 0,
                 playout_delay_us: 0,
+                jitter_us: 0,
             },
         );
         self.pacing.remove(&track);
@@ -439,6 +445,7 @@ impl<F: AsRef<[u8]>> VideoReceiveRouter<F> {
             stats.frames_delivered = state.frames_delivered;
             stats.keyframes_delivered = state.keyframes_delivered;
             stats.playout_delay_us = state.playout_delay_us;
+            stats.jitter_us = state.jitter_us;
         }
         if let Some(pacing) = self.pacing.get(&track) {
             stats.requests_sent = pacing.requests_sent;
@@ -541,6 +548,7 @@ fn output_of<'a, F, S>(
         frames_delivered,
         keyframes_delivered,
         playout_delay_us,
+        jitter_us,
     } = state;
     let output = StreamOutput {
         track,
@@ -550,6 +558,7 @@ fn output_of<'a, F, S>(
         frames_delivered,
         keyframes_delivered,
         playout_delay_us,
+        jitter_us,
         pacing,
         pending,
         sink,
@@ -568,6 +577,7 @@ struct StreamOutput<'a, F, S> {
     frames_delivered: &'a mut u64,
     keyframes_delivered: &'a mut u64,
     playout_delay_us: &'a mut i64,
+    jitter_us: &'a mut i64,
     pacing: &'a mut BTreeMap<TrackId, Pacing>,
     pending: &'a mut BTreeMap<TrackId, VecDeque<Pending<F>>>,
     sink: &'a mut S,
@@ -593,6 +603,7 @@ impl<F, S: VideoReceiveSink<F>> ReorderSink<F> for StreamOutput<'_, F, S> {
             .clock
             .playout_time(Some(header.capture_ts_ms), self.now_us);
         *self.playout_delay_us = self.clock.delay_us();
+        *self.jitter_us = self.clock.jitter_us();
         self.pending
             .entry(self.track)
             .or_default()

@@ -376,6 +376,10 @@ pub struct ViewState {
     /// The stream of the room that is on show full size: the one stream
     /// the window watches, while its room is in view.
     pub stream: Option<StreamOnShow>,
+    /// The share of the user whose diagnostics card is open over the
+    /// tiles of the room. It closes when a stream takes the place of the
+    /// tiles, and with the share.
+    pub share_diagnostics: Option<VideoKind>,
     /// The share dialog, while it is open.
     pub share: Option<SharePick>,
     /// The camera menu, while it is open.
@@ -620,6 +624,7 @@ impl ViewState {
             shown: true,
             claiming: false,
             stream: None,
+            share_diagnostics: None,
             share: None,
             camera: None,
             camera_corner: Corner::default(),

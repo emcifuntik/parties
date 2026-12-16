@@ -1,7 +1,7 @@
 //! Watching a stream: the stream fills the middle panel, with who shares it
-//! and its format at the top left, the diagnostics card at the top right, a
-//! bar of controls along the bottom, and the people of the room in a strip
-//! under it.
+//! and its format at the top left, the diagnostics card at the top right
+//! ([`super::diagnostics`]), a bar of controls along the bottom, and the
+//! people of the room in a strip under it.
 //!
 //! The picture is the live picture of the stream while it has one
 //! ([`stream_picture`]), else the last frame the room has of it. A stream
@@ -52,7 +52,7 @@ use crate::{
     commands::Command,
     model::{
         CameraInset, InsetFrame, InsetMargins, RoomActivity, RoomMember, RoomStream, StreamSource,
-        StreamStats, StreamView, UserId, VoiceRoom,
+        StreamView, UserId, VoiceRoom,
     },
     theme::{
         Surface, TextRole, Tokens,
@@ -71,8 +71,7 @@ const INSET: f32 = 12.0;
 /// Height of the chip at the top left and of the bar along the bottom.
 const CHIP: f32 = 34.0;
 const BAR: f32 = 46.0;
-/// Width of the diagnostics card and of the volume slider.
-const DIAGNOSTICS_WIDTH: f32 = 228.0;
+/// Width of the volume slider.
 const VOLUME_WIDTH: f32 = 112.0;
 /// Side of a button of the bar.
 const BAR_BUTTON: f32 = 34.0;
@@ -223,8 +222,10 @@ fn picture(
         top = top.child(owner_chip(tokens, stream, owner));
     }
     top = top.child(Spacer::new().flex(1.0));
-    if view.diagnostics_open {
-        top = top.child(diagnostics(tokens, model, &view.stats, &stream.note));
+    if view.diagnostics_open
+        && let Some(card) = super::diagnostics::stream_card(tokens, model, &stream.note)
+    {
+        top = top.child(card);
     }
     let layer = Column::new()
         .width(FILL)
@@ -440,93 +441,6 @@ fn owner_chip(tokens: &Tokens, stream: &RoomStream, owner: Option<&RoomMember>) 
             .child(text(TextRole::CaptionStrong, tokens.on_accent, "Live")),
     )
     .child(text(TextRole::Code, tokens.text_secondary, &stream.quality))
-}
-
-/// The diagnostics card: the numbers of the stream as it arrives. Under
-/// them, for a share of the user that goes out lower than it was set,
-/// `note` says what holds it ([`RoomStream::note`]), on as many lines as
-/// it takes.
-fn diagnostics(tokens: &Tokens, model: &ShellModel, stats: &StreamStats, note: &str) -> Column {
-    let row = |label: &str, value: &str| {
-        Row::new()
-            .width(FILL)
-            .height(21.0)
-            .align_items(Alignment::Center)
-            .child(text(TextRole::Code, tokens.text_muted, label))
-            .child(Spacer::new().flex(1.0))
-            .child(text(TextRole::Code, tokens.text, value))
-    };
-    let (dot, health) = if stats.freezes.is_empty() {
-        (tokens.online, "No freezes in the last 5 min".to_owned())
-    } else {
-        (tokens.idle, stats.freezes.clone())
-    };
-    let card = surfaced!(
-        Column::new()
-            .id("stream-diagnostics")
-            .width(DIAGNOSTICS_WIDTH)
-            .padding(12.0),
-        Surface {
-            radius: RADIUS_BLOCK,
-            ..tokens.overlay_panel
-        }
-    )
-    .child(
-        Row::new()
-            .width(FILL)
-            .height(20.0)
-            .spacing(8.0)
-            .align_items(Alignment::Center)
-            .child(icon(Icon::Speaking, 14.0, tokens.accent))
-            .child(text(TextRole::LabelStrong, tokens.text, "Diagnostics"))
-            .child(Spacer::new().flex(1.0))
-            .child(
-                icon_button(
-                    Icon::Close,
-                    12.0,
-                    tokens.text_muted,
-                    (20.0, 20.0),
-                    RADIUS_CHIP,
-                    tokens.row_hover.fill,
-                )
-                .id("stream-diagnostics-close")
-                .on_click(model.command(Command::SetStreamDiagnostics(false))),
-            ),
-    )
-    .child(Spacer::new().height(8.0))
-    .child(row("fps", &stats.fps.to_string()))
-    .child(row("bitrate", &stats.bitrate))
-    .child(row("jitter", &stats.jitter))
-    .child(row("loss", &stats.loss))
-    .child(row("decode", &stats.decode))
-    .child(row("RTT", &stats.rtt));
-    // Only a stream whose pictures keep time with its sound has the row:
-    // how long after the sound they come, or before it.
-    let card = if stats.sync.is_empty() {
-        card
-    } else {
-        card.child(row("sync", &stats.sync).id("stream-diagnostics-sync"))
-    };
-    let card = card
-        .child(Spacer::new().height(8.0))
-        .child(Rect::new(FILL, 1.0).background(tokens.hairline))
-        .child(Spacer::new().height(8.0))
-        .child(
-            Row::new()
-                .height(16.0)
-                .spacing(8.0)
-                .align_items(Alignment::Center)
-                .child(Rect::new(6.0, 6.0).rounded(3.0).background(dot))
-                .child(text(TextRole::Caption, tokens.text_secondary, &health)),
-        );
-    if note.is_empty() {
-        return card;
-    }
-    card.child(Spacer::new().height(6.0)).child(
-        paragraph(TextRole::Caption, tokens.text_secondary, note)
-            .id("stream-diagnostics-note")
-            .width(FILL),
-    )
 }
 
 /// A button of the bar; lit while what it shows is on.

@@ -321,6 +321,7 @@ pub fn sources(parties: Vec<(u64, &str, Option<PartyData>)>) -> Sources {
         audio: super::source::AudioData::silent(),
         reach: BTreeMap::new(),
         kept: None,
+        diagnostics: Arc::default(),
     }
 }
 

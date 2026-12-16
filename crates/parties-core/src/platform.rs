@@ -62,6 +62,17 @@ pub trait PlatformServices: Send + Sync + 'static {
     fn video_host(&self) -> VideoHost {
         VideoHost::synthetic()
     }
+
+    /// The memory the process holds right now, in bytes: what the
+    /// operating system counts as its own (the private working set on
+    /// Windows). For the diagnostics overlay, which asks at most once a
+    /// second and only while it is on show.
+    ///
+    /// The default is a platform that does not say: the engine has no
+    /// portable way to measure it, and the overlay then shows a dash.
+    fn process_memory(&self) -> Option<u64> {
+        None
+    }
 }
 
 /// The platform of a client without a shell: the test kit's bot,

@@ -75,6 +75,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 pub use parties_audio::device::{DeviceChoice, DeviceError, DeviceId, DeviceInfo, Direction};
+pub use parties_audio::diagnostics::SourceDiagnostics;
 use parties_store::settings::{SENSITIVITY_RANGE, VOLUME_RANGE, VoiceSettings};
 use thiserror::Error;
 use tokio::sync::watch;
@@ -319,6 +320,53 @@ pub struct AudioLevels {
     pub gate_open: bool,
 }
 
+/// One source of the playback chain as a diagnostics view shows it: a
+/// member's voice, or the sound of a stream the user watches.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlayedSource {
+    /// The track of the source.
+    pub track_id: u32,
+    /// The member it belongs to, in the session that has the microphone;
+    /// `None` when the room no longer lists the track.
+    pub user_id: Option<u64>,
+    /// Whether it is the sound of a stream; a voice otherwise.
+    pub stream: bool,
+    /// What its jitter buffer did since the source was made: frames
+    /// played, rebuilt and concealed, packets that came too late, and how
+    /// deep the buffer is right now.
+    pub stats: SourceDiagnostics,
+}
+
+/// What the jitter buffers of the playback chain did, as the audio worker
+/// last copied it ([`AudioControl::playout`]).
+///
+/// The worker copies it four times a second, and only while a diagnostics
+/// view is on show
+/// ([`DiagnosticsControl::set_on_show`](crate::DiagnosticsControl::set_on_show));
+/// otherwise this is what it copied last, or empty.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Playout {
+    /// The session whose room is played: the one that has the microphone.
+    pub session: Option<SessionId>,
+    /// The sources, voices first.
+    pub sources: Vec<PlayedSource>,
+    /// Sources beyond the 32 that have a row: they play all the same.
+    pub unlisted: u32,
+    /// How often the worker has copied the counters since the engine was
+    /// made: it stands still while no diagnostics view is on show.
+    pub copies: u64,
+}
+
+impl Playout {
+    /// The source of a track.
+    #[must_use]
+    pub fn source(&self, track_id: u32) -> Option<&PlayedSource> {
+        self.sources
+            .iter()
+            .find(|source| source.track_id == track_id)
+    }
+}
+
 /// Why a setting was not taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum AudioError {
@@ -402,6 +450,15 @@ impl AudioControl {
     #[must_use]
     pub fn levels(&self) -> AudioLevels {
         *self.levels.borrow()
+    }
+
+    /// What the jitter buffers of the playback chain did, per source: for
+    /// a diagnostics view, which reads it about once a second while it is
+    /// on show ([`Playout`]). Reading copies what the audio worker
+    /// published last and never waits for it.
+    #[must_use]
+    pub fn playout(&self) -> Playout {
+        self.engine.audio.playout()
     }
 
     /// Waits for the input meter to change. It changes at most every

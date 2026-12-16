@@ -13,7 +13,8 @@ use crate::congestion::{self, CongestionControl};
 /// packets are those the loss detection declared lost, so with a
 /// reordering path they include packets that arrived after all (the QUIC
 /// library does not count spurious losses). Acknowledged packets and bytes
-/// are those that carried data the peer must acknowledge.
+/// are those that carried data the peer must acknowledge. Packets and bytes
+/// received count every UDP datagram that arrived for this connection.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ConnectionStats {
     /// The smoothed round-trip time.
@@ -37,6 +38,10 @@ pub struct ConnectionStats {
     pub sent_packets: u64,
     /// Bytes sent, in UDP payloads.
     pub sent_bytes: u64,
+    /// UDP datagrams received.
+    pub received_datagrams: u64,
+    /// Bytes received, in UDP payloads.
+    pub received_bytes: u64,
     /// Packets declared lost.
     pub lost_packets: u64,
     /// Bytes of the packets declared lost.
@@ -66,6 +71,8 @@ pub(crate) fn of(connection: &quinn::Connection) -> ConnectionStats {
         round_trip_probes: controller.probe_rtt_entries,
         sent_packets: stats.path.sent_packets,
         sent_bytes: stats.udp_tx.bytes,
+        received_datagrams: stats.udp_rx.datagrams,
+        received_bytes: stats.udp_rx.bytes,
         lost_packets: stats.path.lost_packets,
         lost_bytes: stats.path.lost_bytes,
         acked_packets: controller.acked_packets,

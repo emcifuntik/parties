@@ -19,6 +19,7 @@ use crate::audio::AudioControl;
 use crate::audio::service::AudioService;
 use crate::cache::{CacheControl, DiskCache, mib};
 use crate::connect::{Connect, ServerRef};
+use crate::diagnostics::DiagnosticsControl;
 use crate::error::{ConnectError, EngineError, RequestError};
 use crate::limits::{BULK_TIMEOUT, REQUEST_TIMEOUT};
 use crate::pictures::{self, Picture, PictureError, PictureHash, PictureStore, PictureUpdate};
@@ -167,6 +168,9 @@ pub(crate) struct Shared {
     /// The server queries of the engine: what the saved parties answered,
     /// and the places of the queries under way.
     pub queries: QueryService,
+    /// Whether a diagnostics view is on show: the sessions sample their
+    /// connection only then ([`crate::diagnostics`]).
+    diagnostics: watch::Sender<bool>,
 }
 
 /// Takes a lock that only guards plain data. A panic while it was held
@@ -233,6 +237,28 @@ impl Shared {
     /// A receiver that turns `true` when the engine is dropped.
     pub(crate) fn shutdown(&self) -> watch::Receiver<bool> {
         self.shutdown.subscribe()
+    }
+
+    /// Whether a diagnostics view is on show, for a session's task to
+    /// follow.
+    pub(crate) fn diagnostics_wanted(&self) -> watch::Receiver<bool> {
+        self.diagnostics.subscribe()
+    }
+
+    /// Whether a diagnostics view is on show.
+    pub(crate) fn diagnostics_on_show(&self) -> bool {
+        *self.diagnostics.borrow()
+    }
+
+    /// A diagnostics view came on show, or left: the sessions and the
+    /// audio worker are told.
+    pub(crate) fn set_diagnostics_on_show(&self, on_show: bool) {
+        self.audio.set_diagnostics_wanted(on_show);
+        self.diagnostics.send_if_modified(|current| {
+            let changed = *current != on_show;
+            *current = on_show;
+            changed
+        });
     }
 
     /// The session connected to the server with this key, if there is
@@ -462,6 +488,7 @@ impl Engine {
                 pictures: Arc::new(PictureStore::new(disk)),
                 video,
                 queries: QueryService::new(),
+                diagnostics: watch::Sender::new(false),
             }),
         })
     }
@@ -511,6 +538,17 @@ impl Engine {
     #[must_use]
     pub fn picture_cache(&self) -> CacheControl {
         CacheControl::new(Arc::clone(&self.shared))
+    }
+
+    /// The diagnostics of the engine that are for a diagnostics view
+    /// alone: the connection of each session, what became of the audio of
+    /// each track, what the jitter buffers did.
+    ///
+    /// Nothing of it is sampled before the host says that such a view is
+    /// on show ([`DiagnosticsControl::set_on_show`]).
+    #[must_use]
+    pub fn diagnostics(&self) -> DiagnosticsControl {
+        DiagnosticsControl::new(Arc::clone(&self.shared))
     }
 
     /// A reader of the engine's state: the list of sessions, and each

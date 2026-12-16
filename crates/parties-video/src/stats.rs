@@ -6,6 +6,8 @@
 use parties_encdec::{Codec, DecoderInfo, EncoderInfo};
 use parties_media::{VideoReceiveStats, VideoSendStats};
 
+use crate::freeze::FreezeLog;
+
 /// Why the send pipeline dropped a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SendDrop {
@@ -240,6 +242,17 @@ pub struct SendStats {
     pub software_fallback: bool,
     /// Encoders made since the start (the first included).
     pub encoders_created: u64,
+    /// Frames the pacer let through to the encoder: what the source
+    /// delivered, less what came faster than the frame rate allows
+    /// ([`SendDrop::Pacing`]) or too small ([`SendDrop::TooSmall`]), plus
+    /// the pictures sent again while the source stood still
+    /// ([`frames_repeated`](Self::frames_repeated)).
+    pub frames_paced: u64,
+    /// Of those, the pictures of a source that stood still, sent again so
+    /// that a viewer who joins gets one.
+    pub frames_repeated: u64,
+    /// Frames the encoder produced.
+    pub frames_encoded: u64,
     /// Frames handed to the transport.
     pub frames_sent: u64,
     /// Keyframes among them.
@@ -347,6 +360,19 @@ pub struct ReceiveStats {
     pub longest_freeze_us: i64,
     /// Whether the stream is frozen now.
     pub frozen: bool,
+    /// How long the stream has shown nothing new, in microseconds, while
+    /// it is frozen; 0 otherwise.
+    pub frozen_for_us: i64,
+    /// Frames that were missing from the sequence since the start: the
+    /// gaps in the numbers of the frames that reached the decoder. The
+    /// server dropped them for this viewer, or their streams were reset.
+    pub frames_lost: u64,
+    /// The last freezes with what each was: the sender, the network, lost
+    /// frames or the decoder ([`crate::freeze`]). A pause of a picture
+    /// that stands still is in [`freezes`](Self::freezes) and not here
+    /// while it is shorter than
+    /// [`SENDER_FREEZE_US`](crate::limits::SENDER_FREEZE_US).
+    pub freeze_log: FreezeLog,
     /// How the pictures keep time with the sound of the stream.
     pub sound: SoundSyncStats,
 }

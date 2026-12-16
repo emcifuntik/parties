@@ -1171,3 +1171,66 @@ fn the_worker_runs_on_its_thread() {
     assert_eq!(core.capture().stats().packets as usize, received);
     assert!(handles.shared.playback_blocks() >= 20);
 }
+
+#[test]
+fn the_jitter_counters_are_copied_only_while_somebody_looks() {
+    use parties_audio::diagnostics::PUBLISH_INTERVAL_US;
+
+    let backend = VirtualBackend::null();
+    let (mut core, mut handles, _manager) = connect(&backend, WorkerConfig::new(MIC));
+    let table = std::sync::Arc::clone(core.diagnostics());
+    let (packets, _) = encode_all(&make_reference(150));
+    let mut now_us = 0;
+    let mut sent: Vec<AudioPacket> = Vec::new();
+    let mut feed = |core: &mut WorkerCore,
+                    handles: &mut WorkerHandles,
+                    now_us: &mut i64,
+                    packets: &[Packet]| {
+        for packet in packets {
+            handles
+                .incoming
+                .push(incoming(OTHER, packet))
+                .expect("room for a packet");
+            run_for(&backend, core, handles, &mut sent, now_us, 20, 48_000);
+        }
+    };
+
+    // A second of voice while nobody looks: the mixer counts, and nothing
+    // is copied.
+    feed(&mut core, &mut handles, &mut now_us, &packets[..50]);
+    assert!(!table.wanted());
+    assert_eq!(table.published(), 0);
+    assert!(table.sources().is_empty());
+    assert!(core.playback().voice().decode_stats().normal > 0);
+
+    // Somebody looks: the next step copies, and then one in every
+    // quarter of a second does.
+    table.set_wanted(true);
+    let started = now_us;
+    feed(&mut core, &mut handles, &mut now_us, &packets[50..100]);
+    let copies = table.published();
+    let most = u64::try_from((now_us - started) / PUBLISH_INTERVAL_US).unwrap() + 1;
+    assert!(
+        (3..=most).contains(&copies),
+        "{copies} copies in a second, at most {most}"
+    );
+    let sources = table.sources();
+    assert_eq!(sources.len(), 1, "{sources:?}");
+    let other = sources[0];
+    assert_eq!((other.kind, other.track), (MixKind::Voice, OTHER));
+    // What the copy says is what the mixer counted when it was made: a
+    // quarter of a second ago at most.
+    let counted = core.playback().voice().decode_stats();
+    assert!(other.played <= counted.normal && other.played + 15 >= counted.normal);
+    assert_eq!(other.concealed, counted.plc.min(other.concealed));
+    assert_eq!(other.late, 0);
+    assert!(other.level > 0.0);
+    assert!(other.buffered_ms() <= 200, "{}", other.buffered_ms());
+
+    // Nobody looks any more: the copy stays as it was, whatever plays.
+    table.set_wanted(false);
+    feed(&mut core, &mut handles, &mut now_us, &packets[100..]);
+    assert_eq!(table.published(), copies);
+    assert_eq!(table.sources(), sources);
+    assert!(core.playback().voice().decode_stats().normal > counted.normal);
+}

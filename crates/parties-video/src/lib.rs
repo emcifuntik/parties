@@ -42,6 +42,9 @@
 //! A stream whose sound the viewer hears is given a [`SoundClock`]: its
 //! pictures are then shown when the sound captured with them is played
 //! ([`receive::sound_sync`]), and [`SoundSyncStats`] says how closely.
+//! [`ReceiveStats`] also say when the stream froze and what each freeze
+//! was: the one who shares, the network, lost frames or the decoder
+//! ([`freeze`], the classifier of the C++ client's diagnostics).
 //!
 //! # Bounds
 //!
@@ -64,6 +67,7 @@
 pub mod clock;
 pub mod codecs;
 pub mod display;
+pub mod freeze;
 pub mod keyframe;
 pub mod limits;
 pub mod meter;
@@ -82,6 +86,7 @@ pub mod transport;
 
 pub use codecs::Codecs;
 pub use display::{DisplayFrame, LatestFrame, PictureQueue};
+pub use freeze::{Freeze, FreezeCause, FreezeLog};
 pub use keyframe::KeyframeDecision;
 pub use preview::{GpuPreview, PreviewError, PreviewReader, PreviewReaderFactory, PreviewStats};
 pub use receive::sound_sync::{SoundClock, SoundReading};

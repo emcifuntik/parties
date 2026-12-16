@@ -678,6 +678,7 @@ struct SendCore {
     refusal: RefusalHold,
 
     drops: SendDrops,
+    frames_encoded: u64,
     frames_sent: u64,
     keyframes_sent: u64,
     encoders_created: u64,
@@ -728,6 +729,7 @@ impl SendCore {
             frame_seq: 0,
             refusal: RefusalHold::new(),
             drops: SendDrops::default(),
+            frames_encoded: 0,
             frames_sent: 0,
             keyframes_sent: 0,
             encoders_created: 0,
@@ -888,6 +890,7 @@ impl SendCore {
         match result {
             Ok(Some(encoded)) => {
                 self.consecutive_failures = 0;
+                self.frames_encoded = self.frames_encoded.saturating_add(1);
                 let info = active.info;
                 if let Some(keyframe_seq) = self.send(encoded, info, finished)
                     && self.refusal.on_keyframe_sent(keyframe_seq, finished)
@@ -1163,6 +1166,9 @@ impl SendCore {
             encoder: self.encoder.as_ref().map(|active| active.info),
             software_fallback: self.use_software,
             encoders_created: self.encoders_created,
+            frames_paced: paced,
+            frames_repeated: shared.frames_repeated.load(Ordering::Acquire),
+            frames_encoded: self.frames_encoded,
             frames_sent: self.frames_sent,
             keyframes_sent: self.keyframes_sent,
             keyframe_requests: shared.keyframe_requests.load(Ordering::Acquire),

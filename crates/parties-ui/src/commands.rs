@@ -100,6 +100,9 @@ pub enum Command {
     WatchStream(UserId, StreamSource),
     /// Open or close the diagnostics card of the watched stream.
     SetStreamDiagnostics(bool),
+    /// Open the diagnostics card of a share of the user over the room
+    /// (the screen or the camera), or close the one that is open.
+    SetShareDiagnostics(Option<StreamSource>),
     /// Do not hear the sound of the watched stream, or hear it again.
     SetStreamMuted(bool),
     /// Move the watched stream to a window of its own: a small one that

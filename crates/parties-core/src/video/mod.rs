@@ -100,7 +100,8 @@ pub use parties_perm::LimitKind;
 pub use parties_video::sizing::Scale;
 pub use parties_video::source::targets::{CameraTarget, ScreenTarget, WindowTarget};
 pub use parties_video::{
-    CapturedFrame, DisplayFrame, LatestFrame, PreviewStats, ReceiveStats, SendStats, SourceError,
+    CapturedFrame, DisplayFrame, Freeze, FreezeCause, FreezeLog, LatestFrame, PreviewStats,
+    ReceiveDrop, ReceiveStats, SendDrop, SendStats, SourceError,
 };
 
 pub use self::capability::{HARDWARE_CODEC_RETRY, MAX_HARDWARE_CODEC_WITHDRAWALS};
