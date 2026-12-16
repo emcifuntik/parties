@@ -33,7 +33,6 @@ use parties_proto::ids::SessionId;
 use parties_proto::v2::{self, StatusCode, client_frame::Body, response::Payload};
 use parties_server::gate::{RequestKind, served_by_connection};
 use parties_server::ids::BanId;
-use parties_server::model::IpRange;
 use parties_server::world::BanRequest;
 use proptest::prelude::*;
 use proptest::strategy::ValueTree;
@@ -252,10 +251,7 @@ enum Request {
     },
     BanMember {
         member: Option<u8>,
-        address: Option<u8>,
-        with_address: bool,
         seconds: u16,
-        revoke: bool,
     },
     UnbanMember {
         pick: u8,
@@ -349,8 +345,7 @@ enum Op {
         on: bool,
     },
     Ban {
-        member: Option<u8>,
-        address: Option<u8>,
+        member: u8,
         seconds: Option<u16>,
     },
     Unban {
@@ -486,19 +481,10 @@ fn request() -> impl Strategy<Value = Request> {
     let moderation = prop_oneof![
         1 => any::<u8>().prop_map(|member| Request::KickMember { member }),
         1 => (
-            any::<Option<u8>>(),
-            prop::option::of(2u8..8),
-            any::<bool>(),
-            prop_oneof![Just(0u16), 1u16..600],
-            any::<bool>()
+            prop::option::weighted(0.9, any::<u8>()),
+            prop_oneof![Just(0u16), 1u16..600]
         )
-            .prop_map(|(member, address, with_address, seconds, revoke)| Request::BanMember {
-                member,
-                address,
-                with_address,
-                seconds,
-                revoke
-            }),
+            .prop_map(|(member, seconds)| Request::BanMember { member, seconds }),
         1 => any::<u8>().prop_map(|pick| Request::UnbanMember { pick }),
         2 => (any::<u8>(), prop_oneof![Just(0u32), 1u32..600, Just(30 * 24 * 3600)])
             .prop_map(|(member, seconds)| Request::TimeoutMember { member, seconds }),
@@ -560,8 +546,8 @@ fn op() -> impl Strategy<Value = Op> {
             .prop_map(|(member, seconds)| Op::Timeout { member, seconds }),
         1 => (any::<u8>(), any::<bool>()).prop_map(|(member, on)| Op::Mute { member, on }),
         1 => (any::<u8>(), any::<bool>()).prop_map(|(member, on)| Op::Deafen { member, on }),
-        1 => (any::<Option<u8>>(), prop::option::of(2u8..8), prop::option::of(1u16..600))
-            .prop_map(|(member, address, seconds)| Op::Ban { member, address, seconds }),
+        1 => (any::<u8>(), prop::option::of(1u16..600))
+            .prop_map(|(member, seconds)| Op::Ban { member, seconds }),
         1 => any::<u8>().prop_map(|pick| Op::Unban { pick }),
         1 => Just(Op::Restart),
         2 => any::<u8>().prop_map(|publisher| Op::Gather { publisher }),
@@ -1300,19 +1286,9 @@ impl Run {
             Request::KickMember { member } => Body::KickMember(v2::KickMember {
                 user_id: self.member(*member),
             }),
-            Request::BanMember {
-                member,
-                address,
-                with_address,
-                seconds,
-                revoke,
-            } => Body::BanMember(v2::BanMember {
+            Request::BanMember { member, seconds } => Body::BanMember(v2::BanMember {
                 user_id: member.map_or(0, |member| self.member(member)),
-                address_range: address
-                    .map(|seed| IpRange::single(common::address(seed).ip()).to_wire()),
-                with_address: *with_address,
                 duration_seconds: u32::from(*seconds),
-                revoke_join_codes: *revoke,
             }),
             Request::UnbanMember { pick: index } => {
                 let bans: Vec<u64> = self.h.durable().bans.keys().map(|ban| ban.0).collect();
@@ -1614,19 +1590,12 @@ impl Run {
                 let (_, outcome) = self.h.world.set_server_deafen(user, *on, "", self.h.now);
                 self.h.absorb(outcome);
             }
-            Op::Ban {
-                member,
-                address,
-                seconds,
-            } => {
+            Op::Ban { member, seconds } => {
                 let request = BanRequest {
-                    user: member.map(|member| UserId(self.member(member))),
-                    address_range: address.map(|seed| IpRange::single(common::address(seed).ip())),
-                    with_address: member.is_some_and(|member| member.is_multiple_of(2)),
+                    user: UserId(self.member(*member)),
                     expires_at: seconds
                         .map(|seconds| Timestamp(self.h.now.0 + u64::from(seconds) * 1000)),
                     reason: "property".to_owned(),
-                    revoke_join_codes: member.is_some_and(|member| member.is_multiple_of(3)),
                 };
                 let (_, outcome) = self.h.world.ban(request, self.h.now);
                 self.h.absorb(outcome);

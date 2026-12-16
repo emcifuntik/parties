@@ -26,8 +26,8 @@
 //! of the two seconds before the refusal, the frames of the second before
 //! it, and, when it saw a stream stopped, the height and the format of
 //! that frame. And what the server said in `FramesRefused`
-//! ([`ServerReason`]), when the event came in time; an older server sends none,
-//! and the stop code is one for every check.
+//! ([`ServerReason`]), when the event came in time; the stop code is one
+//! for every check.
 //!
 //! | The server said | The share's own numbers | [`Cause`] | What comes down |
 //! |---|---|---|---|

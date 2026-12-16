@@ -19,7 +19,7 @@
 //! | Request | What it does |
 //! |---|---|
 //! | `KickMember` | Removes the member: the account, its keys and roles, the overwrites that name it. Their sessions get `Removed` and are closed with `KICKED`; everyone else gets `MemberLeft`. The join codes they made that are still unused are revoked. They may join again as any new identity may |
-//! | `BanMember` | Removes the member as a kick does, closing with `BANNED`, and keeps a ban that refuses every key their account held; with `with_address` also the address they last connected from (its /64 for IPv6). The join codes they made that are still unused are revoked, whatever `revoke_join_codes` says. A ban that names an address range needs the standing of the owner and a range no wider than a /16 of IPv4 or a /32 of IPv6; alone it removes nobody and closes the sessions that come from it. No ban of an address holds a loopback address, the owner or a local session |
+//! | `BanMember` | Removes the member as a kick does, closing with `BANNED`, and keeps a ban that refuses every key their account held. A ban names a member and no address. The join codes they made that are still unused are revoked |
 //! | `UnbanMember` | Deletes the ban. A ban with an end is deleted when it ends |
 //! | `TimeoutMember` | Sets or lifts a timeout of at most 28 days. While it lasts the member can only read, so they leave voice at once |
 //! | `SetNickname` | The name on this server; empty restores the display name |
@@ -48,31 +48,23 @@ use crate::audit::{AuditAction, AuditChanges, AuditEntry, AuditTarget};
 use crate::bounds::{JOIN_CODE_RETENTION_MS, MAX_BANS};
 use crate::ids::BanId;
 use crate::model::{
-    Ban, ChannelKind, ChannelState, IpRange, JoinCodeRecord, JoinCodeStatus, MemberState,
-    PictureHash, PictureInfo, PictureType,
+    Ban, ChannelKind, ChannelState, JoinCodeRecord, JoinCodeStatus, MemberState, PictureHash,
+    PictureInfo, PictureType,
 };
 use crate::outcome::Outcome;
 use crate::storage::{StorageError, Tx};
 
-/// What to ban: a member, a range of addresses, or both.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// What to ban: a member, and nothing else
+/// (`docs/rust-rewrite/12-decisions.md`, D-37).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BanRequest {
     /// The member to ban. They are removed, and every key of their account
     /// is refused from then on.
-    pub user: Option<UserId>,
-    /// A range of addresses to ban.
-    pub address_range: Option<IpRange>,
-    /// Also ban the address the member last connected from.
-    pub with_address: bool,
+    pub user: UserId,
     /// When the ban ends; `None` for a ban that does not end.
     pub expires_at: Option<Timestamp>,
     /// Why, for the audit log and for the list of bans.
     pub reason: String,
-    /// What the request carried as `revoke_join_codes`. It decides
-    /// nothing any more: a ban of a member always revokes the join codes
-    /// of the member that are still unused, so that a banned member does
-    /// not come back with a code of their own and a new identity.
-    pub revoke_join_codes: bool,
 }
 
 /// Why a call of the host was not carried out. The kinds are those of the
@@ -121,14 +113,6 @@ impl From<Reject> for HostError {
 
 /// What a member is told who acts on the member of a live local session.
 const LOCAL_SESSION_IS_TARGET: &str = "the member is signed in at the server's own machine (a local session) and is protected as the owner is while that lasts";
-
-/// What a member who is not the owner is told who names an address range
-/// in a ban.
-const RANGE_NEEDS_OWNER: &str = "address_range: only the owner bans a range of addresses";
-
-/// What anyone is told who names a range wider than the least prefix.
-const RANGE_TOO_WIDE: &str =
-    "address_range: wider than a /16 of IPv4 addresses or a /32 of IPv6 addresses";
 
 /// What removing a member takes with it.
 struct Removal {
@@ -359,49 +343,21 @@ impl World {
 
     fn do_ban(&mut self, actor: Option<UserId>, request: &BanRequest) -> Result<Ban, Reject> {
         let now = self.now;
-        if request.user.is_none() && request.address_range.is_none() {
-            return Err(Reject::invalid(
-                "a ban names a member, an address range, or both",
-            ));
-        }
-        if request.user.is_none() && request.with_address {
-            return Err(Reject::invalid("user_id: needed for what the ban asks"));
-        }
         if request.expires_at.is_some_and(|until| until <= now) {
             return Err(Reject::invalid("the end of the ban is not in the future"));
-        }
-        // For the host too: a range of everything, or of a whole provider,
-        // is a way to lock a server and not a ban.
-        if request
-            .address_range
-            .is_some_and(|range| !range.is_bannable())
-        {
-            return Err(Reject::invalid(RANGE_TOO_WIDE));
         }
         if self.d.bans.len() >= MAX_BANS {
             return Err(Reject::limit("the server keeps no more bans"));
         }
-        let removal = match request.user {
-            Some(user) => Some(self.removal(user)?),
-            None => None,
-        };
-        let member = removal.as_ref().map(|removal| &removal.member);
-        let mut keys: Vec<_> = member
-            .map(|member| member.keys.iter().map(|key| key.key).collect())
-            .unwrap_or_default();
+        let removal = self.removal(request.user)?;
+        let member = &removal.member;
+        let mut keys: Vec<_> = member.keys.iter().map(|key| key.key).collect();
         keys.sort_unstable();
         let ban = Ban {
             id: BanId(self.next_id()),
             user: request.user,
-            display_name: member
-                .map(|member| member.display_name.clone())
-                .unwrap_or_default(),
+            display_name: member.display_name.clone(),
             keys,
-            address_range: request.address_range,
-            member_address: member
-                .filter(|_| request.with_address)
-                .and_then(|member| member.last_address)
-                .map(IpRange::of_member),
             reason: request.reason.clone(),
             actor,
             created_at: now,
@@ -409,47 +365,23 @@ impl World {
         };
 
         let mut changes = AuditChanges::new();
-        if let Some(range) = ban.address_range {
-            changes.set("address_range", range);
-        }
-        if ban.member_address.is_some() {
-            changes.set("with_address", true);
-        }
         if let Some(until) = ban.expires_at {
             changes.set("expires_at_ms", until.0);
         }
-        let target = match request.user {
-            Some(user) => AuditTarget::Member(user),
-            None => AuditTarget::Ban(ban.id),
-        };
         let mut entries = vec![self.audit_entry(
             actor,
             AuditAction::MemberBanned,
-            target,
+            AuditTarget::Member(request.user),
             changes,
             &ban.reason,
         )];
-        if request.user.is_none() {
-            entries[0].target_name = ban
-                .address_range
-                .map(|range| range.to_string())
-                .unwrap_or_default();
-        }
-        // The join codes of the member that are still unused: always, not
-        // only when the request asks. A banned member must not come back
-        // with a code of their own and a new identity.
-        let revoked = match request.user {
-            Some(user) => {
-                let (revoked, revocations) = self.revoked_codes_of(actor, user, &ban.reason);
-                entries.extend(revocations);
-                revoked
-            }
-            None => Vec::new(),
-        };
+        // The join codes of the member that are still unused: a banned
+        // member must not come back with a code of their own and a new
+        // identity.
+        let (revoked, revocations) = self.revoked_codes_of(actor, request.user, &ban.reason);
+        entries.extend(revocations);
         self.persist(|tx| {
-            if let Some(removal) = &removal {
-                Self::write_removal(tx, removal)?;
-            }
+            Self::write_removal(tx, &removal)?;
             tx.put_ban(&ban)?;
             for code in &revoked {
                 tx.put_join_code(code)?;
@@ -459,34 +391,16 @@ impl World {
 
         self.d.bans.insert(ban.id, ban.clone());
         self.deadline = None;
-        if ban.ranges().next().is_some() {
-            self.address_bans_dirty = true;
-        }
-        if let Some(removal) = removal {
-            self.apply_removal(
-                removal,
-                v2::RemovalKind::Banned,
-                &ban.reason,
-                ban.expires_at,
-            );
-        }
+        self.apply_removal(
+            removal,
+            v2::RemovalKind::Banned,
+            &ban.reason,
+            ban.expires_at,
+        );
         for code in revoked {
             let id = code.id;
             self.d.join_codes.insert(id, code);
             self.emit_join_code(id);
-        }
-        // Whoever else comes from a banned address is closed, not removed.
-        // Not the owner and not a local session, whom no ban of an address
-        // holds, and nobody on a loopback address, which none covers.
-        let covered: Vec<SessionId> = self
-            .sessions
-            .iter()
-            .filter(|(_, session)| self.d.owner != Some(session.user) && !session.local)
-            .filter(|(_, session)| ban.covers_address(session.address))
-            .map(|(id, _)| *id)
-            .collect();
-        for session in covered {
-            self.close_session(session, CloseCode::Banned);
         }
         Ok(ban)
     }
@@ -498,21 +412,6 @@ impl World {
         request: &v2::BanMember,
         reason: &str,
     ) -> Result<Reply, Reject> {
-        let address_range = match &request.address_range {
-            Some(range) => Some(
-                IpRange::from_bytes(&range.address, range.prefix_len)
-                    .ok_or_else(|| Reject::invalid("address_range: not an address range"))?,
-            ),
-            None => None,
-        };
-        // A range can hold many people who did nothing. Naming one takes
-        // the standing of the owner (the owner, or a local session); the
-        // gate has asked for `BanMembers` only, which a moderator holds.
-        // The address of the member who is banned (`with_address`) is one
-        // address, or one /64, and stays with `BanMembers`.
-        if address_range.is_some() && !self.stands_as_owner(auth.user()) {
-            return Err(Reject::not_allowed(RANGE_NEEDS_OWNER));
-        }
         let expires_at = (request.duration_seconds != 0).then(|| {
             Timestamp(
                 self.now
@@ -523,12 +422,9 @@ impl World {
         let ban = self.do_ban(
             Some(auth.user()),
             &BanRequest {
-                user: (request.user_id != 0).then_some(UserId(request.user_id)),
-                address_range,
-                with_address: request.with_address,
+                user: UserId(request.user_id),
                 expires_at,
                 reason: reason.to_owned(),
-                revoke_join_codes: request.revoke_join_codes,
             },
         )?;
         Ok(Reply::from(Payload::BanMember(v2::BanResult {
@@ -536,8 +432,7 @@ impl World {
         })))
     }
 
-    /// Bans a member, a range of addresses, or both, with the authority of
-    /// the host. The least prefix of a range holds for the host too.
+    /// Bans a member, with the authority of the host.
     pub fn ban(
         &mut self,
         mut request: BanRequest,
@@ -555,8 +450,9 @@ impl World {
     }
 
     fn do_unban(&mut self, actor: Option<UserId>, ban: BanId, reason: &str) -> Result<(), Reject> {
-        let known = self.d.bans.get(&ban).ok_or_else(Reject::not_found)?;
-        let has_address = known.ranges().next().is_some();
+        if !self.d.bans.contains_key(&ban) {
+            return Err(Reject::not_found());
+        }
         let entry = self.audit_entry(
             actor,
             AuditAction::MemberUnbanned,
@@ -569,9 +465,6 @@ impl World {
             tx.audit(&entry)
         })?;
         self.d.bans.remove(&ban);
-        if has_address {
-            self.address_bans_dirty = true;
-        }
         Ok(())
     }
 
@@ -600,18 +493,13 @@ impl World {
         (result.map_err(HostError::from), self.finish())
     }
 
-    /// The ban in force on this key or address: `Some` with its end,
-    /// `None` inside for a ban that does not end. Of several, the one that
-    /// lasts longest.
-    pub(super) fn ban_on(
-        &self,
-        key: &parties_identity::PublicKey,
-        address: core::net::IpAddr,
-    ) -> Option<Option<Timestamp>> {
+    /// The ban in force on this key: `Some` with its end, `None` inside for
+    /// a ban that does not end. Of several, the one that lasts longest.
+    pub(super) fn ban_on(&self, key: &parties_identity::PublicKey) -> Option<Option<Timestamp>> {
         let now = self.now;
         let mut found: Option<Option<Timestamp>> = None;
         for ban in self.d.bans.values().filter(|ban| ban.is_active(now)) {
-            if !ban.covers(key, address) {
+            if !ban.covers(key) {
                 continue;
             }
             found = Some(match (found, ban.expires_at) {

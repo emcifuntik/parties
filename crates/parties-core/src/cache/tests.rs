@@ -1125,64 +1125,6 @@ fn what_a_stopped_client_left_half_written_goes_with_the_next_start() {
 }
 
 #[test]
-fn what_is_left_of_the_layout_before_the_files_were_sealed_goes_with_a_start() {
-    let temp = TempDir::new("unsealed");
-    let root = temp.path();
-    // What a build before this one kept: the bytes of a picture as they
-    // are, named by their hash, and a write that was not finished.
-    let (a, bytes_a) = file(1, 1_000);
-    let (b, bytes_b) = file(2, 1_000);
-    let mut raw = Vec::new();
-    for (hash, bytes) in [(&a, &bytes_a), (&b, &bytes_b)] {
-        let name = hex(hash.as_bytes());
-        let dir = root.join(&name[..2]);
-        std::fs::create_dir_all(&dir).expect("a folder");
-        std::fs::write(dir.join(&name), bytes).expect("a raw file");
-        raw.push(dir.join(&name));
-    }
-    std::fs::create_dir_all(root.join("new")).expect("a folder");
-    std::fs::write(root.join("new").join("9-0.part"), b"half").expect("a part file");
-    // And what is not the cache's, in the same folders and next to them.
-    let name_a = hex(a.as_bytes());
-    let foreign = [
-        root.join(&name_a[..2]).join("readme.txt"),
-        root.join("notes.txt"),
-    ];
-    for path in &foreign {
-        std::fs::write(path, b"not a picture").expect("a file");
-    }
-
-    let cache = on_disk(root, 100_000);
-    let keys = enter(&cache, 1);
-    // Nothing is read from such a file, before the start reads the folder
-    // or after.
-    assert_eq!(cache.get(&keys, &a, NOON), None);
-    cache.open(NOON);
-    assert_eq!(cache.get(&keys, &a, NOON), None);
-    assert_eq!(cache.get(&keys, &b, NOON), None);
-    assert_eq!(cache.counters().hits, 0);
-    // The raw files are gone, with the folder that held nothing else;
-    // they were never counted.
-    for path in &raw {
-        assert!(!path.exists(), "{}", path.display());
-    }
-    assert!(!root.join("new").exists());
-    assert!(!root.join(&hex(b.as_bytes())[..2]).exists());
-    assert_eq!(cache.usage(), usage(0, 0, 100_000));
-    for path in &foreign {
-        assert!(path.exists(), "{}", path.display());
-    }
-
-    // Emptying removes them as well, when no start did.
-    std::fs::write(&raw[0], &bytes_a).expect("a raw file again");
-    cache.clear();
-    assert!(!raw[0].exists());
-    for path in &foreign {
-        assert!(path.exists(), "{}", path.display());
-    }
-}
-
-#[test]
 fn a_folder_that_cannot_be_written_keeps_nothing_and_says_nothing() {
     let temp = TempDir::new("blocked");
     // Where the folder of the cache is to be, there is a file.

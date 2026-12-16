@@ -194,8 +194,7 @@ sequenceDiagram
 | Link | `parties://host:port/j/<secret>#h=<key hash>`: the same data in another spelling, kept for QR codes and for links that open the client. The window shows a new code with one button, "Copy code", and offers the link only as a QR code |
 | Without a secret | A code may leave the secret out. It then says where the party is and which key it has, and admits whoever the party admits anyway: a member, the owner of `[owner] key`, or anybody under the open policy. This is how a party that needs no code is still added with a code, and such a code is not single-use: it is no credential at all |
 | Server without a public address | Makes no codes: `CreateJoinCode` is refused, and the window says which setting is missing ([07](07-server-management.md) section 2) |
-| Codes of before 2026-12-16 | The ten-symbol codes `XXXXX-XXXXX` are not accepted on their own any more: they name no server and no key, and taking them would bring the address field and the unchecked first contact back. The client says what such a text is and asks for a new code. Nothing was released with them |
-| Codes of the first form of 2026-12-16 | The codes in Base32 with the whole key, `1XXXX-XXXXX-...` of about eighty symbols, are not accepted either: the window and `partiesctl` say that this is a join code of the earlier form and ask for a new one. Nothing was released with them |
+| Codes of earlier forms | Nothing was released with them, so they are not read: such a text is an invalid code and gets the error any invalid code gets (D-37) |
 
 Redeeming is atomic: two clients presenting the same single-use code cannot
 both get in. After redemption the server knows the member by their identity
@@ -332,16 +331,11 @@ voice.example.org   FRFU4gISURcAw8sSU5EYeeDzuKiegDrAcptcE_4CYxRkqnRqYeycbGZC
 **The link.** `parties://host:port/j/<secret>#h=<key hash>` holds the same
 data and nothing more: the key hash, not the key, so that the two spellings
 of a code can be turned into each other without asking anybody. A link
-with the whole key, `#k=<server key>`, is still read (`partiesctl
---server` takes one, and a person who has the key may write it): the
-client takes the hash of that key and goes on as with `#h=`. Exactly one of
-the two is allowed.
+names its key in no other way.
 
-**Earlier forms.** Neither is read, and each is told apart from a typing
-mistake: the ten symbols `XXXXX-XXXXX`, which are the secret of a code now,
-and the Base32 codes with the whole key that this form replaced on the day
-they were made (`1XXXX-XXXXX-...`, recognised by their alphabet, their
-length and their first symbol).
+**Earlier forms.** None is read, and none is recognised: the forms of
+development (the ten symbols alone, the Base32 codes with the whole key, a
+link with the whole key) are invalid input like any other (D-37).
 
 A code is made to be pasted, and the QR code is there for a second device.
 What is on the wire did not change: `Authenticate.join_code` carries the

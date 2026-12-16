@@ -175,7 +175,6 @@ pub fn setup(data: &Path, may_register: bool) -> Setup {
         start: Start::default(),
         may_register,
         engine: quick_engine(),
-        v1_candidates: Vec::new(),
     }
 }
 

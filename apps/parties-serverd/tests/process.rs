@@ -161,12 +161,7 @@ struct Process {
 
 impl Process {
     fn start(setup: &Setup) -> Self {
-        Self::start_with(setup, &[])
-    }
-
-    /// A start with flags of its own.
-    fn start_with(setup: &Setup, args: &[&str]) -> Self {
-        let mut child = command(args, &setup.config)
+        let mut child = command(&[], &setup.config)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -278,37 +273,6 @@ impl Process {
     }
 }
 
-/// A start that must be refused: what the executable said before it
-/// exited with a failure. A server that starts after all is stopped, and
-/// the test fails.
-fn refused_start(setup: &Setup) -> String {
-    let mut child = command(&[], &setup.config)
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("the executable runs");
-    let mut stderr = child.stderr.take().expect("piped");
-    let reader = std::thread::spawn(move || {
-        let mut text = String::new();
-        let _ = stderr.read_to_string(&mut text);
-        text
-    });
-    let deadline = Instant::now() + PROCESS_STEP;
-    let status = loop {
-        if let Some(status) = child.try_wait().expect("waitable") {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!("the server started where it had to refuse");
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    };
-    assert!(!status.success(), "a refused start exits with a failure");
-    reader.join().expect("the reader ends")
-}
-
 impl Drop for Process {
     fn drop(&mut self) {
         // A test that failed leaves no server behind.
@@ -331,12 +295,13 @@ fn secret(code: &JoinLink) -> JoinCode {
     code.join_code().expect("the code has a secret").clone()
 }
 
+/// The server's public key, from its database, where the identity key is.
 fn server_key(data_dir: &Path) -> PublicKey {
-    let seed: [u8; 32] = std::fs::read(data_dir.join("identity.key"))
-        .expect("the key file")
-        .try_into()
-        .expect("32 bytes");
-    SigningKey::from_seed(&seed).public_key()
+    parties_server::Storage::open(&data_dir.join("parties.db"))
+        .expect("the database")
+        .identity_key()
+        .expect("the identity key")
+        .public_key()
 }
 
 /// Signs in with `user`, with the secret of a join code when given.
@@ -462,25 +427,11 @@ async fn the_executable_gets_its_owner_and_is_stopped_restarted_backed_up_restor
     );
     assert_eq!(kept_code(&first.data_dir), Some(code.clone()));
 
-    // While it runs, the offline commands are refused.
-    for offline in [
-        &["owner", "show"][..],
-        &["ban", "list"],
-        &["ban", "remove", "1"],
-    ] {
-        let (ok, _, error) = run(offline, &first.config);
-        assert!(!ok, "{offline:?}");
-        assert!(error.contains("another parties-server process"), "{error}");
-    }
-    process.stop();
-
-    // Stopped: the bans are listed and lifted without a connection.
-    let (ok, said, error) = run(&["ban", "list"], &first.config);
-    assert!(ok, "{error}");
-    assert_eq!(said, "no bans\n");
-    let (ok, _, error) = run(&["ban", "remove", "1"], &first.config);
+    // While it runs, the offline command is refused.
+    let (ok, _, error) = run(&["owner", "show"], &first.config);
     assert!(!ok);
-    assert!(error.contains("there is no ban 1"), "{error}");
+    assert!(error.contains("another parties-server process"), "{error}");
+    process.stop();
 
     // Nobody used it: the next start prints the same code again, and
     // `owner show` says that it is open.
@@ -558,27 +509,15 @@ async fn the_executable_gets_its_owner_and_is_stopped_restarted_backed_up_restor
     drop(endpoint);
     process.stop();
 
-    // A restore: the backup in a new directory. The database alone is a
-    // server that lost its identity key, and a start refuses it: it says
-    // what a new key would mean for the members, and makes none.
+    // A restore: the backup in a new directory. The database holds the
+    // identity key, so the restored server is the same server: the client
+    // that pinned its key signs in again, as the owner.
     let restored = setup(&root.0, "restored");
     std::fs::create_dir_all(&restored.data_dir).expect("made");
     std::fs::copy(&backup, restored.data_dir.join("parties.db")).expect("copied");
-    let refusal = refused_start(&restored);
-    for said in ["identity.key", "--new-identity", "new join code"] {
-        assert!(
-            refusal.contains(said),
-            "the refusal says {said:?}: {refusal}"
-        );
-    }
-    assert!(!restored.data_dir.join("identity.key").exists());
-    // The backup holds the key beside the database: with it put back,
-    // the restored server is the same server.
-    let backup_key = backup.with_extension("key");
-    assert!(backup_key.is_file(), "{}", backup_key.display());
-    std::fs::copy(&backup_key, restored.data_dir.join("identity.key")).expect("copied");
     let mut process = Process::start(&restored);
     process.healthy(&restored);
+    assert_eq!(server_key(&restored.data_dir), key, "the same server");
     let (endpoint, session) = sign_in(restored.address, &key, &owner, None).await;
     assert_eq!(
         session.ready.owner_id, me,
@@ -587,23 +526,6 @@ async fn the_executable_gets_its_owner_and_is_stopped_restarted_backed_up_restor
     drop(session);
     drop(endpoint);
     process.stop();
-
-    // The host has no copy of the key and says so: the server gets a new
-    // identity. Its members are still its members, under a key no client
-    // of theirs knows.
-    let anew = setup(&root.0, "anew");
-    std::fs::create_dir_all(&anew.data_dir).expect("made");
-    std::fs::copy(&backup, anew.data_dir.join("parties.db")).expect("copied");
-    let mut process = Process::start_with(&anew, &["--new-identity"]);
-    process.healthy(&anew);
-    let new_key = server_key(&anew.data_dir);
-    assert_ne!(new_key, key, "a new identity");
-    let (endpoint, session) = sign_in(anew.address, &new_key, &owner, None).await;
-    assert_eq!(session.ready.owner_id, me);
-    drop(session);
-    drop(endpoint);
-    process.stop();
-
     // The owner lost their key: a reset on the host prints the join code
     // that makes the next owner, and the next start prints it again.
     let (ok, said, error) = run(&["owner", "reset"], &first.config);

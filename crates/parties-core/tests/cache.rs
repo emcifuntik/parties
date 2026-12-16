@@ -462,8 +462,7 @@ fn holds_a_run_of(file: &[u8], content: &[u8]) -> bool {
 
 /// Checks that nothing under `dir` tells what the party's two pictures
 /// are: no file holds their bytes, and no name is, or is part of, the
-/// hash of one, which is what a file was named by before the files were
-/// sealed.
+/// hash of one.
 fn tells_nothing(dir: &Path, party: &Party) {
     let hashes = [
         hex(PictureHash::of(&party.picture).as_bytes()),
@@ -911,9 +910,10 @@ async fn with_another_key_nothing_opens_and_everything_is_fetched_again() {
     drop(jonas);
     let first_key = party.stop_reading_cache_key().await;
 
-    // The party is set up anew under the identity key it had: the same
-    // server to the client, the same folder, and another cache key. Its
-    // owner has the same picture and posts the same image.
+    // A server with the identity key it had and another cache key: the
+    // same server to the client, the same folder. A server keeps both keys
+    // in one database, so only this test makes one. Its owner has the
+    // same picture and posts the same image.
     let party = Party::start(216).await;
     let before = party.served();
     let client = keeping(10, dir.path());
@@ -1188,53 +1188,6 @@ async fn leaving_a_party_removes_what_was_kept_of_it() {
     drop(jonas);
     first.stop().await;
     second.stop().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn what_an_earlier_build_kept_unsealed_is_removed_at_the_start() {
-    let dir = TempDir::new("cache-unsealed");
-    let party = Party::start(225).await;
-    // What a build before this one left: the two pictures as they are,
-    // each named by its hash, and a write that was not finished.
-    let mut raw = Vec::new();
-    for content in [&party.picture, &party.image] {
-        let name = hex(PictureHash::of(content).as_bytes());
-        let folder = dir.path().join(&name[..2]);
-        std::fs::create_dir_all(&folder).expect("a folder");
-        std::fs::write(folder.join(&name), content).expect("a raw file");
-        raw.push(folder.join(&name));
-    }
-    std::fs::create_dir_all(dir.path().join("new")).expect("a folder");
-    let part = dir.path().join("new").join("1-0.part");
-    std::fs::write(&part, &party.picture[..1000]).expect("a part file");
-
-    // The start removes them, signed in or not.
-    let client = keeping(10, dir.path());
-    soon(async {
-        while raw.iter().any(|file| file.exists()) || part.exists() {
-            tokio::time::sleep(LOOK).await;
-        }
-    })
-    .await;
-    assert!(files_in(dir.path()).is_empty());
-    assert_eq!(
-        client.engine.picture_cache().usage().expect("kept").files,
-        0
-    );
-
-    // Nothing of them was carried over: both pictures are fetched.
-    let before = party.served();
-    let jonas = party.admit(client).await;
-    party.show(&jonas).await;
-    let after = party.served();
-    assert_eq!(after.pictures, before.pictures + 1);
-    assert_eq!(after.streams, before.streams + 1);
-    assert_eq!(jonas.client.engine.picture_cache().counters().hits, 0);
-    stored(&jonas.client, 2).await;
-    tells_nothing(dir.path(), &party);
-
-    drop(jonas);
-    party.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

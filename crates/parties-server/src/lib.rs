@@ -15,7 +15,7 @@
 //! |---|---|---|
 //! | [`world`] | 06, 5; 02, 5 | [`World`]: the single writer. Admission, the handlers of all 60 requests, events, time |
 //! | [`gate`] | 05, 7.1 | [`gate::requirement`]: what every request needs, as one exhaustive `match` |
-//! | [`routing`] | 06, 5.3 | [`routing::RoutingTable`]: the immutable snapshot media forwarding reads; [`routing::AddressBans`] for the accept loop |
+//! | [`routing`] | 06, 5.3 | [`routing::RoutingTable`]: the immutable snapshot media forwarding reads |
 //! | [`outcome`] | 06, 5.2 | What a call hands back: events with their recipients, sessions to close, a new routing table, files to delete |
 //! | [`storage`] | 06, 7.1 | [`Storage`]: SQLite, forward-only migrations, one writer, transactions; the chat with its full-text index |
 //! | [`model`] | 06, 5.1 and 7.1 | [`model::Durable`]: what is in the database and in memory, as one value |
@@ -25,7 +25,6 @@
 //! | [`ids`] | 03, 5.2 | Time-sortable identifiers and track ids |
 //! | [`bounds`] | 02, 2 | The bounds of the world that are not part of the protocol, by name |
 //! | [`net`] | 06, 2 to 4 and 6; 04, 6 and 8 | [`net::Server`]: the world's own task, connections and their outboxes, rate limits, admission by address and join lockout, voice and video forwarding, the file store and the transfer streams |
-//! | [`import_v1`] | 10, 5; 05, 12 | [`import_v1::plan`] and [`import_v1::run`]: the data of a 1.x server as a new 2.0 data directory, with the mapping report |
 //!
 //! Every authorization decision is made by `parties-perm`: this crate
 //! builds the views that engine reads and maps its refusals to wire
@@ -87,7 +86,6 @@
 //! - `closes`: sessions to close, with the close code, after their events
 //!   have been written. The world has already forgotten them.
 //! - `routing`: the new [`routing::RoutingTable`], when routing changed.
-//! - `address_bans`: the new [`routing::AddressBans`], when they changed.
 //! - `hello`: what `HelloAck` announces from now on, when it changed.
 //! - `removed_attachments`: attachments and uploads whose records are gone.
 //!   The network part deletes the files and stops a stream that still
@@ -231,7 +229,6 @@ pub mod audit;
 pub mod bounds;
 pub mod gate;
 pub mod ids;
-pub mod import_v1;
 pub mod local;
 pub mod model;
 pub mod net;

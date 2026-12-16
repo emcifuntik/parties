@@ -502,12 +502,6 @@ fn the_link_is_another_spelling_of_the_same_thing() {
         // The link names the key as the code does: by its hash.
         assert!(link.to_uri().ends_with(&format!("#h={}", link.key_hash())));
     }
-    // A link written by hand with the whole key is the same code.
-    let by_hand = format!(
-        "parties://voice.example.org:7800/j/7KQ2M-9X01T#k={}",
-        server()
-    );
-    assert_eq!(JoinLink::read(&by_hand), Ok(examples()[2].clone()));
 }
 
 // ---------------------------------------------------------------------------
@@ -758,7 +752,6 @@ fn what_is_no_code_is_refused_in_words() {
         CodeError::TooShort,
         CodeError::Character { position: 3 },
         CodeError::Version,
-        CodeError::EarlierForm,
         CodeError::Check,
         CodeError::Format,
         CodeError::Host,
@@ -791,53 +784,6 @@ fn another_version_is_told_apart_from_a_typing_mistake() {
         JoinLink::parse_code(&text_of(&bits)),
         Ok(link("192.0.2.7", 7800, None))
     );
-}
-
-/// The codes of the form before this one: Crockford's Base32 in groups of
-/// five, with the whole key. They are told for what they are, however they
-/// were typed, and not called a typing mistake.
-#[test]
-fn a_code_of_the_base32_form_is_told_for_what_it_is() {
-    let earlier = [
-        "17000-0G73S-W3SVH-A4YG0-XEMJK-CCFH9-RMGAQ-VTN0Y-RK5V2-ZK5A7-ETQBX-FKVJ9-11XTK-92H3D-4B0KN-W9XT",
-        "1CG02-3DR00-00000-00000-00000-03HWY-1WXRN-2F80E-QA99P-67RMW-A85BX-XAGFC-9JXHF-SJN3Q-DBNYQ-SXS4G-GYX9M-H8HPJ-5GNX8-N0Q",
-        "1M8N9-RG229-8HE06-3SC95-748RF-7GF7E-58KT0-3NTJA-DHHY5-72J1A-ZFAM3-V2CQC-BYCN8-XVAXF-NYFE9-447QA-D4A4D-MHC04-22G5",
-    ];
-    for code in earlier {
-        let spellings = [
-            code.to_owned(),
-            code.to_ascii_lowercase(),
-            code.replace('-', ""),
-            code.replace('-', " "),
-            code.replace('-', "\n"),
-            format!("  {code}\r\n"),
-            // As that form let people type it.
-            code.replacen('1', "l", 1),
-            code.replacen('1', "I", 1),
-            code.replace('0', "O"),
-        ];
-        for spelling in spellings {
-            assert_eq!(refused(&spelling), CodeError::EarlierForm, "{spelling}");
-            assert_eq!(
-                JoinLink::read(&spelling),
-                Err(ReadError::Code(CodeError::EarlierForm)),
-                "{spelling}"
-            );
-        }
-        // Not all of one, or with something that form did not have: it is
-        // no code of that form, and is not called one.
-        assert_ne!(refused(&code[..70]), CodeError::EarlierForm);
-        assert_ne!(refused(&code.replacen('-', "_", 1)), CodeError::EarlierForm);
-    }
-    // A code of today is not taken for one, whatever it starts with: it
-    // is shorter than that form was, or has characters that form had not.
-    for link in examples() {
-        let code = link.to_code();
-        for first in ['1', 'I', 'l', 'L', 'i', '0', 'A'] {
-            let text = format!("{first}{}", &code[1..]);
-            assert_ne!(refused(&text), CodeError::EarlierForm, "{text}");
-        }
-    }
 }
 
 /// Codes whose check fits and whose content is wrong: put together by hand,

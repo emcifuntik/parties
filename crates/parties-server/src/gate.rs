@@ -195,7 +195,7 @@ const READ_CHAT: Permissions = Permissions::VIEW_CHANNEL.union(Permissions::READ
 /// | `Typing` | Channel | `SendMessages` | |
 /// | `BeginUpload` | Channel | `AttachFiles` | Role limits: upload size, daily quota; the file store's quota; ten uploads a member |
 /// | `KickMember` | Server | `KickMembers`, H5 | |
-/// | `BanMember` | Server | `BanMembers`; H5 when it names a member | The handler asks for the standing of the owner when the ban names an address range |
+/// | `BanMember` | Server | `BanMembers`; H5 | |
 /// | `UnbanMember` | Server | `BanMembers` | |
 /// | `TimeoutMember` | Server | `TimeoutMembers`, H5 | At most 28 days |
 /// | `SetNickname` | Server | One's own: `ChangeNickname`. Someone else's: `ManageNicknames`, H5 | |
@@ -289,12 +289,7 @@ pub fn requirement(body: &Body) -> Requirement {
             server(K::KickMember, Permissions::KICK_MEMBERS).over(request.user_id)
         }
         Body::BanMember(request) => {
-            let requirement = server(K::BanMember, Permissions::BAN_MEMBERS);
-            if request.user_id == 0 {
-                requirement
-            } else {
-                requirement.over(request.user_id)
-            }
+            server(K::BanMember, Permissions::BAN_MEMBERS).over(request.user_id)
         }
         Body::UnbanMember(_) => server(K::UnbanMember, Permissions::BAN_MEMBERS),
         Body::TimeoutMember(request) => {
@@ -554,7 +549,6 @@ mod tests {
                 ..Default::default()
             }))
         };
-        assert_eq!(ban(0).hierarchy, Hierarchy::None);
         assert_eq!(ban(7).hierarchy, Hierarchy::TargetMember(UserId(7)));
 
         let search = |channel_id| {

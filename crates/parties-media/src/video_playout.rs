@@ -101,13 +101,13 @@ struct CaptureClock {
 #[derive(Clone, Debug)]
 pub struct VideoPlayoutClock {
     cfg: VideoPlayoutConfig,
-    /// `None` until the first frame with a capture time.
+    /// `None` until the first frame.
     capture: Option<CaptureClock>,
     delay_us: i64,
     /// The jitter of the window as of the last frame: the percentile of
     /// `transit - base` the delay follows.
     jitter_us: i64,
-    /// The arrival of the last frame with a capture time. `None`: none yet.
+    /// The arrival of the last frame. `None`: none yet.
     last_update_us: Option<i64>,
     samples: VecDeque<Sample>,
     /// `transit - base` of every sample, rebuilt for each frame. Kept here
@@ -141,15 +141,8 @@ impl VideoPlayoutClock {
     /// frame that arrived at `arrival_us`.
     ///
     /// `capture_ts_ms` is the capture time from the frame header
-    /// (`capture_ts_ms` in 2.0). `None` is a frame without one, which plays
-    /// on arrival and leaves the clock alone: in 1.4 that is a frame
-    /// without `VIDEO_FLAG_CAPTURE_TIME`, from an older sender. Every 2.0
-    /// frame has a capture time.
-    pub fn playout_time(&mut self, capture_ts_ms: Option<u32>, arrival_us: i64) -> i64 {
-        let Some(capture_ts_ms) = capture_ts_ms else {
-            return arrival_us;
-        };
-
+    /// (`capture_ts_ms` in 2.0): every frame has one.
+    pub fn playout_time(&mut self, capture_ts_ms: u32, arrival_us: i64) -> i64 {
         // Unwrap the 32-bit millisecond capture clock.
         let ext_ms = match self.capture {
             None => i64::from(capture_ts_ms),
@@ -266,7 +259,7 @@ mod tests {
         // Sixty frames a second that all take the same time: no jitter.
         let mut now = 0_i64;
         for frame in 0..120_u32 {
-            clock.playout_time(Some(frame * 16), now);
+            clock.playout_time(frame * 16, now);
             now += 16_000;
         }
         assert_eq!(clock.jitter_us(), 0);
@@ -275,7 +268,7 @@ mod tests {
         // the delay goes up to it at once.
         for frame in 120..240_u32 {
             let late = if frame % 10 == 0 { 40_000 } else { 0 };
-            clock.playout_time(Some(frame * 16), now + late);
+            clock.playout_time(frame * 16, now + late);
             now += 16_000;
         }
         assert_eq!(clock.jitter_us(), 40_000);
@@ -285,7 +278,7 @@ mod tests {
         let max = i64::from(PLAYOUT_MAX_DELAY_MS) * 1000;
         for frame in 240..360_u32 {
             let late = if frame % 4 == 0 { 2 * max } else { 0 };
-            clock.playout_time(Some(frame * 16), now + late);
+            clock.playout_time(frame * 16, now + late);
             now += 16_000;
         }
         assert_eq!(clock.jitter_us(), 2 * max);

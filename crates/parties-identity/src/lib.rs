@@ -11,7 +11,7 @@
 //! |---|---|---|
 //! | [`keys`] | 04, 4 and 5 | [`SigningKey`], [`PublicKey`], [`Signature`]; strict Ed25519 |
 //! | [`fingerprint`] | 04, 4 | [`Fingerprint`] in colon-separated hex, and the [`SixWords`] of a server |
-//! | [`phrase`] | 04, 5.2 | Recovery phrases: [`PhraseV1`] of the C++ client, [`PhraseV2`] (BIP-39), [`import_phrase`] |
+//! | [`phrase`] | 04, 5.2 | Recovery phrases: [`PhraseV2`] (BIP-39) |
 //! | [`handshake`] | 03, 4 | The exporter label, `server_proof`, the user's `signature`, `password_proof` |
 //! | [`join`] | 13, 5; 04, 4 | [`JoinLink`]: a join code, written as a code or as a link; [`JoinCode`], its secret; [`KeyHash`], how it names the server's key |
 //! | [`trust`] | 04, 4 | [`check_pin`] and [`RotationStatement`] |
@@ -26,8 +26,8 @@
 //!
 //! # Secrets
 //!
-//! Types that hold a secret ([`SigningKey`], [`PhraseV1`], [`PhraseV2`],
-//! [`RecoveryPhrase`], [`handshake::PasswordKey`]) are wiped when dropped
+//! Types that hold a secret ([`SigningKey`], [`PhraseV2`],
+//! [`handshake::PasswordKey`]) are wiped when dropped
 //! and implement neither `Debug` nor `Display` nor `Clone`. Getting secret
 //! bytes out takes a call whose name says so (`expose`, `to_seed`). Types
 //! that are sensitive without being long-term secrets ([`JoinCode`],
@@ -102,10 +102,7 @@ pub use keys::{InvalidSignature, KeyError, PublicKey, Signature, SigningKey};
 pub use level::{
     LevelSearch, LevelTooLow, identity_level, search_identity_level, verify_identity_level,
 };
-pub use phrase::{
-    ImportCandidate, ImportReading, PhraseError, PhraseV1, PhraseV2, PhraseVersion, RecoveryPhrase,
-    import_phrase,
-};
+pub use phrase::{PhraseError, PhraseV2, PhraseVersion};
 pub use trust::{PinCheck, RotationError, RotationStatement, check_pin};
 /// The wrapper around secret values this crate hands out: it wipes its
 /// content when dropped.

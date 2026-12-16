@@ -88,7 +88,7 @@ async fn owner_of(server: &RealServer) -> (Engine, SessionId) {
     let keystore = Arc::new(MemoryKeystore::new());
     let mut store = Store::open_in_memory().expect("a database in memory");
     let phrase = parties_identity::PhraseV2::from_entropy(&[77; 16]).expect("a phrase");
-    let secret = IdentitySecret::from_phrase(phrase.into()).expect("a secret");
+    let secret = IdentitySecret::from_phrase(phrase);
     store
         .add_key(
             &*keystore,
@@ -702,9 +702,9 @@ async fn a_pasted_link_says_what_it_holds_at_once_and_its_key_is_checked_by_join
     // server at its address answers.
     tokio::time::sleep(PERIOD).await;
     let forged = format!(
-        "parties://{}/j/4XR2P-K7QMD#k={}",
+        "parties://{}/j/4XR2P-K7QMD#h={}",
         server.address,
-        key(98).public_key()
+        parties_identity::KeyHash::of(&key(98).public_key())
     );
     type_code(&live, &forged);
     let state = live

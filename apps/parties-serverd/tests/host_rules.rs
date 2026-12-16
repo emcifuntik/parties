@@ -1,9 +1,8 @@
-//! What the host can always do, and what a start refuses
-//! (`docs/rust-rewrite/07-server-management.md` section 2,
-//! `docs/rust-rewrite/14-conflicts-review.md` findings C-3, C-7 and C-16):
-//! `owner reset` is not undone by the owner key of the configuration,
-//! `ban list` and `ban remove` work on a stopped server, and a database
-//! without its identity key does not start as a new server unasked.
+//! What the host can always do (`docs/rust-rewrite/07-server-management.md`
+//! sections 2 and 11, `docs/rust-rewrite/14-conflicts-review.md` findings
+//! C-3 and C-7, decision D-38): `owner reset` is not undone by the owner
+//! key of the configuration, and a backup restored into an empty directory
+//! is the same server, which its members sign in to again.
 //!
 //! The server runs in this process, on a loopback port; what the
 //! executable prints is in `tests/process.rs`.
@@ -14,14 +13,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use parties_identity::{JoinCode, JoinLink, PublicKey, SigningKey};
-use parties_server::audit::AuditAction;
-use parties_server::model::IpRange;
 use parties_server::net::{Server, wall_clock};
-use parties_server::world::{BanRequest, StartNotice};
+use parties_server::world::StartNotice;
 use parties_serverd::config::{self, Config};
 use parties_serverd::data_dir::DataDir;
 use parties_serverd::serve::{self, FirstCode, Opened};
-use parties_serverd::{backup, ban, owner};
+use parties_serverd::{backup, owner};
 use parties_transport::handshake::client::{
     Authentication, ClientInfo, JoinCredential, Login, ServerCheck,
 };
@@ -110,6 +107,17 @@ async fn sign_in(
     user: &SigningKey,
     join: Option<JoinCode>,
 ) -> Result<(ClientEndpoint, ClientSession), Refusal> {
+    sign_in_pinned(running.address, running.key, user, join).await
+}
+
+/// Signs in to the server at `address`, taking it only when it holds
+/// `pinned`, as a client that knows the server does.
+async fn sign_in_pinned(
+    address: SocketAddr,
+    pinned: PublicKey,
+    user: &SigningKey,
+    join: Option<JoinCode>,
+) -> Result<(ClientEndpoint, ClientSession), Refusal> {
     let endpoint = ClientEndpoint::bind(
         "127.0.0.1:0".parse().expect("an address"),
         ClientConfig::default(),
@@ -117,7 +125,7 @@ async fn sign_in(
     .expect("a client socket");
     let check = tokio::time::timeout(
         STEP,
-        endpoint.connect(running.address, &ServerTrust::pinned(running.key)),
+        endpoint.connect(address, &ServerTrust::pinned(pinned)),
     )
     .await
     .expect("in time")
@@ -244,175 +252,55 @@ async fn an_owner_reset_holds_against_the_owner_key_of_the_configuration() {
     drop(lock);
 }
 
-/// Finding C-16: the bans of a stopped server are listed and lifted from
-/// the host, with no connection: a ban can be what keeps everybody who
-/// may lift it from connecting.
-#[test]
-fn bans_are_listed_and_removed_on_a_stopped_server() {
-    let root = TempDir::new("bans");
-    let config = configuration(&root.0);
+/// Decision D-38, and the server's half of finding C-7: the identity key
+/// is in the database, so a backup alone brings the server back. The
+/// backup, copied into an empty directory, starts as the same server: the
+/// same public key, the same members, and a member whose client pinned
+/// that key signs in again without a new join code.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_backup_restored_into_an_empty_directory_is_the_same_server() {
+    let root = TempDir::new("restore");
+    let config = configuration(&root.0.join("old"));
+    let member = SigningKey::from_seed(&[7; 32]);
 
-    // Before a server ever ran there is nothing to list.
-    let error = ban::list(&config).expect_err("no database yet");
-    assert!(error.to_string().contains("no database"), "{error}");
-
-    let Opened {
-        mut world, lock, ..
-    } = serve::open(&config).expect("opens");
-    let range = IpRange::new("203.0.0.0".parse().expect("an address"), 16).expect("a range");
-    let (banned, _) = world.ban(
-        BanRequest {
-            address_range: Some(range),
-            reason: "a whole provider".to_owned(),
-            ..BanRequest::default()
-        },
-        wall_clock(),
-    );
-    let first = banned.expect("banned").0;
-    let (banned, _) = world.ban(
-        BanRequest {
-            address_range: Some(
-                IpRange::new("2001:db8::".parse().expect("an address"), 32).expect("a range"),
-            ),
-            ..BanRequest::default()
-        },
-        wall_clock(),
-    );
-    let second = banned.expect("banned").0;
-    drop(world.into_storage());
-
-    // While a server holds the data directory the commands are refused.
-    let error = ban::list(&config).expect_err("the directory is in use");
-    assert!(error.to_string().contains("another"), "{error}");
-    let error = ban::remove(&config, first).expect_err("the directory is in use");
-    assert!(error.to_string().contains("another"), "{error}");
-    drop(lock);
-
-    // Stopped: one line for each ban, in the order they were made.
-    let listed = ban::list(&config).expect("listed");
-    let lines: Vec<&str> = listed.lines().collect();
-    assert_eq!(lines.len(), 2, "{listed}");
-    assert!(lines[0].starts_with(&first.to_string()), "{listed}");
-    assert!(lines[0].contains("addresses 203.0.0.0/16"), "{listed}");
-    assert!(lines[0].contains("for good"), "{listed}");
-    assert!(lines[0].contains("by the host"), "{listed}");
-    assert!(lines[0].contains("reason: a whole provider"), "{listed}");
-    assert!(lines[1].starts_with(&second.to_string()), "{listed}");
-    assert!(lines[1].contains("addresses 2001:db8::/32"), "{listed}");
-
-    // A ban that is not there is an error that names the list.
-    let error = ban::remove(&config, 7).expect_err("no such ban");
-    assert!(matches!(error, ban::BanError::NoSuchBan(7)), "{error}");
-    assert!(error.to_string().contains("ban list"), "{error}");
-
-    // Removing one prints the line it had, leaves the other, and is in
-    // the audit log as the host's doing.
-    let removed = ban::remove(&config, first).expect("removed");
-    assert_eq!(removed, lines[0]);
-    let listed = ban::list(&config).expect("listed");
-    assert_eq!(listed.lines().collect::<Vec<_>>(), [lines[1]]);
-    let Opened { world, lock, .. } = serve::open(&config).expect("opens");
-    assert_eq!(world.durable().bans.len(), 1);
-    let entry = &world.storage().audit_log(1).expect("the audit log")[0];
-    assert_eq!(entry.action, AuditAction::MemberUnbanned);
-    assert_eq!(entry.actor, None);
-    assert_eq!(entry.reason, ban::REMOVE_REASON);
-    drop(world.into_storage());
-    drop(lock);
-
-    ban::remove(&config, second).expect("removed");
-    assert_eq!(ban::list(&config).expect("listed"), "no bans\n");
-    assert!(
-        !DataDir::new(config.data_dir.clone())
-            .local_token_file()
-            .exists(),
-        "an offline command offers no local access"
-    );
-}
-
-/// Finding C-7, the server's half: a data directory that holds a database
-/// and no identity key is a server that lost its key. A start refuses it
-/// and says what a new key means for the members; `--new-identity` makes
-/// the new key; and a backup holds the key, so that a restore brings the
-/// same server back.
-#[test]
-fn a_database_without_its_identity_key_does_not_start_until_the_host_says_so() {
-    let root = TempDir::new("identity");
-    let config = configuration(&root.0);
-    let dir = DataDir::new(config.data_dir.clone());
-
-    // The first start makes the key; nothing is refused where there is no
-    // database yet.
-    let Opened {
-        key,
-        first_start,
-        world,
-        lock,
-        ..
-    } = serve::open(&config).expect("opens");
-    assert!(first_start);
-    let original = key.public_key();
-    let made = backup::backup_now(&dir, "test", wall_clock().0).expect("a backup");
-    assert!(made.is_file());
-    let key_copy = backup::key_of(&made);
-    assert!(key_copy.is_file(), "the backup holds the identity key");
-    drop(world.into_storage());
-    drop(lock);
-
-    // The key is lost.
-    let key_file = dir.root().join("identity.key");
-    std::fs::remove_file(&key_file).expect("removed");
-    let error = match serve::open(&config) {
-        Ok(_) => panic!("a database without its key was started as a new server"),
-        Err(error) => error.to_string(),
+    let running = start(&config);
+    let original = running.key;
+    let FirstCode::Code(code) = &running.first_code else {
+        panic!("a new server without an owner makes a first join code");
     };
-    for said in ["identity.key", "--new-identity", "join code", "backup"] {
-        assert!(error.contains(said), "the refusal says {said:?}: {error}");
-    }
-    assert!(!key_file.exists(), "a refused start makes no key");
-    // The offline commands make none either.
-    assert!(owner::show(&config).is_err());
-    assert!(ban::list(&config).is_err());
-    assert!(!key_file.exists());
+    let code = secret(code);
+    let (endpoint, session) = sign_in(&running, &member, Some(code))
+        .await
+        .expect("the first join code admits");
+    let me = session.accepted.user_id;
+    drop(session);
+    drop(endpoint);
+    running.stop().await;
+    let dir = DataDir::new(config.data_dir.clone());
+    let made = backup::backup_now(&dir, backup::MANUAL_PREFIX, wall_clock().0).expect("a backup");
+    // A backup is the database and nothing else.
+    let backups: Vec<_> = std::fs::read_dir(dir.backups())
+        .expect("backups")
+        .map(|entry| entry.expect("an entry").path())
+        .collect();
+    assert_eq!(backups, core::slice::from_ref(&made));
 
-    // The restore: the key of the backup, put back.
-    std::fs::copy(&key_copy, &key_file).expect("copied");
-    let Opened {
-        key,
-        first_start,
-        world,
-        lock,
-        ..
-    } = serve::open(&config).expect("opens with the key of the backup");
-    assert!(!first_start);
-    assert_eq!(key.public_key(), original, "the same server");
-    drop(world.into_storage());
-    drop(lock);
-
-    // Or the host decides for a new identity.
-    std::fs::remove_file(&key_file).expect("removed");
-    let mut anew = config.clone();
-    anew.new_identity = true;
-    let Opened {
-        key,
-        first_start,
-        world,
-        lock,
-        ..
-    } = serve::open(&anew).expect("opens with a new identity");
-    assert!(first_start);
-    let replaced = key.public_key();
-    assert_ne!(
-        replaced, original,
-        "a new key: a new server to every client"
+    // The restore: an empty directory, the backup copied to parties.db.
+    let restored = configuration(&root.0.join("new"));
+    std::fs::create_dir_all(&restored.data_dir).expect("an empty directory");
+    std::fs::copy(&made, restored.data_dir.join("parties.db")).expect("copied");
+    let running = start(&restored);
+    assert_eq!(running.key, original, "the same server");
+    assert!(
+        matches!(running.first_code, FirstCode::NotNeeded),
+        "the owner of the backup stands"
     );
-    drop(world.into_storage());
-    drop(lock);
-    // The flag never replaces a key that is there.
-    let Opened {
-        key, world, lock, ..
-    } = serve::open(&anew).expect("opens");
-    assert_eq!(key.public_key(), replaced);
-    drop(world.into_storage());
-    drop(lock);
+    let (endpoint, session) = sign_in_pinned(running.address, original, &member, None)
+        .await
+        .expect("the member of the backup is admitted, with the key it pinned");
+    assert_eq!(session.accepted.user_id, me);
+    assert_eq!(session.ready.owner_id, me);
+    drop(session);
+    drop(endpoint);
+    running.stop().await;
 }

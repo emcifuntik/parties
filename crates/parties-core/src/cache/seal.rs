@@ -30,9 +30,10 @@
 //!
 //! It is written into the folder of the server next to the files. A
 //! session whose keys give another mark knows that the folder was filled
-//! with another cache key (a server that was set up anew under the
-//! identity key it had), whose files it could neither find nor open: it
-//! removes them instead of leaving them to take room. The mark tells
+//! with another cache key, whose files it could neither find nor open: it
+//! removes them instead of leaving them to take room. A server keeps its
+//! identity key and its cache key in one database (decision D-38), so a
+//! folder that holds such files was damaged or filled by hand. The mark tells
 //! nothing of the two keys: the outputs of HKDF for different labels are
 //! independent.
 //!

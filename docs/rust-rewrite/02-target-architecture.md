@@ -175,8 +175,9 @@ graph LR
 ```
 
 - **Admission control** decides per incoming connection: accept, require
-  address validation (Retry), refuse or ignore. It applies IP bans and
-  per-address and global limits before any state is allocated.
+  address validation (Retry), refuse or ignore. It applies the per-address
+  authentication delay and per-address and global limits before any state
+  is allocated. Bans name members, not addresses (D-37).
 - **Connection task** runs the handshake state machine with a hard deadline,
   parses control frames, applies per-class rate limits, and forwards valid
   commands to the world. It owns a bounded outbox; a client that does not

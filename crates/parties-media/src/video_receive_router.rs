@@ -599,9 +599,7 @@ impl<F, S: VideoReceiveSink<F>> ReorderSink<F> for StreamOutput<'_, F, S> {
             self.sink.deliver(self.track, header, frame);
             return;
         }
-        let at_us = self
-            .clock
-            .playout_time(Some(header.capture_ts_ms), self.now_us);
+        let at_us = self.clock.playout_time(header.capture_ts_ms, self.now_us);
         *self.playout_delay_us = self.clock.delay_us();
         *self.jitter_us = self.clock.jitter_us();
         self.pending

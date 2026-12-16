@@ -77,15 +77,6 @@
 //! client accepts, inside the TLS handshake and before it has sent
 //! anything, exactly a server whose key has that hash, and then pins the
 //! whole key. What the 128 bits are worth is said at [`KeyHash`].
-//!
-//! # Earlier forms
-//!
-//! Two earlier forms are not read, and are told apart from a typing
-//! mistake. Ten symbols of Crockford's Base32 were the whole code once and
-//! are its secret now ([`JoinCode`]); they are shorter than any code and
-//! come back as [`CodeError::TooShort`], for the caller to recognise with
-//! [`JoinCode::parse`]. The form of version 1, in Base32 with the whole
-//! key, written `1XXXX-XXXXX-...`, is [`CodeError::EarlierForm`].
 
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
@@ -94,7 +85,7 @@ use zeroize::{Zeroize, Zeroizing};
 use super::key_hash::KEY_HASH_LEN;
 use super::{
     Host, HostKind, JOIN_CODE_LEN, JoinCode, JoinLink, KeyHash, LINK_SCHEME, LinkError,
-    MAX_NAME_LEN, symbol_value,
+    MAX_NAME_LEN,
 };
 
 /// The version of the code format this crate writes and reads: the value of
@@ -180,11 +171,6 @@ const CHECK_GENERATOR: u32 = 0x186_4CFB;
 /// What the check starts from.
 const CHECK_START: u32 = 0xB7_04CE;
 
-/// The symbols a code of version 1 had at least and at most: the form in
-/// Crockford's Base32 that carried the whole key.
-const EARLIER_MIN_SYMBOLS: usize = 65;
-const EARLIER_MAX_SYMBOLS: usize = 378;
-
 /// Why a text was not accepted as a join code.
 ///
 /// No variant carries any part of the code.
@@ -212,10 +198,7 @@ pub enum CodeError {
         "the join code does not start as one: it was mistyped, or made by a newer version of Parties"
     )]
     Version,
-    /// A code of version 1: Base32, written `1XXXX-XXXXX-...`, with the
-    /// whole key. That form is no longer read.
-    #[error("this is a join code of an earlier form, which is no longer read")]
-    EarlierForm,
+
     /// The check bytes do not fit the rest: a typing mistake.
     #[error("the join code has a typing mistake")]
     Check,
@@ -444,25 +427,6 @@ fn length_named_by(start: u16) -> Option<usize> {
     Some(characters_of(code_bytes(host_bits, secret)))
 }
 
-/// Whether a text is a join code of version 1: symbols of Crockford's
-/// Base32 as that form read them, hyphens and white space and nothing
-/// else, as many symbols as such a code had, and `1` as the first.
-fn is_earlier_form(text: &str) -> bool {
-    let mut symbols = 0;
-    let mut first = None;
-    for character in text.chars() {
-        if character == '-' || character.is_whitespace() {
-            continue;
-        }
-        let Some(value) = u8::try_from(character).ok().and_then(symbol_value) else {
-            return false;
-        };
-        first.get_or_insert(value);
-        symbols += 1;
-    }
-    first == Some(1) && (EARLIER_MIN_SYMBOLS..=EARLIER_MAX_SYMBOLS).contains(&symbols)
-}
-
 /// Whether a text is meant as a join link: it starts with the scheme and a
 /// colon, in any case.
 fn starts_as_link(text: &str) -> bool {
@@ -585,11 +549,7 @@ impl JoinLink {
         }
         // Before the check: a later format may check itself another way.
         if characters[0] >> 1 != CODE_VERSION {
-            return Err(if is_earlier_form(text) {
-                CodeError::EarlierForm
-            } else {
-                CodeError::Version
-            });
+            return Err(CodeError::Version);
         }
         // The first sixteen bits say how long the code is: one that lost
         // its end is not called a typing mistake.

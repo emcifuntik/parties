@@ -1,20 +1,18 @@
 //! The values of a command line that have a form of their own: a server, an
-//! id, a set of permissions, a colour, an address range, an audit filter.
+//! id, a set of permissions, a colour, an audit filter.
 //!
 //! Each reader is a pure function from the text to the value or to a
 //! sentence for the user. A sentence never quotes a secret: the readers of
 //! join codes say what is wrong, not what was typed.
 
-use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-
 use parties_core::NamedKey;
-use parties_identity::join::code::{CodeError, MIN_CODE_LEN, ReadError};
+use parties_identity::join::code::MIN_CODE_LEN;
 use parties_identity::{Host, JoinCode, JoinLink, PublicKey};
 use parties_perm::{CATALOGUE, Permissions};
 use parties_proto::v2;
 use parties_proto::version::DEFAULT_PORT;
 
-use crate::command::{AddressRange, AuditTargetFilter, RoleRef, ServerAddress};
+use crate::command::{AuditTargetFilter, RoleRef, ServerAddress};
 use crate::text;
 
 /// The scheme of a server link.
@@ -31,7 +29,6 @@ pub const MAX_TIMEOUT_SECONDS: u32 = 28 * 24 * 3600;
 /// | A join code: 32 characters or more of `A-Z a-z 0-9 - _` | Where the server is, the hash of its key (the trust anchor) and, usually, the secret of a first contact |
 /// | `parties://host:port#h=<key hash>` | A link with the hash of the server's key: the key with that hash is the trust anchor |
 /// | `parties://host:port/j/<secret>#h=<key hash>` | The link of a join code: the same as the code |
-/// | `parties://host:port#k=<key>` | A link written by hand with the whole key: read as the hash of that key |
 /// | `parties://host[:port]`, `host[:port]` | No key: the server must be pinned from an earlier run, or `--trust-on-first-use` is needed |
 ///
 /// The port is 7800 where the form allows leaving it out. An IPv6 address is
@@ -49,7 +46,6 @@ pub fn server(text: &str) -> Result<ServerAddress, String> {
     // address.
     match JoinLink::parse_code(text) {
         Ok(code) => return Ok(server_of(&code)),
-        Err(CodeError::EarlierForm) => return Err(EARLIER_FORM.to_owned()),
         Err(error) if looks_like_a_code(text) => {
             return Err(format!("not a join code: {error}"));
         }
@@ -101,13 +97,6 @@ pub fn server_of(code: &JoinLink) -> ServerAddress {
     }
 }
 
-/// What a join code of the form before this one is told: Crockford's
-/// Base32 in groups of five, with the whole key.
-const EARLIER_FORM: &str = "not a join code: this is a join code of the earlier form (1XXXX-XXXXX-...), which is no longer read; ask for a new one";
-
-/// What the ten characters that were a join code once are told.
-const SHORT_FORM: &str = "not a join code: this is the short code of an older version (XXXXX-XXXXX); a join code now holds the server's address and the hash of its key too; ask for a new one";
-
 /// Whether a text is meant as a join code rather than as an address: it
 /// has the length of one, nothing an address is written with, and a
 /// capital letter or an underscore, which a host name is not written
@@ -137,17 +126,7 @@ fn looks_like_a_code(text: &str) -> bool {
 ///
 /// A sentence for the user. It does not repeat the text.
 pub fn join_code(text: &str) -> Result<JoinLink, String> {
-    let code = JoinLink::read(text).map_err(|error| {
-        // Ten characters were a join code once, and after them one in
-        // Base32 with the whole key.
-        if JoinCode::parse(text.trim()).is_ok() {
-            SHORT_FORM.to_owned()
-        } else if error == ReadError::Code(CodeError::EarlierForm) {
-            EARLIER_FORM.to_owned()
-        } else {
-            format!("not a join code: {error}")
-        }
-    })?;
+    let code = JoinLink::read(text).map_err(|error| format!("not a join code: {error}"))?;
     if code.join_code().is_none() {
         return Err(
             "this code only says where the server is: it holds no secret that admits anyone"
@@ -186,7 +165,8 @@ pub fn authority_of(text: &str) -> Result<(Host, u16), String> {
     Ok((host, port))
 }
 
-/// Reads a public key: the text after `k=` in a link.
+/// Reads a public key in its text form, as the list of known servers and
+/// the local access file write it.
 ///
 /// # Errors
 ///
@@ -378,52 +358,6 @@ pub fn timeout(text: &str) -> Result<u32, String> {
     Ok(seconds)
 }
 
-/// Reads a range of addresses: `203.0.113.0/24`, `2001:db8::/32`, or one
-/// address. The bits after the prefix are set to zero.
-///
-/// # Errors
-///
-/// A sentence for the user.
-pub fn address_range(text: &str) -> Result<AddressRange, String> {
-    let bad = || "an address range is ADDRESS/PREFIX, for example 203.0.113.0/24".to_owned();
-    let (address, prefix) = match text.split_once('/') {
-        Some((address, prefix)) => (address, Some(prefix)),
-        None => (text, None),
-    };
-    let address: IpAddr = address.parse().map_err(|_| bad())?;
-    let width: u8 = if address.is_ipv4() { 32 } else { 128 };
-    let prefix_len = match prefix {
-        None => width,
-        Some(prefix) => match prefix.parse::<u8>() {
-            Ok(prefix) if prefix <= width => prefix,
-            _ => {
-                return Err(format!(
-                    "the prefix of an IPv{} range is 0 to {width}",
-                    if width == 32 { 4 } else { 6 }
-                ));
-            }
-        },
-    };
-    let address = match address {
-        IpAddr::V4(address) => {
-            let mask = u32::MAX
-                .checked_shl(32 - u32::from(prefix_len))
-                .unwrap_or(0);
-            IpAddr::V4(Ipv4Addr::from(u32::from(address) & mask))
-        }
-        IpAddr::V6(address) => {
-            let mask = u128::MAX
-                .checked_shl(128 - u32::from(prefix_len))
-                .unwrap_or(0);
-            IpAddr::V6(Ipv6Addr::from(u128::from(address) & mask))
-        }
-    };
-    Ok(AddressRange {
-        address,
-        prefix_len,
-    })
-}
-
 /// The kinds of thing an audit entry can be about, with their names on the
 /// command line and in the output.
 pub const AUDIT_TARGET_KINDS: [(v2::AuditTargetKind, &str); 7] = [
@@ -524,20 +458,14 @@ mod tests {
 
     #[test]
     fn a_link_with_a_key_names_the_trust_anchor() {
-        // With the hash, as a link is written; and with the whole key, as
-        // an operator writes one by hand.
         let hash = parties_identity::KeyHash::of(&key());
-        for fragment in [format!("h={hash}"), format!("k={}", key())] {
-            let read =
-                server(&format!("parties://voice.example.org:7800#{fragment}")).expect("read");
-            assert_eq!(read.host.name(), Some("voice.example.org"));
-            assert_eq!(read.port, 7800);
-            assert_eq!(read.key, named());
-            assert_eq!(read.join_code, None);
-        }
+        let read = server(&format!("parties://voice.example.org:7800#h={hash}")).expect("read");
+        assert_eq!(read.host.name(), Some("voice.example.org"));
+        assert_eq!(read.port, 7800);
+        assert_eq!(read.key, named());
+        assert_eq!(read.join_code, None);
 
-        let read =
-            server(&format!("parties://[::1]:7801/j/7KQ2M-9X01T#k={}", key())).expect("read");
+        let read = server(&format!("parties://[::1]:7801/j/7KQ2M-9X01T#h={hash}")).expect("read");
         assert_eq!(read.port, 7801);
         assert_eq!(read.key, named());
         assert_eq!(
@@ -549,9 +477,6 @@ mod tests {
     /// A join code of today: the server of [`key`] at 192.0.2.7, port
     /// 7800, with a secret.
     const CODE: &str = "EcAAAgceeDzuKiegDrAcptcE_4CYxRkqnRqYeycAuyr-";
-
-    /// The same in the form before: Base32 in groups, with the whole key.
-    const EARLIER: &str = "17000-0G73S-W3SVH-A4YG0-XEMJK-CCFH9-RMGAQ-VTN0Y-RK5V2-ZK5A7-ETQBX-FKVJ9-11XTK-92H3D-4B0KN-W9XT";
 
     #[test]
     fn a_join_code_is_read_and_what_is_none_is_told_for_what_it_is() {
@@ -581,26 +506,10 @@ mod tests {
             assert!(!error.contains(&mistyped[..11]), "{error}");
         }
 
-        // The form before this one, in the spellings it was read in: told
-        // for what it is, by both readers, without being repeated.
-        for text in [
-            EARLIER.to_owned(),
-            EARLIER.to_ascii_lowercase(),
-            EARLIER.replace('-', ""),
-        ] {
-            for read in [server(&text), join_code(&text).map(|_| unreachable!())] {
-                let error = read.expect_err("an earlier form");
-                assert_eq!(error, EARLIER_FORM);
-                assert!(error.contains("earlier form") && error.contains("ask for a new one"));
-                assert!(!error.contains("W3SVH"));
-            }
-        }
-        // The ten characters of before that: told by the reader of join
-        // codes. As a server they are a host name, as they always were.
-        let error = join_code("7KQ2M-9X01T").expect_err("the short code");
-        assert_eq!(error, SHORT_FORM);
-        assert!(error.contains("older version") && error.contains("ask for a new one"));
-        assert!(!error.contains("7KQ2M"));
+        // Ten characters are no join code, and are not repeated.
+        let error = join_code("7KQ2M-9X01T").expect_err("too short");
+        assert!(error.starts_with("not a join code: "), "{error}");
+        assert!(!error.contains("7KQ2M"), "{error}");
     }
 
     #[test]
@@ -654,9 +563,8 @@ mod tests {
             "::1",
             "parties://voice.example.org/invite/7KQ2M-9X01T",
             "parties://voice.example.org/j/SECRETCODE-TOO-LONG",
-            "parties://voice.example.org:7800#k=notakey",
             "parties://voice.example.org:7800#h=notahash",
-            "parties://voice.example.org#k=AAAA",
+            "parties://voice.example.org:7800#k=AAAA",
             "0.0.0.0:7800",
         ] {
             let error = server(text).expect_err(text);
@@ -741,36 +649,6 @@ mod tests {
         assert_eq!(timeout("28d"), Ok(MAX_TIMEOUT_SECONDS));
         assert!(timeout("29d").expect_err("refused").contains("28 days"));
         assert!(timeout("soon").is_err());
-    }
-
-    #[test]
-    fn address_ranges_are_read_and_masked() {
-        let range = address_range("203.0.113.77/24").expect("a range");
-        assert_eq!(range.address.to_string(), "203.0.113.0");
-        assert_eq!(range.prefix_len, 24);
-        let range = address_range("203.0.113.77").expect("a range");
-        assert_eq!(range.address.to_string(), "203.0.113.77");
-        assert_eq!(range.prefix_len, 32);
-        let range = address_range("2001:db8:1:2::9/32").expect("a range");
-        assert_eq!(range.address.to_string(), "2001:db8::");
-        assert_eq!(range.prefix_len, 32);
-        let range = address_range("10.1.2.3/0").expect("a range");
-        assert_eq!(range.address.to_string(), "0.0.0.0");
-        let range = address_range("::1/128").expect("a range");
-        assert_eq!(range.address.to_string(), "::1");
-        assert!(
-            address_range("203.0.113.0/33")
-                .expect_err("refused")
-                .contains("0 to 32")
-        );
-        assert!(
-            address_range("::/129")
-                .expect_err("refused")
-                .contains("0 to 128")
-        );
-        for bad in ["example.org/24", "203.0.113/24", "203.0.113.0/", "/24", ""] {
-            assert!(address_range(bad).is_err(), "{bad}");
-        }
     }
 
     #[test]

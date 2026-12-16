@@ -242,9 +242,10 @@ fn the_join_dialog_takes_one_code_and_joins_with_it_alone() {
     // wrong stands under the field, and nothing is sent.
     assert!(go(&mut view, &sources, Command::ContinueJoin).is_empty());
     assert!(!view.joining);
+    let other_start = format!("Q{}", &night_code()[1..]);
     for (text, said) in [
         ("night.example.org", target::AN_ADDRESS),
-        ("K7QMD-4XR2P", target::SHORT_CODE),
+        (other_start.as_str(), target::OTHER_START),
     ] {
         view.join.as_mut().unwrap().code = text.to_owned();
         assert!(go(&mut view, &sources, Command::ContinueJoin).is_empty());

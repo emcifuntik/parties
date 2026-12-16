@@ -38,8 +38,8 @@ pub enum StoreError {
         supported: u32,
     },
     /// The file is not a client database of Parties 2.0: another
-    /// application's database, the database of a 1.x client, or not a
-    /// database at all. Nothing was changed.
+    /// application's database, or not a database at all. Nothing was
+    /// changed.
     #[error("the file is not a Parties client database")]
     NotAStore,
     /// A stored value does not have the form this crate writes.

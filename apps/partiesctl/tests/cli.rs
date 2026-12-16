@@ -13,9 +13,9 @@ use parties_perm::Permissions;
 use parties_proto::v2;
 use partiesctl::cli::{self, DEFAULT_TIMEOUT, Parsed, UsageError};
 use partiesctl::command::{
-    AddressRange, AuditQuery, AuditTargetFilter, ChannelEdit, Command, IdentitySource, Invocation,
-    JoinSecret, NewBan, NewChannel, NewRole, OverwriteTarget, PermissionEdit, RoleEdit, RoleRef,
-    Source, Target,
+    AuditQuery, AuditTargetFilter, ChannelEdit, Command, IdentitySource, Invocation, JoinSecret,
+    NewBan, NewChannel, NewRole, OverwriteTarget, PermissionEdit, RoleEdit, RoleRef, Source,
+    Target,
 };
 use partiesctl::settings::{LimitName, SettingKey, SettingValue};
 use partiesctl::text::Moment;
@@ -54,11 +54,12 @@ fn refused(args: &[&str]) -> String {
     }
 }
 
-fn key() -> String {
-    SigningKey::from_seed(&[7; 32]).public_key().to_string()
+/// The hash of the server's key, as a link carries it.
+fn key_hash() -> String {
+    parties_identity::KeyHash::of(&SigningKey::from_seed(&[7; 32]).public_key()).to_string()
 }
 
-/// A join code: the server at 192.0.2.7 with the key of [`key`], and a
+/// A join code: the server at 192.0.2.7 with the key of [`key_hash`], and a
 /// secret unless `secret` is `None`.
 fn join_code_with(secret: Option<&str>) -> JoinLink {
     JoinLink::new(
@@ -69,10 +70,6 @@ fn join_code_with(secret: Option<&str>) -> JoinLink {
     )
     .expect("a port above zero")
 }
-
-/// A join code of the form before this one: Base32 in groups of five,
-/// with the whole key.
-const EARLIER_CODE: &str = "17000-0G73S-W3SVH-A4YG0-XEMJK-CCFH9-RMGAQ-VTN0Y-RK5V2-ZK5A7-ETQBX-FKVJ9-11XTK-92H3D-4B0KN-W9XT";
 
 /// A whole join code, as a person is handed one.
 fn join_code() -> String {
@@ -88,7 +85,7 @@ fn join_code() -> String {
 
 #[test]
 fn the_form_of_the_document_parses() {
-    let link = format!("parties://voice.example.org:7800#k={}", key());
+    let link = format!("parties://voice.example.org:7800#h={}", key_hash());
     let parsed = parse_with(
         &["--server", &link, "--identity", "admin.key", "status"],
         NO_ENV,
@@ -102,7 +99,7 @@ fn the_form_of_the_document_parses() {
     };
     assert_eq!(server.host.name(), Some("voice.example.org"));
     assert_eq!(server.port, 7800);
-    // The whole key of the link is kept as its hash.
+    // The hash of the link names the key.
     assert_eq!(
         server.key,
         Some(NamedKey::Hash(parties_identity::KeyHash::of(
@@ -400,6 +397,7 @@ fn a_bad_server_is_refused_without_repeating_it() {
         "voice.example.org:0",
         "voice.example.org:70000",
         "parties://voice.example.org/j/SECRETCODE-TOO-LONG",
+        "parties://voice.example.org:7800#h=nonsense",
         "parties://voice.example.org:7800#k=nonsense",
     ] {
         let Err(UsageError(text)) =
@@ -468,19 +466,6 @@ fn a_join_code_is_a_server_and_a_mistyped_one_is_told_as_that() {
     assert!(text.contains("--server: not a join code"), "{text}");
     assert!(text.contains("typing mistake"), "{text}");
     assert!(!text.contains(&mistyped[..11]), "{text}");
-
-    // The code of the form before this one, in groups of five: told for
-    // what it is, and not repeated.
-    let Err(UsageError(text)) = parse_with(
-        &["--server", EARLIER_CODE, "--identity", "k", "status"],
-        NO_ENV,
-    ) else {
-        panic!("a code of the earlier form was not refused");
-    };
-    assert!(text.contains("--server: not a join code"), "{text}");
-    assert!(text.contains("earlier form"), "{text}");
-    assert!(text.contains("ask for a new one"), "{text}");
-    assert!(!text.contains("W3SVH"), "{text}");
 }
 
 #[test]
@@ -524,20 +509,10 @@ fn the_join_credential_comes_from_one_place() {
     // A code that is none is refused without being repeated.
     let text = refused(&["--join-code", "SECRETCODE-TOO-LONG", "status"]);
     assert!(text.contains("--join-code") && !text.contains("SECRETCODE"));
-    // The ten characters that were a join code once are none any more,
-    // and the refusal says what a join code is now.
+    // Ten characters are no join code either, and are not repeated.
     let text = refused(&["--join-code", "7KQ2M-9X01T", "status"]);
     assert!(text.contains("--join-code: not a join code"), "{text}");
-    assert!(text.contains("older version"), "{text}");
-    assert!(text.contains("ask for a new one"), "{text}");
     assert!(!text.contains("7KQ2M"), "{text}");
-    // Nor is the code of the form after that one, in Base32 with the
-    // whole key: it has a sentence of its own.
-    let text = refused(&["--join-code", EARLIER_CODE, "status"]);
-    assert!(text.contains("--join-code: not a join code"), "{text}");
-    assert!(text.contains("earlier form"), "{text}");
-    assert!(!text.contains("older version"), "{text}");
-    assert!(!text.contains("W3SVH"), "{text}");
     // A code without a secret admits nobody.
     let bare = join_code_with(None).to_code();
     let text = refused(&["--join-code", &bare, "status"]);
@@ -1254,30 +1229,20 @@ fn member_commands() {
         command(&["member", "ban", "42"]),
         Command::Ban(NewBan {
             member: 42,
-            range: None,
             duration: 0,
-            with_address: false,
-            revoke_join_codes: false,
         })
     );
     assert_eq!(
-        command(&[
-            "member",
-            "ban",
-            "42",
-            "--duration",
-            "7d",
-            "--with-address",
-            "--revoke-join-codes",
-        ]),
+        command(&["member", "ban", "42", "--duration", "7d"]),
         Command::Ban(NewBan {
             member: 42,
-            range: None,
             duration: 604_800,
-            with_address: true,
-            revoke_join_codes: true,
         })
     );
+    // A ban is of a member alone.
+    for option in ["--with-address", "--revoke-join-codes"] {
+        assert!(refused(&["member", "ban", "42", option]).contains(option));
+    }
     assert_eq!(
         command(&["member", "unban", "77"]),
         Command::Unban { ban: 77 }
@@ -1385,55 +1350,22 @@ fn ban_commands() {
         command(&["ban", "add", "--member", "42"]),
         command(&["member", "ban", "42"])
     );
-    let Command::Ban(ban) = command(&[
-        "ban",
-        "add",
-        "--address",
-        "203.0.113.77/24",
-        "--duration",
-        "1h",
-    ]) else {
-        panic!("not a ban");
-    };
     assert_eq!(
-        ban,
-        NewBan {
-            member: 0,
-            range: Some(AddressRange {
-                address: "203.0.113.0".parse().expect("an address"),
-                prefix_len: 24,
-            }),
+        command(&["ban", "add", "--member", "42", "--duration", "1h"]),
+        Command::Ban(NewBan {
+            member: 42,
             duration: 3600,
-            with_address: false,
-            revoke_join_codes: false,
-        }
+        })
     );
-    let Command::Ban(both) = command(&[
-        "ban",
-        "add",
-        "--member",
-        "42",
-        "--address",
-        "2001:db8::/32",
-        "--with-address",
-    ]) else {
-        panic!("not a ban");
-    };
-    assert_eq!(both.member, 42);
-    assert_eq!(both.range.map(|range| range.prefix_len), Some(32));
-    assert!(both.with_address);
     assert_eq!(
         command(&["ban", "remove", "77"]),
         Command::Unban { ban: 77 }
     );
 
-    assert!(refused(&["ban", "add"]).contains("whom to ban"));
-    assert!(refused(&["ban", "add", "--address", "203.0.113.0/33"]).contains("0 to 32"));
-    assert!(refused(&["ban", "add", "--address", "example.org"]).contains("ADDRESS/PREFIX"));
-    assert!(
-        refused(&["ban", "add", "--address", "10.0.0.0/8", "--with-address"])
-            .contains("--with-address needs --member")
-    );
+    assert!(refused(&["ban", "add"]).contains("--member"));
+    for option in ["--address", "--with-address", "--revoke-join-codes"] {
+        assert!(refused(&["ban", "add", "--member", "42", option, "1"]).contains(option));
+    }
 }
 
 #[test]
@@ -1655,7 +1587,7 @@ fn no_argument_makes_the_parser_panic() {
         "=",
         "@everyone",
         "parties://",
-        "#k=",
+        "#h=",
         "%s%s%n",
         "\0",
     ];
@@ -1671,7 +1603,7 @@ fn no_argument_makes_the_parser_panic() {
         &["channel", "overwrite", "set", "1", "--role", "?"],
         &["settings", "set", "name", "?"],
         &["settings", "set", "?", "1"],
-        &["ban", "add", "--address", "?"],
+        &["ban", "add", "--member", "?"],
         &["audit", "tail", "--target", "?"],
         &["--server", "?", "status"],
     ];

@@ -32,7 +32,7 @@ streams. Where one of them conflicts with an older rule, it is listed.
 | # | Question | Recommendation |
 | --- | --- | --- |
 | Q-A | What is a recovery phrase to an account that signs in with a hardware key? (C-1) | The phrase key is the root of every account. Hardware keys and passkeys are sign-in keys linked under it, on each server at first sign-in, by a statement the root signed. A linked key cannot remove the root; the root can remove a linked key, visibly and after a delay. |
-| Q-B | Which join policies exist, now that a party is added by join code only? (C-9) | Two: "Join code" (single use, with a secret) and "Open" (a code without a secret that any member can copy from a running party). "Password" and "Approval" go; the importer turns a 1.x password into "Join code". |
+| Q-B | Which join policies exist, now that a party is added by join code only? (C-9) | Two: "Join code" (single use, with a secret) and "Open" (a code without a secret that any member can copy from a running party). "Password" and "Approval" go. |
 | Q-C | May a server have more than one public address? (C-13) | Yes, up to three in `[public]` and in a code, tried in order. A code grows by the length of each address. |
 | Q-D | Hardware keys and passkeys are offered in onboarding, restore and Settings and nothing is behind them (C-2). Hide them until the signer is built, or build the signer next? | Hide now; build after Q-A is answered, as its own step. |
 
@@ -62,7 +62,7 @@ streams. Where one of them conflicts with an older rule, it is listed.
 - **Where:** `crates/parties-identity/src/phrase.rs:696-711` (here); `crates/parties-ui/src/live/driver.rs:1887-1897`; `crates/parties-store/src/identity.rs:664` (`remove_identity` has no caller).
 - **Conflict:** a 2.0 phrase with two words swapped fails its checksum and is then read as a 1.x phrase: another key, stored and reported as "restored". The window takes the first reading and cannot remove or replace an identity.
 - **Decision:** after parsing, the window shows the fingerprint and which kind of phrase it was read as, and asks; with two readings it asks which. Settings gets "Use another identity".
-- **Checked:** here. **State:** open.
+- **Checked:** here. **State:** the second reading is withdrawn by D-37: a 1.x phrase is no longer read, so a 2.0 phrase with two words swapped is refused by its checksum. Open: the window cannot remove or replace an identity ("Use another identity").
 
 ### C-5. An identity whose secret is missing from the keystore is a dead end
 
@@ -85,7 +85,7 @@ streams. Where one of them conflicts with an older rule, it is listed.
 - **Where:** `04-connection-security.md:165-180`; `12-decisions.md` Q17; `crates/parties-core/src/connect.rs:245-254`; `crates/parties-store/src/parties.rs:588` (`repin_party` has no caller; here); `crates/parties-ui/src/components/trust_dialog.rs:5-8,371-385`; `apps/parties-serverd/src/data_dir.rs:247-252` (a missing `identity.key` is replaced by a new one, also beside an existing database).
 - **Conflict:** the operator restores a backup onto a new disk: the backup holds the database only, the server makes itself a new key without a word, and every member is locked out for good. A new join code is refused ("names another key than the one you trust"), the dialog has one button, "Disconnect", and the card cannot be removed (C-10).
 - **Decision:** the server refuses to start with a database and no key file unless a flag says so, and the backup holds the key. A join code pasted on purpose whose key differs from the pinned one offers "Trust the new key" after showing both fingerprints; a plain reconnect never does. This closes Q17.
-- **Checked:** here. **State:** open. The server's half is done (a start with a database and no `identity.key` is refused without `--new-identity`; every backup holds the key); the client's half ("Trust the new key") is not.
+- **Checked:** here. **State:** open. The server's half is replaced by D-38: the key is in the database, so a backup holds it and a restore cannot lose it, and the refusal and `--new-identity` are gone. The client's half ("Trust the new key") is not done.
 
 ### C-8. A join code outlives the rights of whoever made it
 
@@ -117,7 +117,7 @@ streams. Where one of them conflicts with an older rule, it is listed.
 
 - **Where:** `08-client-design.md:503-513,1885-1897`; `10-migration-plan.md:206`; `crates/parties-core/src/connect.rs` (`TrustNeeded`).
 - **Decision:** an imported entry is shown as "needs a join code" and never connects unpinned.
-- **Checked:** reviewer. **State:** open.
+- **Checked:** reviewer. **State:** withdrawn by D-37: nothing of 1.x is imported, so there is no imported entry.
 
 ### C-13. One public address, and no other way in
 
@@ -137,7 +137,7 @@ streams. Where one of them conflicts with an older rule, it is listed.
 - **Where:** `crates/parties-server/src/import_v1/mapping.rs:424-427,455-466`; `import_v1/mod.rs:509-529`.
 - **Conflict:** the lowest-numbered Owner wins even when `root_fingerprints` names somebody else; the closing steps say "claim ownership" and "send a join link" and do not mention `[public] address`, without which no code can be made.
 - **Decision:** the member matched by the root key wins; with several the importer stops and asks. The steps are rewritten around `[public] address` and the first join code.
-- **Checked:** reviewer. **State:** fixed.
+- **Checked:** reviewer. **State:** withdrawn by D-37: the importer is removed.
 
 ## 4. Moderation and limits on the server
 
@@ -146,7 +146,7 @@ streams. Where one of them conflicts with an older rule, it is listed.
 - **Where:** `crates/parties-server/src/gate.rs:291-298` (here: a ban without a user needs no rank); `model.rs:373-398` (here: prefix length 0 is accepted); `world/moderation.rs:418-427`; `net/mod.rs:859`; `net/admission.rs:269-271`; `world/admission.rs:254-261`.
 - **Conflict:** a moderator bans `0.0.0.0/0` and `::/0`. A banned address is dropped in the accept loop before any key is known, so the rule "the owner and the local console are never refused for a ban" is never reached. Nobody connects again, `partiesctl --local` included, and unbanning needs a connection.
 - **Decision:** a range ban needs the owner's rank and a least prefix length (`/16` for IPv4, `/32` for IPv6). Address bans never apply to loopback, and the key is looked at before the address for the owner. `parties-serverd` gets an offline `ban list` and `ban remove`.
-- **Checked:** here. **State:** fixed.
+- **Checked:** here. **State:** withdrawn by D-37: there are no bans by address, and the owner cannot be banned and can lift any ban, so the offline commands went too.
 
 ### C-17. The session cap refuses the owner and the local console
 
@@ -164,14 +164,14 @@ streams. Where one of them conflicts with an older rule, it is listed.
 
 - **Where:** `crates/parties-server/src/world/chat.rs:608-612,890-913` (here), `546-557,962-969`; `apps/parties-serverd/src/config.rs:105`; `apps/partiesctl/src/settings.rs:143-144`.
 - **Conflict:** announcing an upload trims the store to make room and persists the deletions before it may still refuse. A member with only "Attach files" announces uploads, sends nothing, and removes old files of others, with no audit entry. With the setting at 0 ("keeps them") the host ceiling of 50 GB is the quota: an imported server with 80 GB loses its oldest 30 GB after the first start.
-- **Decision:** a full store refuses the upload. Only an explicit retention setting deletes, with an audit entry. The importer stops when the files exceed the ceiling.
+- **Decision:** a full store refuses the upload. Only an explicit retention setting deletes, with an audit entry.
 - **Checked:** here. **State:** fixed.
 
 ### C-20. `min_identity_level` is enforced and no client can meet it
 
 - **Where:** `crates/parties-server/src/world/admission.rs:296-299`; `crates/parties-core/src/session/link.rs:368-369`.
 - **Decision:** the server refuses a value above zero until a client computes and keeps a counter.
-- **Checked:** twice. **State:** fixed.
+- **Checked:** twice. **State:** fixed. The rewrite of a stored value above zero at the start is withdrawn by D-37: no request stores one, and no import or earlier build is read.
 
 ### C-21. After a dropped connection a member is refused their own seat
 
@@ -278,7 +278,7 @@ Each read once by the reviewing pass; all decided as written.
 - The reason of a kick or ban is never shown to the removed member (`live/text.rs:150-160`).
 - The client's own behaviour exceeds rate limits: picture fetches, ten attachments against five `BeginUpload`.
 - "Manage server" alone lowers limits that bind higher roles; the audit log names channels hidden from its reader; slow mode resets by deleting one's last message; `MoveMember` ignores the room limit.
-- `partiesctl --identity` reads 2.0 phrases only.
+- `partiesctl --identity` reads 2.0 phrases only. No longer a finding: since D-37 nothing reads 1.x phrases.
 - A shortcut cannot be unset, and two actions can share a chord.
 - Timeout, move, server deafen, and a ban with a reason or a duration have no control in the window.
 
@@ -319,7 +319,7 @@ To be corrected with the fixes above; no decision is needed.
 | --- | --- | --- |
 | `05-permissions-and-roles.md:543` | "Owner, claimed with a one-time token" | D-34 |
 | `07-server-management.md:340` | step A "ownership claim" | D-34 |
-| `10-migration-plan.md:250-251` | "the claim flow is skipped when an owner was imported" | D-34 |
+| `10-migration-plan.md:250-251` | "the claim flow is skipped when an owner was imported" | D-34; the line went with the import (D-37) |
 | `13-profiles-access-and-hardware-keys.md:523,540` | "after claiming a server"; "address or link, join code, trust the server's key" | D-34 |
 | `08-client-design.md:443-460,903-921,1205-1209,1284-1285` | an address typed by the user; the ten boxes of the join code; an unverified answer | D-34 |
 | `08-client-design.md:1242-1245` | "screens, windows and cameras in tabs" | the camera is its own stream |

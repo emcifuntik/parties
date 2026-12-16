@@ -313,7 +313,7 @@ impl World {
 
         if !is_owner
             && !local
-            && let Some(until) = self.ban_on(&key, address)
+            && let Some(until) = self.ban_on(&key)
         {
             return Err(Refusal::Banned {
                 expires_at_ms: until.map_or(0, |until| until.0),
@@ -411,7 +411,6 @@ impl World {
                     identity_level: level,
                     joined_with_code: code,
                     invited_by,
-                    last_address: None,
                     keys: vec![AccountKey {
                         algorithm: KeyAlgorithm::Ed25519,
                         key,
@@ -430,7 +429,6 @@ impl World {
         if !is_new && let Ok(name) = text::display_name(&login.display_name) {
             member.display_name = name.into_owned();
         }
-        member.last_address = Some(address);
         if let Some(held) = member.keys.iter_mut().find(|held| held.key == key) {
             held.last_used_at = Some(now);
         }

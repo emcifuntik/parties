@@ -5,8 +5,8 @@
 //!
 //! | Form | What it is |
 //! |---|---|
-//! | 32 bytes | The Ed25519 seed, as the server keeps its own key in `identity.key` |
-//! | 64 hex digits | The same seed as text: what `identity new` writes, and the "private key" the 1.x client exports |
+//! | 32 bytes | The Ed25519 seed |
+//! | 64 hex digits | The same seed as text: what `identity new` writes |
 //! | Twelve or twenty-four words | A recovery phrase of Parties 2.0: the identity of a desktop client |
 //!
 //! The file is a secret. On Unix it must not be readable or writable by
@@ -108,7 +108,7 @@ pub fn read_key_file(path: &Path) -> Result<SigningKey, String> {
 
 /// Makes a new identity key and writes it to a new file, as 64 hex digits
 /// and a line end, readable by its owner only: mode `0600` on Unix, and on
-/// Windows the access list the server gives its own key file (this
+/// Windows the access list the server gives its secret files (this
 /// account, `SYSTEM` and `Administrators`, nothing inherited), from the
 /// same code ([`crate::private_file`]). An existing file is not replaced.
 /// When the file cannot be restricted, no key is written and no file is

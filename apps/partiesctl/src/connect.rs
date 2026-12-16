@@ -4,7 +4,7 @@
 //!
 //! | The command line gives | The server presents | Outcome |
 //! |---|---|---|
-//! | A join code, or a link with the hash of a key (`#h=`; `#k=` with the whole key is read as its hash) | A key with that hash | Signed in |
+//! | A join code, or a link with the hash of a key (`#h=`) | A key with that hash | Signed in |
 //! | A join code or such a link | Another key | Refused, exit code 4. Nothing was sent |
 //! | No key, and the server is on record | The key on record | Signed in |
 //! | No key, and the server is on record | Another key | Refused, exit code 4. Nothing was sent |

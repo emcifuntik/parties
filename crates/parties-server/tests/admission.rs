@@ -16,7 +16,7 @@ use parties_proto::bytes::Bytes;
 use parties_proto::codes::CloseCode;
 use parties_proto::v2::{self, HierarchyRule, StatusCode, client_frame::Body, event};
 use parties_server::audit::{AuditAction, AuditTarget};
-use parties_server::model::{IpRange, JoinCodeStatus};
+use parties_server::model::JoinCodeStatus;
 use parties_server::world::{BanRequest, HostError, StartNotice};
 use parties_transport::Refusal;
 
@@ -963,15 +963,13 @@ fn a_ban_removes_the_member_and_refuses_their_key_until_it_ends() {
     let until = Timestamp(harness.now.0 + 60 * SECOND);
     let (result, outcome) = harness.world.ban(
         BanRequest {
-            user: Some(ada.user),
+            user: ada.user,
             expires_at: Some(until),
             reason: "spam".to_owned(),
-            ..Default::default()
         },
         harness.now,
     );
     let ban = result.expect("banned");
-    assert!(outcome.address_bans.is_none(), "no address was banned");
     harness.absorb(outcome);
     assert_eq!(harness.closed, [(ada.session, CloseCode::Banned)]);
     // Their session was told why before it was closed; the others see a
@@ -998,7 +996,7 @@ fn a_ban_removes_the_member_and_refuses_their_key_until_it_ends() {
     // keys of their account.
     assert!(!harness.durable().members.contains_key(&ada.user));
     let record = &harness.durable().bans[&ban];
-    assert_eq!(record.user, Some(ada.user));
+    assert_eq!(record.user, ada.user);
     assert_eq!(record.display_name, "Ada");
     assert_eq!(record.keys, [public_key(2)]);
     harness.check();
@@ -1033,57 +1031,9 @@ fn a_ban_removes_the_member_and_refuses_their_key_until_it_ends() {
     harness.check();
 }
 
-#[test]
-fn a_ban_with_the_address_covers_where_the_member_came_from() {
-    let (mut harness, _owner) = Harness::open();
-    let ada = harness
-        .login(2, &Login::named("Ada").at_address("203.0.113.7:5000"))
-        .expect("in");
-    let neighbour = harness
-        .login(3, &Login::named("Neighbour").at_address("203.0.113.7:6000"))
-        .expect("in");
-    let (result, outcome) = harness.world.ban(
-        BanRequest {
-            user: Some(ada.user),
-            with_address: true,
-            ..Default::default()
-        },
-        harness.now,
-    );
-    let ban = result.expect("banned");
-    assert!(outcome.address_bans.is_some(), "an address is banned too");
-    harness.absorb(outcome);
-    // Whoever else is connected from there is closed, and stays a member.
-    assert!(harness.closed.contains(&(ada.session, CloseCode::Banned)));
-    assert!(
-        harness
-            .closed
-            .contains(&(neighbour.session, CloseCode::Banned))
-    );
-    assert!(harness.durable().members.contains_key(&neighbour.user));
-    assert_eq!(harness.removals.len(), 1, "only the banned member is told");
-    // A new key from that address gets nowhere; the old key from another
-    // address neither.
-    assert_eq!(
-        harness.login(4, &Login::named("Sock").at_address("203.0.113.7:1")),
-        Err(Refusal::Banned { expires_at_ms: 0 })
-    );
-    assert_eq!(
-        harness.login(2, &Login::named("Ada").at_address("192.0.2.9:1")),
-        Err(Refusal::Banned { expires_at_ms: 0 })
-    );
-    // The address is recorded and shown to nobody: the wire form only says
-    // that there is one.
-    let wire = harness.durable().bans[&ban].to_wire();
-    assert!(wire.with_address);
-    assert!(wire.address_range.is_none());
-    harness.check();
-}
-
-/// Finding C-8: a ban revokes the join codes the member still holds,
-/// whatever `revoke_join_codes` says. The flag stays on the wire and
-/// decides nothing: a banned member does not come back with a code of
-/// their own and a new identity.
+/// Finding C-8: a ban revokes the join codes the member still holds: a
+/// banned member does not come back with a code of their own and a new
+/// identity.
 #[test]
 fn a_ban_always_revokes_the_join_codes_the_member_still_holds() {
     let (mut harness, owner) = Harness::open();
@@ -1095,9 +1045,9 @@ fn a_ban_always_revokes_the_join_codes_the_member_still_holds() {
         .expect("in");
     let (result, outcome) = harness.world.ban(
         BanRequest {
-            user: Some(ada.user),
-            revoke_join_codes: false,
-            ..Default::default()
+            user: ada.user,
+            expires_at: None,
+            reason: String::new(),
         },
         harness.now,
     );
@@ -1134,8 +1084,9 @@ fn a_ban_without_an_end_lasts_until_it_is_lifted() {
     let ada = harness.join(2, "Ada");
     let (result, outcome) = harness.world.ban(
         BanRequest {
-            user: Some(ada.user),
-            ..Default::default()
+            user: ada.user,
+            expires_at: None,
+            reason: String::new(),
         },
         harness.now,
     );
@@ -1156,88 +1107,27 @@ fn a_ban_without_an_end_lasts_until_it_is_lifted() {
 }
 
 #[test]
-fn a_ban_on_addresses_covers_new_identities_and_is_published_for_the_accept_loop() {
-    let (mut harness, owner) = Harness::open();
-    let ada = harness
-        .login(2, &Login::named("Ada").at_address("203.0.113.7:5000"))
-        .expect("in");
-    let bob = harness
-        .login(3, &Login::named("Bob").at_address("192.0.2.1:5000"))
-        .expect("in");
-    let range = IpRange::new("203.0.113.0".parse().expect("address"), 24).expect("range");
-    let (result, outcome) = harness.world.ban(
-        BanRequest {
-            address_range: Some(range),
-            reason: "flood".to_owned(),
-            ..Default::default()
-        },
-        harness.now,
-    );
-    result.expect("banned");
-    let published = outcome
-        .address_bans
-        .clone()
-        .expect("the accept loop gets the new bans");
-    harness.absorb(outcome);
-    assert_eq!(harness.closed, [(ada.session, CloseCode::Banned)]);
-    assert_eq!(
-        published.banned("203.0.113.200".parse().expect("address"), harness.now),
-        Some(None)
-    );
-    assert_eq!(
-        published.banned("192.0.2.1".parse().expect("address"), harness.now),
-        None
-    );
-    assert_eq!(harness.world.address_bans(), published);
-
-    // A new key from the banned range gets nowhere; the same member from
-    // elsewhere does, and so does the owner from inside the range.
-    assert_eq!(
-        harness.login(4, &Login::named("New key").at_address("203.0.113.9:1")),
-        Err(Refusal::Banned { expires_at_ms: 0 })
-    );
-    assert_eq!(
-        harness.login(
-            4,
-            &Login::named("Mapped").at_address("[::ffff:203.0.113.9]:1")
-        ),
-        Err(Refusal::Banned { expires_at_ms: 0 }),
-        "an IPv4 peer of a dual-stack socket"
-    );
-    harness
-        .login(2, &Login::named("Ada").at_address("192.0.2.50:1"))
-        .expect("in");
-    harness.disconnect(owner);
-    harness
-        .login(
-            OWNER_SEED,
-            &Login::named("Owner").at_address("203.0.113.1:1"),
-        )
-        .expect("the owner is never refused for a ban");
-    let _ = bob;
-    harness.check();
-}
-
-#[test]
 fn the_owner_cannot_be_banned_and_a_ban_needs_a_target_and_a_future_end() {
     let (mut harness, owner) = Harness::open();
     let ban = |user, expires_at| BanRequest {
         user,
         expires_at,
-        ..Default::default()
+        reason: String::new(),
     };
-    let (result, _) = harness.world.ban(ban(Some(owner.user), None), harness.now);
+    let (result, _) = harness.world.ban(ban(owner.user, None), harness.now);
     assert_eq!(result, Err(HostError::OwnerIsTarget));
-    let (result, _) = harness.world.ban(ban(None, None), harness.now);
-    assert_eq!(result, Err(HostError::Invalid));
     let (result, _) = harness
         .world
-        .ban(ban(Some(parties_perm::UserId(4242)), None), harness.now);
+        .ban(ban(parties_perm::UserId(0), None), harness.now);
+    assert_eq!(result, Err(HostError::NotFound));
+    let (result, _) = harness
+        .world
+        .ban(ban(parties_perm::UserId(4242), None), harness.now);
     assert_eq!(result, Err(HostError::NotFound));
     let ada = harness.join(2, "Ada");
     let (result, _) = harness
         .world
-        .ban(ban(Some(ada.user), Some(harness.now)), harness.now);
+        .ban(ban(ada.user, Some(harness.now)), harness.now);
     assert_eq!(result, Err(HostError::Invalid));
     assert!(harness.durable().bans.is_empty());
     assert!(harness.closed.is_empty());
@@ -1374,134 +1264,6 @@ fn a_snapshot_too_large_to_send_refuses_the_login_before_anything_is_committed()
 // What the review of conflicting decisions settled
 // (docs/rust-rewrite/14-conflicts-review.md)
 // ----------------------------------------------------------------------
-
-fn range(network: &str, prefix_len: u8) -> IpRange {
-    IpRange::new(network.parse().expect("an address"), prefix_len).expect("a range")
-}
-
-/// Finding C-16, the case itself: the owner bans a /16, and then the
-/// owner from an address inside it and a local session still get in,
-/// while an ordinary member from it does not. The key is looked at before
-/// the address for the owner; for everyone else the address decides.
-#[test]
-fn a_banned_range_keeps_out_members_and_never_the_owner_or_a_local_session() {
-    let mut harness = Harness::new();
-    let owner = harness
-        .login(
-            OWNER_SEED,
-            &Login::named("Owner").at_address("203.0.113.1:4000"),
-        )
-        .expect("the owner");
-    set_policy(&mut harness, owner, v2::JoinPolicy::Open);
-    let ada = harness
-        .login(2, &Login::named("Ada").at_address("203.0.113.7:5000"))
-        .expect("in");
-    let bob = harness
-        .login(3, &Login::named("Bob").at_address("192.0.2.1:5000"))
-        .expect("in");
-
-    let response = harness.request(
-        owner,
-        Body::BanMember(v2::BanMember {
-            address_range: Some(range("203.0.0.0", 16).to_wire()),
-            ..Default::default()
-        }),
-    );
-    assert_eq!(common::code(&response), StatusCode::Ok);
-    // Ada is closed. The owner, who sits in the same range, is not, and
-    // neither is Bob, who is elsewhere.
-    assert_eq!(harness.closed, [(ada.session, CloseCode::Banned)]);
-
-    // An ordinary member from the range, and a newcomer: refused.
-    assert_eq!(
-        harness.login(2, &Login::named("Ada").at_address("203.0.113.7:5001")),
-        Err(Refusal::Banned { expires_at_ms: 0 })
-    );
-    assert_eq!(
-        harness.login(9, &Login::named("New").at_address("203.0.200.200:1")),
-        Err(Refusal::Banned { expires_at_ms: 0 })
-    );
-    // The same member from elsewhere is a member: the ban is on addresses.
-    harness
-        .login(2, &Login::named("Ada").at_address("192.0.2.9:1"))
-        .expect("another address");
-
-    // The owner from inside the range: admitted, at a new connection too.
-    harness.disconnect(owner);
-    let owner = harness
-        .login(
-            OWNER_SEED,
-            &Login::named("Owner").at_address("203.0.113.1:4001"),
-        )
-        .expect("a banned address never keeps the owner out");
-    assert_eq!(harness.durable().owner, Some(owner.user));
-
-    // A local session is admitted whatever is banned.
-    let operator = harness
-        .login_local(20, &Login::named("Operator").at_address("127.0.0.1:6000"))
-        .expect("the local console gets in");
-    harness.disconnect(operator);
-    let _ = bob;
-    harness.check();
-}
-
-/// Finding C-16: a ban on addresses never holds a loopback address, in
-/// the world and in what the accept loop is given. A ban of a key holds
-/// there as anywhere.
-#[test]
-fn a_ban_on_addresses_never_holds_a_loopback_address() {
-    let (mut harness, owner) = Harness::open();
-    for wide in [range("127.0.0.0", 16), range("::", 32)] {
-        let (result, outcome) = harness.world.ban(
-            BanRequest {
-                address_range: Some(wide),
-                ..Default::default()
-            },
-            harness.now,
-        );
-        result.expect("banned");
-        if let Some(published) = &outcome.address_bans {
-            for loopback in ["127.0.0.1", "::1", "::ffff:127.0.0.1"] {
-                assert_eq!(
-                    published.banned(loopback.parse().expect("an address"), harness.now),
-                    None,
-                    "{loopback} under {wide}"
-                );
-            }
-        }
-        harness.absorb(outcome);
-    }
-    assert!(harness.closed.is_empty());
-    let ada = harness
-        .login(2, &Login::named("Ada").at_address("127.0.0.1:5000"))
-        .expect("loopback is never banned by address");
-    harness
-        .login(3, &Login::named("Bob").at_address("[::1]:5000"))
-        .expect("nor is the IPv6 loopback");
-    assert_eq!(harness.durable().bans.len(), 2, "the bans are on record");
-
-    // A ban of the member, with the address: the key is refused on
-    // loopback too, and loopback itself is not banned with it.
-    let (result, outcome) = harness.world.ban(
-        BanRequest {
-            user: Some(ada.user),
-            with_address: true,
-            ..Default::default()
-        },
-        harness.now,
-    );
-    result.expect("banned");
-    harness.absorb(outcome);
-    assert_eq!(
-        harness.login(2, &Login::named("Ada").at_address("127.0.0.1:5001")),
-        Err(Refusal::Banned { expires_at_ms: 0 })
-    );
-    harness
-        .login(5, &Login::named("Dee").at_address("127.0.0.1:5002"))
-        .expect("the address of a banned member is no ban of loopback");
-    let _ = owner;
-    harness.check();
-}
 
 /// Finding C-17: one seat above the cap on sessions is kept for the owner
 /// and for a local session, so that a full server does not shut out who

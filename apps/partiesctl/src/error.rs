@@ -277,7 +277,7 @@ fn trust_text(failure: &TrustFailure) -> String {
              \x20 Six words:   {words}\n\
              \x20 Fingerprint: {fingerprint}\n\
              Compare them with what the server's operator shows. Then either give the server as a\n\
-             link with its key (parties://{address}#k=<key>), or run again with\n\
+             join code or its link (parties://{address}#h=<key hash>), or run again with\n\
              --trust-on-first-use to trust this key from now on."
         ),
         TrustFailure::Changed {

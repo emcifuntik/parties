@@ -26,13 +26,12 @@
 mod chat;
 mod schema;
 
-use core::net::IpAddr;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-use parties_identity::PublicKey;
 use parties_identity::handshake::PasswordKdfParams;
+use parties_identity::{PublicKey, SigningKey, Zeroizing};
 use parties_perm::{
     ChannelId, NewMemberPolicy, Overwrite, OverwriteTarget, Permissions, Role, RoleId, Timestamp,
     UserId,
@@ -52,9 +51,9 @@ use crate::audit::{AuditAction, AuditEntry, AuditTarget, changes_from_json, chan
 use crate::bounds::STORAGE_BUSY_TIMEOUT_MS;
 use crate::ids::BanId;
 use crate::model::{
-    AccountKey, Ban, ChannelKind, ChannelState, Durable, IpRange, JoinCodeRecord, KeyAlgorithm,
-    MemberState, OwnerCode, PictureCacheKey, PictureHash, PictureInfo, PictureType, RoleState,
-    canonical_ip, limits_from_json, limits_to_json,
+    AccountKey, Ban, ChannelKind, ChannelState, Durable, JoinCodeRecord, KeyAlgorithm, MemberState,
+    OwnerCode, PictureCacheKey, PictureHash, PictureInfo, PictureType, RoleState, limits_from_json,
+    limits_to_json,
 };
 use crate::settings::{JoinPassword, JoinPolicy, QueryVisibility, Settings};
 
@@ -85,6 +84,10 @@ pub enum StorageError {
     /// locked for longer than the busy timeout.
     #[error("the backup could not finish: the database stayed busy")]
     BackupBusy,
+    /// A new database needs the server's identity key, and the operating
+    /// system gave no random bytes for it.
+    #[error("the operating system gave no random bytes for the server's identity key")]
+    NoRandomness,
     /// A row holds a value that the schema allows and this build cannot
     /// read. The text never quotes a secret.
     #[error("the table {table} holds a value that cannot be read: {detail}")]
@@ -103,6 +106,9 @@ fn corrupt(table: &'static str, detail: impl Into<String>) -> StorageError {
     }
 }
 
+/// The length of the server's identity key: an Ed25519 seed.
+const IDENTITY_SEED_LEN: usize = 32;
+
 // Flags of a role, as `roles.flags` stores them.
 const ROLE_EVERYONE: i64 = 1;
 const ROLE_HOISTED: i64 = 2;
@@ -112,6 +118,13 @@ const ROLE_REQUIRES_HARDWARE_KEY: i64 = 16;
 // The two values of `overwrites.target_kind`.
 const TARGET_ROLE: i64 = 0;
 const TARGET_MEMBER: i64 = 1;
+
+/// The key of the row of `server_settings` that holds the server's identity
+/// key: the 32-byte Ed25519 seed. It is made in the transaction that
+/// creates the database ([`Storage::migrate`]) and never changes, so that
+/// no backup, move or restore separates the server from its key
+/// (`docs/rust-rewrite/12-decisions.md`, D-38).
+const IDENTITY_KEY: &str = "identity_key";
 
 /// The key of the row of `server_settings` that records the owner.
 const OWNER_KEY: &str = "owner";
@@ -134,22 +147,6 @@ const OWNER_KEY_SEEN: &str = "owner_key_seen";
 /// key `owner reset` set aside: 32 bytes. While the configuration names
 /// this key it names nobody ([`crate::World::open`]).
 const OWNER_KEY_SET_ASIDE: &str = "owner_key_set_aside";
-
-/// An address as the 4 or 16 bytes the database stores.
-fn stored_address(address: IpAddr) -> Vec<u8> {
-    match canonical_ip(address) {
-        IpAddr::V4(address) => address.octets().to_vec(),
-        IpAddr::V6(address) => address.octets().to_vec(),
-    }
-}
-
-fn loaded_address(bytes: &[u8]) -> Option<IpAddr> {
-    match bytes.len() {
-        4 => <[u8; 4]>::try_from(bytes).ok().map(IpAddr::from),
-        16 => <[u8; 16]>::try_from(bytes).ok().map(IpAddr::from),
-        _ => None,
-    }
-}
 
 /// What `FetchAuditLog` asks for
 /// (`docs/rust-rewrite/07-server-management.md` section 6).
@@ -280,6 +277,28 @@ impl Storage {
         }
     }
 
+    /// The schema version of the database file at `path`, read over a
+    /// read-only connection: `None` when there is no file, 0 for a file
+    /// that holds no database yet. Nothing is created or written, so a tool
+    /// that must not make a server (and with it a key) asks this first.
+    ///
+    /// # Errors
+    ///
+    /// [`StorageError::Sqlite`] when the file cannot be opened or read.
+    pub fn schema_version_of(path: &Path) -> Result<Option<u32>, StorageError> {
+        use rusqlite::OpenFlags;
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let connection = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        connection.busy_timeout(Duration::from_millis(STORAGE_BUSY_TIMEOUT_MS))?;
+        let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        Ok(Some(u32::try_from(version).unwrap_or(u32::MAX)))
+    }
+
     /// Opens an empty database in memory, with the schema of this build.
     /// It lives as long as the value.
     ///
@@ -340,17 +359,66 @@ impl Storage {
     /// migration that fails leaves the database as it was before that
     /// migration.
     ///
+    /// A new database gets the server's identity key in the transaction
+    /// that creates its schema: a database that exists has a key, and the
+    /// key is never made anywhere else ([`Storage::identity_key`]).
+    ///
     /// # Errors
     ///
-    /// [`StorageError::Sqlite`] when a migration fails.
+    /// [`StorageError::Sqlite`] when a migration fails;
+    /// [`StorageError::NoRandomness`] when a new database needs a key and
+    /// the operating system gives no random bytes.
     pub fn migrate(&mut self) -> Result<u32, StorageError> {
-        for migration in self.pending_migrations()? {
+        let new = self.schema_version()? == 0;
+        for (index, migration) in self.pending_migrations()?.iter().enumerate() {
             let transaction = self.connection.transaction()?;
             transaction.execute_batch(migration.sql)?;
+            if new && index == 0 {
+                let mut seed = Zeroizing::new([0_u8; IDENTITY_SEED_LEN]);
+                getrandom::fill(seed.as_mut_slice()).map_err(|_| StorageError::NoRandomness)?;
+                transaction.execute(
+                    "INSERT INTO server_settings (key, value) VALUES (?1, ?2)",
+                    params![IDENTITY_KEY, seed.as_slice()],
+                )?;
+            }
             transaction.pragma_update(None, "user_version", migration.version)?;
             transaction.commit()?;
         }
         self.schema_version()
+    }
+
+    /// The server's identity key, as the database holds it since it was
+    /// created ([`Storage::migrate`]). The key is the server to its
+    /// members: their clients hold its public half and take nothing else
+    /// for this server.
+    ///
+    /// # Errors
+    ///
+    /// [`StorageError::NotMigrated`] before [`Storage::migrate`];
+    /// [`StorageError::Corrupt`] when the row is missing or does not hold
+    /// 32 bytes.
+    pub fn identity_key(&self) -> Result<SigningKey, StorageError> {
+        self.require_current_schema()?;
+        let value: Option<Value> = self
+            .connection
+            .query_row(
+                "SELECT value FROM server_settings WHERE key = ?1",
+                [IDENTITY_KEY],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(Value::Blob(bytes)) = value else {
+            return Err(corrupt(
+                SettingRows::TABLE,
+                "identity_key is missing or not a blob",
+            ));
+        };
+        let bytes = Zeroizing::new(bytes);
+        let seed: &[u8; IDENTITY_SEED_LEN] = bytes
+            .as_slice()
+            .try_into()
+            .map_err(|_| corrupt(SettingRows::TABLE, "identity_key does not have 32 bytes"))?;
+        Ok(SigningKey::from_seed(seed))
     }
 
     fn require_current_schema(&self) -> Result<(), StorageError> {
@@ -599,7 +667,7 @@ impl Storage {
         let mut statement = self.connection.prepare_cached(
             "SELECT id, display_name, nickname, joined_at, last_seen_at, identity_level, \
              picture_hash, timeout_until, server_muted, server_deafened, joined_with_code, \
-             invited_by, last_address FROM users",
+             invited_by FROM users",
         )?;
         let mut rows = statement.query([])?;
         let mut members = BTreeMap::new();
@@ -615,14 +683,7 @@ impl Storage {
             };
             let code: Option<i64> = row.get(10)?;
             let invited_by: Option<i64> = row.get(11)?;
-            let last_address: Option<Vec<u8>> = row.get(12)?;
-            let last_address = match last_address {
-                Some(bytes) => Some(
-                    loaded_address(&bytes)
-                        .ok_or_else(|| corrupt(TABLE, "last_address has neither 4 nor 16 bytes"))?,
-                ),
-                None => None,
-            };
+
             let state = MemberState {
                 id,
                 display_name: row.get(1)?,
@@ -637,7 +698,6 @@ impl Storage {
                 identity_level: loaded_u32(TABLE, "identity_level", row.get(5)?)?,
                 joined_with_code: code.map(|code| JoinCodeId(loaded(code))),
                 invited_by: invited_by.map(|user| UserId(loaded(user))),
-                last_address,
                 keys: Vec::new(),
             };
             members.insert(id, state);
@@ -730,37 +790,23 @@ impl Storage {
     }
 
     fn load_bans(&self) -> Result<BTreeMap<BanId, Ban>, StorageError> {
-        const TABLE: &str = "bans";
-        let range = |address: Option<Vec<u8>>, prefix_len: Option<i64>| match (address, prefix_len)
-        {
-            (Some(bytes), Some(prefix_len)) => u32::try_from(prefix_len)
-                .ok()
-                .and_then(|prefix_len| IpRange::from_bytes(&bytes, prefix_len))
-                .map(Some)
-                .ok_or_else(|| corrupt(TABLE, "an address range cannot be read")),
-            _ => Ok(None),
-        };
         let mut statement = self.connection.prepare_cached(
-            "SELECT id, user_id, display_name, address, prefix_len, member_address, \
-             member_prefix_len, reason, actor_id, created_at, expires_at FROM bans",
+            "SELECT id, user_id, display_name, reason, actor_id, created_at, expires_at FROM bans",
         )?;
         let mut rows = statement.query([])?;
         let mut bans = BTreeMap::new();
         while let Some(row) = rows.next()? {
             let id = BanId(loaded(row.get(0)?));
-            let user: Option<i64> = row.get(1)?;
-            let actor: Option<i64> = row.get(8)?;
+            let actor: Option<i64> = row.get(4)?;
             let ban = Ban {
                 id,
-                user: user.map(|user| UserId(loaded(user))),
+                user: UserId(loaded(row.get(1)?)),
                 display_name: row.get(2)?,
                 keys: Vec::new(),
-                address_range: range(row.get(3)?, row.get(4)?)?,
-                member_address: range(row.get(5)?, row.get(6)?)?,
-                reason: row.get(7)?,
+                reason: row.get(3)?,
                 actor: actor.map(|actor| UserId(loaded(actor))),
-                created_at: Timestamp(loaded(row.get(9)?)),
-                expires_at: loaded_opt_time(row.get(10)?),
+                created_at: Timestamp(loaded(row.get(5)?)),
+                expires_at: loaded_opt_time(row.get(6)?),
             };
             bans.insert(id, ban);
         }
@@ -1110,12 +1156,13 @@ pub(crate) struct Tx<'a> {
 impl Tx<'_> {
     /// Writes all runtime settings.
     pub(crate) fn put_settings(&self, settings: &Settings) -> Result<(), StorageError> {
-        // The owner, the owner's join code, the cache key and what is
-        // remembered of the configured owner key share the table and are
-        // not settings.
+        // The server's identity key, the owner, the owner's join code, the
+        // cache key and what is remembered of the configured owner key share
+        // the table and are not settings.
         self.tx.execute(
-            "DELETE FROM server_settings WHERE key NOT IN (?1, ?2, ?3, ?4, ?5)",
+            "DELETE FROM server_settings WHERE key NOT IN (?1, ?2, ?3, ?4, ?5, ?6)",
             [
+                IDENTITY_KEY,
                 OWNER_KEY,
                 OWNER_CODE_KEY,
                 PICTURE_CACHE_KEY,
@@ -1430,16 +1477,15 @@ impl Tx<'_> {
             .prepare_cached(
                 "INSERT INTO users (id, display_name, nickname, joined_at, last_seen_at, \
                  identity_level, picture_hash, timeout_until, server_muted, server_deafened, \
-                 joined_with_code, invited_by, last_address) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) \
+                 joined_with_code, invited_by) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) \
                  ON CONFLICT(id) DO UPDATE SET display_name = excluded.display_name, \
                  nickname = excluded.nickname, joined_at = excluded.joined_at, \
                  last_seen_at = excluded.last_seen_at, identity_level = excluded.identity_level, \
                  picture_hash = excluded.picture_hash, timeout_until = excluded.timeout_until, \
                  server_muted = excluded.server_muted, \
                  server_deafened = excluded.server_deafened, \
-                 joined_with_code = excluded.joined_with_code, invited_by = excluded.invited_by, \
-                 last_address = excluded.last_address",
+                 joined_with_code = excluded.joined_with_code, invited_by = excluded.invited_by",
             )?
             .execute(params![
                 id,
@@ -1457,7 +1503,6 @@ impl Tx<'_> {
                 member.server_deafened,
                 member.joined_with_code.map(|code| stored(code.0)),
                 member.invited_by.map(|user| stored(user.0)),
-                member.last_address.map(stored_address),
             ])?;
 
         self.tx
@@ -1558,26 +1603,15 @@ impl Tx<'_> {
 
     /// Writes a new ban, with the keys it refuses.
     pub(crate) fn put_ban(&self, ban: &Ban) -> Result<(), StorageError> {
-        let range = |range: Option<IpRange>| match range {
-            Some(range) => (Some(range.network_bytes()), Some(range.prefix_len())),
-            None => (None, None),
-        };
-        let (address, prefix_len) = range(ban.address_range);
-        let (member_address, member_prefix_len) = range(ban.member_address);
         self.tx
             .prepare_cached(
-                "INSERT INTO bans (id, user_id, display_name, address, prefix_len, \
-                 member_address, member_prefix_len, reason, actor_id, created_at, expires_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                "INSERT INTO bans (id, user_id, display_name, reason, actor_id, created_at, \
+                 expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             )?
             .execute(params![
                 stored(ban.id.0),
-                ban.user.map(|user| stored(user.0)),
+                stored(ban.user.0),
                 ban.display_name,
-                address,
-                prefix_len,
-                member_address,
-                member_prefix_len,
                 ban.reason,
                 ban.actor.map(|actor| stored(actor.0)),
                 stored_time(ban.created_at),

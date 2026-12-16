@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use parties_identity::{PublicKey, SigningKey};
+use parties_identity::PublicKey;
 use parties_server::net::Server;
 use parties_serverd::config::{self, Config};
 use parties_serverd::data_dir::DataDir;
@@ -132,11 +132,11 @@ fn the_token_is_written_at_every_start_and_removed_at_a_clean_stop() {
         SocketAddr::from(([127, 0, 0, 1], config.port)),
         "where the server listens on loopback"
     );
-    let seed: [u8; 32] = std::fs::read(dir.key_file())
-        .expect("the key file")
-        .try_into()
-        .expect("32 bytes");
-    assert_eq!(first.key, SigningKey::from_seed(&seed).public_key());
+    let key = parties_server::Storage::open(&dir.database())
+        .expect("the database")
+        .identity_key()
+        .expect("the identity key");
+    assert_eq!(first.key, key.public_key());
     assert_eq!(first.token.len(), 64);
     assert!(first.token.bytes().all(|byte| byte.is_ascii_hexdigit()));
     #[cfg(unix)]

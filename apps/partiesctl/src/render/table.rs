@@ -13,8 +13,8 @@ use parties_proto::v2;
 
 use crate::output::{Names, Output, Status};
 use crate::render::json::{
-    action_name, address_range, channel_kind_name, color, created_at_ms, join_code_state_name,
-    presence_name, target_kind_name,
+    action_name, channel_kind_name, color, created_at_ms, join_code_state_name, presence_name,
+    target_kind_name,
 };
 use crate::settings::{LimitName, SettingKey, SettingValue, join_policy_name, visibility_name};
 use crate::text::{duration, time, visible};
@@ -484,24 +484,14 @@ fn member(names: &Names, member: &v2::Member, voice: &[v2::VoiceState]) -> Strin
 }
 
 fn ban_row(names: &Names, ban: &v2::Ban) -> Vec<String> {
-    let member = match (ban.user_id, ban.display_name.as_str()) {
-        (0, _) => NONE.to_owned(),
-        (id, "") => id.to_string(),
-        (id, name) => format!("{} ({id})", visible(name)),
+    let member = match ban.display_name.as_str() {
+        "" => ban.user_id.to_string(),
+        name => format!("{} ({})", visible(name), ban.user_id),
     };
-    let mut range = address_range(ban.address_range.as_ref()).unwrap_or_else(|| NONE.to_owned());
-    if ban.with_address {
-        range = if range == NONE {
-            "member's address".to_owned()
-        } else {
-            format!("{range}, member's address")
-        };
-    }
     vec![
         ban.id.to_string(),
         time(created_at_ms(ban.id)),
         member,
-        range,
         named(&names.members, ban.actor_id),
         if ban.expires_at_ms == 0 {
             "never".to_owned()
@@ -512,15 +502,7 @@ fn ban_row(names: &Names, ban: &v2::Ban) -> Vec<String> {
     ]
 }
 
-const BAN_HEADERS: [&str; 7] = [
-    "ID",
-    "MADE",
-    "MEMBER",
-    "ADDRESSES",
-    "BY",
-    "EXPIRES",
-    "REASON",
-];
+const BAN_HEADERS: [&str; 6] = ["ID", "MADE", "MEMBER", "BY", "EXPIRES", "REASON"];
 
 fn bans(names: &Names, bans: &[v2::Ban], reached_end: bool) -> String {
     let rows: Vec<Vec<String>> = bans.iter().map(|ban| ban_row(names, ban)).collect();
@@ -967,11 +949,6 @@ mod tests {
             id: id_at(1_794_652_205_000),
             user_id: 7,
             display_name: HOSTILE.into(),
-            address_range: Some(v2::AddressRange {
-                address: vec![203, 0, 113, 0].into(),
-                prefix_len: 24,
-            }),
-            with_address: true,
             actor_id: 1,
             reason: "spam\u{7}".into(),
             expires_at_ms: 0,
@@ -985,7 +962,6 @@ mod tests {
         );
         assert_clean(&text);
         assert!(text.contains(&format!("{SHOWN} (7)")));
-        assert!(text.contains("203.0.113.0/24, member's address"));
         assert!(text.contains("Mila (1)"));
         assert!(text.contains("never"));
         assert!(text.contains("spam\\u{7}"));
@@ -1021,13 +997,13 @@ mod tests {
             &Output::JoinCodeCreated {
                 join_code: Box::new(code),
                 code: "7KQ2M-9X01T".into(),
-                link: "parties://voice.example.org:7800/j/7KQ2M-9X01T#k=abc".into(),
+                link: "parties://voice.example.org:7800/j/7KQ2M-9X01T#h=abc".into(),
             },
             &names(),
         );
         assert_clean(&created);
         assert!(created.starts_with("code     7KQ2M-9X01T\n"));
-        assert!(created.contains("link     parties://voice.example.org:7800/j/7KQ2M-9X01T#k=abc"));
+        assert!(created.contains("link     parties://voice.example.org:7800/j/7KQ2M-9X01T#h=abc"));
     }
 
     #[test]

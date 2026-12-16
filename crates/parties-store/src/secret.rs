@@ -12,14 +12,13 @@
 //!
 //! ```text
 //! byte 0      format, 1
-//! byte 1      recovery: 0 none, 1 version 1 phrase, 2 version 2 phrase
+//! byte 1      recovery: 0 none, 2 a version 2 phrase
 //! bytes 2-33  the Ed25519 seed
-//! bytes 34-   version 1: the phrase text, byte for byte as it is hashed
-//!             version 2: the entropy of the phrase (16 bytes for twelve words)
+//! bytes 34-   with a phrase: its entropy (16 bytes for twelve words)
 //! ```
 //!
 //! The seed is kept next to the phrase so that signing in does not run the
-//! phrase derivation, and so that a key imported without a phrase has the
+//! phrase derivation, and so that a key without a phrase has the
 //! same entry shape. When an entry is read, the phrase is derived once and
 //! must give the seed: an [`IdentitySecret`] never holds a phrase that
 //! recovers some other key.
@@ -37,16 +36,15 @@
 use core::fmt;
 
 use parties_identity::phrase::PhraseVersion;
-use parties_identity::{PhraseV1, PhraseV2, PublicKey, RecoveryPhrase, SigningKey};
+use parties_identity::{PhraseV2, PublicKey, SigningKey};
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
-use crate::limits::{MAX_SECRET_LEN, MAX_V1_PHRASE_LEN};
+use crate::limits::MAX_SECRET_LEN;
 
 /// The format byte of a keystore entry.
 const FORMAT: u8 = 1;
 
 const RECOVERY_NONE: u8 = 0;
-const RECOVERY_V1: u8 = 1;
 const RECOVERY_V2: u8 = 2;
 
 /// Length of the Ed25519 seed, in bytes.
@@ -55,8 +53,11 @@ const SEED_LEN: usize = 32;
 /// Format byte, recovery byte and seed.
 const HEADER_LEN: usize = 2 + SEED_LEN;
 
+/// The longest entropy of a phrase: twenty-four words.
+const MAX_ENTROPY_LEN: usize = 32;
+
 // The longest entry fits a keystore.
-const _: () = assert!(HEADER_LEN + MAX_V1_PHRASE_LEN <= MAX_SECRET_LEN);
+const _: () = assert!(HEADER_LEN + MAX_ENTROPY_LEN <= MAX_SECRET_LEN);
 
 /// The name of the keystore entry of an identity key. It contains the
 /// public key and nothing secret.
@@ -70,10 +71,6 @@ pub fn entry_name(key: &PublicKey) -> String {
 /// No variant carries any part of the secret.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SecretError {
-    /// A version 1 phrase longer than [`MAX_V1_PHRASE_LEN`]. Its key can
-    /// still be kept without the phrase: [`IdentitySecret::from_key`].
-    #[error("the recovery phrase is too long to keep")]
-    PhraseTooLong,
     /// The keystore entry is not in a format this version reads.
     #[error("the entry is not an identity secret this version reads")]
     Format,
@@ -89,27 +86,18 @@ pub enum SecretError {
 /// prints the fingerprint and the derivation only.
 pub struct IdentitySecret {
     signing_key: SigningKey,
-    recovery: Option<RecoveryPhrase>,
+    recovery: Option<PhraseV2>,
 }
 
 impl IdentitySecret {
     /// The secret of the identity a recovery phrase stands for: the key is
-    /// derived from the phrase with the phrase's own derivation.
-    ///
-    /// # Errors
-    ///
-    /// [`SecretError::PhraseTooLong`] for a version 1 phrase over
-    /// [`MAX_V1_PHRASE_LEN`] bytes.
-    pub fn from_phrase(phrase: RecoveryPhrase) -> Result<Self, SecretError> {
-        if let RecoveryPhrase::V1(text) = &phrase
-            && text.expose().len() > MAX_V1_PHRASE_LEN
-        {
-            return Err(SecretError::PhraseTooLong);
-        }
-        Ok(Self {
+    /// derived from the phrase.
+    #[must_use]
+    pub fn from_phrase(phrase: PhraseV2) -> Self {
+        Self {
             signing_key: phrase.signing_key(),
             recovery: Some(phrase),
-        })
+        }
     }
 
     /// The secret of a key that has no recovery phrase: one imported as a
@@ -130,7 +118,7 @@ impl IdentitySecret {
 
     /// The recovery phrase, if the key has one.
     #[must_use]
-    pub const fn recovery_phrase(&self) -> Option<&RecoveryPhrase> {
+    pub const fn recovery_phrase(&self) -> Option<&PhraseV2> {
         self.recovery.as_ref()
     }
 
@@ -143,12 +131,12 @@ impl IdentitySecret {
     /// Which derivation the recovery phrase uses; `None` without a phrase.
     #[must_use]
     pub fn derivation(&self) -> Option<PhraseVersion> {
-        self.recovery.as_ref().map(RecoveryPhrase::version)
+        self.recovery.as_ref().map(|_| PhraseVersion::V2)
     }
 
     /// Takes the secret apart.
     #[must_use]
-    pub fn into_parts(self) -> (SigningKey, Option<RecoveryPhrase>) {
+    pub fn into_parts(self) -> (SigningKey, Option<PhraseV2>) {
         (self.signing_key, self.recovery)
     }
 
@@ -157,8 +145,7 @@ impl IdentitySecret {
     pub(crate) fn encode(&self) -> Zeroizing<Vec<u8>> {
         let (kind, recovery): (u8, &[u8]) = match &self.recovery {
             None => (RECOVERY_NONE, &[]),
-            Some(RecoveryPhrase::V1(phrase)) => (RECOVERY_V1, phrase.expose().as_bytes()),
-            Some(RecoveryPhrase::V2(phrase)) => (RECOVERY_V2, phrase.entropy()),
+            Some(phrase) => (RECOVERY_V2, phrase.entropy()),
         };
         let mut entry = Zeroizing::new(Vec::with_capacity(HEADER_LEN + recovery.len()));
         entry.push(FORMAT);
@@ -185,21 +172,9 @@ impl IdentitySecret {
         let seed: &[u8; SEED_LEN] = seed.try_into().map_err(|_| SecretError::Format)?;
         let signing_key = SigningKey::from_seed(seed);
 
-        let phrase: Option<RecoveryPhrase> = match *kind {
+        let phrase = match *kind {
             RECOVERY_NONE if recovery.is_empty() => None,
-            RECOVERY_V1 if recovery.len() <= MAX_V1_PHRASE_LEN => {
-                let text = core::str::from_utf8(recovery).map_err(|_| SecretError::Format)?;
-                Some(
-                    PhraseV1::parse(text)
-                        .map_err(|_| SecretError::Format)?
-                        .into(),
-                )
-            }
-            RECOVERY_V2 => Some(
-                PhraseV2::from_entropy(recovery)
-                    .map_err(|_| SecretError::Format)?
-                    .into(),
-            ),
+            RECOVERY_V2 => Some(PhraseV2::from_entropy(recovery).map_err(|_| SecretError::Format)?),
             _ => return Err(SecretError::Format),
         };
         if let Some(phrase) = &phrase
@@ -230,15 +205,8 @@ impl fmt::Debug for IdentitySecret {
 mod tests {
     use super::*;
 
-    const V1_PHRASE: &str = "abandon abandon abandon abandon abandon abandon \
-                             abandon abandon abandon abandon abandon about";
-
-    fn v1() -> IdentitySecret {
-        IdentitySecret::from_phrase(PhraseV1::parse(V1_PHRASE).unwrap().into()).unwrap()
-    }
-
-    fn v2() -> IdentitySecret {
-        IdentitySecret::from_phrase(PhraseV2::from_entropy(&[0x5a; 16]).unwrap().into()).unwrap()
+    fn phrase() -> IdentitySecret {
+        IdentitySecret::from_phrase(PhraseV2::from_entropy(&[0x5a; 16]).unwrap())
     }
 
     fn key_only() -> IdentitySecret {
@@ -247,7 +215,8 @@ mod tests {
 
     #[test]
     fn an_entry_reads_back_as_the_same_secret() {
-        for secret in [v1(), v2(), key_only()] {
+        let longest = IdentitySecret::from_phrase(PhraseV2::from_entropy(&[0x33; 32]).unwrap());
+        for secret in [phrase(), longest, key_only()] {
             let entry = secret.encode();
             assert!(entry.len() <= MAX_SECRET_LEN);
             let read = IdentitySecret::decode(&entry).expect("an entry this crate wrote");
@@ -257,64 +226,33 @@ mod tests {
                 read.signing_key().to_seed().as_slice(),
                 secret.signing_key().to_seed().as_slice()
             );
-            let phrase = |secret: &IdentitySecret| {
+            let words = |secret: &IdentitySecret| {
                 secret
                     .recovery_phrase()
                     .map(|phrase| phrase.expose().as_str().to_owned())
             };
-            assert_eq!(phrase(&read), phrase(&secret));
+            assert_eq!(words(&read), words(&secret));
         }
     }
 
     #[test]
     fn the_entry_has_the_documented_layout() {
-        let secret = v1();
+        let secret = phrase();
         let entry = secret.encode();
-        assert_eq!(entry[0], 1);
-        assert_eq!(entry[1], 1);
-        assert_eq!(&entry[2..34], secret.signing_key().to_seed().as_slice());
-        assert_eq!(&entry[34..], V1_PHRASE.as_bytes());
-
-        let entry = v2().encode();
         assert_eq!(&entry[..2], [1, 2]);
+        assert_eq!(&entry[2..34], secret.signing_key().to_seed().as_slice());
         assert_eq!(&entry[34..], [0x5a; 16]);
 
         let entry = key_only().encode();
         assert_eq!(&entry[..2], [1, 0]);
         assert_eq!(&entry[2..], [7; 32]);
-    }
-
-    #[test]
-    fn a_version_1_phrase_keeps_its_white_space() {
-        // The C++ client hashes the text as typed, so the entry keeps it.
-        let typed = V1_PHRASE.replacen(' ', "  ", 1);
-        let secret = IdentitySecret::from_phrase(PhraseV1::parse(&typed).unwrap().into()).unwrap();
-        assert_ne!(secret.public_key(), v1().public_key());
-        let read = IdentitySecret::decode(&secret.encode()).unwrap();
-        assert_eq!(read.public_key(), secret.public_key());
-        assert_eq!(
-            read.recovery_phrase().unwrap().expose().as_str(),
-            typed.as_str()
-        );
-    }
-
-    #[test]
-    fn a_phrase_that_is_too_long_is_refused_and_its_key_can_be_kept() {
-        let long = V1_PHRASE.replacen(' ', &" ".repeat(MAX_V1_PHRASE_LEN), 1);
-        let phrase = PhraseV1::parse(&long).unwrap();
-        let key = phrase.signing_key();
-        assert_eq!(
-            IdentitySecret::from_phrase(phrase.into()).err(),
-            Some(SecretError::PhraseTooLong)
-        );
-        let secret = IdentitySecret::from_key(key);
-        assert_eq!(secret.derivation(), None);
-        assert_eq!(secret.encode().len(), HEADER_LEN);
+        assert_eq!(key_only().derivation(), None);
+        assert_eq!(phrase().derivation(), Some(PhraseVersion::V2));
     }
 
     #[test]
     fn what_is_not_an_entry_is_refused_without_a_panic() {
-        let good = v2().encode();
+        let good = phrase().encode();
         let refuse = |entry: &[u8]| IdentitySecret::decode(entry).err();
 
         assert_eq!(refuse(&[]), Some(SecretError::Format));
@@ -323,21 +261,16 @@ mod tests {
         let mut entry = good.to_vec();
         entry[0] = 2;
         assert_eq!(refuse(&entry), Some(SecretError::Format));
-        let mut entry = good.to_vec();
-        entry[1] = 3;
-        assert_eq!(refuse(&entry), Some(SecretError::Format));
+        for kind in [1, 3] {
+            let mut entry = good.to_vec();
+            entry[1] = kind;
+            assert_eq!(refuse(&entry), Some(SecretError::Format), "{kind}");
+        }
         // Entropy of a length no phrase has.
         assert_eq!(refuse(&good[..good.len() - 1]), Some(SecretError::Format));
         // A key-only entry with something after the seed.
         let mut entry = key_only().encode().to_vec();
         entry.push(0);
-        assert_eq!(refuse(&entry), Some(SecretError::Format));
-        // A version 1 phrase that is not text, and one that is not a phrase.
-        let mut entry = v1().encode().to_vec();
-        entry[40] = 0xff;
-        assert_eq!(refuse(&entry), Some(SecretError::Format));
-        let mut entry = v1().encode().to_vec();
-        entry.truncate(60);
         assert_eq!(refuse(&entry), Some(SecretError::Format));
         // Longer than any entry.
         assert_eq!(
@@ -349,7 +282,7 @@ mod tests {
     #[test]
     fn a_phrase_that_gives_another_key_is_refused() {
         // The seed of one identity with the phrase of another.
-        let mut entry = v2().encode().to_vec();
+        let mut entry = phrase().encode().to_vec();
         entry[2..34].copy_from_slice(&[7; 32]);
         assert_eq!(
             IdentitySecret::decode(&entry).err(),
@@ -359,11 +292,13 @@ mod tests {
 
     #[test]
     fn debug_shows_the_fingerprint_and_nothing_secret() {
-        let secret = v1();
+        let secret = phrase();
         let printed = format!("{secret:?}");
         assert!(printed.contains(&secret.public_key().fingerprint().to_string()));
-        assert!(printed.contains("V1"));
-        assert!(!printed.contains("abandon"));
-        assert!(!printed.contains("about"));
+        assert!(printed.contains("V2"));
+        let words = secret.recovery_phrase().unwrap().expose();
+        for word in words.split(' ') {
+            assert!(!printed.contains(word), "{word}");
+        }
     }
 }

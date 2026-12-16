@@ -1,6 +1,6 @@
 [package]
 name = "parties-store"
-description = "What the Parties 2.0 client keeps between runs: the client database, the keystore for identity keys, and the import from 1.x. No UI, no network."
+description = "What the Parties 2.0 client keeps between runs: the client database and the keystore for identity keys. No UI, no network."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

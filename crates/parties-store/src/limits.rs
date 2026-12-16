@@ -54,11 +54,6 @@ pub const MAX_SECRET_LEN: usize = 2048;
 /// The longest name of a keystore entry, in bytes.
 pub const MAX_ENTRY_NAME_LEN: usize = 128;
 
-/// The longest version 1 recovery phrase that is kept, in bytes. A phrase
-/// the C++ client generated has at most 107; one typed with extra white
-/// space can be longer, and past this bound only its key is kept.
-pub const MAX_V1_PHRASE_LEN: usize = 1024;
-
 /// The largest width or height of a window that is remembered, in the unit
 /// the shell reports.
 pub const MAX_WINDOW_SIDE: u32 = 65_535;
@@ -66,13 +61,3 @@ pub const MAX_WINDOW_SIDE: u32 = 65_535;
 /// The farthest a remembered window position is from the origin, on either
 /// axis.
 pub const MAX_WINDOW_OFFSET: i32 = 1_000_000;
-
-/// How many saved servers are read from a 1.x database.
-pub const MAX_V1_SERVERS: usize = MAX_PARTIES;
-
-/// How many preference rows are read from a 1.x database. The C++ client
-/// writes about forty, plus four per user whose volume was changed.
-pub const MAX_V1_PREFERENCES: usize = 4096;
-
-/// The longest text read from one column of a 1.x database, in bytes.
-pub const MAX_V1_TEXT_LEN: usize = 4096;

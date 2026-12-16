@@ -112,8 +112,7 @@ impl SigningKey {
 
     /// Reads a seed written as 64 hex digits, either case.
     ///
-    /// This is the "private key" text the 1.x client exports and imports
-    /// (`secret_key_to_hex`, `secret_key_from_hex`).
+    /// This is the text form of a key file (`partiesctl identity new`).
     ///
     /// # Errors
     ///
@@ -150,7 +149,7 @@ impl SigningKey {
         Zeroizing::new(self.inner.to_bytes())
     }
 
-    /// The seed as 64 lowercase hex digits: the 1.x "private key" export.
+    /// The seed as 64 lowercase hex digits: the text form of a key file.
     #[must_use]
     pub fn to_seed_hex(&self) -> Zeroizing<String> {
         let seed = self.to_seed();

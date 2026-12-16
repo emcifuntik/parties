@@ -50,7 +50,7 @@
 //! | caps | The seven limits by name; `null` for a limit that is not capped |
 //! | role | `id`, `revision`, `name`, `color` (`"#rrggbb"` or `null`), `position`, `permissions`, `limits` (the seven limits by name, 0 for not set), `hoisted`, `mentionable`, `requires_hardware_key` |
 //! | member | `user_id`, `display_name`, `nickname`, `role_ids`, `presence` (`offline`, `online`, `idle`, `do_not_disturb`), `joined_at_ms`, `timeout_until_ms`, `server_muted`, `server_deafened`, `last_seen_at_ms`, `has_picture` |
-//! | ban | `id`, `created_at_ms`, `user_id`, `display_name`, `address_range` (`"203.0.113.0/24"` or `null`), `with_address`, `actor_id`, `reason`, `expires_at_ms` |
+//! | ban | `id`, `created_at_ms`, `user_id`, `display_name`, `actor_id`, `reason`, `expires_at_ms` |
 //! | join code | `id`, `created_at_ms`, `label`, `creator_id`, `max_uses`, `uses`, `expires_at_ms`, `role_ids`, `state` (`active`, `spent`, `expired`, `revoked`), `redeemed_by` |
 //! | entry | `id`, `at_ms`, `actor_id` (`null` for the server itself), `local` (whether it was done by a local session, `--local`, under that member), `action`, `target` (`{"kind", "id", "name"}`), `changes` (`[{"field", "before", "after", "secret"}]`), `reason` |
 //!
@@ -59,7 +59,6 @@
 //! ([`CtlError::json`](crate::error::CtlError::json)).
 
 use core::fmt::Write as _;
-use core::net::{Ipv4Addr, Ipv6Addr};
 
 use parties_perm::Permissions;
 use parties_proto::ids::TimeSortableId;
@@ -153,21 +152,6 @@ pub fn target_kind_name(kind: i32) -> &'static str {
         .unwrap_or("unspecified")
 }
 
-/// A range of addresses as text: `203.0.113.0/24`. `None` for a range that
-/// is not set or whose address has neither 4 nor 16 bytes.
-#[must_use]
-pub fn address_range(range: Option<&v2::AddressRange>) -> Option<String> {
-    let range = range?;
-    let address = if let Ok(bytes) = <[u8; 4]>::try_from(&range.address[..]) {
-        Ipv4Addr::from(bytes).to_string()
-    } else if let Ok(bytes) = <[u8; 16]>::try_from(&range.address[..]) {
-        Ipv6Addr::from(bytes).to_string()
-    } else {
-        return None;
-    };
-    Some(format!("{address}/{}", range.prefix_len))
-}
-
 /// A colour as text: `#rrggbb`; `None` for no colour.
 #[must_use]
 pub fn color(color: u32) -> Option<String> {
@@ -259,8 +243,6 @@ fn ban(ban: &v2::Ban) -> Value {
         "created_at_ms": created_at_ms(ban.id),
         "user_id": id(ban.user_id),
         "display_name": ban.display_name,
-        "address_range": address_range(ban.address_range.as_ref()),
-        "with_address": ban.with_address,
         "actor_id": id(ban.actor_id),
         "reason": ban.reason,
         "expires_at_ms": ban.expires_at_ms,
@@ -759,11 +741,6 @@ mod tests {
             id: made,
             user_id: 7,
             display_name: "Jonas".into(),
-            address_range: Some(v2::AddressRange {
-                address: Bytes::from_static(&[203, 0, 113, 0]),
-                prefix_len: 24,
-            }),
-            with_address: true,
             actor_id: 1,
             reason: "spam".into(),
             expires_at_ms: 0,
@@ -780,8 +757,6 @@ mod tests {
                     "created_at_ms": 1_794_652_205_000_u64,
                     "user_id": "7",
                     "display_name": "Jonas",
-                    "address_range": "203.0.113.0/24",
-                    "with_address": true,
                     "actor_id": "1",
                     "reason": "spam",
                     "expires_at_ms": 0,
@@ -794,19 +769,6 @@ mod tests {
             output(&Output::Ban(Box::new(ban)))["ban"]["id"],
             made.to_string()
         );
-        let v6 = v2::AddressRange {
-            address: Bytes::copy_from_slice(
-                &"2001:db8::".parse::<Ipv6Addr>().expect("v6").octets(),
-            ),
-            prefix_len: 32,
-        };
-        assert_eq!(address_range(Some(&v6)).as_deref(), Some("2001:db8::/32"));
-        let odd = v2::AddressRange {
-            address: Bytes::from_static(&[1, 2, 3]),
-            prefix_len: 8,
-        };
-        assert_eq!(address_range(Some(&odd)), None);
-        assert_eq!(address_range(None), None);
 
         let record = v2::JoinCode {
             id: made,
@@ -822,7 +784,7 @@ mod tests {
         let created = round_trip(&output(&Output::JoinCodeCreated {
             join_code: Box::new(record.clone()),
             code: "7KQ2M-9X01T".into(),
-            link: "parties://voice.example.org:7800/j/7KQ2M-9X01T#k=abc".into(),
+            link: "parties://voice.example.org:7800/j/7KQ2M-9X01T#h=abc".into(),
         }));
         assert_eq!(
             created,
@@ -840,7 +802,7 @@ mod tests {
                     "redeemed_by": ["7"],
                 },
                 "code": "7KQ2M-9X01T",
-                "link": "parties://voice.example.org:7800/j/7KQ2M-9X01T#k=abc",
+                "link": "parties://voice.example.org:7800/j/7KQ2M-9X01T#h=abc",
             })
         );
         let list = output(&Output::JoinCodes {

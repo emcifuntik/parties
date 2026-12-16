@@ -4,8 +4,8 @@
 //! It takes [`Command`]s from one bounded queue, calls the world, and
 //! carries out each [`Outcome`]: every event is encoded once and its bytes
 //! are shared by the outboxes of its recipients; closes close outboxes; a
-//! new routing table, new address bans and a new `HelloAck` are published
-//! for the other tasks. Between commands it sleeps until the world's next
+//! new routing table and a new `HelloAck` are published for the other
+//! tasks. Between commands it sleeps until the world's next
 //! deadline.
 //!
 //! A session exists here from its admission (its outbox is made then, so
@@ -618,9 +618,6 @@ impl WorldTask {
         if let Some(routing) = outcome.routing {
             self.routing = routing;
             media_changed = true;
-        }
-        if let Some(bans) = outcome.address_bans {
-            self.shared.set_bans(bans);
         }
         if let Some(hello) = outcome.hello {
             match ServerInfo::new(hello.server_name, hello.join) {

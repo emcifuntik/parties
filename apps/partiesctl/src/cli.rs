@@ -21,9 +21,9 @@ use parties_perm::Permissions;
 use parties_proto::v2;
 
 use crate::command::{
-    AddressRange, AuditQuery, AuditTargetFilter, ChannelEdit, Command, IdentitySource, Invocation,
-    JoinSecret, NewBan, NewChannel, NewRole, Options, OverwriteTarget, PermissionEdit, RoleEdit,
-    RoleRef, Secret, Source, Target,
+    AuditQuery, AuditTargetFilter, ChannelEdit, Command, IdentitySource, Invocation, JoinSecret,
+    NewBan, NewChannel, NewRole, Options, OverwriteTarget, PermissionEdit, RoleEdit, RoleRef,
+    Secret, Source, Target,
 };
 use crate::settings::{self, LimitName, SettingKey};
 use crate::text::{self, Moment};
@@ -188,7 +188,7 @@ fn global_options(grammar: Grammar) -> Grammar {
         .arg(global(option(
             "server",
             "SERVER",
-            "The server: a join code or its link parties://host:port#h=<key hash> (the key they name is the trust anchor; #k=<key> with the whole key is read too), or host[:port] for a server that is already trusted. A join code with a secret shows in the process list: prefer PARTIESCTL_SERVER or --join-code-stdin [env: PARTIESCTL_SERVER]",
+            "The server: a join code or its link parties://host:port#h=<key hash> (the key they name is the trust anchor), or host[:port] for a server that is already trusted. A join code with a secret shows in the process list: prefer PARTIESCTL_SERVER or --join-code-stdin [env: PARTIESCTL_SERVER]",
         )))
         .arg(global(switch(
             "local",
@@ -627,23 +627,14 @@ fn role_commands() -> Grammar {
 }
 
 fn ban_args(grammar: Grammar) -> Grammar {
-    grammar
-        .arg(
-            option(
-                "duration",
-                "DURATION",
-                "How long the ban lasts [default: it does not end]",
-            )
-            .value_parser(text::parse_seconds),
+    grammar.arg(
+        option(
+            "duration",
+            "DURATION",
+            "How long the ban lasts [default: it does not end]",
         )
-        .arg(switch(
-            "with-address",
-            "Also ban the address the member last connected from",
-        ))
-        .arg(switch(
-            "revoke-join-codes",
-            "Has no effect any more: a ban always revokes the member's unused join codes",
-        ))
+        .value_parser(text::parse_seconds),
+    )
 }
 
 fn member_commands() -> Grammar {
@@ -767,18 +758,10 @@ fn ban_commands() -> Grammar {
                 .arg(all_arg()),
         )
         .subcommand(ban_args(
-            leaf(
-                "add",
-                "Ban a member, a range of addresses, or both (BanMembers)",
-            )
-            .arg(option("member", "ID", "The member to ban").value_parser(values::id))
-            .arg(
-                option(
-                    "address",
-                    "RANGE",
-                    "A range of addresses to ban: 203.0.113.0/24, 2001:db8::/32, or one address",
-                )
-                .value_parser(values::address_range),
+            leaf("add", "Ban a member (BanMembers)").arg(
+                option("member", "ID", "The member to ban")
+                    .required(true)
+                    .value_parser(values::id),
             ),
         ))
         .subcommand(
@@ -1396,13 +1379,10 @@ fn role_command(name: &str, leaf: &ArgMatches) -> Result<Command, String> {
     })
 }
 
-fn new_ban(leaf: &ArgMatches, member: u64, range: Option<AddressRange>) -> NewBan {
+fn new_ban(leaf: &ArgMatches, member: u64) -> NewBan {
     NewBan {
         member,
-        range,
         duration: one(leaf, "duration").unwrap_or(0),
-        with_address: is_set(leaf, "with-address"),
-        revoke_join_codes: is_set(leaf, "revoke-join-codes"),
     }
 }
 
@@ -1429,7 +1409,7 @@ fn member_command(name: &str, leaf: &ArgMatches) -> Result<Command, String> {
             nickname: text_of(leaf, "nickname"),
         },
         "kick" => Command::MemberKick { id },
-        "ban" => Command::Ban(new_ban(leaf, id, None)),
+        "ban" => Command::Ban(new_ban(leaf, id)),
         "timeout" => Command::MemberTimeout {
             id,
             duration: required(leaf, "duration")?,
@@ -1462,17 +1442,7 @@ fn ban_command(name: &str, leaf: &ArgMatches) -> Result<Command, String> {
             limit: one(leaf, "limit").unwrap_or(0),
             all: is_set(leaf, "all"),
         },
-        "add" => {
-            let member = one::<u64>(leaf, "member");
-            let range = one::<AddressRange>(leaf, "address");
-            if member.is_none() && range.is_none() {
-                return Err("say whom to ban: --member ID, --address RANGE, or both".to_owned());
-            }
-            if member.is_none() && is_set(leaf, "with-address") {
-                return Err("--with-address needs --member".to_owned());
-            }
-            Command::Ban(new_ban(leaf, member.unwrap_or(0), range))
-        }
+        "add" => Command::Ban(new_ban(leaf, required(leaf, "member")?)),
         _ => Command::Unban {
             ban: required(leaf, "ban")?,
         },

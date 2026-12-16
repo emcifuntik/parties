@@ -1,6 +1,7 @@
 //! Files and directories that only the account of this process may read:
-//! the server's identity key, the ownership claim, the local token, and the
-//! key file `partiesctl identity new` writes.
+//! the server's database (which holds its identity key) and its backups,
+//! the first join code, the local token, and the key file
+//! `partiesctl identity new` writes.
 //!
 //! | System | What "private" is |
 //! |---|---|
@@ -17,8 +18,8 @@
 //! This file is compiled twice: as `parties_serverd::private_file`, and
 //! into `partiesctl`, which includes it by path
 //! (`#[path = "../../parties-serverd/src/private_file.rs"]`) so that the
-//! key file of an identity gets the restriction of the server's key file
-//! from the same code. `partiesctl` is a client and must not depend on the
+//! key file of an identity gets the restriction of the server's secret
+//! files from the same code. `partiesctl` is a client and must not depend on the
 //! server's crates when it runs, and the crates both programs depend on
 //! are not the place for it yet. For that reason this file uses the
 //! standard library only and names nothing of either crate.

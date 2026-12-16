@@ -303,7 +303,7 @@ fn public_key_text_has_one_form() {
 }
 
 #[test]
-fn seed_hex_round_trips_and_is_the_1x_private_key_form() {
+fn seed_hex_round_trips() {
     let seed = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
     let key = SigningKey::from_seed_hex(seed).expect("64 hex digits");
     assert_eq!(key.to_seed_hex().as_str(), seed);
@@ -313,7 +313,7 @@ fn seed_hex_round_trips_and_is_the_1x_private_key_form() {
         "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
     );
 
-    // The C++ client accepts uppercase digits too.
+    // Uppercase digits are read too.
     let upper = SigningKey::from_seed_hex(&seed.to_ascii_uppercase()).expect("uppercase hex");
     assert_eq!(upper.public_key(), key.public_key());
 }
@@ -344,36 +344,6 @@ fn seed_hex_refuses_wrong_length_and_wrong_digits() {
         error(&format!("0x{}", &seed[..62])),
         Some(KeyError::Encoding)
     );
-}
-
-/// The answers of the C++ client itself (`tests/vectors/cpp_v1.json`, made
-/// by running `secret_key_from_hex` and `derive_pubkey` of
-/// `common/src/crypto.cpp`): the same texts are a private key, and each
-/// gives the same public key.
-#[test]
-fn seed_hex_agrees_with_the_cpp_program() {
-    let file = vectors("cpp_v1.json");
-    let (mut accepted, mut refused) = (0, 0);
-    for case in list(&file, "hex_keys") {
-        let input = text(case, "input");
-        let valid = common::member(case, "valid")
-            .as_bool()
-            .expect("'valid' must be a boolean");
-        let typed = String::from_utf8(bytes(case, "input")).expect("the inputs are text");
-
-        match SigningKey::from_seed_hex(&typed) {
-            Ok(key) => {
-                assert!(valid, "{input}: the C++ refuses this");
-                assert_eq!(key.public_key(), public_key(case, "public_key"), "{input}");
-                accepted += 1;
-            }
-            Err(_) => {
-                assert!(!valid, "{input}: the C++ accepts this");
-                refused += 1;
-            }
-        }
-    }
-    assert!(accepted >= 20 && refused >= 15, "{accepted} / {refused}");
 }
 
 #[test]

@@ -136,9 +136,7 @@ How a pin is obtained, in order of preference:
    holds: the hash travels in the fragment, written as unpadded base64url
    (22 characters), the port is always present, and a link without
    `/j/<secret>` only names a server and its key, as a code without a secret
-   does. A link may carry the whole key in place of the hash
-   (`#k=<server key>`, 43 characters); the client takes its hash and goes
-   on in the same way. This is the way to join and gives authenticated
+   does. This is the way to join and gives authenticated
    first contact: in the TLS handshake the client accepts exactly a server
    whose key has the hash of the code, so a server with another key is
    refused before anything was sent to it, the secret of the code included,
@@ -204,19 +202,16 @@ possession of its identity key the same way.
 
 | Version | Derivation | Use |
 |---|---|---|
-| v1 | `SHA-256(phrase bytes)` → Ed25519 seed | Import of existing identities only. The same phrase keeps the same public key, so memberships and roles survive the migration |
-| v2 | Standard BIP-39 mnemonic with checksum → PBKDF2-HMAC-SHA512 seed → HKDF-SHA256 with a domain label → Ed25519 seed | All new identities |
+| v2 | Standard BIP-39 mnemonic with checksum → PBKDF2-HMAC-SHA512 seed → HKDF-SHA256 with a domain label → Ed25519 seed | Every identity |
 
-The client records which version an identity uses. Import tries both and
-shows the resulting fingerprints when it cannot tell. New phrases are always
-generated, never chosen by the user.
+New phrases are always generated, never chosen by the user. The derivation
+of 1.x (`SHA-256` of the phrase as typed) is not read: a 1.x phrase is an
+invalid phrase like any other, and its owner makes a new identity (D-37).
 
 The parameters of v2: twelve words (128 bits of entropy) of the English
 list; PBKDF2 with the salt `mnemonic` (no BIP-39 passphrase), 2048 rounds and
 a 64-byte output; HKDF without a salt, with the label
-`parties/phrase/identity/v2` and a 32-byte output. v1 hashes the phrase bytes
-exactly as they were typed, so import also offers the text with its original
-white space when that differs from the words joined by single spaces.
+`parties/phrase/identity/v2` and a 32-byte output.
 
 ### 5.3 Join credentials
 
@@ -276,7 +271,6 @@ Join codes are single-use by default and are specified in
 
 | Control | Rule |
 |---|---|
-| Banned source address | Not turned away before the handshake: the owner and a local session are admitted from a banned address, and who the peer is, is known only once its key has signed. The address must answer a QUIC Retry, is held to the caps and the delay of any address, and is refused with `BANNED` by the admission decision ([06](06-server-design.md) section 3), which counts as a failed authentication. A ban on addresses never applies to a loopback address |
 | Address validation | QUIC Retry when the source is not validated and the server is under load, or always if the operator enables it |
 | Connection caps | Global cap on unauthenticated connections; per-address caps on unauthenticated and total connections; IPv6 counted per /64 |
 | Deadline | 10 s to authenticate, independent of keep-alives |
@@ -302,14 +296,19 @@ refused frame is reset with `LimitExceeded` and counted.
 
 ### 6.3 Bans and free identities
 
-A ban names an identity, an address range, or both, with an optional expiry
-and a reason. Because a new identity costs nothing, a ban on a key alone only
-stops honest users. Four mechanisms give bans teeth; operators combine them:
+A ban names a member, that is their account and so their key, and nothing
+else: no address, no range, no subnet (owner's decision of 2026-12-16,
+D-37). It has an optional expiry and a reason, and a banned key is refused
+with `BANNED` once it has signed. The delay after failed authentications per
+address (section 6.1) is no ban and stays: it is a defence against guessing.
+A banned member can come back with a new key; that is the known limit of
+bans by key. Because a new identity costs nothing, these mechanisms give bans
+teeth; operators combine them:
 
 | Mechanism | Effect |
 |---|---|
 | Join policy other than open | A new identity needs a join code, the password or approval |
-| Address bans and per-address registration limits | Limits how many new identities one address can enrol per day |
+| Per-address registration limits | Limits how many new identities one address can enrol per day |
 | Identity level | A proof of work attached to the public key (leading zero bits of a hash over key and counter). The server sets a minimum. Computed once, reusable on every server, the same idea as TeamSpeak's security level. Not in force yet: no client computes the counter, so the server refuses a minimum above 0 (`UNSUPPORTED`) and treats a stored one as 0, saying so at the start |
 | New-member restrictions | Members younger than N minutes, or without a role, cannot speak, send or stream |
 
@@ -367,11 +366,12 @@ Named bounds for every buffer and queue are listed in
 | User identity key kept in a passkey | In the passkey provider, and in the OS keystore of each device after its first unlock there, like a software key. The passkey is a copy against loss, not extra protection. See [13](13-profiles-access-and-hardware-keys.md) section 7.3 |
 | Server pins, preferences | Client database (not secret, integrity matters) |
 | Saved join passwords | Not stored; membership replaces them |
-| Server identity key, TLS key | Data directory, owner-only permissions, refused if group- or world-readable on Unix |
+| Server identity key | A row of the server database, made in the transaction that creates the database and read from there at every start (D-38). The database files (`parties.db`, `-wal`, `-shm`) and `backups/` are owner-only, set before the first byte is written: the database is as secret as the key |
+| TLS key | Data directory, owner-only permissions, refused if group- or world-readable on Unix |
 | Join password | Argon2id hash in the server database |
 | Join codes | Stored hashed (the secret; the rest of a code is not secret); shown once |
-| First join code of a server without an owner | Its secret hashed in the database, and the code in `first-join-code.txt` in the data directory, with the permissions of the server identity key, so that every start can print the same code until it is used; removed once the server has an owner. Not written, and no code made, when those permissions cannot be set |
-| Local token | A file in the data directory with the permissions of the server identity key, new at every start and removed at a clean stop; not written when those permissions cannot be set. The server itself keeps a hash of it in memory and nothing in its database, so a token of an earlier run matches nothing. Never printed, never logged, never an argument |
+| First join code of a server without an owner | Its secret hashed in the database, and the code in `first-join-code.txt` in the data directory, with the permissions of the server database, so that every start can print the same code until it is used; removed once the server has an owner. Not written, and no code made, when those permissions cannot be set |
+| Local token | A file in the data directory with the permissions of the server database, new at every start and removed at a clean stop; not written when those permissions cannot be set. The server itself keeps a hash of it in memory and nothing in its database, so a token of an earlier run matches nothing. Never printed, never logged, never an argument |
 
 Secret types are zeroed on drop and cannot be formatted for logs. Copying the
 recovery phrase marks the clipboard entry as sensitive where the OS supports
@@ -414,7 +414,7 @@ Details and tooling: [11-quality-and-release.md](11-quality-and-release.md).
   keeping secrets in locked, non-dumped allocations where the OS allows, and
   attaches no log lines above a size cap.
 - The server records IP addresses only where a security control needs them
-  (bans, rate limiting, audit) and expires them on a schedule the operator
+  (rate limiting, the delay after failed authentications, audit) and expires them on a schedule the operator
   sets.
 
 ## 13. Interim hardening of 1.4.x

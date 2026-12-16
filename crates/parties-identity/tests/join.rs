@@ -20,15 +20,6 @@ fn server() -> PublicKey {
     key(7).public_key()
 }
 
-/// How a link written by hand names the key, and how a link is written.
-fn key_part() -> String {
-    format!("#k={KEY_TEXT}")
-}
-
-fn hash_part() -> String {
-    format!("#h={HASH_TEXT}")
-}
-
 fn code(text: &str) -> JoinCode {
     JoinCode::parse(text).unwrap_or_else(|error| panic!("{text}: {error}"))
 }
@@ -182,7 +173,7 @@ fn generated_codes_differ_and_parse() {
 
 #[test]
 fn link_with_a_join_code() {
-    let text = format!("parties://voice.example.org:7800/j/7KQ2M-9X01T#k={KEY_TEXT}");
+    let text = format!("parties://voice.example.org:7800/j/7KQ2M-9X01T#h={HASH_TEXT}");
     let link = JoinLink::parse(&text).expect("valid link");
     assert_eq!(link.host().name(), Some("voice.example.org"));
     assert_eq!(link.host().ip(), None);
@@ -190,20 +181,17 @@ fn link_with_a_join_code() {
     assert_eq!(link.join_code(), Some(&code("7KQ2M9X01T")));
     assert_eq!(link.key_hash(), &KeyHash::of(&server()));
     assert!(link.key_hash().matches(&server()));
-    // Written with the hash, which is all a link keeps of the key.
-    assert_eq!(
-        link.to_uri().as_str(),
-        text.replace(&key_part(), &hash_part())
-    );
+    // Written as it was read.
+    assert_eq!(link.to_uri().as_str(), text);
     assert_eq!(text.parse::<JoinLink>(), Ok(link.clone()));
     assert_eq!(link.to_uri().parse::<JoinLink>(), Ok(link));
 }
 
-/// `partiesctl --server parties://host:7800#k=<key>`: an address, and the
-/// key the server there must present.
+/// `partiesctl --server parties://host:7800#h=<key hash>`: an address, and
+/// the key the server there must present.
 #[test]
 fn link_without_a_join_code() {
-    let text = format!("parties://example.org:7800#k={KEY_TEXT}");
+    let text = format!("parties://example.org:7800#h={HASH_TEXT}");
     let link = JoinLink::parse(&text).expect("valid link");
     assert_eq!(link.join_code(), None);
     assert_eq!(
@@ -211,13 +199,13 @@ fn link_without_a_join_code() {
         format!("parties://example.org:7800#h={HASH_TEXT}")
     );
 
-    let with_slash = format!("parties://example.org:7800/#k={KEY_TEXT}");
+    let with_slash = format!("parties://example.org:7800/#h={HASH_TEXT}");
     assert_eq!(JoinLink::parse(&with_slash), Ok(link));
 }
 
 #[test]
 fn link_is_normalised() {
-    let typed = format!("PARTIES://Voice.Example.ORG:7800/j/7kq2m9xolt#k={KEY_TEXT}");
+    let typed = format!("PARTIES://Voice.Example.ORG:7800/j/7kq2m9xolt#h={HASH_TEXT}");
     let link = JoinLink::parse(&typed).expect("valid link");
     assert_eq!(
         link.to_uri().as_str(),
@@ -228,7 +216,7 @@ fn link_is_normalised() {
 
 #[test]
 fn link_hosts_can_be_addresses() {
-    let v4 = JoinLink::parse(&format!("parties://203.0.113.7:7800#k={KEY_TEXT}")).expect("IPv4");
+    let v4 = JoinLink::parse(&format!("parties://203.0.113.7:7800#h={HASH_TEXT}")).expect("IPv4");
     assert_eq!(
         v4.host().ip(),
         Some(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)))
@@ -237,7 +225,7 @@ fn link_hosts_can_be_addresses() {
     assert_eq!(v4.host().to_string(), "203.0.113.7");
 
     let v6 = JoinLink::parse(&format!(
-        "parties://[2001:db8::7]:7800/j/7KQ2M-9X01T#k={KEY_TEXT}"
+        "parties://[2001:db8::7]:7800/j/7KQ2M-9X01T#h={HASH_TEXT}"
     ))
     .expect("IPv6");
     let address: Ipv6Addr = "2001:db8::7".parse().expect("address");
@@ -250,27 +238,25 @@ fn link_hosts_can_be_addresses() {
 
     // An address is written in its canonical form.
     let long = JoinLink::parse(&format!(
-        "parties://[2001:0DB8:0000:0000:0000:0000:0000:0007]:7800#k={KEY_TEXT}"
+        "parties://[2001:0DB8:0000:0000:0000:0000:0000:0007]:7800#h={HASH_TEXT}"
     ))
     .expect("IPv6, written out");
     assert_eq!(long.host(), v6.host());
 
-    let loopback = JoinLink::parse(&format!("parties://localhost:1#k={KEY_TEXT}")).expect("name");
+    let loopback = JoinLink::parse(&format!("parties://localhost:1#h={HASH_TEXT}")).expect("name");
     assert_eq!(loopback.host().name(), Some("localhost"));
     assert_eq!(loopback.port(), 1);
-    let highest = JoinLink::parse(&format!("parties://[::1]:65535#k={KEY_TEXT}")).expect("IPv6");
+    let highest = JoinLink::parse(&format!("parties://[::1]:65535#h={HASH_TEXT}")).expect("IPv6");
     assert_eq!(highest.port(), 65535);
 }
 
-/// A link is written with the hash of the key, and read with either: the
-/// hash, or the whole key, of which it keeps the hash.
+/// A link names the key by its hash, and is written with it.
 #[test]
-fn a_link_names_the_key_by_its_hash_or_whole() {
+fn a_link_names_the_key_by_its_hash() {
+    assert_eq!(KEY_TEXT.parse::<PublicKey>(), Ok(server()));
     assert_eq!(KeyHash::of(&server()).to_string(), HASH_TEXT);
-    let by_hash = JoinLink::parse(&format!("parties://example.org:7800#h={HASH_TEXT}"));
-    let by_key = JoinLink::parse(&format!("parties://example.org:7800#k={KEY_TEXT}"));
-    assert_eq!(by_hash, by_key);
-    let link = by_hash.expect("a link");
+    let link =
+        JoinLink::parse(&format!("parties://example.org:7800#h={HASH_TEXT}")).expect("a link");
     assert_eq!(link.key_hash(), &KeyHash::of(&server()));
     assert_eq!(
         link.to_uri().as_str(),
@@ -278,8 +264,8 @@ fn a_link_names_the_key_by_its_hash_or_whole() {
     );
     // Another key is another link.
     let other = JoinLink::parse(&format!(
-        "parties://example.org:7800#k={}",
-        key(8).public_key()
+        "parties://example.org:7800#h={}",
+        KeyHash::of(&key(8).public_key())
     ))
     .expect("a link");
     assert_ne!(other, link);
@@ -288,12 +274,13 @@ fn a_link_names_the_key_by_its_hash_or_whole() {
 
 #[test]
 fn unknown_fragment_parameters_are_ignored() {
-    let plain = JoinLink::parse(&format!("parties://example.org:7800#k={KEY_TEXT}")).expect("link");
+    let plain =
+        JoinLink::parse(&format!("parties://example.org:7800#h={HASH_TEXT}")).expect("link");
     for fragment in [
-        format!("k={KEY_TEXT}&n=My%20server"),
-        format!("v=2&k={KEY_TEXT}"),
-        format!("x&k={KEY_TEXT}&&y=1"),
-        format!("kk=1&k={KEY_TEXT}&K=2"),
+        format!("h={HASH_TEXT}&n=My%20server"),
+        format!("v=2&h={HASH_TEXT}"),
+        format!("x&h={HASH_TEXT}&&y=1"),
+        format!("kk=1&k={KEY_TEXT}&h={HASH_TEXT}&K=2"),
     ] {
         let text = format!("parties://example.org:7800#{fragment}");
         assert_eq!(JoinLink::parse(&text), Ok(plain.clone()), "{fragment}");
@@ -338,12 +325,12 @@ fn links_with_another_scheme_are_refused() {
     for text in [
         String::new(),
         "parties".to_owned(),
-        format!("https://example.org:7800/j/7KQ2M-9X01T#k={KEY_TEXT}"),
-        format!("party://example.org:7800#k={KEY_TEXT}"),
-        format!("parties:example.org:7800#k={KEY_TEXT}"),
-        format!("parties:/example.org:7800#k={KEY_TEXT}"),
-        format!("//example.org:7800#k={KEY_TEXT}"),
-        format!("example.org:7800#k={KEY_TEXT}"),
+        format!("https://example.org:7800/j/7KQ2M-9X01T#h={HASH_TEXT}"),
+        format!("party://example.org:7800#h={HASH_TEXT}"),
+        format!("parties:example.org:7800#h={HASH_TEXT}"),
+        format!("parties:/example.org:7800#h={HASH_TEXT}"),
+        format!("//example.org:7800#h={HASH_TEXT}"),
+        format!("example.org:7800#h={HASH_TEXT}"),
     ] {
         assert_eq!(refused(&text), LinkError::Scheme, "{text}");
     }
@@ -351,7 +338,7 @@ fn links_with_another_scheme_are_refused() {
 
 #[test]
 fn links_with_forbidden_characters_or_length_are_refused() {
-    let good = format!("parties://example.org:7800/j/7KQ2M-9X01T#k={KEY_TEXT}");
+    let good = format!("parties://example.org:7800/j/7KQ2M-9X01T#h={HASH_TEXT}");
     for text in [
         format!(" {good}"),
         format!("{good} "),
@@ -379,23 +366,23 @@ fn links_with_forbidden_characters_or_length_are_refused() {
 #[test]
 fn links_with_user_info_or_query_are_refused() {
     assert_eq!(
-        refused(&format!("parties://user@example.org:7800#k={KEY_TEXT}")),
+        refused(&format!("parties://user@example.org:7800#h={HASH_TEXT}")),
         LinkError::UserInfo
     );
     // The classic disguise: the real host hides behind an at sign.
     assert_eq!(
         refused(&format!(
-            "parties://example.org:7800@evil.example:7800#k={KEY_TEXT}"
+            "parties://example.org:7800@evil.example:7800#h={HASH_TEXT}"
         )),
         LinkError::UserInfo
     );
     assert_eq!(
-        refused(&format!("parties://example.org:7800?k={KEY_TEXT}")),
+        refused(&format!("parties://example.org:7800?h={HASH_TEXT}")),
         LinkError::Query
     );
     assert_eq!(
         refused(&format!(
-            "parties://example.org:7800/j/7KQ2M-9X01T?x=1#k={KEY_TEXT}"
+            "parties://example.org:7800/j/7KQ2M-9X01T?x=1#h={HASH_TEXT}"
         )),
         LinkError::Query
     );
@@ -432,24 +419,24 @@ fn links_with_a_bad_host_are_refused() {
         "[1.2.3.4]",
         "[]",
     ] {
-        let text = format!("parties://{host}:7800#k={KEY_TEXT}");
+        let text = format!("parties://{host}:7800#h={HASH_TEXT}");
         assert_eq!(refused(&text), LinkError::Host, "{host:?}");
     }
 
     let long_label = format!("{}.org", "a".repeat(64));
     assert_eq!(
-        refused(&format!("parties://{long_label}:7800#k={KEY_TEXT}")),
+        refused(&format!("parties://{long_label}:7800#h={HASH_TEXT}")),
         LinkError::Host
     );
     let long_name = ["abcdefgh"; 29].join(".");
     assert_eq!(long_name.len(), 260);
     assert_eq!(
-        refused(&format!("parties://{long_name}:7800#k={KEY_TEXT}")),
+        refused(&format!("parties://{long_name}:7800#h={HASH_TEXT}")),
         LinkError::Host
     );
     // The longest label and a long name are fine.
     let label = format!("{}.org", "a".repeat(63));
-    assert!(JoinLink::parse(&format!("parties://{label}:7800#k={KEY_TEXT}")).is_ok());
+    assert!(JoinLink::parse(&format!("parties://{label}:7800#h={HASH_TEXT}")).is_ok());
 }
 
 /// A link must point at one server. The unspecified address reaches the
@@ -469,7 +456,7 @@ fn links_to_addresses_that_are_not_one_host_are_refused() {
         "[::ffff:224.0.0.1]",
         "[::ffff:255.255.255.255]",
     ] {
-        let text = format!("parties://{host}:7800#k={KEY_TEXT}");
+        let text = format!("parties://{host}:7800#h={HASH_TEXT}");
         assert_eq!(refused(&text), LinkError::Host, "{host:?}");
         assert_eq!(Host::parse(host), Err(LinkError::Host), "{host:?}");
     }
@@ -497,7 +484,7 @@ fn links_to_addresses_that_are_not_one_host_are_refused() {
         "[2001:db8::7]",
         "[::ffff:192.0.2.1]",
     ] {
-        let text = format!("parties://{host}:7800#k={KEY_TEXT}");
+        let text = format!("parties://{host}:7800#h={HASH_TEXT}");
         assert!(JoinLink::parse(&text).is_ok(), "{host:?}");
     }
 }
@@ -529,7 +516,7 @@ fn links_with_a_bad_port_are_refused() {
         "[::1]:",
         "[2001:db8::7]",
     ] {
-        let text = format!("parties://{authority}#k={KEY_TEXT}");
+        let text = format!("parties://{authority}#h={HASH_TEXT}");
         assert_eq!(refused(&text), LinkError::Port, "{authority:?}");
     }
 }
@@ -545,14 +532,14 @@ fn links_with_another_path_are_refused() {
         "/claim/abcdef",
         "/7KQ2M-9X01T",
     ] {
-        let text = format!("parties://example.org:7800{path}#k={KEY_TEXT}");
+        let text = format!("parties://example.org:7800{path}#h={HASH_TEXT}");
         assert_eq!(refused(&text), LinkError::Path, "{path:?}");
     }
 }
 
 #[test]
 fn links_with_a_bad_join_code_are_refused() {
-    let link = |code: &str| format!("parties://example.org:7800/j/{code}#k={KEY_TEXT}");
+    let link = |code: &str| format!("parties://example.org:7800/j/{code}#h={HASH_TEXT}");
     assert_eq!(
         refused(&link("")),
         LinkError::JoinCode(JoinCodeError::Format)
@@ -581,21 +568,11 @@ fn links_without_exactly_one_valid_key_are_refused() {
     assert_eq!(refused(base), LinkError::MissingKey);
     assert_eq!(refused(&format!("{base}#")), LinkError::MissingKey);
     assert_eq!(refused(&format!("{base}#x=1")), LinkError::MissingKey);
-    assert_eq!(
-        refused(&format!("{base}#K={KEY_TEXT}")),
-        LinkError::MissingKey
-    );
-    assert_eq!(refused(&format!("{base}#k")), LinkError::MissingKey);
-    assert_eq!(
-        refused(&format!("{base}#k={KEY_TEXT}&k={KEY_TEXT}")),
-        LinkError::DuplicateKey
-    );
-    // The hash and the key are two ways to say one thing: one of them,
-    // once, also when they agree.
+
+    // The hash once, also when the two agree.
     for twice in [
         format!("h={HASH_TEXT}&h={HASH_TEXT}"),
-        format!("h={HASH_TEXT}&k={KEY_TEXT}"),
-        format!("k={KEY_TEXT}&x=1&h={HASH_TEXT}"),
+        format!("h={HASH_TEXT}&x=1&h={HASH_TEXT}"),
     ] {
         assert_eq!(
             refused(&format!("{base}#{twice}")),
@@ -632,33 +609,6 @@ fn links_without_exactly_one_valid_key_are_refused() {
         refused(&format!("{base}#h={}B", &HASH_TEXT[..21])),
         LinkError::Key(KeyError::Encoding)
     );
-
-    let length = |found| {
-        LinkError::Key(KeyError::Length(LengthError {
-            expected: 43,
-            found,
-        }))
-    };
-    assert_eq!(refused(&format!("{base}#k=")), length(0));
-    assert_eq!(
-        refused(&format!("{base}#k={}", &KEY_TEXT[..42])),
-        length(42)
-    );
-    assert_eq!(refused(&format!("{base}#k={KEY_TEXT}=")), length(44));
-    // A second fragment marker ends up in the key and breaks it.
-    assert_eq!(refused(&format!("{base}#k={KEY_TEXT}#x")), length(45));
-    assert_eq!(
-        refused(&format!("{base}#k={}", KEY_TEXT.replace('-', "+"))),
-        LinkError::Key(KeyError::Encoding)
-    );
-    // A key that is valid text but not a usable key: the identity point.
-    assert_eq!(
-        refused(&format!("{base}#k=AQ{}", "A".repeat(41))),
-        LinkError::Key(KeyError::WeakKey)
-    );
-    // A hex key is not the text form.
-    let hex_key = common::to_hex(server().as_bytes());
-    assert_eq!(refused(&format!("{base}#k={hex_key}")), length(64));
 }
 
 #[test]

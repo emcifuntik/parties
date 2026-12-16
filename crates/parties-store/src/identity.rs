@@ -31,7 +31,7 @@
 //! [`Store::restore_secret`] or removed. No order leaves a secret behind
 //! that the database says is gone.
 
-use parties_identity::{Fingerprint, PhraseVersion, PublicKey, RecoveryPhrase, SigningKey};
+use parties_identity::{Fingerprint, PhraseV2, PhraseVersion, PublicKey, SigningKey};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::db::Store;
@@ -729,7 +729,7 @@ impl Store {
         &self,
         keystore: &dyn Keystore,
         id: KeyId,
-    ) -> Result<Option<RecoveryPhrase>, StoreError> {
+    ) -> Result<Option<PhraseV2>, StoreError> {
         Ok(self.secret(keystore, id)?.into_parts().1)
     }
 

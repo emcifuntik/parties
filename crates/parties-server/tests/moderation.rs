@@ -13,8 +13,8 @@ use parties_proto::codes::CloseCode;
 use parties_proto::v2::{self, HierarchyRule, StatusCode, client_frame::Body, response::Payload};
 use parties_server::audit::{AuditAction, AuditEntry, AuditTarget};
 use parties_server::ids::BanId;
-use parties_server::model::{IpRange, JoinCodeStatus};
-use parties_server::world::{BanRequest, HostError};
+use parties_server::model::JoinCodeStatus;
+use parties_server::world::HostError;
 use parties_transport::Refusal;
 
 /// Everything a moderator can be allowed to do to a member.
@@ -307,9 +307,7 @@ fn a_ban_by_request_answers_with_the_ban() {
     let mut s = staffed();
     let ban = Body::BanMember(v2::BanMember {
         user_id: s.ada.user.0,
-        with_address: true,
         duration_seconds: 3600,
-        ..Default::default()
     });
     let response = s.h.request_with_reason(s.mia, ban, "spam");
     assert_eq!(code(&response), StatusCode::Ok);
@@ -322,8 +320,6 @@ fn a_ban_by_request_answers_with_the_ban() {
             id: ban.id,
             user_id: s.ada.user.0,
             display_name: "Ada".to_owned(),
-            address_range: None,
-            with_address: true,
             actor_id: s.mia.user.0,
             reason: "spam".to_owned(),
             expires_at_ms: s.h.now.0 + 3600 * SECOND,
@@ -339,55 +335,27 @@ fn a_ban_by_request_answers_with_the_ban() {
         (AuditAction::MemberBanned, Some(s.mia.user), "spam")
     );
 
-    // A range of addresses alone removes nobody.
-    let range = |address: &[u8], prefix_len: u32| {
+    // A second ban, without an end, by the owner: Max is Mia's equal.
+    let response = s.h.request(
+        s.owner,
         Body::BanMember(v2::BanMember {
-            address_range: Some(v2::AddressRange {
-                address: Bytes::copy_from_slice(address),
-                prefix_len,
-            }),
-            ..Default::default()
-        })
-    };
-    // Max connects from 198.51.100.3. A range is the owner's to ban
-    // (finding C-16): a moderator bans members, with their address.
-    let status = s.h.refused(
-        s.mia,
-        range(&[198, 51, 100, 3], 32),
-        StatusCode::PermissionDenied,
+            user_id: s.max.user.0,
+            duration_seconds: 0,
+        }),
     );
-    assert!(
-        status.message.contains("address_range"),
-        "{}",
-        status.message
-    );
-    let response = s.h.request(s.owner, range(&[198, 51, 100, 3], 32));
     assert_eq!(code(&response), StatusCode::Ok);
     assert_eq!(s.h.closed.last(), Some(&(s.max.session, CloseCode::Banned)));
-    assert!(s.h.durable().members.contains_key(&s.max.user));
-    assert_eq!(s.h.removals.len(), 1, "nobody else was removed");
-    assert_eq!(
-        newest(&s.h).target_name,
-        "198.51.100.3/32",
-        "a ban that names no member is known by its range"
-    );
+    assert!(!s.h.durable().members.contains_key(&s.max.user));
+    assert_eq!(s.h.removals.len(), 2);
 
-    // What names nothing, or no range, is refused, whoever asks.
+    // A ban that names no member finds nobody, whoever asks.
     for by in [s.mia, s.owner] {
-        for bad in [
+        s.h.refused(
+            by,
             Body::BanMember(v2::BanMember::default()),
-            Body::BanMember(v2::BanMember {
-                with_address: true,
-                ..Default::default()
-            }),
-        ] {
-            s.h.refused(by, bad, StatusCode::Invalid);
-        }
+            StatusCode::NotFound,
+        );
     }
-    for bad in [range(&[1, 2, 3], 24), range(&[1, 2, 3, 4], 33)] {
-        s.h.refused(s.owner, bad, StatusCode::Invalid);
-    }
-
     // The list of bans, newest first, for whoever may ban.
     let list = |h: &mut Harness, client: Client, request: v2::ListBans| match h
         .page(client, Body::ListBans(request))
@@ -447,8 +415,8 @@ fn a_ban_by_request_answers_with_the_ban() {
         )
     );
     s.h.refused(s.mia, unban(ban.id), StatusCode::NotFound);
-    s.h.login(4, &Login::named("Ada").at_address("192.0.2.77:1"))
-        .expect("the ban is lifted, and with it the ban of her address");
+    s.h.login(4, &Login::named("Ada"))
+        .expect("the ban is lifted");
     s.h.check();
 }
 
@@ -940,110 +908,6 @@ fn the_host_does_the_same_things_without_being_a_member() {
 // What the review of conflicting decisions settled
 // (docs/rust-rewrite/14-conflicts-review.md)
 // ----------------------------------------------------------------------
-
-fn ban_range(address: &[u8], prefix_len: u32) -> Body {
-    Body::BanMember(v2::BanMember {
-        address_range: Some(v2::AddressRange {
-            address: Bytes::copy_from_slice(address),
-            prefix_len,
-        }),
-        ..Default::default()
-    })
-}
-
-/// Finding C-16, the destructive case: a moderator bans `0.0.0.0/0` and
-/// `::/0` and is refused, because a range is the owner's to ban; and the
-/// owner is refused too, because no range is wider than a /16 of IPv4 or
-/// a /32 of IPv6. The host's own call is held to the least prefix as
-/// well. Nothing is banned by any of it.
-#[test]
-fn nobody_bans_every_address_and_only_the_owner_bans_a_range() {
-    let mut s = staffed();
-    let everything_v4 = || ban_range(&[0, 0, 0, 0], 0);
-    let everything_v6 = || ban_range(&[0; 16], 0);
-
-    for all in [everything_v4(), everything_v6()] {
-        let status = s.h.refused(s.mia, all, StatusCode::PermissionDenied);
-        assert!(
-            status.message.contains("only the owner"),
-            "{}",
-            status.message
-        );
-    }
-    // Also a range the owner could ban, and a range beside a member.
-    s.h.refused(
-        s.mia,
-        ban_range(&[203, 0, 113, 0], 24),
-        StatusCode::PermissionDenied,
-    );
-    s.h.refused(
-        s.mia,
-        Body::BanMember(v2::BanMember {
-            user_id: s.ada.user.0,
-            address_range: Some(v2::AddressRange {
-                address: Bytes::copy_from_slice(&[203, 0, 113, 0]),
-                prefix_len: 24,
-            }),
-            ..Default::default()
-        }),
-        StatusCode::PermissionDenied,
-    );
-
-    for too_wide in [
-        everything_v4(),
-        everything_v6(),
-        ban_range(&[10, 0, 0, 0], 8),
-        ban_range(&[10, 0, 0, 0], 15),
-        ban_range(
-            &[0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-            31,
-        ),
-    ] {
-        let status = s.h.refused(s.owner, too_wide, StatusCode::Invalid);
-        assert!(status.message.contains("/16"), "{}", status.message);
-    }
-    for wide in [
-        IpRange::new("0.0.0.0".parse().expect("an address"), 0).expect("a range"),
-        IpRange::new("::".parse().expect("an address"), 0).expect("a range"),
-        IpRange::new("10.0.0.0".parse().expect("an address"), 15).expect("a range"),
-    ] {
-        let (result, _) = s.h.world.ban(
-            BanRequest {
-                address_range: Some(wide),
-                ..Default::default()
-            },
-            s.h.now,
-        );
-        assert_eq!(result, Err(HostError::Invalid), "{wide}");
-    }
-    assert!(s.h.durable().bans.is_empty(), "nothing was banned");
-    assert!(s.h.closed.is_empty());
-    assert!(s.h.durable().members.contains_key(&s.ada.user));
-
-    // The least prefixes themselves are the owner's to ban.
-    for least in [
-        ban_range(&[203, 0, 0, 0], 16),
-        ban_range(
-            &[0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-            32,
-        ),
-    ] {
-        let response = s.h.request(s.owner, least);
-        assert_eq!(code(&response), StatusCode::Ok);
-    }
-    assert_eq!(s.h.durable().bans.len(), 2);
-    // A moderator still bans a member with the address they came from.
-    let response = s.h.request(
-        s.mia,
-        Body::BanMember(v2::BanMember {
-            user_id: s.ada.user.0,
-            with_address: true,
-            ..Default::default()
-        }),
-    );
-    assert_eq!(code(&response), StatusCode::Ok);
-    s.h.check();
-}
 
 /// Finding C-8: a kick revokes the unused join codes of the member it
 /// removes, each with an audit entry, and tells whoever lists the codes.

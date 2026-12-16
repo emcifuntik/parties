@@ -217,9 +217,9 @@ impl Party {
     /// A link to the server by way of a relay in front of it.
     fn link_through(&self, relay: &ImpairedRelay) -> JoinLink {
         format!(
-            "parties://{}#k={}",
+            "parties://{}#h={}",
             relay.front_addr(),
-            self.server.key.public_key()
+            parties_identity::KeyHash::of(&self.server.key.public_key())
         )
         .parse()
         .expect("a join link")
@@ -828,9 +828,9 @@ async fn a_watcher_behind_a_bad_path_asks_for_a_keyframe_and_recovers() {
     // Jonas reaches the server through a relay.
     let relay = ImpairedRelay::start(party.server.address, 9).expect("a relay on loopback");
     let link: JoinLink = format!(
-        "parties://{}#k={}",
+        "parties://{}#h={}",
         relay.front_addr(),
-        party.server.key.public_key()
+        parties_identity::KeyHash::of(&party.server.key.public_key())
     )
     .parse()
     .expect("a join link");

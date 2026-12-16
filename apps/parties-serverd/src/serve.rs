@@ -18,7 +18,7 @@ use zeroize::Zeroizing;
 
 use crate::backup;
 use crate::config::{Config, LogFormat, LogLevel};
-use crate::data_dir::{DataDir, DataError, DataLock};
+use crate::data_dir::{DataDir, DataError, DataLock, Database};
 
 /// Why the server could not run.
 #[derive(Debug, Error)]
@@ -132,9 +132,10 @@ pub struct Opened {
     pub dir: DataDir,
     /// The lock of the data directory, held while the server runs.
     pub lock: DataLock,
-    /// The server's identity key.
+    /// The server's identity key, from the database.
     pub key: SigningKey,
-    /// The key was made now: this is the first start.
+    /// The database was made now, and with it the key: this is the first
+    /// start.
     pub first_start: bool,
     /// The world, from the database.
     pub world: World,
@@ -158,9 +159,12 @@ pub fn open(config: &Config) -> Result<Opened, RunError> {
     // The local token of a run that did not stop cleanly: no server
     // accepts it any more, and its file goes before anything else.
     dir.remove_local_token()?;
-    let (key, first_start) = dir.identity(config.new_identity)?;
     let now = wall_clock();
-    let storage = dir.open_database(now.0)?;
+    let Database {
+        storage,
+        key,
+        created: first_start,
+    } = dir.open_database(now.0)?;
     let mut world = World::open(storage, world_config(config, &key), now)?;
     let first_code = first_code(&dir, &mut world, config)?;
     Ok(Opened {
@@ -376,7 +380,7 @@ pub fn run_until(config: &Config, stop: impl Future<Output = ()>) -> Result<(), 
         ),
     }
     if first_start {
-        tracing::info!(directory = %dir.root().display(), "a new server identity was made");
+        tracing::info!(directory = %dir.root().display(), "a new server was made, with a new identity key");
     }
     // What the start has to say about the configuration and the stored
     // settings: one line each.

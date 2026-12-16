@@ -16,31 +16,16 @@ package parties.v2;
 // State
 // ---------------------------------------------------------------------------
 
-// A range of network addresses: an address and how many of its leading bits
-// count.
-message AddressRange {
-  // 4 bytes for IPv4, 16 bytes for IPv6, in network byte order. The bits
-  // after the prefix are zero.
-  bytes address = 1;
-  // At most 32 for IPv4 and 128 for IPv6; that many for a single address.
-  uint32 prefix_len = 2;
-}
-
 // A ban (docs/rust-rewrite/04-connection-security.md section 6.3): it names
-// a member, an address range, or both.
+// a member, by the keys of their account, and nothing else.
 message Ban {
   // Time-sortable, so it also says when the ban was made.
   uint64 id = 1;
-  // The banned member; 0 for a ban of an address range alone.
+  // The banned member.
   uint64 user_id = 2;
   // The name the member had when they were banned: they are no longer in
   // the member directory.
   string display_name = 3;
-  // The address range a moderator named, if one did.
-  AddressRange address_range = 4;
-  // The address the member connected from is banned too. The address itself
-  // is not shown to moderators.
-  bool with_address = 5;
   // Who made the ban.
   uint64 actor_id = 6;
   string reason = 7;
@@ -59,21 +44,15 @@ message KickMember {
   uint64 user_id = 1;
 }
 
-// Bans a member, an address range, or both. A banned member is removed and
-// their sessions are closed with `BANNED`. Needs `BanMembers`.
+// Bans a member. A banned member is removed and their sessions are closed
+// with `BANNED`; every key of their account is refused from then on, and the
+// join codes they made that are still unused are revoked. Needs
+// `BanMembers`.
 message BanMember {
-  // The member to ban; 0 to ban an address range alone.
+  // The member to ban.
   uint64 user_id = 1;
-  // An address range to ban.
-  AddressRange address_range = 2;
-  // Also bans the address the member last connected from; for IPv6, its
-  // /64.
-  bool with_address = 3;
   // How long the ban lasts; 0 for a ban that does not end.
   uint32 duration_seconds = 4;
-  // Also revokes the join codes of the member that are still unused
-  // (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 5.3).
-  bool revoke_join_codes = 5;
 }
 
 // Result of `BanMember`.

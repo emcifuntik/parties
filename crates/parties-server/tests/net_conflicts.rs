@@ -1,7 +1,7 @@
 //! What the review of conflicting decisions settled, seen from outside
-//! (`docs/rust-rewrite/14-conflicts-review.md`, findings C-16 and C-22):
-//! bans of address ranges and the delay of an address, against a real
-//! server over real connections.
+//! (`docs/rust-rewrite/14-conflicts-review.md`, finding C-22): the delay
+//! of an address after failed authentications, against a real server
+//! over real connections.
 //!
 //! Every connection of these tests comes from the loopback interface: a
 //! test may not need a network beyond it. What a peer from another address
@@ -13,21 +13,14 @@ mod wire;
 
 use core::time::Duration;
 
-use parties_perm::Permissions;
-use parties_proto::bytes::Bytes;
-use parties_proto::v2::{self, StatusCode, client_frame::Body, response::Payload};
-use parties_server::local::{LocalAccess, LocalToken};
+use parties_proto::v2::{self, client_frame::Body, response::Payload};
 use parties_server::net::limits::NetLimits;
-use parties_transport::handshake::client::{
-    self, Authentication, JoinCredential, Login, ServerCheck,
-};
+use parties_transport::handshake::client::{Authentication, Login, ServerCheck};
 use parties_transport::{Refusal, ServerTrust};
-use wire::{Raw, TempDir, TestServer, claim, code, sign_in, soon, start, test_limits};
+use wire::{Raw, TempDir, TestServer, claim, code, sign_in, soon, start};
 
 const OWNER: u8 = 1;
-const MODERATOR: u8 = 2;
 const MEMBER: u8 = 3;
-const OPERATOR: u8 = 9;
 
 fn metric(server: &TestServer, name: &str, label: &str, value: &str) -> u64 {
     let prefix = format!("{name}{{{label}=\"{value}\"}} ");
@@ -40,28 +33,6 @@ fn metric(server: &TestServer, name: &str, label: &str, value: &str) -> u64 {
         .trim()
         .parse()
         .expect("a count")
-}
-
-fn ban_range(address: &[u8], prefix_len: u32) -> Body {
-    Body::BanMember(v2::BanMember {
-        address_range: Some(v2::AddressRange {
-            address: Bytes::copy_from_slice(address),
-            prefix_len,
-        }),
-        ..Default::default()
-    })
-}
-
-async fn status_of(client: &mut Raw, body: Body) -> (StatusCode, String) {
-    let response = client.request(body).await;
-    response
-        .status
-        .map_or((StatusCode::Ok, String::new()), |status| {
-            (
-                StatusCode::try_from(status.code).expect("a status code"),
-                status.message,
-            )
-        })
 }
 
 async fn update_settings(owner: &mut Raw, revision: &mut u64, update: v2::UpdateServerSettings) {
@@ -86,117 +57,6 @@ fn revision_of(client: &Raw) -> u64 {
         .settings
         .as_ref()
         .map_or(0, |settings| settings.revision)
-}
-
-/// Finding C-16, the destructive case itself, over the wire: a moderator
-/// bans `0.0.0.0/0` and `::/0` and is refused; the owner bans a /16, and
-/// then the owner from an address inside it, a loopback peer and a local
-/// session still get in.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_ban_of_every_address_is_refused_and_a_banned_range_never_shuts_the_host_out() {
-    let dir = TempDir::new("conflicts-range-ban");
-    let server = start(dir.path(), test_limits());
-    let mut owner = claim(&server, OWNER).await;
-    let invitation = owner.create_code().await;
-    let mut moderator = sign_in(&server, MODERATOR, Some(code(&invitation)))
-        .await
-        .expect("the join code admits");
-    let role = match owner
-        .ok(Body::CreateRole(v2::CreateRole {
-            name: "Enforcer".to_owned(),
-            permissions: Permissions::BAN_MEMBERS
-                .union(Permissions::KICK_MEMBERS)
-                .bits(),
-            ..Default::default()
-        }))
-        .await
-    {
-        Some(Payload::CreateRole(result)) => result.role.expect("the role").id,
-        other => panic!("not a role: {other:?}"),
-    };
-    owner
-        .ok(Body::AssignRole(v2::AssignRole {
-            user_id: moderator.me(),
-            role_id: role,
-        }))
-        .await;
-
-    // The moderator bans every address there is, and is refused: a range
-    // is the owner's to ban.
-    for everything in [ban_range(&[0, 0, 0, 0], 0), ban_range(&[0; 16], 0)] {
-        let (status, message) = status_of(&mut moderator, everything).await;
-        assert_eq!(status, StatusCode::PermissionDenied, "{message}");
-    }
-    // The owner is refused the same: no range is that wide.
-    for everything in [
-        ban_range(&[0, 0, 0, 0], 0),
-        ban_range(&[0; 16], 0),
-        ban_range(&[127, 0, 0, 0], 8),
-    ] {
-        let (status, message) = status_of(&mut owner, everything).await;
-        assert_eq!(status, StatusCode::Invalid, "{message}");
-    }
-    // Nobody was shut out by any of it.
-    let member = sign_in(&server, MEMBER, Some(code(&invitation)))
-        .await
-        .expect("a newcomer still gets in");
-
-    // The owner bans the /16 every peer of this test comes from, and the
-    // IPv6 range the IPv6 loopback address lies in.
-    for range in [ban_range(&[127, 0, 0, 0], 16), ban_range(&[0; 16], 32)] {
-        let (status, message) = status_of(&mut owner, range).await;
-        assert_eq!(status, StatusCode::Ok, "{message}");
-    }
-    // Nobody who is connected from loopback was closed by it: the owner
-    // and the members still get answers.
-    for client in [&mut owner, &mut moderator] {
-        let (status, _) = status_of(client, Body::ListKeys(v2::ListKeys {})).await;
-        assert_eq!(status, StatusCode::Ok);
-    }
-    drop(member);
-
-    // The owner signs in again from inside the range.
-    let again = sign_in(&server, OWNER, None)
-        .await
-        .expect("a banned address never keeps the owner out");
-    assert_eq!(again.me(), owner.me());
-    assert_eq!(again.session.ready.owner_id, owner.me());
-    // A loopback peer who is an ordinary member: an address ban never
-    // applies to loopback.
-    let member = sign_in(&server, MEMBER, None)
-        .await
-        .expect("an address ban never applies to loopback");
-    assert_ne!(member.me(), owner.me());
-    // A local session.
-    let token = LocalToken::generate().expect("random bytes");
-    server
-        .server
-        .set_local_access(Some(LocalAccess::new(&token)));
-    let operator = sign_in(
-        &server,
-        OPERATOR,
-        Some(JoinCredential::Local(client::LocalToken::new(
-            *token.expose(),
-        ))),
-    )
-    .await
-    .expect("a local session gets in");
-    assert_eq!(
-        operator.session.ready.server_permissions,
-        owner.session.ready.server_permissions
-    );
-
-    // None of these attempts was turned away before its handshake.
-    assert_eq!(
-        metric(
-            &server,
-            "parties_admission_total",
-            "decision",
-            "refused_backoff"
-        ),
-        0
-    );
-    soon(server.server.shutdown()).await.expect("stopped");
 }
 
 /// Whether a new connection from loopback gets as far as the server's

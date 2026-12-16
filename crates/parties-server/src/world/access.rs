@@ -356,13 +356,6 @@ impl Authorized {
 }
 
 impl World {
-    /// Whether `user` stands where the owner stands right now: the owner
-    /// the server records, or the member of a live local session
-    /// ([`server_view`]).
-    pub(super) fn stands_as_owner(&self, user: UserId) -> bool {
-        server_view(&self.d, self.everyone, &self.local, user).owner_id == user
-    }
-
     /// The standing of a member, by id.
     pub(super) fn perm(&self, user: UserId) -> Option<Perm<'_>> {
         self.d

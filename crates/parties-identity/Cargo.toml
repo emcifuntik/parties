@@ -23,7 +23,7 @@ os-rng = ["dep:getrandom"]
 # Ed25519 (BSD-3-Clause). `zeroize` wipes signing keys on drop; `fast` uses
 # the precomputed base-point tables.
 ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }
-# SHA-256 for fingerprints, v1 derivation and the identity level; SHA-512
+# SHA-256 for fingerprints, key hashes and the identity level; SHA-512
 # inside PBKDF2. `zeroize` wipes hash states, which hold phrase and key
 # material while a derivation runs.
 sha2 = { version = "0.11", default-features = false, features = ["zeroize"] }

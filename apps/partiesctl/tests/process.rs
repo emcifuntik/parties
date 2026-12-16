@@ -227,7 +227,11 @@ fn a_script_takes_the_server_joins_and_reads_the_exit_codes() {
     let mut wrong = partiesctl(&dir);
     as_actor(
         &mut wrong,
-        &format!("parties://{}#k={other}", server.address),
+        &format!(
+            "parties://{}#h={}",
+            server.address,
+            parties_identity::KeyHash::of(&other)
+        ),
         &guest,
     );
     wrong.arg("status");

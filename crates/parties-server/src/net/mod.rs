@@ -9,8 +9,8 @@
 //!   tasks talk to it over one bounded queue ([`limits::WORLD_QUEUE`]) and get
 //!   answers back on one-shot channels. It turns every [`Outcome`] into
 //!   frames, written once and shared by every recipient's outbox
-//!   ([`outbox`]), and publishes the routing snapshot, the address bans and
-//!   what `HelloAck` says for the other tasks to read without asking it. It
+//!   ([`outbox`]), and publishes the routing snapshot and what `HelloAck`
+//!   says for the other tasks to read without asking it. It
 //!   sleeps until [`World::next_deadline`], at most
 //!   [`limits::MAX_WORLD_SLEEP`]: the one timer of the world.
 //! - **An accept loop** per listening address decides on every attempt before
@@ -67,7 +67,6 @@ use tokio::task::JoinHandle;
 use crate::World;
 use crate::local::LocalAccess;
 use crate::outcome::Outcome;
-use crate::routing::AddressBans;
 
 use self::admission::{AddressKey, AddressTable, Attempt};
 use self::files::FileStore;
@@ -251,7 +250,6 @@ pub(crate) struct Shared {
     pub world: mpsc::Sender<Command>,
     pub ended: mpsc::UnboundedSender<SessionId>,
     table: Mutex<AddressTable>,
-    bans: RwLock<Arc<AddressBans>>,
     info: RwLock<Arc<ServerInfo>>,
     media: RwLock<Arc<MediaTable>>,
     video: Mutex<VideoHub>,
@@ -328,14 +326,6 @@ impl Shared {
 
     pub fn table(&self) -> std::sync::MutexGuard<'_, AddressTable> {
         lock(&self.table)
-    }
-
-    pub fn bans(&self) -> Arc<AddressBans> {
-        read(&self.bans)
-    }
-
-    pub fn set_bans(&self, bans: Arc<AddressBans>) {
-        write(&self.bans, bans);
     }
 
     pub fn info(&self) -> Arc<ServerInfo> {
@@ -591,7 +581,6 @@ impl Server {
             world: world_tx,
             ended: ended_tx,
             table: Mutex::new(AddressTable::new(config.limits.clone())),
-            bans: RwLock::new(world.address_bans()),
             info: RwLock::new(Arc::new(info)),
             media: RwLock::new(Arc::new(MediaTable::new(world.routing()))),
             video: Mutex::new(VideoHub::default()),
@@ -855,16 +844,10 @@ impl Drop for Server {
 async fn accept_loop(endpoint: Arc<ServerEndpoint>, shared: Arc<Shared>) {
     while let Some(incoming) = endpoint.accept().await {
         let address = incoming.remote_address();
-        // A banned address is not dropped here: it proves itself and goes
-        // through the handshake, where the world refuses it unless the key
-        // is the owner's (`admission::AddressTable::attempt`).
-        let banned = shared.bans().banned(address.ip(), wall_clock()).is_some();
-        let attempt = shared.table().attempt(
-            address.ip(),
-            incoming.address_validated(),
-            banned,
-            shared.now_us(),
-        );
+        let attempt =
+            shared
+                .table()
+                .attempt(address.ip(), incoming.address_validated(), shared.now_us());
         let counters = &shared.counters;
         match attempt {
             Attempt::Accept => Counters::add(&counters.admission_accepted),

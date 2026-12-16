@@ -9,7 +9,7 @@ use parties_proto::ids::SessionId;
 
 use super::access::Perm;
 use super::{Session, World};
-use crate::routing::{AddressBans, RoutingTable, TrackKind, TrackRoute, VideoLimits};
+use crate::routing::{RoutingTable, TrackKind, TrackRoute, VideoLimits};
 
 impl World {
     /// The routing table as it follows from the world's state now, built
@@ -109,15 +109,5 @@ impl World {
             .get(&session.user)
             .is_none_or(|member| member.server_deafened);
         !self_deafened && !server_deafened
-    }
-
-    pub(super) fn compute_address_bans(&self) -> AddressBans {
-        AddressBans::new(
-            self.d
-                .bans
-                .values()
-                .flat_map(|ban| ban.ranges().map(|range| (range, ban.expires_at)))
-                .collect(),
-        )
     }
 }

@@ -1142,7 +1142,6 @@ fn join_codes_and_bans_are_known_by_handles() {
         actor_id: JONAS,
         reason: "Harassment".to_owned(),
         expires_at_ms: u64::try_from(NOW + 7 * 86_400_000).unwrap(),
-        ..v2::Ban::default()
     }];
     pages.name_rows();
     let handle = pages.handles.get(big).unwrap();

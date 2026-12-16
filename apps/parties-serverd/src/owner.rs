@@ -63,11 +63,11 @@ fn open(config: &Config) -> Result<Opened, OwnerError> {
         return Err(DataError::NoDatabase(dir.root().to_path_buf()).into());
     }
     let lock = dir.lock()?;
-    // An offline command makes no key.
-    let (key, _) = dir.identity(false)?;
+    // An offline command opens the server there is and makes none, so it
+    // never makes a key.
     let now = wall_clock();
-    let storage = dir.open_database(now.0)?;
-    let world = World::open(storage, world_config(config, &key), now)?;
+    let database = dir.open_existing_database(now.0)?;
+    let world = World::open(database.storage, world_config(config, &database.key), now)?;
     Ok((dir, lock, world))
 }
 

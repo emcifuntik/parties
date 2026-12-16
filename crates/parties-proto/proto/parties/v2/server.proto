@@ -3,9 +3,8 @@
 // docs/rust-rewrite/07-server-management.md sections 2 and 3,
 // docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 5).
 // `ListSessions` is not part of the first version (decision D-30); its
-// number is reserved in the envelope. So is the number of `ClaimOwnership`,
-// which went on 2026-12-16 (decision D-34): the first owner of a server
-// joins with the join code the server prints at its start.
+// number is reserved in the envelope. The first owner of a server joins with
+// the join code the server prints at its start (decision D-34).
 
 syntax = "proto3";
 

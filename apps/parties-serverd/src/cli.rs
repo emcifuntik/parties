@@ -18,35 +18,22 @@ use crate::config::{self, Config, ConfigError};
 /// The help text.
 pub const USAGE: &str = "\
 Usage:
-  parties-server [--config <server.toml>] [--data-dir <dir>] [--new-identity]
-      Serve until Ctrl-C. A data directory that holds a database and no
-      identity.key is a server that lost its key, and the server does not
-      start there: put the key back from a backup. With --new-identity it
-      makes a new key instead: members then need new join codes.
+  parties-server [--config <server.toml>] [--data-dir <dir>]
+      Serve until Ctrl-C. A data directory without a database is a new
+      server: the first start makes the database, and the server's
+      identity key in it.
   parties-server check-config [--config <server.toml>] [--data-dir <dir>]
       Check the configuration and print what it amounts to.
   parties-server backup [--config <server.toml>] [--data-dir <dir>]
-      Copy the database and the identity key into backups/, also while the
-      server runs.
+      Copy the database, which holds the server's identity key, into
+      backups/, also while the server runs.
   parties-server owner show|reset [--config <server.toml>] [--data-dir <dir>]
       Say who owns the server, or take the ownership away and print the
       join code that makes the next owner. Only while no server uses the
       data directory.
-  parties-server ban list [--config <server.toml>] [--data-dir <dir>]
-  parties-server ban remove <id> [--config <server.toml>] [--data-dir <dir>]
-      List the bans, or lift one, without a connection to the server. Only
-      while no server uses the data directory.
   parties-server healthcheck [--config <server.toml>] [--data-dir <dir>]
       Ask the running server's [metrics] listener for /health; exit 0 when
       it is healthy.
-  parties-server import-v1 --from <1.x directory or server.toml> --data-dir <dir> [--dry-run]
-                           [--owner <1.x user id>] [--max-file-storage-gb <GiB>]
-      Import the data of a 1.x server into a new data directory; with
-      --dry-run, only print what the import would do. --owner names the
-      owner where the 1.x data does not say who it is. The import stops
-      when the uploaded files exceed the ceiling of the new server's file
-      store: --max-file-storage-gb sets it as max_file_storage_gb under
-      [ceilings] does (50 by default, 0 for none).
   parties-server --help | --version
 
 Without --config the server reads server.toml in the data directory, when
@@ -77,8 +64,6 @@ pub struct Options {
     pub config: Option<PathBuf>,
     /// `--data-dir`.
     pub data_dir: Option<PathBuf>,
-    /// `--new-identity`; only a start takes it.
-    pub new_identity: bool,
 }
 
 /// What to do.
@@ -92,24 +77,8 @@ pub enum Command {
     Backup(Options),
     /// An ownership command.
     Owner(OwnerAction, Options),
-    /// A command on the bans.
-    Ban(BanAction, Options),
     /// Ask the running server whether it is healthy.
     Healthcheck(Options),
-    /// Import a 1.x server.
-    ImportV1 {
-        /// `--from`: the 1.x directory or its `server.toml`.
-        from: PathBuf,
-        /// `--data-dir`: the new 2.0 data directory.
-        data_dir: PathBuf,
-        /// `--dry-run`.
-        dry_run: bool,
-        /// `--owner`: the 1.x id of the user who owns the server.
-        owner: Option<i64>,
-        /// `--max-file-storage-gb`: the ceiling of the new server's file
-        /// store; `None` for the default.
-        max_file_storage_gb: Option<u32>,
-    },
     /// Print the help.
     Help,
     /// Print the version.
@@ -125,15 +94,6 @@ pub enum OwnerAction {
     Reset,
 }
 
-/// What `ban` does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BanAction {
-    /// `ban list`.
-    List,
-    /// `ban remove <id>`.
-    Remove(u64),
-}
-
 /// A command line that cannot be followed.
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum CliError {
@@ -146,15 +106,9 @@ pub enum CliError {
     /// A flag given twice.
     #[error("{0} is given twice")]
     Twice(&'static str),
-    /// A flag a command needs.
+    /// A word a command needs.
     #[error("{0} is required")]
     Required(&'static str),
-    /// A value that has to be a number, and is none or is out of range.
-    #[error("{0} must be a number, and {1:?} is none it takes")]
-    NotANumber(&'static str, String),
-    /// A flag that another command takes.
-    #[error("{0} goes with a start of the server only")]
-    OnlyAtAStart(&'static str),
     /// An argument too long to be a path.
     #[error("an argument is longer than {MAX_ARGUMENT_LEN} bytes")]
     TooLong,
@@ -168,7 +122,6 @@ pub enum CliError {
 pub fn parse(args: &[String]) -> Result<Command, CliError> {
     let rest = args.get(1..).unwrap_or(&[]);
     match args.first().map(String::as_str) {
-        Some("import-v1") => return parse_import(rest),
         Some("backup") => {
             return parse_options(rest).map(|o| o.map_or(Command::Help, Command::Backup));
         }
@@ -186,23 +139,6 @@ pub fn parse(args: &[String]) -> Result<Command, CliError> {
             return parse_options(rest.get(1..).unwrap_or(&[]))
                 .map(|o| o.map_or(Command::Help, |options| Command::Owner(action, options)));
         }
-        Some("ban") => {
-            let (action, taken) =
-                match rest.first().map(String::as_str) {
-                    Some("list") => (BanAction::List, 1),
-                    Some("remove") => {
-                        let id = rest.get(1).filter(|id| !id.starts_with('-')).ok_or(
-                            CliError::Required("the id of the ban, as `ban list` shows it"),
-                        )?;
-                        (BanAction::Remove(number("the id of the ban", id)?), 2)
-                    }
-                    Some("-h" | "--help") => return Ok(Command::Help),
-                    Some(other) => return Err(CliError::Unknown(other.chars().take(64).collect())),
-                    None => return Err(CliError::Required("list or remove")),
-                };
-            return parse_options(rest.get(taken..).unwrap_or(&[]))
-                .map(|o| o.map_or(Command::Help, |options| Command::Ban(action, options)));
-        }
         _ => {}
     }
     let mut options = Options::default();
@@ -216,8 +152,6 @@ pub fn parse(args: &[String]) -> Result<Command, CliError> {
             "-h" | "--help" | "help" => return Ok(Command::Help),
             "-V" | "--version" => return Ok(Command::Version),
             "check-config" if !check => check = true,
-            "--new-identity" if !options.new_identity => options.new_identity = true,
-            "--new-identity" => return Err(CliError::Twice("--new-identity")),
             "--config" => set(&mut options.config, "--config", rest.next())?,
             "--data-dir" => set(&mut options.data_dir, "--data-dir", rest.next())?,
             other => {
@@ -232,40 +166,10 @@ pub fn parse(args: &[String]) -> Result<Command, CliError> {
         }
     }
     Ok(if check {
-        // Checking a configuration makes no key.
-        if options.new_identity {
-            return Err(CliError::OnlyAtAStart("--new-identity"));
-        }
         Command::CheckConfig(options)
     } else {
         Command::Run(options)
     })
-}
-
-/// A value that has to be a number.
-fn number<T: core::str::FromStr>(what: &'static str, value: &str) -> Result<T, CliError> {
-    if value.len() > MAX_ARGUMENT_LEN {
-        return Err(CliError::TooLong);
-    }
-    value
-        .parse()
-        .map_err(|_| CliError::NotANumber(what, value.chars().take(64).collect()))
-}
-
-/// A flag whose value is a number.
-fn set_number<T: core::str::FromStr>(
-    slot: &mut Option<T>,
-    flag: &'static str,
-    value: Option<&String>,
-) -> Result<(), CliError> {
-    if slot.is_some() {
-        return Err(CliError::Twice(flag));
-    }
-    let value = value
-        .filter(|value| !value.is_empty() && !value.starts_with("--"))
-        .ok_or(CliError::MissingValue(flag))?;
-    *slot = Some(number(flag, value)?);
-    Ok(())
 }
 
 /// `--config` and `--data-dir` and nothing else; `None` for `--help`.
@@ -292,57 +196,6 @@ fn parse_options(args: &[String]) -> Result<Option<Options>, CliError> {
         }
     }
     Ok(Some(options))
-}
-
-fn parse_import(args: &[String]) -> Result<Command, CliError> {
-    let mut from = None;
-    let mut data_dir = None;
-    let mut dry_run = false;
-    let mut owner = None;
-    let mut max_file_storage_gb = None;
-    let mut rest = args.iter();
-    while let Some(arg) = rest.next() {
-        if arg.len() > MAX_ARGUMENT_LEN {
-            return Err(CliError::TooLong);
-        }
-        match arg.as_str() {
-            "-h" | "--help" => return Ok(Command::Help),
-            "--dry-run" if !dry_run => dry_run = true,
-            "--dry-run" => return Err(CliError::Twice("--dry-run")),
-            "--from" => set(&mut from, "--from", rest.next())?,
-            "--data-dir" => set(&mut data_dir, "--data-dir", rest.next())?,
-            "--owner" => set_number(&mut owner, "--owner", rest.next())?,
-            "--max-file-storage-gb" => set_number(
-                &mut max_file_storage_gb,
-                "--max-file-storage-gb",
-                rest.next(),
-            )?,
-            other => {
-                if let Some(value) = other.strip_prefix("--from=") {
-                    set(&mut from, "--from", Some(&value.to_owned()))?;
-                } else if let Some(value) = other.strip_prefix("--data-dir=") {
-                    set(&mut data_dir, "--data-dir", Some(&value.to_owned()))?;
-                } else if let Some(value) = other.strip_prefix("--owner=") {
-                    set_number(&mut owner, "--owner", Some(&value.to_owned()))?;
-                } else if let Some(value) = other.strip_prefix("--max-file-storage-gb=") {
-                    set_number(
-                        &mut max_file_storage_gb,
-                        "--max-file-storage-gb",
-                        Some(&value.to_owned()),
-                    )?;
-                } else {
-                    return Err(CliError::Unknown(other.chars().take(64).collect()));
-                }
-            }
-        }
-    }
-    Ok(Command::ImportV1 {
-        from: from.ok_or(CliError::Required("--from"))?,
-        data_dir: data_dir.ok_or(CliError::Required("--data-dir"))?,
-        dry_run,
-        owner,
-        max_file_storage_gb,
-    })
 }
 
 fn set(
@@ -483,7 +336,6 @@ pub fn load_from(
         });
     }
     config.file = file;
-    config.new_identity = options.new_identity;
     Ok(config)
 }
 
@@ -566,61 +418,10 @@ mod tests {
             Ok(Command::CheckConfig(Options {
                 config: Some(PathBuf::from("a.toml")),
                 data_dir: Some(PathBuf::from("d")),
-                new_identity: false,
             }))
         );
         assert_eq!(parse(&args(&["--help"])), Ok(Command::Help));
         assert_eq!(parse(&args(&["--version"])), Ok(Command::Version));
-        assert_eq!(
-            parse(&args(&[
-                "import-v1",
-                "--from",
-                "old",
-                "--data-dir",
-                "new",
-                "--dry-run"
-            ])),
-            Ok(Command::ImportV1 {
-                from: PathBuf::from("old"),
-                data_dir: PathBuf::from("new"),
-                dry_run: true,
-                owner: None,
-                max_file_storage_gb: None,
-            })
-        );
-        assert_eq!(
-            parse(&args(&[
-                "import-v1",
-                "--from=old",
-                "--data-dir=new",
-                "--owner",
-                "7",
-                "--max-file-storage-gb=0"
-            ])),
-            Ok(Command::ImportV1 {
-                from: PathBuf::from("old"),
-                data_dir: PathBuf::from("new"),
-                dry_run: false,
-                owner: Some(7),
-                max_file_storage_gb: Some(0),
-            })
-        );
-        assert_eq!(
-            parse(&args(&["import-v1", "--owner", "Olga"])),
-            Err(CliError::NotANumber("--owner", "Olga".to_owned()))
-        );
-        assert_eq!(
-            parse(&args(&["import-v1", "--owner", "1", "--owner", "2"])),
-            Err(CliError::Twice("--owner"))
-        );
-        assert_eq!(
-            parse(&args(&["import-v1", "--from", "old"])),
-            Err(CliError::Required("--data-dir"))
-        );
-        assert!(matches!(
-            parse(&args(&["import-v1", "--config", "x"])),
-            Err(CliError::Unknown(_))
-        ));
     }
 
     #[test]
@@ -639,60 +440,8 @@ mod tests {
         );
         assert_eq!(
             parse(&args(&["owner", "reset", "--config", "s.toml"])),
-            Ok(Command::Owner(OwnerAction::Reset, options.clone()))
+            Ok(Command::Owner(OwnerAction::Reset, options))
         );
-        assert_eq!(
-            parse(&args(&["ban", "list", "--config", "s.toml"])),
-            Ok(Command::Ban(BanAction::List, options.clone()))
-        );
-        assert_eq!(
-            parse(&args(&["ban", "remove", "42", "--config=s.toml"])),
-            Ok(Command::Ban(BanAction::Remove(42), options))
-        );
-        assert_eq!(
-            parse(&args(&["ban"])),
-            Err(CliError::Required("list or remove"))
-        );
-        assert!(matches!(
-            parse(&args(&["ban", "remove"])),
-            Err(CliError::Required(_))
-        ));
-        assert!(matches!(
-            parse(&args(&["ban", "remove", "--config", "s.toml"])),
-            Err(CliError::Required(_))
-        ));
-        assert!(matches!(
-            parse(&args(&["ban", "remove", "all"])),
-            Err(CliError::NotANumber(..))
-        ));
-        assert!(matches!(
-            parse(&args(&["ban", "add", "1"])),
-            Err(CliError::Unknown(_))
-        ));
-        // Only a start makes a key.
-        assert_eq!(
-            parse(&args(&["--new-identity", "--data-dir", "d"])),
-            Ok(Command::Run(Options {
-                config: None,
-                data_dir: Some(PathBuf::from("d")),
-                new_identity: true,
-            }))
-        );
-        assert_eq!(
-            parse(&args(&["check-config", "--new-identity"])),
-            Err(CliError::OnlyAtAStart("--new-identity"))
-        );
-        for command in ["backup", "owner", "ban"] {
-            let line: &[&str] = match command {
-                "owner" => &["owner", "show", "--new-identity"],
-                "ban" => &["ban", "list", "--new-identity"],
-                _ => &["backup", "--new-identity"],
-            };
-            assert!(
-                matches!(parse(&args(line)), Err(CliError::Unknown(_))),
-                "{command}"
-            );
-        }
         assert_eq!(
             parse(&args(&["owner", "show"])),
             Ok(Command::Owner(OwnerAction::Show, Options::default()))
@@ -741,7 +490,6 @@ mod tests {
         let error = load(&Options {
             config: Some(PathBuf::from("no-such-dir-parties/server.toml")),
             data_dir: Some(PathBuf::from("d")),
-            new_identity: false,
         })
         .expect_err("missing");
         assert!(error.to_string().contains("server.toml"));
@@ -836,13 +584,11 @@ mod tests {
         let options = Options {
             config: Some(named.clone()),
             data_dir: Some(temp.0.join("data")),
-            new_identity: true,
         };
         let config = load_from(&options, no_env, None).expect("valid");
         assert_eq!(config.port, 7900);
         assert_eq!(config.public_address, None);
         assert_eq!(config.file, Some(named));
-        assert!(config.new_identity, "the flag reaches the start");
     }
 
     /// A file that was found because it lies in the data directory cannot

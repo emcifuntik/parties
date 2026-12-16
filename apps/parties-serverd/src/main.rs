@@ -1,14 +1,10 @@
 //! `parties-server`: the Parties 2.0 server.
 //!
 //! ```text
-//! parties-server [--config <server.toml>] [--data-dir <dir>] [--new-identity]
+//! parties-server [--config <server.toml>] [--data-dir <dir>]
 //! parties-server check-config [--config <server.toml>] [--data-dir <dir>]
-//! parties-server import-v1 --from <1.x dir or server.toml> --data-dir <dir> [--dry-run]
-//!                          [--owner <1.x user id>] [--max-file-storage-gb <GiB>]
 //! parties-server backup [--config <server.toml>] [--data-dir <dir>]
 //! parties-server owner show|reset [--config <server.toml>] [--data-dir <dir>]
-//! parties-server ban list [--config <server.toml>] [--data-dir <dir>]
-//! parties-server ban remove <id> [--config <server.toml>] [--data-dir <dir>]
 //! parties-server healthcheck [--config <server.toml>] [--data-dir <dir>]
 //! ```
 //!
@@ -43,7 +39,7 @@
 
 use std::process::ExitCode;
 
-use parties_serverd::{backup, ban, cli, http, import, owner, serve};
+use parties_serverd::{backup, cli, http, owner, serve};
 
 /// How long `healthcheck` waits for the server.
 const HEALTHCHECK_TIMEOUT: core::time::Duration = core::time::Duration::from_secs(5);
@@ -145,56 +141,6 @@ fn main() -> ExitCode {
                 Err(error) => failed(&error),
             }
         }
-        cli::Command::Ban(action, options) => {
-            let config = match cli::load(&options) {
-                Ok(config) => config,
-                Err(error) => return failed(&error),
-            };
-            match action {
-                cli::BanAction::List => match ban::list(&config) {
-                    Ok(text) => {
-                        print!("{text}");
-                        ExitCode::SUCCESS
-                    }
-                    Err(error) => failed(&error),
-                },
-                cli::BanAction::Remove(id) => match ban::remove(&config, id) {
-                    Ok(removed) => {
-                        println!("The ban was removed: {removed}");
-                        ExitCode::SUCCESS
-                    }
-                    Err(error) => failed(&error),
-                },
-            }
-        }
-        cli::Command::ImportV1 {
-            from,
-            data_dir,
-            dry_run,
-            owner,
-            max_file_storage_gb,
-        } => match import::import(
-            &from,
-            &data_dir,
-            dry_run,
-            import::Choices {
-                owner,
-                max_file_storage_gb,
-            },
-            |name| std::env::var(name).ok(),
-        ) {
-            Ok((server, report)) => {
-                for fallback in &server.fallbacks {
-                    println!("note: {fallback}");
-                }
-                println!("{report}");
-                ExitCode::SUCCESS
-            }
-            Err(error) => {
-                eprintln!("parties-server: {error}");
-                ExitCode::FAILURE
-            }
-        },
         cli::Command::Run(options) => {
             let config = match cli::load(&options) {
                 Ok(config) => config,

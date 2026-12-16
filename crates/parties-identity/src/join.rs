@@ -46,7 +46,7 @@
 //! | Host | A DNS name (letters, digits and hyphens in dot-separated labels; lowercased), an IPv4 address, or an IPv6 address in square brackets. An address that is not the address of one host (unspecified, multicast, broadcast) is refused |
 //! | Port | Decimal, 1 to 65535, always present |
 //! | Path | Empty, `/`, or `/j/` followed by the secret of a join code |
-//! | Fragment | `&`-separated `name=value` pairs. `h` is the hash of the server's identity key in its text form (22 characters of unpadded base64url, see [`KeyHash`]): the same 128 bits the code carries. In its place a link may carry `k`, the whole key in its text form (43 characters, see [`PublicKey`]), which somebody who knows the key can write by hand; it is read as the hash of that key. Exactly one of the two appears, once. Other names are ignored, so later versions can add some |
+//! | Fragment | `&`-separated `name=value` pairs. `h` is the hash of the server's identity key in its text form (22 characters of unpadded base64url, see [`KeyHash`]): the same 128 bits the code carries. It appears exactly once. Other names are ignored, so later versions can add some |
 //!
 //! There is no user-info part and no query. A link is at most
 //! [`MAX_LINK_LEN`] bytes of printable ASCII. The second form, without a
@@ -289,15 +289,15 @@ pub enum LinkError {
     /// The join code in the path is not valid.
     #[error("link: {0}")]
     JoinCode(#[from] JoinCodeError),
-    /// Neither `h=` nor `k=` in the fragment. A link that does not name
+    /// No `h=` in the fragment. A link that does not name
     /// the server's key cannot tell the server from another and is
     /// refused.
     #[error("the link does not carry the hash of the server's key")]
     MissingKey,
-    /// More than one `h=` or `k=` in the fragment.
+    /// More than one `h=` in the fragment.
     #[error("the link names the server's key more than once")]
     DuplicateKey,
-    /// The key hash after `h=`, or the key after `k=`, is not valid.
+    /// The key hash after `h=` is not valid.
     #[error("link: {0}")]
     Key(#[from] KeyError),
 }
@@ -467,9 +467,6 @@ impl FromStr for Host {
 /// let code = link.join_code().expect("the link carries a code");
 /// assert_eq!(code.expose().as_str(), "7KQ2M-9X01T");
 /// assert_eq!(link.to_uri().as_str(), text);
-/// // Written by hand with the whole key: read as the hash of that key.
-/// let by_hand = format!("parties://voice.example.org:7800/j/7KQ2M-9X01T#k={server}");
-/// assert_eq!(JoinLink::parse(&by_hand)?, link);
 /// # Ok::<(), parties_identity::LinkError>(())
 /// ```
 #[derive(Clone, PartialEq, Eq)]
@@ -556,14 +553,10 @@ impl JoinLink {
 
         let mut key_hash = None;
         for parameter in fragment.ok_or(LinkError::MissingKey)?.split('&') {
-            let named = if let Some(value) = parameter.strip_prefix("h=") {
-                value.parse::<KeyHash>()?
-            } else if let Some(value) = parameter.strip_prefix("k=") {
-                // The whole key says more than the link keeps of it.
-                KeyHash::of(&value.parse::<PublicKey>()?)
-            } else {
+            let Some(value) = parameter.strip_prefix("h=") else {
                 continue;
             };
+            let named = value.parse::<KeyHash>()?;
             if key_hash.is_some() {
                 return Err(LinkError::DuplicateKey);
             }

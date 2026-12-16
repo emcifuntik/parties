@@ -17,8 +17,8 @@ VALUES
 INSERT INTO identity_keys (id, is_primary, algorithm, public_key, home, derivation, credential_id,
                            label, added_at, last_used_at)
 VALUES
-    -- A software key from a version 1 phrase (the phrase "abandon ... about").
-    (1, 1, 1, x'93a5f261984931e0df5c7434b16d468efb1953098d3cad4fa1506b9e052e7fc7', 1, 1, NULL,
+    -- A software key with a recovery phrase.
+    (1, 1, 1, x'93a5f261984931e0df5c7434b16d468efb1953098d3cad4fa1506b9e052e7fc7', 1, 2, NULL,
      'This device', 1759990000000, 1760000500000),
     -- A passkey-derived key.
     (2, 0, 1, x'ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c', 2, 2,
@@ -40,8 +40,7 @@ VALUES
     ('hotkeys.push-to-talk', '0:m4'),
     ('hotkeys.toggle-camera', 'none'),
     ('app.close_to_tray', 0),
-    ('appearance.light', 'ember'),
-    ('import.v1.at', 1759990000000);
+    ('appearance.light', 'ember');
 
 INSERT INTO profile_picture (id, bytes, sha512, media_type, updated_at)
 VALUES

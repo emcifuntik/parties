@@ -238,9 +238,8 @@ fn video_playout() {
         for (a, b) in time_pairs() {
             let mut clock = VideoPlayoutClock::new(cfg);
             for capture in SEQS {
-                let _ = clock.playout_time(Some(capture), a);
-                let _ = clock.playout_time(Some(capture), b);
-                let _ = clock.playout_time(None, a);
+                let _ = clock.playout_time(capture, a);
+                let _ = clock.playout_time(capture, b);
             }
         }
     }

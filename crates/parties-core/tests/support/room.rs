@@ -729,9 +729,12 @@ impl RoomServer {
     /// A join link to the server by way of another address: a relay in
     /// front of it.
     pub fn link_at(&self, address: SocketAddr) -> JoinLink {
-        format!("parties://{address}#k={}", self.key)
-            .parse()
-            .expect("a join link")
+        format!(
+            "parties://{address}#h={}",
+            parties_identity::KeyHash::of(&self.key)
+        )
+        .parse()
+        .expect("a join link")
     }
 
     /// What the server counted for a member.

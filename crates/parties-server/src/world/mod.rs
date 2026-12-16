@@ -68,7 +68,7 @@ use crate::model::{
     PictureCacheKey, PictureHash, RoleState,
 };
 use crate::outcome::{BulkHandled, Handled, HelloInfo, Outcome, SessionClose};
-use crate::routing::{AddressBans, RoutingTable, TrackKind};
+use crate::routing::{RoutingTable, TrackKind};
 use crate::settings::{QueryVisibility, Settings, WorldConfig};
 use crate::storage::{OwnerKeyMarks, Storage, StorageError, Tx};
 
@@ -234,12 +234,6 @@ pub enum StartNotice {
     /// The server has no owner, and no account holds the key the
     /// configuration names: that key becomes the owner when it signs in.
     OwnerKeyHasNoAccount,
-    /// The database held a minimum identity level above zero, which no
-    /// client can meet yet. It was set to zero.
-    MinIdentityLevelDropped {
-        /// The level the database held.
-        stored: u32,
-    },
 }
 
 impl core::fmt::Display for StartNotice {
@@ -261,11 +255,6 @@ impl core::fmt::Display for StartNotice {
             Self::OwnerKeyHasNoAccount => f.write_str(
                 "no account holds the key that `key` under `[owner]` in server.toml (or \
                  PARTIES_OWNER_KEY) names: the server has no owner until that key signs in",
-            ),
-            Self::MinIdentityLevelDropped { stored } => write!(
-                f,
-                "the setting min_identity_level was {stored}, and no client can meet a level \
-                 above 0 yet: it is 0 now"
             ),
         }
     }
@@ -317,7 +306,6 @@ pub struct World {
     track_ids: TrackIds,
 
     routing: Arc<RoutingTable>,
-    address_bans: Arc<AddressBans>,
     /// What `HelloAck` announces, as the network part was last told.
     hello: HelloInfo,
 
@@ -347,7 +335,6 @@ pub struct World {
     /// Who is told is settled when the views are reconciled.
     changed_channels: Vec<ChannelId>,
     routing_dirty: bool,
-    address_bans_dirty: bool,
     new_routing: Option<Arc<RoutingTable>>,
     removed_attachments: Vec<AttachmentId>,
     storage_error: Option<StorageError>,
@@ -368,9 +355,6 @@ impl World {
     /// configured key aside: while the configuration goes on naming it, it
     /// names nobody, so a reset is not undone by the next start. What of
     /// this the host should know is in [`World::start_notices`].
-    ///
-    /// A minimum identity level above zero in the database is set to zero:
-    /// no client can meet one yet ([`StartNotice::MinIdentityLevelDropped`]).
     ///
     /// # Errors
     ///
@@ -424,7 +408,6 @@ impl World {
 
         let mut world = Self {
             routing: Arc::new(RoutingTable::empty(d.settings.speaker_limit)),
-            address_bans: Arc::new(AddressBans::default()),
             hello: hello_info(&d.settings),
             config,
             owner_key: None,
@@ -457,14 +440,11 @@ impl World {
             perm_dirty: None,
             changed_channels: Vec::new(),
             routing_dirty: false,
-            address_bans_dirty: false,
             new_routing: None,
             removed_attachments: Vec::new(),
             storage_error: None,
         };
-        world.address_bans = Arc::new(world.compute_address_bans());
         world.settle_configured_owner()?;
-        world.drop_min_identity_level()?;
         Ok(world)
     }
 
@@ -539,38 +519,6 @@ impl World {
         Ok(())
     }
 
-    /// Sets a stored minimum identity level above zero to zero, with an
-    /// audit entry of the server. No client computes the counter a level
-    /// needs yet, so a level above zero would admit no new identity at all;
-    /// `UpdateServerSettings` refuses one for the same reason.
-    fn drop_min_identity_level(&mut self) -> Result<(), StorageError> {
-        let stored = self.d.settings.min_identity_level;
-        if stored == 0 {
-            return Ok(());
-        }
-        let mut next = self.d.settings.clone();
-        next.min_identity_level = 0;
-        next.revision += 1;
-        let mut changes = AuditChanges::new();
-        changes.change("min_identity_level", &stored, &0u32);
-        let entry = self.audit_entry(
-            None,
-            AuditAction::ServerUpdated,
-            AuditTarget::Server,
-            changes,
-            "no client can meet an identity level above 0 yet",
-        );
-        self.storage.write(|tx| {
-            tx.put_settings(&next)?;
-            tx.audit(&entry)
-        })?;
-        self.d.settings = next;
-        self.hello = hello_info(&self.d.settings);
-        self.notices
-            .push(StartNotice::MinIdentityLevelDropped { stored });
-        Ok(())
-    }
-
     /// What this start found that the host should be told, in the order
     /// it was found. The executable logs one line for each.
     #[must_use]
@@ -642,12 +590,6 @@ impl World {
     #[must_use]
     pub fn routing(&self) -> Arc<RoutingTable> {
         Arc::clone(&self.routing)
-    }
-
-    /// The address bans in force, for the accept loop.
-    #[must_use]
-    pub fn address_bans(&self) -> Arc<AddressBans> {
-        Arc::clone(&self.address_bans)
     }
 
     /// What `HelloAck` announces: the server name unless hidden, and what a
@@ -1075,13 +1017,6 @@ impl World {
     /// caused.
     fn finish(&mut self) -> Outcome {
         self.settle();
-        let address_bans = if self.address_bans_dirty {
-            self.address_bans_dirty = false;
-            self.address_bans = Arc::new(self.compute_address_bans());
-            Some(Arc::clone(&self.address_bans))
-        } else {
-            None
-        };
         let hello = hello_info(&self.d.settings);
         let hello = if hello == self.hello {
             None
@@ -1093,7 +1028,6 @@ impl World {
             events: self.outbox.take(),
             closes: core::mem::take(&mut self.closes),
             routing: self.new_routing.take(),
-            address_bans,
             hello,
             removed_attachments: core::mem::take(&mut self.removed_attachments),
             storage_error: self.storage_error.take(),

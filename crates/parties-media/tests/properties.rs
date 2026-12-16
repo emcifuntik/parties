@@ -1092,28 +1092,22 @@ proptest! {
 
     /// A frame is never presented before it arrived and never held longer
     /// than the cap, whatever the capture times say; the cushion stays
-    /// within the cap; and a frame without a capture time plays on arrival
-    /// and leaves the clock alone.
+    /// within the cap.
     #[test]
     fn playout_time_is_within_the_cap(
         cfg in playout_config(),
         start in start_time(),
-        frames in vec((prop::option::weighted(0.9, any::<u32>()), time_step()), 0..200),
+        frames in vec((any::<u32>(), time_step()), 0..200),
     ) {
         let mut clock = VideoPlayoutClock::new(cfg);
         let max_delay = i64::from(cfg.max_delay_ms) * 1000;
         let mut now = start;
         for (capture_ts_ms, step) in frames {
             now = now.saturating_add(step);
-            let delay_before = clock.delay_us();
             let at = clock.playout_time(capture_ts_ms, now);
             prop_assert!(at >= now, "presented at {at}, arrived at {now}");
             prop_assert!(at <= now.saturating_add(max_delay));
             prop_assert!((0..=max_delay).contains(&clock.delay_us()), "delay {}", clock.delay_us());
-            if capture_ts_ms.is_none() {
-                prop_assert_eq!(at, now);
-                prop_assert_eq!(clock.delay_us(), delay_before);
-            }
         }
         clock.reset();
         prop_assert_eq!(clock.delay_us(), 0);
@@ -1133,7 +1127,7 @@ proptest! {
         let mut elapsed_ms = 0_i64;
         for _ in 0..count {
             let arrival = transit.saturating_add(elapsed_ms * 1000);
-            prop_assert_eq!(clock.playout_time(Some(capture), arrival), arrival);
+            prop_assert_eq!(clock.playout_time(capture, arrival), arrival);
             prop_assert_eq!(clock.delay_us(), 0);
             capture = capture.wrapping_add(frame_ms);
             elapsed_ms += i64::from(frame_ms);

@@ -4,7 +4,7 @@
 mod common;
 
 use common::{NOW, address, later, signing_key};
-use parties_identity::{PhraseV1, PhraseV2, PhraseVersion, SigningKey, passkey};
+use parties_identity::{PhraseV2, PhraseVersion, SigningKey, passkey};
 use parties_store::limits::{MAX_CREDENTIAL_ID_LEN, MAX_KEYS, MAX_PUBLIC_KEY_LEN};
 use parties_store::secret::entry_name;
 use parties_store::{
@@ -20,7 +20,7 @@ fn store() -> Store {
 /// A version 2 identity that depends on `seed` only.
 fn phrase_secret(seed: u8) -> IdentitySecret {
     let phrase = PhraseV2::from_entropy(&[seed; 16]).expect("16 bytes of entropy");
-    IdentitySecret::from_phrase(phrase.into()).expect("a phrase")
+    IdentitySecret::from_phrase(phrase)
 }
 
 fn add_device(store: &mut Store, keystore: &dyn Keystore, seed: u8) -> KeyId {
@@ -157,39 +157,6 @@ fn a_device_key_puts_its_secret_in_the_keystore_and_its_public_half_in_the_datab
 }
 
 #[test]
-fn an_identity_of_the_1_x_client_keeps_its_derivation_and_its_phrase() {
-    let mut store = store();
-    let keystore = MemoryKeystore::new();
-    let phrase = PhraseV1::parse(common::V1_PHRASE).unwrap();
-    let secret = IdentitySecret::from_phrase(phrase.into()).unwrap();
-    assert_eq!(
-        secret.public_key().as_bytes().as_slice(),
-        common::hex(common::V1_PUBLIC_KEY_HEX)
-    );
-
-    let id = store
-        .add_key(
-            &keystore,
-            NewKey::Device {
-                secret: &secret,
-                label: "This device",
-            },
-            NOW,
-        )
-        .unwrap();
-
-    let key = store.key(id).unwrap().unwrap();
-    assert_eq!(key.derivation, Some(PhraseVersion::V1));
-    assert_eq!(
-        key.fingerprint().unwrap().to_string(),
-        common::V1_FINGERPRINT
-    );
-    let phrase = store.recovery_phrase(&keystore, id).unwrap().unwrap();
-    assert_eq!(phrase.version(), PhraseVersion::V1);
-    assert_eq!(phrase.expose().as_str(), common::V1_PHRASE);
-}
-
-#[test]
 fn a_bare_key_has_no_phrase_and_can_gain_one() {
     let mut store = store();
     let keystore = MemoryKeystore::new();
@@ -300,7 +267,7 @@ fn a_passkey_key_records_its_credential_and_its_expected_fingerprint() {
     // What the passkey gave when it was created.
     let prf_output = [0x42; 32];
     let (phrase, key) = passkey::unlock(&prf_output, None).unwrap();
-    let secret = IdentitySecret::from_phrase(phrase.into()).unwrap();
+    let secret = IdentitySecret::from_phrase(phrase);
     assert_eq!(secret.public_key(), key.public_key());
 
     let id = store

@@ -100,7 +100,9 @@
 //!
 //! # Schema rules
 //!
-//! - Field numbers are never reused; a removed field is reserved.
+//! - From the release of 2.0.0 on, field numbers are never reused and a
+//!   removed field is reserved. Before it nothing has shipped, and a field
+//!   removed during development leaves no reservation (decision D-37).
 //! - New fields are optional for the receiver; unknown fields are ignored.
 //! - The `oneof`s of the envelope assign field numbers by area, in ranges
 //!   documented in `proto/parties/v2/envelope.proto` and repeated in

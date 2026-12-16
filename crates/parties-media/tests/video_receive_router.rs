@@ -197,8 +197,8 @@ fn decoder_requests_paced() {
 /// their capture spacing behind a cushion.
 ///
 /// The C++ header carries the capture time when `VIDEO_FLAG_CAPTURE_TIME`
-/// is set. The 2.0 header always carries it, so the clock takes
-/// `Some(capture_ts_ms)`, and `None` for the 1.4 frame without the flag.
+/// is set. The 2.0 header always carries it, and the clock takes it as it
+/// is.
 #[test]
 fn playout_clock_spreads_clumps() {
     let mut clock = VideoPlayoutClock::default();
@@ -206,12 +206,12 @@ fn playout_clock_spreads_clumps() {
     let transit = 40 * MS;
     for seq in 0..10 {
         let arrival = i64::from(capture_ms(seq)) * MS + transit;
-        let at = clock.playout_time(Some(capture_ms(seq)), arrival);
+        let at = clock.playout_time(capture_ms(seq), arrival);
         assert_eq!(at, arrival, "playout: an even stream must play on arrival");
     }
     let clump = i64::from(capture_ms(10)) * MS + transit + 150 * MS;
     let plays: Vec<i64> = (10..20)
-        .map(|seq| clock.playout_time(Some(capture_ms(seq)), clump))
+        .map(|seq| clock.playout_time(capture_ms(seq), clump))
         .collect();
     assert_eq!(
         plays[0], clump,
@@ -236,18 +236,12 @@ fn playout_clock_spreads_clumps() {
     // The cushion now covers that jitter: the next ordinary frame waits for
     // it.
     let arrival = i64::from(capture_ms(20)) * MS + transit;
-    let at = clock.playout_time(Some(capture_ms(20)), arrival);
+    let at = clock.playout_time(capture_ms(20), arrival);
     assert!(at > arrival, "playout: cushion not applied");
     assert!(at - arrival <= 300 * MS, "playout: cushion not capped");
     assert!(
         clock.delay_us() >= 100 * MS,
         "playout: delay did not follow the jitter"
-    );
-    // Frames without a capture time play on arrival.
-    assert_eq!(
-        clock.playout_time(None, arrival + 5 * MS),
-        arrival + 5 * MS,
-        "playout: legacy frame delayed"
     );
 }
 
@@ -537,7 +531,7 @@ fn playout_percentile_is_taken_over_the_window() {
     let mut clock = VideoPlayoutClock::default();
     for i in 0..19 {
         let (capture, arrival) = even_frame(i);
-        assert_eq!(clock.playout_time(Some(capture), arrival), arrival);
+        assert_eq!(clock.playout_time(capture, arrival), arrival);
     }
     // Frame 19 is 100 ms late, and the frames behind it arrive with it.
     let late = even_frame(19).1 + 100 * MS;
@@ -550,11 +544,7 @@ fn playout_percentile_is_taken_over_the_window() {
         (23, 1_492_000, 84_000),
     ];
     for (i, at, delay) in expected {
-        assert_eq!(
-            clock.playout_time(Some(even_frame(i).0), late),
-            at,
-            "frame {i}"
-        );
+        assert_eq!(clock.playout_time(even_frame(i).0, late), at, "frame {i}");
         assert_eq!(clock.delay_us(), delay, "frame {i}");
     }
 }
@@ -568,11 +558,11 @@ fn playout_cushion_comes_down_slowly() {
     let mut clock = VideoPlayoutClock::default();
     for i in 0..10 {
         let (capture, arrival) = even_frame(i);
-        assert_eq!(clock.playout_time(Some(capture), arrival), arrival);
+        assert_eq!(clock.playout_time(capture, arrival), arrival);
     }
     let clump = even_frame(10).1 + 150 * MS;
     for i in 10..20 {
-        let _ = clock.playout_time(Some(even_frame(i).0), clump);
+        let _ = clock.playout_time(even_frame(i).0, clump);
     }
     assert_eq!(clock.delay_us(), 134_000);
     // (frame, playout time, delay)
@@ -591,7 +581,7 @@ fn playout_cushion_comes_down_slowly() {
     let mut previous = clock.delay_us();
     for i in 20..=189 {
         let (capture, arrival) = even_frame(i);
-        let at = clock.playout_time(Some(capture), arrival);
+        let at = clock.playout_time(capture, arrival);
         let delay = clock.delay_us();
         assert!(delay <= previous, "frame {i}: the cushion grew");
         assert!(

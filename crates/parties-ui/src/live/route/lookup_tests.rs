@@ -106,7 +106,10 @@ fn looked(view: &mut ViewState, sources: &Sources, text: &str, found: Looked) {
 
 fn link(code: Option<&str>) -> String {
     let code = code.map_or_else(String::new, |code| format!("/j/{code}"));
-    format!("parties://night.example.org:7801{code}#k={}", key(1))
+    format!(
+        "parties://night.example.org:7801{code}#h={}",
+        parties_identity::KeyHash::of(&key(1))
+    )
 }
 
 #[test]
@@ -158,10 +161,12 @@ fn what_a_code_holds_is_read_from_the_text_and_nothing_is_asked_about_less_than_
     assert_eq!(turn(&mut view), None);
     assert_eq!(holds(&view), &JoinHolds::Nothing);
     assert_eq!(server(&view), &JoinServer::Unknown);
-    set(&mut view, &whole[..30]);
-    assert_eq!(turn(&mut view), None);
-    assert_eq!(holds(&view), &JoinHolds::Unfinished);
-    for no_code in ["night.example.org:7801", "parties://night", "7KQ2M-9X01T"] {
+    for part in [&whole[..30], "7KQ2M-9X01T"] {
+        set(&mut view, part);
+        assert_eq!(turn(&mut view), None);
+        assert_eq!(holds(&view), &JoinHolds::Unfinished);
+    }
+    for no_code in ["night.example.org:7801", "parties://night"] {
         set(&mut view, no_code);
         assert_eq!(turn(&mut view), None, "{no_code:?}");
         assert!(
@@ -597,8 +602,8 @@ fn a_new_dialog_starts_without_a_line_and_with_the_code_of_home() {
 #[test]
 fn a_link_from_outside_is_not_asked_about_until_the_field_changes() {
     let link = format!(
-        "parties://voice.example.org:7800/j/7KQ2M-9X01T#k={}",
-        key(3)
+        "parties://voice.example.org:7800/j/7KQ2M-9X01T#h={}",
+        parties_identity::KeyHash::of(&key(3))
     );
     let (mut view, _) = dialog_with(&link);
     // Without the shell's word a link in the field is asked about.

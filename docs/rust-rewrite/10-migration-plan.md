@@ -2,7 +2,8 @@
 
 > Status: Draft — 2026-11-10. Phases are sized relative to each other (S, M,
 > L, XL). Calendar dates depend on team size, which is an open question in
-> [12-decisions.md](12-decisions.md).
+> [12-decisions.md](12-decisions.md). Since 2026-12-16 the plan moves the
+> code only: no data of 1.x is migrated (section 5, D-37).
 
 ## 1. Strategy
 
@@ -84,7 +85,7 @@ Scope: admission, handshake and authentication, the world task, roles,
 overwrites and the authorization gate, channels and categories, audio
 forwarding with large-room selection, video forwarding with the ported gates,
 join codes, bans, timeouts, audit log, storage and migrations, runtime settings,
-the 1.4 importer, signed server query, `partiesctl`, metrics.
+signed server query, `partiesctl`, metrics.
 
 Exit:
 
@@ -93,12 +94,11 @@ Exit:
   [04](04-connection-security.md) section 14 pass.
 - Bots pass the audio and synthetic-video impairment scenarios.
 - A load test meets the targets in [06](06-server-design.md) section 1.
-- A copy of a real 1.4 database imports with a correct report.
 
 ### Phase 2 — Desktop voice client (L)
 
 Scope: `parties-core` (engine, session, reconnect, diagnostics),
-`parties-store` with keystore and 1.x import, `parties-audio` on Windows and
+`parties-store` with keystore, `parties-audio` on Windows and
 macOS, and the first UI: onboarding, server list and browser, the trust and
 join flow, channel tree, voice room, audio and hotkey settings, tray,
 push-to-talk on both desktops, sounds, localisation infrastructure.
@@ -164,8 +164,8 @@ App Store review checklist is satisfied.
 
 Scope: independent security review; a fuzzing campaign; installers,
 packages, signing and the update channel; self-hosting, protocol and security
-documentation; the transition release; removal of the C++ tree, CMake and
-vcpkg; update of `README.md` and `AGENTS.md`.
+documentation; removal of the C++ tree, CMake and vcpkg; update of
+`README.md` and `AGENTS.md`.
 
 Exit: the launch checklist in section 8.
 
@@ -174,18 +174,18 @@ Exit: the launch checklist in section 8.
 | C++ | Rust home | Phase | Approach |
 |---|---|---|---|
 | `common/protocol.h`, `serialization` | `parties-proto` | 0 | Redesign |
-| `common/crypto` | `parties-identity` | 0 | Rewrite; v1 derivation kept for import |
+| `common/crypto` | `parties-identity` | 0 | Rewrite; the 1.x derivation is not kept |
 | `common/video_send_controller`, `video_frame_reorder`, `video_receive_router`, `video_playout`, `video_backlog.h`, `datagram_backlog.h` | `parties-media` | 1 and 3 | Port faithfully, with tests |
 | `common/server_query`, MsQuic patch 0001 | `parties-transport` | 1 | Redesign (signed, socket wrapper) |
 | `common/quic_common`, MsQuic patches 0002–0004 | `parties-transport` | 0 | Replace; congestion behaviour re-validated |
 | `common/log`, `crash_reporter`, `profiler`, `alloc_tracker` | `tracing`, `sentry`, standard heap tools | 0 | Replace |
 | `server/quic_server`, `server.cpp` | `parties-server` | 1 | Rewrite on the new model |
-| `server/database`, `config` | `parties-server` | 1 | New schema, importer, two-layer config |
+| `server/database`, `config` | `parties-server` | 1 | New schema, two-layer config; nothing imported |
 | `client/net_client_msquic` | `parties-core`, `parties-transport` | 2 | Rewrite |
 | `client/app_core.cpp` | `parties-core` | 2–4 | Decompose; port policies |
 | `client/audio_engine`, `echo_canceller`, `voice_mixer`, `sound_player`, `stream_audio_*` | `parties-audio` | 2–3 | Port mixer logic; new device and DSP layers |
 | `client/diagnostics` | `parties-core` | 2 | Port |
-| `client/settings` | `parties-store` | 2 | Rewrite, with import |
+| `client/settings` | `parties-store` | 2 | Rewrite; nothing imported |
 | Models, `document_router`, `rml_binding`, `client/ui/*` | `parties-ui` (lurq) | 2–5 | Re-author to the redesign in `design.pen` |
 | `client/src/windows/*`, `macos/*` | `parties-video`, `parties-desktop` | 2–3 | Rewrite on OS bindings |
 | `client/src/ios/*` | `parties-ios` | 6 | Rewrite; Swift host |
@@ -196,87 +196,38 @@ Exit: the launch checklist in section 8.
 | `integration_test`, `voice_congestion_test`, `video_network_test` | `parties-testkit` | 0–1 | Port; they become acceptance tests |
 | Hardware tests | Platform test suites | 3 | Port selectively |
 
-## 5. Data migration
+## 5. No data migration
 
-| Data | Path |
+2.0 replaces 1.x; nothing of 1.x is migrated (decision D-37 in
+[12](12-decisions.md)). Nothing of the rewrite was released before 2.0.0,
+so no form that existed only during development is read either.
+
+| 1.x data | In 2.0 |
 |---|---|
-| Server database | `parties-server import-v1`: users become members (same public keys), fixed roles map to generated roles, channels move under categories, messages and attachments are copied. Dry-run mode prints the mapping report |
-| User identity | The same recovery phrase or key yields the same public key (derivation v1), so memberships and roles carry over |
-| Client settings | Imported on first run; secrets move to the keystore |
-| Server trust | Not migrated. 2.0 servers have new identity keys; operators send members a 2.0 join code, which holds the address and pins the new key |
+| Server database and attachments | Not imported. A 2.0 server starts with a new data directory |
+| User identity and recovery phrase | Not read. The user creates or restores a 2.0 identity, which has another key |
+| Client settings and saved servers | Not read. The first run starts with onboarding |
+| Server trust | Not carried over. 2.0 servers have new identity keys, which a join code pins |
 
-The importer is the module `import_v1` of `parties-server` (2026-11-14):
-`plan` is the dry run, `run` the import, and both return the same mapping
-report. What it decides beyond the table above:
+What an operator does: installs the 2.0 server, starts it with a new data
+directory and `address` under `[public]` in `server.toml`, joins with the
+first join code it prints and so becomes the owner
+([07](07-server-management.md) section 2), and hands out join codes to the
+members. The 1.x server is then stopped.
 
-- **The 1.x data is only read.** The database is opened read-only and
-  immutable and the C++ migrations are never run; the shapes older builds
-  left behind (no chat tables, accounts with passwords, the bot columns) are
-  read as they are. A database whose write-ahead log is not empty is
-  refused: the 1.x server has to be stopped cleanly first. Paths of
-  attachments are resolved inside the upload directory and nowhere else.
-- **The target is a new data directory**, absent or empty. The database is
-  written in one transaction and each file is copied before it commits; an
-  import that fails removes what it wrote.
-- **A row is repaired or skipped, never fatal**, and the report lists each
-  with its 1.x id: names by the rules of [03](03-protocol-v2.md) section 9
-  (forbidden characters removed, cut, or replaced by a generated name), a
-  key that is not 32 bytes, a file that is not on disk. Messages deleted in
-  1.x are not copied.
-- **A message keeps its time in its identifier**, in the order of the 1.x
-  ids. A time before 2026-01-01, which an identifier cannot carry, becomes
-  that instant; a time before that of the previous message (the 1.x clock
-  was set back) becomes the time of the previous message.
-- **A message whose sender has no account** (the user could not be imported)
-  has no author, like a message whose author left.
-- **Attachments keep the media type 1.x recorded**, which the uploader
-  claimed. Detecting it from the content, as [03](03-protocol-v2.md)
-  section 7 asks of an upload, needs the file store of the network part;
-  until the importer calls it, the report tells the operator.
-- **The owner is the user with the root key.** The user whose key is one
-  of `root_fingerprints` of the 1.x configuration becomes the owner; where
-  no root key matches, the only user with the role Owner does. The other
-  Owners become administrators. With several candidates and nothing to
-  tell them apart (several root keys, or several Owners and no root key)
-  the import stops, lists them and writes nothing; `--owner <1.x user id>`
-  names the owner, and may name any imported user.
-- **The files must fit under the ceiling of the new server.** The file
-  store of 2.0 never removes a file to make room
-  ([06](06-server-design.md) section 7.2), so a server whose imported
-  files exceed `max_file_storage_gb` could take no upload at all. The
-  import stops before it writes anything and says so;
-  `--max-file-storage-gb` names the ceiling the server will be started
-  with (default 50, 0 for none). A 1.x quota is imported as the retention
-  setting `file_storage_quota`, the one thing that removes the oldest
-  files for size.
-- **The import makes the identity key of the new server**, so the first
-  start is not refused for a database without its key
-  ([07](07-server-management.md) section 11).
-- **Its closing instructions** name what is left to do: `address` under
-  `[public]` in `server.toml` of the new data directory, without which the
-  server makes no join codes; the start; and a join code for the members
-  (`parties-server owner show` prints the one without a secret, which
-  admits members only). The imported owner is the owner; where none was
-  imported, the first join code of the first start makes one.
-- **Not imported**, because 2.0 has no place for it: the name a sender had
-  when they wrote, `server_meta` (which 1.x never used), the voice bitrate,
-  and the bits of `channel_permissions` other than `JoinChannel`. Where the
-  attachments go inside the data directory is the file store's to say; the
-  importer takes it as a parameter.
+What a user does: installs the 2.0 client, creates a 2.0 identity (or
+restores one from a 2.0 recovery phrase), and joins each party again with
+the join code its operator gives them.
 
 ## 6. Cutover
 
-1. **Last 1.x release.** Contains the interim hardening and an updater that
-   understands the 2.0 package format, so existing installations can move
-   forward by themselves.
-2. **2.0 server** answers connections that use the old ALPN with a single
-   1.x-format "update required" error and closes, so an old client shows a
-   meaningful message instead of a timeout.
-3. **Operators** upgrade by replacing the binary or image and running the
-   importer; no first join code is made when an owner was imported.
-4. **1.x end of life** is announced with the 2.0 release; the C++ tree is
-   removed from the main branch after the transition release, and stays
-   reachable by tag.
+1. **2.0 release.** A 1.x client fails the TLS handshake of a 2.0 server
+   (another ALPN token), and the reverse; neither side carries code for the
+   other.
+2. **Operators** start new 2.0 servers (section 5); no first join code is
+   needed where `[owner] key` names the owner.
+3. **1.x end of life** is announced with the 2.0 release; the C++ tree is
+   removed from the main branch after it, and stays reachable by tag.
 
 ## 7. Risks
 
@@ -293,7 +244,6 @@ report. What it decides beyond the table above:
 | R-09 | App Store constraints (CallKit, background modes, encryption export declaration) | iOS spike in Phase 0; TestFlight early in Phase 6 |
 | R-10 | Licence conflicts (vendor SDK headers, codec patents and binaries) | Licence check in CI from Phase 0; confirm the redistribution terms of the AMF and NVIDIA headers before publishing the wrappers |
 | R-11 | A protocol flaw is found late | Nothing is public before 2.0.0; schema freeze only after the security review; feature flags for additive change |
-| R-12 | Import corrupts or mis-maps data | Dry run, report, automatic backup, tested against real databases |
 
 ## 8. Launch checklist
 
@@ -309,7 +259,6 @@ report. What it decides beyond the table above:
       against the pinned release key.
 - [ ] Self-hosting guide, protocol reference, privacy statement and
       `SECURITY.md` published.
-- [ ] 1.4 import tested on real data; transition release published.
 - [ ] The C++ tree is removed.
 - [ ] The performance, memory and leak gates in
       [11](11-quality-and-release.md) section 9 pass on the release build.

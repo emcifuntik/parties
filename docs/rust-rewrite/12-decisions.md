@@ -251,6 +251,8 @@ pool, embedded forward-only migrations.
 derivation: v1 kept for import, standard BIP-39 for new identities. The root
 key lives in the OS keystore. Device keys and per-server identities are
 reserved in the protocol and built after launch.
+**Overturned in part by D-37 (2026-12-16):** there is no v1 derivation and
+no import; BIP-39 is the only derivation.
 
 ### D-08 — Server trust
 **Proposed:** a long-term server identity key, pinned by clients. Join
@@ -578,9 +580,9 @@ decision.
    Chosen: the hash is a labelled SHA-256 of its own and not the
    fingerprint cut short; the check over the whole code is a CRC-24, since
    the BCH code of the first form was one over 32 symbols; the link carries
-   the same hash (`#h=`), and one with the whole key (`#k=`) is still read;
-   the codes of the first form are not accepted, as nothing was released
-   with them. Chosen: a server without a public address makes no codes and
+   the same hash (`#h=`) and nothing else (the link with the whole key,
+   `#k=`, went with D-37); the codes of the first form are not accepted, as
+   nothing was released with them. Chosen: a server without a public address makes no codes and
    says which setting is missing, and does not fall back to an address it
    guessed ([07](07-server-management.md) section 2). Chosen: the
    ten-symbol codes of before are not accepted; nothing was released with
@@ -609,9 +611,9 @@ decision.
    Every place that grants or refuses was checked. One decided by something
    other than the key and was changed: the 1.x importer matched
    `root_fingerprints` against the fingerprint text stored in the 1.x
-   database, which is whatever that file says; it now computes the
-   fingerprint from the user's public key and takes only a whole one (32
-   bytes), and the owner it sets is recorded by key. Everything else
+   database, which is whatever that file says; it was made to compute the
+   fingerprint from the user's public key, and was then removed with the
+   rest of the import (D-37). Everything else
    already decided by the whole key: members, bans, the configured owner,
    role grants (by member id, which stands for a key), the client's pins
    and the trust dialogs, whose words and fingerprints are shown for people
@@ -703,11 +705,58 @@ section 2). The client holds the key in memory only.
   the engine holds is wiped when dropped; the transport's receive buffer
   and the working state of the cipher are not.
 
+### D-37 — No migration from 1.x, no old forms, no bans by address
+**Decided by the owner (2026-12-16),** two decisions taken together.
+
+1. **2.0 is a major update without migration.** Nothing of the rewrite was
+   released, and the first release carries no dead code ("remove all
+   crutches"). There is no import of 1.x servers and no reading of 1.x
+   client data, settings, saved servers or recovery phrases; a 2.0 server
+   is started new, and its members join it again with join codes
+   ([10](10-migration-plan.md) section 5). Nor is any form handled that
+   existed only during development: join codes of earlier forms, the link
+   with the whole key (`#k=`), the unsealed layout of the picture cache,
+   earlier forms of any file, and the reserved numbers of fields that
+   development removed. Nor is what only an import or an earlier build
+   could leave behind: a stored `min_identity_level` above 0 (C-20), or a
+   video frame without a capture time (1.4). An input of an old form is
+   invalid input and gets the error any invalid input gets; it is not
+   recognised by name.
+2. **No bans by address.** A ban names a member, by the key of their
+   account, and nothing else: no single address, no range, no subnet. The
+   address fields of a ban are gone from the protocol, the server's checks
+   and its storage, and with them the range rules of C-16 and the offline
+   `parties-server ban list` and `ban remove`, which existed only as a way
+   out of a lockout by a range ban (the owner cannot be banned and can lift
+   any ban). The delay after failed authentications per address
+   ([04](04-connection-security.md) section 6.1) stays: it is a defence
+   against guessing, not a ban. A banned member can come back with a new
+   key; that is the known limit of bans by key.
+
+**Overturns:** the v1 derivation of D-07, the `#k=` link of D-34, the
+importer and the transition release of [10](10-migration-plan.md), and the
+address bans of [04](04-connection-security.md) section 6.3. Answers Q1.
+
+### D-38 — The server's key lives in its database
+**Decided by the owner (2026-12-16).** The server's identity key lives in
+its database, so that no backup, move or restore can separate them; the
+database is as secret as the key. It is a row of `server_settings`, made
+once in the transaction that creates the database and read from there at
+every start ([06](06-server-design.md) section 7.1). There is no
+`identity.key` file. A backup is the database and nothing else, and it
+carries the key ([07](07-server-management.md) section 11). The database
+files and `backups/` get the protection the key file had: owner-only, set
+before the first byte is written. A data directory without a database is
+a new server; the offline commands never make a key.
+**Overturns:** the server's half of C-7 in
+[14](14-conflicts-review.md) (the refusal to start with a database and no
+key file, `--new-identity`, and the `.key` copy beside each backup).
+
 ## 2. Questions for the project owner
 
 | # | Question | Why it matters |
 |---|---|---|
-| Q1 | Are there deployments today that must be migrated, or may 2.0 simply replace 1.x? | Decides how much effort the importer and the transition release deserve |
+| Q1 | Are there deployments today that must be migrated, or may 2.0 simply replace 1.x? | Answered 2026-12-16 (D-37): 2.0 simply replaces 1.x; nothing is migrated, so there is no importer and no transition release |
 | Q2 | How many people will work on this, and with how much Rust experience? | Turns phase sizes into dates and decides which phases run in parallel |
 | Q3 | Answered 2026-11-10: the UI is built with lurq (D-04). Open in its place: who adds zero-copy texture import, the iOS shell and accessibility to lurq, and when? | These sit on the critical path of video, iOS and a public launch |
 | Q4 | Are optional project-run services acceptable (push relay, server directory, join-link landing page)? | Without a relay there is no mobile push |

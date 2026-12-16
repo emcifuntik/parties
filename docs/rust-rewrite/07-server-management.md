@@ -44,7 +44,6 @@ sequenceDiagram
 | Unattended deployment | `[owner] key` in `server.toml` (or `PARTIES_OWNER_KEY=<identity key>`) pre-assigns the owner, as `root_fingerprints` does today. It is the whole public key, never a fingerprint. It names the owner once (see "The owner key of the configuration" below). Such a server makes no first join code: at its first start it prints a code without a secret, which says where the server is and which key it has and admits nobody but the owner and members |
 | Owner lost their identity | `parties-server owner reset`, run locally against the data directory while the server is stopped (it takes `server.lock`), removes the owner, records it in the audit log, and makes and prints a new first join code (also written to `first-join-code.txt`). An owner key the configuration names is set aside by it. It needs file access to the server, which is the correct bar. `parties-server owner show` prints the owner, what decides the next one, what the next start will say about the owner key, whether a first join code is open, and the public address |
 | Handing over | On the host only: run `parties-server owner reset`, and give the new owner the join code it prints, or set `[owner] key` in `server.toml` to the new owner's identity key before the next start. Changing `[owner] key` alone hands nothing over: the recorded owner stands until the reset. No request transfers ownership (D-27) |
-| A ban keeps out who could lift it | `parties-server ban list` and `parties-server ban remove <id>`, run as `owner reset` is: locally, against the data directory, while the server is stopped. The list shows every ban with its id, the member or the addresses it names, when it ends and why; removing one writes the audit entry of an unban, with no actor and the reason "ban removed on the host" |
 | Removing the server | On the host only: stop the process and delete the data directory. No request deletes a server (D-27) |
 
 **The owner key of the configuration.** `[owner] key` names the owner once.
@@ -78,7 +77,7 @@ differences:
 | What it grants | Its bearer becomes a member and the owner, whatever the join policy. Once: the secret is spent with the login that used it, and a second login with it is one without a credential |
 | Lifetime | None. It is valid until it is used, until the server gets an owner another way (`[owner] key`), or until `owner reset` makes a new one. A code that expired on its own would leave a server that nobody can enter without the host |
 | Where it is printed | On standard output only. The log gets one line per start at the default level (`info`) that says that the server has no owner and names the file the code is in, and never the code. Every start prints it again, the same code, for as long as it is unused and the server has no owner. Once it was used no start prints it, and the audit log has the entry `owner changed` with `by: first join code` |
-| Where it is kept | Its secret hashed in the database, as every join code's. The code itself in `first-join-code.txt` in the data directory, written with the permissions of the server identity key (the account of the server only; made so before a byte of it is written) so that the next start can print the same code. If those permissions cannot be set the file is not written, and the next start makes and prints a new code, which ends the old one |
+| Where it is kept | Its secret hashed in the database, as every join code's. The code itself in `first-join-code.txt` in the data directory, written with the permissions of the server's database (the account of the server only; made so before a byte of it is written) so that the next start can print the same code. If those permissions cannot be set the file is not written, and the next start makes and prints a new code, which ends the old one |
 | A changed address or key | The code is made anew: one that names another address or another key than the server has now is of no use |
 
 The log does not get the code: logs are shipped, kept and read where the
@@ -97,7 +96,7 @@ names.
 | Members | List and search, view roles and join date, nickname, kick, ban, timeout, approve join requests | The matching moderation permission, rule H5 |
 | Voice moderation | Server mute and deafen, move, disconnect, grant speak in moderated channels | `MuteMembers`, `DeafenMembers`, `MoveMembers`, `DisconnectMembers` |
 | Join codes | Create (single use by default) with expiry, use limit and roles granted; list; revoke | `CreateJoinCodes`; `ManageJoinCodes` for others' |
-| Bans | List, add (identity, address range, expiry, reason), remove | `BanMembers` |
+| Bans | List, add (member, expiry, reason; never an address, D-37), remove | `BanMembers` |
 | Content | Delete messages, pin, manage emoji and soundboard clips | `ManageMessages`, `PinMessages`, `ManageExpressions` |
 | Storage | Usage by channel and by member, file size limits, quotas, file and message retention | `ManageServer` |
 | Audit log | Browse and filter by actor, action, target, time | `ViewAuditLog` |
@@ -191,8 +190,7 @@ partiesctl --local [--server-data <data_dir>] --identity admin.key <command>
   <dir>` signs in as the desktop client of that data directory.
 - `--server` takes a join code or its link. The key they name is the trust
   anchor: a code and a link name it by its hash
-  ([13](13-profiles-access-and-hardware-keys.md) section 5.5), and a link
-  may carry the whole key instead (`#k=<key>`). A server with another key
+  ([13](13-profiles-access-and-hardware-keys.md) section 5.5). A server with another key
   is refused before anything is sent (`not_the_named_key` in the JSON
   output). Without it (`--server host:port`) the server must be on
   record from an earlier run with `--trust-on-first-use` (a file of known
@@ -202,9 +200,8 @@ partiesctl --local [--server-data <data_dir>] --identity admin.key <command>
   environment (`--join-code-stdin`, `PARTIESCTL_JOIN_CODE`), so they need not
   appear in the process list. A join code names its server, so `--server`
   can be left out with it; when both are given, `--server` says where to
-  connect and the two must name the same key. The ten-character codes of
-  before 2026-12-16 and the Base32 codes of the first form of that day are
-  not accepted, and each is told what it is (D-34). On a server without an owner,
+  connect and the two must name the same key. A code of an earlier form is
+  an invalid code like any other (D-37). On a server without an owner,
   the first join code of section 2 makes the identity the owner: there is
   no `owner claim` command any more. Every administrative command takes
   `--reason`.
@@ -244,7 +241,7 @@ status`, given the first join code of section 2, does.
 |---|---|
 | What | 32 bytes from the operating system's generator, made at every start of the server once it listens. The server keeps a hash of it in memory and stores nothing: after a restart the token of the run before matches nothing |
 | Where | `<data_dir>/local-token.txt`, text: `address = <loopback address and port>`, `server_key = <the server's identity key>`, `token = <64 hex digits>`. It is written whole under another name and moved into place |
-| Who may read it | The account the server runs as, as `identity.key`: mode `0600` on Unix; on Windows an access list of its own for that account, `SYSTEM` and `Administrators`, nothing inherited. Restricted before the token is written. **If the restriction cannot be applied, the file is not written**, the server accepts no local token, and its log says "local access is off" and why |
+| Who may read it | The account the server runs as, as the database: mode `0600` on Unix; on Windows an access list of its own for that account, `SYSTEM` and `Administrators`, nothing inherited. Restricted before the token is written. **If the restriction cannot be applied, the file is not written**, the server accepts no local token, and its log says "local access is off" and why |
 | When it goes | At a clean stop, first of all. After a stop that was not clean, at the next start, before anything else |
 | When there is none | The server listens on no address a client on the host reaches over loopback (a loopback address, or `0.0.0.0` or `::`), or the file could not be written. The server runs without local access and says so |
 | Never | Printed, logged, in the metrics, in an argument or in an environment variable. The log names the file, not its content |
@@ -327,7 +324,7 @@ login itself writes no entry: the schema has no action for it.
 | Exit codes | 0 when the command was carried out; 3 when no server offers local access in the directory, when nothing answers, and when the server refused the token (`JOIN_REQUIRED`: a token of an earlier run, a server without local access, a lockout; the server does not say which); 4 for another key; 5 when the server refused the request; 1 for a file that cannot be used |
 
 `identity new` restricts the key file it writes as the server restricts its
-own (the same code): mode `0600`, or the access list above. A file that
+database (the same code): mode `0600`, or the access list above. A file that
 cannot be restricted is not written.
 
 ## 8. What stays local, and why
@@ -373,9 +370,9 @@ permission checks are final from step A, so the UI is purely additive.
 |---|---|
 | Scheduled backup | A task of the server writes a consistent database copy (SQLite's online backup) to `backups/scheduled-<ms>.db` every `[backup] interval_hours` of `server.toml` (default 24, 0 turns it off) and keeps the newest `[backup] keep` (default 7). The schedule is a host setting, not a runtime setting: it decides what is written to the host's disk |
 | Backup on demand | `parties-server backup` writes `backups/manual-<ms>.db`, also while the server runs; manual and pre-migration copies are never removed by the server |
-| What a backup holds | The database, and beside it a copy of the server's identity key under the same name ending in `.key`, with the permissions of `identity.key`. Members know the server by that key, so a backup without it restores a server nobody can reach. `backups/` is therefore as secret as `identity.key`. A backup made where the key is missing still copies the database and then fails, saying so |
-| Restore | Stop the server, move `parties.db`, `-wal` and `-shm` aside, copy a backup to `parties.db`, keep `identity.key` or, where it is gone, copy the backup's `.key` file to `identity.key`, start. An older backup is migrated as any old database is |
-| A database without its key | The server refuses to start in a data directory that holds `parties.db` and no `identity.key`, and says why: with a new key it is another server to every member, and each of them needs a new join code to find it. `parties-server --new-identity` starts it with a new key all the same; the flag never replaces a key that is there, and the offline commands (`owner`, `ban`) never make one |
+| What a backup holds | The database and nothing else. The server's identity key is in it (D-38), so a backup cannot be separated from the key members know the server by. `backups/` is owner-only, as the database is, and as secret as the key |
+| Restore | Stop the server, move `parties.db`, `-wal` and `-shm` aside, copy a backup to `parties.db`, start. The key comes back with the database. An older backup is migrated as any old database is |
+| Moving a server | Stop it and copy the data directory, or at least `parties.db` (with `files/` for the attachments), to the new host; the key moves with the database. A data directory without a database is a new server with a new key, which every member needs a new join code to find. The offline commands never make a key or a database: they look for it over a read-only connection first |
 | Full export | `parties-server export <dir>` locally: database copy plus the file store |
-| Import from 1.4 | `parties-server import-v1 <parties.db> <files dir>`; mapping in [05](05-permissions-and-roles.md) section 12 |
+| Import from 1.4 | None: nothing of a 1.x server is imported (D-37). A 2.0 server is started new and its members join it with join codes |
 | Member data request | A member can export their own messages and delete their account from the client; deletion removes the identity mapping and anonymises authored messages |

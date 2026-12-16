@@ -708,8 +708,6 @@ fn playout(rng: &mut Rng, t: &mut Trace) {
             t.push("P reset".into(), format!("- {}", playout_clock.delay_us()));
             continue;
         }
-        // 1.4 frames from older senders carry no capture time.
-        let has_capture_time = !rng.chance(5);
         let capture = if rng.chance(5) {
             rng.any_u32()
         } else {
@@ -721,9 +719,11 @@ fn playout(rng: &mut Rng, t: &mut Trace) {
             };
             capture_base.wrapping_add((elapsed_ms - late_ms) as u32)
         };
-        let at = playout_clock.playout_time(has_capture_time.then_some(capture), now);
+        let at = playout_clock.playout_time(capture, now);
         t.push(
-            format!("P time {} {capture} {now}", bit(has_capture_time)),
+            // Every frame of 2.0 has a capture time: the flag of the C++
+            // header is always set.
+            format!("P time 1 {capture} {now}"),
             format!("{at} {}", playout_clock.delay_us()),
         );
     }

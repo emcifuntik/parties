@@ -1,21 +1,18 @@
-//! Starts of the client that need no server: the first run and its import,
-//! a trial that leaves the system alone, a run without shortcuts, an
-//! identity brought back from the file the backup step saves, where the
-//! window opens, and a start that fails.
+//! Starts of the client that need no server: a trial that leaves the
+//! system alone, a run without shortcuts, an identity brought back from the
+//! file the backup step saves, where the window opens, and a start that
+//! fails.
 //!
 //! All of it runs on the fake services, with keys in a file, silent audio
 //! and temporary data directories.
 
 mod support;
 
-use std::path::Path;
-
 use parties_desktop::policy::Start;
 use parties_desktop::services::Services;
 use parties_desktop::services::fake::Fakes;
-use parties_desktop::shell::{Shell, StartError, first_run_import};
+use parties_desktop::shell::{Shell, StartError};
 use parties_store::settings::{Key, Modifiers};
-use parties_store::{MemoryKeystore, Store, Timestamp};
 use parties_ui::Command;
 use parties_ui::model::{self, AppSwitch, Onboarding, RestoreMethod, ShellState};
 use support::{settled, setup, shows, soon, start, until};
@@ -23,130 +20,6 @@ use support::{settled, setup, shows, soon, start, until};
 /// Whether a notice with this text is on the window.
 fn says(state: &ShellState, text: &str) -> bool {
     state.toasts.iter().any(|toast| toast.text.contains(text))
-}
-
-/// A database as the 1.x client leaves it, with one saved server and no
-/// identity (`client/src/settings.cpp`; the tables are the ones
-/// `parties_store::v1` reads).
-fn v1_database(path: &Path) {
-    let conn = rusqlite::Connection::open(path).expect("a database");
-    conn.execute_batch(
-        "CREATE TABLE identity (id INTEGER PRIMARY KEY CHECK (id = 1), seed_phrase TEXT NOT NULL,
-                                public_key BLOB NOT NULL, secret_key BLOB NOT NULL);
-         CREATE TABLE tofu_certs (host TEXT NOT NULL, port INTEGER NOT NULL,
-                                  fingerprint TEXT NOT NULL, PRIMARY KEY (host, port));
-         CREATE TABLE saved_servers (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
-                                     host TEXT NOT NULL, port INTEGER NOT NULL DEFAULT 7800,
-                                     fingerprint TEXT NOT NULL DEFAULT '',
-                                     last_username TEXT NOT NULL DEFAULT '', UNIQUE(host, port));
-         CREATE TABLE preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-         INSERT INTO saved_servers (name, host, port) VALUES ('Old Haunt', 'old.example', 7800);
-         INSERT INTO preferences (key, value) VALUES ('audio.ptt_delay', '350');",
-    )
-    .expect("the tables of 1.x");
-}
-
-#[test]
-fn a_1x_database_is_imported_once_on_a_first_run() {
-    let temp = tempfile::tempdir().expect("a directory");
-    let old = temp.path().join("parties_client.db");
-    v1_database(&old);
-    let before = std::fs::read(&old).expect("readable");
-    let notes = temp.path().join("notes.txt");
-    std::fs::write(&notes, "not a database at all\n".repeat(60)).expect("written");
-    let missing = temp.path().join("missing.db");
-    let candidates = [missing.clone(), notes, old.clone()];
-
-    let keystore = MemoryKeystore::new();
-    let now = Timestamp::from_unix_millis(1_780_000_000_000);
-    let mut store = Store::open(temp.path().join("client.sqlite")).expect("a new database");
-    let report = first_run_import(&mut store, &keystore, &candidates, now)
-        .expect("imported")
-        .expect("a 1.x database was found");
-    assert!(!report.entries().is_empty());
-    let parties = store.parties().expect("readable");
-    assert_eq!(parties.len(), 1);
-    assert_eq!(parties[0].name, "Old Haunt");
-    assert_eq!(store.v1_import_time().expect("readable"), Some(now));
-    assert!(keystore.is_empty(), "the 1.x database had no identity");
-
-    // The 1.x file is as it was, and a file that is not there was not made.
-    assert_eq!(std::fs::read(&old).expect("readable"), before);
-    assert!(!missing.exists());
-    // Never twice.
-    assert!(
-        first_run_import(&mut store, &keystore, &candidates, now)
-            .expect("looked")
-            .is_none()
-    );
-    assert_eq!(store.parties().expect("readable").len(), 1);
-}
-
-#[test]
-fn nothing_is_imported_into_a_client_that_is_in_use_or_from_nothing() {
-    let temp = tempfile::tempdir().expect("a directory");
-    let old = temp.path().join("parties_client.db");
-    v1_database(&old);
-    let keystore = MemoryKeystore::new();
-    let now = Timestamp::from_unix_millis(1_780_000_000_000);
-
-    // No candidate is a 1.x database: a plain first run.
-    let mut empty = Store::open(temp.path().join("empty.sqlite")).expect("a new database");
-    let none: [std::path::PathBuf; 0] = [];
-    assert!(
-        first_run_import(&mut empty, &keystore, &none, now)
-            .expect("looked")
-            .is_none()
-    );
-    assert!(
-        first_run_import(&mut empty, &keystore, &[temp.path().to_owned()], now)
-            .expect("looked")
-            .is_none(),
-        "a folder is not a database"
-    );
-    assert_eq!(empty.v1_import_time().expect("readable"), None);
-
-    // A client that already has a party is not a first run.
-    let mut used = Store::open(temp.path().join("used.sqlite")).expect("a new database");
-    let address = parties_store::PartyAddress::new(
-        parties_identity::Host::parse("voice.example.org").expect("a host"),
-        7800,
-    )
-    .expect("an address");
-    used.add_party(&parties_store::NewParty::new(address, "Night Shift"), now)
-        .expect("added");
-    assert!(
-        first_run_import(&mut used, &keystore, &[old], now)
-            .expect("looked")
-            .is_none()
-    );
-    assert_eq!(used.parties().expect("readable").len(), 1);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_client_starts_with_what_1x_left() {
-    support::log_dir();
-    let temp = tempfile::tempdir().expect("a directory");
-    let old = temp.path().join("parties_client.db");
-    v1_database(&old);
-    let data = temp.path().join("data");
-    let fakes = Fakes::new();
-    let mut first = setup(&data, false);
-    first.v1_candidates = vec![old.clone()];
-    let shell = start(first.clone(), &fakes).await;
-    let state = shell.model().snapshot();
-    assert_eq!(state.home.parties.len(), 1);
-    assert_eq!(state.home.parties[0].name, "Old Haunt");
-    assert!(
-        matches!(state.onboarding, Some(Onboarding::Create(_))),
-        "1.x had no identity: the first run asks for one"
-    );
-    soon(shell.stop()).await;
-
-    // A second start does not import again.
-    let shell = start(first, &Fakes::new()).await;
-    assert_eq!(shell.model().snapshot().home.parties.len(), 1);
-    soon(shell.stop()).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

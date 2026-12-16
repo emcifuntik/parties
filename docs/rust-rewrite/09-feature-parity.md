@@ -96,7 +96,7 @@ Each feature gets a tier:
 
 | Feature | D | TS | Today | Tier | Notes |
 |---|---|---|---|---|---|
-| Kick, ban (identity and address), timeout | Yes | Yes | Kick only, no ban | Launch | [04](04-connection-security.md) §6.3 |
+| Kick, ban (by identity; no address bans, D-37), timeout | Yes | Yes | Kick only, no ban | Launch | [04](04-connection-security.md) §6.3 |
 | Audit log | Yes | Server log | No | Launch | |
 | Protection against throwaway identities | Phone/email verification | Security level | None | Launch | Identity level, join policies, new-member restrictions |
 | Rate limits and anti-spam | AutoMod | Anti-flood | Keyframe requests only | Launch | Rate classes |
@@ -111,7 +111,7 @@ Each feature gets a tier:
 | Feature | D | TS | Today | Tier | Notes |
 |---|---|---|---|---|---|
 | No account, key-based identity | No | Yes | Yes | Launch | Core of the product; keep |
-| Recovery phrase, import and export | — | Identity export | Yes | Launch | Versioned derivation |
+| Recovery phrase, import and export | — | Identity export | Yes | Launch | 2.0 phrases only; a 1.x phrase is not read (D-37) |
 | Secure key storage | — | — | Plaintext | Launch | OS keystore |
 | Avatar, nickname per server, status | Yes | Avatar, nickname, away | Display name | Launch | Pictures synchronised by hash, rename yourself in place: [13](13-profiles-access-and-hardware-keys.md) §3–4 |
 | Presence (online, idle, in voice) and a full member list | Yes | Yes | In voice only | Launch | [13](13-profiles-access-and-hardware-keys.md) §2. Three states set by hand; status text, "Invisible" and automatic idle are left out (D-30) |

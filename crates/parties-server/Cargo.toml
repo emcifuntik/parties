@@ -35,7 +35,7 @@ sha2 = { version = "0.11", default-features = false }
 # channel, the `changes` of an audit entry, the mentions of a message.
 serde_json = { version = "1", default-features = false, features = ["std"] }
 # Random bytes from the operating system (MIT OR Apache-2.0): upload tokens,
-# the token of an ownership claim and the local token.
+# the seed of the server's identity key and the local token.
 getrandom = { version = "0.4", default-features = false }
 # Comparison in constant time (BSD-3-Clause): the local token against what
 # a login presents. The version `parties-identity` compares join codes with.

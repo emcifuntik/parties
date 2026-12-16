@@ -3186,7 +3186,6 @@ dependencies = [
  "parties-ui",
  "parties-video",
  "rfd",
- "rusqlite",
  "tauri-winrt-notification",
  "tempfile",
  "thiserror 2.0.21",
@@ -3298,14 +3297,11 @@ dependencies = [
 name = "parties-serverd"
 version = "0.0.0"
 dependencies = [
- "getrandom 0.4.3",
  "parties-identity",
  "parties-proto",
  "parties-server",
  "parties-transport",
- "rusqlite",
  "serde_json",
- "sha2",
  "thiserror 2.0.21",
  "tokio",
  "toml 1.2.1+spec-1.1.0",

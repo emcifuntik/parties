@@ -303,16 +303,13 @@ somebody looks. What the documents left open and the crate settles:
     follow: what was kept of it stays on disk, sealed, until the bound or
     "Clear" removes it.) And when a session finds
     in a folder the mark of another cache key than the one it was given
-    (a server that was set up anew under its identity key): those files
+    (both keys live in one database, D-38, so only a folder that was
+    damaged or put there by hand has one): those files
     can be neither found nor opened, and are removed instead of being left
     to take room. Keys that were given up write nothing back. What the
     engine holds of such pictures in memory stays until the bounds of
     memory or the end of the run remove it: a picture is one thing to the
     engine whichever party showed it, and another party may be showing it.
-  - *What a start removes.* Development builds up to 2026-12-16 kept the
-    bytes of a picture as they are, named by their SHA-512. A start
-    removes such files where it finds them; nothing reads them and nothing
-    is carried over.
   - *Used* is read or written. The order is kept in memory and is exact
     within a run. On disk it is the time of modification of each file,
     which the cache sets itself: when the file is written, and on a read
@@ -573,23 +570,12 @@ The database moves to the platform's application-data directory on Windows
 (today it is relative to the working directory): `%LOCALAPPDATA%\Parties`,
 the local folder and not the roaming one, because the database is per device
 and its keystore entry does not roam either. The logs are in the same
-directory. On first run the client
-imports the 1.x database if it finds one: the identity goes to the keystore
-(marked as derivation v1, so the public key is unchanged), saved servers and
-preferences are copied, stored passwords and resumption tickets are dropped.
-Old certificate fingerprints are not carried over, because 2.0 servers have
-new identity keys; the first connection to each goes through the pinning
-flow.
+directory. Nothing of a 1.x client is read (D-37): not its identity, its
+recovery phrase, its saved servers nor its settings. The first run starts
+with onboarding, and the user joins each party again with a join code.
 
-`crates/parties-store` implements this table and the import (per-user
-volumes, local mutes and drafts are not in it yet). What the documents left
-open and the crate settles: a 1.x identity that was imported as a bare key
-has no phrase and is carried over as a key without one; 1.x per-user volumes
-are not carried over, because 1.x keyed them by a user id without naming the
-server; and the import does not touch the 1.x file, which the user may still
-need, so the phrase stays in it in plain text until the file is deleted or
-the client erases its secrets (a separate step the crate provides). The
-import produces a report of what was and was not carried over.
+`crates/parties-store` implements this table (per-user volumes, local mutes
+and drafts are not in it yet).
 
 ## 4. Audio
 
@@ -608,7 +594,7 @@ graph LR
 | Opus | Unchanged defaults: 40 kbit/s VOIP profile with in-band FEC; music profile for auxiliary audio. DTX becomes an option now that packets carry timestamps |
 | Order of the capture stages | Input volume, echo cancellation, noise suppression, automatic gain, gate. The canceller needs the microphone before anything changes it by its content; the gain is steered by the suppressor's verdict on each block and must not level echo or noise; the gate and the meter see what is sent (`parties_audio::capture`) |
 | Echo cancellation | The far-end reference is what the playback chain hands to the device, after the mix and the limiter: voices, auxiliary audio, cues. Both chains run on the audio worker, so the reference is handed over by a call, with no queue between threads. Anything the client plays must go through that chain (the sound of a watched stream too), or it comes back as echo; the interface sounds the desktop shell plays on a stream of its own, as 1.x did, are not in it yet. The delay between reference and echo is not known and drifts: the canceller finds and follows it; the worker only tells it of silence a starved device played. Off, nothing is built and nothing is copied (`parties_audio::echo`) |
-| Automatic gain | Speech is brought to -23 dB. The gain rises by at most 10 dB a second, and only while the block is speech, and falls by at most 60; a limiter keeps every sample below -1 dB. No added delay. 1.x had no gain on the microphone: its "normalise", which the import maps to this switch, levelled what was received (`parties_audio::gain`) |
+| Automatic gain | Speech is brought to -23 dB. The gain rises by at most 10 dB a second, and only while the block is speech, and falls by at most 60; a limiter keeps every sample below -1 dB. No added delay. 1.x had no gain on the microphone: its "normalise" levelled what was received (`parties_audio::gain`) |
 | Voice detection | Push-to-talk, or voice activity using the noise suppressor's speech probability instead of the current RMS threshold |
 | Jitter buffer and mixers | Port of `VoiceMixer`: priming, FEC recovery, concealment, resync, per-user gain and compression; separate auxiliary bus without make-up gain. A third mix plays the sound of watched streams: stereo, no make-up gain, no normalisation, a jitter buffer of its own depth that follows the path in both directions because a film has no pauses to start over in (`parties_audio::jitter`, `JitterDepth::STREAM`). After every block it renders, the worker says which capture moment of each watched stream is handed to the device, and when: the pictures of the stream are shown by that (`parties_audio::stream_clock`, section 5.2) |
 | Devices | Hot-plug, follow-default, per-device sample-rate handling, clear errors when a device disappears |

@@ -132,14 +132,6 @@ pub fn attachment_file(attachment: AttachmentId) -> PathBuf {
     Path::new(&prefix).join(name)
 }
 
-/// Where the file of an attachment is inside the data directory:
-/// `files/` and [`attachment_file`]. This is the layout the 1.x importer
-/// writes (`Options::file_path` of [`crate::import_v1`]).
-#[must_use]
-pub fn attachment_path_in_data_dir(attachment: AttachmentId) -> PathBuf {
-    Path::new("files").join(attachment_file(attachment))
-}
-
 /// How many first bytes of a file [`sniff_media_type`] looks at.
 pub const SNIFF_LEN: usize = 16;
 

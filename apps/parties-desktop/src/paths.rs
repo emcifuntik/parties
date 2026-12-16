@@ -124,32 +124,6 @@ pub fn default_root(env: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     Some(base.join(APP_DIR_NAME))
 }
 
-/// Where a 1.x client's database may be: the 1.x client opens it relative
-/// to its working directory, which is the folder of its executable when it
-/// is started from a shortcut. So: next to this executable, then the
-/// working directory. On macOS and elsewhere the 1.x client keeps
-/// `parties.db` in the default data directory itself.
-#[must_use]
-pub fn v1_candidates(
-    executable_dir: Option<&Path>,
-    working_dir: Option<&Path>,
-    default_root: &Path,
-) -> Vec<PathBuf> {
-    let mut candidates = Vec::new();
-    if cfg!(windows) {
-        let name = parties_store::v1::WINDOWS_DATABASE_NAME;
-        for dir in [executable_dir, working_dir].into_iter().flatten() {
-            let path = dir.join(name);
-            if !candidates.contains(&path) {
-                candidates.push(path);
-            }
-        }
-    } else {
-        candidates.push(default_root.join(parties_store::v1::APPLE_DATABASE_NAME));
-    }
-    candidates
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,32 +156,6 @@ mod tests {
         }
         assert_eq!(default_root(|_| None), None);
         assert_eq!(default_root(|_| Some(OsString::new())), None);
-    }
-
-    #[test]
-    fn a_1x_database_is_looked_for_where_1x_keeps_it() {
-        let candidates = v1_candidates(
-            Some(Path::new("exe")),
-            Some(Path::new("cwd")),
-            Path::new("data"),
-        );
-        if cfg!(windows) {
-            assert_eq!(
-                candidates,
-                [
-                    Path::new("exe").join("parties_client.db"),
-                    Path::new("cwd").join("parties_client.db")
-                ]
-            );
-            let once = v1_candidates(
-                Some(Path::new("same")),
-                Some(Path::new("same")),
-                Path::new("data"),
-            );
-            assert_eq!(once.len(), 1);
-        } else {
-            assert_eq!(candidates, [Path::new("data").join("parties.db")]);
-        }
     }
 
     #[test]

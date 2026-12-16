@@ -384,9 +384,9 @@ impl Party {
     /// A link to the server by way of a relay in front of it.
     fn link_through(&self, relay: &ImpairedRelay) -> JoinLink {
         format!(
-            "parties://{}#k={}",
+            "parties://{}#h={}",
             relay.front_addr(),
-            self.server.key.public_key()
+            parties_identity::KeyHash::of(&self.server.key.public_key())
         )
         .parse()
         .expect("a join link")

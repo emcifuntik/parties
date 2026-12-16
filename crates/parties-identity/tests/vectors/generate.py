@@ -7,8 +7,7 @@ It shares no code with the Rust crate. It uses:
   HMAC and PBKDF2, and a hand-written HKDF (RFC 5869) on top of them;
 - the `cryptography` package (OpenSSL) for Ed25519 and Argon2id. That is
   the same Ed25519 implementation the C++ client calls in
-  `common/src/crypto.cpp`, so the version 1 vectors are what
-  `derive_keypair` and `public_key_fingerprint` produce;
+  `common/src/crypto.cpp`;
 - the word list of `common/include/parties/bip39_wordlist.h`, read from the
   header itself.
 
@@ -251,34 +250,7 @@ def bip39() -> None:
     )
 
 
-# --- identities: keys, fingerprints, both derivations, passkeys --------------
-
-ABOUT_PHRASE = (
-    "abandon abandon abandon abandon abandon abandon "
-    "abandon abandon abandon abandon abandon about"
-)
-ZOO_PHRASE = "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong"
-LETTER_PHRASE = (
-    "letter advice cage absurd amount doctor acoustic avoid letter advice cage above"
-)
-
-# Phrases the C++ client accepts (validate_seed_phrase) and what derive_keypair
-# makes of them. The first three are the phrases of tests/integration_test.cpp.
-# The rest shows that the bytes are hashed as typed: white space changes the key.
-V1_PHRASES = [
-    ("integration test client A", ABOUT_PHRASE),
-    ("integration test client B", ZOO_PHRASE),
-    ("integration test client C", LETTER_PHRASE),
-    ("no valid BIP-39 checksum", " ".join(["abandon"] * 12)),
-    ("mixed words", "ozone drill grab fiber curtain grace pudding thank cruise elder eight zoo"),
-    ("trailing space", ABOUT_PHRASE + " "),
-    ("leading space", " " + ABOUT_PHRASE),
-    ("two spaces after the first word", ABOUT_PHRASE.replace(" ", "  ", 1)),
-    ("tab after the first word", ABOUT_PHRASE.replace(" ", "\t", 1)),
-    ("trailing line feed", ABOUT_PHRASE + "\n"),
-    ("trailing carriage return and line feed", ABOUT_PHRASE + "\r\n"),
-    ("vertical tab and form feed", ABOUT_PHRASE.replace(" ", "\x0b", 1) + "\x0c"),
-]
+# --- identities: keys, fingerprints, the derivation, passkeys ----------------
 
 V2_ENTROPY = [
     "00000000000000000000000000000000",
@@ -321,20 +293,6 @@ def identity() -> None:
             }
         )
 
-    v1 = []
-    for name, phrase in V1_PHRASES:
-        seed = sha256(phrase.encode())
-        public = public_key(seed)
-        v1.append(
-            {
-                "name": name,
-                "phrase": phrase,
-                "seed": seed.hex(),
-                "public_key": public.hex(),
-                "fingerprint": fingerprint(public),
-            }
-        )
-
     v2 = []
     for entropy in V2_ENTROPY:
         phrase = mnemonic(bytes.fromhex(entropy))
@@ -373,13 +331,12 @@ def identity() -> None:
         "values are hex. 'keys': Ed25519 seed to public key, its text form (unpadded "
         "base64url), its fingerprint (colon-separated SHA-256, as the C++ "
         "public_key_fingerprint) and the six words of a server identity (first 66 "
-        "bits of the fingerprint as BIP-39 words). 'v1': the C++ derive_keypair, "
-        "seed = SHA-256(phrase bytes exactly as given). 'v2': BIP-39 phrase of the "
+        "bits of the fingerprint as BIP-39 words). 'v2': BIP-39 phrase of the "
         "entropy, bip39_seed = PBKDF2-HMAC-SHA512(phrase, 'mnemonic', 2048, 64), "
         "seed = HKDF-SHA256(no salt, bip39_seed, 'parties/phrase/identity/v2', 32). "
         "'passkey': entropy = HKDF-SHA256(no salt, prf_output, "
         "'parties/passkey/identity/v1', 16), then as v2.",
-        {"keys": keys, "v1": v1, "v2": v2, "passkey": passkey},
+        {"keys": keys, "v2": v2, "passkey": passkey},
     )
 
 

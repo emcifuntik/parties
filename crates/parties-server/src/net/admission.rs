@@ -13,19 +13,14 @@
 //! |---|---|
 //! | Inside the delay after a failed authentication | [`Attempt::Refuse`] |
 //! | Global or per-address cap reached | [`Attempt::Refuse`] |
-//! | Not validated, and under load, always-retry, or the address is banned | [`Attempt::Retry`] |
+//! | Not validated, and under load or always-retry | [`Attempt::Retry`] |
 //! | Otherwise | [`Attempt::Accept`], counted until [`AddressTable::handshake_ended`] |
 //!
-//! A banned address is not dropped here. Who is behind an address is known
-//! only once the login is verified, and the owner of the server is never
-//! kept out by a ban of an address: the world refuses a banned address
-//! after the handshake, unless the key is the owner's
-//! (`World::admit`). What that costs is bounded by what bounds every other
-//! address: a banned address proves that it is not spoofed before the
-//! server keeps any state for it, it holds no more unauthenticated
-//! connections than any address may, and the refusal it gets is a failed
-//! authentication, so its next attempts wait out the delay, which doubles
-//! up to its maximum.
+//! Nothing here is a ban: a ban names a member, by key, and the world
+//! refuses it after the handshake (`World::admit`). The delay after failed
+//! authentications is a defence against guessing; a login refused for a
+//! ban counts as one, so the next attempts from its address wait out the
+//! delay, which doubles up to its maximum.
 //!
 //! Join credentials are a separate count. A wrong one (a login of a new
 //! identity that carried a credential and was told `JOIN_REQUIRED`) is
@@ -263,21 +258,10 @@ impl AddressTable {
         self.entries.is_empty()
     }
 
-    /// Decides on a connection attempt. `banned` is what the world's
-    /// address bans say about the address; `validated` whether the client
+    /// Decides on a connection attempt. `validated` is whether the client
     /// answered a Retry. An accepted attempt is counted until
     /// [`AddressTable::handshake_ended`].
-    ///
-    /// A banned address is asked to prove itself and is then treated as
-    /// any other: the world refuses it once the key is known, unless the
-    /// key is the owner's (see the module documentation).
-    pub fn attempt(
-        &mut self,
-        address: IpAddr,
-        validated: bool,
-        banned: bool,
-        now_us: i64,
-    ) -> Attempt {
+    pub fn attempt(&mut self, address: IpAddr, validated: bool, now_us: i64) -> Attempt {
         let key = AddressKey::of(address);
         if let Some(entry) = self.entries.get(&key) {
             if entry.backoff_until_us.is_some_and(|until| now_us < until) {
@@ -294,7 +278,7 @@ impl AddressTable {
             return Attempt::Refuse(RefuseReason::GlobalUnauthenticated);
         }
         let under_load = self.unauthenticated >= self.limits.max_unauthenticated / 2;
-        if !validated && (self.limits.always_retry || under_load || banned) {
+        if !validated && (self.limits.always_retry || under_load) {
             return Attempt::Retry;
         }
         let Some(entry) = self.entry(key, now_us) else {
@@ -458,53 +442,37 @@ mod tests {
     }
 
     #[test]
-    fn a_banned_address_proves_itself_and_then_reaches_the_handshake() {
-        let mut table = table();
-        let banned = ip("192.0.2.1");
-        // Nothing is kept for it before it has answered a Retry.
-        assert_eq!(table.attempt(banned, false, true, 0), Attempt::Retry);
-        assert_eq!(table.unauthenticated(), 0);
-        assert!(table.is_empty());
-        // Then it is let through: the owner may be behind it, and only the
-        // handshake says who is.
-        assert_eq!(table.attempt(banned, true, true, 0), Attempt::Accept);
-        assert_eq!(table.unauthenticated(), 1);
-    }
-
-    #[test]
-    fn a_banned_address_is_held_by_the_delay_and_the_caps_of_any_address() {
+    fn a_failed_authentication_holds_the_address_by_a_delay_that_doubles() {
         let mut table = table();
         let banned = ip("192.0.2.1");
         let base = micros(table.limits.auth_backoff_base);
-        // The world told it `BANNED`: a failed authentication.
-        assert_eq!(table.attempt(banned, true, true, 0), Attempt::Accept);
+        // The world told it `BANNED` (a banned key): a failed
+        // authentication.
+        assert_eq!(table.attempt(banned, true, 0), Attempt::Accept);
         table.handshake_ended(banned, false, true, 0);
         assert_eq!(
-            table.attempt(banned, true, true, base - 1),
+            table.attempt(banned, true, base - 1),
             Attempt::Refuse(RefuseReason::Backoff)
         );
-        assert_eq!(table.attempt(banned, true, true, base), Attempt::Accept);
+        assert_eq!(table.attempt(banned, true, base), Attempt::Accept);
         table.handshake_ended(banned, false, true, base);
         // The delay doubles.
         assert_eq!(
-            table.attempt(banned, true, true, base * 3 - 1),
+            table.attempt(banned, true, base * 3 - 1),
             Attempt::Refuse(RefuseReason::Backoff)
         );
-        // The owner behind the same address gets in once the delay is
-        // over, and that clears it.
-        assert_eq!(table.attempt(banned, true, true, base * 3), Attempt::Accept);
+        // A member behind the same address gets in once the delay is over,
+        // and that clears it.
+        assert_eq!(table.attempt(banned, true, base * 3), Attempt::Accept);
         table.handshake_ended(banned, true, false, base * 3);
-        assert_eq!(
-            table.attempt(banned, true, true, base * 3 + 1),
-            Attempt::Accept
-        );
+        assert_eq!(table.attempt(banned, true, base * 3 + 1), Attempt::Accept);
 
         // No more unauthenticated connections than any address may hold.
         let mut table = self::table();
-        assert_eq!(table.attempt(banned, true, true, 0), Attempt::Accept);
-        assert_eq!(table.attempt(banned, true, true, 0), Attempt::Accept);
+        assert_eq!(table.attempt(banned, true, 0), Attempt::Accept);
+        assert_eq!(table.attempt(banned, true, 0), Attempt::Accept);
         assert_eq!(
-            table.attempt(banned, true, true, 0),
+            table.attempt(banned, true, 0),
             Attempt::Refuse(RefuseReason::AddressUnauthenticated)
         );
     }
@@ -516,47 +484,38 @@ mod tests {
         // "Full", "too many sessions": the handshake ended without a
         // session and without a failed authentication.
         for now in 0..5 {
-            assert_eq!(table.attempt(a, true, false, now), Attempt::Accept);
+            assert_eq!(table.attempt(a, true, now), Attempt::Accept);
             table.handshake_ended(a, false, false, now);
         }
-        assert_eq!(table.attempt(a, true, false, 5), Attempt::Accept);
+        assert_eq!(table.attempt(a, true, 5), Attempt::Accept);
     }
 
     #[test]
     fn caps_per_address_and_globally_refuse() {
         let mut table = table();
         let a = ip("192.0.2.1");
-        assert_eq!(table.attempt(a, true, false, 0), Attempt::Accept);
-        assert_eq!(table.attempt(a, true, false, 0), Attempt::Accept);
+        assert_eq!(table.attempt(a, true, 0), Attempt::Accept);
+        assert_eq!(table.attempt(a, true, 0), Attempt::Accept);
         assert_eq!(
-            table.attempt(a, true, false, 0),
+            table.attempt(a, true, 0),
             Attempt::Refuse(RefuseReason::AddressUnauthenticated)
         );
         // One authenticates: it no longer counts as authenticating, but
         // as a connection.
         table.handshake_ended(a, true, false, 1);
-        assert_eq!(table.attempt(a, true, false, 2), Attempt::Accept);
+        assert_eq!(table.attempt(a, true, 2), Attempt::Accept);
         table.handshake_ended(a, true, false, 3);
         assert_eq!(
-            table.attempt(a, true, false, 4),
+            table.attempt(a, true, 4),
             Attempt::Refuse(RefuseReason::AddressConnections)
         );
         // Globally: four authenticating at most.
-        assert_eq!(
-            table.attempt(ip("192.0.2.2"), true, false, 5),
-            Attempt::Accept
-        );
-        assert_eq!(
-            table.attempt(ip("192.0.2.2"), true, false, 5),
-            Attempt::Accept
-        );
-        assert_eq!(
-            table.attempt(ip("192.0.2.3"), true, false, 5),
-            Attempt::Accept
-        );
+        assert_eq!(table.attempt(ip("192.0.2.2"), true, 5), Attempt::Accept);
+        assert_eq!(table.attempt(ip("192.0.2.2"), true, 5), Attempt::Accept);
+        assert_eq!(table.attempt(ip("192.0.2.3"), true, 5), Attempt::Accept);
         assert_eq!(table.unauthenticated(), 4);
         assert_eq!(
-            table.attempt(ip("192.0.2.4"), true, false, 5),
+            table.attempt(ip("192.0.2.4"), true, 5),
             Attempt::Refuse(RefuseReason::GlobalUnauthenticated)
         );
     }
@@ -584,32 +543,17 @@ mod tests {
     #[test]
     fn unvalidated_addresses_get_a_retry_under_load() {
         let mut table = table();
-        assert_eq!(
-            table.attempt(ip("192.0.2.1"), false, false, 0),
-            Attempt::Accept
-        );
-        assert_eq!(
-            table.attempt(ip("192.0.2.2"), false, false, 0),
-            Attempt::Accept
-        );
+        assert_eq!(table.attempt(ip("192.0.2.1"), false, 0), Attempt::Accept);
+        assert_eq!(table.attempt(ip("192.0.2.2"), false, 0), Attempt::Accept);
         // Half the global cap is authenticating: under load.
-        assert_eq!(
-            table.attempt(ip("192.0.2.3"), false, false, 0),
-            Attempt::Retry
-        );
-        assert_eq!(
-            table.attempt(ip("192.0.2.3"), true, false, 0),
-            Attempt::Accept
-        );
+        assert_eq!(table.attempt(ip("192.0.2.3"), false, 0), Attempt::Retry);
+        assert_eq!(table.attempt(ip("192.0.2.3"), true, 0), Attempt::Accept);
 
         let mut always = AddressTable::new(NetLimits {
             always_retry: true,
             ..NetLimits::default()
         });
-        assert_eq!(
-            always.attempt(ip("192.0.2.1"), false, false, 0),
-            Attempt::Retry
-        );
+        assert_eq!(always.attempt(ip("192.0.2.1"), false, 0), Attempt::Retry);
     }
 
     #[test]
@@ -618,22 +562,22 @@ mod tests {
         let a = ip("198.51.100.7");
         let mut now = 0;
         for expected in [1, 2, 4, 8, 16, 32, 60, 60] {
-            assert_eq!(table.attempt(a, true, false, now), Attempt::Accept);
+            assert_eq!(table.attempt(a, true, now), Attempt::Accept);
             table.handshake_ended(a, false, true, now);
             assert_eq!(
-                table.attempt(a, true, false, now + expected * S - 1),
+                table.attempt(a, true, now + expected * S - 1),
                 Attempt::Refuse(RefuseReason::Backoff)
             );
             now += expected * S;
         }
         // A success clears the delay.
-        assert_eq!(table.attempt(a, true, false, now), Attempt::Accept);
+        assert_eq!(table.attempt(a, true, now), Attempt::Accept);
         table.handshake_ended(a, true, false, now);
         table.connection_closed(a, now);
-        assert_eq!(table.attempt(a, true, false, now), Attempt::Accept);
+        assert_eq!(table.attempt(a, true, now), Attempt::Accept);
         table.handshake_ended(a, false, false, now);
         // A deadline is no failed authentication.
-        assert_eq!(table.attempt(a, true, false, now), Attempt::Accept);
+        assert_eq!(table.attempt(a, true, now), Attempt::Accept);
     }
 
     const PASSWORD: CredentialKind = CredentialKind::Password;
@@ -699,24 +643,18 @@ mod tests {
         let mut table = table();
         for (n, address) in ["192.0.2.1", "192.0.2.2", "192.0.2.3"].iter().enumerate() {
             let now = i64::try_from(n).unwrap_or(0);
-            assert_eq!(
-                table.attempt(ip(address), true, false, now),
-                Attempt::Accept
-            );
+            assert_eq!(table.attempt(ip(address), true, now), Attempt::Accept);
         }
         // Full of live entries: refused, and bounded.
         table.handshake_ended(ip("192.0.2.3"), true, false, 3);
         assert_eq!(
-            table.attempt(ip("192.0.2.9"), true, false, 4),
+            table.attempt(ip("192.0.2.9"), true, 4),
             Attempt::Refuse(RefuseReason::TableFull)
         );
         assert_eq!(table.len(), 3);
         // The first one leaves: its entry can be forgotten.
         table.handshake_ended(ip("192.0.2.1"), false, false, 5);
-        assert_eq!(
-            table.attempt(ip("192.0.2.9"), true, false, 6),
-            Attempt::Accept
-        );
+        assert_eq!(table.attempt(ip("192.0.2.9"), true, 6), Attempt::Accept);
         assert_eq!(table.len(), 3);
     }
 }

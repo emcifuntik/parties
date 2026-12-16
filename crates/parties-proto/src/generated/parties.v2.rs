@@ -355,39 +355,20 @@ pub struct TypingStarted {
     #[prost(uint64, tag = "2")]
     pub user_id: u64,
 }
-/// A range of network addresses: an address and how many of its leading bits
-/// count.
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct AddressRange {
-    /// 4 bytes for IPv4, 16 bytes for IPv6, in network byte order. The bits
-    /// after the prefix are zero.
-    #[prost(bytes = "bytes", tag = "1")]
-    pub address: ::prost::bytes::Bytes,
-    /// At most 32 for IPv4 and 128 for IPv6; that many for a single address.
-    #[prost(uint32, tag = "2")]
-    pub prefix_len: u32,
-}
 /// A ban (docs/rust-rewrite/04-connection-security.md section 6.3): it names
-/// a member, an address range, or both.
+/// a member, by the keys of their account, and nothing else.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Ban {
     /// Time-sortable, so it also says when the ban was made.
     #[prost(uint64, tag = "1")]
     pub id: u64,
-    /// The banned member; 0 for a ban of an address range alone.
+    /// The banned member.
     #[prost(uint64, tag = "2")]
     pub user_id: u64,
     /// The name the member had when they were banned: they are no longer in
     /// the member directory.
     #[prost(string, tag = "3")]
     pub display_name: ::prost::alloc::string::String,
-    /// The address range a moderator named, if one did.
-    #[prost(message, optional, tag = "4")]
-    pub address_range: ::core::option::Option<AddressRange>,
-    /// The address the member connected from is banned too. The address itself
-    /// is not shown to moderators.
-    #[prost(bool, tag = "5")]
-    pub with_address: bool,
     /// Who made the ban.
     #[prost(uint64, tag = "6")]
     pub actor_id: u64,
@@ -405,27 +386,18 @@ pub struct KickMember {
     #[prost(uint64, tag = "1")]
     pub user_id: u64,
 }
-/// Bans a member, an address range, or both. A banned member is removed and
-/// their sessions are closed with `BANNED`. Needs `BanMembers`.
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+/// Bans a member. A banned member is removed and their sessions are closed
+/// with `BANNED`; every key of their account is refused from then on, and the
+/// join codes they made that are still unused are revoked. Needs
+/// `BanMembers`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct BanMember {
-    /// The member to ban; 0 to ban an address range alone.
+    /// The member to ban.
     #[prost(uint64, tag = "1")]
     pub user_id: u64,
-    /// An address range to ban.
-    #[prost(message, optional, tag = "2")]
-    pub address_range: ::core::option::Option<AddressRange>,
-    /// Also bans the address the member last connected from; for IPv6, its
-    /// /64.
-    #[prost(bool, tag = "3")]
-    pub with_address: bool,
     /// How long the ban lasts; 0 for a ban that does not end.
     #[prost(uint32, tag = "4")]
     pub duration_seconds: u32,
-    /// Also revokes the join codes of the member that are still unused
-    /// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 5.3).
-    #[prost(bool, tag = "5")]
-    pub revoke_join_codes: bool,
 }
 /// Result of `BanMember`.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -3408,7 +3380,7 @@ pub enum AuthRefusalReason {
     JoinRequired = 2,
     /// The request to join waits for a moderator.
     PendingApproval = 3,
-    /// The identity or its address is banned.
+    /// The identity is banned.
     Banned = 4,
     /// The server has no free session.
     ServerFull = 5,

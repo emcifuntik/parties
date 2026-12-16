@@ -17,8 +17,8 @@ path = "src/main.rs"
 [dependencies]
 # The server: storage, the world and the network part.
 parties-server = { path = "../../crates/parties-server" }
-# The server's identity key, the owner key of the configuration, the join
-# link printed at the first start.
+# The server's identity key (kept in the database), the owner key of the
+# configuration, the join link printed at the first start.
 parties-identity = { path = "../../crates/parties-identity" }
 # The transport's configuration of the server endpoint.
 parties-transport = { path = "../../crates/parties-transport" }
@@ -33,10 +33,8 @@ tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std", "ansi", "json"] }
 # The runtime of the network part, Ctrl-C, and the metrics listener (MIT).
 tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "signal", "time"] }
-# Random bytes from the operating system for a new identity key (MIT OR
+# Wipes the text of a join code that makes an owner after use (MIT OR
 # Apache-2.0).
-getrandom = { version = "0.4", default-features = false }
-# Wipes the seed of the identity key after it is read (MIT OR Apache-2.0).
 zeroize = { version = "1", default-features = false }
 # Typed errors.
 thiserror = { version = "2", default-features = false, features = ["std"] }
@@ -48,7 +46,4 @@ tokio = { version = "1.44", default-features = false, features = ["sync"] }
 # The test of `partiesctl --local` against this executable reads what
 # `partiesctl --json` prints (MIT OR Apache-2.0).
 serde_json = { version = "1", default-features = false, features = ["std"] }
-# The import test builds a 1.x database the way the C++ server does.
-rusqlite = { version = "0.42", default-features = false, features = ["bundled"] }
-# The hash of a downloaded file.
-sha2 = { version = "0.11", default-features = false }
+

@@ -7,7 +7,6 @@
 // with it. A debug build keeps the console, for `--help` and for panics.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
@@ -174,22 +173,11 @@ fn run(options: Options) -> Result<(), String> {
         sounds: options.audio == AudioArg::System,
         notifications: !options.no_notifications,
         may_register,
-        executable: executable.clone(),
+        executable,
     });
-    let default_root = paths::default_root(|name| std::env::var_os(name));
     let setup = Setup {
-        // A 1.x database is looked for only by the installed client: a
-        // trial with its own data directory does not copy the user's
-        // identity into it.
-        v1_candidates: match (&default_root, data.is_default()) {
-            (Some(root), true) => paths::v1_candidates(
-                executable.as_deref().and_then(std::path::Path::parent),
-                std::env::current_dir().ok().as_deref(),
-                root,
-            ),
-            _ => Vec::<PathBuf>::new(),
-        },
         data,
+
         keystore: match options.keystore {
             KeystoreArg::Os => KeystoreChoice::Os,
             KeystoreArg::File => KeystoreChoice::File,

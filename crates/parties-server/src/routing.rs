@@ -20,20 +20,13 @@
 //! A timed-out member holds none of these permissions, so nothing of theirs
 //! is forwarded. "Deafened" is self-deafened or server-deafened. The owner
 //! is never among the recipients of their own track.
-//!
-//! [`AddressBans`] is the same idea for the accept loop: the address bans
-//! as an immutable value, so that a banned address is known before any
-//! state exists for it.
 
-use core::net::IpAddr;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use parties_perm::{ChannelId, Timestamp, UserId};
+use parties_perm::{ChannelId, UserId};
 use parties_proto::ids::{SessionId, TrackId};
 use parties_proto::v2;
-
-use crate::model::{IpRange, address_can_be_banned};
 
 /// What a track carries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -214,116 +207,9 @@ impl RoutingTable {
     }
 }
 
-/// The address bans in force, as an immutable value for the accept loop
-/// (`docs/rust-rewrite/06-server-design.md` section 3).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct AddressBans {
-    /// Each banned range with the instant its ban ends, `None` for never.
-    ranges: Vec<(IpRange, Option<Timestamp>)>,
-}
-
-impl AddressBans {
-    pub(crate) const fn new(ranges: Vec<(IpRange, Option<Timestamp>)>) -> Self {
-        Self { ranges }
-    }
-
-    /// Whether `address` is banned at `now`. `Some` holds the instant the
-    /// ban ends, `None` inside for a ban that does not end; when several
-    /// bans cover the address, the one that lasts longest is reported. A
-    /// loopback address is never banned
-    /// ([`crate::model::address_can_be_banned`]).
-    #[must_use]
-    pub fn banned(&self, address: IpAddr, now: Timestamp) -> Option<Option<Timestamp>> {
-        if !address_can_be_banned(address) {
-            return None;
-        }
-        let mut found: Option<Option<Timestamp>> = None;
-        for (range, expires_at) in &self.ranges {
-            let active = expires_at.is_none_or(|until| now < until);
-            if !active || !range.contains(address) {
-                continue;
-            }
-            found = Some(match (found, *expires_at) {
-                (Some(Some(known)), Some(until)) => Some(known.max(until)),
-                (Some(None), _) | (_, None) => None,
-                (None, Some(until)) => Some(until),
-            });
-        }
-        found
-    }
-
-    /// How many ranges are banned.
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.ranges.len()
-    }
-
-    /// Whether no range is banned.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.ranges.is_empty()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_longest_ban_that_covers_an_address_is_reported() {
-        let range = |text: &str, prefix| {
-            IpRange::new(text.parse().expect("address"), prefix).expect("range")
-        };
-        let bans = AddressBans::new(vec![
-            (range("192.0.2.0", 24), Some(Timestamp(100))),
-            (range("192.0.2.7", 32), Some(Timestamp(500))),
-            (range("198.51.100.0", 24), None),
-        ]);
-        let address = |text: &str| text.parse::<IpAddr>().expect("address");
-        assert_eq!(
-            bans.banned(address("192.0.2.7"), Timestamp(50)),
-            Some(Some(Timestamp(500)))
-        );
-        assert_eq!(
-            bans.banned(address("192.0.2.8"), Timestamp(50)),
-            Some(Some(Timestamp(100)))
-        );
-        assert_eq!(bans.banned(address("192.0.2.8"), Timestamp(100)), None);
-        assert_eq!(
-            bans.banned(address("198.51.100.9"), Timestamp(u64::MAX)),
-            Some(None)
-        );
-        assert_eq!(bans.banned(address("203.0.113.1"), Timestamp(0)), None);
-    }
-
-    #[test]
-    fn a_loopback_address_is_never_banned() {
-        let range = |text: &str, prefix| {
-            IpRange::new(text.parse().expect("address"), prefix).expect("range")
-        };
-        // Whatever is in the table: ranges that hold the loopback
-        // addresses, and the ranges of everything, which a database of
-        // before the least prefix may still hold.
-        let bans = AddressBans::new(vec![
-            (range("127.0.0.0", 16), None),
-            (range("0.0.0.0", 0), None),
-            (range("::", 0), None),
-            (range("::1", 128), None),
-        ]);
-        let address = |text: &str| text.parse::<IpAddr>().expect("address");
-        for loopback in ["127.0.0.1", "127.0.200.9", "::1", "::ffff:127.0.0.1"] {
-            assert_eq!(
-                bans.banned(address(loopback), Timestamp(0)),
-                None,
-                "{loopback}"
-            );
-        }
-        assert_eq!(bans.banned(address("192.0.2.1"), Timestamp(0)), Some(None));
-        assert_eq!(
-            bans.banned(address("2001:db8::1"), Timestamp(0)),
-            Some(None)
-        );
-    }
 
     #[test]
     fn tables_that_differ_only_in_their_epoch_route_the_same_way() {

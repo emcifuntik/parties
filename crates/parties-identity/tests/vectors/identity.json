@@ -1,5 +1,5 @@
 {
-  "about": "Keys, fingerprints and key derivations of parties-identity, computed by generate.py with hashlib and OpenSSL, independently of the Rust code. Binary values are hex. 'keys': Ed25519 seed to public key, its text form (unpadded base64url), its fingerprint (colon-separated SHA-256, as the C++ public_key_fingerprint) and the six words of a server identity (first 66 bits of the fingerprint as BIP-39 words). 'v1': the C++ derive_keypair, seed = SHA-256(phrase bytes exactly as given). 'v2': BIP-39 phrase of the entropy, bip39_seed = PBKDF2-HMAC-SHA512(phrase, 'mnemonic', 2048, 64), seed = HKDF-SHA256(no salt, bip39_seed, 'parties/phrase/identity/v2', 32). 'passkey': entropy = HKDF-SHA256(no salt, prf_output, 'parties/passkey/identity/v1', 16), then as v2.",
+  "about": "Keys, fingerprints and key derivations of parties-identity, computed by generate.py with hashlib and OpenSSL, independently of the Rust code. Binary values are hex. 'keys': Ed25519 seed to public key, its text form (unpadded base64url), its fingerprint (colon-separated SHA-256, as the C++ public_key_fingerprint) and the six words of a server identity (first 66 bits of the fingerprint as BIP-39 words). 'v2': BIP-39 phrase of the entropy, bip39_seed = PBKDF2-HMAC-SHA512(phrase, 'mnemonic', 2048, 64), seed = HKDF-SHA256(no salt, bip39_seed, 'parties/phrase/identity/v2', 32). 'passkey': entropy = HKDF-SHA256(no salt, prf_output, 'parties/passkey/identity/v1', 16), then as v2.",
   "keys": [
     {
       "seed": "0707070707070707070707070707070707070707070707070707070707070707",
@@ -35,92 +35,6 @@
       "public_key_text": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg",
       "fingerprint": "56:47:5a:a7:54:63:47:4c:02:85:df:5d:bf:2b:ca:b7:3d:a6:51:35:88:39:e9:b7:74:81:b2:ea:b1:07:70:8c",
       "six_words": "film depart prefer potato crucial plastic"
-    }
-  ],
-  "v1": [
-    {
-      "name": "integration test client A",
-      "phrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
-      "seed": "c557eec878dfd852ba3f88087c4f350f09c55537ab5e549c3cd14320ec3cef38",
-      "public_key": "93a5f261984931e0df5c7434b16d468efb1953098d3cad4fa1506b9e052e7fc7",
-      "fingerprint": "6f:d1:45:bc:c8:f8:07:1a:72:39:61:9b:6a:1a:68:cb:8c:8b:2d:ea:2b:48:85:fb:c8:dd:c7:ff:f1:63:f2:c9"
-    },
-    {
-      "name": "integration test client B",
-      "phrase": "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong",
-      "seed": "3c0949435a7e4277fac2fbe27975cdd9f5b5abf94d282112eaf4cebbb8560984",
-      "public_key": "63f4a4b1157837943e897b63bc8f8d5182f015d9f85c9dbc8d4959bf84e84469",
-      "fingerprint": "b4:50:d7:0f:1c:7a:8b:24:1d:92:d1:4d:86:ee:86:31:0e:eb:24:38:50:12:91:78:fc:81:fc:2a:db:f7:2f:39"
-    },
-    {
-      "name": "integration test client C",
-      "phrase": "letter advice cage absurd amount doctor acoustic avoid letter advice cage above",
-      "seed": "3a64bcd9cea43c0aba67ba0bf2ddff8137a492bccbc672107fcbf7381086f698",
-      "public_key": "fceb249bc084fa3ed6fa068d66115acf5a0a1eb6da6440374799cde713bedba2",
-      "fingerprint": "cf:d8:93:b0:71:ac:0a:2d:63:df:e0:1b:9a:ef:3f:aa:c6:b3:bf:9a:92:61:6d:8f:b2:49:df:f7:a5:47:2a:6f"
-    },
-    {
-      "name": "no valid BIP-39 checksum",
-      "phrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon",
-      "seed": "2e62ad983d635d0b1727e265ecd060b43818edaef8fdd7bc5caaa7cfaacd400b",
-      "public_key": "dcc424e6b8d67917c7ee3067e96abab4c1454bc5d0d86d6cb3b0bfad111cc848",
-      "fingerprint": "01:e2:78:69:fd:35:46:4d:9e:9d:6d:c0:53:6a:0d:3e:c9:3d:d4:4c:a3:cb:0e:86:b9:56:53:d3:da:13:ba:a3"
-    },
-    {
-      "name": "mixed words",
-      "phrase": "ozone drill grab fiber curtain grace pudding thank cruise elder eight zoo",
-      "seed": "5f560ef37bb8b352936f738540179e416097924e8e4001aec2f96aeefbabf51c",
-      "public_key": "c47261cb80b0912f5f4104e7ebd8ea108ee14f3d0036a995edbdecc54d647eda",
-      "fingerprint": "74:bf:f3:d6:7a:7c:13:85:c0:05:30:43:3f:d0:7f:1c:a3:6c:0d:25:e1:6d:6c:66:3a:f1:4c:14:35:30:9e:7b"
-    },
-    {
-      "name": "trailing space",
-      "phrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about ",
-      "seed": "72a7d75b8cff427e57500e11bd3e4ae48e2c56eaf9a32a201bb8d46002e16fae",
-      "public_key": "6f1c30646fe4be41d0b2fbe24709403c1b65999eb83338e97f8cdc14d04fda6c",
-      "fingerprint": "8f:33:ba:02:83:e8:bc:4f:87:e4:24:c7:d2:af:29:23:6b:3b:5c:5f:c9:fe:a2:29:67:8a:7b:2f:36:dd:6b:20"
-    },
-    {
-      "name": "leading space",
-      "phrase": " abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
-      "seed": "863ef32da47822bdd50f48f340d713a471a6467cff84e8b2f71db136e8d92af1",
-      "public_key": "974263c53cb49a81713790c9086f3a8f89ddf0590c7a2b4b734c40a21a71bc2f",
-      "fingerprint": "93:16:cd:f2:a3:13:fc:9d:48:61:88:fc:c5:5a:54:e8:3d:bd:ae:40:90:b8:c1:f3:6c:36:9b:a8:de:14:19:e6"
-    },
-    {
-      "name": "two spaces after the first word",
-      "phrase": "abandon  abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
-      "seed": "b625528ad316f66a93873e3033c84f13d56c2840657bb51d930028d852042358",
-      "public_key": "19f75bd1bac3054cdd7b123b0aaf886178ffb33605d61f2f66b10655d3ed9d80",
-      "fingerprint": "f8:0d:de:7f:fa:d2:d1:e6:20:c6:55:41:bf:bf:7b:51:ba:89:1c:a4:3e:ea:e5:5f:3e:f1:81:9a:0a:6c:90:e6"
-    },
-    {
-      "name": "tab after the first word",
-      "phrase": "abandon\tabandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
-      "seed": "15740cc67aad5a9f03edcd531d11a042793f629957773b8fdb3c34a8652936e6",
-      "public_key": "5bd813f0ca5d36b06fdf08577ae5e378f321ea56fee7497c4a45567a71d89d69",
-      "fingerprint": "b0:1d:e3:d9:4a:e9:21:73:1b:ef:a8:af:cf:17:88:05:97:18:f0:29:2a:aa:80:4d:dc:b7:4d:08:e0:a2:b8:fe"
-    },
-    {
-      "name": "trailing line feed",
-      "phrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about\n",
-      "seed": "98f38c1ffefdca4891e5ccdc5ed44af57fb23f9dbb7b41ed6385d891943f00d9",
-      "public_key": "f7b1e63fdda51423286b58134e6e88aa7e63939c4bda02090f6695f3e9179084",
-      "fingerprint": "af:74:5e:e0:60:98:f9:54:4d:93:a4:01:6f:cc:f5:95:52:ee:5e:35:0f:b1:17:90:16:4b:7f:2c:8f:a3:73:b7"
-    },
-    {
-      "name": "trailing carriage return and line feed",
-      "phrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about\r\n",
-      "seed": "ffe76196ef817ca34237aef219614848260857c1c8c7d86c86938f9d7b283884",
-      "public_key": "7439d26348e1704c47e99e63bf9b5183ef52f5f3bd984df04d4a3fd523310cd2",
-      "fingerprint": "5d:49:72:7f:20:cd:83:9d:d7:68:02:cb:f9:df:1b:47:61:ba:e2:c2:21:14:31:87:03:46:a3:38:16:05:28:0b"
-    },
-    {
-      "name": "vertical tab and form feed",
-      "phrase": "abandon\u000babandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about\f",
-      "seed": "4b5950ed85cb34a4c2fe49d2b2a45e66462870c1a09b4d59662cd102f2d4c354",
-      "public_key": "82a7c4688ab9da8a805db5a425079a05e553bac5953687eb708b675d2bb6ca1e",
-      "fingerprint": "2f:a4:95:56:ea:af:55:cd:58:60:ae:0c:37:56:bd:71:fc:67:13:ee:f0:af:52:ba:66:0e:f3:73:ff:e1:8a:3a"
     }
   ],
   "v2": [

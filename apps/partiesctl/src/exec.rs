@@ -23,8 +23,8 @@ use parties_proto::bytes::Bytes;
 use parties_proto::v2;
 
 use crate::command::{
-    AddressRange, AuditQuery, ChannelEdit, Command, NewBan, NewChannel, NewRole, OverwriteTarget,
-    PermissionEdit, RoleEdit, RoleRef,
+    AuditQuery, ChannelEdit, Command, NewBan, NewChannel, NewRole, OverwriteTarget, PermissionEdit,
+    RoleEdit, RoleRef,
 };
 use crate::connect;
 use crate::error::CtlError;
@@ -139,17 +139,6 @@ fn limits_of(base: Option<v2::RoleLimits>, edits: &[(LimitName, u32)]) -> v2::Ro
         limit.set_role(&mut limits, *value);
     }
     limits
-}
-
-fn wire_range(range: AddressRange) -> v2::AddressRange {
-    let address = match range.address {
-        core::net::IpAddr::V4(address) => Bytes::copy_from_slice(&address.octets()),
-        core::net::IpAddr::V6(address) => Bytes::copy_from_slice(&address.octets()),
-    };
-    v2::AddressRange {
-        address,
-        prefix_len: u32::from(range.prefix_len),
-    }
 }
 
 fn status(state: &SessionState) -> Status {
@@ -832,19 +821,10 @@ impl Run<'_> {
                 self.ask(v2::KickMember { user_id: *id }).await?;
                 Output::Done
             }
-            Command::Ban(NewBan {
-                member,
-                range,
-                duration,
-                with_address,
-                revoke_join_codes,
-            }) => Output::Ban(Box::new(
+            Command::Ban(NewBan { member, duration }) => Output::Ban(Box::new(
                 self.ask(v2::BanMember {
                     user_id: *member,
-                    address_range: range.map(wire_range),
-                    with_address: *with_address,
                     duration_seconds: *duration,
-                    revoke_join_codes: *revoke_join_codes,
                 })
                 .await?,
             )),
@@ -958,8 +938,6 @@ impl Run<'_> {
 
 #[cfg(test)]
 mod tests {
-    use core::net::IpAddr;
-
     use super::*;
 
     #[test]
@@ -995,22 +973,6 @@ mod tests {
         assert_eq!(limits.max_upload_size, 50);
         assert_eq!(limits.max_video_height, 1080);
         assert_eq!(caps_of(None, &[]), v2::LimitCaps::default());
-    }
-
-    #[test]
-    fn an_address_range_travels_in_network_byte_order() {
-        let v4 = wire_range(AddressRange {
-            address: "203.0.113.0".parse::<IpAddr>().expect("v4"),
-            prefix_len: 24,
-        });
-        assert_eq!(&v4.address[..], [203, 0, 113, 0]);
-        assert_eq!(v4.prefix_len, 24);
-        let v6 = wire_range(AddressRange {
-            address: "2001:db8::".parse::<IpAddr>().expect("v6"),
-            prefix_len: 32,
-        });
-        assert_eq!(v6.address.len(), 16);
-        assert_eq!(&v6.address[..4], [0x20, 0x01, 0x0d, 0xb8]);
     }
 
     #[test]

@@ -995,9 +995,13 @@ impl ChatServer {
 
     /// A join link to the server.
     pub fn link(&self) -> JoinLink {
-        format!("parties://{}#k={}", self.address, self.key)
-            .parse()
-            .expect("a join link")
+        format!(
+            "parties://{}#h={}",
+            self.address,
+            parties_identity::KeyHash::of(&self.key)
+        )
+        .parse()
+        .expect("a join link")
     }
 
     /// Changes how the server misbehaves and where it stops.

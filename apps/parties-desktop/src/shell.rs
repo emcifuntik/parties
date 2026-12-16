@@ -12,17 +12,15 @@
 //!
 //! 1. The data directory is made; the keystore and the client database are
 //!    opened (a new database is created, with its migrations).
-//! 2. On a first run, a database of the 1.x client is imported if one is
-//!    found ([`first_run_import`]).
-//! 3. The engine is made on the platform services
+//! 2. The engine is made on the platform services
 //!    ([`crate::platform::DesktopPlatform`]), and `parties_ui::live` is
 //!    started on it. The shell gives it the clipboard, the time zone, the
 //!    words of the updater, an observer of the user's commands, and the
 //!    way to make the window fill its screen for a stream.
-//! 4. The shortcuts stored in the database are shown on the Hotkeys page
+//! 3. The shortcuts stored in the database are shown on the Hotkeys page
 //!    and registered; the autostart entry and the link handler are brought
 //!    in line, where this client may touch them.
-//! 5. A task follows the engine for cues and notifications.
+//! 4. A task follows the engine for cues and notifications.
 //!
 //! # Threads
 //!
@@ -50,7 +48,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::Read as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, Weak};
 use std::time::Duration;
@@ -59,8 +57,7 @@ use parties_core::{
     AudioControl, Engine, EngineConfig, EngineError, PlatformServices, StateReader,
 };
 use parties_store::settings::{HotkeyAction, HotkeyBinding, HotkeySettings, InputMode};
-use parties_store::v1::{self, ImportError, ImportReport, Outcome};
-use parties_store::{Keystore, KeystoreError, Store, StoreError, Timestamp, Window, WindowState};
+use parties_store::{KeystoreError, Store, StoreError, Window, WindowState};
 use parties_ui::live::{FileRequest, LiveCore, LiveError, LiveOptions};
 use parties_ui::model::{self, AppSwitch, KeyDialog, Onboarding, RestoreMethod, StreamSource};
 use parties_ui::{Command, ShellModel};
@@ -122,8 +119,6 @@ pub struct Setup {
     /// pictures kept on disk, they go to the data directory
     /// ([`DataDir::picture_cache`]).
     pub engine: EngineConfig,
-    /// Where a database of the 1.x client is looked for on a first run.
-    pub v1_candidates: Vec<PathBuf>,
 }
 
 /// Why the client could not start.
@@ -150,53 +145,6 @@ pub enum StartError {
     /// The thread that reads the keys could not be started.
     #[error("the shortcuts could not be started: {0}")]
     Hotkeys(#[source] std::io::Error),
-}
-
-/// Imports the database of a 1.x client on a first run: when this
-/// database never saw an import, has no identity and no party, and one of
-/// `candidates` is a 1.x database. The first one that is, is imported;
-/// the report says what was and was not carried over.
-///
-/// The 1.x file is left as it is (`parties_store::v1`).
-///
-/// # Errors
-///
-/// [`StoreError`] when this database cannot be read or written, or the
-/// keystore refuses the key; nothing is imported then.
-pub fn first_run_import(
-    store: &mut Store,
-    keystore: &dyn Keystore,
-    candidates: &[PathBuf],
-    now: Timestamp,
-) -> Result<Option<ImportReport>, StoreError> {
-    let first_run = store.v1_import_time()?.is_none()
-        && store.identity()?.is_none()
-        && store.parties()?.is_empty();
-    if !first_run {
-        return Ok(None);
-    }
-    for path in candidates.iter().filter(|path| path.is_file()) {
-        match v1::read(path) {
-            Ok(import) => {
-                let report = import.apply(store, keystore, now)?;
-                let count = |outcome| report.with_outcome(outcome).count();
-                // Counts only: the lines of the report name servers.
-                tracing::info!(
-                    carried = count(Outcome::Carried),
-                    changed = count(Outcome::Changed),
-                    dropped = count(Outcome::Dropped),
-                    remains = count(Outcome::Remains),
-                    "the database of a 1.x client was imported"
-                );
-                return Ok(Some(report));
-            }
-            Err(ImportError::NotV1) => {}
-            Err(ImportError::Database(error)) => {
-                tracing::warn!(%error, "a 1.x database could not be read");
-            }
-        }
-    }
-    Ok(None)
 }
 
 /// A job for the window's thread.
@@ -789,8 +737,8 @@ fn read_phrase_file(path: &Path) -> Option<Zeroizing<String>> {
     let text = core::str::from_utf8(&bytes).ok()?;
     let words: Vec<&str> = text.split_whitespace().collect();
     let phrase = Zeroizing::new(words.join(" "));
-    parties_identity::import_phrase(&phrase)
-        .is_ok_and(|candidates| !candidates.is_empty())
+    parties_identity::PhraseV2::parse(&phrase)
+        .is_ok()
         .then_some(phrase)
 }
 
@@ -914,16 +862,13 @@ impl Shell {
         setup.data.create().map_err(StartError::DataDir)?;
         let keystore = setup.keystore.open(&setup.data.keystore())?;
 
-        // The database: opened, a 1.x one imported on a first run, and
-        // what the shell needs of it read. On the blocking pool.
+        // The database: opened, and what the shell needs of it read. On the
+        // blocking pool.
         let opened = {
             let path = setup.data.database();
-            let keystore = Arc::clone(&keystore);
-            let candidates = setup.v1_candidates.clone();
             runtime
                 .spawn_blocking(move || -> Result<_, StoreError> {
-                    let mut store = Store::open(path)?;
-                    first_run_import(&mut store, &*keystore, &candidates, Timestamp::now())?;
+                    let store = Store::open(path)?;
                     let settings = store.settings()?;
                     let place = store.window_state(Window::Main)?;
                     Ok((store, settings, place))

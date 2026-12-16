@@ -61,7 +61,7 @@
 > every request of the schema, the network part around it (connections,
 > voice and video forwarding with the role limits a forwarding server can
 > hold, file transfers, the signed server query, the limits a hostile
-> client meets), and the importer of 1.x data; `apps/parties-serverd` is
+> client meets); `apps/parties-serverd` is
 > its executable with configuration, the data directory, the first run,
 > backups, metrics and the ownership commands; `apps/partiesctl` manages
 > a server from a terminal over the same connection a client uses, with
@@ -72,7 +72,7 @@
 > data directory while it runs),
 > `parties-store` (what the client keeps
 > between runs: the client database, the keystore for identity keys, the
-> import from 1.x) and `parties-ui` (the Glass window: a party with its
+> settings) and `parties-ui` (the Glass window: a party with its
 > voice room, its chat, its menu and its settings, Home, Settings, the join
 > flow and the first run; on fixture data, or fed by the engine through its
 > module `live`: Home with what the saved parties answer to the server
@@ -132,7 +132,7 @@ how to get from one to the other.
 | 07 | [Server management](07-server-management.md) | Ownership claim, admin surface in the client, `partiesctl` |
 | 08 | [Client design](08-client-design.md) | Core, audio, video, UI toolkit choice, platform shells |
 | 09 | [Feature parity](09-feature-parity.md) | Discord and TeamSpeak comparison with a recommended launch scope |
-| 10 | [Migration plan](10-migration-plan.md) | Phases, exit criteria, porting map, risks, cutover |
+| 10 | [Migration plan](10-migration-plan.md) | Phases, exit criteria, porting map, risks, cutover; there is no data migration (D-37) |
 | 11 | [Quality and release](11-quality-and-release.md) | Tests, supply chain, signing, updates |
 | 12 | [Decisions](12-decisions.md) | Decision log and the questions that need the owner's answer |
 | 13 | [Members, profiles, join codes, hardware keys, passkeys](13-profiles-access-and-hardware-keys.md) | Presence, profile pictures, renaming, join codes, YubiKey sign-in and keys kept in a passkey |
@@ -145,7 +145,7 @@ the work, then the topic documents as needed.
 
 | Topic | Proposal |
 |---|---|
-| Strategy | Build in parallel, freeze C++, cut over once; protocol 2.0 breaks compatibility with 1.4 |
+| Strategy | Build in parallel, freeze C++, cut over once; protocol 2.0 breaks compatibility with 1.4, and nothing of 1.x is migrated (decided, D-37) |
 | Transport | `quinn` + `rustls`, confirmed by a spike that must pass the existing network-impairment tests |
 | Protocol | Typed streams, Protocol Buffers for control, fixed headers for media, authentication bound to the TLS session |
 | Trust | Server identity keys pinned through join links; no silent trust on first use |

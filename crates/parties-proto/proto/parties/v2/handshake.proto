@@ -85,11 +85,6 @@ message Authenticate {
   repeated bytes identity_chain = 4;
   // The counter of the identity level's proof of work.
   uint64 identity_level_counter = 5;
-  // The ownership claim token went on 2026-12-16: a server without an owner
-  // prints a join code, and whoever joins with it becomes the owner
-  // (docs/rust-rewrite/12-decisions.md, D-34).
-  reserved 10;
-  reserved "owner_claim_token";
 
   // At most one join credential. A member needs none.
   oneof join_credential {
@@ -147,7 +142,7 @@ enum AuthRefusalReason {
   AUTH_REFUSAL_REASON_JOIN_REQUIRED = 2;
   // The request to join waits for a moderator.
   AUTH_REFUSAL_REASON_PENDING_APPROVAL = 3;
-  // The identity or its address is banned.
+  // The identity is banned.
   AUTH_REFUSAL_REASON_BANNED = 4;
   // The server has no free session.
   AUTH_REFUSAL_REASON_SERVER_FULL = 5;

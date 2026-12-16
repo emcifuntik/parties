@@ -252,9 +252,13 @@ impl TestServer {
     /// A join link to the server, with or without a join code.
     pub fn link(&self, code: Option<&str>) -> JoinLink {
         let code = code.map_or_else(String::new, |code| format!("/j/{code}"));
-        format!("parties://{}{code}#k={}", self.address, self.key)
-            .parse()
-            .expect("a join link")
+        format!(
+            "parties://{}{code}#h={}",
+            self.address,
+            parties_identity::KeyHash::of(&self.key)
+        )
+        .parse()
+        .expect("a join link")
     }
 
     /// Stops the server: every connection closes with `SERVER_SHUTDOWN`,
@@ -610,7 +614,7 @@ impl Client {
                 .expect("the settings are stored");
         }
         let phrase = PhraseV2::from_entropy(&[seed; 16]).expect("a phrase");
-        let secret = IdentitySecret::from_phrase(phrase.into()).expect("a secret");
+        let secret = IdentitySecret::from_phrase(phrase);
         store
             .add_key(
                 &*keystore,

@@ -47,7 +47,7 @@ CREATE TABLE identity_keys (
     -- 1 this device's keystore, 2 a passkey (and this device's keystore
     -- once unlocked here), 3 a hardware key.
     home          INTEGER NOT NULL,
-    -- The derivation of the recovery phrase, 1 or 2; NULL when the key has
+    -- The derivation of the recovery phrase, 2; NULL when the key has
     -- no phrase.
     derivation    INTEGER,
     -- The id of the passkey or of the hardware-key credential.

@@ -28,7 +28,7 @@ suite on every platform it can.
 |---|---|---|
 | Unit | Pure logic: parsers, permission resolution, jitter and reorder buffers, send controller, rate limiters | In each crate |
 | Property | Invariants: permission monotonicity and no-escalation, parser round trips, wrap-safe sequence arithmetic | `proptest` |
-| Golden vectors | Wire encodings, signatures, key derivation (v1 and v2), permission cases | Checked-in files, reusable by non-Rust clients |
+| Golden vectors | Wire encodings, signatures, key derivation, permission cases | Checked-in files, reusable by non-Rust clients |
 | Fuzz | Every byte parser reachable from the network | `cargo-fuzz`, run continuously, corpus checked in |
 | Integration | In-process server with bot clients: handshake, authorization matrix, visibility, moderation, chat, files | `parties-testkit` |
 | Impairment acceptance | Loss, burst loss, delay, jitter, bandwidth caps; voice stays live, video recovers | Ports of `voice_congestion_test` and `video_network_test` |

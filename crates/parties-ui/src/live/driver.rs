@@ -126,7 +126,7 @@ use parties_core::{
     SearchQuery, SessionHandle, SessionId, SessionState, ShareKind as VideoKind, TransferId,
     TrustPrompt, Update, VideoDiagnostics, VideoError, VideoFrames,
 };
-use parties_identity::{PhraseV2, import_phrase};
+use parties_identity::PhraseV2;
 use parties_proto::bytes::Bytes;
 use parties_proto::v2;
 use parties_store::{IdentitySecret, NewKey, Store, StoreError};
@@ -1977,21 +1977,14 @@ impl Shared {
         let stored = self
             .with_rows(move |store, platform| -> Result<Vec<String>, String> {
                 let (phrase, words) = match phrase {
-                    Some(text) => {
-                        // The most likely reading first; the window has no
-                        // way to ask which identity a phrase with two
-                        // readings stands for.
-                        let candidate = import_phrase(&text)
-                            .map_err(text::phrase_error_text)?
-                            .into_iter()
-                            .next()
-                            .ok_or_else(|| text::phrase_error_text(parties_identity::PhraseError::Checksum))?;
-                        (candidate.phrase, Vec::new())
-                    }
+                    Some(text) => (
+                        PhraseV2::parse(&text).map_err(text::phrase_error_text)?,
+                        Vec::new(),
+                    ),
                     None => {
                         let phrase = PhraseV2::generate();
                         let words = phrase.expose().split(' ').map(str::to_owned).collect();
-                        (phrase.into(), words)
+                        (phrase, words)
                     }
                 };
                 let saved = |error: StoreError| text::store_error_text(&error);
@@ -2005,9 +1998,7 @@ impl Shared {
                         other => saved(other),
                     })?;
                 }
-                let secret = IdentitySecret::from_phrase(phrase).map_err(|_| {
-                    "These words do not make a key. Check their order and spelling.".to_owned()
-                })?;
+                let secret = IdentitySecret::from_phrase(phrase);
                 store
                     .add_key(
                         platform.keystore(),

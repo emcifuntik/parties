@@ -9,19 +9,11 @@
 //! client has contacted anyone.
 
 use parties_core::ServerRef;
-use parties_identity::{CodeError, JoinCode, JoinLink, ReadError};
+use parties_identity::{CodeError, JoinLink, ReadError};
 use parties_store::PartyAddress;
 
 use super::effect::{JoinTarget, Lookup};
 use crate::model::JoinHolds;
-
-/// What the dialog says about ten characters that were a join code once.
-pub const SHORT_CODE: &str = "This is the short kind of join code that older versions made. Ask for a new one: a join code now holds the party's address too.";
-
-/// What the dialog says about a join code of the form before this one:
-/// Base32 in groups of five, with the whole key.
-pub const EARLIER_CODE: &str =
-    "This is a join code of the earlier, longer kind, which is no longer read. Ask for a new one.";
 
 /// What the dialog says about a text that does not start as a join code
 /// does.
@@ -40,9 +32,7 @@ pub const NO_LINK: &str = "This is not a complete join link.";
 /// The sentence for a text that is no join code.
 fn code_problem(text: &str, error: CodeError) -> JoinHolds {
     let reason = match error {
-        // Shorter than a code: still being typed, unless it is one of the
-        // codes of before.
-        CodeError::TooShort if JoinCode::parse(text).is_ok() => SHORT_CODE.to_owned(),
+        // Shorter than a code: still being typed.
         CodeError::TooShort => return JoinHolds::Unfinished,
         CodeError::TooLong => "This is longer than a join code.".to_owned(),
         // An address has dots and colons, a join code has neither.
@@ -51,7 +41,6 @@ fn code_problem(text: &str, error: CodeError) -> JoinHolds {
             format!("Character {position} cannot be part of a join code.")
         }
         CodeError::Version => OTHER_START.to_owned(),
-        CodeError::EarlierForm => EARLIER_CODE.to_owned(),
         CodeError::Check => JoinHolds::TYPING_MISTAKE.to_owned(),
         CodeError::Format | CodeError::Host | CodeError::Port => DAMAGED.to_owned(),
     };
@@ -205,28 +194,7 @@ mod tests {
         let other_version = format!("Q{}", &whole[1..]);
         assert_eq!(reason(&other_version), OTHER_START);
         assert!(OTHER_START.contains("newer version of Parties"));
-        // What was a join code once, the code of the form after that one
-        // (in the spellings it was read in), and what was typed into "Add
-        // by address" once. Each has a sentence of its own.
-        assert_eq!(reason("7KQ2M-9X01T"), SHORT_CODE);
-        assert_eq!(reason("7kq2m9x01t"), SHORT_CODE);
-        let earlier = "17000-0G73S-W3SVH-A4YG0-XEMJK-CCFH9-RMGAQ-VTN0Y-RK5V2-ZK5A7-ETQBX-FKVJ9-11XTK-92H3D-4B0KN-W9XT";
-        for spelling in [
-            earlier.to_owned(),
-            earlier.to_ascii_lowercase(),
-            earlier.replace('-', ""),
-            earlier.replace('-', " "),
-        ] {
-            assert_eq!(reason(&spelling), EARLIER_CODE);
-            assert_eq!(lookup(&spelling), None, "and nobody is asked about it");
-            assert_eq!(
-                server_ref(&target(&spelling)).err().as_deref(),
-                Some(EARLIER_CODE)
-            );
-        }
-        assert!(SHORT_CODE.contains("Ask for a new one"));
-        assert!(EARLIER_CODE.contains("Ask for a new one"));
-        assert_ne!(SHORT_CODE, EARLIER_CODE);
+        // An address, typed where a code belongs.
         assert_eq!(reason("night.example.org"), AN_ADDRESS);
         assert_eq!(reason("192.0.2.7:7800"), AN_ADDRESS);
         assert_eq!(reason("[2001:db8::1]:7800"), AN_ADDRESS);
@@ -247,12 +215,7 @@ mod tests {
             "a link without the party's key is none"
         );
         // No sentence repeats the text.
-        for text in [
-            mistyped.as_str(),
-            other_version.as_str(),
-            "7KQ2M-9X01T",
-            earlier,
-        ] {
+        for text in [mistyped.as_str(), other_version.as_str()] {
             assert!(!reason(text).contains(&text[..5]));
         }
     }
@@ -340,7 +303,7 @@ mod tests {
             ("", "Paste a whole join code first."),
             ("F", "Paste a whole join code first."),
             ("night.example.org", AN_ADDRESS),
-            ("7KQ2M-9X01T", SHORT_CODE),
+            ("7KQ2M-9X01T", "Paste a whole join code first."),
             ("parties://night.example.org", NO_LINK),
         ] {
             assert_eq!(server_ref(&target(bad)).err().as_deref(), Some(said));

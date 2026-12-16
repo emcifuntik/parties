@@ -48,9 +48,6 @@ message ClientFrame {
   // `ListSessions` (section 5.4) is not part of the first version.
   reserved 197;
   reserved "list_sessions";
-  // `ClaimOwnership` went on 2026-12-16 (decision D-34).
-  reserved 195;
-  reserved "claim_ownership";
 
   oneof body {
     // Session, 16 to 31.

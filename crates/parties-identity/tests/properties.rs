@@ -12,10 +12,9 @@ use parties_identity::handshake::{
     verify_server_proof, verify_user_auth,
 };
 use parties_identity::{
-    Fingerprint, Host, ImportReading, InvalidSignature, JoinCode, JoinLink, LevelSearch,
-    LinkKeyError, LinkStatement, PhraseV1, PhraseV2, PinCheck, PublicKey, RotationStatement,
-    Signature, SigningKey, SixWords, check_pin, identity_level, import_phrase,
-    search_identity_level, verify_identity_level, wordlist,
+    Fingerprint, Host, InvalidSignature, JoinCode, JoinLink, LevelSearch, LinkKeyError,
+    LinkStatement, PhraseV2, PinCheck, PublicKey, RotationStatement, Signature, SigningKey,
+    SixWords, check_pin, identity_level, search_identity_level, verify_identity_level, wordlist,
 };
 use proptest::collection::vec;
 use proptest::prelude::*;
@@ -37,17 +36,6 @@ fn exporter() -> impl Strategy<Value = Exporter> {
 /// Entropy of one of the five BIP-39 lengths.
 fn entropy() -> impl Strategy<Value = Vec<u8>> {
     select(vec![16usize, 20, 24, 28, 32]).prop_flat_map(|length| vec(any::<u8>(), length))
-}
-
-/// Twelve words of the list, as the C++ client would generate them.
-fn twelve_words() -> impl Strategy<Value = String> {
-    vec(0u16..2048, 12).prop_map(|indices| {
-        indices
-            .into_iter()
-            .map(|index| wordlist::word(index).expect("index below 2048"))
-            .collect::<Vec<_>>()
-            .join(" ")
-    })
 }
 
 fn host() -> impl Strategy<Value = Host> {
@@ -249,49 +237,13 @@ proptest! {
             "(abandon|zoo|about|Zoo|wrong|abuot)( (abandon|zoo|about|wrong)){0,26}",
         ],
     ) {
-        let _ = PhraseV1::parse(&text);
         let _ = PhraseV2::parse(&text);
-        if let Ok(candidates) = import_phrase(&text) {
-            prop_assert!((1..=3).contains(&candidates.len()));
-        }
     }
 }
 
 proptest! {
     // Each case runs PBKDF2 a few times.
     #![proptest_config(config(24))]
-
-    /// What import offers is exactly what the two versions accept, and each
-    /// candidate carries the key its phrase derives.
-    #[test]
-    fn import_agrees_with_both_versions(text in twelve_words(), trailing in "[ \\n]{0,1}") {
-        let typed = format!("{text}{trailing}");
-        let candidates = import_phrase(&typed).expect("twelve words are always importable");
-        let readings: Vec<ImportReading> =
-            candidates.iter().map(|candidate| candidate.reading).collect();
-
-        let mut expected = Vec::new();
-        if PhraseV2::parse(&typed).is_ok() {
-            expected.push(ImportReading::V2);
-        }
-        expected.push(ImportReading::V1);
-        if !trailing.is_empty() {
-            expected.push(ImportReading::V1AsTyped);
-        }
-        prop_assert_eq!(readings, expected);
-
-        for candidate in &candidates {
-            let public = candidate.signing_key.public_key();
-            prop_assert_eq!(candidate.phrase.signing_key().public_key(), public);
-            prop_assert_eq!(candidate.phrase.version(), candidate.reading.version());
-            let direct = match candidate.reading {
-                ImportReading::V2 => PhraseV2::parse(&typed).expect("valid").signing_key(),
-                ImportReading::V1 => PhraseV1::parse(&text).expect("valid").signing_key(),
-                ImportReading::V1AsTyped => PhraseV1::parse(&typed).expect("valid").signing_key(),
-            };
-            prop_assert_eq!(direct.public_key(), public);
-        }
-    }
 
     /// Different entropy, different identity; the same entropy, the same.
     #[test]

@@ -9,10 +9,11 @@
 > server query and the text rules. Of the catalogue only `ListSessions` is not
 > in the schema: the first version leaves it out (D-30). The pass of
 > 2026-12-16 takes the ownership claim out again (D-34): the first join code
-> of a server makes its bearer the owner, `owner_claim_token` (10) and
-> `ClaimOwnership` (195) are reserved numbers, and a join code that a server
+> of a server makes its bearer the owner, and a join code that a server
 > hands out is the whole code of
-> [13](13-profiles-access-and-hardware-keys.md) section 5.
+> [13](13-profiles-access-and-hardware-keys.md) section 5. Nothing was
+> released before 2.0.0, so the numbers of what development removed are not
+> reserved (D-37); the pass of that day also took the address out of bans.
 
 Protocol 2.0 is a clean break from 1.4. It keeps what works (one QUIC
 connection, voice in datagrams, one unidirectional stream per video frame,
@@ -152,15 +153,6 @@ sent):
 | `join_code` (8) | The secret of a join code: the ten symbols the code holds beside the address, not the code ([13](13-profiles-access-and-hardware-keys.md) section 5). The address and the key hash of the code stay with the client, which used them to get here | Redeems the code. On a server without an owner, the secret of the first join code, which the server prints at its start ([07](07-server-management.md) section 2), admits its bearer once, whatever the join policy, and makes them the owner. A secret that is wrong, spent or expired is no credential: the login is decided as one without |
 | `local_token` (11) | The local token of the running server, which `partiesctl --local` reads from the server's data directory ([07](07-server-management.md) section 7.1). Exactly 32 bytes | Accepted only on a connection from a loopback address, and only the token of the server's current run. The login then gets a local session; otherwise it is refused with `JOIN_REQUIRED`, whatever was wrong (the token, its length, the address, a lockout). A login that presents this field never gets the ordinary session of its key. A wrong one counts as a wrong join credential of its address ([04](04-connection-security.md) section 6.1) |
 
-Field 10 was `owner_claim_token`, the ownership claim token of the first
-schema. It is reserved: the first join code took its place (D-34).
-
-A server that does not know `local_token` (one older than this field) skips
-it as an unknown field, so the login is one without a credential: a member is
-admitted as the member it is, a stranger is told `JOIN_REQUIRED`. What a
-client gets from such a server is the ordinary session of its key or a
-refusal, never more.
-
 `server_identity` and `user_key` are the 32-byte public keys, the labels are
 ASCII without a terminator, and `K` is 32 bytes. The exporter label, the
 domain labels and these formulas are implemented once, in `parties-identity`
@@ -188,11 +180,9 @@ creator can still assign at the moment it is redeemed (the others are
 dropped, and the code still admits), and a code whose creator is no longer
 a member is answered like a code that is not valid (`JOIN_REQUIRED`). A
 kick and a ban revoke the unused join codes of the member they remove.
-`revoke_join_codes` of `BanMember` stays on the wire and decides nothing
-any more: a ban revokes them whatever it says. `UpdateServerSettings` with
-a `min_identity_level` above 0 is refused with `UNSUPPORTED` until a client
-can raise the level of its key, and a stored value above 0 is treated as 0;
-so the server does not send `IDENTITY_LEVEL_TOO_LOW` for now. Only a
+`UpdateServerSettings` with a `min_identity_level` above 0 is refused with
+`UNSUPPORTED` until a client can raise the level of its key, so the server
+does not send `IDENTITY_LEVEL_TOO_LOW` for now. Only a
 refusal that says something about the peer (`BAD_SIGNATURE`, `BANNED`,
 `JOIN_REQUIRED`) delays the next attempt from its address
 ([04](04-connection-security.md) section 6.1); `SERVER_FULL` and
@@ -328,8 +318,7 @@ section 7.
 `ListSessions` is not part of the first version (D-30). No request sets the
 owner: a server that has none gets one at a login, from whoever presents the
 secret of its first join code ([07](07-server-management.md) section 2,
-D-27, D-34). `ClaimOwnership` (195), which did it in the first schema, is a
-reserved number. `CreateJoinCode` answers with the whole join code, without
+D-27, D-34). `CreateJoinCode` answers with the whole join code, without
 its hyphens: the address the host configured, the server's key and the new
 secret ([13](13-profiles-access-and-hardware-keys.md) section 5). A server
 whose host configured no public address refuses the request with
@@ -885,7 +874,9 @@ start at `0x100`, so a code means the same wherever it appears.
   string of at most 32 lower-case ASCII letters, digits and hyphens, and a
   list holds at most 64 names; 2.0 defines no feature.
 - Protobuf field numbers are never reused; removed fields are reserved. CI
-  runs a breaking-change check on the schema.
+  runs a breaking-change check on the schema. Both hold from the release of
+  2.0.0: before it nothing shipped, and what development removed is not
+  reserved (D-37).
 - Reserved bytes and flag bits in media headers are sent as zero and ignored
   on receipt.
 

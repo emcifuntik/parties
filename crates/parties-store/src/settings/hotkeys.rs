@@ -4,7 +4,7 @@
 //! buttons held together. Key codes are those of the platform shell that
 //! captured the chord (virtual-key codes on Windows), so a chord means
 //! something only on the kind of system it was captured on; the database is
-//! per device, and the import from 1.x carries shortcuts only on Windows.
+//! per device.
 //!
 //! Because the codes belong to the shell, so do the shortcuts of a new
 //! installation: an action nobody has touched is [`HotkeyBinding::Default`],

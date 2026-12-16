@@ -192,10 +192,6 @@ pub struct Config {
     /// or `server.toml` in the data directory. `None` when no file was
     /// read. Not a key of the file: the command line sets it.
     pub file: Option<PathBuf>,
-    /// `--new-identity`: a data directory that holds a database and no
-    /// identity key gets a new key instead of a refusal. Not a key of the
-    /// file, so that it is said once, on purpose, and not left switched on.
-    pub new_identity: bool,
 }
 
 /// What is wrong with a value.
@@ -501,7 +497,6 @@ pub fn parse(
         backup_keep,
         metrics_listen,
         file: None,
-        new_identity: false,
     })
 }
 

@@ -54,8 +54,7 @@ CREATE TABLE users (
     server_muted     INTEGER NOT NULL DEFAULT 0,
     server_deafened  INTEGER NOT NULL DEFAULT 0,
     joined_with_code INTEGER,           -- the join code that admitted the member
-    invited_by       INTEGER,           -- who created that code
-    last_address     BLOB               -- 4 or 16 bytes; for a ban with the address
+    invited_by       INTEGER            -- who created that code
 );
 
 CREATE TABLE user_keys (
@@ -146,24 +145,18 @@ CREATE TABLE join_code_uses (
     PRIMARY KEY (join_code_id, seq)
 ) WITHOUT ROWID;
 
--- docs/rust-rewrite/04-connection-security.md section 6.3: a member, a
--- range of addresses, or both. A banned member is removed, so the ban keeps
--- what refuses them when they come back: the keys of their account in
--- `ban_keys`, and with `member_address` the address they last used.
+-- docs/rust-rewrite/04-connection-security.md section 6.3: a ban names a
+-- member and nothing else. A banned member is removed, so the ban keeps what
+-- refuses them when they come back: the keys of their account in
+-- `ban_keys`.
 CREATE TABLE bans (
     id                 INTEGER PRIMARY KEY,
-    user_id            INTEGER,            -- the id the member had; NULL for an address alone
+    user_id            INTEGER NOT NULL,   -- the id the member had
     display_name       TEXT    NOT NULL DEFAULT '',
-    address            BLOB,               -- the range a moderator named: its first address
-    prefix_len         INTEGER,
-    member_address     BLOB,               -- the member's last address, or its /64
-    member_prefix_len  INTEGER,
     reason             TEXT    NOT NULL DEFAULT '',
     actor_id           INTEGER,            -- NULL: the host
     created_at         INTEGER NOT NULL,
-    expires_at         INTEGER,
-    CHECK ((address IS NULL) = (prefix_len IS NULL)),
-    CHECK ((member_address IS NULL) = (member_prefix_len IS NULL))
+    expires_at         INTEGER
 );
 
 CREATE TABLE ban_keys (

@@ -40,9 +40,8 @@
 //! A join code, or its link (`parties://host:port#h=<key hash>`), names the
 //! server's key by a hash of 128 bits, and the key with that hash is the
 //! trust anchor: a server that presents another is refused before
-//! anything is sent. A link written by hand may carry the whole key
-//! instead (`#k=<key>`); it is read as the hash of that key. Without
-//! either, a server must be on record from an earlier run, or
+//! anything is sent. Without either, a server must be on record from an
+//! earlier run, or
 //! `--trust-on-first-use` must say that its key is to be trusted; otherwise
 //! the six words of the key are printed and nothing is sent. The table is
 //! in [`connect`].
@@ -88,8 +87,6 @@
 //!   `unpin`) is here, because the management surface lists it.
 //! - Approving join requests and granting the right to speak: the protocol
 //!   has no request for either yet.
-//! - Recovery phrases of the 1.x client as key files: only the 2.0 form is
-//!   read.
 
 #![warn(missing_docs)]
 

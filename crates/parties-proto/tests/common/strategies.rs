@@ -15,10 +15,10 @@ use parties_proto::media::{
     VideoFrameHeader, VideoLayer, VideoStreamHeader,
 };
 use parties_proto::v2::{
-    AddReaction, AddressRange, AssignRole, Attachment, AuditChange, AuditEntry, AuditPage,
-    AuditTarget, Ban, BanMember, BanPage, BeginUpload, Channel, ChannelPermissions, ClientFrame,
-    CreateJoinCode, EditMessage, Event, FetchAuditLog, FetchHistory, FetchPicture, HistoryPage,
-    JoinVoice, LimitCaps, ListMembers, Member, MemberJoinedNotice, MemberPage, Mentions, Message,
+    AddReaction, AssignRole, Attachment, AuditChange, AuditEntry, AuditPage, AuditTarget, Ban,
+    BanMember, BanPage, BeginUpload, Channel, ChannelPermissions, ClientFrame, CreateJoinCode,
+    EditMessage, Event, FetchAuditLog, FetchHistory, FetchPicture, HistoryPage, JoinVoice,
+    LimitCaps, ListMembers, Member, MemberJoinedNotice, MemberPage, Mentions, Message,
     MessageCreated, MessageEdit, MessageResult, MessageUpdated, NewMemberPolicy, Overwrite,
     PermissionsUpdated, PinsPage, PresenceUpdated, PublishTrack, PublishTrackResult, Reaction,
     ReactionChanged, ReadState, Ready, Removed, ReplyReference, Response, Role, RoleLimits,
@@ -619,24 +619,12 @@ fn audit_entry() -> BoxedStrategy<AuditEntry> {
 }
 
 fn ban() -> BoxedStrategy<Ban> {
-    let range = (blob(16), any::<u32>()).prop_map(|(address, prefix_len)| AddressRange {
-        address,
-        prefix_len,
-    });
-    (
-        (id(), id(), text(32), option::of(range)),
-        (any::<bool>(), id(), text(40), any::<u64>()),
-    )
+    (id(), id(), text(32), id(), text(40), any::<u64>())
         .prop_map(
-            |(
-                (id, user_id, display_name, address_range),
-                (with_address, actor_id, reason, expires_at_ms),
-            )| Ban {
+            |(id, user_id, display_name, actor_id, reason, expires_at_ms)| Ban {
                 id,
                 user_id,
                 display_name,
-                address_range,
-                with_address,
                 actor_id,
                 reason,
                 expires_at_ms,
@@ -891,18 +879,11 @@ fn chat_request() -> BoxedStrategy<client_frame::Body> {
 }
 
 fn moderation_request() -> BoxedStrategy<client_frame::Body> {
-    let range = (blob(16), any::<u32>()).prop_map(|(address, prefix_len)| AddressRange {
-        address,
-        prefix_len,
-    });
-    let ban = (id(), option::of(range), any::<[bool; 2]>(), any::<u32>())
-        .prop_map(|(user_id, address_range, flags, duration_seconds)| {
+    let ban = (id(), any::<u32>())
+        .prop_map(|(user_id, duration_seconds)| {
             client_frame::Body::BanMember(BanMember {
                 user_id,
-                address_range,
-                with_address: flags[0],
                 duration_seconds,
-                revoke_join_codes: flags[1],
             })
         })
         .boxed();

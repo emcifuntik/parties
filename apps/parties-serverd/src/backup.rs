@@ -1,42 +1,31 @@
 //! Backups of the server (`docs/rust-rewrite/07-server-management.md`
-//! section 11): the database, copied with SQLite's online backup, and the
-//! identity key beside it, into `backups/`, on a schedule while the server
-//! runs (`[backup]` of `server.toml`) and on demand (`parties-server
-//! backup`).
+//! section 11): the database, copied with SQLite's online backup, into
+//! `backups/`, on a schedule while the server runs (`[backup]` of
+//! `server.toml`) and on demand (`parties-server backup`).
 //!
 //! | File | Made by | Removed |
 //! |---|---|---|
 //! | `scheduled-<ms>.db` | The schedule | The oldest beyond `[backup] keep` |
 //! | `manual-<ms>.db` | `parties-server backup` | Never by the server |
 //! | `parties-v<n>-<ms>.db` | The start before a migration | Never by the server |
-//! | The same name ending in `.key` | With its database | With its database |
 //!
 //! `<ms>` is the time of the copy in milliseconds since the Unix epoch,
 //! zero-padded to 20 digits, so that the names sort by time. A copy is
 //! written to a `.partial` name and renamed when it is complete: a file
 //! with the final name is always a whole database.
 //!
-//! The `.key` file is the server's identity key, the 32 bytes of
-//! `identity.key`, with the protection of that file. The database alone
-//! does not bring a server back: members know the server by its key, and a
-//! server that starts with another is a stranger to all of them. So a
-//! backup is the two files, and whoever holds a backup holds the key:
-//! `backups/` is to be kept as `identity.key` is. The key is written
-//! first, so that a database with its final name has its key beside it. A
-//! data directory that has lost its key still gets its database copied,
-//! and the backup then fails with [`DataError::BackupWithoutKey`], which
-//! says where the copy is and what it lacks.
+//! A backup is the database and nothing else, and the database holds the
+//! server's identity key (decision D-38): a backup brings the server back
+//! as the server its members know, and whoever holds a backup holds the
+//! key. Every copy is owner-only before a byte is written to it, in a
+//! `backups/` that is owner-only too ([`crate::data_dir`]).
 //!
 //! # Restoring
 //!
 //! 1. Stop the server.
 //! 2. Move `parties.db`, `parties.db-wal` and `parties.db-shm` aside.
 //! 3. Copy the backup's `.db` file to `parties.db` in the data directory.
-//! 4. Where `identity.key` is missing (a new disk, a new host), copy the
-//!    backup's `.key` file to `identity.key`. Without it the server does
-//!    not start: it makes a new key only when told to (`--new-identity`),
-//!    and every member needs a new join code then.
-//! 5. Start the server. A backup made by an older build is migrated as any
+//! 4. Start the server. A backup made by an older build is migrated as any
 //!    old database is, after a copy of its own.
 //!
 //! The files under `files/` are not in the database; a restore of the
@@ -50,7 +39,7 @@ use std::path::{Path, PathBuf};
 use parties_server::Storage;
 use parties_server::net::wall_clock;
 
-use crate::data_dir::{DataDir, DataError, KEY_COPY_EXTENSION};
+use crate::data_dir::{DataDir, DataError};
 
 /// The prefix of a scheduled backup.
 pub const SCHEDULED_PREFIX: &str = "scheduled-";
@@ -68,34 +57,26 @@ pub fn backup_name(prefix: &str, now_ms: u64) -> String {
     format!("{prefix}{now_ms:020}.db")
 }
 
-/// Where the copy of the identity key of the backup `database` is.
-#[must_use]
-pub fn key_of(database: &Path) -> PathBuf {
-    database.with_extension(KEY_COPY_EXTENSION)
-}
-
-/// Copies the database of `dir` into `backups/` under `prefix`, and the
-/// identity key beside it ([`key_of`]); the path of the database's copy.
-/// The server may be running: the copy is made with SQLite's online
-/// backup, as of one transaction.
+/// Copies the database of `dir` into `backups/` under `prefix`; the path of
+/// the copy. The server may be running: the copy is made with SQLite's
+/// online backup, as of one transaction. The copy holds the server's
+/// identity key, as the database does.
 ///
 /// # Errors
 ///
 /// [`DataError::NoDatabase`] when there is no database,
 /// [`DataError::Database`] when the copy fails, [`DataError::Io`] when a
-/// file cannot be written or renamed into place, and
-/// [`DataError::BackupWithoutKey`] when the data directory has no identity
-/// key: the database was copied then, and the error says where to.
+/// file cannot be written or renamed into place.
 pub fn backup_now(dir: &DataDir, prefix: &str, now_ms: u64) -> Result<PathBuf, DataError> {
     let source = dir.database();
     if !source.is_file() {
         return Err(DataError::NoDatabase(dir.root().to_path_buf()));
     }
+    dir.prepare()?;
+    // The files SQLite opens beside the database are owner-only before it
+    // writes to them, also when no server runs.
+    dir.protect_database()?;
     let backups = dir.backups();
-    fs::create_dir_all(&backups).map_err(|source| DataError::Io {
-        path: backups.clone(),
-        source,
-    })?;
     let target = backups.join(backup_name(prefix, now_ms));
     if target.exists() {
         return Err(DataError::Io {
@@ -103,49 +84,28 @@ pub fn backup_now(dir: &DataDir, prefix: &str, now_ms: u64) -> Result<PathBuf, D
             source: std::io::ErrorKind::AlreadyExists.into(),
         });
     }
-    // The key first: a database with its final name has its key beside
-    // it. A directory that lost its key has none to copy; its database is
-    // copied all the same, and the caller is told what the backup lacks.
-    let key = key_of(&target);
-    let with_key = match dir.copy_key(&key) {
-        Ok(()) => true,
-        Err(DataError::NoIdentityKey(_)) => false,
-        Err(error) => return Err(error),
-    };
-    let unmade = |error: DataError| {
-        if with_key {
-            let _ = fs::remove_file(&key);
-        }
-        error
-    };
     let partial = target.with_extension("db.partial");
     // A partial copy left by a crash is not a backup.
     let _ = fs::remove_file(&partial);
+    // Made owner-only and empty first: SQLite takes an empty file as a new
+    // database and writes the copy into it.
+    dir.create_private(&partial)?;
     if let Err(source) = Storage::backup_file(&source, &partial) {
         let _ = fs::remove_file(&partial);
-        return Err(unmade(DataError::Database {
+        return Err(DataError::Database {
             path: dir.database(),
             source,
-        }));
-    }
-    fs::rename(&partial, &target).map_err(|source| {
-        unmade(DataError::Io {
-            path: target.clone(),
-            source,
-        })
-    })?;
-    if !with_key {
-        return Err(DataError::BackupWithoutKey {
-            backup: target,
-            key: dir.key_file(),
         });
     }
+    fs::rename(&partial, &target).map_err(|source| DataError::Io {
+        path: target.clone(),
+        source,
+    })?;
     Ok(target)
 }
 
-/// Removes the oldest scheduled backups of `backups` beyond `keep`, each
-/// with its copy of the key; how many backups were removed. Other files
-/// are left alone.
+/// Removes the oldest scheduled backups of `backups` beyond `keep`; how
+/// many were removed. Other files are left alone.
 ///
 /// # Errors
 ///
@@ -175,14 +135,6 @@ pub fn prune(backups: &Path, keep: usize) -> Result<usize, DataError> {
             path: path.clone(),
             source,
         })?;
-        // The key of a backup goes with it; a backup made before backups
-        // held one has none.
-        let key = key_of(path);
-        match fs::remove_file(&key) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(source) => return Err(DataError::Io { path: key, source }),
-        }
     }
     Ok(excess)
 }
@@ -258,17 +210,7 @@ mod tests {
         for ms in [5, 1, 3, 2, 4] {
             fs::write(temp.0.join(backup_name(SCHEDULED_PREFIX, ms)), b"x").expect("written");
         }
-        // Some with the copy of the key, as backups have it now, and some
-        // without, as older ones were made.
-        for ms in [1, 2, 5] {
-            fs::write(
-                key_of(&temp.0.join(backup_name(SCHEDULED_PREFIX, ms))),
-                b"k",
-            )
-            .expect("written");
-        }
         fs::write(temp.0.join(backup_name(MANUAL_PREFIX, 0)), b"x").expect("written");
-        fs::write(key_of(&temp.0.join(backup_name(MANUAL_PREFIX, 0))), b"k").expect("written");
         fs::write(temp.0.join("parties-v1-0.db"), b"x").expect("written");
         assert_eq!(prune(&temp.0, 2).expect("pruned"), 3);
         let mut left: Vec<String> = fs::read_dir(&temp.0)
@@ -286,13 +228,10 @@ mod tests {
             left,
             [
                 backup_name(MANUAL_PREFIX, 0),
-                "manual-00000000000000000000.key".to_owned(),
                 "parties-v1-0.db".to_owned(),
                 backup_name(SCHEDULED_PREFIX, 4),
                 backup_name(SCHEDULED_PREFIX, 5),
-                "scheduled-00000000000000000005.key".to_owned(),
-            ],
-            "the key of a removed backup went with it, and no other"
+            ]
         );
         assert_eq!(prune(&temp.0, 2).expect("pruned"), 0);
     }
@@ -306,67 +245,48 @@ mod tests {
             backup_now(&dir, MANUAL_PREFIX, 1),
             Err(DataError::NoDatabase(_))
         ));
-        let _ = dir.identity(false).expect("the key of the server");
         // A database held open by a writer, as a running server holds it.
-        let storage = dir.open_database(1).expect("opened");
+        let database = dir.open_database(1).expect("opened");
         let path = backup_now(&dir, MANUAL_PREFIX, 2).expect("copied");
         assert!(path.ends_with(backup_name(MANUAL_PREFIX, 2)));
-        assert_eq!(
-            fs::read(key_of(&path)).expect("the key of the backup"),
-            fs::read(dir.key_file()).expect("the key"),
-            "the backup holds the identity key"
-        );
         let copy = Storage::open(&path).expect("the copy opens");
         assert_eq!(
             copy.schema_version().expect("readable"),
-            storage.schema_version().expect("readable")
+            database.storage.schema_version().expect("readable")
         );
         assert!(copy.pending_migrations().expect("readable").is_empty());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = fs::metadata(&path).expect("there").permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        #[cfg(windows)]
+        {
+            let list = crate::data_dir::windows_acl::show(&path).expect("icacls runs");
+            assert!(!list.contains("(I)"), "{list}");
+        }
         // The same name twice is refused rather than overwritten.
         assert!(backup_now(&dir, MANUAL_PREFIX, 2).is_err());
     }
 
-    /// What C-7 is about: the backup alone brings the server back as the
-    /// server its members know. The database and the key of a backup, put
-    /// into an empty directory as the restore steps say, start with the
-    /// key the server had.
+    /// What C-7 was about, and decision D-38 settles: the backup alone
+    /// brings the server back as the server its members know. A backup
+    /// copied into an empty directory, as the restore steps say, starts
+    /// with the key the server had.
     #[test]
     fn a_backup_restores_the_server_with_its_identity() {
         let temp = Temp::new("restore");
         let dir = DataDir::new(temp.0.join("old"));
         dir.prepare().expect("made");
-        let (key, _) = dir.identity(false).expect("the key of the server");
-        drop(dir.open_database(1).expect("opened"));
+        let key = dir.open_database(1).expect("opened").key.public_key();
         let backup = backup_now(&dir, MANUAL_PREFIX, 2).expect("copied");
 
         let restored = DataDir::new(temp.0.join("new"));
         restored.prepare().expect("made");
         fs::copy(&backup, restored.database()).expect("the database is put back");
-        // The database alone: the server does not start as another server.
-        assert!(matches!(
-            restored.identity(false),
-            Err(DataError::NoIdentityKey(_))
-        ));
-        fs::copy(key_of(&backup), restored.key_file()).expect("the key is put back");
-        let (again, made) = restored.identity(false).expect("the key of the backup");
-        assert!(!made);
-        assert_eq!(again.public_key(), key.public_key());
-    }
-
-    /// A directory that lost its key: the database is still copied, and
-    /// the backup says what it lacks instead of passing for a whole one.
-    #[test]
-    fn a_backup_without_a_key_says_so_and_keeps_the_database() {
-        let temp = Temp::new("keyless");
-        let dir = DataDir::new(temp.0.clone());
-        dir.prepare().expect("made");
-        drop(dir.open_database(1).expect("opened"));
-        let error = backup_now(&dir, MANUAL_PREFIX, 3).expect_err("no key to copy");
-        let DataError::BackupWithoutKey { backup, .. } = &error else {
-            panic!("{error}");
-        };
-        assert!(backup.is_file());
-        assert!(!key_of(backup).exists());
-        assert!(error.to_string().contains("identity.key"), "{error}");
+        let again = restored.open_database(3).expect("the backup opens");
+        assert!(!again.created, "the server is not made anew");
+        assert_eq!(again.key.public_key(), key);
     }
 }

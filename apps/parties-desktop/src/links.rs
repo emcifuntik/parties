@@ -48,7 +48,10 @@ mod tests {
     #[test]
     fn only_a_whole_join_link_passes() {
         let server = parties_identity::SigningKey::from_seed(&[3; 32]).public_key();
-        let link = format!("parties://127.0.0.1:7800#k={server}");
+        let link = format!(
+            "parties://127.0.0.1:7800#h={}",
+            parties_identity::KeyHash::of(&server)
+        );
         assert_eq!(check(&link).as_deref(), Ok(link.as_str()));
         assert_eq!(
             check("parties://127.0.0.1:7800"),

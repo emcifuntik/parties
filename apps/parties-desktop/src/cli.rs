@@ -379,7 +379,8 @@ mod tests {
 
     fn link() -> String {
         let server = parties_identity::SigningKey::from_seed(&[7; 32]).public_key();
-        format!("parties://voice.example.org:7800/j/7KQ2M-9X01T#k={server}")
+        let hash = parties_identity::KeyHash::of(&server);
+        format!("parties://voice.example.org:7800/j/7KQ2M-9X01T#h={hash}")
     }
 
     fn run(args: &[&str]) -> Result<Invocation, CliError> {

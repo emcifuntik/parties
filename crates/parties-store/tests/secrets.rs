@@ -10,12 +10,12 @@ mod common;
 use std::fmt::{Debug, Display};
 
 use common::{NOW, address, assert_absent, contains, database_files, dir, to_hex};
-use parties_identity::{PhraseV1, PhraseV2, SigningKey};
+use parties_identity::{PhraseV2, SigningKey};
 use parties_store::secret::entry_name;
 use parties_store::settings::{AccountSettings, VoiceSettings};
 use parties_store::{
     IdentitySecret, Keystore, KeystoreError, MemoryKeystore, NewKey, NewParty, SecretError, Store,
-    StoreError, v1,
+    StoreError,
 };
 use zeroize::ZeroizeOnDrop;
 
@@ -55,7 +55,6 @@ macro_rules! assert_impl {
 assert_impl!(IdentitySecret: ZeroizeOnDrop, Send, Sync);
 assert_not_impl!(IdentitySecret: Display, Clone, Copy);
 // What holds one cannot be copied or displayed either.
-assert_not_impl!(v1::V1Import: Display, Clone);
 assert_not_impl!(NewKey<'static>: Display, Clone);
 // The store and the keystores are shared between threads as documented.
 assert_impl!(Store: Send, Debug);
@@ -66,13 +65,14 @@ assert_impl!(dyn Keystore: Send, Sync);
 // Errors can be logged and sent across threads.
 assert_impl!(StoreError: Send, Sync, Debug, Display, std::error::Error);
 assert_impl!(KeystoreError: Send, Sync, Debug, Display, std::error::Error, Clone);
-assert_impl!(v1::ImportError: Send, Sync, Debug, Display, std::error::Error);
 
 // ---------------------------------------------------------------------------
 // Run time
 // ---------------------------------------------------------------------------
 
-const PHRASE_V1: &str = common::V1_PHRASE;
+const ENTROPY_FIRST: [u8; 16] = [
+    0x5a, 0x17, 0xc3, 0x08, 0x91, 0xee, 0x42, 0x6d, 0xb0, 0x3f, 0x7c, 0x25, 0xd9, 0x84, 0x1e, 0x63,
+];
 const ENTROPY_V2: [u8; 16] = [
     0x9e, 0x88, 0x5d, 0x95, 0x2a, 0xd3, 0x62, 0xca, 0xeb, 0x4e, 0xfe, 0x34, 0xa8, 0xe9, 0x1b, 0xd2,
 ];
@@ -83,8 +83,8 @@ const BARE_SEED: [u8; 32] = [
 
 fn secrets() -> [IdentitySecret; 3] {
     [
-        IdentitySecret::from_phrase(PhraseV1::parse(PHRASE_V1).unwrap().into()).unwrap(),
-        IdentitySecret::from_phrase(PhraseV2::from_entropy(&ENTROPY_V2).unwrap().into()).unwrap(),
+        IdentitySecret::from_phrase(PhraseV2::from_entropy(&ENTROPY_FIRST).unwrap()),
+        IdentitySecret::from_phrase(PhraseV2::from_entropy(&ENTROPY_V2).unwrap()),
         IdentitySecret::from_key(SigningKey::from_seed(&BARE_SEED)),
     ]
 }
@@ -120,6 +120,11 @@ fn needles(secret: &IdentitySecret) -> Vec<(String, Vec<u8>)> {
                 window.join(" ").into_bytes(),
             ));
         }
+        needles.push(("its entropy".to_owned(), phrase.entropy().to_vec()));
+        needles.push((
+            "its entropy in hex".to_owned(),
+            to_hex(phrase.entropy()).into_bytes(),
+        ));
     }
     needles.push(("the entropy".to_owned(), ENTROPY_V2.to_vec()));
     needles.push((
@@ -182,20 +187,20 @@ fn debug_output_shows_no_secret() {
 
 #[test]
 fn errors_show_no_secret() {
-    let [v1_secret, v2_secret, bare] = secrets();
+    let [first_secret, v2_secret, bare] = secrets();
     let keystore = MemoryKeystore::new();
     let mut store = Store::open_in_memory().unwrap();
     let id = store
         .add_key(
             &keystore,
             NewKey::Device {
-                secret: &v1_secret,
+                secret: &first_secret,
                 label: "This device",
             },
             NOW,
         )
         .unwrap();
-    let entry = entry_name(&v1_secret.public_key());
+    let entry = entry_name(&first_secret.public_key());
     let good = keystore.get(&entry).unwrap().unwrap();
 
     // The entry of another identity, a damaged entry, and no entry: each
@@ -226,7 +231,7 @@ fn errors_show_no_secret() {
         keystore.put(&entry, &bytes).unwrap();
         let error = store.secret(&keystore, id).expect_err("a bad entry");
         let printed = format!("{error} | {error:?}");
-        for secret in [&v1_secret, &v2_secret, &bare] {
+        for secret in [&first_secret, &v2_secret, &bare] {
             assert_clean("an error", &printed, secret);
         }
         seen.push(std::mem::discriminant(&error));
@@ -234,17 +239,13 @@ fn errors_show_no_secret() {
     keystore.remove(&entry).unwrap();
     let error = store.secret(&keystore, id).expect_err("no entry");
     assert!(matches!(error, StoreError::SecretMissing));
-    assert_clean("an error", &format!("{error} | {error:?}"), &v1_secret);
+    assert_clean("an error", &format!("{error} | {error:?}"), &first_secret);
     // The cases above are not all the same error.
     seen.dedup();
     assert!(seen.len() >= 2);
 
     // The errors of the secret type itself carry no data at all.
-    for error in [
-        SecretError::Format,
-        SecretError::PhraseMismatch,
-        SecretError::PhraseTooLong,
-    ] {
+    for error in [SecretError::Format, SecretError::PhraseMismatch] {
         assert!(format!("{error} {error:?}").len() < 100);
     }
     // A keystore refuses by length and name, without quoting the secret.
@@ -265,7 +266,7 @@ fn the_database_files_hold_no_secret() {
     let dir = dir();
     let path = dir.path().join(parties_store::DATABASE_FILE_NAME);
     let keystore = MemoryKeystore::new();
-    let [v1_secret, v2_secret, bare] = secrets();
+    let [first_secret, v2_secret, bare] = secrets();
 
     let mut store = Store::open(&path).unwrap();
     // Everything the store does with a secret: add keys of every kind,
@@ -275,7 +276,7 @@ fn the_database_files_hold_no_secret() {
         .add_key(
             &keystore,
             NewKey::Device {
-                secret: &v1_secret,
+                secret: &first_secret,
                 label: "This device",
             },
             NOW,
@@ -331,7 +332,7 @@ fn the_database_files_hold_no_secret() {
 
     // While the database is open: the file, its write-ahead log and the
     // index of the log.
-    let all: Vec<(String, Vec<u8>)> = [&v1_secret, &v2_secret, &bare]
+    let all: Vec<(String, Vec<u8>)> = [&first_secret, &v2_secret, &bare]
         .into_iter()
         .flat_map(needles)
         .collect();
@@ -355,13 +356,13 @@ fn the_database_files_hold_no_secret() {
     // The scan would find them: the keystore holds exactly these bytes,
     // and the public halves are in the file.
     let entry = keystore
-        .get(&entry_name(&v1_secret.public_key()))
+        .get(&entry_name(&first_secret.public_key()))
         .unwrap()
         .unwrap();
-    assert!(contains(&entry, PHRASE_V1.as_bytes()));
+    assert!(contains(&entry, &ENTROPY_FIRST));
     assert!(contains(
         &entry,
-        v1_secret.signing_key().to_seed().as_slice()
+        first_secret.signing_key().to_seed().as_slice()
     ));
     let entry = keystore
         .get(&entry_name(&v2_secret.public_key()))
@@ -369,7 +370,7 @@ fn the_database_files_hold_no_secret() {
         .unwrap();
     assert!(contains(&entry, &ENTROPY_V2));
     let files = database_files(&path);
-    for secret in [&v1_secret, &v2_secret] {
+    for secret in [&first_secret, &v2_secret] {
         assert!(
             files
                 .iter()

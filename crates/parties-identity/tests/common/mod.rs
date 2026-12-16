@@ -7,7 +7,6 @@
 //! |---|---|
 //! | `rfc8032.json`, `bip39.json` | The published vectors |
 //! | `identity.json`, `statements.json` | `generate.py`: Python `hashlib` and OpenSSL, sharing no code with the crate |
-//! | `cpp_v1.json` | `generate_cpp.py`: the C++ client's own functions, run by `cpp_reference.cpp` |
 //!
 //! The readers below are strict: a missing key or a value of the wrong shape
 //! fails the test instead of being skipped.

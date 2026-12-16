@@ -34,21 +34,12 @@
 //!
 //! Nothing is created before the first write, and nothing is ever written
 //! outside the root.
-//!
-//! # The layout before the files were sealed
-//!
-//! Development builds up to 2026-12-16 kept the bytes of a picture as they
-//! are, in `<root>/<2 digits>/<128 digits>`, with `<root>/new/` for what
-//! was being written. Such files are removed where a start or an emptying
-//! finds them; nothing reads them.
 
 use std::fs::{self, File, FileTimes, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-use parties_proto::limits::PICTURE_HASH_LEN;
 
 use super::index::Found;
 use super::seal::{Entry, FileName, ServerFolder};
@@ -68,9 +59,8 @@ pub(crate) trait Files: Send + Sync + 'static {
     /// Every file of the cache the folder holds, of every server, at most
     /// `max` of them: files beyond that are removed where they are found.
     /// Files that were being written longer than `stale_after` seconds
-    /// before `now` are removed as well, and so is whatever is left of
-    /// the layout before the files were sealed. A folder that does not
-    /// exist holds nothing.
+    /// before `now` are removed as well. A folder that does not exist
+    /// holds nothing.
     fn scan(&self, now: u64, stale_after: u64, max: usize) -> io::Result<Vec<Found>>;
 
     /// The bytes of a file. A file longer than `max_len` is not read:
@@ -98,8 +88,7 @@ pub(crate) trait Files: Send + Sync + 'static {
     /// not there is removed.
     fn remove_server(&self, server: &ServerFolder) -> io::Result<()>;
 
-    /// Removes the folders of all servers, and whatever is left of the
-    /// layout before the files were sealed.
+    /// Removes the folders of all servers.
     fn clear(&self) -> io::Result<()>;
 }
 
@@ -122,12 +111,6 @@ fn is_lower_hex(name: &str, len: usize) -> bool {
 /// Whether `name` is the name of one of the 256 folders of files.
 fn is_fan(name: &str) -> bool {
     is_lower_hex(name, 2)
-}
-
-/// Whether `name` is the name of a file of the layout before the files
-/// were sealed: the SHA-512 of its bytes.
-fn is_unsealed(name: &str) -> bool {
-    is_lower_hex(name, PICTURE_HASH_LEN * 2)
 }
 
 fn is_part(path: &Path) -> bool {
@@ -243,52 +226,10 @@ impl Folder {
             })
             .collect())
     }
-
-    /// Removes whatever is left of the layout before the files were
-    /// sealed: the files named by a hash, what was being written, and the
-    /// folders of both once they are empty. Anything else is left alone.
-    fn remove_unsealed(&self) -> io::Result<()> {
-        let mut first_error = None;
-        let mut remove = |path: &Path| {
-            if let Err(error) = remove_file(path) {
-                first_error.get_or_insert(error);
-            }
-        };
-        for entry in entries(&self.root)? {
-            let name = entry.file_name();
-            let Some(name) = name.to_str() else {
-                continue;
-            };
-            let dir = entry.path();
-            if name == NEW_DIR {
-                for part in entries(&dir)? {
-                    if is_part(&part.path()) {
-                        remove(&part.path());
-                    }
-                }
-            } else if is_fan(name) {
-                for file in entries(&dir)? {
-                    if file.file_name().to_str().is_some_and(is_unsealed) {
-                        remove(&file.path());
-                    }
-                }
-            } else {
-                continue;
-            }
-            // Only an empty folder goes: one that holds something that is
-            // not the cache's stays, with it.
-            let _ = fs::remove_dir(&dir);
-        }
-        first_error.map_or(Ok(()), Err)
-    }
 }
 
 impl Files for Folder {
     fn scan(&self, now: u64, stale_after: u64, max: usize) -> io::Result<Vec<Found>> {
-        // Not worth failing a start for: what cannot be removed now is
-        // found again by the next start.
-        let _ = self.remove_unsealed();
-
         let mut found = Vec::new();
         for (server, dir) in self.servers()? {
             // What a stopped client left half written.
@@ -418,7 +359,7 @@ impl Files for Folder {
     }
 
     fn clear(&self) -> io::Result<()> {
-        let mut first_error = self.remove_unsealed().err();
+        let mut first_error = None;
         for (_, dir) in self.servers()? {
             if let Err(error) = remove_tree(&dir) {
                 first_error.get_or_insert(error);
@@ -459,20 +400,5 @@ mod tests {
                 .part(&entry.server)
                 .starts_with(Path::new("root").join(&server).join(NEW_DIR))
         );
-    }
-
-    #[test]
-    fn the_names_of_the_layout_before_the_files_were_sealed_are_told_apart() {
-        let hash = PictureHash::of(b"a picture");
-        let old = super::super::seal::hex(hash.as_bytes());
-        assert!(is_unsealed(&old));
-        assert!(!is_unsealed(&old[..64]));
-        assert!(!is_unsealed(&old.to_uppercase()));
-        // A name of today is no name of then, and the other way round.
-        let entry = keys(3).entry(&hash);
-        assert!(!is_unsealed(&entry.name.name()));
-        assert_eq!(FileName::from_name(&old), None);
-        assert_eq!(ServerFolder::from_name(&old[..2]), None);
-        assert!(!is_fan(&entry.server.name()));
     }
 }

@@ -63,8 +63,7 @@ fn the_os_keystore_keeps_an_identity_secret() {
     // An identity, through the store: the secret survives a new keystore
     // handle, as it survives a restart of the client.
     let mut store = Store::open_in_memory().unwrap();
-    let secret =
-        IdentitySecret::from_phrase(PhraseV2::from_entropy(&[0x11; 16]).unwrap().into()).unwrap();
+    let secret = IdentitySecret::from_phrase(PhraseV2::from_entropy(&[0x11; 16]).unwrap());
     let id = store
         .add_key(
             &keystore,

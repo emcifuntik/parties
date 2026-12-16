@@ -12,8 +12,7 @@ use std::fmt::{Debug, Display};
 use common::{key, to_hex};
 use parties_identity::handshake::{Exporter, PasswordKdfParams, PasswordKey, PasswordProof};
 use parties_identity::{
-    ImportCandidate, JoinCode, JoinLink, LinkStatement, PhraseV1, PhraseV2, PublicKey,
-    RecoveryPhrase, SigningKey, import_phrase, passkey,
+    JoinCode, JoinLink, KeyHash, LinkStatement, PhraseV2, PublicKey, SigningKey, passkey,
 };
 use zeroize::ZeroizeOnDrop;
 
@@ -52,20 +51,14 @@ macro_rules! assert_impl {
 
 // Long-term secrets: no formatting of any kind, no copies.
 assert_not_impl!(SigningKey: Debug, Display, Clone, Copy);
-assert_not_impl!(PhraseV1: Debug, Display, Clone, Copy);
 assert_not_impl!(PhraseV2: Debug, Display, Clone, Copy);
-assert_not_impl!(RecoveryPhrase: Debug, Display, Clone, Copy);
 assert_not_impl!(PasswordKey: Debug, Display, Clone, Copy);
 // They are wiped when dropped.
 assert_impl!(SigningKey: ZeroizeOnDrop);
-assert_impl!(PhraseV1: ZeroizeOnDrop);
 assert_impl!(PhraseV2: ZeroizeOnDrop);
-assert_impl!(RecoveryPhrase: ZeroizeOnDrop);
 assert_impl!(PasswordKey: ZeroizeOnDrop);
 assert_impl!(JoinCode: ZeroizeOnDrop);
 
-// Holds a signing key: a `Debug` that shows public parts only, no `Display`.
-assert_not_impl!(ImportCandidate: Display, Clone, Copy);
 // Credentials and per-connection values: a redacted `Debug`, no `Display`.
 assert_not_impl!(JoinCode: Display, Copy);
 assert_not_impl!(JoinLink: Display, Copy);
@@ -102,30 +95,6 @@ fn assert_no_bytes(output: &str, secret: &[u8], what: &str) {
 }
 
 #[test]
-fn import_candidates_show_fingerprint_only() {
-    let candidates = import_phrase(ABOUT).expect("twelve words");
-    assert_eq!(candidates.len(), 2);
-    let output = format!("{candidates:?}");
-    let pretty = format!("{candidates:#?}");
-
-    for candidate in &candidates {
-        let fingerprint = candidate.signing_key.fingerprint().to_string();
-        assert!(output.contains(&fingerprint));
-        let seed = candidate.signing_key.to_seed();
-        for text in [&output, &pretty] {
-            assert_no_bytes(text, seed.as_slice(), "seed");
-            for word in ["abandon", "about"] {
-                assert!(!text.contains(word), "phrase word in {text:?}");
-            }
-        }
-        if let RecoveryPhrase::V2(phrase) = &candidate.phrase {
-            assert_no_bytes(&output, phrase.bip39_seed("").as_slice(), "BIP-39 seed");
-        }
-    }
-    assert!(output.contains("V1") && output.contains("V2"));
-}
-
-#[test]
 fn join_codes_and_links_do_not_show_the_code() {
     let code = JoinCode::parse("7KQ2M-9X01T").expect("code");
     assert_eq!(format!("{code:?}"), "JoinCode(..)");
@@ -133,7 +102,8 @@ fn join_codes_and_links_do_not_show_the_code() {
     assert_eq!(format!("{:?}", Some(&code)), "Some(JoinCode(..))");
 
     let server = key(7).public_key();
-    let text = format!("parties://voice.example.org:7800/j/7KQ2M-9X01T#k={server}");
+    let hash = KeyHash::of(&server);
+    let text = format!("parties://voice.example.org:7800/j/7KQ2M-9X01T#h={hash}");
     let link = JoinLink::parse(&text).expect("link");
     for output in [format!("{link:?}"), format!("{link:#?}")] {
         for piece in ["7KQ2M", "9X01T", "7kq2m", "9x01t", "/j/"] {
@@ -142,11 +112,11 @@ fn join_codes_and_links_do_not_show_the_code() {
         // The public parts are there, so the output is still useful.
         assert!(output.contains("voice.example.org"));
         assert!(output.contains("7800"));
-        assert!(output.contains(&parties_identity::KeyHash::of(&server).to_string()));
+        assert!(output.contains(&hash.to_string()));
         assert!(output.contains("JoinCode(..)"));
     }
 
-    let without_code = JoinLink::parse(&format!("parties://example.org:7800#k={server}"));
+    let without_code = JoinLink::parse(&format!("parties://example.org:7800#h={hash}"));
     assert!(format!("{without_code:?}").contains("join_code: None"));
 }
 
@@ -195,9 +165,7 @@ fn phrase_errors_do_not_quote_the_phrase() {
     let secret_word = "hunter2hunter2";
     let typed = ABOUT.replace("about", secret_word);
     for error in [
-        PhraseV1::parse(&typed).err().expect("refused"),
         PhraseV2::parse(&typed).err().expect("refused"),
-        import_phrase(&typed).expect_err("refused"),
         PhraseV2::parse(ABOUT.trim_end_matches("about"))
             .err()
             .expect("refused"),
@@ -226,10 +194,10 @@ fn key_errors_do_not_quote_the_seed() {
 fn link_and_code_errors_do_not_quote_the_code() {
     let code_error = JoinCode::parse("7KQ2M-9XU1T").expect_err("refused");
     let link_errors = [
-        JoinLink::parse("parties://example.org:7800/j/7KQ2M-9XU1T#k=short"),
-        JoinLink::parse("parties://example.org:7800/j/7KQ2M-9X01T#k=short"),
+        JoinLink::parse("parties://example.org:7800/j/7KQ2M-9XU1T#h=short"),
+        JoinLink::parse("parties://example.org:7800/j/7KQ2M-9X01T#h=short"),
         JoinLink::parse("parties://example.org:7800/j/7KQ2M-9X01T"),
-        JoinLink::parse("parties://exa_mple.org:7800/j/7KQ2M-9X01T#k=short"),
+        JoinLink::parse("parties://exa_mple.org:7800/j/7KQ2M-9X01T#h=short"),
     ];
     let mut outputs = vec![code_error.to_string(), format!("{code_error:?}")];
     for error in link_errors {
@@ -257,9 +225,6 @@ fn secrets_come_out_only_through_named_calls() {
     let phrase = PhraseV2::from_entropy(&[0; 16]).expect("entropy");
     assert_eq!(phrase.expose().as_str(), ABOUT);
     assert_eq!(phrase.entropy(), [0; 16]);
-
-    let old = PhraseV1::parse(ABOUT).expect("phrase");
-    assert_eq!(old.expose(), ABOUT);
 
     let password_key = PasswordKey::from_bytes(&[9; 32]);
     assert_eq!(password_key.expose(), &[9; 32]);

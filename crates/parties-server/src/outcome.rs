@@ -14,7 +14,7 @@ use parties_proto::snapshot::ReadyFrames;
 use parties_proto::v2;
 use parties_transport::Refusal;
 
-use crate::routing::{AddressBans, RoutingTable};
+use crate::routing::RoutingTable;
 use crate::storage::StorageError;
 
 /// One event and the sessions that receive it.
@@ -64,8 +64,6 @@ pub struct Outcome {
     pub closes: Vec<SessionClose>,
     /// The new routing table, when the call changed how media is routed.
     pub routing: Option<Arc<RoutingTable>>,
-    /// The new address bans, when the call changed them.
-    pub address_bans: Option<Arc<AddressBans>>,
     /// What `HelloAck` announces from now on, when the call changed it.
     pub hello: Option<HelloInfo>,
     /// Attachments and uploads whose records the world has dropped: a
@@ -87,7 +85,6 @@ impl Outcome {
         self.events.is_empty()
             && self.closes.is_empty()
             && self.routing.is_none()
-            && self.address_bans.is_none()
             && self.hello.is_none()
             && self.removed_attachments.is_empty()
             && self.storage_error.is_none()

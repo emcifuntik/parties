@@ -28,7 +28,7 @@ parts in more detail:
 | Part | Runs as | Owns |
 |---|---|---|
 | Socket wrapper | Inside the QUIC endpoint's I/O | Recognising server-query datagrams and handing them to a query task, which answers from a cached snapshot and signs each reply over the request's token (`ServerEndpoint::bind_with_queries`, `net::query`) |
-| Admission | One task on the endpoint's accept loop | Address bans, connection counters, Retry policy |
+| Admission | One task on the endpoint's accept loop | Connection counters, the delay after failed authentications, Retry policy |
 | Connection task | One per connection | Handshake state machine, control stream parsing, rate limits, outbox, media ingress for that peer |
 | World task | Exactly one | All community state; authorization; event fan-out; routing snapshots |
 | Track forwarder | One per published video track | Ingress reorder buffer, per-viewer gates, keyframe request coalescing |
@@ -47,7 +47,7 @@ flowchart TD
     C -- yes --> R[refuse]
     C -- no --> D{Address validated?}
     D -- yes --> ACC[accept]
-    D -- no --> E{Under load, always-validate set, or the address is banned?}
+    D -- no --> E{Under load, or always-validate set?}
     E -- yes --> RT[retry]
     E -- no --> ACC
 ```
@@ -58,24 +58,12 @@ handshake costs any CPU. Only what says something about the peer is such a
 failure: a login that does not verify, a ban, a missing or wrong join
 credential. "Server full" and "too many sessions" delay nobody.
 
-A banned address is not turned away here. Who the peer is, is known only
-once its key has signed, and the owner and a local session are admitted
-whatever is banned: the key is looked at before the address. So a banned
-address must prove itself with a Retry and then gets its handshake, where
-the admission decision refuses it with `BANNED`. That costs the server one
-handshake and one signature check per attempt, and the refusal is a failed
-authentication, so the attempts of a banned address are spaced out by the
-exponential delay and bounded by the caps of any address. The price is that
-a banned peer learns that it is banned, and that an owner behind the same
-address as a banned peer who keeps trying waits out that delay too.
-
-Bans on addresses have two more bounds, so that one request cannot shut a
-server: a ban that names a range needs the standing of the owner (the owner
-or a local session), whatever the role, and no range is wider than a /16 of
-IPv4 or a /32 of IPv6 (`MIN_BAN_PREFIX_V4`, `MIN_BAN_PREFIX_V6`), for the
-host's own calls as well; and no ban on addresses applies to a loopback
-address. `parties-server ban list` and `ban remove` undo a ban on a stopped
-server ([07](07-server-management.md) section 2).
+Nothing is banned here: a ban names a member, not an address (D-37). Who
+the peer is, is known only once its key has signed, and the admission
+decision then refuses a banned key with `BANNED`. That refusal is a failed
+authentication, so the attempts of a banned member are spaced out by the
+exponential delay of their address and bounded by the caps of any address.
+The owner cannot be banned and can lift any ban.
 
 The cap on sessions (`max_sessions`) has one seat above it
 (`RESERVED_SESSIONS`) for the owner and for a local session, so that a full
@@ -343,10 +331,10 @@ binary; the server backs up the database file before applying one.
 | `read_states` | Per user and channel: last read message. Unread mentions are counted from `message_mentions` |
 | `join_codes` | Hashed code, label, creator, uses and use limit, expiry, roles granted, who redeemed it |
 | `join_requests` | Pending approvals |
-| `bans`, `ban_keys` | The name and the keys of the removed member and/or an address range, reason, actor, expiry |
+| `bans`, `ban_keys` | The name and the keys of the removed member, reason, actor, expiry; never an address (D-37) |
 | `audit_log` | Actor, action, target, changes, reason, time |
-| `server_settings` | Runtime settings, with a revision counter; and three rows that are no settings: the owner, the hash of the join code that makes one, and the cache key (below) |
-| `address_events` | Short-lived records for rate limiting and bans, expired on schedule |
+| `server_settings` | Runtime settings, with a revision counter; and four rows that are no settings: the server's identity key, the owner, the hash of the join code that makes one, and the cache key (below) |
+| `address_events` | Short-lived records for rate limiting, expired on schedule |
 
 All identifiers are the 64-bit time-sortable ids from the protocol.
 
@@ -355,8 +343,7 @@ channels, join codes, bans, the audit log, the settings, the pictures and
 the chat. `join_requests` and `address_events` are added by later
 migrations, with the code that uses them. A banned member is removed
 ([03](03-protocol-v2.md) section 5.4), so a ban keeps what refuses them
-until it ends: the name they had, the keys of their account and, when the
-ban says so, the address they last connected from.
+until it ends: the name they had and the keys of their account.
 
 **The cache key.** When a server first opens its database it takes 32
 random bytes from the operating system's generator and keeps them in
@@ -370,18 +357,22 @@ member has it, so on the server it protects nothing and needs no more
 protection than the database, which holds the pictures themselves. It is
 in the database, and not in a file of its own, so that it lives exactly as
 long as the data it belongs to: a backup holds it and a restore brings it
-back, and a server that is set up anew makes a new one, after which its
-clients find that what they kept does not open and fetch it again. The key
+back, and a server that is set up anew makes a new one together with a
+new identity key, so its clients see a new server. The key
 is never changed: there is no rotation and no command for one, also not
 after a ban. A server that needs a key and is given no random bytes does
 not start.
 
-The importer of 1.x data ([10](10-migration-plan.md) section 5) writes the
-same tables through the same code and adds no column. Two things it writes
-that a running server does not: a message with neither an author nor a
-system notice, for a 1.x message whose sender has no account (it reads as a
-message whose author left), with the uploader 0 on its attachments; and
-identifiers whose time lies before the first start of the 2.0 server.
+**The identity key.** The server's Ed25519 identity key is a row of
+`server_settings` too, made once in the transaction that creates the
+database and read from there at every start (D-38). There is no key file:
+no backup, move or restore can separate the key from the data it belongs
+to, and the database is as secret as the key (section 7.3). A data
+directory without a database is a new server, with a new key, and only a
+start makes one. The offline commands (`owner show`, `owner reset`,
+`backup`) work on a database that is there and never make a key or a
+database; `owner show` and `owner reset` look for it over a read-only
+connection first.
 
 ### 7.2 Files
 
@@ -401,23 +392,24 @@ size.
 
 ```
 <data_dir>/
-  identity.key          server identity key, owner-only
   first-join-code.txt   present only while the server has no owner: the join code that makes one, owner-only
   local-token.txt       present only while the server runs: the local token, owner-only
-  parties.db            plus -wal and -shm; holds the cache key (section 7.1)
+  parties.db            plus -wal and -shm, owner-only; holds the identity key and the cache key (section 7.1)
   files/                attachments
   tmp/                  uploads in progress
-  backups/              pre-migration, scheduled and manual backups: each database with a copy of identity.key beside it (.key)
+  backups/              pre-migration, scheduled and manual backups, owner-only: each a database, with the key in it
   server.toml           optional: the configuration, read when no --config names another
   tls/                  optional CA-issued certificate chain and key
   server.lock           locked while a server or an offline command uses the directory
 ```
 
-On Windows, a directory the server makes and `identity.key` get an access
-list of their own (the server's account, `SYSTEM`, `Administrators`), set
-with `icacls`; on Unix they are `0700` and `0600`. When the access list
-cannot be set, the server logs a warning and goes on: it cannot run without
-its key. `first-join-code.txt` is written as the local token is: restricted
+On Windows, a directory the server makes, the database files (`parties.db`,
+`-wal`, `-shm`) and `backups/` get an access list of their own (the
+server's account, `SYSTEM`, `Administrators`), set with `icacls` before
+the first byte is written; on Unix they are `0700` and `0600`. The database
+holds the server's identity key, so it is as secret as the key. When the
+access list cannot be set, the server logs a warning and goes on: it cannot
+run without its database. `first-join-code.txt` is written as the local token is: restricted
 before a byte of it is written, and not written at all when that cannot be
 done ([07](07-server-management.md) section 2). Backups are copies made with SQLite's
 online backup; see [07](07-server-management.md) section 11.
@@ -427,7 +419,7 @@ online backup; see [07](07-server-management.md) section 11.
 key of the server. It is made at every start, after the server listens, and
 removed at a clean stop; a file a run left behind that did not stop cleanly
 is removed at the next start, before anything else. It gets the same
-restriction as `identity.key`, before the token is written into it, and is
+restriction as the database, before the token is written into it, and is
 held to more: when the restriction cannot be applied, the file is not
 written, the server accepts no local token, and its log says that there is
 no local access. The server keeps the token in memory only.

@@ -55,7 +55,7 @@ parties-encdec = { path = "../../crates/parties-encdec" }
 # The engine: sessions, the mirror of each server's state, voice.
 parties-core = { path = "../../crates/parties-core" }
 # The client database, the keystore trait and its operating-system
-# implementation, the import from 1.x.
+# implementation.
 parties-store = { path = "../../crates/parties-store" }
 # The audio devices of the machine (cpal), the synthetic ones, the cues, and
 # the capture of the system's sound for a share.
@@ -125,5 +125,3 @@ parties-server = { path = "../../crates/parties-server" }
 tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
 # A directory per test for the data directory and the server's data.
 tempfile = "3"
-# The import test builds a 1.x database the way the C++ client does.
-rusqlite = { version = "0.42", default-features = false, features = ["bundled"] }

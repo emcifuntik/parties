@@ -167,9 +167,9 @@ impl RealServer {
     pub fn link(&self, code: Option<&str>) -> JoinLink {
         let code = code.map_or_else(String::new, |code| format!("/j/{code}"));
         format!(
-            "parties://{}{code}#k={}",
+            "parties://{}{code}#h={}",
             self.address,
-            self.key.public_key()
+            parties_identity::KeyHash::of(&self.key.public_key())
         )
         .parse()
         .expect("a join link")

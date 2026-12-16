@@ -485,11 +485,11 @@ fn partiesctl_manages_the_server_over_local_and_the_token_changes_with_every_sta
         server.address.to_string(),
         "the loopback address the server listens on"
     );
-    let seed: [u8; 32] = std::fs::read(server.data_dir.join("identity.key"))
-        .expect("the key file")
-        .try_into()
-        .expect("32 bytes");
-    let server_key = SigningKey::from_seed(&seed).public_key();
+    let server_key = parties_server::Storage::open(&server.data_dir.join("parties.db"))
+        .expect("the database")
+        .identity_key()
+        .expect("the identity key")
+        .public_key();
     assert_eq!(value_of(&first_file, "server_key"), server_key.to_string());
     assert!(
         process.said().contains("local-token.txt"),

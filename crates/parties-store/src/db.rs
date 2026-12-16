@@ -14,9 +14,7 @@ use crate::migrations::{MIGRATIONS, SCHEMA_VERSION, migrate, schema_version};
 pub const APPLICATION_ID: i32 = 0x5074_7943;
 
 /// The file name the client gives its database inside the platform's
-/// application-data directory. It differs from the names of the 1.x client
-/// ([`crate::v1::WINDOWS_DATABASE_NAME`], [`crate::v1::APPLE_DATABASE_NAME`]),
-/// so the two never share a file.
+/// application-data directory.
 pub const DATABASE_FILE_NAME: &str = "client.sqlite";
 
 /// How long a statement waits for a lock another connection holds. The

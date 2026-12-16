@@ -875,7 +875,7 @@ async fn a_real_client_joins_with_a_join_code_alone() {
     let keystore = Arc::new(MemoryKeystore::new());
     let mut store = Store::open_in_memory().expect("a database in memory");
     let phrase = PhraseV2::from_entropy(&[42; 16]).expect("a phrase");
-    let secret = IdentitySecret::from_phrase(phrase.into()).expect("a secret");
+    let secret = IdentitySecret::from_phrase(phrase);
     store
         .add_key(
             &*keystore,

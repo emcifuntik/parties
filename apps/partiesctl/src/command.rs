@@ -8,7 +8,6 @@
 //! wiped when dropped and print nothing of themselves in `Debug`.
 
 use core::fmt;
-use core::net::IpAddr;
 use core::time::Duration;
 use std::path::PathBuf;
 
@@ -170,16 +169,6 @@ pub enum PermissionEdit {
     },
 }
 
-/// A range of network addresses: an address and how many of its leading
-/// bits count.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AddressRange {
-    /// The address; the bits after the prefix are zero.
-    pub address: IpAddr,
-    /// The length of the prefix.
-    pub prefix_len: u8,
-}
-
 /// What an audit entry is about, as a filter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AuditTargetFilter {
@@ -266,17 +255,10 @@ pub struct RoleEdit {
 /// A ban to make.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewBan {
-    /// The member; 0 to ban an address range alone.
+    /// The member.
     pub member: u64,
-    /// An address range.
-    pub range: Option<AddressRange>,
     /// How long, in seconds; 0 for a ban that does not end.
     pub duration: u32,
-    /// Also the address the member last connected from.
-    pub with_address: bool,
-    /// Sent as given and decides nothing: the server always revokes the
-    /// unused join codes of a member it bans.
-    pub revoke_join_codes: bool,
 }
 
 /// Which part of the audit log to read.

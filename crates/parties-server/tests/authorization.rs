@@ -20,7 +20,6 @@ use parties_server::gate::{
     Place, RequestKind, completed_by_connection, is_administrative, requirement,
     served_by_connection,
 };
-use parties_server::model::IpRange;
 use parties_server::world::BanRequest;
 
 /// A server with what every sample request needs: an actor who has a role
@@ -423,15 +422,14 @@ fn prepare(f: &mut Fixture, kind: RequestKind) -> Body {
         RequestKind::BanMember => Body::BanMember(v2::BanMember {
             user_id: f.target.user.0,
             duration_seconds: 3600,
-            ..Default::default()
         }),
         RequestKind::UnbanMember => {
+            let banned = f.h.join(SPARE_KEY + 1, "Banned");
             let (ban, outcome) = f.h.world.ban(
                 BanRequest {
-                    address_range: Some(IpRange::single(
-                        "203.0.113.9".parse().expect("an address"),
-                    )),
-                    ..Default::default()
+                    user: banned.user,
+                    expires_at: None,
+                    reason: String::new(),
                 },
                 f.h.now,
             );

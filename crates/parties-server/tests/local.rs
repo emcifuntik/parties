@@ -391,8 +391,9 @@ fn the_member_of_a_live_local_session_is_protected_as_the_owner_is() {
     assert_eq!(kicked, Err(parties_server::world::HostError::OwnerIsTarget));
     let (banned, _) = harness.world.ban(
         BanRequest {
-            user: Some(operator.user),
-            ..BanRequest::default()
+            user: operator.user,
+            expires_at: None,
+            reason: String::new(),
         },
         harness.now,
     );
@@ -420,12 +421,12 @@ fn the_member_of_a_live_local_session_is_protected_as_the_owner_is() {
 fn a_ban_and_the_member_limit_do_not_refuse_a_local_login() {
     let (mut harness, owner) = Harness::open();
     let banned = harness.join(OPERATOR, "Operator");
-    // The key is banned, with the address it comes from.
+    // The key is banned.
     let (result, outcome) = harness.world.ban(
         BanRequest {
-            user: Some(banned.user),
-            with_address: true,
-            ..BanRequest::default()
+            user: banned.user,
+            expires_at: None,
+            reason: String::new(),
         },
         harness.now,
     );

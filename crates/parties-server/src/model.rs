@@ -15,7 +15,7 @@
 //! permission engine.
 
 use core::fmt;
-use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use core::net::IpAddr;
 use std::collections::BTreeMap;
 
 use parties_identity::{PublicKey, Zeroizing};
@@ -28,7 +28,6 @@ use parties_proto::limits::{
 };
 use parties_proto::v2;
 
-use crate::bounds::{MIN_BAN_PREFIX_V4, MIN_BAN_PREFIX_V6};
 use crate::ids::BanId;
 use crate::settings::Settings;
 
@@ -251,11 +250,6 @@ pub struct MemberState {
     pub joined_with_code: Option<JoinCodeId>,
     /// Who created that join code.
     pub invited_by: Option<UserId>,
-    /// The address the member last connected from. Kept for one purpose: a
-    /// ban "with the address" needs it
-    /// (`docs/rust-rewrite/04-connection-security.md` sections 6.3 and 12).
-    /// It is shown to nobody.
-    pub last_address: Option<IpAddr>,
     /// The keys of the account, in the order they were added. Never empty.
     pub keys: Vec<AccountKey>,
 }
@@ -335,23 +329,6 @@ impl JoinCodeRecord {
     }
 }
 
-/// A range of addresses: an address and the number of leading bits that
-/// count. IPv4 and IPv6 ranges are separate; an IPv4-mapped IPv6 address
-/// (`::ffff:a.b.c.d`) is read as the IPv4 address it carries.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct IpRange {
-    network: IpAddr,
-    prefix_len: u8,
-}
-
-/// The prefix length is longer than the address.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("a prefix of {prefix_len} bits is longer than the address")]
-pub struct PrefixTooLong {
-    /// The prefix length that was given.
-    pub prefix_len: u8,
-}
-
 /// The address a peer really has: an IPv4-mapped IPv6 address becomes the
 /// IPv4 address.
 #[must_use]
@@ -365,186 +342,23 @@ pub fn canonical_ip(address: IpAddr) -> IpAddr {
     }
 }
 
-/// Whether a ban of an address can apply to `address`: never to a loopback
-/// address (`127.0.0.0/8`, `::1`). A peer there is on the server's own
-/// machine, where the local console connects from
-/// (`docs/rust-rewrite/07-server-management.md` section 7): a ban that held
-/// it would shut out the one way to lift the ban. A ban of a key still
-/// refuses that key from a loopback address.
-#[must_use]
-pub fn address_can_be_banned(address: IpAddr) -> bool {
-    !canonical_ip(address).is_loopback()
-}
-
-impl IpRange {
-    /// The range of the addresses that share the first `prefix_len` bits of
-    /// `address`. The bits after the prefix are cleared.
-    ///
-    /// # Errors
-    ///
-    /// [`PrefixTooLong`] for more than 32 bits of an IPv4 address or more
-    /// than 128 of an IPv6 address.
-    pub fn new(address: IpAddr, prefix_len: u8) -> Result<Self, PrefixTooLong> {
-        let network = match canonical_ip(address) {
-            IpAddr::V4(v4) => {
-                if prefix_len > 32 {
-                    return Err(PrefixTooLong { prefix_len });
-                }
-                let mask = u32::MAX
-                    .checked_shl(32 - u32::from(prefix_len))
-                    .unwrap_or(0);
-                IpAddr::V4(Ipv4Addr::from_bits(v4.to_bits() & mask))
-            }
-            IpAddr::V6(v6) => {
-                if prefix_len > 128 {
-                    return Err(PrefixTooLong { prefix_len });
-                }
-                let mask = u128::MAX
-                    .checked_shl(128 - u32::from(prefix_len))
-                    .unwrap_or(0);
-                IpAddr::V6(Ipv6Addr::from_bits(v6.to_bits() & mask))
-            }
-        };
-        Ok(Self {
-            network,
-            prefix_len,
-        })
-    }
-
-    /// The range that holds exactly one address.
-    #[must_use]
-    pub fn single(address: IpAddr) -> Self {
-        let network = canonical_ip(address);
-        let prefix_len = match network {
-            IpAddr::V4(_) => 32,
-            IpAddr::V6(_) => 128,
-        };
-        Self {
-            network,
-            prefix_len,
-        }
-    }
-
-    /// The first address of the range.
-    #[must_use]
-    pub const fn network(&self) -> IpAddr {
-        self.network
-    }
-
-    /// How many leading bits count.
-    #[must_use]
-    pub const fn prefix_len(&self) -> u8 {
-        self.prefix_len
-    }
-
-    /// Whether the range is narrow enough to be banned: at least
-    /// [`MIN_BAN_PREFIX_V4`] leading bits of an IPv4 address,
-    /// [`MIN_BAN_PREFIX_V6`] of an IPv6 address. A wider one would shut out
-    /// whole providers, or with a prefix of 0 everybody.
-    #[must_use]
-    pub const fn is_bannable(&self) -> bool {
-        self.prefix_len
-            >= match self.network {
-                IpAddr::V4(_) => MIN_BAN_PREFIX_V4,
-                IpAddr::V6(_) => MIN_BAN_PREFIX_V6,
-            }
-    }
-
-    /// The range the address of a member is banned as: the address itself
-    /// for IPv4, its /64 for IPv6, where one host has many addresses.
-    #[must_use]
-    pub fn of_member(address: IpAddr) -> Self {
-        match canonical_ip(address) {
-            v4 @ IpAddr::V4(_) => Self::single(v4),
-            IpAddr::V6(v6) => Self {
-                network: IpAddr::V6(Ipv6Addr::from_bits(v6.to_bits() & (u128::MAX << 64))),
-                prefix_len: 64,
-            },
-        }
-    }
-
-    /// The first address of the range as its bytes in network byte order.
-    #[must_use]
-    pub fn network_bytes(&self) -> Vec<u8> {
-        match self.network {
-            IpAddr::V4(address) => address.octets().to_vec(),
-            IpAddr::V6(address) => address.octets().to_vec(),
-        }
-    }
-
-    /// Reads a range from the bytes of its first address, 4 or 16 of them,
-    /// and a prefix length. `None` for another number of bytes or a prefix
-    /// longer than the address. The bits after the prefix are cleared.
-    #[must_use]
-    pub fn from_bytes(address: &[u8], prefix_len: u32) -> Option<Self> {
-        let address = match address.len() {
-            4 => IpAddr::V4(Ipv4Addr::from(<[u8; 4]>::try_from(address).ok()?)),
-            16 => IpAddr::V6(Ipv6Addr::from(<[u8; 16]>::try_from(address).ok()?)),
-            _ => return None,
-        };
-        Self::new(address, u8::try_from(prefix_len).ok()?).ok()
-    }
-
-    /// The range as the wire carries it.
-    #[must_use]
-    pub fn to_wire(&self) -> v2::AddressRange {
-        v2::AddressRange {
-            address: self.network_bytes().into(),
-            prefix_len: u32::from(self.prefix_len),
-        }
-    }
-
-    /// Whether `address` is in the range.
-    #[must_use]
-    pub fn contains(&self, address: IpAddr) -> bool {
-        match (self.network, canonical_ip(address)) {
-            (IpAddr::V4(network), IpAddr::V4(address)) => {
-                let mask = u32::MAX
-                    .checked_shl(32 - u32::from(self.prefix_len))
-                    .unwrap_or(0);
-                address.to_bits() & mask == network.to_bits()
-            }
-            (IpAddr::V6(network), IpAddr::V6(address)) => {
-                let mask = u128::MAX
-                    .checked_shl(128 - u32::from(self.prefix_len))
-                    .unwrap_or(0);
-                address.to_bits() & mask == network.to_bits()
-            }
-            _ => false,
-        }
-    }
-}
-
-impl fmt::Display for IpRange {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}/{}", self.network, self.prefix_len)
-    }
-}
-
-/// A ban: a member, a range of addresses, or both
-/// (`docs/rust-rewrite/04-connection-security.md` section 6.3).
+/// A ban (`docs/rust-rewrite/04-connection-security.md` section 6.3). It
+/// names a member and nothing else: no address.
 ///
 /// A banned member is removed from the server, so the ban cannot name an
 /// account that still exists. It keeps what refuses them when they come
-/// back: every key their account held, and with `member_address` the
-/// address they last connected from.
+/// back: every key their account held.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ban {
     /// The identifier.
     pub id: BanId,
-    /// The member who was banned, as their id was. `None` for a ban of an
-    /// address range alone.
-    pub user: Option<UserId>,
+    /// The member who was banned, as their id was.
+    pub user: UserId,
     /// The name the member had when they were banned.
     pub display_name: String,
     /// The keys of the banned account, in ascending order. A login with any
     /// of them is refused.
     pub keys: Vec<PublicKey>,
-    /// The address range a moderator named.
-    pub address_range: Option<IpRange>,
-    /// The address the member last connected from, banned with them: the
-    /// address itself for IPv4, its /64 for IPv6. Not shown to moderators.
-    pub member_address: Option<IpRange>,
     /// Why, as the moderator wrote it.
     pub reason: String,
     /// Who banned; `None` for the host.
@@ -563,24 +377,10 @@ impl Ban {
         self.expires_at.is_none_or(|until| now < until)
     }
 
-    /// Whether the ban covers a login with this key from this address.
+    /// Whether the ban covers a login with this key.
     #[must_use]
-    pub fn covers(&self, key: &PublicKey, address: IpAddr) -> bool {
-        self.keys.binary_search(key).is_ok() || self.covers_address(address)
-    }
-
-    /// Whether the address ranges of the ban hold `address`. Never a
-    /// loopback address ([`address_can_be_banned`]).
-    #[must_use]
-    pub fn covers_address(&self, address: IpAddr) -> bool {
-        address_can_be_banned(address) && self.ranges().any(|range| range.contains(address))
-    }
-
-    /// The address ranges of the ban.
-    pub fn ranges(&self) -> impl Iterator<Item = IpRange> {
-        [self.address_range, self.member_address]
-            .into_iter()
-            .flatten()
+    pub fn covers(&self, key: &PublicKey) -> bool {
+        self.keys.binary_search(key).is_ok()
     }
 
     /// The ban as moderators see it.
@@ -588,10 +388,8 @@ impl Ban {
     pub fn to_wire(&self) -> v2::Ban {
         v2::Ban {
             id: self.id.0,
-            user_id: self.user.map_or(0, |user| user.0),
+            user_id: self.user.0,
             display_name: self.display_name.clone(),
-            address_range: self.address_range.map(|range| range.to_wire()),
-            with_address: self.member_address.is_some(),
             actor_id: self.actor.map_or(0, |actor| actor.0),
             reason: self.reason.clone(),
             expires_at_ms: self.expires_at.map_or(0, |until| until.0),
@@ -865,61 +663,6 @@ mod tests {
     }
 
     #[test]
-    fn a_range_is_bannable_from_the_least_prefix_on() {
-        let range = |text: &str, prefix| {
-            IpRange::new(text.parse().expect("address"), prefix).expect("range")
-        };
-        assert!(!range("0.0.0.0", 0).is_bannable());
-        assert!(!range("10.0.0.0", 8).is_bannable());
-        assert!(!range("10.20.0.0", 15).is_bannable());
-        assert!(range("10.20.0.0", 16).is_bannable());
-        assert!(range("10.20.30.40", 32).is_bannable());
-        assert!(!range("::", 0).is_bannable());
-        assert!(!range("2001:db8::", 31).is_bannable());
-        assert!(range("2001:db8::", 32).is_bannable());
-        assert!(range("2001:db8::1", 128).is_bannable());
-        // An IPv4-mapped address is the IPv4 address it carries, and its
-        // prefix counts as one of an IPv4 address.
-        assert!(
-            IpRange::new("::ffff:10.20.0.0".parse().expect("address"), 16)
-                .is_ok_and(|range| range.is_bannable())
-        );
-    }
-
-    #[test]
-    fn a_ban_of_an_address_never_covers_a_loopback_address() {
-        let key = |seed: u8| parties_identity::SigningKey::from_seed(&[seed; 32]).public_key();
-        let range = |text: &str, prefix| {
-            IpRange::new(text.parse().expect("address"), prefix).expect("range")
-        };
-        let ban = Ban {
-            id: BanId(1),
-            user: None,
-            display_name: String::new(),
-            keys: vec![key(7)],
-            address_range: Some(range("127.0.0.0", 16)),
-            member_address: Some(range("::1", 128)),
-            reason: String::new(),
-            actor: None,
-            created_at: Timestamp(0),
-            expires_at: None,
-        };
-        let address = |text: &str| text.parse::<IpAddr>().expect("address");
-        for loopback in ["127.0.0.1", "::1", "::ffff:127.0.0.1"] {
-            assert!(!ban.covers_address(address(loopback)), "{loopback}");
-            assert!(!ban.covers(&key(1), address(loopback)), "{loopback}");
-            // The ban of a key holds wherever the key comes from.
-            assert!(ban.covers(&key(7), address(loopback)), "{loopback}");
-        }
-        let outside = Ban {
-            address_range: Some(range("192.0.2.0", 24)),
-            ..ban
-        };
-        assert!(outside.covers(&key(1), address("192.0.2.9")));
-        assert!(!outside.covers(&key(1), address("192.0.3.9")));
-    }
-
-    #[test]
     fn limits_that_are_not_an_object_of_numbers_are_refused() {
         assert_eq!(limits_from_json("[]", 0), None);
         assert_eq!(limits_from_json("{", 0), None);
@@ -930,45 +673,6 @@ mod tests {
             limits_from_json(r#"{"max_something_new":1}"#, 0),
             Some(RoleLimits::NONE)
         );
-    }
-
-    #[test]
-    fn an_address_range_holds_the_addresses_with_its_prefix() {
-        let range = IpRange::new("192.0.2.77".parse().expect("address"), 24).expect("range");
-        assert_eq!(range.to_string(), "192.0.2.0/24");
-        assert!(range.contains("192.0.2.1".parse().expect("address")));
-        assert!(!range.contains("192.0.3.1".parse().expect("address")));
-        // A dual-stack socket reports an IPv4 peer as a mapped address.
-        assert!(range.contains("::ffff:192.0.2.200".parse().expect("address")));
-        assert!(!range.contains("2001:db8::1".parse().expect("address")));
-
-        let v6 = IpRange::new("2001:db8:1:2:3:4:5:6".parse().expect("address"), 64).expect("range");
-        assert_eq!(v6.to_string(), "2001:db8:1:2::/64");
-        assert!(v6.contains("2001:db8:1:2:ffff::1".parse().expect("address")));
-        assert!(!v6.contains("2001:db8:1:3::1".parse().expect("address")));
-
-        let all = IpRange::new("10.1.2.3".parse().expect("address"), 0).expect("range");
-        assert!(all.contains("203.0.113.9".parse().expect("address")));
-        assert!(IpRange::new("10.0.0.1".parse().expect("address"), 33).is_err());
-        assert!(IpRange::new("::1".parse().expect("address"), 129).is_err());
-
-        let one = IpRange::single("::ffff:198.51.100.4".parse().expect("address"));
-        assert_eq!(one.to_string(), "198.51.100.4/32");
-        assert_eq!(
-            IpRange::of_member("198.51.100.4".parse().expect("address")),
-            one
-        );
-        let wire = range.to_wire();
-        assert_eq!(
-            (wire.address.as_ref(), wire.prefix_len),
-            (&[192, 0, 2, 0][..], 24)
-        );
-        assert_eq!(
-            IpRange::from_bytes(&wire.address, wire.prefix_len),
-            Some(range)
-        );
-        assert_eq!(IpRange::from_bytes(&[1, 2, 3], 8), None);
-        assert_eq!(IpRange::from_bytes(&[1, 2, 3, 4], 33), None);
     }
 
     #[test]
@@ -995,27 +699,20 @@ mod tests {
 
     #[test]
     fn a_ban_until_an_instant_has_ended_at_that_instant() {
+        let key = |seed: u8| parties_identity::SigningKey::from_seed(&[seed; 32]).public_key();
         let mut ban = Ban {
             id: BanId(1),
-            user: Some(UserId(1)),
+            user: UserId(1),
             display_name: "Gone".to_owned(),
-            keys: Vec::new(),
-            address_range: None,
-            member_address: Some(IpRange::of_member(
-                "2001:db8:1:2:3:4:5:6".parse().expect("address"),
-            )),
+            keys: vec![key(7)],
             reason: String::new(),
             actor: None,
             created_at: Timestamp(0),
             expires_at: Some(Timestamp(100)),
         };
-        // The address of a member is banned as its /64.
-        assert_eq!(
-            ban.member_address.map(|range| range.to_string()),
-            Some("2001:db8:1:2::/64".to_owned())
-        );
-        assert!(ban.to_wire().with_address);
-        assert_eq!(ban.to_wire().address_range, None);
+        assert!(ban.covers(&key(7)));
+        assert!(!ban.covers(&key(1)));
+        assert_eq!(ban.to_wire().user_id, 1);
         assert!(ban.is_active(Timestamp(99)));
         assert!(!ban.is_active(Timestamp(100)));
         ban.expires_at = None;

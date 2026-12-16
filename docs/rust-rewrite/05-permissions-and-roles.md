@@ -19,7 +19,7 @@
 
 Today's model is four fixed roles and a 15-bit mask of which most bits are
 never checked (finding F7 in [04](04-connection-security.md)). Nothing of it
-is kept except the migration path in section 12.
+is kept, and nothing of it is migrated (section 12).
 
 ## 2. Model
 
@@ -367,7 +367,7 @@ checks do not need the request types and live in `parties-perm`.
 | `AssignRole` | Server | `ManageRoles` | H3, H4 |
 | `RevokeRole` | Server | `ManageRoles` | H3 |
 | `KickMember` | Server | `KickMembers` | H5, H11. The member's unused join codes are revoked with it |
-| `BanMember` | Server | `BanMembers` | H5, H11. The member's unused join codes are revoked with it, whatever `revoke_join_codes` says. Naming an `address_range` needs the standing of the owner (the owner or a local session) and a prefix of at least /16 (IPv4) or /32 (IPv6); banning a member with the address they came from (`with_address`) needs only `BanMembers`. A ban on addresses never applies to a loopback address, and never keeps out the owner or a local session |
+| `BanMember` | Server | `BanMembers` | H5, H11. The member's unused join codes are revoked with it. A ban names a member and no address (D-37) |
 | `ServerMute` | Target's voice channel | `MuteMembers` | H5 |
 | `MoveMember` | Source and destination channel | `MoveMembers` in source, `Connect` in destination | H5 |
 | `UpdateServerSettings` | Server | `ManageServer` | |
@@ -411,7 +411,7 @@ new snapshot.
 | Server-muted | `MuteMembers` | Voice not forwarded, in every channel, until cleared |
 | Server-deafened | `DeafenMembers` | Receives no audio |
 | Temporary speak grant | `MuteMembers` in a moderated channel | Lets a member who raised a hand speak until they leave the channel |
-| Ban | `BanMembers`; an address range: the owner | Identity and/or address range; optional expiry; see [04](04-connection-security.md) §6.3 |
+| Ban | `BanMembers` | The member's identity, never an address; optional expiry; see [04](04-connection-security.md) §6.3 |
 
 Timeout, new-member restriction and the temporary speak grant are inputs of
 resolution (section 4). Server mute and server deafen are not: `effective()`
@@ -515,23 +515,11 @@ each. The in-memory model in the world task is authoritative at run time and
 is rebuilt from these tables on start. The remaining tables are in
 [06-server-design.md](06-server-design.md).
 
-## 12. Migration from 1.4
+## 12. No migration from 1.4
 
-| 1.4 | 2.0 |
-|---|---|
-| User with role Owner (from `root_fingerprints`) | Server owner: the user whose key is a root key of the 1.x configuration; where no root key matches, the only user with the role Owner. The other Owners get Admin. With several candidates and nothing to tell them apart (several root keys, or several Owners and no root key) the import stops and asks; `--owner <1.x user id>` names the owner |
-| Admin | Member with the Admin role |
-| Moderator | Member with the Moderator role |
-| User, and any role number 1.4 had no name for | Member with no extra role |
-| `channel_permissions` rows | Overwrites: a role that lacked `JoinChannel` on a channel gets `deny Connect` there. When Users lacked it and Moderators did not, the Moderator role gets `allow Connect` there. A row that kept Admins out is not imported: an administrator cannot be kept out of a channel |
-| Voice channels and text channels | Channels of the matching kind under two generated categories |
-| Server password | Join policy "Password" with the same password; existing users are already members. Without a password: join policy "Open" |
-
-The importer prints a report of every mapping it applied so the operator can
-review the result before opening the server. The generated roles are the
-roles of section 9, so a 2.0 Moderator may do more than a 1.4 Moderator
-could, and pinning, which 1.4 let anyone do, needs `PinMessages`; the report
-says both.
+Nothing of a 1.4 server is imported (D-37): no users, roles or channel
+permissions. A 2.0 server starts with the generated roles of section 9, and
+its members join it again with join codes.
 
 ## 13. Mapping to Discord and TeamSpeak concepts
 

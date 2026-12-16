@@ -18,7 +18,7 @@ use parties_proto::ids::TimeSortableId;
 use parties_proto::v2::{self, StatusCode, client_frame::Body, response::Payload};
 use parties_server::Storage;
 use parties_server::audit::AuditAction;
-use parties_server::model::{IpRange, PictureHash, PictureType};
+use parties_server::model::{PictureHash, PictureType};
 use parties_server::storage::AuditQuery;
 use parties_server::storage::SCHEMA_VERSION;
 use parties_server::world::{BanRequest, HostError};
@@ -182,7 +182,8 @@ fn busy_server(mut h: Harness, owner: Client) -> Harness {
             ..Default::default()
         },
     );
-    h.login(4, &Login::named("Cy").with_code(&text))
+    let cy = h
+        .login(4, &Login::named("Cy").with_code(&text))
         .expect("admitted");
     let (revoked, _) = h.create_code(owner, v2::CreateJoinCode::default());
     h.ok(
@@ -259,19 +260,17 @@ fn busy_server(mut h: Harness, owner: Client) -> Harness {
     );
     h.upload(ada, general, "finished and unsent.txt", 99);
 
-    // Moderation state.
+    // Moderation state: a ban with an end, and one without.
     for request in [
         BanRequest {
-            user: Some(bob.user),
+            user: bob.user,
             expires_at: Some(Timestamp(h.now.0 + 3600 * SECOND)),
             reason: "a reason".to_owned(),
-            ..Default::default()
         },
         BanRequest {
-            address_range: Some(
-                IpRange::new("2001:db8::".parse().expect("address"), 48).expect("range"),
-            ),
-            ..Default::default()
+            user: cy.user,
+            expires_at: None,
+            reason: String::new(),
         },
     ] {
         let (result, outcome) = h.world.ban(request, h.now);
@@ -317,11 +316,6 @@ fn the_world_reloaded_from_storage_equals_the_world_before() {
     // What lives only as long as the process is gone.
     assert_eq!(h.world.session_count(), 0);
     assert!(h.world.routing().is_empty());
-    assert_eq!(
-        h.world.address_bans().len(),
-        1,
-        "address bans are in force at once"
-    );
     assert!(h.world.storage().is_consistent().expect("checks run"));
 
     // Members sign in with their key; the banned one is still banned and
@@ -1014,67 +1008,4 @@ fn a_join_code_whose_creator_is_no_longer_a_member_is_refused() {
         Err(parties_transport::Refusal::JoinRequired),
         "the same answer as for a code that never was"
     );
-}
-
-/// Finding C-20: a minimum identity level above zero that a database
-/// holds (an import, an older build) is treated as zero. The start
-/// rewrites it, records that in the audit log and says it in one line;
-/// newcomers are not refused for a level no client can raise.
-#[test]
-fn a_stored_minimum_identity_level_is_dropped_at_the_start_and_said() {
-    let file = TempDatabase::new("stored-level");
-    let mut h = Harness::over(file.open(), config());
-    let owner = h.join(common::OWNER_SEED, "Owner");
-    set_policy(&mut h, owner, v2::JoinPolicy::Open);
-    let revision = h.durable().settings.revision;
-    drop(h);
-
-    {
-        let other = rusqlite::Connection::open(&file.0).expect("a second connection");
-        let changed = other
-            .execute(
-                "UPDATE server_settings SET value = 6 WHERE key = 'min_identity_level'",
-                [],
-            )
-            .expect("the setting is rewritten");
-        assert_eq!(changed, 1);
-    }
-
-    let mut h = Harness::over(file.open(), config());
-    assert_eq!(
-        h.world.start_notices(),
-        [parties_server::world::StartNotice::MinIdentityLevelDropped { stored: 6 }]
-    );
-    assert!(
-        h.world.start_notices()[0]
-            .to_string()
-            .contains("min_identity_level was 6")
-    );
-    assert_eq!(h.durable().settings.min_identity_level, 0);
-    assert_eq!(h.durable().settings.revision, revision + 1);
-    assert_eq!(h.world.hello_info().join.min_identity_level, 0);
-    let entry = &h.world.storage().audit_log(1).expect("audit log")[0];
-    assert_eq!(
-        (entry.action, entry.actor),
-        (AuditAction::ServerUpdated, None),
-        "the server did it, and it is on record"
-    );
-    assert!(
-        entry
-            .changes
-            .iter()
-            .any(|change| change.field == "min_identity_level"
-                && change.before == "6"
-                && change.after == "0"),
-        "{:?}",
-        entry.changes
-    );
-    // A key without any level is admitted as a newcomer.
-    h.login(9, &Login::named("Newcomer"))
-        .expect("no level is asked");
-    h.check();
-
-    // The next start has nothing to say.
-    let h = h.restart();
-    assert!(h.world.start_notices().is_empty());
 }

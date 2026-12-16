@@ -5,7 +5,7 @@ mod common;
 
 use std::fs;
 
-use common::{NOW, V1Database, address, dir};
+use common::{NOW, address, dir};
 use parties_identity::PhraseVersion;
 use parties_store::settings::{HotkeyAction, HotkeyBinding, InputMode, Light};
 use parties_store::{
@@ -96,30 +96,6 @@ fn a_database_of_a_newer_client_is_a_typed_error_and_is_not_changed() {
         )
     );
     assert_eq!(fs::read(&path).unwrap(), before, "the file was changed");
-}
-
-#[test]
-fn the_database_of_the_1_x_client_is_not_opened_as_a_store() {
-    let dir = dir();
-    let path = dir.path().join(parties_store::v1::APPLE_DATABASE_NAME);
-    let database = V1Database::create(&path);
-    database.standard_identity();
-    database.close();
-
-    let error = Store::open(&path).expect_err("a 1.x database");
-    assert!(matches!(error, StoreError::NotAStore), "{error:?}");
-
-    // Nothing of the 2.0 schema was added to it.
-    let conn = Connection::open(&path).unwrap();
-    assert_eq!(user_version(&conn), 0);
-    let parties: i64 = conn
-        .query_row(
-            "SELECT count(*) FROM sqlite_master WHERE name = 'parties'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(parties, 0);
 }
 
 #[test]
@@ -223,7 +199,7 @@ fn the_seed_of_the_current_version_reads_through_the_api() {
 
     let identity = store.identity().unwrap().expect("an identity");
     assert_eq!(identity.primary.home, KeyHome::Device);
-    assert_eq!(identity.primary.derivation, Some(PhraseVersion::V1));
+    assert_eq!(identity.primary.derivation, Some(PhraseVersion::V2));
     assert_eq!(
         identity.primary.fingerprint().unwrap().to_string(),
         common::V1_FINGERPRINT
@@ -256,7 +232,6 @@ fn the_seed_of_the_current_version_reads_through_the_api() {
     );
     assert!(!settings.app.close_to_tray);
     assert_eq!(settings.appearance.light, Light::Ember);
-    assert!(store.v1_import_time().unwrap().is_some());
 
     let picture = store.profile_picture().unwrap().expect("a picture");
     assert_eq!(picture.info.picture_type, PictureType::Png);

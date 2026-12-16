@@ -174,10 +174,6 @@ message parties.v2.AddReaction
   1 message_id: uint64
   2 emoji: string
 
-message parties.v2.AddressRange
-  1 address: bytes
-  2 prefix_len: uint32
-
 message parties.v2.AssignRole
   1 user_id: uint64
   2 role_id: uint64
@@ -238,25 +234,18 @@ message parties.v2.Authenticate
   8 display_name: string
   9 picture_sha512: bytes
   11 local_token: bytes (oneof join_credential)
-  reserved 10
-  reserved name owner_claim_token
 
 message parties.v2.Ban
   1 id: uint64
   2 user_id: uint64
   3 display_name: string
-  4 address_range: message parties.v2.AddressRange
-  5 with_address: bool
   6 actor_id: uint64
   7 reason: string
   8 expires_at_ms: uint64
 
 message parties.v2.BanMember
   1 user_id: uint64
-  2 address_range: message parties.v2.AddressRange
-  3 with_address: bool
   4 duration_seconds: uint32
-  5 revoke_join_codes: bool
 
 message parties.v2.BanPage
   1 bans: repeated message parties.v2.Ban
@@ -369,9 +358,7 @@ message parties.v2.ClientFrame
   230 fetch_audit_log: message parties.v2.FetchAuditLog (oneof body)
   231 fetch_picture: message parties.v2.FetchPicture (oneof body)
   232 fetch_track_preview: message parties.v2.FetchTrackPreview (oneof body)
-  reserved 195
   reserved 197
-  reserved name claim_ownership
   reserved name list_sessions
 
 message parties.v2.ClientHandshake

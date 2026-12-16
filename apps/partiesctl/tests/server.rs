@@ -624,22 +624,16 @@ fn roles_members_and_moderation_follow_the_permissions() {
     let table = moderator.run(&link, &["ban", "list"]).ok().stdout;
     assert!(table.contains("Troll") && table.contains("spam"));
 
-    // An address range, and lifting both.
-    let range = owner.json(
+    // A ban by `ban add`, and lifting both.
+    let (_, spammer_id) = join(&server, &dir, &owner, "Spammer");
+    let second = owner.json(
         &link,
-        &[
-            "ban",
-            "add",
-            "--address",
-            "203.0.113.77/24",
-            "--reason",
-            "abuse",
-        ],
+        &["ban", "add", "--member", &spammer_id, "--reason", "abuse"],
     );
-    assert_eq!(range["ban"]["address_range"], "203.0.113.0/24");
-    assert_eq!(range["ban"]["user_id"], Value::Null);
+    assert_eq!(second["ban"]["user_id"], spammer_id);
+    assert_eq!(second["ban"]["expires_at_ms"], 0);
     owner
-        .run(&link, &["ban", "remove", &text(&range["ban"]["id"])])
+        .run(&link, &["ban", "remove", &text(&second["ban"]["id"])])
         .ok();
     moderator.run(&link, &["member", "unban", &ban_id]).ok();
     let bans = owner.json(&link, &["ban", "list", "--all"]);
@@ -670,8 +664,7 @@ fn roles_members_and_moderation_follow_the_permissions() {
     assert_eq!(kicked["reason"], "bye");
     assert_eq!(kicked["target"]["kind"], "member");
     assert_eq!(kicked["target"]["id"], guest_id);
-    // Two bans were made: the moderator's of a member, the owner's of an
-    // address range.
+    // Two bans were made: the moderator's and the owner's.
     let banned_entry = entries
         .iter()
         .find(|entry| entry["action"] == "member_banned" && entry["reason"] == "spam")
@@ -1272,7 +1265,7 @@ fn the_identity_comes_from_a_key_file_in_three_forms_or_from_a_client() {
             .add_key(
                 &*keystore,
                 NewKey::Device {
-                    secret: &IdentitySecret::from_phrase(client_phrase.into()).expect("a secret"),
+                    secret: &IdentitySecret::from_phrase(client_phrase),
                     label: "This device",
                 },
                 Timestamp::now(),
@@ -1431,12 +1424,11 @@ fn secrets_come_from_the_environment_a_file_or_standard_input() {
         assert!(run.stderr.contains("typing mistake"), "{}", run.stderr);
         assert!(!run.stderr.contains(&mistyped[..11]));
     }
-    // The ten characters that were a join code once are none now, and the
-    // answer says what changed.
+    // Ten characters are no join code, and are not repeated.
     let short = owner
         .run_stdin(&link, &["--join-code-stdin", "status"], "7KQ2M-9X01T\n")
         .failed(2);
-    assert!(short.stderr.contains("older version"), "{}", short.stderr);
+    assert!(short.stderr.contains("not a join code"), "{}", short.stderr);
     assert!(!short.stderr.contains("7KQ2M"));
     // A code that only says where the server is admits nobody: it is a
     // server, not a join credential.
@@ -1455,9 +1447,9 @@ fn secrets_come_from_the_environment_a_file_or_standard_input() {
     // `--server` beside a join code says where to connect; a key in it
     // that is not the key of the code is a contradiction.
     let other = format!(
-        "parties://{}#k={}",
+        "parties://{}#h={}",
         server.address,
-        SigningKey::from_seed(&[9; 32]).public_key()
+        parties_identity::KeyHash::of(&SigningKey::from_seed(&[9; 32]).public_key())
     );
     let contradiction = Actor::new(&dir, "other")
         .run_stdin(

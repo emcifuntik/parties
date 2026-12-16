@@ -254,9 +254,10 @@ impl Timing {
         for (header, payload) in delivered.drain(..) {
             // The playout clock sees every frame, also while the sound
             // times the pictures: it is current when the sound stops.
-            let own_us = self.playout.as_mut().map_or(now, |clock| {
-                clock.playout_time(Some(header.capture_ts_ms), now)
-            });
+            let own_us = self
+                .playout
+                .as_mut()
+                .map_or(now, |clock| clock.playout_time(header.capture_ts_ms, now));
             let reading = self.sound.as_ref().and_then(|sound| sound.reading());
             let placed = self
                 .sync

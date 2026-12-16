@@ -164,7 +164,11 @@ impl TestServer {
 
     /// The link to the server with its key: the trust anchor.
     pub fn link(&self) -> String {
-        format!("parties://{}#k={}", self.address, self.key.public_key())
+        format!(
+            "parties://{}#h={}",
+            self.address,
+            parties_identity::KeyHash::of(&self.key.public_key())
+        )
     }
 
     /// The address alone: no key vouches for the server.

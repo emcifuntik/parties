@@ -86,15 +86,6 @@ pub const JOIN_CODE_RETENTION_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 /// How many bans a server keeps.
 pub const MAX_BANS: usize = 10_000;
 
-/// The shortest prefix of an IPv4 address range a ban may name: a /16,
-/// 65 536 addresses. A wider range is refused
-/// (`docs/rust-rewrite/04-connection-security.md` section 6.3).
-pub const MIN_BAN_PREFIX_V4: u8 = 16;
-
-/// The shortest prefix of an IPv6 address range a ban may name: a /32,
-/// what one provider is usually assigned.
-pub const MIN_BAN_PREFIX_V6: u8 = 32;
-
 /// How many sessions above the cap on sessions the owner and a local
 /// session may take: one seat is kept for whoever has to be able to get in
 /// when the server is full (`docs/rust-rewrite/07-server-management.md`

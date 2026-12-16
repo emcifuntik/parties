@@ -65,8 +65,6 @@
 //!   a read checks what it opens, and each of them keeps the folder
 //!   within the bound as far as it knows what is in it, which a start
 //!   reads.
-//! - **What a start removes.** Files of the layout before the files were
-//!   sealed ([`files`]): they are not carried over.
 //!
 //! Every call that touches the disk blocks; the engine makes them on the
 //! blocking pool. [`CacheControl::usage`] never waits.
@@ -332,8 +330,7 @@ impl DiskCache {
     }
 
     /// Reads what the folder holds, removes what a stopped client left
-    /// half written and what is left of the layout before the files were
-    /// sealed, and brings the folder within the bounds. Until this ran
+    /// half written, and brings the folder within the bounds. Until this ran
     /// the cache answers reads all the same, file by file; it then knows
     /// how much there is.
     pub(crate) fn open(&self, now: u64) {
