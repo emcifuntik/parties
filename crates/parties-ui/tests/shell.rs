@@ -512,6 +512,51 @@ fn the_title_bar_offers_no_update() {
         assert!(x + width < buttons_x);
     }
 }
+/// A clipboard of the test's own: the OS clipboard is never read.
+struct Clipboard(&'static str);
+
+impl lurq::app::ClipboardReader for Clipboard {
+    fn read_text(&self) -> Option<String> {
+        Some(self.0.to_owned())
+    }
+
+    fn read(&self) -> Option<lurq::app::events::ClipboardContent> {
+        self.read_text()
+            .map(lurq::app::events::ClipboardContent::text)
+    }
+}
+
+#[test]
+fn a_join_code_is_pasted_into_both_of_its_fields() {
+    // The paste a shortcut (Ctrl+V, Shift+Insert) makes, from the
+    // clipboard the test installs.
+    let mut shell = Harness::home();
+    shell
+        .tree
+        .set_clipboard_reader(Some(std::sync::Arc::new(Clipboard(
+            fixtures::FIXTURE_JOIN_CODE,
+        ))));
+    shell.click("home-join-code");
+    assert!(shell.tree.paste_from_os_clipboard(false));
+    shell.pass();
+    assert_eq!(
+        shell.model.join_code_signal().get(),
+        fixtures::FIXTURE_JOIN_CODE
+    );
+
+    shell.model.join_code_signal().set(String::new());
+    shell.pass();
+    shell.click("home-join");
+    assert!(shell.exists("join-dialog"));
+    shell.click("join-code");
+    assert!(shell.tree.paste_from_os_clipboard(false));
+    shell.pass();
+    assert_eq!(
+        shell.model.join_code_dialog_signal().get(),
+        fixtures::FIXTURE_JOIN_CODE
+    );
+}
+
 #[test]
 fn joining_with_a_code_goes_through_the_dialog_and_into_the_party() {
     let mut shell = Harness::home();

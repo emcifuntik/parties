@@ -13,9 +13,10 @@ workspace = true
 [features]
 default = ["window", "live"]
 # The window shell: winit event loop, the wgpu renderer and, on Windows,
-# lurq's own Direct3D 12 renderer (`window::Renderer`). Without it the
+# lurq's own Direct3D 12 renderer (`window::Renderer`), and pasting from
+# the clipboard of the system into text inputs. Without it the
 # crate only builds element trees, which is all the headless tests need.
-window = ["lurq/winit", "lurq/wgpu", "lurq/dx12"]
+window = ["lurq/winit", "lurq/wgpu", "lurq/dx12", "lurq/clipboard"]
 # The client core behind the window (the module `live`): the engine's state
 # becomes the window's state, and the user's commands become requests.
 # Without it the window only shows fixture data.
