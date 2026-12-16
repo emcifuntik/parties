@@ -238,6 +238,14 @@ impl Reject {
         reject
     }
 
+    /// The session did this a moment ago and may do it again later: the
+    /// preview of a track. `retry_after_ms` says when.
+    pub(super) fn too_soon(message: &str, retry_after_ms: u64) -> Self {
+        let mut reject = Self::new(StatusCode::RateLimited, message);
+        reject.0.0.retry_after_ms = u32::try_from(retry_after_ms).unwrap_or(u32::MAX);
+        reject
+    }
+
     /// The member may not do this, for a reason that is neither a missing
     /// permission bit nor a hierarchy rule: the message is not theirs.
     pub(super) fn not_allowed(message: &str) -> Self {

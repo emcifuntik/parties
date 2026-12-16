@@ -73,6 +73,12 @@ impl RealServer {
     /// world, no owner, and its first join code. The public address it
     /// puts into its join codes is the loopback address it listens on.
     pub fn start(seed: u8) -> Self {
+        Self::start_with_limits(seed, NetLimits::default())
+    }
+
+    /// The same with other limits than a server starts with: a test
+    /// that cannot wait for what a limit is there to slow down.
+    pub fn start_with_limits(seed: u8, limits: NetLimits) -> Self {
         let dir = TempDir::new("server");
         let key = Arc::new(key(seed));
         let mut storage =
@@ -98,7 +104,7 @@ impl RealServer {
             NetConfig {
                 listen: vec!["127.0.0.1:0".parse().expect("an address")],
                 transport: server_transport(CongestionControl::default()),
-                limits: NetLimits::default(),
+                limits,
                 files_dir: dir.path().join("files"),
                 uploads_dir: dir.path().join("tmp"),
                 owner_code_file: None,

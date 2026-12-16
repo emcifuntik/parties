@@ -14,6 +14,12 @@
 //! | Download | [`DownloadHeader`], FIN | [`DownloadReply`](crate::v2::DownloadReply) `accepted`, the bytes, FIN |
 //! | Picture upload | [`PictureUploadHeader`], the bytes, FIN | [`UploadReply`](crate::v2::UploadReply) `completed`, FIN |
 //!
+//! A picture upload stream carries one of two pictures: a profile picture
+//! the server asked for ([`check_picture_header`]), or the preview of a
+//! video track the session publishes, which nobody asked for
+//! ([`is_preview`], [`check_preview_header`];
+//! `docs/rust-rewrite/03-protocol-v2.md` section 6.6).
+//!
 //! - **Accepted.** The server checks the header before it keeps a byte: the
 //!   token of an upload, the right to read an attachment, the announced
 //!   size of a picture.
@@ -75,7 +81,8 @@ use thiserror::Error;
 use crate::codes::StreamResetCode;
 use crate::frame::{FrameCodec, FrameError};
 use crate::limits::{
-    CONTENT_HASH_LEN, MAX_PICTURE_LEN, PICTURE_HASH_LEN, TRANSFER_CHUNK_LEN, UPLOAD_TOKEN_LEN,
+    CONTENT_HASH_LEN, MAX_PICTURE_LEN, MAX_TRACK_PREVIEW_LEN, PICTURE_HASH_LEN, TRANSFER_CHUNK_LEN,
+    UPLOAD_TOKEN_LEN,
 };
 use crate::stream::StreamType;
 use crate::v2::{
@@ -265,6 +272,54 @@ pub fn check_picture_header(header: &PictureUploadHeader) -> Result<PictureForma
         return Err(TransferError::BadSize { size, max });
     }
     Ok(format)
+}
+
+/// Whether the header of a picture upload announces the preview of a video
+/// track, not a profile picture.
+#[must_use]
+pub const fn is_preview(header: &PictureUploadHeader) -> bool {
+    header.preview_track_id != 0
+}
+
+/// The header that announces the preview of a track: a PNG of `size`
+/// bytes.
+#[must_use]
+pub fn preview_header(track_id: u32, size: u32) -> PictureUploadHeader {
+    PictureUploadHeader {
+        sha512: bytes::Bytes::new(),
+        format: PictureFormat::Png.into(),
+        size,
+        preview_track_id: track_id,
+    }
+}
+
+/// Checks the header of the upload of a track's preview
+/// ([`is_preview`]): no hash, the format PNG, and a size between 1 byte
+/// and [`MAX_TRACK_PREVIEW_LEN`]. Returns the id of the track. Whether the
+/// session publishes such a track is the server's to look up.
+///
+/// # Errors
+///
+/// [`TransferError::BadHash`], [`TransferError::UnknownFormat`] or
+/// [`TransferError::BadSize`].
+pub fn check_preview_header(header: &PictureUploadHeader) -> Result<u32, TransferError> {
+    if !header.sha512.is_empty() {
+        return Err(TransferError::BadHash {
+            len: header.sha512.len(),
+        });
+    }
+    if header.format != i32::from(PictureFormat::Png) {
+        return Err(TransferError::UnknownFormat {
+            format: header.format,
+        });
+    }
+    // Lossless: the limit is far below 4 GiB.
+    let max = MAX_TRACK_PREVIEW_LEN as u64;
+    let size = u64::from(header.size);
+    if size == 0 || size > max {
+        return Err(TransferError::BadSize { size, max });
+    }
+    Ok(header.preview_track_id)
 }
 
 /// Counts the bytes of a file as they cross a transfer stream, on either

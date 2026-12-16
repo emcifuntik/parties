@@ -113,6 +113,13 @@
 //! costs nothing. The requests that change this are not waited for; one
 //! the server says to send later is sent later only while it is still
 //! what the stream is to carry.
+//!
+//! # Preview pictures
+//!
+//! What a share sends for the members who do not watch it, and what the
+//! session fetches of the streams of others, is in [`previews`].
+
+mod previews;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -131,6 +138,7 @@ use parties_proto::v2::{self, Response, TrackKind, client_frame::Body, event, re
 use parties_transport::{Connection, IncomingStreamError, IncomingVideoFrame, StreamError};
 use parties_video::clock::now_us;
 use parties_video::send::CAMERA_MIN_BITRATE_BPS;
+use parties_video::still::{Still, StillError};
 use parties_video::stream_audio::{
     StreamAudioCapture, StreamAudioError, StreamAudioScope, StreamAudioSource, stream_audio_queue,
 };
@@ -142,6 +150,7 @@ use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 use tokio::task::{AbortHandle, JoinError, JoinSet};
 use tokio::time::{Instant, timeout};
 
+use self::previews::Previews;
 use super::task::{Answer, Live, SessionTask};
 use crate::error::RequestError;
 use crate::limits::{
@@ -153,6 +162,7 @@ use crate::limits::{
     VIDEO_INGRESS_BYTES, VIDEO_SEND_TIMEOUT,
 };
 use crate::state::{Change, Row, Table};
+use crate::transfer::worker::StreamFailure;
 use crate::video::backoff::{Evidence, LimitBackoff, ServerReason, Step, StoppedFrame, classify};
 use crate::video::preview::PreviewTee;
 use crate::video::share::{
@@ -161,6 +171,7 @@ use crate::video::share::{
 };
 use crate::video::sound::{SoundCounters, SoundSender};
 use crate::video::sound_clock::WatchSound;
+use crate::video::still::StillSchedule;
 use crate::video::watch::{
     Added, Carried, RouteTable, Routed, WatchRefusal, WatchSet, Watching, carried,
 };
@@ -199,6 +210,8 @@ pub(crate) enum VideoCommand {
         pictures: bool,
         reply: VideoReply,
     },
+    /// The streams whose preview pictures the caller shows now.
+    Previews { tracks: Vec<u32> },
 }
 
 /// Takes a lock that only guards plain data. A panic while it was held
@@ -243,6 +256,10 @@ struct Counters {
     /// the encoding thread could not hand over is in [`SoundCounters`].
     sound_packets_withheld: AtomicU64,
     sound: Arc<SoundCounters>,
+    previews_sent: AtomicU64,
+    previews_unsent: AtomicU64,
+    previews_fetched: AtomicU64,
+    previews_unfetched: AtomicU64,
 }
 
 fn bump(counter: &AtomicU64) {
@@ -276,6 +293,10 @@ impl Counters {
             sound_packets_unsent: read(&self.sound_packets_withheld)
                 .saturating_add(read(&self.sound.shed)),
             sound_frames_dropped: read(&self.sound.dropped_frames),
+            previews_sent: read(&self.previews_sent),
+            previews_unsent: read(&self.previews_unsent),
+            previews_fetched: read(&self.previews_fetched),
+            previews_unfetched: read(&self.previews_unfetched),
         }
     }
 }
@@ -740,6 +761,22 @@ pub(crate) enum JobDone {
     },
 }
 
+/// How a step of a preview picture of a share ended: see [`previews`].
+pub(crate) enum StillDone {
+    /// The picture was scaled and made a PNG, or not.
+    Made {
+        kind: ShareKind,
+        track: u32,
+        result: Result<Still, StillError>,
+    },
+    /// The PNG was sent to the server, or not.
+    Sent {
+        kind: ShareKind,
+        track: u32,
+        result: Result<(), StreamFailure>,
+    },
+}
+
 /// The sound of a share. See the module documentation.
 enum Sound {
     /// None: not asked for, given up, or it could not be had
@@ -809,6 +846,9 @@ struct ShareSlot {
     sound: Sound,
     /// Why the share goes without the sound its settings ask for.
     sound_problem: Option<SoundProblem>,
+    /// When the share sends a preview picture of itself, and how far the
+    /// one under way got.
+    stills: StillSchedule,
 }
 
 /// An answer to a caller, held until the state it is about is published.
@@ -838,6 +878,7 @@ impl ShareSlot {
             told: None,
             sound: Sound::Off,
             sound_problem: None,
+            stills: StillSchedule::off(),
         }
     }
 
@@ -893,6 +934,12 @@ pub(crate) struct SessionVideo {
     /// that is starting and one per capture of a share's sound that is,
     /// and those of shares that ended meanwhile.
     pub(super) jobs: JoinSet<JobDone>,
+    /// The steps of the preview pictures of the shares that are under
+    /// way: at most one per share, and those of shares that ended
+    /// meanwhile.
+    pub(super) still_jobs: JoinSet<StillDone>,
+    /// The preview pictures of the streams of others.
+    previews: Previews,
     /// The attempts to give a share its sound, counted.
     sound_attempts: u64,
     /// Where the threads that encode the sound of the shares put their
@@ -947,6 +994,8 @@ impl SessionVideo {
             ingress: Arc::default(),
             counters: Arc::default(),
             jobs: JoinSet::new(),
+            still_jobs: JoinSet::new(),
+            previews: Previews::default(),
             sound_attempts: 0,
             sound_tx,
             sound_rx,
@@ -972,6 +1021,8 @@ impl SessionVideo {
         !self.pipelines.is_empty()
             || !self.retries.is_empty()
             || self.slots.iter().any(|slot| slot.machine.is_active())
+            // A preview that could not be fetched is asked for again.
+            || self.previews.waiting()
     }
 
     /// Answers the caller that waits for a share, if one does, at the end
@@ -1175,6 +1226,10 @@ impl SessionTask {
         self.video.retries.clear();
         self.video.sound_requests.clear();
         self.video.moving = false;
+        // The steps of preview pictures that still run report to nobody,
+        // and the fetches went with the connection's streams.
+        self.video.still_jobs.detach_all();
+        self.video.previews.disconnected();
         self.video_rows(None);
         self.video_report(true);
     }
@@ -1199,12 +1254,20 @@ impl SessionTask {
     pub(super) fn video_command(&mut self, live: Option<&mut Live>, command: VideoCommand) {
         self.video.stale = true;
         let Some(live) = live else {
-            let (VideoCommand::Share { reply, .. }
-            | VideoCommand::Update { reply, .. }
-            | VideoCommand::Stop { reply, .. }
-            | VideoCommand::Watch { reply, .. }
-            | VideoCommand::Unwatch { reply, .. }
-            | VideoCommand::Pictures { reply, .. }) = command;
+            let reply = match command {
+                VideoCommand::Share { reply, .. }
+                | VideoCommand::Update { reply, .. }
+                | VideoCommand::Stop { reply, .. }
+                | VideoCommand::Watch { reply, .. }
+                | VideoCommand::Unwatch { reply, .. }
+                | VideoCommand::Pictures { reply, .. } => reply,
+                // What the caller shows is remembered with or without a
+                // connection; it has no answer.
+                VideoCommand::Previews { tracks } => {
+                    self.video.previews.show(tracks);
+                    return;
+                }
+            };
             self.video
                 .answers
                 .push((reply, Err(VideoError::NotConnected)));
@@ -1243,6 +1306,8 @@ impl SessionTask {
                 let set = self.video_pictures(track_id, pictures);
                 self.video.answers.push((reply, set));
             }
+            // What is new of it is fetched at the end of the round.
+            VideoCommand::Previews { tracks } => self.video.previews.show(tracks),
         }
         self.video.stale = true;
         // The voice routes the sound of what is watched.
@@ -1714,6 +1779,8 @@ impl SessionTask {
                 self.video_tell_pipeline(kind);
                 // The share is live: its sound may start.
                 self.video_sound_begin(kind);
+                // And the first preview picture of it is due.
+                self.video_stills_begin(kind);
             }
             (Started::Failed { track }, Err(error)) => {
                 self.video.answer_share(kind, Err(error));
@@ -2140,6 +2207,7 @@ impl SessionTask {
         slot.listed = false;
         slot.told = None;
         slot.sound_problem = None;
+        slot.stills.stop();
         let ran = slot.running.take();
         let was_running = ran.is_some();
         if let Some(running) = ran {
@@ -2496,6 +2564,8 @@ impl SessionTask {
                             Some(Watching::Subscribing) => WatchState::Subscribing,
                             Some(Watching::Confirmed) => WatchState::Watching,
                         },
+                        preview_version: track.preview_version,
+                        preview: self.video.previews.held(track_id),
                     },
                 );
             }
@@ -2522,6 +2592,10 @@ impl SessionTask {
             self.state.streams.remove(track_id);
             self.batch.push(Change::Stream(Row::Removed(track_id)));
         }
+        // The preview of a stream leaves with it.
+        self.video
+            .previews
+            .keep(|track_id| wanted.contains_key(&track_id));
         for (track_id, stream) in wanted {
             // At most `MAX_STREAM_ROWS` rows: the table is never full.
             if let Ok(Some(row)) = self.state.streams.upsert(track_id, stream) {
@@ -2596,6 +2670,7 @@ impl SessionTask {
             );
         }
         self.video_sound_pump(live);
+        self.video_previews_pump(live);
     }
 
     /// The server answered a request that gives a track or a subscription
@@ -2671,6 +2746,7 @@ impl SessionTask {
                 continue;
             }
             self.video_hold_back(kind);
+            self.video_still_tick(kind, now);
         }
         for pipeline in self
             .video
@@ -2837,6 +2913,25 @@ impl SessionTask {
                 return false;
             }
             *current = Arc::new(sample);
+            true
+        });
+    }
+
+    /// Publishes the counters as they are now, between two samples: for
+    /// what is counted while nothing else of the video changes, such as a
+    /// preview picture that was sent or fetched by a session that neither
+    /// shares nor watches. The statistics keep their sample and its time:
+    /// the next one is due when it was.
+    fn video_report_counters(&mut self) {
+        let counters = self.video.counters.snapshot();
+        self.video_diagnostics.send_if_modified(|current| {
+            if current.counters == counters {
+                return false;
+            }
+            *current = Arc::new(VideoDiagnostics {
+                counters,
+                ..VideoDiagnostics::clone(current)
+            });
             true
         });
     }

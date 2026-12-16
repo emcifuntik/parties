@@ -297,6 +297,12 @@ fn media_limits_are_pinned() {
     assert_eq!(limits::VIDEO_FRAME_RATE_WINDOW, Duration::from_secs(1));
     assert_eq!(limits::VIDEO_FRAME_RATE_TOLERANCE, (5, 4));
     assert_eq!(limits::FRAMES_REFUSED_INTERVAL, Duration::from_secs(1));
+    // Preview pictures of video tracks (section 6.6).
+    assert_eq!(limits::MAX_TRACK_PREVIEW_WIDTH, 640);
+    assert_eq!(limits::MAX_TRACK_PREVIEW_HEIGHT, 360);
+    assert_eq!(limits::MAX_TRACK_PREVIEW_LEN, 384 * KIB);
+    assert_eq!(limits::TRACK_PREVIEW_INTERVAL, Duration::from_secs(60));
+    assert_eq!(limits::MIN_TRACK_PREVIEW_INTERVAL, Duration::from_secs(20));
     // A frame stream fits the receive window of its stream.
     const {
         assert!(limits::MAX_VIDEO_FRAME_STREAM_LEN <= limits::UNI_STREAM_RECEIVE_WINDOW);
@@ -425,12 +431,13 @@ const REQUESTS: &[(RequestKind, u32, Area, RateClass)] = &[
     (RequestKind::ListJoinCodes,          229, Area::Bulk,       RateClass::Pages),
     (RequestKind::FetchAuditLog,          230, Area::Bulk,       RateClass::Pages),
     (RequestKind::FetchPicture,           231, Area::Bulk,       RateClass::Pages),
+    (RequestKind::FetchTrackPreview,      232, Area::Bulk,       RateClass::Pages),
 ];
 
 #[test]
 fn every_request_has_its_number_and_its_rate_class() {
     assert_eq!(RequestKind::ALL.len(), REQUESTS.len());
-    assert_eq!(REQUESTS.len(), 59);
+    assert_eq!(REQUESTS.len(), 60);
     for (&(kind, number, area, class), listed) in REQUESTS.iter().zip(RequestKind::ALL) {
         assert_eq!(*listed, kind);
         assert_eq!(kind.field_number(), number, "{kind:?}");

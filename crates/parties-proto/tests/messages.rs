@@ -9,8 +9,8 @@ use parties_proto::v2::{
     AuthOk, AuthRefusal, AuthRefusalReason, AuthResult, ClientFrame, ClientHandshake, Event,
     FrameRefusalReason, FramesRefused, Hello, HierarchyRule, JoinVoice, LimitCaps, Overwrite,
     PublishTrackResult, Response, ServerFrame, ServerHandshake, SetVoiceState, Status, StatusCode,
-    Track, TrackKind, TrackUnpublished, VideoCodec, auth_result, client_frame, event, overwrite,
-    response,
+    Track, TrackKind, TrackPreviewChanged, TrackUnpublished, VideoCodec, auth_result, client_frame,
+    event, overwrite, response,
 };
 
 #[track_caller]
@@ -166,6 +166,16 @@ fn server_frame_golden_bytes() {
         &refused,
         &hex("12 0e 08 2b aa 02 09 08 05 10 02 18 0c 20 ac 02"),
     );
+
+    let preview = ServerFrame::from(Event {
+        seq: 44,
+        body: Some(event::Body::TrackPreviewChanged(TrackPreviewChanged {
+            track_id: 5,
+            version: 3,
+        })),
+    });
+    // track_preview_changed = 38 (b2 02); track_id = 1, version = 2.
+    assert_golden(&preview, &hex("12 09 08 2c b2 02 04 08 05 10 03"));
 
     let response = ServerFrame::from(Response {
         request_id: 7,

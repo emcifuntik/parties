@@ -11,8 +11,8 @@ use common::hex;
 use parties_proto::codes::StreamResetCode;
 use parties_proto::frame::{FrameCodec, FrameError};
 use parties_proto::limits::{
-    CONTENT_HASH_LEN, MAX_FILE_STREAMS, MAX_PICTURE_LEN, MAX_TRANSFER_FRAME_LEN,
-    TRANSFER_CHUNK_LEN, UPLOAD_TOKEN_LEN,
+    CONTENT_HASH_LEN, MAX_FILE_STREAMS, MAX_PICTURE_LEN, MAX_TRACK_PREVIEW_LEN,
+    MAX_TRANSFER_FRAME_LEN, TRANSFER_CHUNK_LEN, UPLOAD_TOKEN_LEN,
 };
 use parties_proto::prost::Message as _;
 use parties_proto::stream::{StreamType, priority};
@@ -320,6 +320,7 @@ fn a_profile_picture_is_uploaded_when_the_server_wants_it() {
         sha512: stand_in_hash(&picture),
         format: PictureFormat::Jpeg.into(),
         size: 90_000,
+        preview_track_id: 0,
     };
     let mut up = BytesMut::new();
     let mut down = BytesMut::new();
@@ -383,6 +384,7 @@ fn transfer_headers_golden_bytes() {
             sha512: Bytes::from_static(&[0xEE; 2]),
             format: PictureFormat::Png.into(),
             size: 300,
+            preview_track_id: 0,
         },
         &mut stream,
     )
@@ -527,6 +529,7 @@ fn a_picture_header_is_checked_before_a_byte_is_kept() {
         sha512: Bytes::from_static(&[7; 64]),
         format: PictureFormat::Png.into(),
         size: 131_072,
+        preview_track_id: 0,
     };
     assert_eq!(MAX_PICTURE_LEN, 131_072);
     assert_eq!(
@@ -564,6 +567,60 @@ fn a_picture_header_is_checked_before_a_byte_is_kept() {
     assert_eq!(
         with(|header| header.sha512 = Bytes::new()),
         Err(TransferError::BadHash { len: 0 })
+    );
+}
+
+#[test]
+fn the_header_of_a_preview_is_checked_before_a_byte_is_kept() {
+    // The preview of track 9: a PNG, no hash, nobody asked for it.
+    let good = transfer::preview_header(9, 200_000);
+    assert!(transfer::is_preview(&good));
+    assert_eq!(transfer::check_preview_header(&good), Ok(9));
+    // A profile picture is none.
+    assert!(!transfer::is_preview(&PictureUploadHeader {
+        sha512: Bytes::from_static(&[7; 64]),
+        format: PictureFormat::Png.into(),
+        size: 100,
+        preview_track_id: 0,
+    }));
+
+    let mut stream = BytesMut::new();
+    transfer::open(&transfer::preview_header(9, 300), &mut stream).expect("fits");
+    // Stream type 0x04: format = 2, size = 3, preview_track_id = 4.
+    assert_eq!(&stream[..], hex("04 07 10 02 18 ac 02 20 09"));
+
+    let with = |change: fn(&mut PictureUploadHeader)| {
+        let mut header = good.clone();
+        change(&mut header);
+        transfer::check_preview_header(&header)
+    };
+    let max = u64::try_from(MAX_TRACK_PREVIEW_LEN).expect("fits");
+    assert_eq!(
+        with(|header| header.size = u32::try_from(MAX_TRACK_PREVIEW_LEN).expect("fits")),
+        Ok(9)
+    );
+    let over = with(|header| header.size = u32::try_from(MAX_TRACK_PREVIEW_LEN + 1).expect("fits"));
+    assert_eq!(over, Err(TransferError::BadSize { size: max + 1, max }));
+    assert_eq!(
+        over.expect_err("over the limit").status_code(),
+        StatusCode::LimitExceeded
+    );
+    assert_eq!(
+        with(|header| header.size = 0),
+        Err(TransferError::BadSize { size: 0, max })
+    );
+    // A preview is a PNG and nothing else.
+    assert_eq!(
+        with(|header| header.format = PictureFormat::Jpeg.into()),
+        Err(TransferError::UnknownFormat { format: 1 })
+    );
+    assert_eq!(
+        with(|header| header.format = 0),
+        Err(TransferError::UnknownFormat { format: 0 })
+    );
+    assert_eq!(
+        with(|header| header.sha512 = Bytes::from_static(&[7; 64])),
+        Err(TransferError::BadHash { len: 64 })
     );
 }
 

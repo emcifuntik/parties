@@ -306,12 +306,18 @@ fn voice_state() -> BoxedStrategy<VoiceState> {
 fn track() -> BoxedStrategy<Track> {
     (
         (any::<u32>(), enumeration(), id(), id(), id()),
-        (any::<u32>(), enumeration(), any::<u32>(), any::<u32>()),
+        (
+            any::<u32>(),
+            enumeration(),
+            any::<u32>(),
+            any::<u32>(),
+            any::<u32>(),
+        ),
     )
         .prop_map(
             |(
                 (id, kind, session_id, user_id, channel_id),
-                (linked_track_id, codec, width, height),
+                (linked_track_id, codec, width, height, preview_version),
             )| {
                 Track {
                     id,
@@ -323,6 +329,7 @@ fn track() -> BoxedStrategy<Track> {
                     codec,
                     width,
                     height,
+                    preview_version,
                 }
             },
         )

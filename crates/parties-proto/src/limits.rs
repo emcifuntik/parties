@@ -233,6 +233,37 @@ pub const VIDEO_FRAME_RATE_TOLERANCE: (u64, u64) = (5, 4);
 pub const FRAMES_REFUSED_INTERVAL: Duration = Duration::from_secs(1);
 
 // ---------------------------------------------------------------------------
+// Preview pictures of video tracks (03 sections 6.6 and 9)
+// ---------------------------------------------------------------------------
+
+/// The largest width of the preview picture of a video track, in pixels
+/// (03 section 6.6). A publisher scales its picture down to fit, and never
+/// up.
+pub const MAX_TRACK_PREVIEW_WIDTH: u32 = 640;
+
+/// The largest height of the preview picture of a video track, in pixels
+/// (03 section 6.6).
+pub const MAX_TRACK_PREVIEW_HEIGHT: u32 = 360;
+
+/// The largest preview picture of a video track, in bytes of its PNG (03
+/// sections 6.6 and 9). A screen of windows and text weighs 50 to 200 KiB
+/// at the largest size, a picture of a game 250 to 350 KiB. One that is
+/// all detail weighs more, up to the 675 KiB of its plain pixels: its
+/// publisher makes it smaller until it fits, and one step, to 480 by 270
+/// pixels, always does, because the plain pixels of that size fit.
+pub const MAX_TRACK_PREVIEW_LEN: usize = 384 * KIB;
+
+/// How often a publisher sends a new preview of a track that runs (03
+/// section 6.6). The first one follows the first captured picture.
+pub const TRACK_PREVIEW_INTERVAL: Duration = Duration::from_secs(60);
+
+/// The shortest time between two previews of one track the server takes
+/// (03 sections 6.6 and 9): a preview that follows the last one sooner is
+/// refused with `RATE_LIMITED`. Well under [`TRACK_PREVIEW_INTERVAL`], so
+/// that a publisher on time is never refused for a late predecessor.
+pub const MIN_TRACK_PREVIEW_INTERVAL: Duration = Duration::from_secs(20);
+
+// ---------------------------------------------------------------------------
 // Media queues (03 sections 6.2, 6.4 and 9)
 //
 // The flow control of `parties-media` is a port of the C++, and so are the

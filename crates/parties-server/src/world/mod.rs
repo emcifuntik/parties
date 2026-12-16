@@ -44,6 +44,7 @@ use std::sync::Arc;
 use parties_identity::PublicKey;
 use parties_identity::handshake::Exporter;
 use parties_perm::{ChannelId, Permissions, Role, RoleId, ServerDefaults, Timestamp, UserId};
+use parties_proto::bytes::Bytes;
 use parties_proto::codes::CloseCode;
 use parties_proto::ids::{AttachmentId, AuditEntryId, JoinCodeId, MessageId, SessionId, TrackId};
 use parties_proto::limits::{UNSENT_ATTACHMENT_LIFETIME, UPLOAD_IDLE_TIMEOUT};
@@ -148,6 +149,26 @@ struct Track {
     /// (`Subscribe::audio_only`): no frame of the track goes to them. A
     /// subset of `subscribers`.
     audio_only: BTreeSet<SessionId>,
+    /// Video: the latest preview picture its publisher sent
+    /// (`docs/rust-rewrite/03-protocol-v2.md` section 6.6). In memory
+    /// only, and gone with the track.
+    preview: Option<TrackPreview>,
+}
+
+/// The preview picture of a video track: a PNG the server stores and
+/// hands out, and never decodes.
+#[derive(Clone, Debug)]
+struct TrackPreview {
+    /// Counts the previews the server accepted for the track, from 1.
+    version: u32,
+    /// The size in pixels the header of the PNG states.
+    width: u32,
+    height: u32,
+    /// The PNG, at most `MAX_TRACK_PREVIEW_LEN` bytes.
+    data: Bytes,
+    /// When it was accepted: the next one is taken a minimum interval
+    /// later.
+    at: Timestamp,
 }
 
 /// A member who is connected, or was a moment ago.
@@ -846,7 +867,8 @@ impl World {
             | Body::ListBans(_)
             | Body::ListJoinCodes(_)
             | Body::FetchAuditLog(_)
-            | Body::FetchPicture(_) => {
+            | Body::FetchPicture(_)
+            | Body::FetchTrackPreview(_) => {
                 Err(Reject::invalid("this request travels on a bulk stream"))
             }
         }
@@ -870,6 +892,7 @@ impl World {
             Body::ListJoinCodes(request) => Ok(self.list_join_codes(auth, &request)),
             Body::FetchAuditLog(request) => self.fetch_audit_log(&request),
             Body::FetchPicture(request) => self.fetch_picture(&request),
+            Body::FetchTrackPreview(request) => self.fetch_track_preview(auth, request),
             _ => Err(Reject::invalid(
                 "this request does not travel on a bulk stream",
             )),

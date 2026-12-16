@@ -27,7 +27,7 @@ use parties_proto::limits::{
 use parties_proto::prost::Message;
 use parties_proto::request::RequestKind;
 use parties_proto::stream::StreamType;
-use parties_proto::transfer::TransferProgress;
+use parties_proto::transfer::{self, TransferProgress};
 use parties_proto::v2::{
     self, DownloadHeader, DownloadReply, PictureFormat, PictureUploadHeader, StatusCode,
     UploadHeader, UploadReply, download_reply, upload_reply,
@@ -432,6 +432,7 @@ pub(crate) async fn upload_picture(
         sha512: Bytes::copy_from_slice(&sha512),
         format: format as i32,
         size: u32::try_from(bytes.len()).map_err(|_| TransferError::Malformed)?,
+        preview_track_id: 0,
     };
     write_header(&mut send, &header).await?;
     moving(send.write_chunk(bytes)).await?;
@@ -446,6 +447,36 @@ pub(crate) async fn upload_picture(
             Some(upload_reply::Kind::Completed(_)) => return Ok(()),
             Some(upload_reply::Kind::Refused(status)) => {
                 return Err(refused(&status, RequestKind::UpdateProfile));
+            }
+            None => return Err(TransferError::Malformed.into()),
+        }
+    }
+}
+
+/// Sends a preview picture of a share of the user: a picture upload
+/// stream whose header names the track
+/// (`docs/rust-rewrite/03-protocol-v2.md` section 6.6). The server keeps
+/// it in memory for the members who do not watch the stream.
+pub(crate) async fn upload_preview(
+    connection: Connection,
+    track_id: u32,
+    png: Bytes,
+) -> Result<(), StreamFailure> {
+    let size = u32::try_from(png.len()).map_err(|_| TransferError::Malformed)?;
+    let (mut send, mut replies) = open(&connection, StreamType::PictureUpload).await?;
+    write_header(&mut send, &transfer::preview_header(track_id, size)).await?;
+    moving(send.write_chunk(png)).await?;
+    send.finish().map_err(StreamFailure::from)?;
+    loop {
+        match replies
+            .frame::<UploadReply>()
+            .await?
+            .and_then(|reply| reply.kind)
+        {
+            Some(upload_reply::Kind::Accepted(_)) => {}
+            Some(upload_reply::Kind::Completed(_)) => return Ok(()),
+            Some(upload_reply::Kind::Refused(status)) => {
+                return Err(refused(&status, RequestKind::PublishTrack));
             }
             None => return Err(TransferError::Malformed.into()),
         }

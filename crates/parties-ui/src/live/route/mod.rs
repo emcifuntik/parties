@@ -32,8 +32,8 @@ pub(super) use self::video::camera_on_show;
 pub(super) use self::video::heard;
 pub use self::video::{
     DiagnosticsWish, StreamWish, camera_wish, diagnostics_in_view, full_screen, settings_changed,
-    shown_streams, stats_in_view, stream_on_show, stream_upkeep, stream_wish, wanted_stream,
-    watch_steps,
+    shown_streams, stats_in_view, stream_on_show, stream_upkeep, stream_wish, wanted_stills,
+    wanted_stream, watch_steps,
 };
 use super::effect::{Ask, Effect, JoinTarget, Page, PartyRequest, Then};
 use super::lists;

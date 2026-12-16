@@ -398,6 +398,10 @@ message Track {
   // Video tracks: the encoded size in pixels.
   uint32 width = 8;
   uint32 height = 9;
+  // Video tracks: the version of the preview picture the server holds of
+  // the track (section 6.6); 0 while it holds none. The picture itself is
+  // fetched with `FetchTrackPreview`.
+  uint32 preview_version = 10;
 }
 
 // ---------------------------------------------------------------------------

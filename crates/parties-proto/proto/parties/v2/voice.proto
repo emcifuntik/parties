@@ -109,6 +109,17 @@ message TrackUnpublished {
   uint32 track_id = 1;
 }
 
+// The server holds a new preview picture of a video track (section 6.6):
+// its publisher sent one. Sent to every session that sees the track. The
+// event names the picture and does not carry it: a session that may watch
+// the track fetches it with `FetchTrackPreview` when it wants to show it.
+message TrackPreviewChanged {
+  uint32 track_id = 1;
+  // Counts the previews the server accepted for the track, from 1. It is
+  // `Track.preview_version` from now on.
+  uint32 version = 2;
+}
+
 // Someone subscribed to or unsubscribed from a track. Sent to the session
 // that publishes the track.
 message SubscriberChanged {

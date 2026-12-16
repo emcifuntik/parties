@@ -153,6 +153,8 @@ pub fn stream(track_id: u32, user_id: u64, kind: VideoKind) -> VideoStream {
         pictures: false,
         viewers: None,
         watch: WatchState::NotWatching,
+        preview_version: 0,
+        preview: None,
     }
 }
 

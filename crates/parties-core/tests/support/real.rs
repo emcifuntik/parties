@@ -90,6 +90,16 @@ impl RealServer {
 
     /// The same, listening on `listen` only.
     pub fn start_at(seed: u8, listen: SocketAddr) -> Self {
+        Self::start_with(seed, listen, NetLimits::default())
+    }
+
+    /// The same, with limits of the test's: a wait a test does not have
+    /// the time for, made short.
+    pub fn start_with_limits(seed: u8, limits: NetLimits) -> Self {
+        Self::start_with(seed, "127.0.0.1:0".parse().expect("an address"), limits)
+    }
+
+    fn start_with(seed: u8, listen: SocketAddr, limits: NetLimits) -> Self {
         let dir = TempDir::new("server");
         let key = Arc::new(key(seed));
         let mut storage =
@@ -116,7 +126,7 @@ impl RealServer {
             NetConfig {
                 listen: vec![listen],
                 transport: server_transport(CongestionControl::default()),
-                limits: NetLimits::default(),
+                limits,
                 files_dir: dir.path().join("files"),
                 uploads_dir: dir.path().join("tmp"),
                 owner_code_file: None,

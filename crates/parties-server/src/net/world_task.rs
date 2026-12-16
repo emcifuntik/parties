@@ -21,7 +21,7 @@ use parties_perm::Timestamp;
 use parties_proto::bytes::{Bytes, BytesMut};
 use parties_proto::codes::CloseCode;
 use parties_proto::frame::FrameCodec;
-use parties_proto::ids::{AttachmentId, SessionId};
+use parties_proto::ids::{AttachmentId, SessionId, TrackId};
 use parties_proto::request::RequestKind;
 use parties_proto::snapshot::ReadyFrames;
 use parties_proto::v2::{self, response::Payload, server_frame::Kind};
@@ -108,6 +108,20 @@ pub(crate) enum Command {
         format: PictureType,
         data: Bytes,
         reply: oneshot::Sender<Result<(), HostError>>,
+    },
+    /// A picture upload stream announced the preview of a track: whether
+    /// the server takes one of that track now.
+    PreviewTicket {
+        session: SessionId,
+        track: TrackId,
+        reply: oneshot::Sender<Result<(), v2::Status>>,
+    },
+    /// The preview of a track arrived whole. The answer is its version.
+    PreviewStored {
+        session: SessionId,
+        track: TrackId,
+        data: Bytes,
+        reply: oneshot::Sender<Result<u32, v2::Status>>,
     },
     /// Frames of a video track were refused for a role limit: its
     /// publisher is told with a `FramesRefused` event.
@@ -328,6 +342,27 @@ impl WorldTask {
             } => {
                 let (result, outcome) =
                     self.world.picture_stored(session, hash, format, &data, now);
+                self.apply(outcome);
+                let _ = reply.send(result);
+            }
+            Command::PreviewTicket {
+                session,
+                track,
+                reply,
+            } => {
+                let min_interval = self.shared.limits.min_track_preview_interval;
+                let _ = reply.send(self.world.preview_ticket(session, track, min_interval, now));
+            }
+            Command::PreviewStored {
+                session,
+                track,
+                data,
+                reply,
+            } => {
+                let min_interval = self.shared.limits.min_track_preview_interval;
+                let (result, outcome) =
+                    self.world
+                        .preview_stored(session, track, data, min_interval, now);
                 self.apply(outcome);
                 let _ = reply.send(result);
             }

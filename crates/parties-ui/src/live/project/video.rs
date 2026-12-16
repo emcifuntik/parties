@@ -178,6 +178,7 @@ pub(super) fn room_streams(data: &PartyData, room: u64) -> Vec<RoomStream> {
             {
                 continue;
             }
+            let still = data.video.stills.get(&stream.track_id);
             streams.push(RoomStream {
                 owner,
                 source,
@@ -192,8 +193,12 @@ pub(super) fn room_streams(data: &PartyData, room: u64) -> Vec<RoomStream> {
                 },
                 // A screen or a window that is shared with its sound.
                 sound: stream.audio_track.is_some(),
-                // The picture of a stream is not state.
-                preview: None,
+                // The live picture of a stream is not state: it is a
+                // surface of the view model. This is the still its owner
+                // sends for those who do not watch, once the engine has
+                // fetched it for the tile.
+                preview: still.map(|still| still.picture.clone()),
+                preview_before: still.and_then(|still| still.before.clone()),
             });
         }
     }
@@ -220,6 +225,7 @@ pub(super) fn room_streams(data: &PartyData, room: u64) -> Vec<RoomStream> {
                 sound.kind == TrackKind::ScreenAudio as i32 && sound.linked_track_id == track.id
             }),
             preview: None,
+            preview_before: None,
         });
     }
     streams
@@ -526,7 +532,7 @@ mod tests {
         SentStream, ShareCeiling, VideoCounters, VideoDiagnostics, WatchState, WatchedStream,
     };
 
-    use super::super::super::source::{Sources, VideoData};
+    use super::super::super::source::{Sources, Still, VideoData};
     use super::super::super::testing::{
         JONAS, LOBBY, ME, NOW, data, in_lobby, one_party, share, stream, voice_state,
     };
@@ -600,7 +606,56 @@ mod tests {
                 (11, StreamSource::Camera, "Starting", None),
             ]
         );
+        // No still was fetched for any of them.
         assert!(room.streams.iter().all(|stream| stream.preview.is_none()));
+
+        // The stills the engine holds are the pictures of their tiles, and
+        // of no other: Jonas's screen (12) has one, and the one from
+        // before it; his camera (8) has its first.
+        let picture = |text: &'static str| crate::model::Picture::from_bytes(text.as_bytes());
+        let (older, newer, first) = (picture("older"), picture("newer"), picture("first"));
+        data(&mut sources).video.stills = Arc::new(
+            [
+                (
+                    12,
+                    Still {
+                        picture: newer.clone(),
+                        before: Some(older.clone()),
+                    },
+                ),
+                (
+                    8,
+                    Still {
+                        picture: first.clone(),
+                        before: None,
+                    },
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        let state = project(&sources, &on_party(), NOW);
+        let previews: Vec<_> = state.voice_rooms[0]
+            .streams
+            .iter()
+            .map(|stream| {
+                (
+                    stream.owner.0,
+                    stream.source,
+                    stream.preview.clone(),
+                    stream.preview_before.clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            previews,
+            [
+                (ME, StreamSource::Screen, None, None),
+                (JONAS, StreamSource::Screen, Some(newer), Some(older)),
+                (JONAS, StreamSource::Camera, Some(first), None),
+                (11, StreamSource::Camera, None, None),
+            ]
+        );
         // The user's own row of the Stream menu is lit, and whoever shares
         // a screen is marked in the channel list.
         assert!(state.me.streams.screen && !state.me.streams.camera);

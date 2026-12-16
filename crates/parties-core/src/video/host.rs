@@ -16,6 +16,7 @@
 //! hardware decodes ([`VideoHost::with_hardware_decode`]) is probed when a
 //! session is first in a voice room.
 
+use core::time::Duration;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
@@ -23,6 +24,7 @@ use tokio::sync::watch;
 
 use parties_encdec::limits::MAX_FRAME_DIMENSION;
 use parties_encdec::{Codec, CodecSet, NativeHandle};
+use parties_proto::limits::TRACK_PREVIEW_INTERVAL;
 use parties_video::limits::{MAX_FPS, MIN_ENCODE_DIMENSION, MIN_FPS};
 use parties_video::source::synthetic::SyntheticSource;
 use parties_video::stream_audio::StreamAudioProvider;
@@ -267,6 +269,7 @@ pub struct VideoHost {
     pub(crate) offer: Arc<DecodeOffer>,
     pub(crate) sources: Arc<dyn VideoSources>,
     pub(crate) stream_audio: Option<Arc<dyn StreamAudioProvider>>,
+    pub(crate) preview_interval: Duration,
 }
 
 impl core::fmt::Debug for VideoHost {
@@ -291,6 +294,7 @@ impl VideoHost {
             offer: Arc::new(DecodeOffer::new(CodecSet::EMPTY, None)),
             sources: Arc::new(sources),
             stream_audio: None,
+            preview_interval: TRACK_PREVIEW_INTERVAL,
         }
     }
 
@@ -367,6 +371,18 @@ impl VideoHost {
     #[must_use]
     pub fn with_stream_audio(mut self, provider: Arc<dyn StreamAudioProvider>) -> Self {
         self.stream_audio = Some(provider);
+        self
+    }
+
+    /// The same host, whose shares send a preview picture of themselves
+    /// every `interval` instead of every
+    /// [`TRACK_PREVIEW_INTERVAL`](parties_proto::limits::TRACK_PREVIEW_INTERVAL)
+    /// (a minute). For tests, which do not wait a minute: a server takes
+    /// no picture of a track sooner after the last than its own minimum,
+    /// whatever a client is set to.
+    #[must_use]
+    pub const fn with_preview_interval(mut self, interval: Duration) -> Self {
+        self.preview_interval = interval;
         self
     }
 }

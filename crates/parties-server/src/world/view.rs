@@ -221,6 +221,7 @@ fn wire_track(track: &Track) -> v2::Track {
         codec: track.codec,
         width: track.width,
         height: track.height,
+        preview_version: track.preview.as_ref().map_or(0, |preview| preview.version),
     }
 }
 
@@ -818,6 +819,24 @@ impl World {
             let recipients = self.seeing(track.channel);
             self.outbox.push(body, recipients);
         }
+    }
+
+    /// The server holds a new preview of a track: for everyone who sees the
+    /// track. The event names the picture; who may watch the track fetches
+    /// it.
+    pub(super) fn emit_track_preview(&mut self, track: TrackId) {
+        let Some(track) = self.tracks.get(&track) else {
+            return;
+        };
+        let Some(version) = track.preview.as_ref().map(|preview| preview.version) else {
+            return;
+        };
+        let body = Body::TrackPreviewChanged(v2::TrackPreviewChanged {
+            track_id: track.id.0,
+            version,
+        });
+        let recipients = self.seeing(track.channel);
+        self.outbox.push(body, recipients);
     }
 
     /// A track ended. `channel` is the channel it was published in.

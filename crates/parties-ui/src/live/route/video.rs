@@ -53,6 +53,16 @@
 //! or the user's own shares on their tiles, and only while somebody can
 //! see them. The driver copies pictures for those and for no other.
 //!
+//! # Stills
+//!
+//! The tile of a stream nobody opened shows a still: the preview picture
+//! its owner's client sends when the stream starts and once a minute
+//! after that. The engine fetches the still of a stream only when it is
+//! asked to, so the window names the streams whose tiles it draws
+//! ([`wanted_stills`]), and no others: not the stream it watches, whose
+//! picture is live, not the user's own, whose tile shows what is
+//! captured, and none while nobody can see the tiles.
+//!
 //! # The whole screen
 //!
 //! The stream on show can fill the screen ([`full_screen`]): a wish of the
@@ -73,7 +83,9 @@ use parties_core::{
 use parties_store::settings as stored;
 
 use super::super::effect::{Effect, ShareChange, ShownStream, StreamKey};
-use super::super::limits::{MAX_SHARE_TARGETS, MAX_SHOWN_STREAMS, MAX_TARGET_TEXT_CHARS};
+use super::super::limits::{
+    MAX_SHARE_TARGETS, MAX_SHOWN_STILLS, MAX_SHOWN_STREAMS, MAX_TARGET_TEXT_CHARS,
+};
 use super::super::source::{PartyData, Sources};
 use super::super::view::{
     CameraPick, CameraTarget, SharePick, ShareTarget, StreamOnShow, ViewState,
@@ -969,6 +981,48 @@ pub fn shown_streams(view: &ViewState, sources: &Sources) -> Vec<ShownStream> {
         .filter_map(|share| Some(shown(share.track_id?, data.user_id, share.kind, true)))
         .take(MAX_SHOWN_STREAMS)
         .collect()
+}
+
+/// The streams whose still the window draws right now, at most
+/// [`MAX_SHOWN_STILLS`]: the streams of the room that have a tile, while
+/// somebody can see the tiles. The engine fetches the preview picture of
+/// these and of no others.
+///
+/// The tiles are drawn while the room is what the middle of the window
+/// shows, in a window that is on the screen, and no stream is on show: a
+/// stream that was opened takes the place of the tiles, and has a live
+/// picture. A stream the window watches is left out wherever it is drawn,
+/// and so is the user's own: its tile shows what is captured. The window
+/// knows a stream by who shares it and what it is; of two sessions of a
+/// member that share the same kind the first by track has the tile.
+pub fn wanted_stills(view: &ViewState, sources: &Sources) -> Vec<StreamKey> {
+    let Some((party, session)) = front(view, sources) else {
+        return Vec::new();
+    };
+    let data = &session.data;
+    if view.stream.is_some() || !room_in_view(view, party, data) {
+        return Vec::new();
+    }
+    let mut tiles: Vec<(u64, VideoKind)> = Vec::new();
+    let mut wanted = Vec::new();
+    for stream in data.room_streams() {
+        let tile = (stream.user_id, stream.kind);
+        if tiles.contains(&tile) {
+            continue;
+        }
+        tiles.push(tile);
+        if stream.own || stream.watch != WatchState::NotWatching {
+            continue;
+        }
+        if wanted.len() >= MAX_SHOWN_STILLS {
+            break;
+        }
+        wanted.push(StreamKey {
+            session: session.key,
+            track: stream.track_id,
+        });
+    }
+    wanted
 }
 
 /// Whether the statistics of the video are on show outside the

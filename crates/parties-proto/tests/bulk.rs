@@ -9,21 +9,24 @@ use common::fixtures;
 use common::hex;
 use parties_proto::bulk::{
     self, BulkCollector, BulkError, BulkSplitError, FetchedPicture, PictureError,
+    TrackPreviewPageError,
 };
 use parties_proto::frame::{FrameCodec, FrameError};
 use parties_proto::limits::{
     AUDIT_PAGE, HISTORY_PAGE, MAX_BULK_FRAME_LEN, MAX_BULK_STREAMS, MAX_MEMBER_LOOKUP,
-    MAX_PICTURE_LEN, MAX_PICTURES_PER_FETCH, MAX_PINS_PER_CHANNEL, MEMBER_PAGE, PICTURE_PART_LEN,
-    SEARCH_PAGE,
+    MAX_PICTURE_LEN, MAX_PICTURES_PER_FETCH, MAX_PINS_PER_CHANNEL, MAX_TRACK_PREVIEW_LEN,
+    MEMBER_PAGE, PICTURE_PART_LEN, SEARCH_PAGE,
 };
+use parties_proto::preview::TrackPreviewError;
 use parties_proto::prost::Message as _;
 use parties_proto::request::RequestKind;
 use parties_proto::stream::StreamType;
 use parties_proto::v2::{
     AuditAction, AuditChange, AuditEntry, AuditPage, AuditTarget, AuditTargetKind, ClientFrame,
-    FetchAuditLog, FetchHistory, FetchPicture, FetchPins, HistoryPage, LeaveVoice, ListMembers,
-    MemberPage, Message, PictureFormat, PicturePage, PicturePart, PinsPage, Response,
-    SearchMessages, Status, StatusCode, client_frame, fetch_history, response,
+    FetchAuditLog, FetchHistory, FetchPicture, FetchPins, FetchTrackPreview, HistoryPage,
+    LeaveVoice, ListMembers, MemberPage, Message, PictureFormat, PicturePage, PicturePart,
+    PinsPage, Response, SearchMessages, Status, StatusCode, TrackPreviewPage, client_frame,
+    fetch_history, response,
 };
 
 fn request(request_id: u32, body: client_frame::Body) -> ClientFrame {
@@ -250,6 +253,13 @@ fn bulk_requests_golden_bytes() {
     );
     // fetch_picture = 231: key ba 0e.
     assert_eq!(picture.encode_to_vec(), hex("08 05 ba 0e 04 0a 02 ab ab"));
+
+    let preview = request(
+        6,
+        client_frame::Body::FetchTrackPreview(FetchTrackPreview { track_id: 9 }),
+    );
+    // fetch_track_preview = 232: key c2 0e.
+    assert_eq!(preview.encode_to_vec(), hex("08 06 c2 0e 02 08 09"));
 }
 
 // ---------------------------------------------------------------------------
@@ -423,6 +433,14 @@ fn the_bound_of_a_result_follows_the_request() {
         })),
         8
     );
+    // Twelve parts for a preview of 384 KiB.
+    assert_eq!(
+        max(client_frame::Body::FetchTrackPreview(FetchTrackPreview {
+            track_id: 9
+        })),
+        12
+    );
+    assert_eq!(MAX_TRACK_PREVIEW_LEN.div_ceil(PICTURE_PART_LEN), 12);
 }
 
 #[test]
@@ -842,4 +860,162 @@ fn parts_that_break_the_rules_are_not_pictures() {
             format: 9
         })
     );
+}
+
+// ---------------------------------------------------------------------------
+// Preview pictures of video tracks (section 6.6)
+// ---------------------------------------------------------------------------
+
+/// A PNG as far as its header goes, `len` bytes long: the server and the
+/// client read the header and nothing else.
+fn preview_png(width: u32, height: u32, len: usize) -> Bytes {
+    let mut data = b"\x89PNG\r\n\x1a\n".to_vec();
+    data.extend_from_slice(&13_u32.to_be_bytes());
+    data.extend_from_slice(b"IHDR");
+    data.extend_from_slice(&width.to_be_bytes());
+    data.extend_from_slice(&height.to_be_bytes());
+    data.extend((data.len()..len).map(|index| index.to_le_bytes()[0]));
+    data.truncate(len);
+    Bytes::from(data)
+}
+
+/// The page of a preview as the frames of a bulk stream carry it, and as a
+/// client puts it together again.
+fn through_the_stream(page: TrackPreviewPage) -> TrackPreviewPage {
+    let asked = request(
+        50,
+        client_frame::Body::FetchTrackPreview(FetchTrackPreview { track_id: 9 }),
+    );
+    let frames = bulk::split(50, response::Payload::FetchTrackPreview(page)).expect("splits");
+    let mut collector = BulkCollector::new(&asked).expect("a bulk request");
+    for frame in frames {
+        assert!(frame.encoded_len() <= MAX_BULK_FRAME_LEN);
+        collector.push(frame).expect("a frame of the result");
+    }
+    let Some(response::Payload::FetchTrackPreview(received)) =
+        collector.finish().expect("a result").payload
+    else {
+        panic!("the result is the page of a preview");
+    };
+    received
+}
+
+#[test]
+fn the_preview_of_a_track_is_cut_into_parts_and_joined_again() {
+    for len in [
+        24,
+        9_000,
+        PICTURE_PART_LEN,
+        PICTURE_PART_LEN + 1,
+        3 * PICTURE_PART_LEN,
+        MAX_TRACK_PREVIEW_LEN - 1,
+        MAX_TRACK_PREVIEW_LEN,
+    ] {
+        let data = preview_png(640, 360, len);
+        let page = bulk::track_preview_page(7, 640, 360, &data);
+        assert_eq!(page.parts.len(), len.div_ceil(PICTURE_PART_LEN), "{len}");
+        let received = through_the_stream(page.clone());
+        assert_eq!(received, page, "{len}");
+        let preview = bulk::track_preview(received)
+            .expect("well-formed")
+            .expect("there is one");
+        assert_eq!(
+            (preview.version, preview.width, preview.height),
+            (7, 640, 360)
+        );
+        assert_eq!(preview.data, data, "{len}");
+    }
+}
+
+#[test]
+fn a_track_without_a_preview_has_an_empty_page() {
+    let none = bulk::no_track_preview();
+    assert_eq!(through_the_stream(none.clone()), none);
+    assert_eq!(bulk::track_preview(none), Ok(None));
+    // What the server never holds gives the same page.
+    let too_long = preview_png(640, 360, MAX_TRACK_PREVIEW_LEN + 1);
+    assert_eq!(
+        bulk::track_preview_page(1, 640, 360, &too_long),
+        bulk::no_track_preview()
+    );
+    assert_eq!(
+        bulk::track_preview_page(1, 640, 360, &Bytes::new()),
+        bulk::no_track_preview()
+    );
+    assert_eq!(
+        bulk::track_preview_page(0, 640, 360, &preview_png(640, 360, 100)),
+        bulk::no_track_preview()
+    );
+}
+
+#[test]
+fn a_client_holds_the_server_to_the_rules_of_a_preview() {
+    let data = preview_png(640, 360, 2 * PICTURE_PART_LEN + 5);
+    let good = bulk::track_preview_page(3, 640, 360, &data);
+    assert!(bulk::track_preview(good.clone()).is_ok());
+    let with = |change: fn(&mut TrackPreviewPage)| {
+        let mut page = good.clone();
+        change(&mut page);
+        bulk::track_preview(page)
+    };
+
+    // A page that names no preview and carries one.
+    assert_eq!(
+        with(|page| page.version = 0),
+        Err(TrackPreviewPageError::Unversioned)
+    );
+    // A size no preview has.
+    assert!(matches!(
+        with(|page| page.size = 0),
+        Err(TrackPreviewPageError::Picture(
+            TrackPreviewError::BadLength { len: 0, .. }
+        ))
+    ));
+    assert!(matches!(
+        with(|page| page.size = u32::MAX),
+        Err(TrackPreviewPageError::Picture(
+            TrackPreviewError::BadLength { .. }
+        ))
+    ));
+    // Parts that are not the announced bytes: one too few, one too many,
+    // one cut short, the split in another place.
+    assert_eq!(
+        with(|page| {
+            page.parts.pop();
+        }),
+        Err(TrackPreviewPageError::BadPart)
+    );
+    assert_eq!(
+        with(|page| page.parts.push(Bytes::from_static(b"more"))),
+        Err(TrackPreviewPageError::BadPart)
+    );
+    assert_eq!(
+        with(|page| page.parts[0].truncate(10)),
+        Err(TrackPreviewPageError::BadPart)
+    );
+    assert_eq!(
+        with(|page| {
+            let moved = page.parts[0].split_off(PICTURE_PART_LEN - 5);
+            page.parts[2] = [&moved[..], &page.parts[2][..]].concat().into();
+        }),
+        Err(TrackPreviewPageError::BadPart)
+    );
+    // Another size in pixels than the picture states itself.
+    assert_eq!(
+        with(|page| page.width = 320),
+        Err(TrackPreviewPageError::SizeMismatch)
+    );
+    // Bytes that are no PNG, and a PNG larger than a preview may be.
+    let not_png = Bytes::from(vec![7_u8; 500]);
+    assert_eq!(
+        bulk::track_preview(bulk::track_preview_page(3, 640, 360, &not_png)),
+        Err(TrackPreviewPageError::Picture(TrackPreviewError::NotPng))
+    );
+    let huge = preview_png(4000, 3000, 500);
+    assert!(matches!(
+        bulk::track_preview(bulk::track_preview_page(3, 4000, 3000, &huge)),
+        Err(TrackPreviewPageError::Picture(
+            TrackPreviewError::BadDimensions { .. }
+        ))
+    ));
 }

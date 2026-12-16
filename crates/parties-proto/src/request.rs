@@ -250,6 +250,7 @@ requests! {
         ListJoinCodes = 229, Pages;
         FetchAuditLog = 230, Pages;
         FetchPicture = 231, Pages;
+        FetchTrackPreview = 232, Pages;
     }
 }
 

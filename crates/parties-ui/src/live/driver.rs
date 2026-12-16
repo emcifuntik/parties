@@ -32,6 +32,7 @@
 //! | Pictures held for the window | [`MAX_SHOWN_PICTURES`] |
 //! | Pictures of the images of messages | Asked for: `MAX_SHOWN_PREVIEWS`, the newest images of the chat on show. Held: `MAX_HELD_PREVIEWS` copies of at most `MAX_PREVIEW_PICTURE_BYTES` each (`PREVIEW_PICTURES_BYTES` together); the ones that were on show longest ago go first. Decoded: one file at a time, on the blocking pool (all in `limits`) |
 //! | The stream that is watched | One: the newest wish wins, an older one is never queued |
+//! | Stills of the streams on the tiles | Asked for: `MAX_SHOWN_STILLS` (in `limits`), the streams whose tiles are drawn; the newest wish wins. Held: a copy of each still the engine holds for the session, which is bounded there (`parties_core::limits::MAX_HELD_STREAM_PREVIEWS`), and of the one it took the place of: two PNGs a stream, of at most 384 KiB each |
 //! | Surfaces of the streams on show | `MAX_SHOWN_STREAMS` (in `limits`): one per stream of the list a turn gives, which is that long at most. Each holds one picture of the toolkit and the buffers it recycles |
 //! | Freezes of the watched streams | A window per stream the statistics of a session list, each of `MAX_FREEZE_MARKS` marks at most |
 //! | The party the join dialog asks about | One: the newest wish wins, a query for an older one is dropped. How many queries a minute, and how many at once, is the engine's bound |
@@ -152,12 +153,12 @@ use super::route::{
     DiagnosticsWish, StreamWish, audio_changed, camera_wish, chat_changed, chat_upkeep,
     diagnostics_in_view, full_screen, join_upkeep, kept_in_view, meter_effect, route,
     sessions_changed, settings_changed, settle, shown_streams, slider_settings, stats_in_view,
-    stream_upkeep, stream_wish, wanted_chat, wanted_lookup, wanted_previews, watch_effect,
-    watch_steps, write_through,
+    stream_upkeep, stream_wish, wanted_chat, wanted_lookup, wanted_previews, wanted_stills,
+    watch_effect, watch_steps, write_through,
 };
 use super::source::{
     AudioData, ClientData, Pictures, Previews, SessionKey, SessionRead, SessionSource, Sources,
-    UploadPictures, VideoData, party_id, reach_of, sessions_of,
+    Still, Stills, UploadPictures, VideoData, party_id, reach_of, sessions_of,
 };
 use super::target::server_ref;
 use super::text;
@@ -261,6 +262,59 @@ struct PictureBook {
     ready: Pictures,
     /// When each picture that was not there was last asked for.
     asked: BTreeMap<PictureHash, Instant>,
+}
+
+/// The stills of the streams of one session's room, as the window draws
+/// them: one copy of each preview picture the engine holds, made once,
+/// and with it the one it took the place of, which the tile shows until
+/// the new one is decoded. Two pictures a stream at most.
+#[derive(Default)]
+struct SessionStills {
+    /// The file of the engine each copy was made of. The engine hands
+    /// out the same buffer for as long as it holds a preview, so a copy
+    /// is made again only when the buffer is another one.
+    made_of: BTreeMap<u32, Bytes>,
+    /// What the window is given.
+    ready: Stills,
+}
+
+impl SessionStills {
+    /// Brings the copies in line with what the engine holds now.
+    fn follow(&mut self, state: &SessionState) -> Stills {
+        for (track, stream) in state.streams.iter() {
+            let Some(preview) = &stream.preview else {
+                continue;
+            };
+            let same = self.made_of.get(&track).is_some_and(|made_of| {
+                made_of.as_ptr() == preview.png.as_ptr() && made_of.len() == preview.png.len()
+            });
+            if !same {
+                self.made_of.insert(track, preview.png.clone());
+                let ready = Arc::make_mut(&mut self.ready);
+                let before = ready.remove(&track).map(|still| still.picture);
+                ready.insert(
+                    track,
+                    Still {
+                        picture: Picture::from_bytes(preview.png.to_vec()),
+                        before,
+                    },
+                );
+            }
+        }
+        // What the engine no longer holds is not kept: the stream ended,
+        // or its still made room for another.
+        let held = |track: &u32| {
+            state
+                .streams
+                .get(*track)
+                .is_some_and(|stream| stream.preview.is_some())
+        };
+        if !self.made_of.keys().all(held) {
+            self.made_of.retain(|track, _| held(track));
+            Arc::make_mut(&mut self.ready).retain(|track, _| held(track));
+        }
+        Arc::clone(&self.ready)
+    }
 }
 
 /// The pictures of the images of messages the driver has made for the
@@ -453,6 +507,12 @@ pub(super) struct Shared {
     camera_asked: watch::Sender<Asked>,
     /// The streams the window draws pictures of right now.
     streams_shown: watch::Sender<Vec<ShownStream>>,
+    /// The streams whose tiles show a still right now: the engine is
+    /// asked to fetch the preview pictures of these. The latest wish
+    /// wins.
+    stills_wanted: watch::Sender<Vec<StreamKey>>,
+    /// The copies of the stills the engine holds, by session.
+    stills: Mutex<BTreeMap<u32, SessionStills>>,
     /// Whether the statistics of the video are on show: a new sample of
     /// them starts a turn only then.
     stats_shown: AtomicBool,
@@ -561,6 +621,8 @@ impl Shared {
             camera_wanted: watch::Sender::new(None),
             camera_asked: watch::Sender::new(Asked::default()),
             streams_shown: watch::Sender::new(Vec::new()),
+            stills_wanted: watch::Sender::new(Vec::new()),
+            stills: Mutex::default(),
             stats_shown: AtomicBool::new(false),
             kept_shown: AtomicBool::new(false),
             diagnostics_wanted: watch::Sender::new(DiagnosticsWish::default()),
@@ -847,6 +909,16 @@ impl Shared {
             }
             changed
         });
+        // The tiles that show a still: the engine fetches the preview
+        // pictures of these streams, and of no others.
+        let stills = wanted_stills(&core.view, &core.sources);
+        self.stills_wanted.send_if_modified(|asked| {
+            let changed = *asked != stills;
+            if changed {
+                *asked = stills;
+            }
+            changed
+        });
         // The statistics of the video start a turn only while they are on
         // show. When they come on show, what the engine has is read now.
         let stats = stats_in_view(&core.view, &core.sources);
@@ -974,18 +1046,26 @@ impl Shared {
             // Nor a stream that could be without a decoder.
             lock(&self.undecodable)
                 .keep_sessions(|key| state.sessions.iter().any(|kept| kept.id.get() == key));
+            // Nor a tile that could show a still.
+            let mut stills = lock(&self.stills);
+            stills.retain(|key, _| state.sessions.iter().any(|kept| kept.id.get() == *key));
             state
                 .sessions
                 .iter()
                 .filter_map(|summary| {
                     let session = engine.session(summary.id)?;
+                    let session_state = session.state();
                     let read = SessionRead {
-                        state: session.state(),
                         rtt: session.voice_diagnostics().rtt,
                         video: VideoData {
                             diagnostics: session.video_diagnostics(),
                             recent_freezes: freezes.recent(summary.id.get(), now),
+                            stills: stills
+                                .entry(summary.id.get())
+                                .or_default()
+                                .follow(&session_state),
                         },
+                        state: session_state,
                     };
                     Some((summary.id.get(), (session, read)))
                 })
@@ -1215,6 +1295,18 @@ impl Shared {
         };
         if let Some(session) = Self::session_id(&engine, stream.session) {
             let _ = engine.video().unwatch(session, stream.track).await;
+        }
+    }
+
+    /// Tells the engine which streams of a session's room have a tile
+    /// that shows a still: it fetches the preview pictures of these. A
+    /// session that ended meanwhile has none to fetch: that is no news.
+    async fn show_stills(&self, session: SessionKey, tracks: &[u32]) {
+        let Some(engine) = self.engine() else {
+            return;
+        };
+        if let Some(session) = Self::session_id(&engine, session) {
+            let _ = engine.video().show_previews(session, tracks).await;
         }
     }
 
@@ -3005,6 +3097,58 @@ pub(super) async fn keep_camera(shared: Arc<Shared>) {
         }
         if *wanted.borrow() != asked {
             continue;
+        }
+        tokio::select! {
+            _ = stopped.changed() => break,
+            changed = wanted.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// Keeps the engine told which streams have a tile that shows a still
+/// ([`wanted_stills`]): the engine fetches the preview picture of a
+/// stream only while it is named. A wish, like the stream that is
+/// watched: the latest one wins, and a session whose tiles left the
+/// window is told so, with an empty list.
+///
+/// Nothing is waited for beyond the engine taking the list, and nothing
+/// comes back here: a still that arrived is in the state of its session,
+/// which starts a turn as every change of it does.
+pub(super) async fn keep_stills(shared: Arc<Shared>) {
+    let mut wanted = shared.stills_wanted.subscribe();
+    let mut stopped = shared.stopped();
+    // What each session was last told, by session: only sessions that
+    // were told a list that is not empty.
+    let mut told: BTreeMap<SessionKey, Vec<u32>> = BTreeMap::new();
+    loop {
+        if *stopped.borrow() {
+            break;
+        }
+        let wish = wanted.borrow_and_update().clone();
+        let mut now: BTreeMap<SessionKey, Vec<u32>> = BTreeMap::new();
+        for stream in wish {
+            now.entry(stream.session).or_default().push(stream.track);
+        }
+        // The sessions whose tiles are gone, then the ones whose tiles
+        // changed.
+        let gone: Vec<SessionKey> = told
+            .keys()
+            .filter(|session| !now.contains_key(session))
+            .copied()
+            .collect();
+        for session in gone {
+            told.remove(&session);
+            shared.show_stills(session, &[]).await;
+        }
+        for (session, tracks) in now {
+            if told.get(&session) != Some(&tracks) {
+                shared.show_stills(session, &tracks).await;
+                told.insert(session, tracks);
+            }
         }
         tokio::select! {
             _ = stopped.changed() => break,

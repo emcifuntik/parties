@@ -20,20 +20,46 @@
 //! | `Subscribe` | `NOT_FOUND` | The track is not in the session's channel |
 //! | | `INVALID` | The track is not video, or is the session's own |
 //!
+//! | `FetchTrackPreview` | as `Subscribe` | Who may watch a track may fetch its preview, and nobody else |
+//!
+//! # Preview pictures
+//!
+//! The publisher of a video track sends a small PNG of it when the track
+//! starts and once a minute after that
+//! (`docs/rust-rewrite/03-protocol-v2.md` section 6.6), on a picture
+//! upload stream. The network part asks [`World::preview_ticket`] before
+//! it reads a byte and hands the bytes to [`World::preview_stored`]:
+//!
+//! | Refused with | When |
+//! |---|---|
+//! | `NOT_FOUND` | The session publishes no such track: the track of somebody else, or one that ended |
+//! | `INVALID` | The track is not video; the bytes are no PNG |
+//! | `LIMIT_EXCEEDED` | More bytes than a preview has, or a size in pixels over the limit in the header of the PNG |
+//! | `RATE_LIMITED` | Sooner after the last preview of the track than the minimum interval, with the time to wait |
+//!
+//! The world keeps the latest preview of each live track in memory, as the
+//! bytes it was sent, and never decodes one. It is gone when the track
+//! ends. Everyone who sees the track learns of a new preview by its
+//! version (`TrackPreviewChanged`, `Track.preview_version`).
+//!
 //! A subscription carries the frames of its track and the audio linked to
 //! it, or the audio alone (`Subscribe::audio_only`): a viewer whose window
 //! does not show the stream goes on hearing it and is sent no frame. A
 //! `Subscribe` for a track the session subscribes to already changes
 //! that, and nothing else.
 
+use core::time::Duration;
 use std::collections::BTreeSet;
 
-use parties_perm::Permissions;
+use parties_perm::{Permissions, Timestamp};
+use parties_proto::bulk;
+use parties_proto::bytes::Bytes;
 use parties_proto::ids::{SessionId, TrackId};
+use parties_proto::preview::TrackPreviewError;
 use parties_proto::v2::{self, response::Payload};
 
 use super::access::{Authorized, Reject};
-use super::{Seat, Track, World};
+use super::{Outcome, Seat, Track, TrackPreview, World};
 use crate::bounds::{MAX_DECODE_CODECS, MAX_SUBSCRIPTIONS_PER_SESSION, MAX_TRACKS_PER_SESSION};
 use crate::model::ChannelKind;
 use crate::routing::TrackKind;
@@ -312,6 +338,7 @@ impl World {
                 height,
                 subscribers: BTreeSet::new(),
                 audio_only: BTreeSet::new(),
+                preview: None,
             },
         );
         if let Some(session) = self.sessions.get_mut(&id) {
@@ -388,6 +415,26 @@ impl World {
         Ok(None)
     }
 
+    /// A track the session may watch: a video track of the channel the
+    /// session is in that is not its own. This is the whole of who may
+    /// subscribe to a track, and so of who may fetch its preview.
+    fn watchable(&self, auth: &Authorized, track: u32) -> Result<&Track, Reject> {
+        let track = self
+            .tracks
+            .get(&TrackId(track))
+            .filter(|track| Some(track.channel) == auth.channel())
+            .ok_or_else(Reject::not_found)?;
+        if !track.kind.is_video() {
+            return Err(Reject::invalid(
+                "track_id: only video tracks are subscribed to",
+            ));
+        }
+        if track.session == auth.session() {
+            return Err(Reject::invalid("track_id: the session's own track"));
+        }
+        Ok(track)
+    }
+
     /// `Subscribe`: asks for the frames of a video track in the session's
     /// channel, and for the audio of the screen audio linked to it; with
     /// `audio_only`, for that audio alone. For a track the session
@@ -400,19 +447,7 @@ impl World {
         request: v2::Subscribe,
     ) -> Result<Option<Payload>, Reject> {
         let id = auth.session();
-        let track = self
-            .tracks
-            .get(&TrackId(request.track_id))
-            .filter(|track| Some(track.channel) == auth.channel())
-            .ok_or_else(Reject::not_found)?;
-        if !track.kind.is_video() {
-            return Err(Reject::invalid(
-                "track_id: only video tracks are subscribed to",
-            ));
-        }
-        if track.session == id {
-            return Err(Reject::invalid("track_id: the session's own track"));
-        }
+        let track = self.watchable(auth, request.track_id)?;
         let audio_only = request.audio_only;
         if track.subscribers.contains(&id) {
             if track.audio_only.contains(&id) != audio_only {
@@ -452,6 +487,162 @@ impl World {
         self.routing_dirty = true;
         self.emit_subscriber(track, id, true);
         Ok(None)
+    }
+
+    /// `FetchTrackPreview`: the preview the server holds of a track, for
+    /// who may watch the track ([`World::watchable`], the check of
+    /// `Subscribe`); the page that says there is none while the publisher
+    /// has sent none.
+    pub(super) fn fetch_track_preview(
+        &self,
+        auth: &Authorized,
+        request: v2::FetchTrackPreview,
+    ) -> Result<Payload, Reject> {
+        let track = self.watchable(auth, request.track_id)?;
+        let page = track
+            .preview
+            .as_ref()
+            .map_or_else(bulk::no_track_preview, |preview| {
+                bulk::track_preview_page(
+                    preview.version,
+                    preview.width,
+                    preview.height,
+                    &preview.data,
+                )
+            });
+        Ok(Payload::FetchTrackPreview(page))
+    }
+
+    /// Whether `session` may send a preview of `track` now: the track is a
+    /// video track the session publishes, and its last preview is at least
+    /// `min_interval` old.
+    fn preview_allowed(
+        &self,
+        session: SessionId,
+        track: TrackId,
+        min_interval: Duration,
+        now: Timestamp,
+    ) -> Result<(), Reject> {
+        let track = self
+            .tracks
+            .get(&track)
+            .filter(|track| track.session == session)
+            .ok_or_else(Reject::not_found)?;
+        if !track.kind.is_video() {
+            return Err(Reject::invalid("only a video track has a preview"));
+        }
+        if let Some(held) = &track.preview {
+            let free_at = held
+                .at
+                .0
+                .saturating_add(u64::try_from(min_interval.as_millis()).unwrap_or(u64::MAX));
+            // A clock that went back does not lock the track out: only a
+            // preview that is in the past and too recent refuses.
+            if now.0 >= held.at.0 && now.0 < free_at {
+                return Err(Reject::too_soon(
+                    "a preview of this track was sent a moment ago",
+                    free_at - now.0,
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// A picture upload stream of `session` announces a preview of
+    /// `track`: whether the server takes one now. Asked before a byte of
+    /// the picture is read. `min_interval` is the shortest time between
+    /// two previews of a track
+    /// ([`NetLimits::min_track_preview_interval`](crate::net::limits::NetLimits)).
+    ///
+    /// # Errors
+    ///
+    /// The status of the `refused` reply: `NOT_FOUND` for a track the
+    /// session does not publish, `INVALID` for one that is not video,
+    /// `RATE_LIMITED` with the time to wait for one whose last preview is
+    /// too recent.
+    pub fn preview_ticket(
+        &self,
+        session: SessionId,
+        track: TrackId,
+        min_interval: Duration,
+        now: Timestamp,
+    ) -> Result<(), v2::Status> {
+        self.preview_allowed(session, track, min_interval, now)
+            .map_err(Reject::into_status)
+    }
+
+    /// Keeps the preview a session sent of a track it publishes, in place
+    /// of the one before it, and tells everyone who sees the track. The
+    /// bytes are checked as far as their header goes
+    /// ([`parties_proto::preview::check`]) and never decoded. Returns the
+    /// version of the preview.
+    ///
+    /// # Errors
+    ///
+    /// The status of the `refused` reply: what [`World::preview_ticket`]
+    /// refuses, since the track may have ended meanwhile; `INVALID` for
+    /// bytes that are no PNG; `LIMIT_EXCEEDED` for more bytes than a
+    /// preview has, or a size in pixels over the limit.
+    pub fn preview_stored(
+        &mut self,
+        session: SessionId,
+        track: TrackId,
+        data: Bytes,
+        min_interval: Duration,
+        now: Timestamp,
+    ) -> (Result<u32, v2::Status>, Outcome) {
+        self.begin(now);
+        let result = self.preview_stored_inner(session, track, data, min_interval);
+        (result.map_err(Reject::into_status), self.finish())
+    }
+
+    fn preview_stored_inner(
+        &mut self,
+        session: SessionId,
+        id: TrackId,
+        data: Bytes,
+        min_interval: Duration,
+    ) -> Result<u32, Reject> {
+        let now = self.now;
+        self.preview_allowed(session, id, min_interval, now)?;
+        let (width, height) =
+            parties_proto::preview::check(&data).map_err(|error| match error {
+                TrackPreviewError::NotPng => Reject::invalid("the preview is not a PNG"),
+                TrackPreviewError::BadLength { .. } => {
+                    Reject::limit("the preview has more bytes than a preview may")
+                }
+                TrackPreviewError::BadDimensions { .. } => {
+                    Reject::limit("the preview is larger than 640 by 360 pixels")
+                }
+            })?;
+        let track = self.tracks.get_mut(&id).ok_or_else(Reject::not_found)?;
+        let version = track
+            .preview
+            .as_ref()
+            .map_or(0, |held| held.version)
+            .saturating_add(1);
+        track.preview = Some(TrackPreview {
+            version,
+            width,
+            height,
+            data,
+            at: now,
+        });
+        self.emit_track_preview(id);
+        Ok(version)
+    }
+
+    /// How many tracks the world holds a preview picture of, and how many
+    /// bytes those are together: for a test, and for whoever asks what the
+    /// server keeps in memory.
+    #[must_use]
+    pub fn previews_held(&self) -> (usize, usize) {
+        self.tracks
+            .values()
+            .filter_map(|track| track.preview.as_ref())
+            .fold((0, 0), |(count, bytes), preview| {
+                (count + 1, bytes + preview.data.len())
+            })
     }
 
     /// `Unsubscribe`: ends a subscription. One that does not exist is

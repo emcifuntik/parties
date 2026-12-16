@@ -15,6 +15,10 @@
 //   picture   client: PictureUploadHeader, then the bytes, then FIN
 //             server: UploadReply (completed), FIN
 //
+// A picture upload stream carries a profile picture the server asked for,
+// or the preview picture of a video track the session publishes
+// (`PictureUploadHeader.preview_track_id`).
+//
 // A server that refuses a transfer writes a reply with `refused` in place
 // of the reply above, finishes its side, and asks the client to stop
 // sending. Either side cancels a transfer by resetting its half of the
@@ -65,10 +69,12 @@ message UploadReply {
     UploadAccepted accepted = 1;
     UploadCompleted completed = 2;
     // The transfer was refused or failed; nothing follows. NOT_FOUND: no
-    // such token. INVALID: the content does not have the announced hash,
-    // or a picture breaks the rules for pictures. LIMIT_EXCEEDED: a quota
-    // would be exceeded. PERMISSION_DENIED: the member may no longer
-    // attach files there.
+    // such token, or no such track of the session. INVALID: the content
+    // does not have the announced hash, or a picture breaks the rules for
+    // pictures. LIMIT_EXCEEDED: a quota would be exceeded, or a preview is
+    // larger than a preview may be. RATE_LIMITED: a preview follows the
+    // last one of its track too soon. PERMISSION_DENIED: the member may no
+    // longer attach files there.
     Status refused = 3;
   }
 }
@@ -120,4 +126,9 @@ message PictureUploadHeader {
   PictureFormat format = 2;
   // The length of the picture in bytes, at most 128 KiB.
   uint32 size = 3;
+  // Not 0: the picture is the preview of this video track of the session
+  // (docs/rust-rewrite/03-protocol-v2.md section 6.6), not a profile
+  // picture, and nobody asked for it. `sha512` is then empty, `format` is
+  // PNG, and `size` is at most 384 KiB.
+  uint32 preview_track_id = 4;
 }

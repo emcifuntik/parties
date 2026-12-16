@@ -83,10 +83,15 @@ pub fn host() -> VideoHost {
 /// A client with the identity of `seed` and the name `name`, on small test
 /// patterns and the software codecs.
 pub async fn client(seed: u8, name: &'static str) -> Live {
+    client_on(seed, name, host()).await
+}
+
+/// The same on a video host the test made.
+pub async fn client_on(seed: u8, name: &'static str, video: VideoHost) -> Live {
     Live::with(Setup {
         identity: Some(seed),
         name,
-        video: Some(host()),
+        video: Some(video),
         ..Setup::default()
     })
     .await
@@ -152,7 +157,11 @@ impl Stage {
 
     /// The same with clients the test made: other hosts, other devices.
     pub async fn with(seed: u8, mila: Live, jonas: Live) -> Self {
-        let server = RealServer::start(seed);
+        Self::on(RealServer::start(seed), mila, jonas).await
+    }
+
+    /// The same on a server the test started.
+    pub async fn on(server: RealServer, mila: Live, jonas: Live) -> Self {
         claim(&mila, &server).await;
         let link = invite(&mila).await;
         join(&jonas, &link).await;

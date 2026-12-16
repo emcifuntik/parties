@@ -17,8 +17,10 @@
 //!   dialog), `camera-menu` (the menu a camera is turned on from),
 //!   `stream-camera` (a watched screen with the camera of its owner in a
 //!   corner), `popped-out` (the room while its stream is in a window of
-//!   its own) and `pop-out` (what that window draws, as the whole of this
-//!   one: 480 x 270 unless `--size` says otherwise).
+//!   its own), `pop-out` (what that window draws, as the whole of this
+//!   one: 480 x 270 unless `--size` says otherwise) and `stream-previews`
+//!   (the room with three streams nobody opened, whose tiles show preview
+//!   pictures of 16:9, 32:9 and 9:16).
 //! - `--page <name>`: the page Settings is on: profile, keys,
 //!   voice-and-audio, video-and-sharing, hotkeys, app-and-notifications,
 //!   appearance or storage. It implies `--view settings`.
@@ -373,6 +375,7 @@ enum StartView {
     PoppedOut,
     PopOut,
     Streams,
+    StreamPreviews,
     Welcome,
     Restore,
     Backup,
@@ -452,11 +455,12 @@ fn parse_options() -> Options {
                     "popped-out" => StartView::PoppedOut,
                     "pop-out" => StartView::PopOut,
                     "streams" => StartView::Streams,
+                    "stream-previews" => StartView::StreamPreviews,
                     "welcome" => StartView::Welcome,
                     "restore" => StartView::Restore,
                     "backup" => StartView::Backup,
                     other => usage(&format!(
-                        "unknown view {other}: use home, settings, party, room, stream, stream-camera, popped-out, pop-out, share, camera-menu, join, trust or key-changed"
+                        "unknown view {other}: use home, settings, party, room, stream, stream-camera, stream-previews, popped-out, pop-out, share, camera-menu, join, trust or key-changed"
                     )),
                 };
             }
@@ -678,6 +682,7 @@ fn main() {
         StartView::StreamCamera => fixtures::glass_stream_camera(&pictures),
         StartView::PoppedOut | StartView::PopOut => fixtures::glass_pop_out(&pictures),
         StartView::Streams => fixtures::glass_streams(&pictures),
+        StartView::StreamPreviews => fixtures::glass_stream_previews(&pictures),
         StartView::Welcome => fixtures::glass_welcome(&pictures),
         StartView::Restore => fixtures::glass_restore(&pictures),
         StartView::Backup => fixtures::glass_backup(&pictures),

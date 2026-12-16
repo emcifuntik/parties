@@ -513,6 +513,12 @@ fn prepare(f: &mut Fixture, kind: RequestKind) -> Body {
         RequestKind::FetchPicture => Body::FetchPicture(v2::FetchPicture {
             sha512: vec![Bytes::from(vec![3; 64])],
         }),
+        RequestKind::FetchTrackPreview => {
+            f.h.join_voice(f.actor, f.voice);
+            f.h.join_voice(f.target, f.voice);
+            let track = f.h.publish(f.target, v2::TrackKind::Camera, None);
+            Body::FetchTrackPreview(v2::FetchTrackPreview { track_id: track.0 })
+        }
     }
 }
 
@@ -522,7 +528,7 @@ fn audit_len(h: &Harness) -> u64 {
 
 #[test]
 fn every_request_is_refused_without_its_permission_and_carried_out_with_it() {
-    assert_eq!(RequestKind::ALL.len(), 59, "the whole catalogue");
+    assert_eq!(RequestKind::ALL.len(), 60, "the whole catalogue");
     let mut answered_by_the_world = 0;
     for &kind in RequestKind::ALL {
         let mut f = fixture();
@@ -631,7 +637,7 @@ fn every_request_is_refused_without_its_permission_and_carried_out_with_it() {
         f.h.check();
         f.h.check_chat();
     }
-    assert_eq!(answered_by_the_world, 58, "all but `LinkReport`");
+    assert_eq!(answered_by_the_world, 59, "all but `LinkReport`");
 }
 
 #[test]

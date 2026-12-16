@@ -173,6 +173,12 @@ pub const PATH_SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
 /// so that a jump of the wall clock is noticed.
 pub const MAX_WORLD_SLEEP: Duration = Duration::from_secs(60);
 
+/// The shortest time between two preview pictures of one video track
+/// (`docs/rust-rewrite/03-protocol-v2.md` sections 6.6 and 9): a preview
+/// that follows the last one of its track sooner is refused with
+/// `RATE_LIMITED`. Publishers send one a minute.
+pub const MIN_TRACK_PREVIEW_INTERVAL: Duration = parties_proto::limits::MIN_TRACK_PREVIEW_INTERVAL;
+
 /// The bounds that a test or an operator may change.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NetLimits {
@@ -204,6 +210,8 @@ pub struct NetLimits {
     pub max_transfers: usize,
     /// See [`MAX_TRANSFERS_PER_ADDRESS`].
     pub max_transfers_per_address: usize,
+    /// See [`MIN_TRACK_PREVIEW_INTERVAL`].
+    pub min_track_preview_interval: Duration,
 }
 
 impl Default for NetLimits {
@@ -223,6 +231,7 @@ impl Default for NetLimits {
             always_retry: false,
             max_transfers: MAX_TRANSFERS,
             max_transfers_per_address: MAX_TRANSFERS_PER_ADDRESS,
+            min_track_preview_interval: MIN_TRACK_PREVIEW_INTERVAL,
         }
     }
 }

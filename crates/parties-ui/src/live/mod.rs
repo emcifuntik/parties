@@ -369,6 +369,25 @@
 //!   press of the row stops the share. A window is shared with the sound
 //!   of its application, always: the dialog says "This window only" and
 //!   offers no choice.
+//! - **A stream nobody opened shows a still.** The tile of a stream of
+//!   another member shows the preview picture its owner's client sends,
+//!   from soon after the stream starts and anew once a minute
+//!   ([`RoomStream::preview`](crate::model::RoomStream::preview)). The
+//!   engine fetches a preview only when it is told that it is shown, so
+//!   each turn names the streams whose tiles are drawn
+//!   ([`route::wanted_stills`], at most [`limits::MAX_SHOWN_STILLS`]) and
+//!   a task of the driver tells the engine when that list changed: none
+//!   while the chat is in the middle, while a stream is on show in place
+//!   of the tiles or while the window is not on the screen, none for a
+//!   stream that is watched, and none for the user's own, whose tile
+//!   shows what is captured. What the engine holds is copied once into a
+//!   picture of the window ([`source::Stills`]) and never written to
+//!   disk; the toolkit decodes it on a thread of its own, and until it
+//!   has, the tile shows the still from before, which the window keeps
+//!   for that
+//!   ([`RoomStream::preview_before`](crate::model::RoomStream::preview_before)).
+//!   The still fills its tile and is cut to its shape, never squeezed
+//!   ([`cover`](crate::model::cover)).
 //! - **A camera is a stream of its own**, never part of sharing a screen:
 //!   it is not in the share dialog. The "Camera" row of the Stream menu
 //!   opens the camera menu ([`CameraMenu`](crate::model::CameraMenu)),
@@ -534,8 +553,9 @@
 //! | `PartyCard::link` of a saved party without a pin (its key was accepted for one session only), and of a party beyond the 64 the engine asks | `Offline`: it is not asked, since nothing it answered could be verified | Nothing, for the first; a list that asks what is scrolled into view, for the second |
 //! | `PartyCard::name` of a party that is not connected, when it answered with another name | The name on record: a connect brings the new one | The engine writing the name of a verified answer to the record |
 //! | Pictures that live on the graphics card. Today: the user's own preview of a captured screen or window when the engine's small copy of it failed (it normally arrives in memory), a Direct3D 11 texture | Not drawn: the stream is shown without a picture, and a notice says so once for the stream. Pictures in memory are drawn: a test pattern, a camera, and what every decoder hands out as long as the engine gives it no render device | lurq taking a texture of another device (`08-client-design.md` section 6.1), or the codec library reading a picture back |
-//! | `RoomStream::preview`; `ShareSource::preview` | `None`. The picture of a stream on show is not in the state: it is a surface of the view model. A stream that is not on show has no picture, and neither has what could be shared | A picture of a stream the engine has without subscribing; thumbnails for the picker |
-//! | The pictures of several streams of others at once | One: the stream that was opened, and with a screen the camera of the same member in its corner. The tiles of the others have none | A stage that asks for the streams it shows (the engine watches up to sixteen) |
+//! | `ShareSource::preview` | `None`: what could be shared has no picture | Thumbnails for the picker |
+//! | `RoomStream::preview` of a stream in another room than the user's | `None`: its tile is in no room the window draws, and the party hands the preview of a stream only to who may watch it | Nothing |
+//! | The live pictures of several streams of others at once | One: the stream that was opened, and with a screen the camera of the same member in its corner. The tiles of the others show a still: the preview picture their owner sends once a minute | A stage that asks for the streams it shows (the engine watches up to sixteen) |
 //! | `RoomStream::watching` of somebody else's stream | `None`: no number is shown | Nothing in the window: the party tells only the one who shares how many watch |
 //! | `SharePicker::audio_scope`; the list `PickerAudioScope` | Says whose sound a share carries, "Everything on this PC" for a screen and "This window only" for a window, and is no list (`SharePicker::audio_scope_fixed`): it does not open | A choice of the scope in the engine: the sound follows from what is shared |
 //! | `StreamView::volume`, `muted` in the next run | Set of the engine and heard at once; a new session starts from the default | A row in the client database |
@@ -853,6 +873,7 @@ impl LiveCore {
             tokio::spawn(driver::keep_chat(Arc::clone(&shared), model.clone())),
             tokio::spawn(driver::keep_stream(Arc::clone(&shared), model.clone())),
             tokio::spawn(driver::keep_camera(Arc::clone(&shared))),
+            tokio::spawn(driver::keep_stills(Arc::clone(&shared))),
             tokio::spawn(driver::keep_pictures(Arc::clone(&shared), model.clone())),
             tokio::spawn(driver::keep_diagnostics(Arc::clone(&shared), model.clone())),
             tokio::spawn(driver::keep_previews(Arc::clone(&shared))),

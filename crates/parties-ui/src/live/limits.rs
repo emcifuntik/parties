@@ -17,6 +17,7 @@
 //! | [`MAX_SHARE_TARGETS`] | The share dialog lists no more screens and windows than this, and the camera menu no more cameras; the rest are left out |
 //! | [`MAX_TARGET_TEXT_CHARS`] | A title or a detail of the share dialog is cut there |
 //! | [`MAX_SHOWN_STREAMS`] | The window draws the pictures of no more streams than this at once: the stream it watches with the camera of its owner in a corner, or the user's own shares |
+//! | [`MAX_SHOWN_STILLS`] | The tiles of the room show the preview pictures of no more streams than this at once; a stream beyond it has a tile without a picture |
 //! | [`PICTURE_POLL`], [`SLOT_POLL`], [`QUIET_LOOKS`] | How often the pictures of the streams on show are looked for, and how often the engine is asked where they are; not bounds of anything that grows |
 //! | [`MAX_SURFACE_SIDE`] | A picture with a longer side is not drawn |
 //! | [`MAX_UNDRAWN_REMEMBERED`] | The streams the window has said it cannot draw are remembered up to this many; beyond it the oldest is forgotten, and would be said again |
@@ -117,6 +118,13 @@ pub const MAX_TARGET_TEXT_CHARS: usize = 120;
 /// it watches and, on a screen, the camera of the same member in a corner
 /// of it; or else the user's own screen and camera.
 pub const MAX_SHOWN_STREAMS: usize = 2;
+
+/// How many streams the tiles of a room show the preview picture of at
+/// once ([`wanted_stills`](super::route::wanted_stills)): as many as the
+/// engine fetches previews of for one caller. The window holds a copy of
+/// each still the engine holds, and of the one before it: two PNGs a
+/// stream at most, of at most 384 KiB each.
+pub const MAX_SHOWN_STILLS: usize = parties_core::limits::MAX_SHOWN_STREAM_PREVIEWS;
 
 /// How often the driver looks for a new picture of the streams on show.
 /// The picture slots of the engine say nothing when a picture arrives, so

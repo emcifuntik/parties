@@ -28,9 +28,23 @@
 //!   window shows the stream without a picture. The share itself goes on
 //!   either way. What became of the preview is counted
 //!   ([`PreviewSlot::stats`]).
+//!
+//! # The still for those who do not watch
+//!
+//! The same tee hands out the one picture a preview of the stream is made
+//! of for the members who do not watch it
+//! (`docs/rust-rewrite/08-client-design.md` section 5.5). The session asks
+//! for it ([`PreviewSlot::want_still`]) when the share starts and then once
+//! an interval, and takes it when it is there ([`PreviewSlot::take_still`]).
+//! What the capture thread pays for it is the same as for one picture of
+//! the preview above, once: a copy of a picture in memory, or one read-back
+//! of a picture on the GPU, which is never waited for either. Scaling it
+//! and making a PNG of it is the session's business, on another thread.
+//! A share whose pictures on the GPU cannot be read back has no still
+//! ([`StillTaken::Unavailable`]).
 
 use core::time::Duration;
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use parties_video::clock::now_us;
@@ -44,6 +58,26 @@ use parties_video::{
 /// one that stopped showing it stops reading, and a second later nothing
 /// is copied or read back from the GPU for it any more.
 pub const PREVIEW_WANTED_FOR: Duration = Duration::from_secs(1);
+
+/// No still is asked for.
+const STILL_IDLE: u8 = 0;
+/// A still is asked for and not captured yet.
+const STILL_ASKED: u8 = 1;
+/// The share has no stills: its pictures cannot be had in memory.
+const STILL_UNAVAILABLE: u8 = 2;
+
+/// What [`PreviewSlot::take_still`] found.
+#[derive(Debug)]
+pub(crate) enum StillTaken {
+    /// The picture that was asked for: in memory, as it was captured or
+    /// as it was read back from the GPU.
+    Picture(CapturedFrame),
+    /// Nothing was captured since it was asked for.
+    NotYet,
+    /// The share cannot give one: its pictures are on the GPU and cannot
+    /// be read back.
+    Unavailable,
+}
 
 /// The latest captured picture of a share of the user.
 ///
@@ -65,6 +99,10 @@ pub struct PreviewSlot {
     size: AtomicU64,
     /// What became of the preview of pictures on the GPU.
     stats: Mutex<PreviewStats>,
+    /// Whether a still is asked for: one of the `STILL_` values.
+    still_state: AtomicU8,
+    /// The still that was captured and not taken yet: at most one.
+    still: Mutex<Option<CapturedFrame>>,
 }
 
 impl PreviewSlot {
@@ -163,6 +201,60 @@ impl PreviewSlot {
     pub(crate) fn clear(&self) {
         *self.lock() = None;
         self.size.store(0, Ordering::Release);
+        *self.still_lock() = None;
+        self.still_state.store(STILL_IDLE, Ordering::Release);
+    }
+
+    fn still_lock(&self) -> std::sync::MutexGuard<'_, Option<CapturedFrame>> {
+        // The lock guards a pointer, as the one of the newest picture.
+        self.still.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Asks for one still: the next picture the source captures is kept
+    /// for [`PreviewSlot::take_still`], whether or not anybody reads the
+    /// slot. Asking again before it was taken asks for nothing more.
+    pub(crate) fn want_still(&self) {
+        self.still_state.store(STILL_ASKED, Ordering::Release);
+    }
+
+    /// The still that was asked for, once: the picture leaves the slot.
+    pub(crate) fn take_still(&self) -> StillTaken {
+        if let Some(frame) = self.still_lock().take() {
+            return StillTaken::Picture(frame);
+        }
+        if self.still_state.load(Ordering::Acquire) == STILL_UNAVAILABLE {
+            StillTaken::Unavailable
+        } else {
+            StillTaken::NotYet
+        }
+    }
+
+    /// Whether a still is asked for and not captured yet.
+    fn still_wanted(&self) -> bool {
+        self.still_state.load(Ordering::Acquire) == STILL_ASKED
+    }
+
+    /// The still that was asked for was captured.
+    fn give_still(&self, frame: CapturedFrame) {
+        *self.still_lock() = Some(frame);
+        // A share that ended meanwhile cleared the slot: its still is
+        // dropped with the slot.
+        let _ = self.still_state.compare_exchange(
+            STILL_ASKED,
+            STILL_IDLE,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+    }
+
+    /// The share has no stills.
+    fn no_still(&self) {
+        let _ = self.still_state.compare_exchange(
+            STILL_ASKED,
+            STILL_UNAVAILABLE,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
     }
 }
 
@@ -172,6 +264,14 @@ pub(crate) struct PreviewTee {
     source: Box<dyn VideoSource>,
     slot: Arc<PreviewSlot>,
     gpu: GpuPreview,
+    /// When the newest picture that passed was captured.
+    last_capture_us: Option<i64>,
+    /// While a still of pictures on the GPU is asked for: a picture read
+    /// back that was captured before this is older than what the source
+    /// shows now, and is no still. It is the capture time of the newest
+    /// picture that passed before the still was asked for: when nothing
+    /// was captured since, that picture is what the source still shows.
+    still_floor: Option<i64>,
 }
 
 impl PreviewTee {
@@ -187,25 +287,36 @@ impl PreviewTee {
                 source,
                 slot: Arc::clone(&slot),
                 gpu: GpuPreview::new(reader),
+                last_capture_us: None,
+                still_floor: None,
             },
             slot,
         )
     }
 
     /// Shows the slot what the source gave this turn: `None` when it gave
-    /// nothing in time.
-    fn show(&mut self, frame: Option<&CapturedFrame>) {
+    /// nothing in time. `shown`: somebody reads the slot; `still`: a still
+    /// is asked for.
+    fn show(&mut self, frame: Option<&CapturedFrame>, shown: bool, still: bool) {
         let picture = match frame {
             Some(frame) if frame.frame.surface.kind().in_memory() => {
-                self.slot.publish(frame);
+                if shown {
+                    self.slot.publish(frame);
+                }
+                if still {
+                    self.slot.give_still(frame.clone());
+                }
                 return;
             }
             Some(frame) => {
                 let picture = self.gpu.offer(&frame.frame, frame.capture_us);
                 if self.gpu.given_up() {
-                    // The window shows such a stream without a picture,
-                    // and says why.
-                    self.slot.publish(frame);
+                    if shown {
+                        // The window shows such a stream without a
+                        // picture, and says why.
+                        self.slot.publish(frame);
+                    }
+                    self.slot.no_still();
                 }
                 picture
             }
@@ -214,7 +325,20 @@ impl PreviewTee {
         if let Some(picture) = picture
             && !self.gpu.given_up()
         {
-            self.slot.keep(picture);
+            // A picture that waited in the reader since somebody last
+            // looked is no still of what the source shows now.
+            if still
+                && self
+                    .still_floor
+                    .is_none_or(|floor| picture.capture_us >= floor)
+            {
+                // The same buffer of the preview's pool, until the still
+                // is made.
+                self.slot.give_still(picture.clone());
+            }
+            if shown {
+                self.slot.keep(picture);
+            }
         }
         let stats = self.gpu.stats();
         if stats != self.slot.stats() {
@@ -237,8 +361,20 @@ impl VideoSource for PreviewTee {
         if let Some(frame) = &frame {
             self.slot.note_size(frame);
         }
-        if self.slot.wanted() {
-            self.show(frame.as_ref());
+        let shown = self.slot.wanted();
+        let still = self.slot.still_wanted();
+        if still {
+            if self.still_floor.is_none() {
+                self.still_floor = Some(self.last_capture_us.unwrap_or(i64::MIN));
+            }
+        } else {
+            self.still_floor = None;
+        }
+        if shown || still {
+            self.show(frame.as_ref(), shown, still);
+        }
+        if let Some(frame) = &frame {
+            self.last_capture_us = Some(frame.capture_us);
         }
         Ok(frame)
     }
@@ -551,6 +687,148 @@ mod tests {
         // existed: the window shows the stream without a picture.
         let picture = slot.latest().expect("a picture");
         assert!(!picture.frame.surface.kind().in_memory());
+    }
+
+    #[test]
+    fn a_still_is_one_picture_whether_or_not_anybody_looks() {
+        let (mut tee, slot) = PreviewTee::new(Box::new(SyntheticSource::new(160, 96, 120)), None);
+        tee.start(&SourceRequest {
+            fps: 120,
+            max_size: None,
+        })
+        .expect("the pattern starts");
+        next(&mut tee);
+        // Nothing was asked for.
+        assert!(matches!(slot.take_still(), StillTaken::NotYet));
+
+        slot.want_still();
+        assert!(matches!(slot.take_still(), StillTaken::NotYet));
+        let passed = next(&mut tee);
+        let number = |frame: &CapturedFrame| frame.frame.as_i420().and_then(read_index);
+        let StillTaken::Picture(still) = slot.take_still() else {
+            panic!("the next picture is the still");
+        };
+        // The picture the pipeline got, and nothing of the live preview:
+        // nobody reads the slot.
+        assert_eq!(number(&still), number(&passed));
+        assert_eq!(slot.generation(), 0);
+        // One still for one asking.
+        next(&mut tee);
+        assert!(matches!(slot.take_still(), StillTaken::NotYet));
+
+        // A share that ended has none, also one that was asked for.
+        slot.want_still();
+        tee.stop();
+        assert!(matches!(slot.take_still(), StillTaken::NotYet));
+    }
+
+    #[test]
+    fn a_still_of_a_picture_on_the_gpu_is_read_back_once() {
+        let asked = Arc::new(Mutex::new(Asked::default()));
+        let source = TextureSource {
+            n: 0,
+            gaps: 0,
+            gap: 0,
+        };
+        let (mut tee, slot) = PreviewTee::new(Box::new(source), Some(reader(&asked, None)));
+        turn(&mut tee, 30);
+        assert_eq!(asked.lock().expect("not poisoned").made, 0);
+
+        slot.want_still();
+        // Submitted with the first frame, collected with the second.
+        turn(&mut tee, 2);
+        let StillTaken::Picture(still) = slot.take_still() else {
+            panic!("the still was read back");
+        };
+        let nv12 = still.frame.as_nv12().expect("in memory, NV12");
+        assert_eq!((nv12.width(), nv12.height()), (1280, 720));
+        assert_eq!(
+            still.frame.timestamp, 31,
+            "a frame captured after the asking"
+        );
+        // Nobody looks: nothing more is read back, and the live preview
+        // got nothing.
+        let submitted = asked.lock().expect("not poisoned").submitted;
+        turn(&mut tee, 120);
+        assert_eq!(asked.lock().expect("not poisoned").submitted, submitted);
+        assert_eq!(slot.generation(), 0);
+
+        // The next still is of what the source shows then, with the same
+        // reader.
+        slot.want_still();
+        turn(&mut tee, 3);
+        let StillTaken::Picture(still) = slot.take_still() else {
+            panic!("the second still was read back");
+        };
+        assert!(still.frame.timestamp > 150, "{}", still.frame.timestamp);
+        assert_eq!(asked.lock().expect("not poisoned").made, 1);
+    }
+
+    #[test]
+    fn a_picture_that_waited_in_the_reader_is_no_still_once_the_source_moved_on() {
+        let asked = Arc::new(Mutex::new(Asked::default()));
+        // Four frames a second on the capture clock: slower than the
+        // pacer of the read-back, so every frame offered is submitted and
+        // one stays in the reader when the still is taken.
+        struct Slow(TextureSource);
+        impl VideoSource for Slow {
+            fn kind(&self) -> SourceKind {
+                self.0.kind()
+            }
+            fn start(&mut self, request: &SourceRequest) -> Result<(), SourceError> {
+                self.0.start(request)
+            }
+            fn next_frame(
+                &mut self,
+                timeout: Duration,
+            ) -> Result<Option<CapturedFrame>, SourceError> {
+                Ok(self.0.next_frame(timeout)?.map(|mut frame| {
+                    frame.capture_us = frame.frame.timestamp * 250_000;
+                    frame
+                }))
+            }
+            fn set_rate(&mut self, _fps: u32) {}
+            fn stop(&mut self) {}
+        }
+        let source = Slow(TextureSource {
+            n: 0,
+            gaps: 0,
+            gap: 0,
+        });
+        let (mut tee, slot) = PreviewTee::new(Box::new(source), Some(reader(&asked, None)));
+        slot.want_still();
+        turn(&mut tee, 2);
+        let StillTaken::Picture(first) = slot.take_still() else {
+            panic!("the first still");
+        };
+        assert_eq!(first.frame.timestamp, 1);
+        // Frame 2 was submitted in the turn that collected frame 1, and
+        // waits in the reader. The source moves on unseen.
+        turn(&mut tee, 20);
+        slot.want_still();
+        turn(&mut tee, 1);
+        // What was collected now is frame 2: twenty frames old.
+        assert!(matches!(slot.take_still(), StillTaken::NotYet));
+        turn(&mut tee, 1);
+        let StillTaken::Picture(second) = slot.take_still() else {
+            panic!("the second still");
+        };
+        assert_eq!(second.frame.timestamp, 23, "the frame of the asking");
+    }
+
+    #[test]
+    fn a_share_whose_pictures_cannot_be_read_back_has_no_still() {
+        let source = TextureSource {
+            n: 0,
+            gaps: 0,
+            gap: 0,
+        };
+        let (mut tee, slot) = PreviewTee::new(Box::new(source), None);
+        slot.want_still();
+        turn(&mut tee, 2);
+        assert!(matches!(slot.take_still(), StillTaken::Unavailable));
+        // Nobody looks: the slot keeps nothing for it.
+        assert_eq!(slot.generation(), 0);
     }
 
     #[test]

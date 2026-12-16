@@ -80,6 +80,7 @@ pub mod send;
 pub mod sizing;
 pub mod source;
 pub mod stats;
+pub mod still;
 pub mod stream_audio;
 mod sync;
 pub mod transport;

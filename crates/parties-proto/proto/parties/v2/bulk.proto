@@ -344,3 +344,32 @@ message PicturePart {
 message PicturePage {
   repeated PicturePart parts = 1;
 }
+
+// ---------------------------------------------------------------------------
+// Preview pictures of video tracks
+// (docs/rust-rewrite/03-protocol-v2.md section 6.6)
+// ---------------------------------------------------------------------------
+
+// Fetches the preview picture the server holds of a video track. Who may
+// subscribe to the track may ask: a session in the voice channel of the
+// track, for a track that is not its own. Anything else is refused as
+// `Subscribe` refuses it.
+message FetchTrackPreview {
+  uint32 track_id = 1;
+}
+
+// The preview picture of a track: a PNG, as its publisher sent it.
+message TrackPreviewPage {
+  // Which preview this is (`Track.preview_version`). 0: the server holds no
+  // preview of the track, and no other field is set.
+  uint32 version = 1;
+  // The size of the picture in pixels, as the header of the PNG states it:
+  // at most 640 by 360.
+  uint32 width = 2;
+  uint32 height = 3;
+  // The length of the whole PNG in bytes, at most 384 KiB.
+  uint32 size = 4;
+  // The bytes of the PNG, in order. Every part but the last carries exactly
+  // 32 KiB.
+  repeated bytes parts = 5;
+}

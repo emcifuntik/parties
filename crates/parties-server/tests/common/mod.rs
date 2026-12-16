@@ -292,6 +292,17 @@ impl Mirror {
                     "the end of a track the client knows"
                 );
             }
+            event::Body::TrackPreviewChanged(changed) => {
+                let track = self
+                    .tracks
+                    .get_mut(&changed.track_id)
+                    .expect("the preview of a known track");
+                assert!(
+                    changed.version > track.preview_version,
+                    "a preview is newer than the one before it"
+                );
+                track.preview_version = changed.version;
+            }
             event::Body::SubscriberChanged(changed) => {
                 let track = self
                     .tracks
@@ -470,6 +481,7 @@ pub fn event_name(event: &v2::Event) -> &'static str {
         event::Body::TrackUnpublished(_) => "TrackUnpublished",
         event::Body::SubscriberChanged(_) => "SubscriberChanged",
         event::Body::FramesRefused(_) => "FramesRefused",
+        event::Body::TrackPreviewChanged(_) => "TrackPreviewChanged",
         event::Body::ChannelCreated(_) => "ChannelCreated",
         event::Body::ChannelUpdated(_) => "ChannelUpdated",
         event::Body::ChannelDeleted(_) => "ChannelDeleted",

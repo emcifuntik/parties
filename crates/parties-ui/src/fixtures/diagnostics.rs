@@ -397,6 +397,7 @@ pub fn open_share(state: &mut ShellState) {
             note: "Sent at 1080p: the limit of your roles".to_owned(),
             sound: true,
             preview: None,
+            preview_before: None,
         });
     }
     set_share(state, Some(StreamSource::Screen));

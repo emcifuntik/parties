@@ -15,7 +15,8 @@
 //! | `backoff` | Pure: what a share does when the server refuses its frames for a role limit: what the refusal was for, how far the ceiling comes down, when it rises again, and when the share ends |
 //! | `watch` | Pure: the subscriptions with their bound, what each carries, and where an incoming frame goes |
 //! | `sound` | The sound of a share on its way out: the thread that encodes what the capture hands over |
-//! | `preview` | The user's own stream, as captured |
+//! | `preview` | The user's own stream, as captured, and the one picture of it a preview for the others is made of |
+//! | `still` | Pure: when a share sends a preview picture of itself |
 //! | `service` | What the sessions and the callers share: the host and the picture slots |
 //!
 //! The session's side (requests, frame streams, keyframe requests,
@@ -46,6 +47,13 @@
 //! - **The user's own stream** is shown from what was captured
 //!   ([`VideoFrames::preview`]), without the encoder and without the
 //!   network.
+//! - **A stream has a preview picture for those who do not watch it.** A
+//!   share sends one small PNG of what it captured when it starts and one
+//!   an interval after that (`still`), on a stream of its own, never in
+//!   the way of a frame. The server keeps the latest; a session fetches
+//!   the previews of the streams its caller shows
+//!   ([`VideoControl::show_previews`]) and keeps them in memory
+//!   ([`VideoStream::preview`]).
 //! - **A share keeps to the limits of the member's roles, twice.** It
 //!   clamps its settings before it sends anything ([`Share::applied`]).
 //!   The server holds the frames themselves to the limits and refuses
@@ -86,6 +94,7 @@ pub(crate) mod service;
 pub(crate) mod share;
 pub(crate) mod sound;
 pub(crate) mod sound_clock;
+pub(crate) mod still;
 pub(crate) mod watch;
 
 use std::sync::Arc;
@@ -469,6 +478,35 @@ pub struct VideoStream {
     pub viewers: Option<u32>,
     /// Whether the user watches it.
     pub watch: WatchState,
+    /// Which preview picture of the stream the server holds: a number
+    /// that grows with every picture its publisher sends, 0 while there
+    /// is none (`docs/rust-rewrite/03-protocol-v2.md` section 6.6).
+    pub preview_version: u32,
+    /// The preview picture of the stream this session holds: fetched
+    /// because the caller shows it
+    /// ([`VideoControl::show_previews`]), and possibly older than
+    /// [`Self::preview_version`] until the newer one arrived. `None` for
+    /// the user's own shares, whose picture is what was captured.
+    pub preview: Option<StreamPreview>,
+}
+
+/// A preview picture of a stream: what its publisher captured a moment
+/// ago, small, for the members who do not watch the stream.
+///
+/// What a server handed out. The session checked that it is a PNG whose
+/// header states the size given here, within the limits of the protocol
+/// (640 by 360 pixels, 384 KiB), and nothing else: the file is decoded by
+/// whoever draws it, with the care any file of a peer needs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StreamPreview {
+    /// Which picture of the stream it is.
+    pub version: u32,
+    /// The width its header states, in pixels.
+    pub width: u32,
+    /// The height its header states, in pixels.
+    pub height: u32,
+    /// The file: a PNG.
+    pub png: parties_proto::bytes::Bytes,
 }
 
 /// Why something about video was not done.
@@ -836,6 +874,18 @@ pub struct VideoCounters {
     /// Frames of that sound (48,000 a second) the queue behind the
     /// capture dropped because the encoder did not keep up.
     pub sound_frames_dropped: u64,
+    /// Preview pictures of the user's shares the server took.
+    pub previews_sent: u64,
+    /// Preview pictures of the user's shares that were due and did not
+    /// reach the server: no PNG could be made of the picture, the server
+    /// refused it, or its stream failed. The next one is due at its time.
+    pub previews_unsent: u64,
+    /// Preview pictures of streams of others that were fetched and are
+    /// what the protocol says a preview is.
+    pub previews_fetched: u64,
+    /// Fetches of a preview picture that brought none: refused, failed,
+    /// or not what the protocol says a preview is.
+    pub previews_unfetched: u64,
 }
 
 /// The diagnostics of a session's video
@@ -1068,6 +1118,47 @@ impl VideoControl {
             reply,
         })
         .await
+    }
+
+    /// Says which streams of the room the caller shows a preview picture
+    /// of right now: the tiles of streams it does not watch, while
+    /// somebody can see them. The session fetches the preview of each
+    /// when its publisher sent one and whenever a newer one is there, and
+    /// puts it into the stream's row ([`VideoStream::preview`]); for a
+    /// stream that is not named nothing is fetched. A preview that was
+    /// fetched stays in the row while there is room for it
+    /// ([`MAX_HELD_STREAM_PREVIEWS`](crate::limits::MAX_HELD_STREAM_PREVIEWS)),
+    /// in memory only, and leaves with its stream.
+    ///
+    /// At most
+    /// [`MAX_SHOWN_STREAM_PREVIEWS`](crate::limits::MAX_SHOWN_STREAM_PREVIEWS)
+    /// streams; the rest are ignored. The user's own shares have no
+    /// preview here. Each call replaces the set of the one before; an
+    /// empty one ends the fetching. Returns once the session has taken
+    /// the set; nothing is waited for beyond that.
+    ///
+    /// # Errors
+    ///
+    /// [`VideoError::NoSuchSession`] when the engine has no such session.
+    pub async fn show_previews(
+        &self,
+        session: SessionId,
+        tracks: &[u32],
+    ) -> Result<(), VideoError> {
+        let handle = self
+            .engine
+            .handle(session)
+            .ok_or(VideoError::NoSuchSession)?;
+        let tracks = tracks
+            .iter()
+            .copied()
+            .take(crate::limits::MAX_SHOWN_STREAM_PREVIEWS)
+            .collect();
+        if handle.video(VideoCommand::Previews { tracks }).await {
+            Ok(())
+        } else {
+            Err(VideoError::NoSuchSession)
+        }
     }
 
     /// Where the pictures of a stream are read: of a stream the user

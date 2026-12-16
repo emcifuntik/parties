@@ -223,6 +223,7 @@ bulk_request!(FetchHistory => v2::HistoryPage);
 bulk_request!(SearchMessages => v2::SearchPage);
 bulk_request!(FetchPins => v2::PinsPage);
 bulk_request!(FetchPicture => v2::PicturePage);
+bulk_request!(FetchTrackPreview => v2::TrackPreviewPage);
 bulk_request!(ListMembers => v2::MemberPage);
 bulk_request!(ListBans => v2::BanPage);
 bulk_request!(ListJoinCodes => v2::JoinCodePage);
@@ -236,13 +237,13 @@ const TYPED: &[RequestKind] = {
         AckRead, AddReaction, AssignRole, BanMember, BeginUpload, CreateChannel, CreateJoinCode,
         CreateRole, DeleteChannel, DeleteMessage, DeleteOverwrite, DeleteRole, DisconnectMember,
         EditMessage, FetchAuditLog, FetchHistory, FetchPicture, FetchPins, FetchServerStats,
-        JoinVoice, KickMember, LeaveVoice, LinkKey, LinkReport, ListBans, ListJoinCodes, ListKeys,
-        ListMembers, MoveMember, PinMessage, PublishTrack, RemovePicture, RemoveReaction,
-        ReorderChannels, ReorderRoles, RevokeJoinCode, RevokeRole, SearchMessages, SendMessage,
-        ServerDeafen, ServerMute, SetNickname, SetOverwrite, SetPresence, SetVoiceState, Subscribe,
-        SyncChannelPermissions, TimeoutMember, Typing, UnbanMember, UnlinkKey, UnpinMessage,
-        UnpublishTrack, Unsubscribe, UpdateChannel, UpdateProfile, UpdateRole,
-        UpdateServerSettings, UpdateTrack,
+        FetchTrackPreview, JoinVoice, KickMember, LeaveVoice, LinkKey, LinkReport, ListBans,
+        ListJoinCodes, ListKeys, ListMembers, MoveMember, PinMessage, PublishTrack, RemovePicture,
+        RemoveReaction, ReorderChannels, ReorderRoles, RevokeJoinCode, RevokeRole, SearchMessages,
+        SendMessage, ServerDeafen, ServerMute, SetNickname, SetOverwrite, SetPresence,
+        SetVoiceState, Subscribe, SyncChannelPermissions, TimeoutMember, Typing, UnbanMember,
+        UnlinkKey, UnpinMessage, UnpublishTrack, Unsubscribe, UpdateChannel, UpdateProfile,
+        UpdateRole, UpdateServerSettings, UpdateTrack,
     };
     &[
         <SendMessage as Request>::KIND,
@@ -259,6 +260,7 @@ const TYPED: &[RequestKind] = {
         <SearchMessages as BulkRequest>::KIND,
         <FetchPins as BulkRequest>::KIND,
         <FetchPicture as BulkRequest>::KIND,
+        <FetchTrackPreview as BulkRequest>::KIND,
         <UpdateProfile as Request>::KIND,
         <SetPresence as Request>::KIND,
         <LinkReport as Request>::KIND,
@@ -342,6 +344,7 @@ mod tests {
                     | RequestKind::SearchMessages
                     | RequestKind::FetchPins
                     | RequestKind::FetchPicture
+                    | RequestKind::FetchTrackPreview
                     | RequestKind::ListMembers
                     | RequestKind::ListBans
                     | RequestKind::ListJoinCodes

@@ -3390,6 +3390,7 @@ dependencies = [
  "parties-encdec",
  "parties-media",
  "parties-proto",
+ "png 0.18.1",
  "rav1e",
  "rtrb",
  "thiserror 2.0.21",

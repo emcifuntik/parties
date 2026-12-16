@@ -127,6 +127,7 @@ message ClientFrame {
     ListJoinCodes list_join_codes = 229;
     FetchAuditLog fetch_audit_log = 230;
     FetchPicture fetch_picture = 231;
+    FetchTrackPreview fetch_track_preview = 232;
   }
 }
 
@@ -249,6 +250,7 @@ message Response {
     JoinCodePage list_join_codes = 229;
     AuditPage fetch_audit_log = 230;
     PicturePage fetch_picture = 231;
+    TrackPreviewPage fetch_track_preview = 232;
   }
 }
 
@@ -274,6 +276,7 @@ message Event {
     TrackUnpublished track_unpublished = 35;
     SubscriberChanged subscriber_changed = 36;
     FramesRefused frames_refused = 37;
+    TrackPreviewChanged track_preview_changed = 38;
 
     // Chat, 64 to 95.
     MessageCreated message_created = 64;

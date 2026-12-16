@@ -277,6 +277,8 @@ pub(super) enum BulkAnswer {
     History { channel_id: u64 },
     /// The session itself: profile pictures.
     Pictures { request: v2::FetchPicture },
+    /// The session itself: the preview picture of a stream.
+    StreamPreview { track_id: u32 },
 }
 
 /// A bulk request that waits for a free stream.
@@ -1132,6 +1134,10 @@ impl SessionTask {
                 Some(done) = self.video.jobs.join_next(), if !self.video.jobs.is_empty() => {
                     self.video_job_done(done);
                 }
+                // A step of a preview picture of a share ended.
+                Some(done) = self.video.still_jobs.join_next(), if !self.video.still_jobs.is_empty() => {
+                    self.video_still_done(done);
+                }
                 // The encoder of a share makes frames of a new format.
                 () = self.video.wake.notified() => {
                     self.video_announce(&mut live);
@@ -1624,6 +1630,7 @@ impl SessionTask {
             }
             BulkAnswer::History { channel_id } => self.chat_page(channel_id, result),
             BulkAnswer::Pictures { request } => self.pictures_fetched(&request, result),
+            BulkAnswer::StreamPreview { track_id } => self.video_preview_fetched(track_id, result),
         }
     }
 

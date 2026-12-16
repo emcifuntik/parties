@@ -7,6 +7,7 @@
 mod account;
 mod camera;
 mod chat;
+mod cover;
 mod diagnostics;
 mod home;
 mod hotkeys;
@@ -35,6 +36,7 @@ pub use self::{
         ReplyDraft, ReplyReference, SystemLine, SystemPart, Transfer, Upload, mention_order,
         name_matches,
     },
+    cover::{PicturePart, cover},
     diagnostics::{
         Diagnostics, FreezeKind, FreezeLine, GRAPH_FULL, GRAPH_SAMPLES, Graph, Health, Overlay,
         Reading, ReadingGroup, ShareCard, SpeakerRow, StreamCard, StreamLine, UNKNOWN,
@@ -363,8 +365,16 @@ pub struct RoomStream {
     pub note: String,
     /// The stream has sound: a screen or a window shared with it.
     pub sound: bool,
-    /// A recent frame, for the tile of the stream.
+    /// A recent frame, for the tile of the stream: the preview picture
+    /// its owner's client sends when the stream starts and once a minute
+    /// after that. It fills the tile, and what does not fit its shape is
+    /// cut off ([`cover`]). `None` until the first one arrived, and for
+    /// the user's own stream, whose tile shows what is captured.
     pub preview: Option<Picture>,
+    /// The preview picture from before this one, where there was one:
+    /// the tile goes on showing it until the new one is decoded, so that
+    /// a tile does not go empty for a moment whenever its still changes.
+    pub preview_before: Option<Picture>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

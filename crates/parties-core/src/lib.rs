@@ -474,6 +474,7 @@ pub use transfer::{
 pub use video::{
     AppliedSettings, FramePicture, SentStream, Share, ShareCeiling, ShareEnd, ShareKind,
     SharePhase, SharePreview, ShareSettings, ShareSound, ShareSource, ShareTargets, SoundProblem,
-    SyntheticPattern, SyntheticTarget, VideoControl, VideoCounters, VideoDiagnostics, VideoError,
-    VideoFrames, VideoHost, VideoSources, VideoStream, WatchState, WatchedStream,
+    StreamPreview, SyntheticPattern, SyntheticTarget, VideoControl, VideoCounters,
+    VideoDiagnostics, VideoError, VideoFrames, VideoHost, VideoSources, VideoStream, WatchState,
+    WatchedStream,
 };

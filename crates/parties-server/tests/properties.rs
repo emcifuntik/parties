@@ -317,6 +317,9 @@ enum Request {
     FetchPicture {
         which: u8,
     },
+    FetchTrackPreview {
+        track: u8,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -524,6 +527,7 @@ fn request() -> impl Strategy<Value = Request> {
         1 => any::<bool>().prop_map(|inactive| Request::ListJoinCodes { inactive }),
         2 => (0u8..5).prop_map(|variant| Request::FetchAuditLog { variant }),
         2 => (0u8..6).prop_map(|which| Request::FetchPicture { which }),
+        2 => any::<u8>().prop_map(|track| Request::FetchTrackPreview { track }),
     ];
     prop_oneof![
         2 => session,
@@ -1454,6 +1458,11 @@ impl Run {
                         .collect(),
                 },
             }),
+            Request::FetchTrackPreview { track } => {
+                Body::FetchTrackPreview(v2::FetchTrackPreview {
+                    track_id: self.watchable_track(client, *track),
+                })
+            }
         }
     }
 
@@ -1878,7 +1887,7 @@ fn the_generator_reaches_every_kind_of_request_both_ways() {
     let mut carried_out: BTreeMap<&'static str, u32> = BTreeMap::new();
     let mut refused: BTreeMap<&'static str, u32> = BTreeMap::new();
     let mut logins = (0, 0);
-    for _ in 0..60 {
+    for _ in 0..80 {
         let ops = strategy
             .new_tree(&mut runner)
             .expect("a sequence")

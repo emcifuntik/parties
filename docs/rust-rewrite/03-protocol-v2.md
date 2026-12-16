@@ -301,7 +301,7 @@ channel.
 | Session | `UpdateProfile`, `SetPresence`, `LinkReport`, `ListKeys`, `LinkKey`, `UnlinkKey` |
 | Voice | `JoinVoice`, `LeaveVoice`, `SetVoiceState`, `PublishTrack`, `UpdateTrack`, `UnpublishTrack`, `Subscribe`, `Unsubscribe` |
 | Chat | `SendMessage`, `EditMessage`, `DeleteMessage`, `AddReaction`, `RemoveReaction`, `PinMessage`, `UnpinMessage`, `AckRead`, `Typing`, `BeginUpload` |
-| Bulk (own stream) | `FetchHistory`, `SearchMessages`, `FetchPins`, `ListMembers`, `ListBans`, `ListJoinCodes`, `FetchAuditLog`, `FetchPicture` |
+| Bulk (own stream) | `FetchHistory`, `SearchMessages`, `FetchPins`, `ListMembers`, `ListBans`, `ListJoinCodes`, `FetchAuditLog`, `FetchPicture`, `FetchTrackPreview` |
 | Moderation | `KickMember`, `BanMember`, `UnbanMember`, `TimeoutMember`, `SetNickname`, `ServerMute`, `ServerDeafen`, `MoveMember`, `DisconnectMember`, `RemovePicture` |
 | Structure | `CreateChannel`, `UpdateChannel`, `DeleteChannel`, `ReorderChannels`, `SetOverwrite`, `DeleteOverwrite`, `SyncChannelPermissions` |
 | Roles | `CreateRole`, `UpdateRole`, `DeleteRole`, `ReorderRoles`, `AssignRole`, `RevokeRole` |
@@ -333,7 +333,8 @@ client's clock.
 `ServerUpdated`, `ChannelCreated`, `ChannelUpdated`, `ChannelDeleted`,
 `RoleCreated`, `RoleUpdated`, `RoleDeleted`, `MemberJoined`, `MemberUpdated`,
 `MemberLeft`, `PresenceUpdated`, `VoiceStateUpdated`, `TrackPublished`,
-`TrackUpdated`, `TrackUnpublished`, `SubscriberChanged`, `FramesRefused`
+`TrackUpdated`, `TrackUnpublished`, `TrackPreviewChanged` (section 6.6),
+`SubscriberChanged`, `FramesRefused`
 (section 6.3; to the publisher of the track only), `MessageCreated`,
 `MessageUpdated`, `MessageDeleted`, `ReactionChanged`, `TypingStarted`,
 `PermissionsUpdated`, `JoinCodeChanged`, `Removed` (kick or ban, sent just
@@ -541,6 +542,35 @@ rewrites media packets exist so that end-to-end encryption (SFrame payloads
 with MLS key agreement) can be added in a minor version without changing the
 packet layout. See decision D-11.
 
+### 6.6 Preview pictures of video tracks
+
+A member who does not watch a video track sees a still of it: the publisher
+sends a preview picture, the server keeps the latest one of each track, and
+whoever may watch the track fetches it when it has a place to show it.
+
+| Step | Rule |
+|---|---|
+| The picture | A PNG of at most 640 by 360 pixels and 384 KiB. The publisher scales what it captures down to fit, in its proportions, and never up; a file over the byte limit is made again from a smaller picture until it fits |
+| When | Once after the first captured picture of the track, then every 60 s while the track is live |
+| Sending | On a picture upload stream (`0x04`, section 7) whose header names the track in `preview_track_id`. It is a file stream, with the priority of file transfers: below control and media, so a preview holds up neither a control message nor a frame |
+| Keeping | The server keeps the latest preview of each live video track in memory, never on disk, and drops it when the track ends. It reads the header of the PNG and never decodes the picture. Each preview of a track has a version, counted from 1 |
+| Telling | `Track.preview_version` (0: none yet) in the snapshot, and the event `TrackPreviewChanged` with the track and the new version to everyone who sees the track. The bytes are never part of an event |
+| Fetching | The bulk request `FetchTrackPreview`, for exactly the sessions that may `Subscribe` to the track, by the same check. The page gives the version, the size in pixels and in bytes, and the bytes in parts of 32 KiB, as a picture comes (section 7). A track without a preview answers with the version 0 and no bytes |
+
+The server answers an upload with `completed` or refuses it:
+
+| Refused with | When |
+|---|---|
+| `NOT_FOUND` | The session publishes no such track: it is somebody else's, or it has ended |
+| `INVALID` | The track is not a video track; the bytes are not a PNG; the header of the stream names a hash or another format |
+| `LIMIT_EXCEEDED` | No bytes, or more than 384 KiB; a PNG whose header states no size, or one over 640 by 360 pixels |
+| `RATE_LIMITED`, with `retry_after_ms` | Sooner than 20 s after the previous preview of the track (the server's `min_track_preview_interval`) |
+
+`FetchTrackPreview` is refused as `Subscribe` is: `FAILED_PRECONDITION`
+outside a voice channel, `NOT_FOUND` for a track that is not in the
+session's channel, `INVALID` for a track that is not video or is the
+session's own.
+
 ## 7. Bulk requests and files
 
 **Bulk request stream** (`0x01`): the client writes one framed request, the
@@ -610,7 +640,9 @@ the end against the hash of the attachment record.
 
 **Picture upload** (`0x04`): after `picture_wanted`, the client writes the
 hash, the format and the size of the picture, then its bytes. The server
-answers once, with `completed` or a refusal.
+answers once, with `completed` or a refusal. The same stream carries the
+preview picture of a video track (section 6.6): its header names the track
+(`preview_track_id`), the format PNG and the size, and no hash.
 
 File names from clients are metadata only. On-disk names are generated by the
 server.
@@ -688,6 +720,7 @@ the long-header form, and the four bytes after it are not a QUIC version.
 | Playout queue per video track | 64 frames; a frame is delayed at most 300 ms, from 3 s of transit history |
 | Message | 10 attachments, 20 different reaction emoji, 50 mentioned members and roles; 50 pins per channel |
 | Bulk pages (default / maximum) | History 50 / 100, search 25 / 50, members 100 / 200, bans 50 / 100, join codes 50 / 100, audit log 50 / 100; 100 members by id; 16 pictures |
+| Preview of a video track | A PNG of at most 640 by 360 pixels and 384 KiB; sent every 60 s, accepted at most every 20 s per track |
 | Audit entry | 16 changed values of at most 256 characters each |
 | File transfer frame | 4 KiB |
 | Uploads per member | 10 under way or finished and not yet sent |

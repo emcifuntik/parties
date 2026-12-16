@@ -30,6 +30,17 @@
 //! PNG `IHDR` chunk, the JPEG start-of-frame marker) without decoding the
 //! image: 256 by 256 pixels of the announced format. The world checks the
 //! hash and stores it.
+//!
+//! # Previews of video tracks
+//!
+//! The same stream carries the preview picture of a video track
+//! (`PictureUploadHeader.preview_track_id`,
+//! `docs/rust-rewrite/03-protocol-v2.md` section 6.6): a PNG of at most
+//! [`MAX_TRACK_PREVIEW_LEN`] bytes, held in memory. The world is asked
+//! before a byte is read whether the session publishes the track and may
+//! send a preview of it now; the bytes are read up to the announced size
+//! and handed to the world, which reads the header of the PNG and keeps
+//! them with the track. Nothing is decoded and nothing touches the disk.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -39,10 +50,10 @@ use std::sync::atomic::Ordering;
 use parties_proto::bytes::{Bytes, BytesMut};
 use parties_proto::codes::StreamResetCode;
 use parties_proto::frame::{FrameCodec, peek_frame};
-use parties_proto::ids::{AttachmentId, SessionId};
+use parties_proto::ids::{AttachmentId, SessionId, TrackId};
 use parties_proto::limits::{
-    CONTENT_HASH_LEN, MAX_PICTURE_LEN, MAX_TRANSFER_FRAME_LEN, PICTURE_SIDE_PIXELS,
-    TRANSFER_CHUNK_LEN,
+    CONTENT_HASH_LEN, MAX_PICTURE_LEN, MAX_TRACK_PREVIEW_LEN, MAX_TRANSFER_FRAME_LEN,
+    PICTURE_SIDE_PIXELS, TRANSFER_CHUNK_LEN,
 };
 use parties_proto::prost::Message;
 use parties_proto::transfer::{self, TransferProgress};
@@ -555,6 +566,9 @@ impl Transfer {
         } = self;
         let refusals = &shared.counters.transfers_refused;
         let mut writer = FrameWriter::<v2::UploadReply>::new(send, FrameCodec::TRANSFER);
+        if transfer::is_preview(&header) {
+            return preview(&shared, session, &header, &mut writer, &mut recv).await;
+        }
         let format = match transfer::check_picture_header(&header) {
             Ok(format) => format,
             Err(error) => {
@@ -647,6 +661,97 @@ impl Transfer {
         };
         answer(&mut writer, &mut recv, &reply, StreamResetCode::Cancelled).await;
     }
+}
+
+/// The preview picture of a video track on a picture upload stream: asks
+/// the world whether the session may send one of that track now, reads
+/// the announced bytes into memory, and hands them to the world.
+async fn preview(
+    shared: &Shared,
+    session: SessionId,
+    header: &v2::PictureUploadHeader,
+    writer: &mut FrameWriter<v2::UploadReply>,
+    recv: &mut RecvStream,
+) {
+    let refusals = &shared.counters.transfers_refused;
+    let track = match transfer::check_preview_header(header) {
+        Ok(track) => TrackId(track),
+        Err(error) => {
+            refusals.fetch_add(1, Ordering::Relaxed);
+            let reply = upload_refused(refused(
+                error.status_code(),
+                "the header of the preview is not acceptable",
+            ));
+            return answer(writer, recv, &reply, error.reset_code()).await;
+        }
+    };
+    let ticket = ask(shared, |reply| Command::PreviewTicket {
+        session,
+        track,
+        reply,
+    })
+    .await;
+    match ticket {
+        None => return,
+        Some(Ok(())) => {}
+        Some(Err(status)) => {
+            refusals.fetch_add(1, Ordering::Relaxed);
+            return answer(
+                writer,
+                recv,
+                &upload_refused(status),
+                StreamResetCode::NotAllowed,
+            )
+            .await;
+        }
+    }
+    // `check_preview_header` bounded the size by MAX_TRACK_PREVIEW_LEN.
+    let size = usize::try_from(header.size).unwrap_or(MAX_TRACK_PREVIEW_LEN);
+    let mut data = BytesMut::with_capacity(size);
+    let read = loop {
+        let want = size.saturating_sub(data.len()).saturating_add(1);
+        match tokio::time::timeout(TRANSFER_IDLE_TIMEOUT, recv.read_chunk(want)).await {
+            Ok(Ok(Some(chunk))) if data.len() + chunk.len() > size => {
+                break Err(StreamResetCode::TooLarge);
+            }
+            Ok(Ok(Some(chunk))) => data.extend_from_slice(&chunk),
+            Ok(Ok(None)) if data.len() == size => break Ok(()),
+            Ok(Ok(None)) => break Err(StreamResetCode::Cancelled),
+            Ok(Err(_)) | Err(_) => {
+                writer.stream_mut().reset(StreamResetCode::Cancelled);
+                return;
+            }
+        }
+    };
+    shared.traffic.add_in(data.len());
+    if let Err(code) = read {
+        refusals.fetch_add(1, Ordering::Relaxed);
+        let reply = upload_refused(refused(
+            v2::StatusCode::Invalid,
+            "the preview is not as long as announced",
+        ));
+        return answer(writer, recv, &reply, code).await;
+    }
+    let stored = ask(shared, |reply| Command::PreviewStored {
+        session,
+        track,
+        data: data.freeze(),
+        reply,
+    })
+    .await;
+    let reply = match stored {
+        None => return,
+        Some(Ok(_)) => v2::UploadReply {
+            kind: Some(v2::upload_reply::Kind::Completed(v2::UploadCompleted {
+                attachment: None,
+            })),
+        },
+        Some(Err(status)) => {
+            refusals.fetch_add(1, Ordering::Relaxed);
+            upload_refused(status)
+        }
+    };
+    answer(writer, recv, &reply, StreamResetCode::Cancelled).await;
 }
 
 /// Receives the bytes of an upload into its part file.

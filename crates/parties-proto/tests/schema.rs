@@ -520,6 +520,7 @@ const REQUESTS: &[&str] = &[
     "list_join_codes",
     "fetch_audit_log",
     "fetch_picture",
+    "fetch_track_preview",
 ];
 
 /// The events of section 5.5.
@@ -547,6 +548,7 @@ const EVENTS: &[&str] = &[
     "track_unpublished",
     "subscriber_changed",
     "frames_refused",
+    "track_preview_changed",
     "permissions_updated",
     "join_code_changed",
 ];

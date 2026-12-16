@@ -218,6 +218,7 @@ const READ_CHAT: Permissions = Permissions::VIEW_CHANNEL.union(Permissions::READ
 /// | `FetchHistory`, `FetchPins` | Channel | `ViewChannel`, `ReadMessageHistory` | |
 /// | `SearchMessages` | Channel when it names one, else server | `ViewChannel`, `ReadMessageHistory` in the channel; none server-wide | Searches only the channels where the member holds both |
 /// | `ListMembers`, `FetchPicture` | Server | none: every member may ask | |
+/// | `FetchTrackPreview` | The session's voice channel | none: who may subscribe to a track may fetch its preview | The handler refuses what `Subscribe` refuses |
 /// | `ListBans` | Server | `BanMembers` | |
 /// | `ListJoinCodes` | Server | none for one's own codes | Without `ManageJoinCodes` only one's own are listed |
 /// | `FetchAuditLog` | Server | `ViewAuditLog` | |
@@ -394,6 +395,13 @@ pub fn requirement(body: &Body) -> Requirement {
         Body::ListJoinCodes(_) => server(K::ListJoinCodes, Permissions::EMPTY),
         Body::FetchAuditLog(_) => server(K::FetchAuditLog, Permissions::VIEW_AUDIT_LOG),
         Body::FetchPicture(_) => server(K::FetchPicture, Permissions::EMPTY),
+        // Who may watch a track may fetch its preview: the gate of
+        // `Subscribe`.
+        Body::FetchTrackPreview(_) => at(
+            K::FetchTrackPreview,
+            Place::VoiceChannel,
+            Permissions::EMPTY,
+        ),
     }
 }
 
@@ -458,7 +466,7 @@ mod tests {
 
     #[test]
     fn the_catalogue_has_fifty_nine_requests_and_the_bulk_ones_are_never_audited() {
-        assert_eq!(RequestKind::ALL.len(), 59);
+        assert_eq!(RequestKind::ALL.len(), 60);
         for &kind in RequestKind::ALL {
             if kind.is_bulk() {
                 assert!(!is_administrative(kind), "{}", kind.name());

@@ -41,6 +41,10 @@ parties-proto = { path = "../parties-proto" }
 # Reference-counted byte buffers: an encoded frame goes to the transport and
 # a received one to the decoder without a copy (the transport's own type).
 bytes = { version = "1", default-features = false, features = ["std"] }
+# The PNG encoder (MIT OR Apache-2.0) of the still picture of a stream
+# (`still`): what the members of a room see of a stream before they watch
+# it. Pure Rust; the version the window's image decoder already brings in.
+png = { version = "0.18", default-features = false }
 # Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
 thiserror = { version = "2", default-features = false, features = ["std"] }
 # Structured logging (MIT), as section 7 of the same document asks: which

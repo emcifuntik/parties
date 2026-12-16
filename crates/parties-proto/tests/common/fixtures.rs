@@ -382,6 +382,7 @@ fn track(track_id: u32, kind: TrackKind, user_number: u64, channel: u32) -> Trac
         codec: VideoCodec::Unspecified.into(),
         width: 0,
         height: 0,
+        preview_version: 0,
     }
 }
 

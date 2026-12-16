@@ -57,6 +57,21 @@ pub type Pictures = Arc<BTreeMap<PictureHash, Picture>>;
 /// here yet has no row.
 pub type Previews = Arc<BTreeMap<PictureHash, Option<Picture>>>;
 
+/// The preview pictures of the streams of a session's room, by track, as
+/// the window draws them: what the engine fetched for the tiles the
+/// window shows ([`wanted_stills`](super::route::wanted_stills)).
+pub type Stills = Arc<BTreeMap<u32, Still>>;
+
+/// The preview picture of a stream, as the window draws it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Still {
+    /// The newest one the engine holds.
+    pub picture: Picture,
+    /// The one before it, if there was one: what the tile shows until the
+    /// newest is decoded.
+    pub before: Option<Picture>,
+}
+
 /// The small copies of the images attached to the message being written,
 /// by session and by the number of their upload: the driver makes each
 /// from the file on this device. An upload that is no picture the window
@@ -205,6 +220,9 @@ pub struct VideoData {
     /// driver keeps when the count moved
     /// ([`FreezeWindow`](super::video::FreezeWindow)).
     pub recent_freezes: BTreeMap<u32, u32>,
+    /// The preview pictures of the streams of the room, as far as the
+    /// engine holds them.
+    pub stills: Stills,
 }
 
 /// The id of a session in its engine, as a number: what

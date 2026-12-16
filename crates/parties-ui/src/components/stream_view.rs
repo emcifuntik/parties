@@ -4,7 +4,7 @@
 //! people of the room in a strip under it.
 //!
 //! The picture is the live picture of the stream while it has one
-//! ([`stream_picture`]), else the last frame the room has of it. A stream
+//! ([`stream_picture`]), else the preview picture the room has of it. A stream
 //! that cannot be shown right now says why in one quiet line where its
 //! picture would be ([`StreamView::problem`]).
 //!
@@ -51,8 +51,8 @@ use super::{
 use crate::{
     commands::Command,
     model::{
-        CameraInset, InsetFrame, InsetMargins, RoomActivity, RoomMember, RoomStream, StreamSource,
-        StreamView, UserId, VoiceRoom,
+        CameraInset, InsetFrame, InsetMargins, Picture, RoomActivity, RoomMember, RoomStream,
+        StreamSource, StreamView, UserId, VoiceRoom,
     },
     theme::{
         Surface, TextRole, Tokens,
@@ -97,15 +97,26 @@ pub const FULLSCREEN_BAR_LINGER: Duration = Duration::from_secs(3);
 
 /// The picture of a stream in its box: the live picture while the stream
 /// has one ([`ShellModel::stream_surface`]), which shows whatever frame
-/// its owner drew into it last, else the recent frame the room has of the
-/// stream.
+/// its owner drew into it last, else the still the room has of the stream
+/// ([`RoomStream::preview`]): the preview picture its owner sends for
+/// those who do not watch.
 ///
 /// One rule sizes the live picture wherever it is drawn, on a tile of the
 /// room as in the stream view: the whole picture, as large as fits the
 /// box, in its middle, with what the box is filled with around it. Nothing
 /// of a shared window is cut off, whatever the shape of the box; a picture
-/// in the proportions of its box fills it. The still of the design's
-/// frames fills its box in both places, as the design draws it.
+/// in the proportions of its box fills it.
+///
+/// The still follows the other rule, in both places: it fills its box and
+/// is never squeezed. It is scaled the same in both directions until it
+/// covers the box, and what reaches past the box is cut off, the same on
+/// both sides ([`cover`](crate::model::cover) says which part is drawn;
+/// the toolkit's `Image::cover` draws that part). A preview twice as wide
+/// as its tile loses its left and its right quarter. The toolkit decodes
+/// a picture on a thread of its own and draws nothing of it until then,
+/// so a still that takes the place of another is drawn over the one
+/// before it ([`RoomStream::preview_before`]), which stays until the new
+/// one is decoded: a tile does not go empty whenever its still changes.
 ///
 /// The live picture is lurq's `Video` node: the toolkit draws it again
 /// with every frame of the display while it is on screen, and takes the
@@ -123,17 +134,23 @@ pub(crate) fn stream_picture(model: &ShellModel, stream: &RoomStream) -> Option<
                 .into(),
         );
     }
-    let preview = stream.preview.as_ref()?;
-    Some(
+    let still = |picture: &Picture| {
         Image::from_source(
-            ImageSource::Bytes(preview.bytes.clone()),
-            ImageKey::new(preview.key),
+            ImageSource::Bytes(picture.bytes.clone()),
+            ImageKey::new(picture.key),
         )
         .cover()
-        .id(format!("stream-still-{}-{slug}", stream.owner.0))
-        .width(FILL)
-        .height(FILL)
-        .into(),
+    };
+    let mut shown = still(stream.preview.as_ref()?);
+    if let Some(before) = &stream.preview_before {
+        shown = shown.placeholder(still(before).width(FILL).height(FILL));
+    }
+    Some(
+        shown
+            .id(format!("stream-still-{}-{slug}", stream.owner.0))
+            .width(FILL)
+            .height(FILL)
+            .into(),
     )
 }
 

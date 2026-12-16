@@ -134,6 +134,10 @@
 //! | [`MAX_GIVE_BACK_ATTEMPTS`], [`GIVE_BACK_RETRY_MIN`], [`GIVE_BACK_RETRY_MAX`] | A track or a subscription the server said to give back later is given back after the time it named, within these bounds, and at most this often. After that the server keeps it until the session leaves its room |
 //! | [`CODEC_ANNOUNCE_RETRY`] | A session whose room refused to be told its video codecs again tells it again after this, as long as they still differ (`video::capability`). A codec comes and goes at most [`MAX_HARDWARE_CODEC_WITHDRAWALS`](crate::video::MAX_HARDWARE_CODEC_WITHDRAWALS) times a run |
 //! | [`VIDEO_TICK`], [`VIDEO_DIAGNOSTICS_INTERVAL`] | The pipelines get the connection's statistics this often, and the diagnostics of the video are published at most this often |
+//! | One preview picture of a share under way at a time, [`STREAM_PREVIEW_SEND_TIMEOUT`] | The next preview is due an interval after the one before was (`video::still`); one that is not at the server in time is given up ([`VideoCounters::previews_unsent`](crate::VideoCounters::previews_unsent)), and the next is due at its time |
+//! | [`MAX_SHOWN_STREAM_PREVIEWS`] | Streams beyond it that a caller says it shows have no preview fetched |
+//! | [`MAX_HELD_STREAM_PREVIEWS`] | The preview of a stream the caller no longer shows leaves; each is at most `parties_proto::limits::MAX_TRACK_PREVIEW_LEN` bytes, in memory only |
+//! | [`MAX_STREAM_PREVIEW_FETCHES`], [`STREAM_PREVIEW_RETRY`] | Further previews wait for one of the fetches to end; one that could not be fetched is asked for again after this long, while it is still shown |
 //! | The queue behind the capture of a share's sound (200 ms: `parties_video::stream_audio::STREAM_AUDIO_QUEUE_FRAMES`) | The capture never waits: frames that do not fit are dropped and counted ([`VideoCounters::sound_frames_dropped`](crate::VideoCounters::sound_frames_dropped)) |
 //! | [`STREAM_AUDIO_SEND_QUEUE`], [`STREAM_AUDIO_SEND_BATCH`], [`STREAM_AUDIO_POLL`] | A packet of a share's sound that finds the queue to the session's task full is dropped where it was encoded ([`VideoCounters::sound_packets_unsent`](crate::VideoCounters::sound_packets_unsent)); the task sends this many in one go; the encoding thread looks for sound this often while there is none |
 //! | The jitter buffer of a watched stream's sound (16 packets, 320 ms: `parties_audio::jitter::STREAM_MAX_JITTER_PACKETS`) | The oldest packet is evicted; a queue that stays over 100 ms loses a frame every half second until it is back |
@@ -478,6 +482,29 @@ pub const MAX_WATCHED_STREAMS: usize = 16;
 
 /// How many video streams of one voice room have a row.
 pub const MAX_STREAM_ROWS: usize = 256;
+
+/// How many streams a caller can show the preview picture of at once
+/// ([`VideoControl::show_previews`](crate::VideoControl::show_previews)):
+/// the tiles of a room that fit a window. Only these are fetched.
+pub const MAX_SHOWN_STREAM_PREVIEWS: usize = 32;
+
+/// How many preview pictures of streams a session holds, in memory and
+/// nowhere else: those the caller shows, and of the others the ones that
+/// still fit. With the most a preview is long
+/// (`parties_proto::limits::MAX_TRACK_PREVIEW_LEN`, 384 KiB) that is 12 MiB.
+pub const MAX_HELD_STREAM_PREVIEWS: usize = MAX_SHOWN_STREAM_PREVIEWS;
+
+/// How many preview pictures a session fetches at once: each is a bulk
+/// stream, and the chat's pages travel on those too.
+pub const MAX_STREAM_PREVIEW_FETCHES: usize = 2;
+
+/// How long a session waits before it asks again for a preview picture it
+/// could not fetch.
+pub const STREAM_PREVIEW_RETRY: Duration = Duration::from_secs(10);
+
+/// How long the preview picture of a share may take to reach the server.
+/// One that takes longer is given up: the next is due at its time.
+pub const STREAM_PREVIEW_SEND_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// How many encoded frames wait between a send pipeline and the task that
 /// opens their streams. In steady state none waits: the pipeline admits a

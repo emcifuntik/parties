@@ -368,6 +368,7 @@ message parties.v2.ClientFrame
   229 list_join_codes: message parties.v2.ListJoinCodes (oneof body)
   230 fetch_audit_log: message parties.v2.FetchAuditLog (oneof body)
   231 fetch_picture: message parties.v2.FetchPicture (oneof body)
+  232 fetch_track_preview: message parties.v2.FetchTrackPreview (oneof body)
   reserved 195
   reserved 197
   reserved name claim_ownership
@@ -455,6 +456,7 @@ message parties.v2.Event
   35 track_unpublished: message parties.v2.TrackUnpublished (oneof body)
   36 subscriber_changed: message parties.v2.SubscriberChanged (oneof body)
   37 frames_refused: message parties.v2.FramesRefused (oneof body)
+  38 track_preview_changed: message parties.v2.TrackPreviewChanged (oneof body)
   64 message_created: message parties.v2.MessageCreated (oneof body)
   65 message_updated: message parties.v2.MessageUpdated (oneof body)
   66 message_deleted: message parties.v2.MessageDeleted (oneof body)
@@ -513,6 +515,9 @@ message parties.v2.FetchServerStatsResult
   15 attachment_count: uint64
   16 attachment_bytes: uint64
   17 host: message parties.v2.HostConfiguration
+
+message parties.v2.FetchTrackPreview
+  1 track_id: uint32
 
 message parties.v2.FramesRefused
   1 track_id: uint32
@@ -749,6 +754,7 @@ message parties.v2.PictureUploadHeader
   1 sha512: bytes
   2 format: enum parties.v2.PictureFormat
   3 size: uint32
+  4 preview_track_id: uint32
 
 message parties.v2.PinMessage
   1 message_id: uint64
@@ -866,6 +872,7 @@ message parties.v2.Response
   229 list_join_codes: message parties.v2.JoinCodePage (oneof payload)
   230 fetch_audit_log: message parties.v2.AuditPage (oneof payload)
   231 fetch_picture: message parties.v2.PicturePage (oneof payload)
+  232 fetch_track_preview: message parties.v2.TrackPreviewPage (oneof payload)
   reserved 197
   reserved name list_sessions
 
@@ -1031,6 +1038,18 @@ message parties.v2.Track
   7 codec: enum parties.v2.VideoCodec
   8 width: uint32
   9 height: uint32
+  10 preview_version: uint32
+
+message parties.v2.TrackPreviewChanged
+  1 track_id: uint32
+  2 version: uint32
+
+message parties.v2.TrackPreviewPage
+  1 version: uint32
+  2 width: uint32
+  3 height: uint32
+  4 size: uint32
+  5 parts: repeated bytes
 
 message parties.v2.TrackPublished
   1 track: message parties.v2.Track

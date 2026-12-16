@@ -115,6 +115,17 @@ struct World {
 Members and roles are loaded from the database at start. Messages are not
 held in memory.
 
+A live video track holds the latest preview picture its publisher sent
+([03](03-protocol-v2.md) section 6.6): the bytes of a PNG of at most
+384 KiB with its version, its size in pixels and the time it arrived. It is
+kept in memory only, replaced by the next one and dropped with the track,
+so the world holds at most 384 KiB for each live video track and nothing of
+it reaches the database or the disk. The connection's file task reads the
+bytes from the stream; the world is asked before the first byte whether the
+session publishes the track and may send a preview now, and is handed the
+bytes as one command. It reads the header of the PNG and never decodes the
+picture.
+
 ### 5.2 Command processing
 
 One command at a time:

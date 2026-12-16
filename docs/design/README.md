@@ -39,7 +39,7 @@ the `glass_shell_party_settings_*.png` pictures with the
 `settings-voice-night.png`, `settings-appearance.png` and the
 `pages/settings-*.png` frames of the same names. Refresh them with
 `cargo run -p parties-ui --example glass_shell -- --capture <file>` (options
-`--view home|settings|party|room|stream|join|trust|key-changed|notices|share|streams|welcome|restore|backup`, `--page <settings page>`,
+`--view home|settings|party|room|stream|join|trust|key-changed|notices|share|streams|stream-previews|welcome|restore|backup`, `--page <settings page>`,
 `--party-page <party settings page>`,
 `--open party-menu|channel-menu|profile|create-room|create-channel|rename|join-code|kick|crop`
 (and `--open key-unlock|key-intro|key-linked|key-problem|key-touch|key-pin|key-name|key-no-key`

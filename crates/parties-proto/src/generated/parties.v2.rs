@@ -939,6 +939,11 @@ pub struct Track {
     pub width: u32,
     #[prost(uint32, tag = "9")]
     pub height: u32,
+    /// Video tracks: the version of the preview picture the server holds of
+    /// the track (section 6.6); 0 while it holds none. The picture itself is
+    /// fetched with `FetchTrackPreview`.
+    #[prost(uint32, tag = "10")]
+    pub preview_version: u32,
 }
 /// Where the receiving member stands in the chat of one channel: the unread
 /// marker (section 5.6). `Ready` carries one for every channel the member may
@@ -1874,6 +1879,36 @@ pub struct PicturePage {
     #[prost(message, repeated, tag = "1")]
     pub parts: ::prost::alloc::vec::Vec<PicturePart>,
 }
+/// Fetches the preview picture the server holds of a video track. Who may
+/// subscribe to the track may ask: a session in the voice channel of the
+/// track, for a track that is not its own. Anything else is refused as
+/// `Subscribe` refuses it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct FetchTrackPreview {
+    #[prost(uint32, tag = "1")]
+    pub track_id: u32,
+}
+/// The preview picture of a track: a PNG, as its publisher sent it.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TrackPreviewPage {
+    /// Which preview this is (`Track.preview_version`). 0: the server holds no
+    /// preview of the track, and no other field is set.
+    #[prost(uint32, tag = "1")]
+    pub version: u32,
+    /// The size of the picture in pixels, as the header of the PNG states it:
+    /// at most 640 by 360.
+    #[prost(uint32, tag = "2")]
+    pub width: u32,
+    #[prost(uint32, tag = "3")]
+    pub height: u32,
+    /// The length of the whole PNG in bytes, at most 384 KiB.
+    #[prost(uint32, tag = "4")]
+    pub size: u32,
+    /// The bytes of the PNG, in order. Every part but the last carries exactly
+    /// 32 KiB.
+    #[prost(bytes = "bytes", repeated, tag = "5")]
+    pub parts: ::prost::alloc::vec::Vec<::prost::bytes::Bytes>,
+}
 /// What an audit entry records. The numbers are grouped: 1 to 9 the server,
 /// 10 to 19 channels, 20 to 29 roles, 30 to 49 members, 50 to 59 messages, 60
 /// to 69 join codes.
@@ -2540,6 +2575,19 @@ pub struct TrackUnpublished {
     #[prost(uint32, tag = "1")]
     pub track_id: u32,
 }
+/// The server holds a new preview picture of a video track (section 6.6):
+/// its publisher sent one. Sent to every session that sees the track. The
+/// event names the picture and does not carry it: a session that may watch
+/// the track fetches it with `FetchTrackPreview` when it wants to show it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TrackPreviewChanged {
+    #[prost(uint32, tag = "1")]
+    pub track_id: u32,
+    /// Counts the previews the server accepted for the track, from 1. It is
+    /// `Track.preview_version` from now on.
+    #[prost(uint32, tag = "2")]
+    pub version: u32,
+}
 /// Someone subscribed to or unsubscribed from a track. Sent to the session
 /// that publishes the track.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -2636,7 +2684,7 @@ pub struct ClientFrame {
     pub reason: ::prost::alloc::string::String,
     #[prost(
         oneof = "client_frame::Body",
-        tags = "16, 17, 18, 19, 20, 21, 32, 33, 34, 35, 36, 37, 38, 39, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 128, 129, 130, 131, 132, 133, 134, 160, 161, 162, 163, 164, 165, 192, 193, 194, 196, 224, 225, 226, 227, 228, 229, 230, 231"
+        tags = "16, 17, 18, 19, 20, 21, 32, 33, 34, 35, 36, 37, 38, 39, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 128, 129, 130, 131, 132, 133, 134, 160, 161, 162, 163, 164, 165, 192, 193, 194, 196, 224, 225, 226, 227, 228, 229, 230, 231, 232"
     )]
     pub body: ::core::option::Option<client_frame::Body>,
 }
@@ -2770,6 +2818,8 @@ pub mod client_frame {
         FetchAuditLog(super::FetchAuditLog),
         #[prost(message, tag = "231")]
         FetchPicture(super::FetchPicture),
+        #[prost(message, tag = "232")]
+        FetchTrackPreview(super::FetchTrackPreview),
     }
 }
 /// One frame from the server: the response to a request, or an event.
@@ -2820,7 +2870,7 @@ pub struct Response {
     /// The typed result, for the requests that have one.
     #[prost(
         oneof = "response::Payload",
-        tags = "16, 18, 19, 35, 64, 65, 73, 97, 128, 129, 132, 133, 134, 160, 161, 192, 193, 196, 224, 225, 226, 227, 228, 229, 230, 231"
+        tags = "16, 18, 19, 35, 64, 65, 73, 97, 128, 129, 132, 133, 134, 160, 161, 192, 193, 196, 224, 225, 226, 227, 228, 229, 230, 231, 232"
     )]
     pub payload: ::core::option::Option<response::Payload>,
 }
@@ -2889,6 +2939,8 @@ pub mod response {
         FetchAuditLog(super::AuditPage),
         #[prost(message, tag = "231")]
         FetchPicture(super::PicturePage),
+        #[prost(message, tag = "232")]
+        FetchTrackPreview(super::TrackPreviewPage),
     }
 }
 /// A change of state, sent to every session that may see it.
@@ -2901,7 +2953,7 @@ pub struct Event {
     pub seq: u64,
     #[prost(
         oneof = "event::Body",
-        tags = "16, 17, 18, 19, 20, 32, 33, 34, 35, 36, 37, 64, 65, 66, 67, 68, 96, 128, 129, 130, 160, 161, 162, 192, 193"
+        tags = "16, 17, 18, 19, 20, 32, 33, 34, 35, 36, 37, 38, 64, 65, 66, 67, 68, 96, 128, 129, 130, 160, 161, 162, 192, 193"
     )]
     pub body: ::core::option::Option<event::Body>,
 }
@@ -2933,6 +2985,8 @@ pub mod event {
         SubscriberChanged(super::SubscriberChanged),
         #[prost(message, tag = "37")]
         FramesRefused(super::FramesRefused),
+        #[prost(message, tag = "38")]
+        TrackPreviewChanged(super::TrackPreviewChanged),
         /// Chat, 64 to 95.
         #[prost(message, tag = "64")]
         MessageCreated(super::MessageCreated),
@@ -3445,10 +3499,12 @@ pub mod upload_reply {
         #[prost(message, tag = "2")]
         Completed(super::UploadCompleted),
         /// The transfer was refused or failed; nothing follows. NOT_FOUND: no
-        /// such token. INVALID: the content does not have the announced hash,
-        /// or a picture breaks the rules for pictures. LIMIT_EXCEEDED: a quota
-        /// would be exceeded. PERMISSION_DENIED: the member may no longer
-        /// attach files there.
+        /// such token, or no such track of the session. INVALID: the content
+        /// does not have the announced hash, or a picture breaks the rules for
+        /// pictures. LIMIT_EXCEEDED: a quota would be exceeded, or a preview is
+        /// larger than a preview may be. RATE_LIMITED: a preview follows the
+        /// last one of its track too soon. PERMISSION_DENIED: the member may no
+        /// longer attach files there.
         #[prost(message, tag = "3")]
         Refused(super::Status),
     }
@@ -3509,4 +3565,10 @@ pub struct PictureUploadHeader {
     /// The length of the picture in bytes, at most 128 KiB.
     #[prost(uint32, tag = "3")]
     pub size: u32,
+    /// Not 0: the picture is the preview of this video track of the session
+    /// (docs/rust-rewrite/03-protocol-v2.md section 6.6), not a profile
+    /// picture, and nobody asked for it. `sha512` is then empty, `format` is
+    /// PNG, and `size` is at most 384 KiB.
+    #[prost(uint32, tag = "4")]
+    pub preview_track_id: u32,
 }

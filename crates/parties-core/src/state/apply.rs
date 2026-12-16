@@ -112,6 +112,18 @@ impl SessionState {
             Body::TrackUnpublished(unpublished) => {
                 self.drop_tracks(&[unpublished.track_id], changes);
             }
+            // A new preview picture of a stream: the track says which one
+            // is current, and whoever shows the stream fetches it. A
+            // track the mirror does not hold has nothing to preview.
+            Body::TrackPreviewChanged(changed) => {
+                if let Some(current) = self.tracks.get(changed.track_id) {
+                    let mut track = v2::Track::clone(current);
+                    track.preview_version = changed.version;
+                    if let Some(row) = self.tracks.upsert(changed.track_id, track)? {
+                        changes.push(Change::Track(Row::Upserted(changed.track_id, row)));
+                    }
+                }
+            }
 
             Body::Removed(removed) => {
                 self.removal = Some(Removal {

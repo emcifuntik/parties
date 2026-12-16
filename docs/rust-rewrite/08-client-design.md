@@ -1168,6 +1168,57 @@ in Phase 0 and run in parallel with the server and voice work; the video
 phase needs them finished. Showing decoder output in the UI without a copy
 is the other half of the same problem and is covered in section 6.1.
 
+### 5.5 Preview pictures
+
+A stream has a still for the members who do not watch it
+([03](03-protocol-v2.md) section 6.6): a screen, a window and a camera
+alike.
+
+**Sending.** The picture is taken where the user's own preview is taken
+(section 5.1), from the tee between the capture and the encoder, so the
+encoder is given what it was given before, frame for frame. The session
+asks for one picture when the share goes live and then every 60 s
+(`TRACK_PREVIEW_INTERVAL`; a video host can be made with another interval,
+which is how the tests shorten it). What the capture thread pays is what
+one picture of the own preview costs: a copy of a picture in memory, or
+one read-back of a picture on the graphics card (at most 1280 x 720), which
+is never waited for. Everything else runs elsewhere: a job of the blocking
+pool scales the picture to fit 640 x 360 in its proportions (never up),
+converts it and encodes the PNG (`parties_video::still`), and makes it
+again from a picture three quarters as wide and as high for as long as the
+file is over 384 KiB; a task then writes it to a picture upload stream,
+which has the priority of file transfers. One preview is under way per
+share at a time. One that failed or was refused is not tried again: the
+next one is due an interval after the one before; a server that says it is
+too soon is asked again when it said. A share whose pictures on the
+graphics card cannot be read back has no preview. There is no setting that
+turns previews off; the place for one is where a share goes live
+(`SessionTask::video_stills_begin`).
+
+Measured on 2026-12-16, in a release build on the development machine
+while it was in use, for one 3840 x 2160 picture in memory (medians of
+five): 1.3 ms for the copy on the capture thread; off it, 8 ms to scale and
+convert and 47 to 53 ms to encode the PNG, 55 to 61 ms together, for a file
+of 273 to 311 KiB at 640 x 360. Of 101 pictures of the repository scaled to
+fit 640 x 360 the median PNG was 64 KiB and the largest 253 KiB; the
+largest of them as a 3840 x 2160 frame, a picture of a game, gave the
+311 KiB. The limit of 384 KiB is above all of these, and the pixels of a
+picture of 480 x 270, one step down, are fewer bytes than that before they
+are compressed.
+
+**Receiving.** The state of a stream carries the version of the preview
+the server holds and, once fetched, the picture
+(`VideoStream::preview_version`, `preview`). The engine fetches nothing by
+itself: the caller names the streams whose still it shows
+(`VideoControl::show_previews`, at most 32), and the session fetches, on a
+bulk stream, the preview of each named stream of another member whose
+version is not the one it holds, two at a time, and one that failed again
+after 10 s. A fetched preview is checked as a page of the protocol and
+handed out as the bytes of the PNG: the engine does not decode it. Previews
+are held in memory only, at most 32 for a session (the ones that are no
+longer shown go first), and leave with their stream, their room and their
+connection; nothing of them is written to disk.
+
 ## 6. User interface
 
 ### 6.1 Toolkit: lurq
@@ -1718,6 +1769,30 @@ has four parts, three of them pure:
   viewer has no choice of quality: the bar of the stream view has no
   such control, the model no such field, and there is no command for
   one. What a stream is sent as is chosen by the one who shares it.
+- **A stream nobody opened shows a still.** The tile of a stream of
+  another member shows the preview picture its owner's client sends
+  (section 5.5), from soon after the stream starts and anew once a
+  minute. The window names the streams whose tiles it draws
+  (`route::wanted_stills`, at most 32) and a task of the driver tells the
+  engine, which fetches the previews of these and of no others: none
+  while the chat is in the middle, while a stream is on show in place of
+  the tiles, or while the window is not on the screen; none for the
+  stream that is watched, whose picture is live; none for the user's own,
+  whose tile shows what is captured. Until the first one arrived the tile
+  shows its fill, as before. The still fills its tile and is never
+  squeezed: it is scaled the same in both directions until it covers the
+  tile, and what reaches past the tile is cut off, the same on both
+  sides, so a preview twice as wide as its tile loses its left and its
+  right quarter. The rule is one function (`model::cover`: the size of
+  the picture and of the block give the part that is drawn); the toolkit
+  draws that part (`Image::cover`), and a test holds what it paints to
+  the function. A live picture keeps the other rule: all of it, as large
+  as fits. The window keeps one copy of each still the engine holds, in
+  memory, and the toolkit decodes it on a thread of its own. Until a
+  picture is decoded the toolkit draws nothing of it, so the window keeps
+  the still from before as well (`RoomStream::preview_before`), and the
+  tile shows that one until the new one is decoded: a tile does not go
+  empty once a minute. That is two pictures a stream at most.
 - **A camera next to a screen is a picture in a corner of it.** When the
   member whose screen is on show has a camera on, the camera is a small
   picture in a corner of the stream's area, with rounded corners and the
@@ -1997,7 +2072,8 @@ has four parts, three of them pure:
   not asked about until the user acts.
 - **No source yet.** What the window shows that nothing can give yet
   (pictures on the graphics card, a preview of a camera before it is
-  shared, the microphone and output
+  shared, the still of a stream in a room the user is not in, the
+  microphone and output
   tests, passkeys and hardware keys, reactions beyond the two the model
   draws, the pictures of images beyond the bounds) is listed in one table
   in the documentation of the

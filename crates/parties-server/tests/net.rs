@@ -427,6 +427,182 @@ async fn begin_upload(raw: &mut Raw, channel: u64, data: &[u8], announced: u64) 
     }
 }
 
+/// Sends `data` as the preview of `track` on a picture upload stream,
+/// announcing `announced` bytes; the reply of the server.
+async fn send_preview(raw: &Raw, track: u32, announced: u32, data: &[u8]) -> v2::UploadReply {
+    let (mut send, recv) = soon(
+        raw.session
+            .connection
+            .open_stream(StreamType::PictureUpload),
+    )
+    .await
+    .expect("a picture upload stream");
+    let mut header = BytesMut::new();
+    transfer::open(&transfer::preview_header(track, announced), &mut header).expect("a header");
+    // `open` writes the stream type too; the stream has it already.
+    let header = header.split_off(1);
+    soon(send.write_all(&header)).await.expect("written");
+    // A server that refuses the header stops the stream: what is written
+    // after that goes nowhere.
+    let _ = soon(send.write_all(data)).await;
+    let _ = send.finish();
+    let mut reader = FrameReader::<v2::UploadReply>::new(recv, FrameCodec::TRANSFER);
+    soon(reader.next())
+        .await
+        .expect("a reply")
+        .expect("a frame")
+}
+
+/// The status a refused upload was answered with.
+#[track_caller]
+fn refusal(reply: &v2::UploadReply) -> v2::StatusCode {
+    match &reply.kind {
+        Some(v2::upload_reply::Kind::Refused(status)) => {
+            v2::StatusCode::try_from(status.code).expect("a status code")
+        }
+        other => panic!("a refusal: {other:?}"),
+    }
+}
+
+/// A PNG as far as the server looks: the signature and a header chunk
+/// with this size, `len` bytes in all.
+fn preview_png(width: u32, height: u32, len: usize) -> Vec<u8> {
+    let mut data = b"\x89PNG\r\n\x1a\n".to_vec();
+    data.extend_from_slice(&13_u32.to_be_bytes());
+    data.extend_from_slice(b"IHDR");
+    data.extend_from_slice(&width.to_be_bytes());
+    data.extend_from_slice(&height.to_be_bytes());
+    data.extend(file_bytes(len.saturating_sub(data.len()), 9));
+    data.truncate(len);
+    data
+}
+
+/// The preview picture of a stream, over real streams: its publisher
+/// sends it on a picture upload stream, the members of the room learn of
+/// it by an event, and who may watch fetches the bytes on a bulk stream.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_preview_of_a_stream_is_sent_announced_and_fetched() {
+    let dir = TempDir::new("preview");
+    let server = start(dir.path(), test_limits());
+    let mut owner = claim(&server, OWNER).await;
+    let text = owner.create_code().await;
+    let mut viewer = sign_in(&server, 2, Some(code(&text)))
+        .await
+        .expect("admitted");
+    let mut outsider = sign_in(&server, 3, Some(code(&text)))
+        .await
+        .expect("admitted");
+    let room = owner.channel("General");
+    owner.join_voice(room).await;
+    viewer.join_voice(room).await;
+    let track = owner.publish(v2::TrackKind::Screen).await;
+    let fetch = || Body::FetchTrackPreview(v2::FetchTrackPreview { track_id: track });
+    let page = |frames: Vec<v2::Response>| {
+        let mut collector = parties_proto::bulk::BulkCollector::new(&v2::ClientFrame {
+            request_id: 1,
+            reason: String::new(),
+            body: Some(Body::FetchTrackPreview(v2::FetchTrackPreview {
+                track_id: track,
+            })),
+        })
+        .expect("a bulk request");
+        for frame in frames {
+            collector.push(frame).expect("a frame of the page");
+        }
+        match collector.finish().expect("a result").payload {
+            Some(Payload::FetchTrackPreview(page)) => {
+                parties_proto::bulk::track_preview(page).expect("a page that keeps the rules")
+            }
+            other => panic!("the page of a preview: {other:?}"),
+        }
+    };
+
+    // None yet.
+    assert_eq!(page(viewer.bulk(fetch()).await), None);
+
+    // What the server refuses before it reads a byte: a track of somebody
+    // else, a track that does not exist, more bytes than a preview has.
+    let picture = preview_png(640, 360, 150_000);
+    let len = u32::try_from(picture.len()).expect("fits");
+    let refused = send_preview(&viewer, track, len, &picture).await;
+    assert_eq!(refusal(&refused), v2::StatusCode::NotFound);
+    let refused = send_preview(&owner, track + 100, len, &picture).await;
+    assert_eq!(refusal(&refused), v2::StatusCode::NotFound);
+    let over = u32::try_from(parties_proto::limits::MAX_TRACK_PREVIEW_LEN + 1).expect("fits");
+    let refused = send_preview(&owner, track, over, &picture).await;
+    assert_eq!(refusal(&refused), v2::StatusCode::LimitExceeded);
+    // And what it refuses once it has the bytes: no PNG, a PNG whose
+    // header states a size over the limit, other bytes than announced.
+    let refused = send_preview(&owner, track, 4000, &file_bytes(4000, 1)).await;
+    assert_eq!(refusal(&refused), v2::StatusCode::Invalid);
+    let huge = preview_png(3840, 2160, 4000);
+    let refused = send_preview(&owner, track, 4000, &huge).await;
+    assert_eq!(refusal(&refused), v2::StatusCode::LimitExceeded);
+    let refused = send_preview(&owner, track, len - 1, &picture).await;
+    assert_eq!(refusal(&refused), v2::StatusCode::Invalid);
+    assert_eq!(page(viewer.bulk(fetch()).await), None, "nothing was kept");
+
+    // The preview itself.
+    let reply = send_preview(&owner, track, len, &picture).await;
+    assert!(
+        matches!(reply.kind, Some(v2::upload_reply::Kind::Completed(_))),
+        "{reply:?}"
+    );
+    for client in [&mut owner, &mut viewer, &mut outsider] {
+        let event = client
+            .event(|event| matches!(event.body, Some(event::Body::TrackPreviewChanged(_))))
+            .await;
+        assert_eq!(
+            event.body,
+            Some(event::Body::TrackPreviewChanged(v2::TrackPreviewChanged {
+                track_id: track,
+                version: 1,
+            }))
+        );
+    }
+    let fetched = page(viewer.bulk(fetch()).await).expect("the preview");
+    assert_eq!(
+        (fetched.version, fetched.width, fetched.height),
+        (1, 640, 360)
+    );
+    assert_eq!(&fetched.data[..], &picture[..]);
+
+    // The next one at once is too soon.
+    let refused = send_preview(&owner, track, len, &picture).await;
+    assert_eq!(refusal(&refused), v2::StatusCode::RateLimited);
+    match refused.kind {
+        Some(v2::upload_reply::Kind::Refused(status)) => assert!(status.retry_after_ms > 0),
+        other => panic!("a refusal: {other:?}"),
+    }
+
+    // Who may not watch the stream cannot fetch its preview: a member who
+    // is in no room, and the publisher itself.
+    let frames = outsider.bulk(fetch()).await;
+    assert_eq!(frames.len(), 1);
+    assert_eq!(
+        frames[0].status.as_ref().map(|status| status.code),
+        Some(v2::StatusCode::FailedPrecondition as i32)
+    );
+    let frames = owner.bulk(fetch()).await;
+    assert_eq!(
+        frames[0].status.as_ref().map(|status| status.code),
+        Some(v2::StatusCode::Invalid as i32)
+    );
+
+    // The stream ends, and the preview with it.
+    owner
+        .ok(Body::UnpublishTrack(v2::UnpublishTrack { track_id: track }))
+        .await;
+    let frames = viewer.bulk(fetch()).await;
+    assert_eq!(
+        frames[0].status.as_ref().map(|status| status.code),
+        Some(v2::StatusCode::NotFound as i32)
+    );
+    let refused = send_preview(&owner, track, len, &picture).await;
+    assert_eq!(refusal(&refused), v2::StatusCode::NotFound);
+    soon(server.server.shutdown()).await.expect("stopped");
+}
+
 /// Opens an upload stream and sends `data`, finishing when `finish`.
 async fn upload(
     raw: &Raw,
