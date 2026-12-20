@@ -195,11 +195,30 @@ fn a_second_press_on_a_field_closes_its_list() {
     shell.click("voice-input-device");
     assert_eq!(open(&shell), None);
 
-    // A press on another field while a list is open is a press outside
-    // the list: it closes the list, as a press anywhere else does, and
-    // the next press opens the list of that field.
+    // A press on another field while a list is open opens the list of
+    // that field in the same press, as one menu of a menu bar follows
+    // another: the first list closes and chooses nothing.
     shell.click("voice-input-device");
     shell.click("voice-output-device");
+    assert_eq!(
+        open(&shell).map(|list| list.field),
+        Some(ListField::OutputDevice)
+    );
+    assert_eq!(shell.model.snapshot().voice, before);
+    // And back, and to a third.
+    shell.click("voice-input-device");
+    assert_eq!(
+        open(&shell).map(|list| list.field),
+        Some(ListField::InputDevice)
+    );
+    shell.click("voice-output-device");
+    assert_eq!(
+        open(&shell).map(|list| list.field),
+        Some(ListField::OutputDevice)
+    );
+    // A press on anything that is not a field still only closes the
+    // list: the press is not a press on what lies under it.
+    shell.click("settings-title");
     assert_eq!(open(&shell), None);
     shell.click("voice-output-device");
     assert_eq!(
@@ -438,14 +457,11 @@ fn the_overview_of_a_party_chooses_who_joins_and_where_they_land() {
 }
 
 #[test]
-fn the_channels_page_chooses_the_bitrate_and_the_limit_of_a_room() {
+fn the_channels_page_chooses_the_limit_of_a_room() {
     let mut shell = Harness::party_settings(PartySettingsPage::Channels);
-    let bitrate = choose(
-        &mut shell,
-        "admin-channel-bitrate",
-        ListField::ChannelBitrate,
-        0,
-    );
+    // A channel has no voice bitrate of its own in the protocol, so the
+    // page draws no list for one.
+    assert!(!shell.exists("admin-channel-bitrate"));
     let limit = choose(
         &mut shell,
         "admin-channel-limit",
@@ -453,26 +469,20 @@ fn the_channels_page_chooses_the_bitrate_and_the_limit_of_a_room() {
         3,
     );
     let channels = shell.model.snapshot().party_admin.channels;
-    assert_eq!((bitrate.as_str(), limit.as_str()), ("32 kbps", "10"));
-    assert_eq!((channels.bitrate, channels.user_limit), (bitrate, limit));
+    assert_eq!(limit.as_str(), "10");
+    assert_eq!(channels.user_limit, limit);
 }
 
 #[test]
-fn the_join_codes_page_chooses_its_defaults_and_what_a_new_code_gives() {
+fn the_join_codes_page_chooses_its_limit_and_what_a_new_code_gives() {
     let mut shell = Harness::party_settings(PartySettingsPage::JoinCodes);
-    let expiry = choose(
-        &mut shell,
-        "codes-default-expiry",
-        ListField::CodeDefaultExpiry,
-        4,
-    );
+    // Whoever makes a code chooses how long it lives, in the dialog: the
+    // page has no second lifetime that nothing would read.
+    assert!(!shell.exists("codes-default-expiry"));
     let per_member = choose(&mut shell, "codes-per-member", ListField::CodesPerMember, 0);
     let codes = shell.model.snapshot().party_admin.join_codes;
-    assert_eq!((expiry.as_str(), per_member.as_str()), ("Never", "1 code"));
-    assert_eq!(
-        (codes.default_expiry, codes.unused_per_member),
-        (expiry, per_member)
-    );
+    assert_eq!(per_member.as_str(), "1 code");
+    assert_eq!(codes.unused_per_member, per_member);
 
     // A code that was made is shown as it was made: its lists do not open.
     if codes.created.as_ref().is_some_and(NewJoinCode::is_made) {

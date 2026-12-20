@@ -197,6 +197,11 @@ message ServerSettings {
   uint32 max_join_code_lifetime_seconds = 19;
   // How many unused join codes one member may hold; 0 for no limit.
   uint32 max_unused_join_codes_per_member = 20;
+  // SHA-512 of the picture of the server; empty for no picture. The bytes
+  // are fetched with `FetchPicture`, like the picture of a member, and
+  // have the bounds of one
+  // (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 3).
+  bytes picture_sha512 = 21;
 
   // Chat, files and retention, from 32 on.
 

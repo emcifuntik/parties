@@ -6,7 +6,7 @@
 //! Built so far: Overview. The other pages show their title only.
 
 use lurq::{
-    app::{component::Component, ctx::Ctx, events::KeyboardEvent},
+    app::{component::Component, ctx::Ctx},
     components::{Column, Rect, Row, ScrollVertical, Spacer, Stack},
     core::ElementRef,
     layout::{Alignment, layout_kind::Justify},
@@ -14,6 +14,8 @@ use lurq::{
 };
 
 use super::{
+    avatar::party_picture,
+    enter_does,
     icon::{Icon, icon},
     icon_button,
     list_popup::opens_list,
@@ -420,7 +422,12 @@ fn navigation(
                             .justify(Justify::Center),
                         tokens.tile_party
                     )
-                    .child(icon(party_icon(party.icon), 18.0, tokens.text)),
+                    .child(match &party.picture {
+                        Some(picture) => {
+                            party_picture(picture, 36.0, tokens.tile_party.radius).into()
+                        }
+                        None => Element::from(icon(party_icon(party.icon), 18.0, tokens.text)),
+                    }),
                 )
                 .child(
                     Column::new()
@@ -647,7 +654,26 @@ fn profile_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Stac
     let hover = tokens.control_hover.fill;
     let party = model.party();
     let commit = model.clone();
-    let picture = Row::new()
+    let tile = Surface {
+        radius: 14.0,
+        ..tokens.tile_party
+    };
+    let button = |id: &'static str, label: &str, command: AdminCommand| {
+        surfaced!(
+            Row::new()
+                .id(id)
+                .height(36.0)
+                .padding_horizontal(14.0)
+                .align_items(Alignment::Center)
+                .cursor(CursorIcon::Pointer)
+                .pressable()
+                .hover_tint(hover)
+                .on_click(model.admin(command)),
+            tokens.control
+        )
+        .child(text(TextRole::Label, tokens.text, label))
+    };
+    let mut picture = Row::new()
         .width(FILL)
         .height(PICTURE)
         .spacing(16.0)
@@ -655,15 +681,18 @@ fn profile_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Stac
         .child(
             surfaced!(
                 Row::new()
+                    .id("party-picture-tile")
                     .size(PICTURE, PICTURE)
                     .align_items(Alignment::Center)
                     .justify(Justify::Center),
-                Surface {
-                    radius: 14.0,
-                    ..tokens.tile_party
-                }
+                tile
             )
-            .child(icon(party_icon(party.icon), 28.0, tokens.text)),
+            .child(match &party.picture {
+                Some(picture) => party_picture(picture, PICTURE, tile.radius)
+                    .id("party-picture-shown")
+                    .into(),
+                None => Element::from(icon(party_icon(party.icon), 28.0, tokens.text)),
+            }),
         )
         .child(
             Column::new()
@@ -674,26 +703,24 @@ fn profile_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Stac
                     paragraph(
                         TextRole::Caption,
                         tokens.text_muted,
-                        "Shown in the title bar and on join links. Square, 256 px or larger.",
+                        "Shown to its members on Home, in the title bar and above the channels.",
                     )
                     .width(FILL),
                 ),
-        )
-        .child(
-            surfaced!(
-                Row::new()
-                    .id("party-change-picture")
-                    .height(36.0)
-                    .padding_horizontal(14.0)
-                    .align_items(Alignment::Center)
-                    .cursor(CursorIcon::Pointer)
-                    .pressable()
-                    .hover_tint(hover)
-                    .on_click(model.admin(AdminCommand::ChangePartyPicture)),
-                tokens.control
-            )
-            .child(text(TextRole::Label, tokens.text, "Change")),
         );
+    // A party that has a picture can go back to having none.
+    if party.picture.is_some() {
+        picture = picture.child(button(
+            "party-remove-picture",
+            "Remove",
+            AdminCommand::RemovePartyPicture,
+        ));
+    }
+    let picture = picture.child(button(
+        "party-change-picture",
+        "Change",
+        AdminCommand::ChangePartyPicture,
+    ));
     let name = surfaced!(
         Row::new()
             .id("party-name")
@@ -703,7 +730,7 @@ fn profile_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Stac
             .align_items(Alignment::Center),
         tokens.field
     )
-    .child(
+    .child(enter_does(
         text_input(
             TextRole::Body,
             tokens.text,
@@ -713,14 +740,9 @@ fn profile_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Stac
         .placeholder("The name of the party")
         .caret_color(tokens.accent)
         .selection_color(tokens.accent_line)
-        .flex(1.0)
-        .on_key_down(move |event: KeyboardEvent| {
-            if event.key == "Enter" {
-                event.prevent_default();
-                commit.dispatch(Command::Admin(AdminCommand::CommitPartyProfile));
-            }
-        }),
-    );
+        .flex(1.0),
+        move || commit.dispatch(Command::Admin(AdminCommand::CommitPartyProfile)),
+    ));
     let description = surfaced!(
         Row::new()
             .id("party-description")
@@ -887,7 +909,7 @@ fn access_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Stack
         )
         .child(
             copy_button(tokens, "party-copy-key", FIELD)
-                .on_click(model.command(Command::CopyPartyKey)),
+                .on_click(model.admin(AdminCommand::CopyPartyKey)),
         );
     let join_policy = opens_list(
         model,

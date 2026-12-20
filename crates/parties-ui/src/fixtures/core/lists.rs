@@ -104,15 +104,7 @@ fn choices(state: &ShellState, field: ListField) -> Vec<String> {
             .iter()
             .map(|channel| channel.name.clone())
             .collect(),
-        ListField::ChannelBitrate => {
-            owned(&["32 kbps", "64 kbps", "96 kbps", "128 kbps", "256 kbps"])
-        }
         ListField::ChannelUserLimit | ListField::NewRoomUserLimit => owned(USER_LIMITS),
-        ListField::CodeDefaultExpiry => {
-            let mut lifetimes = owned(CODE_LIFETIMES);
-            lifetimes.push("Never".to_owned());
-            lifetimes
-        }
         ListField::CodesPerMember => {
             owned(&["1 code", "3 codes", "5 codes", "10 codes", "No limit"])
         }
@@ -162,9 +154,7 @@ fn current(state: &ShellState, field: ListField) -> Option<String> {
         ListField::PictureCacheLimit => state.storage.picture_limit.clone(),
         ListField::JoinPolicy => admin.join_policy.label().to_owned(),
         ListField::DefaultChannel => admin.default_channel.clone(),
-        ListField::ChannelBitrate => admin.channels.bitrate.clone(),
         ListField::ChannelUserLimit => admin.channels.user_limit.clone(),
-        ListField::CodeDefaultExpiry => admin.join_codes.default_expiry.clone(),
         ListField::CodesPerMember => admin.join_codes.unused_per_member.clone(),
         ListField::NewCodeRole => role_name(state, page_code?.role),
         ListField::NewCodeExpires => page_code?.expires.clone(),
@@ -218,9 +208,7 @@ fn set(state: &mut ShellState, field: ListField, index: usize, label: String) {
             }
         }
         ListField::DefaultChannel => admin.default_channel = label,
-        ListField::ChannelBitrate => admin.channels.bitrate = label,
         ListField::ChannelUserLimit => admin.channels.user_limit = label,
-        ListField::CodeDefaultExpiry => admin.join_codes.default_expiry = label,
         ListField::CodesPerMember => admin.join_codes.unused_per_member = label,
         ListField::NewCodeRole => {
             if let (Some(created), Some(role)) = (&mut admin.join_codes.created, role) {

@@ -31,7 +31,7 @@ use crate::{
     commands::Command,
     model::{
         Attachment, Chat, ChatItem, Delivery, FileKind, Message, MessageId, Picture, Reaction,
-        ReactionKind, ReplyReference, SystemLine, SystemPart, Transfer,
+        ReplyReference, SystemLine, SystemPart, Transfer,
     },
     theme::{
         Animated, Enter, TextRole, Tokens,
@@ -91,6 +91,7 @@ pub(crate) fn message_list(
     chat: &Chat,
     (scroll, menu): (&ScrollState, &ElementRef),
     opened_with: &HashSet<MessageId>,
+    reacting: Option<MessageId>,
 ) -> Column {
     let mut rows = Column::new()
         .id("messages")
@@ -104,7 +105,10 @@ pub(crate) fn message_list(
         rows = match item {
             ChatItem::DayDivider(day) => rows.child(day_divider(tokens, day)),
             ChatItem::Message(entry) => {
-                let anchor = (chat.menu == Some(entry.id)).then_some(menu);
+                // The menu of a message hangs from it, and so does the
+                // emoji picker that its "Add reaction" opened.
+                let anchor =
+                    (chat.menu == Some(entry.id) || reacting == Some(entry.id)).then_some(menu);
                 let lit = chat.highlighted == Some(entry.id);
                 let came = !opened_with.contains(&entry.id);
                 rows.child(message(tokens, model, entry, anchor, (lit, came)))
@@ -296,12 +300,14 @@ fn message(
     if !entry.reactions.is_empty() {
         let mut reactions = Row::new().padding_top(5.0).spacing(6.0);
         for (index, reaction) in entry.reactions.iter().enumerate() {
-            reactions = reactions.child(reaction_chip(tokens, reaction).on_click(model.command(
-                Command::ToggleReaction {
-                    message: entry.id,
-                    index,
-                },
-            )));
+            reactions = reactions.child(
+                reaction_chip(tokens, reaction)
+                    .id(format!("message-{}-reaction-{index}", entry.id.0))
+                    .on_click(model.command(Command::ToggleReaction {
+                        message: entry.id,
+                        index,
+                    })),
+            );
         }
         body = body.child(reactions);
     }
@@ -311,13 +317,23 @@ fn message(
         // On its way: nothing to say, the message is only fainter.
         Delivery::Sending => {}
         Delivery::Failed => {
+            // Why, where the party said so: "Not sent. This channel is
+            // in slow mode. You can write again in 4 seconds."
+            let said = if entry.failure.is_empty() {
+                "Not sent".to_owned()
+            } else {
+                format!("Not sent. {}", entry.failure)
+            };
             body = body.child(
                 Row::new()
                     .padding_top(2.0)
                     .spacing(8.0)
                     .align_items(Alignment::Center)
                     .child(icon(Icon::Warning, 13.0, tokens.danger_icon))
-                    .child(text(TextRole::Caption, tokens.danger_label, "Not sent"))
+                    .child(
+                        text(TextRole::Caption, tokens.danger_label, &said)
+                            .id(format!("message-{}-failure", entry.id.0)),
+                    )
                     .child(
                         Row::new()
                             .id(format!("message-{}-retry", entry.id.0))
@@ -597,18 +613,13 @@ fn file_card(
     .child(action)
 }
 
-const fn reaction_icon(kind: ReactionKind) -> Icon {
-    match kind {
-        ReactionKind::ThumbsUp => Icon::ThumbsUp,
-        ReactionKind::Fire => Icon::Fire,
-    }
-}
-
+/// A reaction: its emoji and how many reacted with it. The user's own is
+/// lit.
 fn reaction_chip(tokens: &Tokens, reaction: &Reaction) -> Row {
-    let (surface, icon_color, count_color) = if reaction.mine {
-        (tokens.chip_mine, tokens.accent, tokens.text)
+    let (surface, count_color) = if reaction.mine {
+        (tokens.chip_mine, tokens.text)
     } else {
-        (tokens.chip, tokens.text_secondary, tokens.text_secondary)
+        (tokens.chip, tokens.text_secondary)
     };
     let chip = surfaced!(
         Row::new()
@@ -621,7 +632,7 @@ fn reaction_chip(tokens: &Tokens, reaction: &Reaction) -> Row {
             .pressable(),
         surface
     )
-    .child(icon(reaction_icon(reaction.kind), 14.0, icon_color))
+    .child(text(TextRole::Label, tokens.text, &reaction.emoji))
     .child(text(
         TextRole::CaptionStrong,
         count_color,
@@ -632,6 +643,20 @@ fn reaction_chip(tokens: &Tokens, reaction: &Reaction) -> Row {
     } else {
         chip
     }
+}
+
+/// "Add reaction": closes the menu and opens the emoji picker for a
+/// reaction to the message, with any emoji.
+fn add_reaction_row(tokens: &Tokens, model: &ShellModel, message: MessageId) -> Row {
+    let picker = model.clone();
+    menu_row(
+        tokens,
+        model,
+        ("message-menu-react", Icon::Emoji, "Add reaction"),
+        Command::CloseMenus,
+        false,
+    )
+    .on_click(move |_: MouseEvent| picker.open_reaction_picker(message))
 }
 
 /// The menu of a message: answer it, react, copy it, and for those who
@@ -659,7 +684,7 @@ pub(crate) fn message_menu(
             ("message-menu-thumbs-up", Icon::ThumbsUp, "Thumbs up"),
             Command::React {
                 message: id,
-                kind: ReactionKind::ThumbsUp,
+                emoji: Reaction::THUMBS_UP.to_owned(),
             },
             false,
         ))
@@ -669,10 +694,11 @@ pub(crate) fn message_menu(
             ("message-menu-fire", Icon::Fire, "Fire"),
             Command::React {
                 message: id,
-                kind: ReactionKind::Fire,
+                emoji: Reaction::FIRE.to_owned(),
             },
             false,
         ))
+        .child(add_reaction_row(tokens, model, id))
         .child(menu_row(
             tokens,
             model,
@@ -680,7 +706,7 @@ pub(crate) fn message_menu(
             Command::CopyMessage(id),
             false,
         ));
-    let mut height = MENU_PADDING * 2.0 + MENU_ROW * 4.0;
+    let mut height = MENU_PADDING * 2.0 + MENU_ROW * 5.0;
     if entry.mine {
         rows = rows.child(menu_row(
             tokens,

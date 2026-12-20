@@ -7,7 +7,7 @@ use lurq::app::events::MouseButton;
 use parties_ui::{
     Command,
     fixtures::{self, Pictures},
-    model::{PictureCrop, SettingsPage, ToastKind},
+    model::{PartySettingsPage, PictureCrop, SettingsPage, ToastKind, View},
 };
 
 /// The dialog over the Profile page, on the sample picture (96 by 64) as
@@ -243,4 +243,86 @@ fn the_presence_menu_opens_the_dialog_too() {
     assert_eq!(state.open_menu, None);
     assert!(state.crop.is_some());
     assert!(shell.exists("picture-crop"));
+}
+
+/// The picture of a party: "Change" of the Overview page of its settings
+/// opens the same dialog, and what it keeps is drawn wherever the party is.
+#[test]
+fn the_picture_of_a_party_is_changed_and_removed_on_its_overview_page() {
+    let mut shell = Harness::party_settings(PartySettingsPage::Overview);
+    assert!(shell.exists("party-picture-tile"));
+    assert!(!shell.exists("party-picture-shown"));
+    assert!(
+        !shell.exists("party-remove-picture"),
+        "a party without a picture has none to remove"
+    );
+
+    shell.click("party-change-picture");
+    assert!(shell.exists("picture-crop"));
+    assert_eq!(shell.text("crop-title"), "Adjust the party's picture");
+    assert!(crop(&shell).for_party);
+    // Another picture and a reset are still about the party.
+    shell.click("crop-choose-another");
+    assert!(crop(&shell).for_party);
+    shell.click("crop-zoom-in");
+    shell.click("crop-reset");
+    assert!(crop(&shell).for_party);
+    shell.click("crop-save");
+
+    let state = shell.model.snapshot();
+    assert_eq!(state.crop, None);
+    assert!(state.me.avatar.picture.is_none(), "not the user's own");
+    let picture = state.party.picture.clone().expect("the party has it");
+    let party = state.switcher.connected.expect("a party is in view");
+    let tab = state
+        .switcher
+        .parties
+        .iter()
+        .find(|tab| tab.id == party)
+        .expect("its item");
+    let card = state
+        .home
+        .parties
+        .iter()
+        .find(|card| card.id == party)
+        .expect("its card");
+    assert_eq!(tab.picture.as_ref(), Some(&picture));
+    assert_eq!(card.picture.as_ref(), Some(&picture));
+    let toast = state.toasts.last().expect("a notice of what was done");
+    assert_eq!(
+        (&toast.kind, toast.text.as_str()),
+        (&ToastKind::Done, "Party picture saved")
+    );
+    // The page draws it in its tile, as large as the tile.
+    let tile = shell.bounds("party-picture-tile");
+    let shown = shell.bounds("party-picture-shown");
+    assert!(close(shown.2, tile.2) && close(shown.3, tile.3));
+    // On Home the card of the party draws it too.
+    shell.model.dispatch(Command::ShowView(View::Home));
+    shell.pass();
+    assert!(shell.exists(&format!("party-picture-{}", party.0)));
+
+    // "Remove" goes back to the icon, everywhere.
+    shell.model.dispatch(Command::ShowView(View::Party(party)));
+    shell
+        .model
+        .dispatch(Command::ShowPartySettings(PartySettingsPage::Overview));
+    shell.pass();
+    shell.click("party-remove-picture");
+    let state = shell.model.snapshot();
+    assert_eq!(state.party.picture, None);
+    assert!(
+        state
+            .switcher
+            .parties
+            .iter()
+            .all(|tab| tab.picture.is_none())
+    );
+    assert!(state.home.parties.iter().all(|card| card.picture.is_none()));
+    assert_eq!(
+        state.toasts.last().map(|toast| toast.text.as_str()),
+        Some("Party picture removed")
+    );
+    assert!(!shell.exists("party-picture-shown"));
+    assert!(!shell.exists("party-remove-picture"));
 }

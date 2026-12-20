@@ -25,11 +25,11 @@ use crate::{
         MemberList, Message, MessageId, MusicChoice, MusicMenu, Onboarding, PHRASE_WORDS,
         PartyCard, PartyHeader, PartyIcon, PartyId, PartyLink, PartyLinkLine, PartyName,
         PartySettingsPage, PartyTab, Picture, PictureCrop, Presence, Profile, Reaction,
-        ReactionKind, Reconnecting, ReplyReference, RestoreIdentity, RoomActivity, RoomId,
-        RoomMember, RoomPreview, RoomRef, RoomStream, SelfState, SettingsPage, ShareKind,
-        SharePicker, ShareSource, ShellState, StorageSettings, StreamSource, StreamStats,
-        StreamView, Streams, Switcher, SystemLine, SystemPart, TextChannel, Toast, ToastKind,
-        Transfer, TrustDialog, TrustKind, UserId, VideoSettings, View, VoiceRoom, VoiceSettings,
+        Reconnecting, ReplyReference, RestoreIdentity, RoomActivity, RoomId, RoomMember,
+        RoomPreview, RoomRef, RoomStream, SelfState, SettingsPage, ShareKind, SharePicker,
+        ShareSource, ShellState, StorageSettings, StreamSource, StreamStats, StreamView, Streams,
+        Switcher, SystemLine, SystemPart, TextChannel, Toast, ToastKind, Transfer, TrustDialog,
+        TrustKind, UserId, VideoSettings, View, VoiceRoom, VoiceSettings,
     },
     theme::LightId,
 };
@@ -147,6 +147,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
                     id: NIGHT_SHIFT,
                     name: "Night Shift".to_owned(),
                     icon: PartyIcon::Moon,
+                    picture: None,
                     address: "night.example.org:7800".to_owned(),
                     locked: true,
                     link: PartyLink::Connected {
@@ -251,7 +252,6 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
                     detail: "Added 2 Nov 2026 \u{b7} last used yesterday".to_owned(),
                 },
             ],
-            always_ask_hardware_key: false,
         },
         voice: VoiceSettings {
             input_device: "Microphone (fifine SC3)".to_owned(),
@@ -304,6 +304,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
         party: PartyHeader {
             name: "Night Shift".to_owned(),
             icon: PartyIcon::Moon,
+            picture: None,
             locked: true,
             owned: true,
             access: Access::all(),
@@ -452,6 +453,8 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
         crop: None,
         open_list: None,
         diagnostics: diagnostics::none(),
+        recent_emoji: Vec::new(),
+        emoji_picker: None,
     }
 }
 
@@ -1147,6 +1150,7 @@ fn party_card(
         id,
         name: name.to_owned(),
         icon,
+        picture: None,
         address: address.to_owned(),
         locked: false,
         link,
@@ -1159,6 +1163,7 @@ fn party_tab(id: PartyId, name: &str, icon: PartyIcon, reachable: bool) -> Party
         id,
         name: name.to_owned(),
         icon,
+        picture: None,
         reachable,
     }
 }
@@ -1187,6 +1192,7 @@ fn message(id: u64, author: &str, avatar: &Avatar, time: &str, text: &str) -> Me
         edited: false,
         pinned: false,
         delivery: Delivery::Sent,
+        failure: String::new(),
         mentions_me: false,
     }
 }
@@ -1239,12 +1245,12 @@ fn clips_chat(
         ChatItem::from(Message {
             reactions: vec![
                 Reaction {
-                    kind: ReactionKind::ThumbsUp,
+                    emoji: Reaction::THUMBS_UP.to_owned(),
                     count: 4,
                     mine: true,
                 },
                 Reaction {
-                    kind: ReactionKind::Fire,
+                    emoji: Reaction::FIRE.to_owned(),
                     count: 2,
                     mine: false,
                 },

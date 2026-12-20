@@ -1582,3 +1582,52 @@ async fn a_stopped_core_closes_its_sessions_and_ignores_commands() {
     model.dispatch(Command::ShowView(View::Home));
     assert_eq!(model.snapshot(), before);
 }
+
+/// The owner's report: after the Overview page of a party's settings was
+/// used, the row of another member on the Members page had no menu any
+/// more. The party tells of new settings with an owner of 0, which says
+/// "the owner did not change" and was read as "there is no owner".
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_owner_is_still_the_owner_after_the_settings_of_the_party_changed() {
+    let (_server, live, mut peer) = joined_with(owned_party()).await;
+    let may_kick = |state: &parties_ui::ShellState| {
+        state
+            .party_admin
+            .members
+            .rows
+            .iter()
+            .find(|member| member.name == "Jonas")
+            .map(|member| member.actions.kick)
+    };
+    live.dispatch(Command::ShowPartySettings(PartySettingsPage::Members));
+    let state = live
+        .until("the members", |state| may_kick(state).is_some())
+        .await;
+    assert!(state.party.owned);
+    assert_eq!(may_kick(&state), Some(true), "the row has its menu");
+
+    // The settings of the party change: its name, as the Overview page
+    // changes it.
+    peer.event(event::Body::ServerUpdated(v2::ServerUpdated {
+        settings: Some(v2::ServerSettings {
+            revision: 9,
+            name: "Late Shift".to_owned(),
+            ..v2::ServerSettings::default()
+        }),
+        owner_id: 0,
+    }))
+    .await;
+    let state = live
+        .until("the new name", |state| state.party.name == "Late Shift")
+        .await;
+    assert!(state.party.owned, "the owner is still the owner");
+    assert_eq!(
+        may_kick(&state),
+        Some(true),
+        "and the row still has its menu"
+    );
+    // The card of the member says the same.
+    live.dispatch(Command::ToggleProfileCard(parties_ui::model::UserId(8)));
+    let card = live.state().profile_card.expect("the card is open");
+    assert!(card.actions.kick);
+}

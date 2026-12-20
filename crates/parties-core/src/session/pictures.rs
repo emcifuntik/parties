@@ -381,6 +381,68 @@ impl SessionTask {
         }
     }
 
+    /// A member who may change the server named a picture for it, or none:
+    /// the server is told the hash, and sent the bytes when it asks for
+    /// them. The request names the revision of the settings the session
+    /// mirrors; when they changed in between, the server says so and the
+    /// caller asks again.
+    pub(super) fn server_picture(
+        &mut self,
+        live: Option<&mut Live>,
+        picture: Option<OwnPicture>,
+        reply: PictureReply,
+    ) {
+        let Some(live) = live else {
+            let _ = reply.send(Err(RequestError::NotConnected.into()));
+            return;
+        };
+        let hash = picture.as_ref().map_or_else(Bytes::new, |picture| {
+            Bytes::copy_from_slice(picture.hash.as_bytes())
+        });
+        let update = Body::UpdateServerSettings(v2::UpdateServerSettings {
+            base_revision: self.state.settings.revision,
+            picture_sha512: Some(hash),
+            ..v2::UpdateServerSettings::default()
+        });
+        self.send(
+            live,
+            update,
+            String::new(),
+            Answer::ServerPicture { picture, reply },
+        );
+    }
+
+    /// The server answered the new picture of the server.
+    pub(super) fn server_picture_answered(
+        &mut self,
+        picture: Option<OwnPicture>,
+        reply: PictureReply,
+        result: Result<Response, RequestError>,
+    ) {
+        let wanted = match result {
+            Ok(Response {
+                payload: Some(Payload::UpdateServerSettings(answer)),
+                ..
+            }) => answer.picture_wanted,
+            Ok(_) => false,
+            Err(error) => {
+                let _ = reply.send(Err(error.into()));
+                return;
+            }
+        };
+        match picture {
+            // The caller hears of it when the bytes arrived: the picture
+            // is the server's from then on.
+            Some(picture) if wanted => self.pictures.uploads.push(Upload {
+                picture: Some(picture),
+                reply: Some(reply),
+            }),
+            _ => {
+                let _ = reply.send(Ok(()));
+            }
+        }
+    }
+
     /// An upload of the user's picture ended.
     pub(super) fn picture_sent(
         &mut self,

@@ -190,6 +190,14 @@ pub enum Effect {
     SavePicture(Box<PictureCrop>),
     /// Go back to having no profile picture.
     RemovePicture,
+    /// Cut the square that is kept out of the picture being adjusted, scale
+    /// and encode it, and make it the picture of the party of a session.
+    SavePartyPicture {
+        session: SessionKey,
+        crop: Box<PictureCrop>,
+    },
+    /// Go back to a party without a picture.
+    RemovePartyPicture { session: SessionKey },
     /// List what can be shared: the share dialog opened, or asks again.
     ListShareTargets,
     /// List the cameras with what each offers: the Video and sharing page
@@ -441,7 +449,7 @@ pub enum ChatCall {
     /// Add the user's reaction with an emoji, or take it back.
     React {
         message: u64,
-        emoji: &'static str,
+        emoji: String,
         add: bool,
     },
     /// Pin a message in its channel, or remove the pin.
@@ -766,6 +774,11 @@ pub enum Outcome {
     PictureSaved(Result<usize, String>),
     /// The user's picture is gone, or could not be removed.
     PictureRemoved(Result<(), String>),
+    /// The party took its new picture, or the sentence that says why not.
+    PartyPictureSaved(Result<(), String>),
+    /// The party has no picture any more, or the sentence that says why
+    /// it still has.
+    PartyPictureRemoved(Result<(), String>),
     /// What can be shared, as the engine listed it.
     ShareTargets(ShareTargets),
     /// The cameras, as the engine listed them, each with what it offers.

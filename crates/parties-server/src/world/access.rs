@@ -286,8 +286,9 @@ pub(super) enum Reply {
     Channel(ChannelId, fn(v2::ChannelResult) -> Payload),
     /// A chat message as it is now, in the result type of the request.
     Message(Box<StoredMessage>, fn(v2::MessageResult) -> Payload),
-    /// The settings as they are now.
-    Settings,
+    /// The settings as they are now, and whether the server asks for the
+    /// bytes of the picture the request named.
+    Settings { picture_wanted: bool },
 }
 
 impl From<Payload> for Reply {

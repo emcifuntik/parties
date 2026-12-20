@@ -1603,6 +1603,7 @@ pub fn route(
         // it was read.
         Command::ChangePicture => {
             view.open_menu = None;
+            view.picture_for_party = false;
             vec![Effect::ChoosePicture]
         }
         Command::ChooseAnotherPicture => {
@@ -1629,7 +1630,10 @@ pub fn route(
         }
         Command::ResetCrop => {
             if let Some(crop) = view.crop.take() {
-                view.crop = Some(PictureCrop::new(crop.source, (crop.width, crop.height)));
+                view.crop = Some(
+                    PictureCrop::new(crop.source, (crop.width, crop.height))
+                        .for_party(crop.for_party),
+                );
             }
             Vec::new()
         }
@@ -1637,6 +1641,14 @@ pub fn route(
         // closes at once; a picture that cannot be kept is said in a
         // notice.
         Command::SaveCrop => match view.crop.take() {
+            // The picture of the party in front: its session sends it.
+            Some(crop) if crop.for_party => match front(view, sources) {
+                Some((_, session)) => vec![Effect::SavePartyPicture {
+                    session: session.key,
+                    crop: Box::new(crop),
+                }],
+                None => Vec::new(),
+            },
             Some(crop) => vec![Effect::SavePicture(Box::new(crop))],
             None => Vec::new(),
         },
@@ -1748,8 +1760,10 @@ pub fn route(
             }
             effects
         }
-        Command::SetAlwaysAskHardwareKey(on) => save(sources, |settings| {
-            settings.account.hardware_key_only = on;
+        // The first page of the emoji picker: what was picked last.
+        Command::EmojiUsed(emoji) => save(sources, |settings| {
+            settings.app.recent_emoji =
+                crate::model::emoji::picked(core::mem::take(&mut settings.app.recent_emoji), &emoji);
         }),
         Command::AddPasskey => {
             // What a passkey is, before the system is asked for one.

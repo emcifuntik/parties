@@ -364,6 +364,7 @@ fn server_settings() -> BoxedStrategy<ServerSettings> {
             any::<[bool; 2]>(),
             any::<[u32; 2]>(),
             any::<[u32; 6]>(),
+            blob(64),
         ),
     )
         .prop_map(
@@ -371,7 +372,7 @@ fn server_settings() -> BoxedStrategy<ServerSettings> {
                 (revision, name, description, default_channel_id),
                 (join_policy, join_password_set, min_identity_level, maxima),
                 (new_members, query_visibility, limit_caps),
-                (speaker_limit, flags, join_codes, chat),
+                (speaker_limit, flags, join_codes, chat, picture_sha512),
             )| ServerSettings {
                 revision,
                 name,
@@ -403,6 +404,7 @@ fn server_settings() -> BoxedStrategy<ServerSettings> {
                 file_retention_days: chat[3],
                 file_storage_quota: chat[4],
                 audit_retention_days: chat[5],
+                picture_sha512,
             },
         )
         .boxed()

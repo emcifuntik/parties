@@ -22,8 +22,9 @@ pub(in crate::live) use self::admin::{
     OWNER_ROW, admin_channel, channel_row, overrides, role_color, role_draft, role_list, wire_color,
 };
 pub(in crate::live) use self::chat::{
-    EVERYONE_TEXT, ImagePolicy, chat_permissions, composed, download_of, emoji_of, mention_rows,
+    EVERYONE_TEXT, ImagePolicy, chat_permissions, composed, download_of, mention_rows,
     preview_candidate, preview_files, reply_draft, selected_channel, shown_reactions, shown_text,
+    why_not_sent,
 };
 use self::party::PartyView;
 pub(in crate::live) use self::video::{
@@ -70,6 +71,7 @@ pub fn project(sources: &Sources, view: &ViewState, now_ms: i64) -> ShellState {
                     id: PartyId(record.id),
                     name: sources.party_name(record.id),
                     icon: record.icon,
+                    picture: sources.party_picture(record.id),
                     reachable: reachable(sources, view, record.id),
                 })
                 .collect(),
@@ -90,7 +92,6 @@ pub fn project(sources: &Sources, view: &ViewState, now_ms: i64) -> ShellState {
                 .flat_map(|identity| &identity.keys)
                 .map(|key| key.entry(now_ms))
                 .collect(),
-            always_ask_hardware_key: settings.account.hardware_key_only,
         },
         voice: voice_settings(sources, view),
         video: video_settings(sources, view),
@@ -170,6 +171,8 @@ pub fn project(sources: &Sources, view: &ViewState, now_ms: i64) -> ShellState {
         crop: view.crop.clone(),
         open_list: lists::open_list(sources, view),
         diagnostics: diagnostics::diagnostics(sources, view),
+        recent_emoji: settings.app.recent_emoji.clone(),
+        emoji_picker: None,
     }
 }
 
@@ -280,6 +283,7 @@ fn home(sources: &Sources, view: &ViewState, now_ms: i64) -> Home {
                 id: PartyId(record.id),
                 name: sources.party_name(record.id),
                 icon: record.icon,
+                picture: sources.party_picture(record.id),
                 address: record.address.clone(),
                 locked: match session {
                     Some(session) => locked(&session.data),
@@ -436,6 +440,7 @@ fn no_party() -> PartyHeader {
     PartyHeader {
         name: String::new(),
         icon: PartyIcon::Server,
+        picture: None,
         locked: false,
         owned: false,
         access: Access::none(),

@@ -5,7 +5,6 @@
 //! [`size`] and [`content`] give the dialog layer what it needs.
 
 use lurq::{
-    app::events::KeyboardEvent,
     components::{Column, Row, Spacer},
     layout::{Alignment, layout_kind::Justify},
     node::{Element, color::Color},
@@ -110,6 +109,20 @@ pub(crate) fn size(dialog: &KeyDialog) -> (f32, f32) {
         }
     };
     (WIDTH, height)
+}
+
+/// A name for what the dialog shows, which changes when its fields do:
+/// the dialog layer gives the keyboard to a dialog as it comes.
+pub(crate) const fn name(dialog: &KeyDialog) -> &'static str {
+    match dialog {
+        KeyDialog::Waiting(_) => "key-waiting",
+        KeyDialog::PasskeyIntro => "key-passkey-intro",
+        KeyDialog::PasskeyLinked(_) => "key-passkey-linked",
+        KeyDialog::NameHardwareKey(_) => "key-name",
+        KeyDialog::Pin(_) => "key-pin",
+        KeyDialog::Problem(_) => "key-problem",
+        KeyDialog::RecoveryPhrase(_) => "key-phrase",
+    }
 }
 
 /// What the dialog of `dialog` holds.
@@ -446,7 +459,6 @@ fn name_hardware_key(
     column: Column,
     name: &HardwareKeyName,
 ) -> Column {
-    let submit = model.clone();
     let can_add = !name.name.trim().is_empty();
     let add = primary_button(tokens, "key-dialog-accept", None, "Add key").opacity(if can_add {
         1.0
@@ -494,16 +506,11 @@ fn name_hardware_key(
                         model.key_dialog_text_signal(),
                     )
                     .id("key-name-input")
+                    .ref_element(model.dialog_field())
                     .placeholder("A name to tell your keys apart")
                     .caret_color(tokens.accent)
                     .selection_color(tokens.accent_line)
-                    .flex(1.0)
-                    .on_key_down(move |event: KeyboardEvent| {
-                        if event.key == "Enter" {
-                            event.prevent_default();
-                            submit.dispatch(Command::KeyDialogAccept);
-                        }
-                    }),
+                    .flex(1.0),
                 ),
             ),
         )
@@ -522,7 +529,6 @@ fn name_hardware_key(
 }
 
 fn pin_entry(tokens: &Tokens, model: &ShellModel, column: Column, pin: &KeyPin) -> Column {
-    let submit = model.clone();
     let input = text_input(
         TextRole::Body,
         tokens.text,
@@ -530,15 +536,10 @@ fn pin_entry(tokens: &Tokens, model: &ShellModel, column: Column, pin: &KeyPin) 
         model.key_dialog_text_signal(),
     )
     .id("key-pin-input")
+    .ref_element(model.dialog_field())
     .caret_color(tokens.accent)
     .selection_color(tokens.accent_line)
-    .flex(1.0)
-    .on_key_down(move |event: KeyboardEvent| {
-        if event.key == "Enter" {
-            event.prevent_default();
-            submit.dispatch(Command::KeyDialogAccept);
-        }
-    });
+    .flex(1.0);
     let input = if pin.shown { input } else { input.mask() };
     let attempts = if pin.attempts_left == 1 {
         "1 attempt left".to_owned()

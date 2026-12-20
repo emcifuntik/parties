@@ -22,6 +22,7 @@ use crate::bounds::{
     DEFAULT_MAX_JOIN_CODE_LIFETIME_SECONDS, DEFAULT_MAX_SESSIONS_PER_MEMBER,
     DEFAULT_MAX_UNUSED_JOIN_CODES_PER_MEMBER, DEFAULT_SESSION_CEILING, DEFAULT_SPEAKER_LIMIT,
 };
+use crate::model::PictureHash;
 
 /// How a new identity becomes a member
 /// (`docs/rust-rewrite/04-connection-security.md` section 5.3).
@@ -200,6 +201,9 @@ pub struct Settings {
     pub max_join_code_lifetime_seconds: u32,
     /// How many unused join codes one member may hold; 0 for no limit.
     pub max_unused_join_codes_per_member: u32,
+    /// The picture of the server: one of the pictures the server holds,
+    /// with the bounds of a profile picture.
+    pub picture: Option<PictureHash>,
     /// The longest chat message in characters; 0 reads as the default of
     /// 4000, and the ceiling is 8000.
     pub max_message_chars: u32,
@@ -249,6 +253,7 @@ impl Settings {
             show_last_seen: false,
             max_join_code_lifetime_seconds: DEFAULT_MAX_JOIN_CODE_LIFETIME_SECONDS,
             max_unused_join_codes_per_member: DEFAULT_MAX_UNUSED_JOIN_CODES_PER_MEMBER,
+            picture: None,
             max_message_chars: 0,
             default_slow_mode_seconds: 0,
             message_retention_days: 0,

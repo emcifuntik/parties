@@ -34,8 +34,6 @@ pub struct PartyName {
 pub struct Keys {
     /// The keys that sign the user in.
     pub keys: Vec<KeyEntry>,
-    /// On this device only a hardware key signs in.
-    pub always_ask_hardware_key: bool,
 }
 
 impl Keys {
@@ -84,7 +82,6 @@ mod tests {
     fn the_last_key_cannot_be_removed() {
         let mut keys = Keys {
             keys: vec![key(1), key(2)],
-            always_ask_hardware_key: false,
         };
         assert!(!keys.remove(7), "an unknown key removes nothing");
         assert!(keys.remove(1));

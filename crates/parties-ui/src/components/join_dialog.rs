@@ -18,7 +18,6 @@
 //! refuses the code.
 
 use lurq::{
-    app::events::KeyboardEvent,
     components::{Column, Rect, Row, Spacer},
     core::ElementRef,
     layout::{Alignment, layout_kind::Justify},
@@ -157,9 +156,7 @@ fn field(
     role: TextRole,
     placeholder: &str,
     value: lurq::core::Signal<String>,
-    submit: &ShellModel,
 ) -> Row {
-    let submit = submit.clone();
     let mut field = surfaced!(
         Row::new()
             .id(id)
@@ -178,13 +175,7 @@ fn field(
         .placeholder(placeholder)
         .caret_color(tokens.accent)
         .selection_color(tokens.accent_line)
-        .flex(1.0)
-        .on_key_down(move |event: KeyboardEvent| {
-            if event.key == "Enter" {
-                event.prevent_default();
-                submit.dispatch(Command::ContinueJoin);
-            }
-        });
+        .flex(1.0);
     if let Some(input) = input {
         text_input = text_input.ref_element(input.clone());
     }
@@ -397,7 +388,6 @@ pub(crate) fn content(
             TextRole::CodeBody,
             PLACEHOLDER,
             model.join_code_dialog_signal(),
-            model,
         ))
         .child(Spacer::new().height(10.0))
         .child(holds(tokens, &dialog.holds));
@@ -422,7 +412,6 @@ pub(crate) fn content(
             TextRole::Body,
             "Your name",
             model.join_name_signal(),
-            model,
         ))
         .child(Spacer::new().height(18.0))
         .child(

@@ -49,7 +49,6 @@ fn changed() -> Settings {
     Settings {
         account: AccountSettings {
             display_name: "Sam".to_owned(),
-            hardware_key_only: true,
         },
         voice: VoiceSettings {
             input_device: Some("Microphone (USB Audio)".to_owned()),
@@ -88,6 +87,7 @@ fn changed() -> Settings {
             close_to_tray: false,
             language: Some("de".to_owned()),
             diagnostics_overlay: true,
+            recent_emoji: vec!["\u{1f525}".to_owned(), "\u{1f44d}\u{1f3fd}".to_owned()],
         },
         appearance: AppearanceSettings {
             light: Light::Moss,
@@ -103,11 +103,11 @@ fn changed() -> Settings {
 
 /// How many values each group has: one row each when none is the default.
 const ROWS: [(&str, i64); 7] = [
-    ("account", 2),
+    ("account", 1),
     ("voice", 12),
     ("video", 8),
     ("hotkeys", 7),
-    ("app", 11),
+    ("app", 12),
     ("appearance", 4),
     ("storage", 1),
 ];
@@ -127,7 +127,6 @@ fn the_defaults_are_the_documented_ones() {
     assert_eq!(settings, Settings::default());
 
     assert_eq!(settings.account.display_name, "");
-    assert!(!settings.account.hardware_key_only);
 
     let voice = &settings.voice;
     assert_eq!(voice.input_device, None);
@@ -168,6 +167,7 @@ fn the_defaults_are_the_documented_ones() {
     assert!(app.close_to_tray);
     assert_eq!(app.language, None);
     assert!(!app.diagnostics_overlay);
+    assert!(app.recent_emoji.is_empty());
 
     assert_eq!(settings.appearance.light, Light::Night);
     assert!(settings.appearance.backdrop_blur);
@@ -517,7 +517,6 @@ fn a_text_that_does_not_fit_is_refused_and_nothing_is_written() {
 
     let mut account = before.account.clone();
     account.display_name = "n".repeat(33);
-    account.hardware_key_only = false;
     refused(
         store.set_account_settings(&account),
         "display name",

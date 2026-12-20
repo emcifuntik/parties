@@ -1471,8 +1471,8 @@ impl Shared {
         }
     }
 
-    /// The profile pictures of the members the sessions mirror, as far as
-    /// the engine has them. Nothing here waits: a picture the engine does
+    /// The profile pictures of the members the sessions mirror and the
+    /// pictures of their parties, as far as the engine has them. Nothing here waits: a picture the engine does
     /// not hold yet is asked for, and the engine says when it arrived
     /// ([`Shared::picture_arrived`]).
     fn pictures<'a>(
@@ -1484,13 +1484,18 @@ impl Shared {
         let book = &mut *book;
         let mut wanted = BTreeSet::new();
         for (session, state) in sessions {
-            let members = state
-                .members
-                .values()
-                .map(|member| &**member)
-                .chain(core::iter::once(&*state.me));
-            for member in members {
-                let Some(hash) = PictureHash::from_slice(&member.picture_sha512) else {
+            // The picture of the party first: the bound on how many are
+            // shown is for the members.
+            let hashes = core::iter::once(&state.settings.picture_sha512).chain(
+                state
+                    .members
+                    .values()
+                    .map(|member| &**member)
+                    .chain(core::iter::once(&*state.me))
+                    .map(|member| &member.picture_sha512),
+            );
+            for hash in hashes {
+                let Some(hash) = PictureHash::from_slice(hash) else {
                     continue;
                 };
                 // Beyond the bound a member is drawn with their initials.
@@ -1517,7 +1522,7 @@ impl Shared {
                 }
             }
         }
-        // What no member has any more is not kept.
+        // What neither a member nor a party has any more is not kept.
         if book.ready.keys().any(|hash| !wanted.contains(hash)) {
             Arc::make_mut(&mut book.ready).retain(|hash, _| wanted.contains(hash));
         }
@@ -1775,9 +1780,9 @@ impl Shared {
                 add,
             } => {
                 let result = if add {
-                    session.add_reaction(message, emoji).await
+                    session.add_reaction(message, &emoji).await
                 } else {
-                    session.remove_reaction(message, emoji).await
+                    session.remove_reaction(message, &emoji).await
                 };
                 result
                     .err()
@@ -3259,6 +3264,29 @@ impl Shared {
                     self.reload_rows(model, false).await;
                 }
                 Some(Outcome::PictureSaved(saved))
+            }
+            Effect::SavePartyPicture { session, crop } => {
+                let handle = Self::handle(&engine, session)?;
+                // Decoding and encoding take a moment: off the runtime.
+                let cut = tokio::task::spawn_blocking(move || picture::cut(&crop))
+                    .await
+                    .ok()?;
+                let saved = match cut {
+                    Ok(bytes) => handle
+                        .set_server_picture(Bytes::from(bytes))
+                        .await
+                        .map_err(|error| text::picture_error_text(&error)),
+                    Err(text) => Err(text),
+                };
+                Some(Outcome::PartyPictureSaved(saved))
+            }
+            Effect::RemovePartyPicture { session } => {
+                let handle = Self::handle(&engine, session)?;
+                let removed = handle
+                    .remove_server_picture()
+                    .await
+                    .map_err(|error| text::picture_error_text(&error));
+                Some(Outcome::PartyPictureRemoved(removed))
             }
             Effect::RemovePicture => {
                 let removed = engine

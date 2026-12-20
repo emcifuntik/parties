@@ -207,55 +207,62 @@ fn card(
         MemberKey::Hardware => (Icon::ShieldCheck, tokens.accent),
         MemberKey::Software => (Icon::Key, tokens.text_muted),
     };
-    let mut content = rule(Tall::new().push(head, PICTURE), tokens, 13.0, 10.0)
-        .push(
-            fact(
-                tokens,
-                "Member since",
-                text(TextRole::Detail, tokens.text, &card.member_since),
-            ),
-            FACT,
-        )
-        .push(
-            fact(
-                tokens,
-                "Key",
-                Row::new()
-                    .spacing(8.0)
-                    .align_items(Alignment::Center)
-                    .child(icon(key_icon, 14.0, key_color))
-                    .child(text(TextRole::Detail, tokens.text, card.key.label())),
-            ),
-            FACT,
-        )
-        .push(
-            fact(
-                tokens,
-                "Fingerprint",
-                Row::new()
-                    .flex(1.0)
-                    .spacing(6.0)
-                    .align_items(Alignment::Center)
-                    .child(
-                        text(TextRole::Code, tokens.text, &card.fingerprint)
-                            .id("profile-card-fingerprint"),
-                    )
-                    .child(
-                        icon_button(
-                            Icon::Copy,
-                            12.0,
-                            tokens.text_muted,
-                            (22.0, 22.0),
-                            6.0,
-                            tokens.row_hover.fill,
+    let mut content = rule(Tall::new().push(head, PICTURE), tokens, 13.0, 10.0).push(
+        fact(
+            tokens,
+            "Member since",
+            text(TextRole::Detail, tokens.text, &card.member_since),
+        ),
+        FACT,
+    );
+    // What the party does not tell about a member is not drawn: neither a
+    // row without a value nor a button that would copy nothing. A party
+    // of this protocol tells nothing of a member's key and of how they
+    // joined.
+    if !card.fingerprint.is_empty() {
+        content = content
+            .push(
+                fact(
+                    tokens,
+                    "Key",
+                    Row::new()
+                        .spacing(8.0)
+                        .align_items(Alignment::Center)
+                        .child(icon(key_icon, 14.0, key_color))
+                        .child(text(TextRole::Detail, tokens.text, card.key.label())),
+                ),
+                FACT,
+            )
+            .push(
+                fact(
+                    tokens,
+                    "Fingerprint",
+                    Row::new()
+                        .flex(1.0)
+                        .spacing(6.0)
+                        .align_items(Alignment::Center)
+                        .child(
+                            text(TextRole::Code, tokens.text, &card.fingerprint)
+                                .id("profile-card-fingerprint"),
                         )
-                        .id("profile-card-copy")
-                        .on_click(model.command(Command::CopyMemberFingerprint)),
-                    ),
-            ),
-            FACT,
-        )
-        .push(
+                        .child(
+                            icon_button(
+                                Icon::Copy,
+                                12.0,
+                                tokens.text_muted,
+                                (22.0, 22.0),
+                                6.0,
+                                tokens.row_hover.fill,
+                            )
+                            .id("profile-card-copy")
+                            .on_click(model.command(Command::CopyMemberFingerprint)),
+                        ),
+                ),
+                FACT,
+            );
+    }
+    if !card.joined_with.is_empty() {
+        content = content.push(
             fact(
                 tokens,
                 "Joined with",
@@ -263,6 +270,7 @@ fn card(
             ),
             FACT,
         );
+    }
 
     if !card.is_self {
         let muted = card.muted_for_me;

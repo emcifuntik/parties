@@ -545,8 +545,6 @@ pub struct JoinCodes {
     pub filter: CodeFilter,
     /// The code that was just created. Its full text is shown this once.
     pub created: Option<NewJoinCode>,
-    /// How long a code lives when its creator does not pick: "7 days".
-    pub default_expiry: String,
     /// How many unused codes one member may hold: "5 codes".
     pub unused_per_member: String,
 }
@@ -884,8 +882,6 @@ pub struct ChannelSettings {
     /// The texts in the name and topic fields.
     pub name: String,
     pub topic: String,
-    /// "96 kbps". Voice rooms only.
-    pub bitrate: String,
     /// "No limit". Voice rooms only.
     pub user_limit: String,
     /// How many people are in the room right now.

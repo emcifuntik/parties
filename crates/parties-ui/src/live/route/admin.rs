@@ -8,6 +8,7 @@ use super::super::project::{
     OWNER_ROW, admin_channel, channel_row, overrides, role_draft, role_list, wire_color,
 };
 use super::super::source::{PartyData, SessionSource, Sources};
+use super::super::text;
 use super::super::view::ViewState;
 use super::{ask, confirm, copy, front, picks};
 use crate::commands::AdminCommand;
@@ -432,9 +433,21 @@ pub(super) fn route(
     };
     match command {
         AdminCommand::CommitPartyProfile => commit_profile(view, data, party, session),
-        // The flows these start (a new picture, the role preview) are not
-        // built.
-        AdminCommand::ChangePartyPicture | AdminCommand::ViewAsRole => Vec::new(),
+        // The shell chooses the file; the dialog that adjusts it opens once
+        // it was read, and what it keeps goes to this party.
+        AdminCommand::ChangePartyPicture => {
+            view.picture_for_party = true;
+            vec![Effect::ChoosePicture]
+        }
+        AdminCommand::RemovePartyPicture => {
+            if data.settings.picture_sha512.is_empty() {
+                Vec::new()
+            } else {
+                vec![Effect::RemovePartyPicture {
+                    session: session.key,
+                }]
+            }
+        }
         // The link of the code that was just created, as a picture.
         AdminCommand::ShowJoinQr => {
             if let Some(created) = &view.admin.created {
@@ -481,6 +494,11 @@ pub(super) fn route(
         }
         AdminCommand::MoveRole { up } => move_role(view, data, party, session, up),
         AdminCommand::CopyPartyAddress => copy(data.address.to_string(), "Address copied"),
+        // The fingerprint as the page shows it: what two people compare.
+        AdminCommand::CopyPartyKey => copy(
+            text::short_fingerprint(&data.server_key.fingerprint()),
+            "Key fingerprint copied",
+        ),
         AdminCommand::CopyNewJoinCode => new_code(view)
             .map(|code| copy(code.code.clone(), "Join code copied"))
             .unwrap_or_default(),

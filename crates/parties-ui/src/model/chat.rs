@@ -204,6 +204,10 @@ pub struct Message {
     pub edited: bool,
     pub pinned: bool,
     pub delivery: Delivery,
+    /// Why the party did not take it, in a sentence, while it is
+    /// [`Delivery::Failed`]: "You are sending too fast. Try again in 3
+    /// seconds." Empty otherwise.
+    pub failure: String,
     /// It mentions the user: by name, through a role, or as everyone. The
     /// list marks such a message.
     pub mentions_me: bool,
@@ -386,16 +390,17 @@ impl Upload {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reaction {
-    pub kind: ReactionKind,
+    /// The emoji it is: any one emoji.
+    pub emoji: String,
     pub count: u32,
     /// The user reacted with it.
     pub mine: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReactionKind {
-    ThumbsUp,
-    Fire,
+impl Reaction {
+    /// The two reactions the menu of a message offers without the picker.
+    pub const THUMBS_UP: &'static str = "\u{1f44d}";
+    pub const FIRE: &'static str = "\u{1f525}";
 }
 
 /// A line the party wrote itself, such as "Nadia joined with a join code

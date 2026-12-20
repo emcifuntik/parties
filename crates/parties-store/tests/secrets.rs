@@ -354,7 +354,6 @@ fn the_database_files_hold_no_secret() {
     store
         .set_account_settings(&AccountSettings {
             display_name: "Sam".to_owned(),
-            hardware_key_only: false,
         })
         .unwrap();
     store

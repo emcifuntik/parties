@@ -120,7 +120,7 @@ the picture once from each of the five, not once in all.
 |---|---|
 | Client, on disk | A setting: 256 MiB unless the user chose otherwise, 64 MiB to 4 GiB, least recently used first, one limit over the folders of all servers. The files of the images of chats are in the same cache and count against the same limit ([08](08-client-design.md) section 2) |
 | Client, decoded in memory | Part of the image budget in [08](08-client-design.md) section 9 |
-| Server, in its database | One row per distinct hash, at most 128 KiB; removed when no member refers to it |
+| Server, in its database | One row per distinct hash, at most 128 KiB; removed when neither a member nor the settings of the server (3.5) refer to it |
 
 ### 3.4 Rules
 
@@ -135,6 +135,34 @@ the picture once from each of the five, not once in all.
 
 The hash is public within a server. Like the identity key, it lets operators
 of two servers notice that two members use the same picture.
+
+### 3.5 The picture of a party
+
+A party has a picture of its own, by the same means and under the same
+rules as a member's.
+
+- **Who sets it.** A member who may change the party (`ManageServer`), on
+  the Overview page of its settings: "Change" opens the dialog that cuts a
+  file to a square, "Remove" goes back to the built-in icon. The client
+  sends the hash in `UpdateServerSettings`; the server asks for the bytes
+  when it does not hold them, and the picture is the party's once they
+  arrived and passed the checks of 3.4. The right is asked again at that
+  moment. The change is an entry of the audit log like any change of the
+  settings, with the start of the hash and no bytes.
+- **The bounds** are those of a profile picture: 256 by 256 pixels, JPEG or
+  PNG, at most 128 KiB. The server stores it in the same table, once per
+  hash, and drops it when neither the settings nor a member refer to it.
+- **Who sees it.** Every member: the hash is part of the settings every
+  member receives, and the bytes are fetched once with `FetchPicture` and
+  cached like a member's picture (3.3). The window draws it wherever it
+  draws the party: on its card on Home, on its item of the switcher in the
+  title bar, above the channels and in the settings of the party.
+- **Not without a session.** A client shows the picture of a party it is
+  signed in to. The card of a party it has not connected to in this run has
+  the built-in icon: the cache on disk is sealed with a key the server hands
+  out at sign-in (3.3), and the answer to a server query carries no picture.
+- **Apart from the members' pictures.** The setting that turns profile
+  pictures off does not take the party's picture away.
 
 ## 4. Renaming yourself
 
@@ -468,9 +496,12 @@ What follows, and where this is less than 6.1 promises:
   offers for the cross-platform attachment; besides USB and NFC keys that
   can be a phone. The structures the client is built against cannot narrow
   it further.
-- **The switch "Always ask for hardware key"** of the Keys page is kept and
-  has no effect: an identity on a hardware key asks at each start whatever
-  it says, and an identity elsewhere has no hardware key to ask.
+- **The switch "Always ask for hardware key"** of the Keys page is gone. It
+  could not mean what it said: an identity on a hardware key asks for the
+  key at each start whatever a setting says, since the key is derived from
+  it, and an identity elsewhere has no hardware key to ask for. The page
+  says in words when the key is asked for; a switch comes back when section
+  6.2 gives it something to switch.
 
 When 6.2 is built, a key made this way stays what it is, an Ed25519 key of
 the account; a credential that signs inside the security key is another key,

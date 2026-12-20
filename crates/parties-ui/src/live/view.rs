@@ -387,6 +387,9 @@ pub struct ViewState {
     pub cameras: Option<CameraList>,
     /// The picture being adjusted, while its dialog is open.
     pub crop: Option<PictureCrop>,
+    /// The file the shell was asked for is to be the picture of the party
+    /// in front, not the user's own.
+    pub picture_for_party: bool,
     /// The field whose list is open. What the list offers is the
     /// projection's to say.
     pub open_list: Option<ListField>,
@@ -687,6 +690,7 @@ impl ViewState {
             camera_preview: false,
             cameras: None,
             crop: None,
+            picture_for_party: false,
             open_list: None,
             chat_drawer: None,
             chat_search: String::new(),

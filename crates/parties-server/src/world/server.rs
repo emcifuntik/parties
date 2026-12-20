@@ -48,7 +48,10 @@ use crate::bounds::{
     MAX_JOIN_CODE_LIFETIME_SECONDS, MAX_JOIN_CODE_ROLES, MAX_JOIN_CODES, MAX_NEW_MEMBER_PERIOD_MS,
     MAX_RETENTION_DAYS, MAX_SLOW_MODE_SECONDS, MIN_JOIN_CODE_LIFETIME_SECONDS,
 };
-use crate::model::{ChannelKind, JoinCodeRecord, JoinCodeStatus, OwnerCode, limits_to_json};
+use crate::model::{
+    ChannelKind, JoinCodeRecord, JoinCodeStatus, OwnerCode, PictureHash, PictureInfo,
+    limits_to_json,
+};
 use crate::outcome::Outcome;
 use crate::routing::TrackKind;
 use crate::settings::{
@@ -118,7 +121,10 @@ impl World {
             let settings = self.settings_for(auth.session());
             return Err(
                 Reject::conflict("the settings changed in the meantime").with_payload(Some(
-                    Payload::UpdateServerSettings(v2::UpdateServerSettingsResult { settings }),
+                    Payload::UpdateServerSettings(v2::UpdateServerSettingsResult {
+                        settings,
+                        picture_wanted: false,
+                    }),
                 )),
             );
         }
@@ -221,6 +227,29 @@ impl World {
         if let Some(value) = request.max_unused_join_codes_per_member {
             next.max_unused_join_codes_per_member = value;
         }
+        // The picture: a hash the server holds becomes the picture at
+        // once. For one it does not hold the session is asked for the
+        // bytes, and the picture changes when they arrive
+        // (`World::picture_stored`).
+        let mut wanted = None;
+        if let Some(bytes) = &request.picture_sha512 {
+            if bytes.is_empty() {
+                next.picture = None;
+            } else {
+                let hash = PictureHash::from_slice(bytes)
+                    .ok_or_else(|| Reject::invalid("picture_sha512: not 64 bytes"))?;
+                if self.d.pictures.contains_key(&hash) {
+                    next.picture = Some(hash);
+                } else {
+                    wanted = Some(hash);
+                }
+            }
+            // What an earlier request asked for is no longer wanted.
+            if let Some(session) = self.sessions.get_mut(&auth.session()) {
+                session.wanted_server_picture = wanted;
+            }
+        }
+        let picture_wanted = wanted.is_some();
         if let Some(value) = request.max_message_chars {
             if value > MAX_MESSAGE_CHARS_CEILING {
                 return Err(Reject::invalid("max_message_chars: more than 8000"));
@@ -262,7 +291,7 @@ impl World {
             ));
         }
         if next == current {
-            return Ok(Reply::Settings);
+            return Ok(Reply::Settings { picture_wanted });
         }
         next.revision += 1;
         record_settings(&mut changes, &current, &next);
@@ -273,10 +302,17 @@ impl World {
             changes,
             reason,
         );
+        let dropped = self.picture_left_by_server(&current, &next);
         self.persist(|tx| {
             tx.put_settings(&next)?;
+            if let Some(hash) = &dropped {
+                tx.delete_picture(hash)?;
+            }
             tx.audit(&entry)
         })?;
+        if let Some(hash) = dropped {
+            self.d.pictures.remove(&hash);
+        }
 
         let resolution_changed =
             next.new_members != current.new_members || next.limit_caps != current.limit_caps;
@@ -304,7 +340,72 @@ impl World {
         if routing_changed {
             self.routing_dirty = true;
         }
-        Ok(Reply::Settings)
+        Ok(Reply::Settings { picture_wanted })
+    }
+
+    /// The picture the server no longer needs to hold once `next` replaced
+    /// `current`: the old picture of the server, when it changed and no
+    /// member has the same one.
+    fn picture_left_by_server(&self, current: &Settings, next: &Settings) -> Option<PictureHash> {
+        current
+            .picture
+            .filter(|old| next.picture != Some(*old))
+            .filter(|old| {
+                !self
+                    .d
+                    .members
+                    .values()
+                    .any(|member| member.picture.as_ref() == Some(old))
+            })
+    }
+
+    /// The bytes of the picture a member named for the server arrived
+    /// ([`World::picture_stored`]): it becomes the picture of the server,
+    /// the change is written to the audit log in the member's name, and
+    /// everyone is told. `new` is the picture when the server did not hold
+    /// it yet.
+    pub(super) fn set_server_picture(
+        &mut self,
+        user: UserId,
+        hash: PictureHash,
+        new: Option<(PictureInfo, &[u8])>,
+    ) -> Result<(), Reject> {
+        let current = self.d.settings.clone();
+        let mut next = current.clone();
+        next.picture = Some(hash);
+        if next == current {
+            return Ok(());
+        }
+        next.revision += 1;
+        let mut changes = AuditChanges::new();
+        record_settings(&mut changes, &current, &next);
+        let entry = self.audit_entry(
+            Some(user),
+            AuditAction::ServerUpdated,
+            AuditTarget::Server,
+            changes,
+            "",
+        );
+        let dropped = self.picture_left_by_server(&current, &next);
+        self.persist(|tx| {
+            if let Some((info, data)) = &new {
+                tx.put_picture(&hash, info, data)?;
+            }
+            tx.put_settings(&next)?;
+            if let Some(old) = &dropped {
+                tx.delete_picture(old)?;
+            }
+            tx.audit(&entry)
+        })?;
+        if let Some((info, _)) = new {
+            self.d.pictures.insert(hash, info);
+        }
+        if let Some(old) = dropped {
+            self.d.pictures.remove(&old);
+        }
+        self.d.settings = next;
+        self.emit_settings();
+        Ok(())
     }
 
     /// `CreateJoinCode`: a code that admits new identities, single-use
@@ -795,6 +896,16 @@ fn record_settings(changes: &mut AuditChanges, before: &Settings, after: &Settin
         &before.pictures_enabled,
         &after.pictures_enabled,
     );
+    // A picture is named by the start of its hash; the log holds no bytes.
+    let picture = |picture: Option<PictureHash>| {
+        picture.map_or_else(String::new, |hash| {
+            hash.as_bytes()[..8]
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect()
+        })
+    };
+    changes.change("picture", &picture(before.picture), &picture(after.picture));
     changes.change(
         "show_last_seen",
         &before.show_last_seen,

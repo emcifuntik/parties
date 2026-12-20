@@ -1646,8 +1646,8 @@ fn a_setting_is_written_and_shown_at_once() {
         (Command::SetShowChatImages(false), |settings| {
             !settings.appearance.show_chat_images
         }),
-        (Command::SetAlwaysAskHardwareKey(true), |settings| {
-            settings.account.hardware_key_only
+        (Command::EmojiUsed("\u{1f525}".to_owned()), |settings| {
+            settings.app.recent_emoji == ["\u{1f525}"]
         }),
     ] {
         let effects = go(&mut view, &sources, command.clone());
@@ -3082,8 +3082,6 @@ fn commands_without_a_source_change_nothing() {
         // listed them.
         Command::OpenList(ListField::Camera),
         // The lists that have no source do not open.
-        Command::OpenList(ListField::ChannelBitrate),
-        Command::OpenList(ListField::CodeDefaultExpiry),
         Command::OpenList(ListField::PickerAudioScope),
         // Neither do the lists of a dialog that is not open.
         Command::OpenList(ListField::PickerResolution),
@@ -3092,8 +3090,6 @@ fn commands_without_a_source_change_nothing() {
         Command::OpenList(ListField::NewRoomUserLimit),
         Command::OpenList(ListField::NewCodeRole),
         Command::OpenList(ListField::PromptCodeExpires),
-        Command::Admin(AdminCommand::ChangePartyPicture),
-        Command::Admin(AdminCommand::ViewAsRole),
         // There is no code whose link could be shown.
         Command::Admin(AdminCommand::ShowJoinQr),
     ] {

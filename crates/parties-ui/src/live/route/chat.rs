@@ -59,8 +59,9 @@ use parties_proto::v2;
 use super::super::effect::{ChatAsk, ChatCall, ChatDone, ChatKey, Draft, Effect, WantedPreview};
 use super::super::limits::{MAX_PICKED_MENTIONS, MAX_REVEALED_IMAGES};
 use super::super::project::{
-    EVERYONE_TEXT, ImagePolicy, chat_permissions, composed, download_of, emoji_of, mention_rows,
+    EVERYONE_TEXT, ImagePolicy, chat_permissions, composed, download_of, mention_rows,
     preview_candidate, preview_files, reply_draft, selected_channel, shown_reactions, shown_text,
+    why_not_sent,
 };
 use super::super::source::{ChatData, PartyData, SessionSource, Sources};
 use super::super::text;
@@ -69,7 +70,7 @@ use super::{confirm, copy, front};
 use crate::commands::Command;
 use crate::model::{
     CenterView, Chat, ConfirmAction, MentionPicker, MentionQuery, MentionTarget, MessageId,
-    PartyId, ReactionKind, RoleId, UserId, View,
+    PartyId, RoleId, UserId, View,
 };
 
 /// The chat the window shows: the text channel selected in the party in
@@ -219,7 +220,7 @@ pub fn chat_changed(view: &mut ViewState, before: &[SessionSource], after: &Sour
                 view.failed(
                     format!(
                         "Your message was not sent. {}",
-                        text::chat_error_text(error)
+                        why_not_sent(&session.data, chat.channel_id, error, now_ms)
                     ),
                     now_ms,
                 );
@@ -529,16 +530,19 @@ fn send(view: &mut ViewState, chat: ChatKey, data: &PartyData, window: &ChatData
     )]
 }
 
-/// The user's reaction of a kind on a message: added, or taken back when
-/// it is there.
-fn react(chat: ChatKey, window: &ChatData, message: u64, kind: ReactionKind) -> Vec<Effect> {
+/// The user's reaction with an emoji on a message: added, or taken back
+/// when it is there. What a party would not take for an emoji is not
+/// asked of it.
+fn react(chat: ChatKey, window: &ChatData, message: u64, emoji: &str) -> Vec<Effect> {
+    if parties_proto::text::reaction_emoji(emoji).is_err() {
+        return Vec::new();
+    }
     let Some(row) = window
         .message(message)
         .filter(|row| row.key.server_id().is_some())
     else {
         return Vec::new();
     };
-    let emoji = emoji_of(kind);
     let mine = row
         .reactions
         .iter()
@@ -547,7 +551,7 @@ fn react(chat: ChatKey, window: &ChatData, message: u64, kind: ReactionKind) -> 
         chat,
         ChatCall::React {
             message,
-            emoji,
+            emoji: emoji.to_owned(),
             add: !mine,
         },
     )]
@@ -702,10 +706,10 @@ pub(super) fn route(
         },
         Command::React {
             message: MessageId(message),
-            kind,
+            emoji,
         } => {
             view.message_menu = None;
-            react(chat, window, message, kind)
+            react(chat, window, message, &emoji)
         }
         // The place is the one among the reactions the window draws.
         Command::ToggleReaction {
@@ -714,7 +718,7 @@ pub(super) fn route(
         } => window
             .message(message)
             .and_then(|row| shown_reactions(row).nth(index))
-            .map(|(kind, _)| react(chat, window, message, kind))
+            .map(|reaction| react(chat, window, message, &reaction.emoji))
             .unwrap_or_default(),
         Command::TogglePin(MessageId(message)) => {
             view.message_menu = None;
@@ -918,13 +922,15 @@ pub(super) fn settle(
             reply_to,
             error,
         } => {
-            view.failed(
-                format!(
-                    "Your message was not sent. {}",
-                    text::chat_error_text(&error)
-                ),
-                now_ms,
-            );
+            let why = sources
+                .sessions
+                .iter()
+                .find(|session| session.key == chat.session)
+                .map_or_else(
+                    || text::chat_error_text(&error),
+                    |session| why_not_sent(&session.data, chat.channel, &error, now_ms),
+                );
+            view.failed(format!("Your message was not sent. {why}"), now_ms);
             // What was written is not lost: it goes back to the composer,
             // unless the user has written something else meanwhile.
             if idle {

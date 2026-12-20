@@ -113,8 +113,8 @@ are shown disabled with the reason.
 
 | Section | Notes |
 |---|---|
-| Overview | Includes the server's six-word identity for out-of-band verification, and its address as a copyable join link |
-| Roles | Ordered list with drag-to-reorder. The editor groups permissions as in [05](05-permissions-and-roles.md) section 3 with a one-line explanation each. Bits the actor does not hold are locked (rule H4). "View server as this role" previews the channel list and controls using `parties-perm` locally |
+| Overview | Includes the server's picture ([13](13-profiles-access-and-hardware-keys.md) section 3.5), its six-word identity for out-of-band verification, and its address as a copyable join link |
+| Roles | Ordered list with drag-to-reorder. The editor groups permissions as in [05](05-permissions-and-roles.md) section 3 with a one-line explanation each. Bits the actor does not hold are locked (rule H4). "View server as this role" previews the channel list and controls using `parties-perm` locally (not built: the window draws no such control until it is) |
 | Members | Search, filter by role, bulk role assignment. A member's page shows roles, moderation state and recent audit entries about them |
 | Channels | Tree editor. The permission tab shows one row per role or member overwrite with three-state toggles (inherit, allow, deny) and a computed "effective for…" checker: pick a member, see the result and which rule decided it |
 | Join codes | Table with label, creator, status and expiry; creating one shows the code once, with a link and a QR code |

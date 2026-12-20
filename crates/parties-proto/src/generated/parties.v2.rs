@@ -674,6 +674,12 @@ pub struct ServerSettings {
     /// How many unused join codes one member may hold; 0 for no limit.
     #[prost(uint32, tag = "20")]
     pub max_unused_join_codes_per_member: u32,
+    /// SHA-512 of the picture of the server; empty for no picture. The bytes
+    /// are fetched with `FetchPicture`, like the picture of a member, and
+    /// have the bounds of one
+    /// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 3).
+    #[prost(bytes = "bytes", tag = "21")]
+    pub picture_sha512: ::prost::bytes::Bytes,
     /// The longest chat message in characters. 0 reads as the default of 4000;
     /// the ceiling is 8000 (section 9).
     #[prost(uint32, tag = "32")]
@@ -1318,6 +1324,12 @@ pub struct UpdateServerSettings {
     pub max_join_code_lifetime_seconds: ::core::option::Option<u32>,
     #[prost(uint32, optional, tag = "20")]
     pub max_unused_join_codes_per_member: ::core::option::Option<u32>,
+    /// SHA-512 of the new picture of the server; empty removes the picture.
+    /// A server that does not hold the picture with this hash changes nothing
+    /// yet and answers with `picture_wanted`: the picture becomes the
+    /// server's when its bytes arrive.
+    #[prost(bytes = "bytes", optional, tag = "21")]
+    pub picture_sha512: ::core::option::Option<::prost::bytes::Bytes>,
     #[prost(uint32, optional, tag = "32")]
     pub max_message_chars: ::core::option::Option<u32>,
     #[prost(uint32, optional, tag = "33")]
@@ -1336,6 +1348,11 @@ pub struct UpdateServerSettings {
 pub struct UpdateServerSettingsResult {
     #[prost(message, optional, tag = "1")]
     pub settings: ::core::option::Option<ServerSettings>,
+    /// The server does not hold the picture with the new hash and asks for its
+    /// bytes on a picture upload stream. The settings carry the new hash once
+    /// the picture arrived, and `ServerUpdated` says so.
+    #[prost(bool, tag = "2")]
+    pub picture_wanted: bool,
 }
 /// The runtime settings changed, or the server got its owner.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -3556,8 +3573,9 @@ pub mod download_reply {
 /// asked for the picture with `picture_wanted`; the bytes follow at once.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct PictureUploadHeader {
-    /// SHA-512 of the picture: the hash the client put in `Authenticate` or
-    /// in `UpdateProfile`.
+    /// SHA-512 of the picture: the hash the client put in `Authenticate`, in
+    /// `UpdateProfile` or in `UpdateServerSettings`. The server knows from the
+    /// hash which of the pictures it asked this session for the bytes are.
     #[prost(bytes = "bytes", tag = "1")]
     pub sha512: ::prost::bytes::Bytes,
     #[prost(enumeration = "PictureFormat", tag = "2")]

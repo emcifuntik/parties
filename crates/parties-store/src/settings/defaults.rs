@@ -16,11 +16,6 @@
 
 use super::{CameraResolution, CodecChoice, FrameRate, InputMode, Light, ShareScale};
 
-// --- Profile and Keys ---
-
-/// Any key of the identity signs in, not only a hardware key.
-pub const HARDWARE_KEY_ONLY: bool = false;
-
 // --- Voice and audio ---
 
 /// Voice activity, as in 1.x.

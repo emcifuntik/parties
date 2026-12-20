@@ -606,6 +606,7 @@ impl World {
                 tracks: Default::default(),
                 subscriptions: Default::default(),
                 wanted_picture: wanted,
+                wanted_server_picture: None,
                 local,
                 view,
             },

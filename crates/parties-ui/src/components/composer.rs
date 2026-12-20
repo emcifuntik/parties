@@ -19,6 +19,27 @@
 //!
 //! The list is a panel of the composer and not a lurq popup: its rows show
 //! pictures, and the text field has to keep the keyboard.
+//!
+//! # The keyboard
+//!
+//! Enter sends, Shift+Enter starts a new line: the field grows with its
+//! lines up to [`MAX_LINES`] and scrolls beyond. The keys are the
+//! composer's only while the keyboard is in its field: the toolkit gives
+//! a key to every handler of the window. Escape is not handled here at
+//! all: the root of the window has the one handler for it, which leaves
+//! the list of names, an edit or an answer in that order (`model::layer`).
+//!
+//! Wherever the user goes on typing, the caret is in the field: when the
+//! chat comes on show, and whenever the view model sends the keyboard
+//! here ([`ShellModel::composer_focus`]): after a message is sent, after
+//! "Reply" and "Edit", after a name or an emoji is picked, after a file
+//! is attached, in another channel, when a dialog closes. Never while a
+//! dialog is open: the keyboard is the dialog's then.
+//!
+//! The text field is the view model's ([`ShellModel::composer_input`]),
+//! so that the emoji picker can put an emoji where the caret is.
+
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use lurq::{
     app::{
@@ -47,13 +68,15 @@ use crate::{
     theme::{
         Animated, TextRole, Tokens,
         tokens::RADIUS_CHIP,
-        typography::{text, text_input},
+        typography::{text, text_area},
     },
     view_model::{ComposerMode, ShellModel},
 };
 
-/// Height of the composer field.
+/// Height of the composer field while its text is one line.
 const FIELD: f32 = 48.0;
+/// The lines of text the field grows to before it scrolls.
+const MAX_LINES: usize = 6;
 /// Side of a button inside the field.
 const BUTTON: f32 = 32.0;
 /// The bar above the field that says what the composer answers or edits.
@@ -82,8 +105,11 @@ const MENTIONS_GAP: f32 = 4.0;
 
 pub(crate) struct Composer {
     /// The text field: where its caret is, and the way to put it behind a
-    /// mention that was taken from the list.
+    /// mention that was taken from the list. The view model's.
     input: TextInputController,
+    /// How often the keyboard had been sent to the composer when it last
+    /// took it; `u64::MAX` before its first render, which takes it.
+    focus_seen: AtomicU64,
 }
 
 /// Tells the owner of the state which mention is being written at `caret`
@@ -151,15 +177,24 @@ fn pick_mention(model: &ShellModel, input: &TextInputController, place: Option<u
 impl Component for Composer {
     type Props = ShellModel;
 
-    fn create(_ctx: &mut Ctx) -> Self {
+    fn create(ctx: &mut Ctx) -> Self {
         Self {
-            input: TextInputController::new(),
+            input: ctx.props::<ShellModel>().composer_input(),
+            focus_seen: AtomicU64::new(u64::MAX),
         }
     }
 
     fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
         let tokens = tokens(ctx);
         let model = ctx.props::<ShellModel>().clone();
+
+        // The keyboard comes here when the chat comes on show and when it
+        // is sent here, unless a dialog has it: then it comes when the
+        // dialog has closed.
+        let asked = model.composer_focus();
+        if !model.dialog_open() && self.focus_seen.swap(asked, Ordering::Relaxed) != asked {
+            self.input.focus(ctx);
+        }
 
         let side_button = |glyph: Icon| {
             icon_button(
@@ -188,14 +223,15 @@ impl Component for Composer {
             self.input.clone(),
             self.input.clone(),
         );
-        let editing = mode == ComposerMode::Editing;
-        let draft = text_input(
+        let emoji = model.clone();
+        let draft = text_area(
             TextRole::Body,
             tokens.text,
             tokens.text_muted,
             model.draft_signal(),
         )
         .id("composer-input")
+        .rows(1, MAX_LINES)
         .controller(self.input.clone())
         .placeholder("Write a message")
         .caret_color(tokens.accent)
@@ -228,7 +264,12 @@ impl Component for Composer {
             }
         })
         .on_key_down(move |event: KeyboardEvent| {
+            // A key typed somewhere else is not the composer's.
+            if !key_input.element_ref().focus_signal().get_untracked() {
+                return;
+            }
             // While the list of names shows, these keys are the list's.
+            // Escape closes it by the rule of the layers.
             let listed = keys
                 .mention_now()
                 .is_some_and(|picker| !picker.rows.is_empty());
@@ -246,10 +287,6 @@ impl Component for Composer {
                         pick_mention(&keys, &key_input, None);
                         true
                     }
-                    "Escape" => {
-                        keys.dispatch(Command::CloseMentions);
-                        true
-                    }
                     _ => false,
                 };
                 if taken {
@@ -257,17 +294,11 @@ impl Component for Composer {
                     return;
                 }
             }
-            if event.key == "Enter" && !event.shift {
+            // Enter sends. With Shift it is the field's: a new line. The
+            // Enter that ends an input method's composition is neither.
+            if event.key == "Enter" && !event.shift && !event.composing {
                 event.prevent_default();
                 keys.dispatch(Command::SendDraft);
-            } else if event.key == "Escape" {
-                // Out of an edit or an answer; the plain composer has
-                // nothing to leave.
-                keys.dispatch(if editing {
-                    Command::CancelEdit
-                } else {
-                    Command::CancelReply
-                });
             }
         });
 
@@ -276,7 +307,9 @@ impl Component for Composer {
             Row::new()
                 .id("composer")
                 .width(FILL)
-                .height(FIELD)
+                // One line high, and higher with every line of the text.
+                .min_height(FIELD)
+                .padding_vertical((FIELD - BUTTON) / 2.0)
                 .padding_horizontal(8.0)
                 .spacing(6.0)
                 .align_items(Alignment::Center),
@@ -288,7 +321,18 @@ impl Component for Composer {
                 .on_click(attach.command(Command::AttachFile)),
         )
         .child(Row::new().flex(1.0).padding_left(2.0).child(draft))
-        .child(side_button(Icon::Emoji).id("composer-emoji"))
+        .child(
+            side_button(Icon::Emoji)
+                .id("composer-emoji")
+                .ref_element(model.emoji_anchor())
+                // A press here leaves the caret where it is: the emoji
+                // goes there.
+                .focusable(false)
+                .on_click(move |event: MouseEvent| {
+                    event.stop_propagation();
+                    emoji.toggle_emoji_picker();
+                }),
+        )
         .child(
             Row::new()
                 .id("composer-send")

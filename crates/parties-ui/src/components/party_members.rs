@@ -59,16 +59,26 @@ pub(crate) fn page(
 ) -> Stack {
     let members = &admin.members;
     let visible = members.visible();
+    // What the party does not tell is not drawn: a party that says nothing
+    // of its members' keys has no column for them.
+    let keys = keys_known(members);
 
     let mut table = Tall::new()
         .push(toolbar(tokens, model, admin), TOOLBAR)
         .gap(26.0)
-        .push(header(tokens), 16.0)
+        .push(header(tokens, keys), 16.0)
         .gap(9.0);
     for row in &visible {
         let open = members.menu == Some(row.user);
         table = table.push(
-            member_row(tokens, model, &admin.roles, row, open.then_some(anchor)),
+            member_row(
+                tokens,
+                model,
+                &admin.roles,
+                row,
+                open.then_some(anchor),
+                keys,
+            ),
             ROW,
         );
     }
@@ -123,6 +133,11 @@ pub(crate) fn page(
         .height(PADDING * 2.0 + height)
 }
 
+/// Whether the party told the key of any member the page has loaded.
+fn keys_known(members: &PartyMembers) -> bool {
+    members.rows.iter().any(|row| !row.fingerprint.is_empty())
+}
+
 fn toolbar(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Row {
     let members = &admin.members;
     let search = surfaced!(
@@ -144,7 +159,11 @@ fn toolbar(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Row {
             model.admin_texts().member_search.clone(),
         )
         .id("members-search-input")
-        .placeholder("Search by name or fingerprint")
+        .placeholder(if keys_known(members) {
+            "Search by name or fingerprint"
+        } else {
+            "Search by name"
+        })
         .caret_color(tokens.accent)
         .selection_color(tokens.accent_line)
         .flex(1.0),
@@ -226,18 +245,25 @@ fn toolbar(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Row {
     )
 }
 
-fn header(tokens: &Tokens) -> Row {
+fn header(tokens: &Tokens, keys: bool) -> Row {
     let head = |title: &str| text(TextRole::Control, tokens.text_muted, title);
-    Row::new()
+    let mut row = Row::new()
         .width(FILL)
         .height(16.0)
         .align_items(Alignment::Center)
         .child(Row::new().flex(MEMBER_FLEX).child(head("Member")))
         .child(Row::new().width(ROLE_WIDTH).child(head("Role")))
         .child(Row::new().flex(JOINED_FLEX).child(head("Joined")))
-        .child(Row::new().width(SEEN_WIDTH).child(head("Last seen")))
-        .child(Row::new().width(KEY_WIDTH).child(head("Key")))
-        .child(Spacer::new().width(MORE))
+        .child(Row::new().width(SEEN_WIDTH).child(head("Last seen")));
+    if keys {
+        row = row.child(
+            Row::new()
+                .id("members-head-key")
+                .width(KEY_WIDTH)
+                .child(head("Key")),
+        );
+    }
+    row.child(Spacer::new().width(MORE))
 }
 
 /// One member. `anchor` is given to the row whose menu is open.
@@ -247,6 +273,7 @@ fn member_row(
     roles: &Roles,
     row: &MemberRow,
     anchor: Option<&ElementRef>,
+    keys: bool,
 ) -> Column {
     let offline = row.presence == Presence::Offline;
     let (name_color, text_color): (Color, Color) = if offline {
@@ -314,38 +341,38 @@ fn member_row(
         Spacer::new().width(MORE).height(MORE).into()
     };
 
+    let mut cells = Row::new()
+        .id(format!("member-row-{id}"))
+        .width(FILL)
+        .flex(1.0)
+        .align_items(Alignment::Center)
+        .child(who)
+        .child(Row::new().width(ROLE_WIDTH).child(role))
+        .child(
+            Row::new()
+                .flex(JOINED_FLEX)
+                .child(text(TextRole::Detail, text_color, &row.joined)),
+        )
+        .child(Row::new().width(SEEN_WIDTH).child(text(
+            TextRole::Detail,
+            text_color,
+            &row.last_seen,
+        )));
+    if keys {
+        cells = cells.child(
+            Row::new()
+                .width(KEY_WIDTH)
+                .spacing(9.0)
+                .align_items(Alignment::Center)
+                .child(icon(key_icon, 14.0, key_color))
+                .child(text(TextRole::Detail, text_color, row.key.label())),
+        );
+    }
     Column::new()
         .width(FILL)
         .height(ROW)
         .child(Rect::new(FILL, 1.0).background(tokens.hairline))
-        .child(
-            Row::new()
-                .id(format!("member-row-{id}"))
-                .width(FILL)
-                .flex(1.0)
-                .align_items(Alignment::Center)
-                .child(who)
-                .child(Row::new().width(ROLE_WIDTH).child(role))
-                .child(Row::new().flex(JOINED_FLEX).child(text(
-                    TextRole::Detail,
-                    text_color,
-                    &row.joined,
-                )))
-                .child(Row::new().width(SEEN_WIDTH).child(text(
-                    TextRole::Detail,
-                    text_color,
-                    &row.last_seen,
-                )))
-                .child(
-                    Row::new()
-                        .width(KEY_WIDTH)
-                        .spacing(9.0)
-                        .align_items(Alignment::Center)
-                        .child(icon(key_icon, 14.0, key_color))
-                        .child(text(TextRole::Detail, text_color, row.key.label())),
-                )
-                .child(more),
-        )
+        .child(cells.child(more))
 }
 
 fn footer(tokens: &Tokens, model: &ShellModel, members: &PartyMembers, visible: usize) -> Row {

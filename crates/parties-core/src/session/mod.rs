@@ -114,6 +114,12 @@ pub(crate) enum Command {
         picture: Option<OwnPicture>,
         reply: PictureReply,
     },
+    /// Name a new picture for the server, or none: a request of whoever
+    /// may change the server.
+    ServerPicture {
+        picture: Option<OwnPicture>,
+        reply: PictureReply,
+    },
 }
 
 /// The channel binding of the connection a session is on, for as long as
@@ -857,6 +863,79 @@ impl SessionHandle {
             }));
             InlineLookup::Pending
         })
+    }
+
+    /// The picture of the server, as its settings name it: the bytes when
+    /// the engine holds them, otherwise "not yet", and then a fetch is
+    /// under way and [`Change::Picture`](crate::Change::Picture) says when
+    /// to ask again. Never waits. It is read from the session and from
+    /// nowhere else: a party the client is not signed in to shows none
+    /// (`crate::cache`).
+    #[must_use]
+    pub fn server_picture(&self) -> PictureLookup {
+        let hash = PictureHash::from_slice(&self.state().settings.picture_sha512);
+        hash.map_or(PictureLookup::None, |hash| self.picture(hash))
+    }
+
+    /// Makes a file the picture of the server: a request of a member who
+    /// may change the server (`ManageServer`). The file comes cropped and
+    /// encoded like a profile picture: 256 by 256 pixels, JPEG or PNG, at
+    /// most 128 KiB. The engine checks exactly that, and decodes nothing.
+    ///
+    /// The server is told the hash, and sent the bytes when it asks for
+    /// them. The settings of the session carry the new hash once the
+    /// server took the picture; every member is told then.
+    ///
+    /// # Errors
+    ///
+    /// A [`PictureError`](crate::pictures::PictureError) for a file that
+    /// is not a picture as above (nothing was sent then), for a refusal of
+    /// the server and for a session that is not connected.
+    pub async fn set_server_picture(
+        &self,
+        bytes: parties_proto::bytes::Bytes,
+    ) -> Result<(), crate::pictures::PictureError> {
+        let format = crate::pictures::check_own(&bytes)?;
+        let hash = PictureHash::of(&bytes);
+        // Shown from memory at once, without a fetch of what was just
+        // sent.
+        self.pictures.with(|cache| {
+            cache.insert(
+                hash,
+                crate::pictures::Picture {
+                    format,
+                    bytes: bytes.clone(),
+                },
+            );
+        });
+        self.server_picture_request(Some(OwnPicture {
+            hash,
+            format,
+            bytes,
+        }))
+        .await
+    }
+
+    /// Goes back to a server without a picture: a request of a member who
+    /// may change the server.
+    ///
+    /// # Errors
+    ///
+    /// As [`SessionHandle::set_server_picture`], but for the file.
+    pub async fn remove_server_picture(&self) -> Result<(), crate::pictures::PictureError> {
+        self.server_picture_request(None).await
+    }
+
+    async fn server_picture_request(
+        &self,
+        picture: Option<OwnPicture>,
+    ) -> Result<(), crate::pictures::PictureError> {
+        let (reply, answer) = oneshot::channel();
+        self.commands
+            .send(Command::ServerPicture { picture, reply })
+            .await
+            .map_err(|_| RequestError::NoSuchSession)?;
+        answer.await.map_err(|_| RequestError::Disconnected)?
     }
 
     /// Tells the server about the user's new picture, or that there is

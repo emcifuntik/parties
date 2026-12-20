@@ -3,7 +3,7 @@
 //! phrase" for a key that was just made on this device.
 
 use lurq::{
-    app::{component::Component, ctx::Ctx, events::KeyboardEvent},
+    app::{component::Component, ctx::Ctx},
     components::{Column, Row, Spacer, Stack},
     layout::{Alignment, layout_kind::Justify},
     node::{CursorIcon, Element, color::Color, padding::Padding},
@@ -11,6 +11,7 @@ use lurq::{
 
 use super::{
     avatar::{AvatarLook, avatar},
+    enter_does,
     icon::{Icon, icon},
     party_settings::{BUTTON, Tall, plain_button, primary_button},
     settings_voice::{field_label, radio_mark},
@@ -368,7 +369,7 @@ fn create_card(tokens: &Tokens, model: &ShellModel, create: &CreateIdentity) -> 
             .align_items(Alignment::Center),
         tokens.field
     )
-    .child(
+    .child(enter_does(
         text_input(
             TextRole::Body,
             tokens.text,
@@ -379,14 +380,9 @@ fn create_card(tokens: &Tokens, model: &ShellModel, create: &CreateIdentity) -> 
         .placeholder("How people will see you")
         .caret_color(tokens.accent)
         .selection_color(tokens.accent_line)
-        .flex(1.0)
-        .on_key_down(move |event: KeyboardEvent| {
-            if event.key == "Enter" {
-                event.prevent_default();
-                submit.dispatch(Command::CreateIdentity);
-            }
-        }),
-    );
+        .flex(1.0),
+        move || submit.dispatch(Command::CreateIdentity),
+    ));
 
     let mut content = Tall::new()
         .push(
@@ -598,7 +594,7 @@ fn phrase_entry(tokens: &Tokens, model: &ShellModel, restore: &RestoreIdentity) 
                 .width(FILL)
                 .height(WORDS_HEIGHT)
                 .child(word_grid(tokens, &words, Some(restore.active_box())))
-                .child(
+                .child(enter_does(
                     text_input(
                         TextRole::CodeBody,
                         TRANSPARENT,
@@ -609,14 +605,9 @@ fn phrase_entry(tokens: &Tokens, model: &ShellModel, restore: &RestoreIdentity) 
                     .caret_color(TRANSPARENT)
                     .selection_color(TRANSPARENT)
                     .absolute(0.0, 0.0, FILL, WORDS_HEIGHT)
-                    .cursor(CursorIcon::Text)
-                    .on_key_down(move |event: KeyboardEvent| {
-                        if event.key == "Enter" {
-                            event.prevent_default();
-                            submit.dispatch(Command::RestoreIdentity);
-                        }
-                    }),
-                ),
+                    .cursor(CursorIcon::Text),
+                    move || submit.dispatch(Command::RestoreIdentity),
+                )),
         )
         .child(Spacer::new().height(11.0))
         .child(

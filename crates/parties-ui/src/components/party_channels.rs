@@ -3,7 +3,6 @@
 //! role, permission by permission.
 
 use lurq::{
-    app::events::KeyboardEvent,
     components::{Column, Rect, Row, Spacer, Stack},
     layout::{Alignment, layout_kind::Justify},
     node::{CursorIcon, Element, padding::Padding},
@@ -11,6 +10,7 @@ use lurq::{
 
 use super::{
     avatar::{AvatarLook, avatar},
+    enter_does,
     icon::{Icon, icon},
     icon_button,
     list_popup::opens_list,
@@ -274,19 +274,14 @@ fn field(
             .align_items(Alignment::Center),
         tokens.field
     )
-    .child(
+    .child(enter_does(
         text_input(TextRole::Body, tokens.text, tokens.text_muted, value)
             .placeholder(placeholder)
             .caret_color(tokens.accent)
             .selection_color(tokens.accent_line)
-            .flex(1.0)
-            .on_key_down(move |event: KeyboardEvent| {
-                if event.key == "Enter" {
-                    event.prevent_default();
-                    commit.dispatch(Command::Admin(AdminCommand::CommitChannel));
-                }
-            }),
-    )
+            .flex(1.0),
+        move || commit.dispatch(Command::Admin(AdminCommand::CommitChannel)),
+    ))
 }
 
 fn labelled(tokens: &Tokens, label: &str, control: impl Into<Element>) -> Column {
@@ -371,35 +366,20 @@ fn editor_card(tokens: &Tokens, model: &ShellModel, settings: &ChannelSettings) 
             .flex(1.0),
         );
     if voice {
-        fields = fields
-            .child(
-                labelled(
-                    tokens,
-                    "Bitrate",
-                    opens_list(
-                        model,
-                        ListField::ChannelBitrate,
-                        list_field(tokens, "admin-channel-bitrate", None, &settings.bitrate),
-                    )
-                    .width(FILL)
-                    .height(FIELD),
+        fields = fields.child(
+            labelled(
+                tokens,
+                "User limit",
+                opens_list(
+                    model,
+                    ListField::ChannelUserLimit,
+                    list_field(tokens, "admin-channel-limit", None, &settings.user_limit),
                 )
-                .width(140.0),
+                .width(FILL)
+                .height(FIELD),
             )
-            .child(
-                labelled(
-                    tokens,
-                    "User limit",
-                    opens_list(
-                        model,
-                        ListField::ChannelUserLimit,
-                        list_field(tokens, "admin-channel-limit", None, &settings.user_limit),
-                    )
-                    .width(FILL)
-                    .height(FIELD),
-                )
-                .width(140.0),
-            );
+            .width(140.0),
+        );
     }
 
     glass(

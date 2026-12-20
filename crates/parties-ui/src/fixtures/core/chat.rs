@@ -7,8 +7,8 @@ use super::toast;
 use crate::model::{
     Attachment, Avatar, Chat, ChatDrawer, ChatItem, ChatSearch, Confirm, ConfirmAction, Delivery,
     FileKind, MentionPicker, MentionQuery, MentionRow, MentionTarget, Message, MessageId,
-    MessageSummary, Picture, Prompt, Reaction, ReactionKind, ReplyDraft, ReplyReference,
-    ShellState, ToastKind, Transfer, Upload, mention_order, name_matches,
+    MessageSummary, Picture, Prompt, Reaction, ReplyDraft, ReplyReference, ShellState, ToastKind,
+    Transfer, Upload, mention_order, name_matches,
 };
 
 /// Opens the menu of a message that is in the chat.
@@ -101,21 +101,26 @@ pub(super) fn send(state: &mut ShellState, id: MessageId) -> bool {
         edited: false,
         pinned: false,
         delivery: Delivery::Sent,
+        failure: String::new(),
         mentions_me: false,
     }));
     true
 }
 
-/// The user's reaction of `kind` on a message: added, or taken away when
-/// it is there. A reaction nobody holds any more is gone.
-pub(super) fn react(state: &mut ShellState, message: MessageId, kind: ReactionKind) {
+/// The user's reaction with `emoji` on a message: added, or taken away
+/// when it is there. A reaction nobody holds any more is gone. What is
+/// no emoji is no reaction.
+pub(super) fn react(state: &mut ShellState, message: MessageId, emoji: &str) {
+    if !crate::model::emoji::is_emoji(emoji) {
+        return;
+    }
     let Some(entry) = state.chat.message_mut(message) else {
         return;
     };
     match entry
         .reactions
         .iter_mut()
-        .find(|reaction| reaction.kind == kind)
+        .find(|reaction| reaction.emoji == emoji)
     {
         Some(reaction) if reaction.mine => {
             reaction.mine = false;
@@ -126,7 +131,7 @@ pub(super) fn react(state: &mut ShellState, message: MessageId, kind: ReactionKi
             reaction.count += 1;
         }
         None => entry.reactions.push(Reaction {
-            kind,
+            emoji: emoji.to_owned(),
             count: 1,
             mine: true,
         }),
@@ -198,6 +203,7 @@ pub(super) fn retry(state: &mut ShellState, message: MessageId) {
         && entry.delivery == Delivery::Failed
     {
         entry.delivery = Delivery::Sent;
+        entry.failure.clear();
     }
 }
 
@@ -223,6 +229,7 @@ pub(super) fn load_older(state: &mut ShellState) {
             edited: false,
             pinned: false,
             delivery: Delivery::Sent,
+            failure: String::new(),
             mentions_me: false,
         })
     };

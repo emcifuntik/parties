@@ -929,7 +929,7 @@ fn the_settings_of_the_database_are_what_the_pages_show() {
     settings.app.close_to_tray = false;
     settings.app.notify_streams = true;
     settings.appearance.show_chat_images = false;
-    settings.account.hardware_key_only = true;
+    settings.app.recent_emoji = vec!["\u{1f525}".to_owned()];
     // The Voice and audio page is the engine's.
     let audio = &mut sources.audio;
     audio.settings.input_mode = stored::InputMode::PushToTalk;
@@ -958,7 +958,7 @@ fn the_settings_of_the_database_are_what_the_pages_show() {
     assert!(!state.app.is_on(AppSwitch::CloseToTray));
     assert!(state.app.is_on(AppSwitch::NotifyStreams));
     assert!(!state.show_chat_images);
-    assert!(state.keys.always_ask_hardware_key);
+    assert_eq!(state.recent_emoji, ["\u{1f525}"]);
     assert_eq!(state.profile.display_name, "Mila");
 }
 

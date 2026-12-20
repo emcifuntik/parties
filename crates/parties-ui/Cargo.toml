@@ -51,6 +51,12 @@ phosphor-svgs = "0.5"
 # QR codes (MIT OR Apache-2.0): a join link as a picture a phone can scan.
 # Without its image output: the window draws the modules itself.
 qrcode = { version = "0.14", default-features = false }
+# The emoji of the Unicode standard with their names, their groups and the
+# short names people type (MIT OR Apache-2.0, its table under Unicode-3.0):
+# what the emoji picker lists and searches. The standard has some 1900
+# emoji in ten groups and adds to them every year; a table kept by hand
+# would be wrong from the first release on. No features: without serde.
+emojis = "0.9"
 # `live`: the client engine. Its sessions, their state and its typed
 # requests are what the window is fed from.
 parties-core = { path = "../parties-core", optional = true }

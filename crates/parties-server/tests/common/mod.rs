@@ -1523,11 +1523,18 @@ pub fn check_durable(d: &Durable) {
             );
         }
     }
+    if let Some(picture) = &d.settings.picture {
+        assert!(
+            d.pictures.contains_key(picture),
+            "the picture of the server is held"
+        );
+    }
     for picture in d.pictures.keys() {
         assert!(
-            d.members
-                .values()
-                .any(|member| member.picture.as_ref() == Some(picture)),
+            d.settings.picture.as_ref() == Some(picture)
+                || d.members
+                    .values()
+                    .any(|member| member.picture.as_ref() == Some(picture)),
             "a picture nobody refers to is dropped"
         );
     }

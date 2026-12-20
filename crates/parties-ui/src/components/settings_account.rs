@@ -7,7 +7,6 @@
 //! yet: their buttons send their commands and nothing opens.
 
 use lurq::{
-    app::events::KeyboardEvent,
     components::{Column, Rect, Row, Spacer, Stack},
     layout::Alignment,
     node::{CursorIcon, Element},
@@ -15,10 +14,11 @@ use lurq::{
 
 use super::{
     avatar::{AvatarLook, avatar},
+    enter_does,
     icon::{Icon, icon},
     icon_button,
     settings::{CARD_PADDING, card},
-    settings_voice::{caption, field_label, icon_text_button, switch_row},
+    settings_voice::{caption, field_label, icon_text_button},
     surface::{FILL, glass, surfaced},
 };
 use crate::{
@@ -50,9 +50,8 @@ const PICTURE_CARD: f32 = PICTURE + 2.0 * CARD_PADDING;
 /// Height of a row of "Names in your parties" and of "Your keys".
 const NAME_ROW: f32 = 48.0;
 const KEY_ROW: f32 = 60.0;
-/// Height of the notice under the hardware key switch, and the space above.
+/// Height of the notice beside the keys.
 const NOTICE: f32 = 38.0;
-const NOTICE_GAP: f32 = 16.0;
 
 const fn party_icon(icon: PartyIcon) -> Icon {
     match icon {
@@ -228,7 +227,7 @@ fn name_card(tokens: &Tokens, model: &ShellModel, profile: &Profile) -> Stack {
             .align_items(Alignment::Center),
         tokens.field
     )
-    .child(
+    .child(enter_does(
         text_input(
             TextRole::Body,
             tokens.text,
@@ -239,14 +238,9 @@ fn name_card(tokens: &Tokens, model: &ShellModel, profile: &Profile) -> Stack {
         .placeholder("Your name")
         .caret_color(tokens.accent)
         .selection_color(tokens.accent_line)
-        .flex(1.0)
-        .on_key_down(move |event: KeyboardEvent| {
-            if event.key == "Enter" {
-                event.prevent_default();
-                commit.dispatch(Command::CommitDisplayName);
-            }
-        }),
-    );
+        .flex(1.0),
+        move || commit.dispatch(Command::CommitDisplayName),
+    ));
     let display_name = Column::new()
         .flex(1.0)
         .child(field_label(tokens, "Display name"))
@@ -462,37 +456,23 @@ fn keys_card(tokens: &Tokens, model: &ShellModel, keys: &Keys) -> Stack {
         .map(|key| key_row(tokens, model, key))
         .collect();
     let list_height = boxed_list_height(rows.len(), KEY_ROW);
-    let rule = Column::new()
-        .flex(1.0)
-        .child(switch_row(
-            tokens,
-            model,
-            "keys-always-hardware-key",
-            (
-                "Always ask for a hardware key on this device",
-                "Passkeys and the key on this PC are then never used to sign in.",
-            ),
-            keys.always_ask_hardware_key,
-            Command::SetAlwaysAskHardwareKey(!keys.always_ask_hardware_key),
-        ))
-        .child(Spacer::new().height(NOTICE_GAP))
-        .child(
-            surfaced!(
-                Row::new()
-                    .width(FILL)
-                    .height(NOTICE)
-                    .padding_horizontal(12.0)
-                    .spacing(10.0)
-                    .align_items(Alignment::Center),
-                tokens.card
-            )
-            .child(icon(Icon::Info, 14.0, tokens.text_secondary))
-            .child(text(
-                TextRole::Caption,
-                tokens.text_secondary,
-                "Keep at least two keys or a recovery phrase. Losing your only key locks you out.",
-            )),
-        );
+    let rule = Column::new().flex(1.0).child(
+        surfaced!(
+            Row::new()
+                .width(FILL)
+                .height(NOTICE)
+                .padding_horizontal(12.0)
+                .spacing(10.0)
+                .align_items(Alignment::Center),
+            tokens.card
+        )
+        .child(icon(Icon::Info, 14.0, tokens.text_secondary))
+        .child(text(
+            TextRole::Caption,
+            tokens.text_secondary,
+            "Keep at least two keys or a recovery phrase. Losing your only key locks you out.",
+        )),
+    );
 
     card(
         tokens,
@@ -502,7 +482,7 @@ fn keys_card(tokens: &Tokens, model: &ShellModel, keys: &Keys) -> Stack {
             "Any of these keys signs you in. A new key is linked to each party the next time you connect.",
         ),
         Some(add),
-        list_height.max(36.0 + NOTICE_GAP + NOTICE),
+        list_height.max(NOTICE),
         Row::new()
             .width(FILL)
             .spacing(COLUMN_GAP)

@@ -451,6 +451,8 @@ fn settings() -> ServerSettings {
         file_retention_days: 365,
         file_storage_quota: 20 * 1024,
         audit_retention_days: 90,
+        // The party of the fixture has the built-in icon.
+        picture_sha512: Bytes::new(),
     }
 }
 

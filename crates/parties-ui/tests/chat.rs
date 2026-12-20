@@ -9,7 +9,7 @@ use parties_ui::{
     fixtures::{ATTACHMENT_CAPTURE, MESSAGE_SARA},
     model::{
         Attachment, Chat, ChatDrawer, ChatItem, ConfirmAction, Delivery, Message, MessageId,
-        Prompt, ReactionKind, ToastKind, Transfer,
+        Prompt, Reaction, ToastKind, Transfer,
     },
     view_model::ComposerMode,
 };
@@ -65,7 +65,9 @@ fn a_right_press_opens_the_menu_of_a_message() {
     // but it can be pinned and deleted.
     let menu = shell.bounds("message-menu");
     assert_eq!(menu.2, 208.0);
-    assert!(close(menu.3, 12.0 + 5.0 * 34.0 + 9.0 + 34.0));
+    // Six rows, a rule and "Delete": "Add reaction" is one of them.
+    assert!(close(menu.3, 12.0 + 6.0 * 34.0 + 9.0 + 34.0));
+    assert!(shell.exists("message-menu-react"));
     assert!(!shell.exists("message-menu-edit"));
     assert!(shell.exists("message-menu-pin"));
     assert!(shell.exists("message-menu-delete"));
@@ -182,7 +184,7 @@ fn a_reaction_is_added_and_taken_away() {
         message(shell, MESSAGE_SARA)
             .reactions
             .into_iter()
-            .find(|reaction| reaction.kind == ReactionKind::Fire)
+            .find(|reaction| reaction.emoji == Reaction::FIRE)
             .map(|reaction| (reaction.count, reaction.mine))
     };
     assert_eq!(fire(&shell), Some((2, false)));
@@ -191,7 +193,7 @@ fn a_reaction_is_added_and_taken_away() {
     assert_eq!(fire(&shell), Some((3, true)));
     shell.model.dispatch(Command::React {
         message: MESSAGE_SARA,
-        kind: ReactionKind::Fire,
+        emoji: Reaction::FIRE.to_owned(),
     });
     assert_eq!(fire(&shell), Some((2, false)));
 
@@ -201,7 +203,7 @@ fn a_reaction_is_added_and_taken_away() {
     assert!(message(&shell, first).reactions.is_empty());
     let thumbs_up = Command::React {
         message: first,
-        kind: ReactionKind::ThumbsUp,
+        emoji: Reaction::THUMBS_UP.to_owned(),
     };
     shell.model.dispatch(thumbs_up.clone());
     let reactions = message(&shell, first).reactions;
@@ -238,7 +240,7 @@ fn a_message_is_pinned_where_the_user_may() {
     right_press(&mut shell, "message-4");
     assert!(!shell.exists("message-menu-pin"));
     assert!(!shell.exists("message-menu-delete"));
-    assert!(close(shell.bounds("message-menu").3, 12.0 + 4.0 * 34.0));
+    assert!(close(shell.bounds("message-menu").3, 12.0 + 5.0 * 34.0));
 }
 
 #[test]
@@ -337,9 +339,24 @@ fn a_message_the_party_did_not_take_can_be_sent_again() {
         .message_mut(own)
         .expect("the message was sent")
         .delivery = Delivery::Failed;
-    shell.model.apply(state);
+    shell.model.apply(state.clone());
     shell.pass();
     assert!(shell.exists(&retry));
+    // Nothing was said about why: the row says that much.
+    let failure = format!("message-{}-failure", own.0);
+    assert_eq!(shell.text(&failure), "Not sent");
+    // What the party said is on the row itself, behind "Not sent".
+    state
+        .chat
+        .message_mut(own)
+        .expect("the message was sent")
+        .failure = "This channel is in slow mode. You can write again in 4 s.".to_owned();
+    shell.model.apply(state);
+    shell.pass();
+    assert_eq!(
+        shell.text(&failure),
+        "Not sent. This channel is in slow mode. You can write again in 4 s."
+    );
     shell.click(&retry);
     assert_eq!(message(&shell, own).delivery, Delivery::Sent);
     assert!(!shell.exists(&retry));

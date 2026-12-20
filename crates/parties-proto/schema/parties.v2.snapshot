@@ -964,6 +964,7 @@ message parties.v2.ServerSettings
   18 show_last_seen: bool
   19 max_join_code_lifetime_seconds: uint32
   20 max_unused_join_codes_per_member: uint32
+  21 picture_sha512: bytes
   32 max_message_chars: uint32
   33 default_slow_mode_seconds: uint32
   34 message_retention_days: uint32
@@ -1120,6 +1121,7 @@ message parties.v2.UpdateServerSettings
   18 show_last_seen: optional bool
   19 max_join_code_lifetime_seconds: optional uint32
   20 max_unused_join_codes_per_member: optional uint32
+  21 picture_sha512: optional bytes
   32 max_message_chars: optional uint32
   33 default_slow_mode_seconds: optional uint32
   34 message_retention_days: optional uint32
@@ -1129,6 +1131,7 @@ message parties.v2.UpdateServerSettings
 
 message parties.v2.UpdateServerSettingsResult
   1 settings: message parties.v2.ServerSettings
+  2 picture_wanted: bool
 
 message parties.v2.UpdateTrack
   1 track_id: uint32

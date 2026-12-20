@@ -9,10 +9,12 @@ mod camera;
 mod chat;
 mod cover;
 mod diagnostics;
+pub mod emoji;
 mod home;
 mod hotkeys;
 mod inset;
 mod key_dialog;
+mod layer;
 mod list;
 mod music;
 mod notice;
@@ -33,15 +35,15 @@ pub use self::{
     camera::{CameraChoice, CameraMenu},
     chat::{
         Attachment, Chat, ChatDrawer, ChatItem, ChatSearch, Delivery, FileKind, MentionPicker,
-        MentionQuery, MentionRow, MentionTarget, Message, MessageSummary, Reaction, ReactionKind,
-        ReplyDraft, ReplyReference, SystemLine, SystemPart, Transfer, Upload, mention_order,
-        name_matches,
+        MentionQuery, MentionRow, MentionTarget, Message, MessageSummary, Reaction, ReplyDraft,
+        ReplyReference, SystemLine, SystemPart, Transfer, Upload, mention_order, name_matches,
     },
     cover::{PicturePart, cover},
     diagnostics::{
         Diagnostics, FreezeKind, FreezeLine, GRAPH_FULL, GRAPH_SAMPLES, Graph, Health, Overlay,
         Reading, ReadingGroup, ShareCard, SpeakerRow, StreamCard, StreamLine, UNKNOWN,
     },
+    emoji::{EmojiChoice, EmojiGroup, EmojiPicker, EmojiTarget},
     home::{
         Home, IdentityCard, JoinDialog, JoinHolds, JoinServer, KeyStorage, PartyCard, PartyLink,
         RoomPreview, TrustDialog, TrustKind,
@@ -52,6 +54,7 @@ pub use self::{
         HardwareKeyName, KEY_INTERFACE_NEEDED, KeyDialog, KeyFault, KeyLinkState, KeyPin,
         KeyProblem, KeyTask, KeyWait, PartyLinkLine,
     },
+    layer::{Dialog, Layer, Popup, SHOWN_ONCE, WayOut},
     list::{ListField, ListOption, OpenList},
     music::{MusicChoice, MusicHeard, MusicMenu},
     notice::{MAX_TOASTS, Reconnecting, Toast, ToastKind},
@@ -221,6 +224,17 @@ pub struct ShellState {
     /// the card of a share of the user, the overlay. Each is there only
     /// while it is shown.
     pub diagnostics: Diagnostics,
+    /// The emoji the user picked last, newest first, at most
+    /// [`EmojiPicker::MAX_RECENT`]: the first page of the emoji picker.
+    pub recent_emoji: Vec<String>,
+    /// The emoji picker while it is open: what it is open for, its page
+    /// and what is searched for. The picker is the window's and no core
+    /// knows of it: a core leaves this `None`, the window does not read it
+    /// from a state it is given, and a snapshot
+    /// ([`ShellModel::snapshot`](crate::view_model::ShellModel::snapshot))
+    /// says what is open, so that whoever reads the state of the window
+    /// sees every layer that lies over it.
+    pub emoji_picker: Option<EmojiPicker>,
 }
 
 // --- Title bar ---
@@ -247,6 +261,8 @@ pub struct PartyTab {
     pub id: PartyId,
     pub name: String,
     pub icon: PartyIcon,
+    /// The picture the party chose for itself; `None` draws `icon`.
+    pub picture: Option<Picture>,
     /// False while the party cannot be reached; its tile is dimmed.
     pub reachable: bool,
 }
@@ -266,6 +282,8 @@ pub enum PartyIcon {
 pub struct PartyHeader {
     pub name: String,
     pub icon: PartyIcon,
+    /// The picture the party chose for itself; `None` draws `icon`.
+    pub picture: Option<Picture>,
     /// The party only admits members with a join code.
     pub locked: bool,
     /// The user owns the party. An owner cannot leave it.

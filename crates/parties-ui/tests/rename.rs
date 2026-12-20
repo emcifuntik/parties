@@ -104,3 +104,49 @@ fn an_empty_field_keeps_the_name() {
     assert_eq!(state.me.name, "tuxick");
     assert_eq!(nickname(&shell), before, "nothing was renamed");
 }
+
+#[test]
+fn a_double_click_on_the_own_name_renames_in_the_list_and_on_the_stage() {
+    use lurq::app::events::MouseButton;
+
+    fn double_click(shell: &mut Harness, id: &str) {
+        let (x, y, width, height) = shell.bounds(id);
+        let (x, y) = (x + width / 2.0, y + height / 2.0);
+        shell.tree.mouse_move(x, y);
+        for _ in 0..2 {
+            shell.tree.mouse_down(x, y, MouseButton::Left);
+            shell.tree.mouse_up(x, y, MouseButton::Left);
+        }
+        shell.pass();
+        shell.pass();
+    }
+
+    // In the room list, where the row of the user says so.
+    let mut shell = Harness::new();
+    double_click(&mut shell, "own-room-row");
+    assert_eq!(shell.model.snapshot().renaming.as_deref(), Some("tuxick"));
+    assert!(shell.exists("rename-self-input"));
+
+    // On the tile of the stage, which says "Double-click your name to
+    // rename": the same field opens, with the keyboard in it.
+    let mut shell = Harness::room();
+    assert!(shell.exists("stage-own-name"));
+    assert!(!shell.exists("rename-self"));
+    double_click(&mut shell, "stage-own-name");
+    assert_eq!(shell.model.snapshot().renaming.as_deref(), Some("tuxick"));
+    assert!(shell.exists("rename-self-input"));
+    let focused = shell
+        .tree
+        .focused_element()
+        .and_then(|element| element.id().map(str::to_owned));
+    assert_eq!(focused.as_deref(), Some("rename-self-input"));
+    // The new name is typed and Enter takes it.
+    shell.model.rename_signal().set("Tux".to_owned());
+    shell
+        .tree
+        .key_down("Enter".to_owned(), "Enter".to_owned(), false, false, false);
+    shell.pass();
+    let state = shell.model.snapshot();
+    assert_eq!(state.renaming, None);
+    assert_eq!(state.me.name, "Tux");
+}

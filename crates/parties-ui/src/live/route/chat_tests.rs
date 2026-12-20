@@ -26,8 +26,8 @@ use super::super::view::{Drawer, MentionAsk, Owned, Picked};
 use super::*;
 use crate::model::{
     Attachment, Chat, ChatDrawer, ChatItem, Delivery, FileKind, JoinServer, MentionPicker,
-    MentionQuery, MentionTarget, Message, MessageId, Picture, PictureCrop, ReactionKind, RoleId,
-    SettingsPage, SystemPart, ToastKind, Transfer, UserId,
+    MentionQuery, MentionTarget, Message, MessageId, Picture, PictureCrop, RoleId, SettingsPage,
+    SystemPart, ToastKind, Transfer, UserId,
 };
 
 const THUMBS_UP: &str = "\u{1f44d}";
@@ -234,18 +234,15 @@ fn the_window_of_a_chat_is_the_rows_of_the_panel() {
     // only looks like one stays as written.
     assert_eq!(hello.text, "hi @Mila, @everyone and <@99> <@x>");
     assert_eq!(hello.time, "11:02");
-    // The window draws the two reactions it has a symbol for.
+    // Every reaction is drawn, whatever its emoji.
     let reactions: Vec<_> = hello
         .reactions
         .iter()
-        .map(|reaction| (reaction.kind, reaction.count, reaction.mine))
+        .map(|reaction| (reaction.emoji.as_str(), reaction.count, reaction.mine))
         .collect();
     assert_eq!(
         reactions,
-        [
-            (ReactionKind::ThumbsUp, 2, true),
-            (ReactionKind::Fire, 1, false)
-        ]
+        [(THUMBS_UP, 2, true), (HEART, 1, false), (FIRE, 1, false)]
     );
 
     assert!(answer.mine);
@@ -333,7 +330,7 @@ fn a_party_without_a_chat_window_shows_the_channel_and_no_rows() {
         Command::EditMessage(MessageId(1)),
         Command::React {
             message: MessageId(1),
-            kind: ReactionKind::Fire,
+            emoji: FIRE.to_owned(),
         },
         Command::ToggleReaction {
             message: MessageId(1),
@@ -749,11 +746,47 @@ fn the_draft_goes_out_as_a_message_an_answer_or_an_edit() {
 
 #[test]
 fn a_message_that_was_not_taken_goes_back_to_the_composer_and_is_said_once() {
-    let (sources, mut view) = talking(vec![message(1, JONAS, "one")]);
+    let (mut sources, mut view) = talking(vec![message(1, JONAS, "one")]);
+    let fast = sources.clone();
+    // The channel is in slow mode.
+    data(&mut sources).channels = table(
+        vec![
+            channel(LOBBY, ChannelKind::Voice, "Lobby"),
+            v2::Channel {
+                slow_mode_seconds: 30,
+                ..channel(GENERAL, ChannelKind::Text, "general")
+            },
+        ],
+        |channel| channel.id,
+    );
     go(&mut view, &sources, Command::ReplyTo(MessageId(1)));
     view.draft = "too fast".to_owned();
     go(&mut view, &sources, Command::SendDraft);
     assert_eq!(view.draft, "");
+
+    // The same wait in a channel without slow mode is the party's own
+    // limit on how fast a member writes, and is called that.
+    {
+        let mut view = view.clone();
+        done(
+            &mut view,
+            &fast,
+            ChatDone::NotSent {
+                draft: written_as("too fast"),
+                reply_to: Some(1),
+                error: ChatError::SlowMode {
+                    retry_after: Duration::from_secs(12),
+                },
+            },
+        );
+        assert_eq!(
+            texts(&view),
+            [(
+                "Your message was not sent. You are writing too fast. You can write again in 12 s.",
+                ToastKind::Failed
+            )]
+        );
+    }
 
     // Slow mode: the notice says how long the wait is.
     done(
@@ -894,12 +927,12 @@ fn a_message_is_reacted_to_pinned_copied_and_deleted() {
             &sources,
             Command::React {
                 message: MessageId(1),
-                kind: ReactionKind::Fire
+                emoji: FIRE.to_owned()
             }
         )),
         &ChatCall::React {
             message: 1,
-            emoji: FIRE,
+            emoji: FIRE.to_owned(),
             add: false
         }
     );
@@ -910,29 +943,62 @@ fn a_message_is_reacted_to_pinned_copied_and_deleted() {
             &sources,
             Command::React {
                 message: MessageId(2),
-                kind: ReactionKind::ThumbsUp
+                emoji: THUMBS_UP.to_owned()
             }
         )),
         &ChatCall::React {
             message: 2,
-            emoji: THUMBS_UP,
+            emoji: THUMBS_UP.to_owned(),
             add: true
         }
     );
-    // A chip is known by its place among the reactions that are drawn:
-    // the heart is not, so place 1 is the thumb.
+    // A chip is known by its place among the reactions: place 0 is the
+    // heart, which the user has, and place 2 the thumb, which they have
+    // not.
     assert_eq!(
         the_call(&go(
             &mut view,
             &sources,
             Command::ToggleReaction {
                 message: MessageId(1),
-                index: 1
+                index: 0
             }
         )),
         &ChatCall::React {
             message: 1,
-            emoji: THUMBS_UP,
+            emoji: HEART.to_owned(),
+            add: false
+        }
+    );
+    assert_eq!(
+        the_call(&go(
+            &mut view,
+            &sources,
+            Command::ToggleReaction {
+                message: MessageId(1),
+                index: 2
+            }
+        )),
+        &ChatCall::React {
+            message: 1,
+            emoji: THUMBS_UP.to_owned(),
+            add: true
+        }
+    );
+    // Any emoji is a reaction, and a word is none: a party would refuse
+    // it, so it is not asked.
+    assert_eq!(
+        the_call(&go(
+            &mut view,
+            &sources,
+            Command::React {
+                message: MessageId(2),
+                emoji: "\u{1f389}".to_owned()
+            }
+        )),
+        &ChatCall::React {
+            message: 2,
+            emoji: "\u{1f389}".to_owned(),
             add: true
         }
     );
@@ -940,9 +1006,20 @@ fn a_message_is_reacted_to_pinned_copied_and_deleted() {
         go(
             &mut view,
             &sources,
+            Command::React {
+                message: MessageId(2),
+                emoji: "nice".to_owned()
+            }
+        )
+        .is_empty()
+    );
+    assert!(
+        go(
+            &mut view,
+            &sources,
             Command::ToggleReaction {
                 message: MessageId(1),
-                index: 2
+                index: 3
             }
         )
         .is_empty()

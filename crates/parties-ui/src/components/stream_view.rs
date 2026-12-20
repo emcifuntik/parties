@@ -43,7 +43,7 @@ use lurq::{
     app::{
         component::Component,
         ctx::{Ctx, Timeout},
-        events::{DragEvent, KeyboardEvent, MouseEvent},
+        events::{DragEvent, MouseEvent},
     },
     components::{Column, Image, Rect, Row, Slider, Spacer, Stack, Video},
     core::Signal,
@@ -685,6 +685,12 @@ fn control_bar(tokens: &Tokens, model: &ShellModel, stream: &RoomStream, view: &
             ..tokens.overlay_panel
         }
     )
+    // Back to the tiles of the room: the stream is not watched any more.
+    .child(
+        bar_button(tokens, Icon::Back, false)
+            .id("stream-back")
+            .on_click(model.command(Command::CloseStream)),
+    )
     .child(sound_controls(tokens, model, view, (track, fill, thumb)))
     .child(Spacer::new().flex(1.0));
     // How many watch, where the party told: it tells the one who shares.
@@ -882,7 +888,6 @@ impl Component for StreamFullscreen {
         let (overlays, hide) = (self.overlays.clone(), self.hide.clone());
         let (parked, pointer) = (Arc::clone(&self.parked), Arc::clone(&self.pointer));
         let gone = Arc::clone(&self.pointer);
-        let leave = model.clone();
         stage
             .width(FILL)
             .height(FILL)
@@ -901,12 +906,6 @@ impl Component for StreamFullscreen {
             // Over another window, or another screen, the pointer is not
             // this window's to hide.
             .on_mouse_leave(move || gone.hide(false))
-            .on_key_down(move |event: KeyboardEvent| {
-                if event.key == "Escape" && !leave.dialog_open() && !leave.list_shown() {
-                    event.prevent_default();
-                    leave.dispatch(Command::SetStreamFullscreen(false));
-                }
-            })
     }
 }
 

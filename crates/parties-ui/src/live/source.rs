@@ -439,6 +439,14 @@ impl Sources {
         self.client.parties.iter().find(|record| record.id == party)
     }
 
+    /// The picture a party chose for itself. Known through a session: a
+    /// party the client is not signed in to is drawn with its icon, since
+    /// nothing of a party is read from disk without its key
+    /// (`parties_core::cache`).
+    pub fn party_picture(&self, party: u64) -> Option<Picture> {
+        self.session_of(party)?.data.party_picture()
+    }
+
     /// The name the window shows for a party: what its server calls itself
     /// while connected, else the name on record.
     pub fn party_name(&self, party: u64) -> String {
@@ -648,6 +656,13 @@ impl PartyData {
     pub fn picture_of(&self, user_id: u64) -> Option<Picture> {
         let member = self.member(user_id)?;
         let hash = PictureHash::from_slice(&member.picture_sha512)?;
+        self.pictures.get(&hash).cloned()
+    }
+
+    /// The picture the party chose for itself, when it has one and the
+    /// engine has handed it out.
+    pub fn party_picture(&self) -> Option<Picture> {
+        let hash = PictureHash::from_slice(&self.settings.picture_sha512)?;
         self.pictures.get(&hash).cloned()
     }
 

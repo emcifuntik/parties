@@ -14,7 +14,7 @@ use super::{
 use crate::{
     commands::{AdminCommand, Command},
     model::{
-        AdminChannel, Avatar, BackupPhrase, CameraInset, CenterView, ChannelId, Chat, ChatItem,
+        AdminChannel, Avatar, BackupPhrase, CameraInset, CenterView, ChannelId, Chat,
         CheckedPhrase, Confirm, Corner, CreateIdentity, HardwareKeyName, HotkeyClash, Hotkeys,
         JoinDialog, JoinHolds, JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind, KeyProblem,
         MAX_TOASTS, MessageId, MusicHeard, Nickname, NicknameOf, Onboarding, PHRASE_WORDS, PartyId,
@@ -392,7 +392,10 @@ impl FixtureCore {
             }
             Command::ResetCrop => {
                 if let Some(crop) = state.crop.take() {
-                    state.crop = Some(PictureCrop::new(crop.source, (crop.width, crop.height)));
+                    state.crop = Some(
+                        PictureCrop::new(crop.source, (crop.width, crop.height))
+                            .for_party(crop.for_party),
+                    );
                 }
             }
             Command::CancelCrop => state.crop = None,
@@ -424,7 +427,6 @@ impl FixtureCore {
             Command::RemoveKey(key) => {
                 state.keys.remove(key);
             }
-            Command::SetAlwaysAskHardwareKey(on) => state.keys.always_ask_hardware_key = on,
             // A fixture has no key to unlock first: the words are shown at
             // once.
             Command::ShowRecoveryPhrase => {
@@ -505,7 +507,14 @@ impl FixtureCore {
             Command::CancelReply => state.chat.replying = None,
             Command::EditMessage(message) => chat::edit(state, message),
             Command::CancelEdit => chat::cancel_edit(state),
-            Command::React { message, kind } => chat::react(state, message, kind),
+            Command::React { message, emoji } => {
+                state.chat.menu = None;
+                chat::react(state, message, &emoji);
+            }
+            Command::EmojiUsed(emoji) => {
+                state.recent_emoji =
+                    crate::model::emoji::picked(core::mem::take(&mut state.recent_emoji), &emoji);
+            }
             Command::TogglePin(message) => chat::toggle_pin(state, message),
             Command::CopyMessage(message) => chat::copy(state, message),
             Command::AskDeleteMessage(message) => {
@@ -993,12 +1002,17 @@ fn choose_another_picture(state: &mut ShellState) {
         return;
     };
     let sample = sample_picture();
+    let has = if crop.for_party {
+        state.party.picture.clone()
+    } else {
+        state.me.avatar.picture.clone()
+    };
     let other = if crop.source == sample {
-        state.me.avatar.picture.clone().unwrap_or(sample)
+        has.unwrap_or(sample)
     } else {
         sample
     };
-    state.crop = Some(crop_of(other));
+    state.crop = Some(crop_of(other).for_party(crop.for_party));
 }
 
 /// The picture in the frame becomes the user's picture everywhere. A
@@ -1008,6 +1022,11 @@ fn save_crop(state: &mut ShellState) {
     let Some(crop) = state.crop.take() else {
         return;
     };
+    if crop.for_party {
+        admin::set_party_picture(state, Some(crop.source));
+        toast(state, ToastKind::Done, "Party picture saved");
+        return;
+    }
     let avatar = Avatar {
         initials: state.me.avatar.initials.clone(),
         picture: Some(crop.source),
@@ -1309,22 +1328,15 @@ fn retry_party(state: &mut ShellState, party: PartyId) {
 }
 
 fn toggle_reaction(state: &mut ShellState, message: MessageId, index: usize) {
-    let reaction = state
+    // The chip is the reaction with its emoji: pressing it is reacting
+    // with that emoji, or taking the reaction back.
+    let emoji = state
         .chat
-        .items
-        .iter_mut()
-        .filter_map(|item| match item {
-            ChatItem::Message(entry) if entry.id == message => Some(entry),
-            _ => None,
-        })
-        .find_map(|entry| entry.reactions.get_mut(index));
-    if let Some(reaction) = reaction {
-        if reaction.mine {
-            reaction.count = reaction.count.saturating_sub(1);
-        } else {
-            reaction.count += 1;
-        }
-        reaction.mine = !reaction.mine;
+        .message(message)
+        .and_then(|entry| entry.reactions.get(index))
+        .map(|reaction| reaction.emoji.clone());
+    if let Some(emoji) = emoji {
+        chat::react(state, message, &emoji);
     }
 }
 

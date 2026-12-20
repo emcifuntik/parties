@@ -1,7 +1,7 @@
 //! Home: the user's parties and their state, the identity card, and the
 //! "Add a party" card.
 
-use super::{Avatar, PartyIcon, PartyId};
+use super::{Avatar, PartyIcon, PartyId, Picture};
 
 /// What the Home view shows besides the user's own profile, which is
 /// [`SelfState`](super::SelfState).
@@ -17,6 +17,9 @@ pub struct PartyCard {
     pub id: PartyId,
     pub name: String,
     pub icon: PartyIcon,
+    /// The picture the party chose for itself; `None` draws `icon`. Known
+    /// for a party the client is signed in to.
+    pub picture: Option<Picture>,
     /// Host and port, as the party was added.
     pub address: String,
     /// The party only admits members with a join code ("Private").

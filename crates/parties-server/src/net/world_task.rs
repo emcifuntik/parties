@@ -96,10 +96,11 @@ pub(crate) enum Command {
         attachment: AttachmentId,
         reply: oneshot::Sender<Result<DownloadTicket, v2::Status>>,
     },
-    /// Which picture the session was asked for.
+    /// Whether the session was asked for the picture with this hash.
     PictureWanted {
         session: SessionId,
-        reply: oneshot::Sender<Option<PictureHash>>,
+        hash: PictureHash,
+        reply: oneshot::Sender<bool>,
     },
     /// A picture arrived and passed the checks of the network part.
     PictureStored {
@@ -345,8 +346,12 @@ impl WorldTask {
                 self.apply(outcome);
                 let _ = reply.send(result);
             }
-            Command::PictureWanted { session, reply } => {
-                let _ = reply.send(self.world.picture_wanted(session));
+            Command::PictureWanted {
+                session,
+                hash,
+                reply,
+            } => {
+                let _ = reply.send(self.world.picture_asked(session, &hash));
             }
             Command::PictureStored {
                 session,

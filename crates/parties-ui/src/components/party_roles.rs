@@ -3,7 +3,6 @@
 //! that holds unsaved changes.
 
 use lurq::{
-    app::events::KeyboardEvent,
     components::{Column, Rect, Row, Spacer, Stack},
     layout::{Alignment, layout_kind::Justify},
     node::{CursorIcon, Element, padding::Padding},
@@ -11,6 +10,7 @@ use lurq::{
 
 use super::{
     avatar::{AvatarLook, avatar},
+    enter_does,
     icon::{Icon, icon},
     icon_button,
     party_settings::{Tall, plain_button, primary_button, role_color},
@@ -146,9 +146,12 @@ fn role_row(
         tokens.text_muted,
         &role.member_count.to_string(),
     ));
-    // The owner's row is not a role anyone edits.
+    // The owner's row is not a role anyone edits: it says that there is
+    // an owner and takes no press. It has a lock for a handle, no hover
+    // and no hand for a pointer, and is marked as the rows that rightly
+    // do nothing are.
     if role.kind == RoleKind::Owner {
-        return row;
+        return row.class("inert");
     }
     let row = row
         .cursor(CursorIcon::Pointer)
@@ -400,26 +403,22 @@ fn half_switch(
 /// The name, the colour and the two switches of the role in the editor.
 fn editor_card(tokens: &Tokens, model: &ShellModel, draft: &Role) -> Stack {
     let custom = draft.kind == RoleKind::Custom;
-    let hover = tokens.control_hover.fill;
 
     let name: Element = if custom {
         let save = model.clone();
-        text_input(
-            TextRole::Body,
-            tokens.text,
-            tokens.text_muted,
-            model.admin_texts().role_name.clone(),
+        enter_does(
+            text_input(
+                TextRole::Body,
+                tokens.text,
+                tokens.text_muted,
+                model.admin_texts().role_name.clone(),
+            )
+            .placeholder("The name of the role")
+            .caret_color(tokens.accent)
+            .selection_color(tokens.accent_line)
+            .flex(1.0),
+            move || save.dispatch(Command::Admin(AdminCommand::SaveRole)),
         )
-        .placeholder("The name of the role")
-        .caret_color(tokens.accent)
-        .selection_color(tokens.accent_line)
-        .flex(1.0)
-        .on_key_down(move |event: KeyboardEvent| {
-            if event.key == "Enter" {
-                event.prevent_default();
-                save.dispatch(Command::Admin(AdminCommand::SaveRole));
-            }
-        })
         .into()
     } else {
         text(TextRole::Body, tokens.text_secondary, &draft.name).into()
@@ -474,24 +473,7 @@ fn editor_card(tokens: &Tokens, model: &ShellModel, draft: &Role) -> Stack {
     let mut buttons = Row::new()
         .height(FIELD)
         .spacing(8.0)
-        .align_items(Alignment::Center)
-        .child(
-            surfaced!(
-                Row::new()
-                    .id("role-view-as")
-                    .height(ROW)
-                    .padding_horizontal(12.0)
-                    .spacing(8.0)
-                    .align_items(Alignment::Center)
-                    .cursor(CursorIcon::Pointer)
-                    .pressable()
-                    .hover_tint(hover)
-                    .on_click(model.admin(AdminCommand::ViewAsRole)),
-                tokens.control
-            )
-            .child(icon(Icon::Watching, 14.0, tokens.text))
-            .child(text(TextRole::Label, tokens.text, "View as role")),
-        );
+        .align_items(Alignment::Center);
     if custom {
         buttons = buttons.child(
             surfaced!(

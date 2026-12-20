@@ -115,7 +115,6 @@ fn no_admin(view: &ViewState) -> PartyAdmin {
             codes: Vec::new(),
             filter: view.admin.code_filter,
             created: None,
-            default_expiry: String::new(),
             unused_per_member: String::new(),
         },
         audit: AuditLog {
@@ -128,7 +127,6 @@ fn no_admin(view: &ViewState) -> PartyAdmin {
             selected: AdminChannel::Text(ChannelId(0)),
             name: String::new(),
             topic: String::new(),
-            bitrate: String::new(),
             user_limit: String::new(),
             people_now: 0,
             overrides: Vec::new(),
@@ -190,7 +188,6 @@ pub(super) fn party_admin(
             codes: code_rows(data, pages, now_ms),
             filter: admin.code_filter,
             created: admin.created.clone(),
-            default_expiry: "7 days".to_owned(),
             unused_per_member: codes_per_member_label(
                 data.settings.max_unused_join_codes_per_member,
             ),
@@ -774,7 +771,6 @@ fn channel_settings(party: &PartyView<'_>, view: &ViewState, now_ms: i64) -> Cha
         topic: view.admin.channel_topic.clone(),
         // The bitrate of a room's voices is not a setting of a channel on
         // the wire.
-        bitrate: String::new(),
         user_limit: user_limit_label(row.map_or(0, |row| row.user_limit)),
         people_now: row.map_or(0, |row| count(people_in(data, row.id).len())),
         overrides: list,

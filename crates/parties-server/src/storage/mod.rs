@@ -1118,6 +1118,13 @@ impl SettingRows {
             limit_caps,
             speaker_limit: self.u32_or("speaker_limit", defaults.speaker_limit)?,
             pictures_enabled: self.bool_or("pictures_enabled", defaults.pictures_enabled)?,
+            picture: match self.blob("picture")? {
+                None => None,
+                Some(bytes) => Some(
+                    PictureHash::from_slice(bytes)
+                        .ok_or_else(|| corrupt(Self::TABLE, "picture does not have 64 bytes"))?,
+                ),
+            },
             show_last_seen: self.bool_or("show_last_seen", defaults.show_last_seen)?,
             max_join_code_lifetime_seconds: self.u32_or(
                 "max_join_code_lifetime_seconds",
@@ -1254,6 +1261,9 @@ impl Tx<'_> {
                 Value::Integer(settings.audit_retention_days.into()),
             ),
         ];
+        if let Some(picture) = &settings.picture {
+            rows.push(("picture", Value::Blob(picture.as_bytes().to_vec())));
+        }
         if let Some(password) = &settings.join_password {
             let params = password.params();
             rows.extend([

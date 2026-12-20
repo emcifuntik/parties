@@ -2,21 +2,24 @@
 //! middle.
 //!
 //! The title bar under the scrim keeps working (the window can still be
-//! moved and closed); a press on the scrim over the rest sends the dialog's
-//! way out. One dialog is open at a time: the join dialog, the check of a
+//! moved and closed); a press on the scrim over the rest leaves the dialog
+//! the way Escape does (`model::layer`). One dialog is open at a time: the join dialog, the check of a
 //! party's key that follows it, a dialog about a key, the picture being
 //! adjusted, the share dialog, the camera menu, or one of the small dialogs
 //! of a party.
 //!
-//! As the join dialog opens, the caret goes into its field: a join code on
-//! the clipboard is one paste away.
+//! As a dialog opens, the keyboard is the dialog's: the caret goes into
+//! its text field where it has one (a join code on the clipboard is one
+//! paste away), and leaves the field it was in where it has none, so
+//! that nothing typed lands under the scrim. Enter and Escape are not
+//! handled here: the root of the window has the one handler for them
+//! (`model::layer`).
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 use lurq::{
     app::{component::Component, ctx::Ctx, events::MouseEvent},
     components::{Rect, Stack},
-    core::ElementRef,
     node::Element,
 };
 
@@ -27,7 +30,6 @@ use super::{
     tokens, trust_dialog,
 };
 use crate::{
-    commands::Command,
     theme::{
         Animated, Enter, Exit, Glass, Tokens, metrics::TITLE_BAR_HEIGHT, tokens::RADIUS_PANEL,
     },
@@ -43,12 +45,10 @@ const LIFT: f32 = 20.0;
 /// that closes can leave: the scrim fades and the dialog sinks back while
 /// the window under them already takes the pointer.
 pub(crate) struct DialogLayer {
-    /// The text input of the join dialog's code.
-    join_code: ElementRef,
-    /// The join dialog was open at the last render: the focus is given
-    /// once as it opens, not on every keystroke, which would take it from
-    /// the field of the name.
-    join_open: AtomicBool,
+    /// The dialog the last render showed, by its name: the keyboard is
+    /// given once as a dialog opens, not on every keystroke, which would
+    /// take it from a second field.
+    shown: Mutex<Option<&'static str>>,
 }
 
 impl Component for DialogLayer {
@@ -56,8 +56,7 @@ impl Component for DialogLayer {
 
     fn create(_ctx: &mut Ctx) -> Self {
         Self {
-            join_code: ElementRef::new(),
-            join_open: AtomicBool::new(false),
+            shown: Mutex::new(None),
         }
     }
 
@@ -66,19 +65,48 @@ impl Component for DialogLayer {
         let model = ctx.props::<ShellModel>().clone();
         let window = ctx.window();
         let window = (window.logical_width(), window.logical_height());
+        let field = model.dialog_field();
         let join = model.join_dialog();
-        let opens = !self.join_open.swap(join.is_some(), Ordering::Relaxed);
-        let shown = if let Some(dialog) = join {
-            if opens {
-                ctx.focus(&self.join_code);
+        let key = model.key_dialog();
+        let prompt = model.prompt();
+        // What is on show, by a name that changes when its fields do.
+        let now = if join.is_some() {
+            Some("join")
+        } else if model.trust().is_some() {
+            Some("trust")
+        } else if let Some(dialog) = &key {
+            Some(key_dialog::name(dialog))
+        } else if model.crop().is_some() {
+            Some("crop")
+        } else if model.share().is_some() {
+            Some("share")
+        } else if model.camera_menu().is_some() {
+            Some("camera")
+        } else if model.music_menu().is_some() {
+            Some("music")
+        } else {
+            prompt.as_ref().map(prompts::name)
+        };
+        let before = core::mem::replace(
+            &mut *self.shown.lock().unwrap_or_else(PoisonError::into_inner),
+            now,
+        );
+        if let Some(name) = now.filter(|_| now != before) {
+            // The keyboard goes into the field of the dialog, and where
+            // it has none it leaves the field it was in.
+            if has_field(name) {
+                ctx.focus(&field);
+            } else {
+                ctx.blur();
             }
+        }
+        let shown = if let Some(dialog) = join {
             layer(
                 &tokens,
                 &model,
                 window,
                 ("join-dialog", join_dialog::size(&dialog)),
-                join_dialog::content(&tokens, &model, &dialog, &self.join_code),
-                Command::CancelJoin,
+                join_dialog::content(&tokens, &model, &dialog, &field),
             )
         } else if let Some(trust) = model.trust() {
             layer(
@@ -87,16 +115,14 @@ impl Component for DialogLayer {
                 window,
                 ("trust-dialog", trust_dialog::size(&trust)),
                 trust_dialog::content(&tokens, &model, &trust),
-                Command::CancelTrust,
             )
-        } else if let Some(dialog) = model.key_dialog() {
+        } else if let Some(dialog) = key {
             layer(
                 &tokens,
                 &model,
                 window,
                 ("key-dialog", key_dialog::size(&dialog)),
                 key_dialog::content(&tokens, &model, &dialog),
-                Command::KeyDialogCancel,
             )
         } else if let Some(crop) = model.crop() {
             layer(
@@ -105,7 +131,6 @@ impl Component for DialogLayer {
                 window,
                 ("picture-crop", picture_crop::SIZE),
                 picture_crop::content(&tokens, &model, &crop),
-                Command::CancelCrop,
             )
         } else if let Some(share) = model.share() {
             layer(
@@ -114,7 +139,6 @@ impl Component for DialogLayer {
                 window,
                 ("share-dialog", share_picker::SIZE),
                 share_picker::content(&tokens, &model, &share),
-                Command::CancelShare,
             )
         } else if let Some(menu) = model.camera_menu() {
             layer(
@@ -123,7 +147,6 @@ impl Component for DialogLayer {
                 window,
                 ("camera-menu", camera_menu::size(&menu)),
                 camera_menu::content(&tokens, &model, &menu),
-                Command::CloseCameraMenu,
             )
         } else if let Some(menu) = model.music_menu() {
             layer(
@@ -132,9 +155,8 @@ impl Component for DialogLayer {
                 window,
                 ("music-menu", music_menu::size(&menu)),
                 music_menu::content(&tokens, &model, &menu),
-                Command::CloseMusicMenu,
             )
-        } else if let Some(prompt) = model.prompt() {
+        } else if let Some(prompt) = prompt {
             let roles = model.party_admin().roles.list;
             layer(
                 &tokens,
@@ -142,7 +164,6 @@ impl Component for DialogLayer {
                 window,
                 ("prompt", prompts::size(&prompt)),
                 prompts::content(&tokens, &model, &prompt, &roles),
-                Command::CancelPrompt,
             )
         } else {
             // No dialog: the one that was open leaves from the host.
@@ -152,16 +173,25 @@ impl Component for DialogLayer {
     }
 }
 
+/// Whether the dialog of this name has a text field for the keyboard
+/// ([`ShellModel::dialog_field`]).
+fn has_field(name: &str) -> bool {
+    matches!(name, "join" | "key-name" | "key-pin") || prompts::has_field(name)
+}
+
 /// The scrim and a dialog of `size` around `content` in the middle of a
-/// window of `window` logical pixels. A press on the scrim sends `way_out`.
+/// window of `window` logical pixels. A press on the scrim leaves the
+/// dialog the way Escape does, by the one rule of the layers
+/// ([`ShellModel::press_beside_dialog`]): a dialog that stays for Escape
+/// stays for the press.
 fn layer(
     tokens: &Tokens,
     model: &ShellModel,
     window: (f32, f32),
     (id, size): (&'static str, (f32, f32)),
     content: impl Into<Element>,
-    way_out: Command,
 ) -> Stack {
+    let beside = model.clone();
     let (width, height) = size;
     let x = ((window.0 - width) / 2.0).max(0.0);
     // On whole pixels: a dialog as high as its content may be odd.
@@ -190,7 +220,10 @@ fn layer(
                 .id("dialog-scrim")
                 .absolute(0.0, TITLE_BAR_HEIGHT, FILL, FILL)
                 .background(tokens.scrim)
-                .on_click(model.command(way_out)),
+                .on_click(move |event: MouseEvent| {
+                    event.stop_propagation();
+                    beside.press_beside_dialog();
+                }),
         )
         .child(
             glass(

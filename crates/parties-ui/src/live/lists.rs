@@ -317,11 +317,7 @@ pub fn listed(field: ListField, sources: &Sources, view: &ViewState) -> Option<L
             )
         }
         // The engine has one scope for the sound of a share.
-        ListField::PickerAudioScope
-        // A channel has no voice bitrate on the wire, and how long a code
-        // lives when nobody chooses is the protocol's seven days.
-        | ListField::ChannelBitrate
-        | ListField::CodeDefaultExpiry => return None,
+        ListField::PickerAudioScope => return None,
 
         // The formats of the share dialog: those of a screen or a window.
         ListField::PickerResolution => of(
@@ -701,9 +697,7 @@ pub fn choose(view: &mut ViewState, sources: &Sources, index: usize) -> Vec<Effe
                 (*name).clone_into(&mut settings.app.notification_sound);
             }
         }),
-        // No list of these opens, so there is no choice to take.
-        ListField::ChannelBitrate | ListField::CodeDefaultExpiry | ListField::PickerAudioScope => {
-            Vec::new()
-        }
+        // No list of it opens, so there is no choice to take.
+        ListField::PickerAudioScope => Vec::new(),
     }
 }

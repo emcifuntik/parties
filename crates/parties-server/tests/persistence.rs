@@ -934,6 +934,145 @@ fn pictures_can_be_switched_off_and_have_a_size_bound() {
     h.check();
 }
 
+/// Names a picture for the server, as the Overview page of its settings
+/// does. The answer says whether the server asks for the bytes.
+fn name_server_picture(h: &mut Harness, by: Client, picture: Option<PictureHash>) -> bool {
+    let base_revision = h.durable().settings.revision;
+    let payload = h.ok(
+        by,
+        Body::UpdateServerSettings(v2::UpdateServerSettings {
+            base_revision,
+            picture_sha512: Some(
+                picture.map_or_else(Bytes::new, |hash| Bytes::copy_from_slice(hash.as_bytes())),
+            ),
+            ..Default::default()
+        }),
+    );
+    let Some(Payload::UpdateServerSettings(result)) = payload else {
+        panic!("the settings as they are now");
+    };
+    result.picture_wanted
+}
+
+#[test]
+fn the_server_has_a_picture_its_members_fetch_and_it_goes_with_its_last_use() {
+    let (mut h, owner) = Harness::open();
+    let ada = h.login(2, &Login::named("Ada")).expect("admitted");
+
+    // A hash the server does not hold: nothing changes until the bytes
+    // came, and only the session that named it is asked for them.
+    let mark = h.mark(ada);
+    let revision = h.durable().settings.revision;
+    assert!(name_server_picture(&mut h, owner, Some(hash(1))));
+    assert_eq!(h.world.server_picture_wanted(owner.session), Some(hash(1)));
+    assert_eq!(h.world.picture_wanted(owner.session), None);
+    assert_eq!(h.durable().settings.picture, None);
+    assert_eq!(h.durable().settings.revision, revision);
+    assert!(h.mirror(ada).kinds_since(mark).is_empty());
+    let (result, _) = h.world.picture_stored(
+        ada.session,
+        hash(1),
+        PictureType::Png,
+        &picture_bytes(1),
+        h.now,
+    );
+    assert_eq!(
+        result,
+        Err(HostError::FailedPrecondition),
+        "nobody asked this session"
+    );
+
+    // The bytes arrive: the picture is the server's, every member is told,
+    // and anybody fetches it by its hash.
+    h.store_picture(owner, &picture_bytes(1));
+    assert_eq!(h.durable().settings.picture, Some(hash(1)));
+    assert_eq!(h.durable().settings.revision, revision + 1);
+    assert_eq!(h.world.server_picture_wanted(owner.session), None);
+    assert_eq!(h.mirror(ada).kinds_since(mark), ["ServerUpdated"]);
+    assert_eq!(
+        h.mirror(ada).settings.picture_sha512.as_ref(),
+        hash(1).as_bytes()
+    );
+    assert_eq!(
+        fetch_pictures(&mut h, ada, &[hash(1)]),
+        [Some(picture_bytes(1))]
+    );
+    h.check();
+
+    // A member takes the same picture as their own: it is not sent again,
+    // and it stays when the server takes another.
+    h.disconnect(ada);
+    let ada = h.login(2, &with_picture("Ada", hash(1))).expect("admitted");
+    assert_eq!(h.world.picture_wanted(ada.session), None);
+    assert!(name_server_picture(&mut h, owner, Some(hash(2))));
+    h.store_picture(owner, &picture_bytes(2));
+    assert_eq!(h.durable().settings.picture, Some(hash(2)));
+    assert_eq!(h.durable().pictures.len(), 2, "Ada still has the first");
+
+    // A picture the server holds is taken at once, without its bytes.
+    assert!(!name_server_picture(&mut h, owner, Some(hash(1))));
+    assert_eq!(h.durable().settings.picture, Some(hash(1)));
+    assert_eq!(h.durable().pictures.len(), 1, "nobody has the second");
+    assert_eq!(fetch_pictures(&mut h, ada, &[hash(2)]), [None]);
+    h.check();
+
+    // The member drops theirs: the server keeps the picture it uses.
+    h.ok(
+        ada,
+        Body::UpdateProfile(v2::UpdateProfile {
+            display_name: None,
+            picture_sha512: Some(Bytes::new()),
+        }),
+    );
+    assert_eq!(h.durable().pictures.len(), 1);
+    // No picture: the bytes go with the last use.
+    let mark = h.mark(ada);
+    assert!(!name_server_picture(&mut h, owner, None));
+    assert_eq!(h.durable().settings.picture, None);
+    assert!(h.durable().pictures.is_empty());
+    assert_eq!(h.mirror(ada).kinds_since(mark), ["ServerUpdated"]);
+    assert!(h.mirror(ada).settings.picture_sha512.is_empty());
+    h.check();
+
+    // Who may not change the server names no picture for it, and a hash
+    // of another length is not a hash.
+    let base_revision = h.durable().settings.revision;
+    h.refused(
+        ada,
+        Body::UpdateServerSettings(v2::UpdateServerSettings {
+            base_revision,
+            picture_sha512: Some(Bytes::copy_from_slice(hash(3).as_bytes())),
+            ..Default::default()
+        }),
+        StatusCode::PermissionDenied,
+    );
+    assert_eq!(h.world.server_picture_wanted(ada.session), None);
+    h.refused(
+        owner,
+        Body::UpdateServerSettings(v2::UpdateServerSettings {
+            base_revision,
+            picture_sha512: Some(Bytes::from_static(&[1, 2, 3])),
+            ..Default::default()
+        }),
+        StatusCode::Invalid,
+    );
+
+    // The pictures of members can be switched off; the server's is not one
+    // of them.
+    h.ok(
+        owner,
+        Body::UpdateServerSettings(v2::UpdateServerSettings {
+            base_revision,
+            pictures_enabled: Some(false),
+            ..Default::default()
+        }),
+    );
+    assert!(name_server_picture(&mut h, owner, Some(hash(3))));
+    h.store_picture(owner, &picture_bytes(3));
+    assert_eq!(h.durable().settings.picture, Some(hash(3)));
+    h.check();
+}
+
 // ----------------------------------------------------------------------
 // What a database may hold that this build no longer writes
 // (docs/rust-rewrite/14-conflicts-review.md)

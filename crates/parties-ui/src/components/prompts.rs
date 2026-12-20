@@ -6,7 +6,6 @@
 //! draws the scrim and the glass around it.
 
 use lurq::{
-    app::events::KeyboardEvent,
     components::{Column, Rect, Row, ScrollVertical, Spacer},
     layout::{Alignment, layout_kind::Justify},
     node::{CursorIcon, Element},
@@ -27,7 +26,7 @@ use crate::{
     commands::{AdminCommand, Command},
     model::{
         AdminChannel, Confirm, CreateChannel, JoinQr, ListField, NewJoinCode, Nickname, PickMark,
-        PickRow, Picker, Prompt, RenameChannel, Role,
+        PickRow, Picker, Prompt, RenameChannel, Role, SHOWN_ONCE,
     },
     theme::{
         Animated, Surface, TextRole, Tokens, motion,
@@ -109,6 +108,30 @@ pub(crate) fn size(prompt: &Prompt) -> (f32, f32) {
     (WIDTH, height)
 }
 
+/// A name for what the dialog of `prompt` shows, which changes when its
+/// fields do: the dialog layer gives the keyboard to a dialog as it comes.
+pub(crate) fn name(prompt: &Prompt) -> &'static str {
+    match prompt {
+        Prompt::CreateChannel(_) => "create-channel",
+        Prompt::RenameChannel(_) => "rename-channel",
+        Prompt::JoinCode(code) if !code.is_made() => "join-code-draft",
+        Prompt::JoinCode(_) => "join-code",
+        Prompt::Confirm(_) => "confirm",
+        Prompt::Pick(picker) if picker.searchable() => "pick-search",
+        Prompt::Pick(_) => "pick",
+        Prompt::Nickname(_) => "nickname",
+        Prompt::JoinQr(_) => "join-qr",
+    }
+}
+
+/// Whether the dialog of this [`name`] has a text field.
+pub(crate) fn has_field(name: &str) -> bool {
+    matches!(
+        name,
+        "create-channel" | "rename-channel" | "join-code-draft" | "pick-search" | "nickname"
+    )
+}
+
 /// What the dialog of `prompt` holds. `roles` names the role of a join
 /// code.
 pub(crate) fn content(
@@ -140,7 +163,6 @@ fn title(tokens: &Tokens, content: &str) -> Row {
 /// The name field: lit like a field that has the caret, since the dialog
 /// opens to be typed into. Enter goes through with the dialog.
 fn name_field(tokens: &Tokens, model: &ShellModel, glyph: Icon, placeholder: &str) -> Row {
-    let accept = model.clone();
     surfaced!(
         Row::new()
             .id("prompt-name")
@@ -163,16 +185,11 @@ fn name_field(tokens: &Tokens, model: &ShellModel, glyph: Icon, placeholder: &st
             model.prompt_name_signal(),
         )
         .id("prompt-name-input")
+        .ref_element(model.dialog_field())
         .placeholder(placeholder)
         .caret_color(tokens.accent)
         .selection_color(tokens.accent_line)
-        .flex(1.0)
-        .on_key_down(move |event: KeyboardEvent| {
-            if event.key == "Enter" {
-                event.prevent_default();
-                accept.dispatch(Command::AcceptPrompt);
-            }
-        }),
+        .flex(1.0),
     )
 }
 
@@ -440,12 +457,7 @@ fn join_code(
                 .height(17.0)
                 .align_items(Alignment::Center)
                 .child(
-                    text(
-                        TextRole::Detail,
-                        tokens.text_muted,
-                        "Shown once. It names the party's address and key.",
-                    )
-                    .id("prompt-code-hint"),
+                    text(TextRole::Detail, tokens.text_muted, SHOWN_ONCE).id("prompt-code-hint"),
                 ),
         )
         .child(Spacer::new().height(13.0))

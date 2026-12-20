@@ -36,7 +36,8 @@
 use std::collections::BTreeSet;
 
 use parties_core::{
-    ChatMessage, ChatReaction, Delivery as Sent, PictureHash, TransferKind, TransferStatus,
+    ChatError, ChatMessage, ChatReaction, Delivery as Sent, PictureHash, TransferKind,
+    TransferStatus,
 };
 use parties_perm::Permissions;
 use parties_proto::v2::{self, ChannelKind, system_notice};
@@ -51,8 +52,8 @@ use super::party::PartyView;
 use crate::model::{
     Attachment, Avatar, ChannelId, Chat, ChatDrawer, ChatItem, ChatSearch, Delivery, FileKind,
     MentionPicker, MentionRow, MentionTarget, Message, MessageId, MessageSummary, Reaction,
-    ReactionKind, ReplyDraft, ReplyReference, RoleId, SystemLine, SystemPart, Transfer, Upload,
-    UserId, mention_order, name_matches,
+    ReplyDraft, ReplyReference, RoleId, SystemLine, SystemPart, Transfer, Upload, UserId,
+    mention_order, name_matches,
 };
 
 /// What a mention of everyone reads in the text of a message. The
@@ -67,39 +68,17 @@ pub(in crate::live) const EVERYONE_TEXT: &str = "@everyone";
 pub(in crate::live) const PREVIEW_MEDIA_TYPES: [&str; 4] =
     ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
-/// The emoji of the two reactions the window knows.
-pub(in crate::live) const THUMBS_UP: &str = "\u{1f44d}";
-pub(in crate::live) const FIRE: &str = "\u{1f525}";
-
-/// The emoji a kind of reaction is on the wire.
-pub(in crate::live) const fn emoji_of(kind: ReactionKind) -> &'static str {
-    match kind {
-        ReactionKind::ThumbsUp => THUMBS_UP,
-        ReactionKind::Fire => FIRE,
-    }
-}
-
-/// The kind of reaction an emoji is, when the window has one for it. Only
-/// the two emoji themselves: a thumb with a skin tone is another emoji.
-fn kind_of(emoji: &str) -> Option<ReactionKind> {
-    match emoji {
-        THUMBS_UP => Some(ReactionKind::ThumbsUp),
-        FIRE => Some(ReactionKind::Fire),
-        _ => None,
-    }
-}
-
-/// The reactions of a message the window can draw, in the order they were
-/// first used. The model has a symbol for two emoji; a reaction with any
-/// other is left out, not drawn as something it is not.
+/// The reactions of a message the window draws, in the order they were
+/// first used: every one somebody still holds, whatever its emoji. A
+/// party lets only emoji through (`parties_proto::text::reaction_emoji`),
+/// and the fonts of the system draw them.
 pub(in crate::live) fn shown_reactions(
     message: &ChatMessage,
-) -> impl Iterator<Item = (ReactionKind, &ChatReaction)> {
+) -> impl Iterator<Item = &ChatReaction> {
     message
         .reactions
         .iter()
         .filter(|reaction| reaction.count > 0)
-        .filter_map(|reaction| Some((kind_of(&reaction.emoji)?, reaction)))
 }
 
 /// The text channel that is open in a party: the one the user chose while
@@ -598,14 +577,33 @@ fn reply_reference(data: &PartyData, reply: &v2::ReplyReference) -> ReplyReferen
     }
 }
 
+/// Why a message of the user in `channel_id` was not delivered: what the
+/// party said, read with what the window knows of the channel and of the
+/// user ([`text::not_sent_text`]).
+pub(in crate::live) fn why_not_sent(
+    data: &PartyData,
+    channel_id: u64,
+    error: &ChatError,
+    now_ms: i64,
+) -> String {
+    let slow_mode = data
+        .channel(channel_id, ChannelKind::Text)
+        .is_some_and(|channel| channel.slow_mode_seconds != 0);
+    let timed_out = data.member(data.user_id).is_some_and(|me| {
+        me.timeout_until_ms != 0 && u64::try_from(now_ms).unwrap_or(0) < me.timeout_until_ms
+    });
+    text::not_sent_text(error, slow_mode, timed_out)
+}
+
 /// One message of the window as the panel draws it. `shown` are the
 /// images of the chat that are drawn as pictures, and `offered` says that
-/// the others offer to be.
+/// the others offer to be. `why` says why one was not delivered.
 fn message_row(
     data: &PartyData,
     message: &ChatMessage,
     shown: &BTreeSet<PictureHash>,
     offered: bool,
+    why: &dyn Fn(&ChatError) -> String,
 ) -> Message {
     let author = author_name(data, message.author_id);
     Message {
@@ -624,8 +622,8 @@ fn message_row(
             .map(|attachment| attachment_row(data, attachment, shown, offered))
             .collect(),
         reactions: shown_reactions(message)
-            .map(|(kind, reaction)| Reaction {
-                kind,
+            .map(|reaction| Reaction {
+                emoji: reaction.emoji.clone(),
                 count: reaction.count,
                 mine: reaction.me,
             })
@@ -637,6 +635,12 @@ fn message_row(
             Sent::Sent => Delivery::Sent,
             Sent::Sending => Delivery::Sending,
             Sent::Failed(_) => Delivery::Failed,
+        },
+        // Why, as the party or the engine said it: the line under the
+        // message says more than "Not sent".
+        failure: match &message.delivery {
+            Sent::Failed(error) => why(error),
+            Sent::Sent | Sent::Sending => String::new(),
         },
         mentions_me: message.mentions_me,
     }
@@ -663,7 +667,13 @@ pub(in crate::live) fn items(
                 Some(line) => ChatItem::System(line),
                 None => continue,
             },
-            None => ChatItem::from(message_row(data, message, &shown, !images.by_themselves)),
+            None => ChatItem::from(message_row(
+                data,
+                message,
+                &shown,
+                !images.by_themselves,
+                &|error| why_not_sent(data, chat.channel_id, error, now_ms),
+            )),
         };
         let at = sent_at(message);
         if day != Some(text::day_of(at)) {

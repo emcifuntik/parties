@@ -578,10 +578,13 @@ impl Transfer {
             return;
         };
         let hash = PictureHash(hash);
-        let wanted = ask(&shared, |reply| Command::PictureWanted { session, reply })
-            .await
-            .flatten();
-        if wanted != Some(hash) {
+        let wanted = ask(&shared, |reply| Command::PictureWanted {
+            session,
+            hash,
+            reply,
+        })
+        .await;
+        if wanted != Some(true) {
             refusals.fetch_add(1, Ordering::Relaxed);
             let reply = upload_refused(refused(
                 v2::StatusCode::FailedPrecondition,

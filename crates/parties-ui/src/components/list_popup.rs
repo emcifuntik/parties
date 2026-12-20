@@ -40,15 +40,25 @@ const MARK: f32 = 14.0;
 /// The closed field `row`, made to open the list of `field` on a press,
 /// and to close it on the next one.
 ///
-/// The toolkit closes a list on Escape and on a press outside it, but a
-/// press on the field the list hangs from is not one outside: it comes
-/// here. The list is closed the way the toolkit closes it, through the
-/// signal it follows, and the owner of the state learns of it the same way.
+/// The toolkit closes a list on a press outside it, but a press on the
+/// field the list hangs from is not one outside: it comes here. The list
+/// is closed the way the toolkit closes it, through the signal it
+/// follows, and the owner of the state learns of it the same way.
+///
+/// A press on this field while another list or a menu is open closes
+/// that one and opens this list, in the one press. The toolkit does that
+/// for what it knows to open a popup: something a press belongs to, with
+/// a popup declared for it. So the field takes presses without taking
+/// the keyboard, and declares its list while it is closed
+/// ([`ShellModel::closed_list_signal`]); [`ListLayer`] declares the open
+/// one.
 pub(crate) fn opens_list(model: &ShellModel, field: ListField, row: Row) -> Row {
     let model_of_press = model.clone();
-    row.ref_element(model.list_anchor(field))
+    let anchor = model.list_anchor(field);
+    row.ref_element(anchor.clone())
         .cursor(CursorIcon::Pointer)
         .pressable()
+        .focusable(false)
         .on_click(move |_: MouseEvent| {
             let model = &model_of_press;
             if model.list_open_of(field) {
@@ -57,6 +67,7 @@ pub(crate) fn opens_list(model: &ShellModel, field: ListField, row: Row) -> Row 
                 model.dispatch(Command::OpenList(field));
             }
         })
+        .child(Popup::new(anchor, Stack::new()).open_signal(model.closed_list_signal()))
 }
 
 /// The open list, under its field and at least as wide. The shell mounts

@@ -167,11 +167,19 @@ impl SessionState {
                 let settings_changed = settings
                     .as_ref()
                     .is_some_and(|settings| **settings != *self.settings);
-                if settings_changed || updated.owner_id != self.owner_id {
-                    if let Some(settings) = settings {
+                // An event carries what changed and nothing else: the
+                // settings are not set when only the owner changed, and
+                // the owner is 0 when only the settings did. What is not
+                // there stays as the mirror has it. A server whose
+                // settings change still has its owner.
+                let owner_changed = updated.owner_id != 0 && updated.owner_id != self.owner_id;
+                if settings_changed || owner_changed {
+                    if let Some(settings) = settings.filter(|_| settings_changed) {
                         self.settings = settings;
                     }
-                    self.owner_id = updated.owner_id;
+                    if owner_changed {
+                        self.owner_id = updated.owner_id;
+                    }
                     changes.push(Change::Server);
                 }
             }
@@ -858,6 +866,50 @@ mod tests {
         assert_eq!(handed_over, [Change::Server]);
         assert_eq!(state.owner_id, ME);
         assert_eq!(state.server_name(), "Day Shift");
+    }
+
+    /// The server sends the settings with an owner of 0 whenever they
+    /// change: "no change of the owner", not "no owner". The owner who
+    /// renamed their server is still its owner.
+    #[test]
+    fn new_settings_leave_the_owner_who_they_are() {
+        let mut state = state();
+        apply(
+            &mut state,
+            Body::ServerUpdated(v2::ServerUpdated {
+                settings: None,
+                owner_id: ME,
+            }),
+        );
+        let renamed = apply(
+            &mut state,
+            Body::ServerUpdated(v2::ServerUpdated {
+                settings: Some(ServerSettings {
+                    revision: 3,
+                    name: "Late Shift".to_owned(),
+                    ..ServerSettings::default()
+                }),
+                owner_id: 0,
+            }),
+        );
+        assert_eq!(renamed, [Change::Server]);
+        assert_eq!(state.server_name(), "Late Shift");
+        assert_eq!(state.owner_id, ME);
+
+        // The same settings again, still without an owner: nothing changed.
+        let again = apply(
+            &mut state,
+            Body::ServerUpdated(v2::ServerUpdated {
+                settings: Some(ServerSettings {
+                    revision: 3,
+                    name: "Late Shift".to_owned(),
+                    ..ServerSettings::default()
+                }),
+                owner_id: 0,
+            }),
+        );
+        assert!(again.is_empty());
+        assert_eq!(state.owner_id, ME);
     }
 
     #[test]

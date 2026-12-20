@@ -11,8 +11,8 @@ use crate::{
     model::{
         AdminChannel, AppSwitch, AuditFilter, ChannelId, CodeFilter, CodecChoice, Corner,
         HotkeyAction, InputMode, KeyHome, ListField, MemberFilter, MentionQuery, MessageId,
-        OverrideState, PartyId, PartySettingsPage, Presence, ReactionKind, RestoreMethod,
-        RoleColor, RoleId, RoomId, SettingsPage, ShareKind, StreamSource, UserId, View,
+        OverrideState, PartyId, PartySettingsPage, Presence, RestoreMethod, RoleColor, RoleId,
+        RoomId, SettingsPage, ShareKind, StreamSource, UserId, View,
     },
     theme::LightId,
 };
@@ -33,11 +33,17 @@ pub enum Command {
     EditMessage(MessageId),
     /// Stop editing and keep the message as it was.
     CancelEdit,
-    /// Add the user's reaction of a kind to a message, or take it away.
+    /// Add the user's reaction with an emoji to a message, or take it
+    /// away. Any one emoji.
     React {
         message: MessageId,
-        kind: ReactionKind,
+        emoji: String,
     },
+    /// An emoji of the picker was taken: it becomes the first of the
+    /// recent ones. What it was taken for is done apart from this: the
+    /// composer put it into the text where the caret was, or
+    /// [`Command::React`] made it a reaction.
+    EmojiUsed(String),
     /// Pin a message of the channel, or unpin it.
     TogglePin(MessageId),
     /// Copy the text of a message.
@@ -179,8 +185,6 @@ pub enum Command {
     AddPasskey,
     AddHardwareKey,
     ShowRecoveryPhrase,
-    /// On this device only a hardware key signs in.
-    SetAlwaysAskHardwareKey(bool),
     SetInputMode(InputMode),
     SetNoiseSuppression(bool),
     SetEchoCancellation(bool),
@@ -393,8 +397,13 @@ pub enum Command {
 /// What the settings of a party ask for. The party is the one in view.
 #[derive(Clone, Debug, PartialEq)]
 pub enum AdminCommand {
-    /// Choose a new picture for the party.
+    /// Choose a new picture for the party: a file, then the dialog that
+    /// cuts it to a square.
     ChangePartyPicture,
+    /// Go back to a party without a picture.
+    RemovePartyPicture,
+    /// Copy the fingerprint of the party's key.
+    CopyPartyKey,
     /// Take the party name and description fields as the party's.
     CommitPartyProfile,
     /// Copy the address of the party.
@@ -421,8 +430,6 @@ pub enum AdminCommand {
     /// Move the role in the editor one place up in the order of the
     /// roles, or one down. A role outranks the roles under it.
     MoveRole { up: bool },
-    /// Look at the party as a holder of the role in the editor would.
-    ViewAsRole,
     /// Take the role in the editor away from a member.
     RemoveRoleHolder(UserId),
     /// Choose a member to give the role in the editor to.

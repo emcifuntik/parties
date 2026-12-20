@@ -11,9 +11,9 @@ use crate::{
     fixtures::party_admin::{FIXTURE_NEW_CODE, effective_check, new_join_code},
     model::{
         AdminChannel, AuditActor, AuditCategory, AuditEntry, AuditPart, Avatar, Ban, ChannelId,
-        ChannelOverride, CodeStatus, JoinCodeRow, JoinQr, NewJoinCode, PartyAdmin, Presence,
-        ProfileCard, Prompt, Role, RoleColor, RoleId, RoleKind, RoomId, ShellState, TextChannel,
-        ToastKind, UserId, VoiceRoom,
+        ChannelOverride, CodeStatus, JoinCodeRow, JoinQr, NewJoinCode, PartyAdmin, Picture,
+        Presence, ProfileCard, Prompt, Role, RoleColor, RoleId, RoleKind, RoomId, ShellState,
+        TextChannel, ToastKind, UserId, VoiceRoom,
     },
 };
 
@@ -39,11 +39,22 @@ impl AdminCore {
     pub(super) fn handle(&mut self, state: &mut ShellState, command: AdminCommand) {
         match command {
             AdminCommand::CommitPartyProfile => commit_profile(state),
-            // The flows these start (a new picture, the roles or the
-            // nickname of a member, the role preview, the member and role
-            // pickers, the QR code) are not built yet. The ones that come
-            // from a menu close it.
-            AdminCommand::ChangePartyPicture | AdminCommand::ViewAsRole => {}
+            // A fixture has no files to choose from: the picture the party
+            // has is the one to adjust, or the sample when it has none.
+            AdminCommand::ChangePartyPicture => {
+                let source = state
+                    .party
+                    .picture
+                    .clone()
+                    .unwrap_or_else(crate::fixtures::sample_picture);
+                state.crop = Some(crate::fixtures::crop_of(source).for_party(true));
+            }
+            AdminCommand::RemovePartyPicture => {
+                if state.party.picture.is_some() {
+                    set_party_picture(state, None);
+                    toast(state, ToastKind::Done, "Party picture removed");
+                }
+            }
             // The link of the code that was just created, as a picture.
             AdminCommand::ShowJoinQr => {
                 if let Some(created) = &state.party_admin.join_codes.created {
@@ -67,6 +78,7 @@ impl AdminCore {
             // The clipboard belongs to the shell; the notice is what a
             // person sees of it.
             AdminCommand::CopyPartyAddress => toast(state, ToastKind::Done, "Address copied"),
+            AdminCommand::CopyPartyKey => toast(state, ToastKind::Done, "Key fingerprint copied"),
             AdminCommand::CopyNewJoinCode => toast(state, ToastKind::Done, "Join code copied"),
             AdminCommand::CopyJoinLink => toast(state, ToastKind::Done, "Join link copied"),
 
@@ -448,6 +460,25 @@ fn edit_role(admin: &mut PartyAdmin, id: RoleId, edit: impl Fn(&mut Role)) {
     }
     if roles.draft.id == id {
         edit(&mut roles.draft);
+    }
+}
+
+/// The party in view has a new picture, or none: on its header, on its
+/// item of the switcher and on its card on Home.
+pub(in crate::fixtures) fn set_party_picture(state: &mut ShellState, picture: Option<Picture>) {
+    state.party.picture.clone_from(&picture);
+    let Some(party) = state.switcher.connected else {
+        return;
+    };
+    for tab in &mut state.switcher.parties {
+        if tab.id == party {
+            tab.picture.clone_from(&picture);
+        }
+    }
+    for card in &mut state.home.parties {
+        if card.id == party {
+            card.picture.clone_from(&picture);
+        }
     }
 }
 

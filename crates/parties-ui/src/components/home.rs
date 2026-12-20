@@ -26,7 +26,7 @@ use lurq::{
 };
 
 use super::{
-    avatar::{AvatarLook, avatar},
+    avatar::{AvatarLook, avatar, party_picture},
     channel_list::{MENU_PADDING, MENU_ROW, menu_row},
     icon::{Icon, icon},
     icon_button, menu_below,
@@ -347,8 +347,15 @@ fn party_row(
             .align_items(Alignment::Center)
             .justify(Justify::Center),
         tile_surface
-    )
-    .child(icon(party_icon(party.icon), 20.0, tile_icon));
+    );
+    // The picture the party chose fills the tile; without one, its icon.
+    let tile = match &party.picture {
+        Some(picture) => tile.child(
+            party_picture(picture, TILE, tile_surface.radius)
+                .id(format!("party-picture-{}", party.id.0)),
+        ),
+        None => tile.child(icon(party_icon(party.icon), 20.0, tile_icon)),
+    };
 
     let name_color = if offline {
         tokens.text_secondary

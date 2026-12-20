@@ -5,7 +5,7 @@
 //! pictures, which a popup did not draw (see the member card).
 
 use lurq::{
-    app::events::{KeyboardEvent, MouseEvent},
+    app::events::MouseEvent,
     components::{Column, Row, ScrollVertical, Spacer, Stack, TextOverflow},
     layout::{Alignment, layout_kind::Justify},
     node::{CursorIcon, Element},
@@ -13,6 +13,7 @@ use lurq::{
 
 use super::{
     avatar::{AvatarLook, avatar},
+    enter_does,
     icon::{Icon, icon},
     surface::{FILL, glass, scrollbar, surfaced},
 };
@@ -120,7 +121,7 @@ fn searching(tokens: &Tokens, model: &ShellModel, search: &ChatSearch) -> (Colum
         }
     )
     .child(icon(Icon::Search, 14.0, tokens.text_muted))
-    .child(
+    .child(enter_does(
         text_input(
             TextRole::Body,
             tokens.text,
@@ -131,16 +132,9 @@ fn searching(tokens: &Tokens, model: &ShellModel, search: &ChatSearch) -> (Colum
         .placeholder("Search this channel")
         .caret_color(tokens.accent)
         .selection_color(tokens.accent_line)
-        .flex(1.0)
-        .on_key_down(move |event: KeyboardEvent| {
-            if event.key == "Enter" {
-                event.prevent_default();
-                keys.dispatch(Command::RunSearch);
-            } else if event.key == "Escape" {
-                keys.dispatch(Command::CloseChatDrawer);
-            }
-        }),
-    );
+        .flex(1.0),
+        move || keys.dispatch(Command::RunSearch),
+    ));
     let column = Column::new().width(FILL).child(field);
     match &search.results {
         // Nothing asked yet: the field is all there is.

@@ -17,6 +17,9 @@ pub struct PictureCrop {
     /// The middle of the frame in the picture, as fractions of its width
     /// and height. Dragging the picture moves it.
     pub center: (f32, f32),
+    /// The square becomes the picture of the party in view, not the
+    /// user's own.
+    pub for_party: bool,
 }
 
 /// The square of a picture that is kept, in pixels of the picture.
@@ -45,7 +48,16 @@ impl PictureCrop {
             height: height.max(1),
             zoom: Self::ZOOM_MIN,
             center: (0.5, 0.5),
+            for_party: false,
         }
+    }
+
+    /// The same dialog for the picture of the party in view (`true`), or
+    /// for the user's own.
+    #[must_use]
+    pub const fn for_party(mut self, for_party: bool) -> Self {
+        self.for_party = for_party;
+        self
     }
 
     /// The same picture at `zoom` around `center`, both brought into what

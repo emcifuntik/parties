@@ -174,11 +174,13 @@ fn no_press_on_the_bar_of_a_stream_asks_for_a_quality() {
     let mut kinds: Vec<String> = sent.lock().expect("a list").iter().map(kind).collect();
     kinds.sort();
     kinds.dedup();
-    // The sound, the camera of who shares, the numbers, a window of its
-    // own, the whole screen. Nothing else, and nothing about a quality.
+    // The way back to the room, the sound, the camera of who shares, the
+    // numbers, a window of its own, the whole screen. Nothing else, and
+    // nothing about a quality.
     assert_eq!(
         kinds,
         [
+            "CloseStream",
             "PopOutStream",
             "SetStreamCameraShown",
             "SetStreamDiagnostics",

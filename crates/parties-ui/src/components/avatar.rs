@@ -9,7 +9,7 @@ use lurq::{
 };
 
 use crate::{
-    model::{Avatar, Presence},
+    model::{Avatar, Picture, Presence},
     theme::{Animated, Enter, Exit, TextRole, Tokens, typography::text},
 };
 
@@ -98,6 +98,21 @@ fn decode_size(size: f32) -> u32 {
         // The pictures of the voice room's tiles (96 px).
         192
     }
+}
+
+/// The picture a party chose for itself, filling a tile of `size` with the
+/// tile's corners: drawn where the built-in icon of a party would be.
+pub(crate) fn party_picture(picture: &Picture, size: f32, radius: f32) -> Image {
+    let decode_size = decode_size(size);
+    Image::from_source(
+        ImageSource::Bytes(picture.bytes.clone()),
+        ImageKey::new(picture.key),
+    )
+    .downscale_to(decode_size, decode_size)
+    .cover()
+    .size(size, size)
+    .rounded(radius)
+    .clip()
 }
 
 pub(crate) fn avatar(tokens: &Tokens, avatar: &Avatar, look: AvatarLook) -> Stack {

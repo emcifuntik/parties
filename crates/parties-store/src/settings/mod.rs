@@ -225,22 +225,11 @@ choice! {
 
 /// What the Profile and Keys pages edit that is not a picture, a party or a
 /// key.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AccountSettings {
     /// The name the user goes by wherever a party has no nickname. Empty
     /// until the user has chosen one.
     pub display_name: String,
-    /// On this device only a hardware key signs in.
-    pub hardware_key_only: bool,
-}
-
-impl Default for AccountSettings {
-    fn default() -> Self {
-        Self {
-            display_name: String::new(),
-            hardware_key_only: defaults::HARDWARE_KEY_ONLY,
-        }
-    }
 }
 
 impl Group for AccountSettings {
@@ -253,7 +242,6 @@ impl Group for AccountSettings {
             "display name",
             MAX_DISPLAY_NAME_CHARS,
         );
-        access.bool("hardware_key_only", &mut self.hardware_key_only);
     }
 }
 
@@ -439,6 +427,60 @@ pub struct AppSettings {
     pub language: Option<String>,
     /// Show the diagnostics overlay.
     pub diagnostics_overlay: bool,
+    /// The emoji the user picked last, newest first: the first page of
+    /// the emoji picker. At most [`MAX_RECENT_EMOJI`], each at most
+    /// [`MAX_EMOJI_LEN`] bytes and without white space; what does not fit
+    /// is not kept.
+    pub recent_emoji: Vec<String>,
+}
+
+/// How many picked emoji the settings keep.
+pub const MAX_RECENT_EMOJI: usize = 32;
+/// The longest emoji the settings keep, in bytes: the bound a party puts
+/// on the emoji of a reaction.
+pub const MAX_EMOJI_LEN: usize = 32;
+
+/// The row of the recent emoji: the emoji with a space between them.
+/// `None` for none, which has no row.
+#[allow(
+    clippy::ptr_arg,
+    reason = "the shape `Access::parsed` writes with: the field as it is"
+)]
+fn recent_emoji_to_text(recent: &Vec<String>) -> Option<String> {
+    let kept: Vec<&str> = recent
+        .iter()
+        .map(String::as_str)
+        .filter(|emoji| is_kept_emoji(emoji))
+        .take(MAX_RECENT_EMOJI)
+        .collect();
+    (!kept.is_empty()).then(|| kept.join(" "))
+}
+
+/// The recent emoji of a row. A row is read whatever it holds: a part
+/// that is not what [`recent_emoji_to_text`] writes is left out.
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "the shape `Access::parsed` reads with"
+)]
+fn recent_emoji_from_text(text: &str) -> Option<Vec<String>> {
+    Some(
+        text.split(' ')
+            .filter(|emoji| is_kept_emoji(emoji))
+            .take(MAX_RECENT_EMOJI)
+            .map(str::to_owned)
+            .collect(),
+    )
+}
+
+/// Whether `emoji` is something the row of the recent emoji keeps: not
+/// empty, not long, and without a letter, a digit, white space or a
+/// control character. Which emoji there are is for the window to know.
+fn is_kept_emoji(emoji: &str) -> bool {
+    !emoji.is_empty()
+        && emoji.len() <= MAX_EMOJI_LEN
+        && !emoji.chars().any(|character| {
+            character.is_alphanumeric() || character.is_whitespace() || character.is_control()
+        })
 }
 
 impl Default for AppSettings {
@@ -455,6 +497,7 @@ impl Default for AppSettings {
             close_to_tray: defaults::CLOSE_TO_TRAY,
             language: None,
             diagnostics_overlay: defaults::DIAGNOSTICS_OVERLAY,
+            recent_emoji: Vec::new(),
         }
     }
 }
@@ -488,6 +531,12 @@ impl Group for AppSettings {
             MAX_SETTING_TEXT_CHARS,
         );
         access.bool("diagnostics_overlay", &mut self.diagnostics_overlay);
+        access.parsed(
+            "recent_emoji",
+            &mut self.recent_emoji,
+            recent_emoji_to_text,
+            recent_emoji_from_text,
+        );
     }
 }
 

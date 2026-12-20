@@ -25,12 +25,9 @@ pub enum ListField {
     /// page of a party's settings.
     JoinPolicy,
     DefaultChannel,
-    /// The bitrate and the user limit of the voice room on the Channels
-    /// page.
-    ChannelBitrate,
+    /// The user limit of the voice room on the Channels page.
     ChannelUserLimit,
-    /// What a new join code gets when its creator does not choose.
-    CodeDefaultExpiry,
+    /// How many unused join codes one member may hold.
     CodesPerMember,
     /// The role and the lifetime of the code that was just created, on
     /// the Join codes page.
@@ -53,7 +50,7 @@ pub enum ListField {
 }
 
 impl ListField {
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 24] = [
         Self::InputDevice,
         Self::OutputDevice,
         Self::Camera,
@@ -65,9 +62,7 @@ impl ListField {
         Self::PictureCacheLimit,
         Self::JoinPolicy,
         Self::DefaultChannel,
-        Self::ChannelBitrate,
         Self::ChannelUserLimit,
-        Self::CodeDefaultExpiry,
         Self::CodesPerMember,
         Self::NewCodeRole,
         Self::NewCodeExpires,

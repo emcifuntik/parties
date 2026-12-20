@@ -59,6 +59,7 @@ pub mod chat_panel;
 pub mod composer;
 pub mod diagnostics;
 pub mod dialog;
+pub mod emoji_picker;
 pub mod file_name;
 pub mod home;
 pub mod icon;
@@ -105,8 +106,12 @@ use std::{
 };
 
 use lurq::{
-    app::{ctx::Ctx, events::MouseEvent},
-    components::{Row, Stack},
+    app::{
+        ctx::Ctx,
+        events::{KeyboardEvent, MouseEvent},
+    },
+    components::{Row, Stack, TextInput},
+    core::ElementRef,
     layout::{Alignment, layout_kind::Justify},
     node::{CursorIcon, Element, HitTestBehavior, color::Color},
 };
@@ -149,6 +154,38 @@ pub(crate) fn icon_button(
         .pressable()
         .hover_fill(hover)
         .child(icon(glyph, icon_size, color))
+}
+
+/// Makes Enter in `input` do `act`, and only there: the toolkit gives a
+/// key to every handler of the window, whichever field has the keyboard,
+/// so a handler that did not ask would act on a key typed somewhere else.
+/// `focus` is the reference `input` is known by. Enter with Shift, and
+/// the Enter that ends an input method's composition, are not for `act`.
+///
+/// Escape is nobody's own: the root of the window has the one handler for
+/// it (`model::layer`).
+pub(crate) fn on_enter(
+    input: TextInput,
+    focus: &ElementRef,
+    act: impl Fn() + Send + Sync + 'static,
+) -> TextInput {
+    let here = focus.clone();
+    input.on_key_down(move |event: KeyboardEvent| {
+        if event.key == "Enter"
+            && !event.shift
+            && !event.composing
+            && here.focus_signal().get_untracked()
+        {
+            event.prevent_default();
+            act();
+        }
+    })
+}
+
+/// [`on_enter`] for an input nobody else needs a reference to.
+pub(crate) fn enter_does(input: TextInput, act: impl Fn() + Send + Sync + 'static) -> TextInput {
+    let focus = ElementRef::new();
+    on_enter(input.ref_element(focus.clone()), &focus, act)
 }
 
 /// The place of a layer that lies over the whole window while it has

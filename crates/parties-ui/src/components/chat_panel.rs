@@ -4,7 +4,7 @@ use std::sync::{Mutex, PoisonError};
 
 use lurq::{
     app::{component::Component, ctx::Ctx},
-    components::{Column, Placement, Popup, Rect, Row, TextOverflow},
+    components::{Column, Placement, Popup, Rect, Row, Stack, TextOverflow},
     core::ElementRef,
     layout::{Alignment, layout_kind::ScrollState},
     node::{Element, border::Border, padding::Padding},
@@ -14,21 +14,25 @@ use super::{
     Arrivals,
     chat_drawer::{drawer_layer, lit, over},
     composer::Composer,
+    emoji_picker::{self, EmojiPickerView},
     icon::{Icon, icon},
-    icon_button, menu_below,
+    icon_button, menu_above, menu_below,
     message_list::{listed, message_list, message_menu, typing_line},
     surface::{FILL, surfaced},
     tokens,
 };
 use crate::{
     commands::Command,
-    model::{ChannelId, Chat, ChatDrawer, MessageId},
+    model::{ChannelId, Chat, ChatDrawer, EmojiTarget, MessageId},
     theme::{TextRole, Tokens, tokens::RADIUS_CONTROL, typography::text},
     view_model::ShellModel,
 };
 
 /// Height of the channel header.
 const HEADER: f32 = 52.0;
+/// How far above its button the emoji picker hangs: over the edge of the
+/// composer, and a gap.
+const EMOJI_LIFT: f32 = 16.0;
 /// Side of a header action button.
 const ACTION: f32 = 32.0;
 
@@ -60,6 +64,7 @@ impl Component for ChatPanel {
         let tokens = tokens(ctx);
         let model = ctx.props::<ShellModel>().clone();
         let chat = model.chat();
+        let emoji = model.emoji_target();
 
         // A chat opens at its newest message and follows new ones. Editing
         // a row (a reaction) keeps the place the user scrolled to.
@@ -82,6 +87,10 @@ impl Component for ChatPanel {
                 &chat,
                 (&self.scroll, &self.menu),
                 &self.arrivals.opened_with(chat.channel, || listed(&chat)),
+                match emoji {
+                    Some(EmojiTarget::Reaction(message)) => Some(message),
+                    _ => None,
+                },
             ));
         if let Some(line) = chat.typing_line() {
             column = column.child(typing_line(&tokens, &line));
@@ -98,12 +107,41 @@ impl Component for ChatPanel {
                 .offset(48.0, 4.0),
             );
         }
+        // The emoji picker: above the emoji button of the composer for
+        // the message being written, under the message for a reaction.
+        if let Some(target) = emoji {
+            let (width, height) = emoji_picker::SIZE;
+            let picker =
+                Stack::new()
+                    .size(width, height)
+                    .child(ctx.mount_keyed::<EmojiPickerView>(
+                        &format!("emoji-picker-{}", model.emoji_opening()),
+                        model.clone(),
+                    ));
+            let popup = match target {
+                EmojiTarget::Draft => Popup::new(model.emoji_anchor(), menu_above(&tokens, picker))
+                    .placement(Placement::TopEnd)
+                    .offset(0.0, EMOJI_LIFT),
+                EmojiTarget::Reaction(_) => {
+                    Popup::new(self.menu.clone(), menu_below(&tokens, picker))
+                        .placement(Placement::BottomStart)
+                        .offset(48.0, 4.0)
+                }
+            };
+            column = column.child(popup.open_signal(model.emoji_open_signal()));
+        }
         // A list of the header lies over the messages and the composer.
         let layer = chat
             .drawer
             .as_ref()
             .map(|drawer| drawer_layer(&tokens, &model, drawer, HEADER));
-        over(column.child(ctx.mount::<Composer>(model.clone())), layer)
+        // The composer is the same one whatever stands above it: a line
+        // that says who is typing, a menu or the picker come and go, and
+        // the text being written keeps its caret and the keyboard.
+        over(
+            column.child(ctx.mount_keyed::<Composer>("composer", model.clone())),
+            layer,
+        )
     }
 }
 

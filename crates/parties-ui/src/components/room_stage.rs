@@ -214,7 +214,7 @@ impl Component for RoomStage {
                 for tile in &tiles {
                     let built = match tile {
                         Tile::Person(member) => {
-                            person_tile(&tokens, member, member.user == me.user)
+                            person_tile(&tokens, &model, member, member.user == me.user)
                         }
                         // Music has no picture to watch: its tile holds
                         // what can be done about its sound.
@@ -354,7 +354,7 @@ fn person_id(member: &RoomMember) -> String {
     format!("stage-person-{}", member.user.0)
 }
 
-fn person_tile(tokens: &Tokens, member: &RoomMember, is_self: bool) -> Column {
+fn person_tile(tokens: &Tokens, model: &ShellModel, member: &RoomMember, is_self: bool) -> Column {
     let speaking = member.activity == RoomActivity::Speaking;
     let surface = Surface {
         radius: RADIUS_MENU,
@@ -369,7 +369,13 @@ fn person_tile(tokens: &Tokens, member: &RoomMember, is_self: bool) -> Column {
         .align_items(Alignment::Center)
         .child(text(TextRole::Title, tokens.text, &member.name));
     if is_self {
-        name = name.child(text(TextRole::Caption, tokens.text_muted, "you"));
+        // A double click on one's own name renames oneself in this party,
+        // here as in the list of the room: the field opens there, with
+        // the caret in it.
+        name = name
+            .id("stage-own-name")
+            .on_dblclick(model.command(Command::StartRename))
+            .child(text(TextRole::Caption, tokens.text_muted, "you"));
     }
     let tile = surfaced!(
         Column::new()

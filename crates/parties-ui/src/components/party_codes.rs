@@ -14,7 +14,7 @@ use super::{
     icon_button,
     list_popup::opens_list,
     party_settings::{
-        Tall, divider, filter_chip, list_field, primary_button, role_badge, role_color, setting,
+        Tall, filter_chip, list_field, primary_button, role_badge, role_color, setting,
     },
     settings::card,
     settings_voice::field_label,
@@ -277,36 +277,23 @@ fn defaults_card(tokens: &Tokens, model: &ShellModel, codes: &JoinCodes) -> Stac
     card(
         tokens,
         "codes-defaults",
-        "Defaults and limits",
+        "Limits",
         None,
         None,
-        SETTING * 2.0 + 24.0,
-        Column::new()
-            .width(FILL)
-            .child(setting(
-                tokens,
-                ("Default expiry", "Used when the creator does not pick one"),
-                list(
-                    "codes-default-expiry",
-                    ListField::CodeDefaultExpiry,
-                    &codes.default_expiry,
-                ),
-                SETTING,
-            ))
-            .child(divider(tokens, (11.0, 12.0)))
-            .child(setting(
-                tokens,
-                (
-                    "Unused codes per member",
-                    "Keeps one person from handing out too many at once",
-                ),
-                list(
-                    "codes-per-member",
-                    ListField::CodesPerMember,
-                    &codes.unused_per_member,
-                ),
-                SETTING,
-            )),
+        SETTING,
+        Column::new().width(FILL).child(setting(
+            tokens,
+            (
+                "Unused codes per member",
+                "Keeps one person from handing out too many at once",
+            ),
+            list(
+                "codes-per-member",
+                ListField::CodesPerMember,
+                &codes.unused_per_member,
+            ),
+            SETTING,
+        )),
     )
 }
 

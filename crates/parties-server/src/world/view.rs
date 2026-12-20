@@ -392,6 +392,10 @@ impl World {
             show_last_seen: settings.show_last_seen,
             max_join_code_lifetime_seconds: settings.max_join_code_lifetime_seconds,
             max_unused_join_codes_per_member: settings.max_unused_join_codes_per_member,
+            picture_sha512: settings
+                .picture
+                .map(|hash| hash.as_bytes().to_vec().into())
+                .unwrap_or_default(),
             max_message_chars: settings.max_message_chars,
             default_slow_mode_seconds: settings.default_slow_mode_seconds,
             message_retention_days: settings.message_retention_days,

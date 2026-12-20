@@ -2,15 +2,22 @@
 //! the window buttons. It sits inside lurq's window chrome, which makes the
 //! bar a drag region; every control here swallows its press so it does not
 //! start a drag.
+//!
+//! A press on a window button is never only the press that closes an
+//! open menu or list: one press closes the window whatever is open in
+//! it. The toolkit gives a press beside a menu to what it landed on only
+//! when that is something a popup is declared for, so each button
+//! declares one that never opens ([`ShellModel::closed_list_signal`]).
 
 use lurq::{
     app::{component::Component, ctx::Ctx, events::MouseEvent, window::WindowHandle},
-    components::{Rect, Row, Spacer},
+    components::{Popup, Rect, Row, Spacer, Stack},
     layout::{Alignment, layout_kind::Justify},
     node::{CursorIcon, Element, color::Color},
 };
 
 use super::{
+    avatar::party_picture,
     icon::{Icon, icon},
     icon_button,
     surface::{FILL, surfaced},
@@ -23,7 +30,7 @@ use crate::{
         Animated, Enter, TextRole, Tokens, metrics::TITLE_BAR_HEIGHT, motion, tokens::RADIUS_CHIP,
         typography::text,
     },
-    view_model::ShellModel,
+    view_model::{ShellModel, WindowButton},
 };
 
 /// Side of a switcher tile and height of the wide item.
@@ -65,7 +72,7 @@ impl Component for TitleBar {
             .align_items(Alignment::Center)
             .child(lead)
             .child(Spacer::new().flex(1.0))
-            .child(window_buttons(&tokens, &window))
+            .child(window_buttons(&tokens, &model, &window))
     }
 }
 
@@ -205,6 +212,13 @@ fn view_item(tokens: &Tokens, glyph: Icon, label: &str, in_view: bool) -> Row {
 /// A party: lit in the accent while connected, wide with its name while in view.
 fn party_item(tokens: &Tokens, party: &PartyTab, connected: bool, in_view: bool) -> Row {
     let glyph = party_icon(party.icon);
+    // The picture the party chose stands where its icon would.
+    let mark = |size: f32, color: Color| -> Element {
+        match &party.picture {
+            Some(picture) => party_picture(picture, size + 4.0, 5.0).into(),
+            None => icon(glyph, size, color).into(),
+        }
+    };
     if !in_view {
         let color = if connected {
             tokens.accent
@@ -213,7 +227,19 @@ fn party_item(tokens: &Tokens, party: &PartyTab, connected: bool, in_view: bool)
         } else {
             tokens.text_faint
         };
-        let item = tile(tokens, glyph, 16.0, color);
+        let item = match &party.picture {
+            Some(_) => Row::new()
+                .size(ITEM, ITEM)
+                .align_items(Alignment::Center)
+                .justify(Justify::Center)
+                .rounded(RADIUS_CHIP)
+                .cursor(CursorIcon::Pointer)
+                .pressable()
+                .hover_fill(tokens.tile.fill)
+                .on_mouse_down(swallow_press)
+                .child(mark(16.0, color)),
+            None => tile(tokens, glyph, 16.0, color),
+        };
         return if connected {
             surfaced!(item, tokens.pill_active)
         } else {
@@ -232,7 +258,7 @@ fn party_item(tokens: &Tokens, party: &PartyTab, connected: bool, in_view: bool)
     };
     wide_item(
         surfaced!(Row::new(), surface)
-            .child(icon(glyph, 15.0, icon_color))
+            .child(mark(15.0, icon_color))
             .child(in_view_only(
                 tokens,
                 text(TextRole::Label, tokens.text, &party.name),
@@ -244,8 +270,9 @@ fn party_item(tokens: &Tokens, party: &PartyTab, connected: bool, in_view: bool)
     )
 }
 
-fn window_buttons(tokens: &Tokens, window: &WindowHandle) -> Row {
-    let button = |glyph: Icon, icon_size: f32, hover: Color| {
+fn window_buttons(tokens: &Tokens, model: &ShellModel, window: &WindowHandle) -> Row {
+    let button = |which: WindowButton, glyph: Icon, icon_size: f32, hover: Color| {
+        let anchor = model.window_button(which);
         icon_button(
             glyph,
             icon_size,
@@ -256,18 +283,28 @@ fn window_buttons(tokens: &Tokens, window: &WindowHandle) -> Row {
         )
         .cursor(CursorIcon::Default)
         .on_mouse_down(swallow_press)
+        .ref_element(anchor.clone())
+        // Takes presses, never the keyboard.
+        .focusable(false)
+        .child(Popup::new(anchor, Stack::new()).open_signal(model.closed_list_signal()))
     };
     let maximized = window.is_maximized;
     let (minimise, maximise, close) = (window.clone(), window.clone(), window.clone());
     Row::new()
         .align_items(Alignment::Center)
         .child(
-            button(Icon::Minimise, 14.0, tokens.tile.fill)
-                .id("window-minimise")
-                .on_click(move |_: MouseEvent| minimise.set_minimized(true)),
+            button(
+                WindowButton::Minimise,
+                Icon::Minimise,
+                14.0,
+                tokens.tile.fill,
+            )
+            .id("window-minimise")
+            .on_click(move |_: MouseEvent| minimise.set_minimized(true)),
         )
         .child(
             button(
+                WindowButton::Maximise,
                 if maximized {
                     Icon::Restore
                 } else {
@@ -280,10 +317,15 @@ fn window_buttons(tokens: &Tokens, window: &WindowHandle) -> Row {
             .on_click(move |_: MouseEvent| maximise.set_maximized(!maximized)),
         )
         .child(
-            button(Icon::Close, 14.0, tokens.control_danger.border)
-                .id("window-close")
-                // `request_close` lets a close handler veto it (unsent text,
-                // an active call); `close` would not ask.
-                .on_click(move |_: MouseEvent| close.request_close()),
+            button(
+                WindowButton::Close,
+                Icon::Close,
+                14.0,
+                tokens.control_danger.border,
+            )
+            .id("window-close")
+            // `request_close` lets a close handler veto it (unsent text,
+            // an active call); `close` would not ask.
+            .on_click(move |_: MouseEvent| close.request_close()),
         )
 }

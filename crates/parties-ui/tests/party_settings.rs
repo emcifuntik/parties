@@ -83,6 +83,16 @@ fn every_page_opens_from_the_navigation() {
 }
 
 #[test]
+fn the_copy_button_of_the_partys_key_says_what_it_copied() {
+    let mut shell = Harness::party_settings(PartySettingsPage::Overview);
+    assert!(shell.model.snapshot().toasts.is_empty());
+    shell.click("party-copy-key");
+    let toasts = shell.model.snapshot().toasts;
+    assert_eq!(toasts.len(), 1);
+    assert_eq!(toasts[0].text, "Key fingerprint copied");
+}
+
+#[test]
 fn overview_sits_where_the_design_draws_it() {
     let mut shell = Harness::party_settings(PartySettingsPage::Overview);
 
@@ -265,6 +275,10 @@ fn another_role_comes_into_the_editor_but_never_the_owner() {
 
     shell.click("role-1");
     assert_eq!(roles(&shell).draft.id, ROLE_MEMBER);
+    // The row of the owner is marked as one that takes no press, and the
+    // rows of the roles are not.
+    assert!(shell.has_class("role-1", "inert"));
+    assert!(!shell.has_class("role-4", "inert"));
 
     // `everyone` keeps its name, its colour and its place.
     shell.click("role-5");
@@ -272,7 +286,8 @@ fn another_role_comes_into_the_editor_but_never_the_owner() {
     assert!(!shell.exists("role-delete"));
     assert!(!shell.exists("role-color-blue"));
     assert!(!shell.exists("role-add-holder"));
-    assert!(shell.exists("role-view-as"));
+    // No button stands for a preview that is not built.
+    assert!(!shell.exists("role-view-as"));
 }
 
 #[test]
@@ -729,7 +744,7 @@ fn the_channels_page_shows_the_overrides_of_the_room_in_the_editor() {
     assert_eq!(shell.text("admin-channel-count"), "6");
     assert!(shell.has_class("admin-room-1", "current"));
     assert_eq!(shell.text("admin-channel-title"), "General");
-    assert!(shell.exists("admin-channel-bitrate"));
+    assert!(shell.exists("admin-channel-limit"));
     assert!(shell.has_class("override-role-5", "current"));
     assert_eq!(
         shell.text("override-count"),
@@ -796,8 +811,8 @@ fn another_channel_comes_into_the_editor_with_its_own_overrides() {
     assert!(shell.has_class("admin-channel-2", "current"));
     assert!(!shell.has_class("admin-room-1", "current"));
     assert_eq!(shell.text("admin-channel-title"), "clips-and-links");
-    // A text channel has no bitrate, and the permissions of text.
-    assert!(!shell.exists("admin-channel-bitrate"));
+    // A text channel has no user limit, and the permissions of text.
+    assert!(!shell.exists("admin-channel-limit"));
     assert!(shell.exists("override-sendmessages"));
     assert!(!shell.exists("override-connect"));
     assert_eq!(

@@ -7,7 +7,7 @@ use crate::{
         CHANNEL_CLIPS, CHANNEL_OFF_TOPIC, MESSAGE_SARA, Pictures, ROOM_LATE_NIGHT, USER_TUXICK,
         glass_shell,
     },
-    model::{StreamSource, View},
+    model::{ChatItem, StreamSource, View},
     theme::LightId,
 };
 

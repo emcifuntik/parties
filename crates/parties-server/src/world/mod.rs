@@ -120,6 +120,10 @@ struct Session {
     subscriptions: BTreeSet<TrackId>,
     /// The picture the server asked this session to upload.
     wanted_picture: Option<PictureHash>,
+    /// The picture of the server this session named in
+    /// `UpdateServerSettings` and the server does not hold: it becomes the
+    /// server's when the session uploads it.
+    wanted_server_picture: Option<PictureHash>,
     /// The session signed in with the local token of this run
     /// (`World::admit_local`): its member is in `World::local` while it
     /// lasts.
@@ -792,9 +796,10 @@ impl World {
             Reply::Message(message, result) => Some(result(v2::MessageResult {
                 message: self.message_for(session, &message),
             })),
-            Reply::Settings => Some(Payload::UpdateServerSettings(
+            Reply::Settings { picture_wanted } => Some(Payload::UpdateServerSettings(
                 v2::UpdateServerSettingsResult {
                     settings: self.settings_for(session),
+                    picture_wanted,
                 },
             )),
         }

@@ -6,10 +6,14 @@
 //! owns the state pushes a new one with [`ShellModel::apply`], from any
 //! thread; slices that did not change notify nobody.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{
+    Arc, Mutex, PoisonError,
+    atomic::{AtomicU64, Ordering},
+};
 
 use lurq::{
     app::events::MouseEvent,
+    components::TextInputController,
     core::{ElementRef, Signal},
     images::ImageData,
 };
@@ -19,13 +23,14 @@ use crate::{
     fixtures::FixtureCore,
     model::{
         AdminChannel, AppSettings, CameraMenu, CenterView, ChannelId, Chat, ChatDrawer,
-        CreateIdentity, Diagnostics, Home, Hotkeys, IdentityCard, JoinDialog, JoinHolds,
-        JoinServer, KeyDialog, Keys, ListField, MemberList, MentionPicker, MusicHeard, MusicMenu,
-        Onboarding, OpenList, PartyAdmin, PartyCard, PartyHeader, PartyId, PartySettingsPage,
-        PictureCrop, PopOutPlace, Profile, ProfileCard, Prompt, Reconnecting, ReplyDraft,
-        RestoreIdentity, SelfState, SettingsPage, SharePicker, ShellState, StorageSettings,
-        StreamSource, StreamView, Switcher, TextChannel, Toast, TrustDialog, Upload, UserId,
-        VideoSettings, View, VoiceBlockMenu, VoiceRoom, VoiceSettings,
+        CreateIdentity, Diagnostics, Dialog, EmojiGroup, EmojiPicker, EmojiTarget, Home, Hotkeys,
+        IdentityCard, JoinDialog, JoinHolds, JoinServer, KeyDialog, Keys, Layer, ListField,
+        MemberList, MentionPicker, MessageId, MusicHeard, MusicMenu, Onboarding, OpenList,
+        PartyAdmin, PartyCard, PartyHeader, PartyId, PartySettingsPage, PictureCrop, PopOutPlace,
+        Popup, Profile, ProfileCard, Prompt, Reconnecting, ReplyDraft, RestoreIdentity, SelfState,
+        SettingsPage, SharePicker, ShellState, StorageSettings, StreamSource, StreamView, Switcher,
+        TextChannel, Toast, TrustDialog, Upload, UserId, VideoSettings, View, VoiceBlockMenu,
+        VoiceRoom, VoiceSettings, WayOut, emoji,
     },
     theme::LightId,
 };
@@ -170,6 +175,40 @@ struct Signals {
     /// Width and height of the area the watched stream is drawn in, as it
     /// was last laid out: (0, 0) before that. Not part of the state.
     stream_area_size: Signal<(f32, f32)>,
+    /// The emoji the user picked last.
+    recent_emoji: Signal<Vec<String>>,
+    /// The emoji picker, and whether it is still open: a popup closes by
+    /// writing `false`. Its search text is its input's. Not part of the
+    /// state: nothing but the window knows of the picker, and what is
+    /// picked leaves it as a text in the draft or as a command.
+    emoji: Signal<Option<EmojiPicker>>,
+    emoji_open: Signal<bool>,
+    emoji_search: Signal<String>,
+    /// Counts the times the keyboard was sent to the composer: the
+    /// composer takes it when the count is not the one it last saw. Not
+    /// part of the state.
+    composer_focus: Signal<u64>,
+}
+
+/// A button of the window in the title bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowButton {
+    Minimise,
+    Maximise,
+    Close,
+}
+
+/// What a key that the rule of the layers looked at did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyOutcome {
+    /// It closed a layer, or went through with a dialog: the key is used
+    /// up.
+    Done,
+    /// The topmost layer stays where it is, on purpose: the key is used
+    /// up and nothing under the layer hears of it.
+    Stays,
+    /// Nothing is open that the key is for: it goes where it would go.
+    Nothing,
 }
 
 /// Where the live picture of one stream is drawn: a picture of the toolkit
@@ -439,6 +478,24 @@ struct Inner {
     /// the client runs. Not part of the state: the window on the screen
     /// is the shell's, and nothing is drawn from this.
     pop_out_place: Mutex<Option<PopOutPlace>>,
+    /// The text field of the composer: the emoji picker puts what is
+    /// picked where its caret is.
+    composer: TextInputController,
+    /// The emoji button of the composer, which the picker hangs from.
+    emoji_anchor: ElementRef,
+    /// How often the emoji picker was opened: each opening is a picker
+    /// of its own ([`ShellModel::emoji_opening`]).
+    emoji_openings: AtomicU64,
+    /// The text field of the dialog on show, where it has one: the
+    /// keyboard goes there as the dialog opens.
+    dialog_field: ElementRef,
+    /// The buttons of the window in the title bar, in the order of
+    /// [`WindowButton`].
+    window_buttons: [ElementRef; 3],
+    /// Never true: what the closed list of a field follows, so that the
+    /// toolkit knows the field for something that opens a list
+    /// ([`ShellModel::closed_list_signal`]).
+    list_closed: Signal<bool>,
 }
 
 /// A cheap handle to the window's state; clones share it.
@@ -619,6 +676,11 @@ impl ShellModel {
             camera_preview_surface: Signal::new(None),
             camera_drag: Signal::new(None),
             stream_area_size: Signal::new((0.0, 0.0)),
+            recent_emoji: Signal::new(state.recent_emoji),
+            emoji: Signal::new(None),
+            emoji_open: Signal::new(false),
+            emoji_search: Signal::new(String::new()),
+            composer_focus: Signal::new(0),
         };
         // The toolkit says when the area of the stream was laid out anew;
         // what is drawn by its size is drawn again then.
@@ -634,13 +696,28 @@ impl ShellModel {
                 list_anchors: std::array::from_fn(|_| ElementRef::new()),
                 stream_area,
                 pop_out_place: Mutex::new(None),
+                composer: TextInputController::new(),
+                emoji_anchor: ElementRef::new(),
+                emoji_openings: AtomicU64::new(0),
+                dialog_field: ElementRef::new(),
+                window_buttons: core::array::from_fn(|_| ElementRef::new()),
+                list_closed: Signal::new(false),
             }),
         }
     }
 
     /// Sends what the user asked for to the owner of the state.
     pub fn dispatch(&self, command: Command) {
+        // After these the user goes on typing: a press on a button took
+        // the keyboard from the text, and it goes back.
+        let typing_goes_on = matches!(
+            command,
+            Command::SendDraft | Command::PickMention(_) | Command::RetryMessage(_)
+        );
         (self.inner.handler)(self, command);
+        if typing_goes_on {
+            self.focus_composer();
+        }
     }
 
     /// A click handler for a control:
@@ -780,12 +857,45 @@ impl ShellModel {
                 .get_untracked()
                 .filter(|_| signals.list_open.get_untracked()),
             diagnostics: signals.diagnostics.get_untracked(),
+            recent_emoji: signals.recent_emoji.get_untracked(),
+            emoji_picker: signals
+                .emoji_open
+                .get_untracked()
+                .then(|| signals.emoji.get_untracked())
+                .flatten()
+                .map(|mut picker| {
+                    picker.search = signals.emoji_search.get_untracked();
+                    picker
+                }),
+        }
+    }
+
+    /// Sends the keyboard back to the composer where what changed from
+    /// `signals` to `state` is something after which the user goes on
+    /// typing: an answer or an edit begun or given up, another channel, a
+    /// file attached or taken off, a dialog or the menu of a message
+    /// closed.
+    fn follow_typing(&self, state: &ShellState) {
+        let signals = &self.inner.signals;
+        let dialog_closed = self.dialog_open_untracked() && state.dialog().is_none();
+        let menu_closed = signals.message_menu_open.get_untracked() && state.chat.menu.is_none();
+        let mode_changed = signals
+            .composer_mode
+            .with_untracked(|mode| *mode != ComposerMode::of(&state.chat));
+        let channel_changed = signals.selected_channel.get_untracked() != state.selected_channel;
+        let files_changed = signals
+            .uploads
+            .with_untracked(|uploads: &Vec<Upload>| uploads.len() != state.chat.uploads.len());
+        if dialog_closed || menu_closed || mode_changed || channel_changed || files_changed {
+            self.focus_composer();
         }
     }
 
     /// Replaces the state. Only the slices that changed notify their views.
     pub fn apply(&self, state: ShellState) {
+        self.follow_typing(&state);
         let signals = &self.inner.signals;
+        set_if_changed(&signals.recent_emoji, state.recent_emoji.clone());
         set_if_changed(&signals.light, state.light);
         set_if_changed(&signals.backdrop_blur, state.backdrop_blur);
         set_if_changed(&signals.show_chat_images, state.show_chat_images);
@@ -1319,6 +1429,310 @@ impl ShellModel {
         }
     }
 
+    /// [`Self::dialog_open`] without following it.
+    fn dialog_open_untracked(&self) -> bool {
+        let signals = &self.inner.signals;
+        signals.join.with_untracked(Option::is_some)
+            || signals.trust.with_untracked(Option::is_some)
+            || signals.prompt.with_untracked(Option::is_some)
+            || signals.share.with_untracked(Option::is_some)
+            || signals.camera_menu.with_untracked(Option::is_some)
+            || signals.music_menu.with_untracked(Option::is_some)
+            || signals.key_dialog.with_untracked(Option::is_some)
+            || signals.crop.with_untracked(Option::is_some)
+    }
+
+    // --- The keys of the layers: one rule, `model::layer`. ---
+
+    /// The signal a popup of the toolkit follows.
+    fn popup_signal(&self, popup: Popup) -> &Signal<bool> {
+        let signals = &self.inner.signals;
+        match popup {
+            Popup::List => &signals.list_open,
+            Popup::MessageMenu => &signals.message_menu_open,
+            Popup::MemberMenu => &signals.member_menu_open,
+            Popup::StreamMenu => &signals.stream_menu_open,
+            Popup::PresenceMenu => &signals.presence_menu_open,
+            Popup::PartyMenu => &signals.party_menu_open,
+            Popup::ChannelMenu => &signals.channel_menu_open,
+            Popup::HomeMenu => &signals.home_menu_open,
+        }
+    }
+
+    /// Leaves `layer` the way the rule says.
+    fn leave(&self, state: &ShellState, layer: Layer) -> KeyOutcome {
+        match state.way_out(layer) {
+            WayOut::Command(command) => {
+                self.dispatch(command);
+                KeyOutcome::Done
+            }
+            WayOut::Popup(popup) => {
+                self.popup_signal(popup).set(false);
+                // The menu of a message was in the way of the text.
+                if popup == Popup::MessageMenu {
+                    self.focus_composer();
+                }
+                KeyOutcome::Done
+            }
+            WayOut::Stays { .. } => KeyOutcome::Stays,
+        }
+    }
+
+    /// Escape: closes the topmost layer, and only that one. A layer that
+    /// must not be lost to a key stays, and nothing under it closes
+    /// either.
+    pub fn escape(&self) -> KeyOutcome {
+        if self.close_emoji_picker() {
+            return KeyOutcome::Done;
+        }
+        let state = self.snapshot();
+        match state.topmost() {
+            Some(layer) => self.leave(&state, layer),
+            None => KeyOutcome::Nothing,
+        }
+    }
+
+    /// Enter: goes through with the dialog that is the topmost layer,
+    /// where it has a button that does no harm. A dialog without one
+    /// keeps the key all the same: Enter is never for what lies under a
+    /// dialog.
+    pub fn enter(&self) -> KeyOutcome {
+        if self.inner.signals.emoji_open.get_untracked() {
+            return KeyOutcome::Nothing;
+        }
+        let state = self.snapshot();
+        let Some(Layer::Dialog(dialog)) = state.topmost() else {
+            return KeyOutcome::Nothing;
+        };
+        match state.default_action(dialog) {
+            Some(command) => {
+                self.dispatch(command);
+                KeyOutcome::Done
+            }
+            None => KeyOutcome::Stays,
+        }
+    }
+
+    /// A press on the scrim beside the dialog on show: the dialog closes
+    /// as Escape closes it, or stays as it stays for Escape.
+    pub fn press_beside_dialog(&self) -> KeyOutcome {
+        let state = self.snapshot();
+        match state.dialog() {
+            Some(dialog) => self.leave(&state, Layer::Dialog(dialog)),
+            None => KeyOutcome::Nothing,
+        }
+    }
+
+    /// The dialog on show, for the scrim to know whether a press beside
+    /// it closes it: follows the dialogs.
+    pub fn dialog_shown(&self) -> Option<Dialog> {
+        if !self.dialog_open() {
+            return None;
+        }
+        self.snapshot().dialog()
+    }
+
+    /// The text field of the dialog on show: the dialog's field gives
+    /// itself this reference, and the dialog layer sends the keyboard
+    /// there as the dialog opens.
+    pub fn dialog_field(&self) -> ElementRef {
+        self.inner.dialog_field.clone()
+    }
+
+    /// A button of the window in the title bar. A press on one is never
+    /// only the press that closes an open menu or list: the window
+    /// closes, or goes to the taskbar, with the one press
+    /// ([`Self::closed_list_signal`]).
+    pub fn window_button(&self, button: WindowButton) -> ElementRef {
+        self.inner.window_buttons[button as usize].clone()
+    }
+
+    /// What says "closed" for the list of a field that is not open.
+    ///
+    /// A press beside an open menu or list only closes it, and is not
+    /// given to what it landed on, unless that is something that opens a
+    /// menu or a list itself: then the same press opens the other one.
+    /// The toolkit knows such a thing by the popup that is declared for
+    /// it, open or closed. The one open list is declared where it is
+    /// drawn ([`Self::list_open_signal`]); every other field declares its
+    /// own, closed, with this.
+    pub fn closed_list_signal(&self) -> Signal<bool> {
+        self.inner.list_closed.clone()
+    }
+
+    // --- The composer and the emoji picker. ---
+
+    /// The text field of the composer: where its caret is, and the way to
+    /// put a text there.
+    pub fn composer_input(&self) -> TextInputController {
+        self.inner.composer.clone()
+    }
+
+    /// How often the keyboard was sent to the composer. The composer
+    /// follows this and takes the keyboard when it changed.
+    pub fn composer_focus(&self) -> u64 {
+        self.inner.signals.composer_focus.get()
+    }
+
+    /// Sends the keyboard to the composer: the user goes on typing.
+    pub fn focus_composer(&self) {
+        self.inner
+            .signals
+            .composer_focus
+            .update(|count| *count += 1);
+    }
+
+    /// The emoji the user picked last.
+    pub fn recent_emoji(&self) -> Vec<String> {
+        self.inner.signals.recent_emoji.get()
+    }
+
+    /// The emoji picker while it is open, with the text of its search
+    /// field as it is right now.
+    pub fn emoji(&self) -> Option<EmojiPicker> {
+        let signals = &self.inner.signals;
+        if !signals.emoji_open.get() {
+            return None;
+        }
+        let mut picker = signals.emoji.get()?;
+        picker.search = signals.emoji_search.get();
+        Some(picker)
+    }
+
+    /// What the emoji picker is open for, without its search: cheaper to
+    /// follow than [`Self::emoji`], which changes with every key.
+    pub fn emoji_target(&self) -> Option<EmojiTarget> {
+        let signals = &self.inner.signals;
+        if !signals.emoji_open.get() {
+            return None;
+        }
+        signals
+            .emoji
+            .with(|picker: &Option<EmojiPicker>| picker.as_ref().map(|picker| picker.target))
+    }
+
+    /// Whether the picker is open; see [`Self::stream_menu_signal`].
+    pub fn emoji_open_signal(&self) -> Signal<bool> {
+        self.inner.signals.emoji_open.clone()
+    }
+
+    /// The text of the picker's search field, which its input owns.
+    pub fn emoji_search_signal(&self) -> Signal<String> {
+        self.inner.signals.emoji_search.clone()
+    }
+
+    /// What the picker hangs from when it is for the message being
+    /// written: the emoji button of the composer.
+    /// Which opening of the picker this is. A picker that opens is a new
+    /// one, with its own search field and its own place in its list,
+    /// whatever is left of the one before.
+    pub fn emoji_opening(&self) -> u64 {
+        self.inner.emoji_openings.load(Ordering::Relaxed)
+    }
+
+    pub fn emoji_anchor(&self) -> ElementRef {
+        self.inner.emoji_anchor.clone()
+    }
+
+    fn open_emoji_picker(&self, target: EmojiTarget) {
+        let signals = &self.inner.signals;
+        // One popup at a time: a menu that is open goes.
+        for popup in [Popup::List, Popup::MessageMenu] {
+            set_if_changed(self.popup_signal(popup), false);
+        }
+        set_if_changed(&signals.emoji_open, false);
+        self.inner.emoji_openings.fetch_add(1, Ordering::Relaxed);
+        signals.emoji_search.set(String::new());
+        signals.emoji.set(Some(EmojiPicker::open(
+            target,
+            signals.recent_emoji.get_untracked(),
+        )));
+        signals.emoji_open.set(true);
+    }
+
+    /// The emoji button of the composer: opens the picker for the message
+    /// being written, or closes it when it is open for that.
+    pub fn toggle_emoji_picker(&self) {
+        let signals = &self.inner.signals;
+        let open_for_draft = signals.emoji_open.get_untracked()
+            && signals
+                .emoji
+                .with_untracked(|picker: &Option<EmojiPicker>| {
+                    picker
+                        .as_ref()
+                        .is_some_and(|picker| picker.target == EmojiTarget::Draft)
+                });
+        if open_for_draft {
+            self.close_emoji_picker();
+        } else {
+            self.open_emoji_picker(EmojiTarget::Draft);
+        }
+    }
+
+    /// "Add reaction" of the menu of a message: opens the picker for a
+    /// reaction to it.
+    pub fn open_reaction_picker(&self, message: MessageId) {
+        self.open_emoji_picker(EmojiTarget::Reaction(message));
+    }
+
+    /// Shows a page of the picker, and ends a search.
+    pub fn set_emoji_group(&self, group: EmojiGroup) {
+        let signals = &self.inner.signals;
+        set_if_changed(&signals.emoji_search, String::new());
+        signals.emoji.update(|picker| {
+            if let Some(picker) = picker {
+                picker.group = group;
+            }
+        });
+    }
+
+    /// Closes the picker and picks nothing. Says whether it was open. The
+    /// keyboard goes back to the composer.
+    pub fn close_emoji_picker(&self) -> bool {
+        let signals = &self.inner.signals;
+        if !signals.emoji_open.get_untracked() {
+            return false;
+        }
+        signals.emoji_open.set(false);
+        self.focus_composer();
+        true
+    }
+
+    /// Takes an emoji of the picker: into the message being written,
+    /// where the caret of the composer is (at the end of the text when
+    /// the field has no caret to give), or as the user's reaction. The
+    /// picker closes and the emoji is the first of the recent ones.
+    pub fn pick_emoji(&self, picked: &str) {
+        let signals = &self.inner.signals;
+        if !emoji::is_emoji(picked) {
+            return;
+        }
+        let Some(target) = signals
+            .emoji
+            .with_untracked(|picker: &Option<EmojiPicker>| picker.as_ref().map(|it| it.target))
+            .filter(|_| signals.emoji_open.get_untracked())
+        else {
+            return;
+        };
+        signals.emoji_open.set(false);
+        match target {
+            EmojiTarget::Draft => {
+                // A field that is not on show, or in the middle of an
+                // input method's composition, takes no text: the emoji
+                // goes to the end of what is written.
+                if !matches!(self.inner.composer.replace_selection(picked), Ok(true)) {
+                    signals.draft.update(|draft| draft.push_str(picked));
+                }
+            }
+            EmojiTarget::Reaction(message) => self.dispatch(Command::React {
+                message,
+                emoji: picked.to_owned(),
+            }),
+        }
+        self.dispatch(Command::EmojiUsed(picked.to_owned()));
+        self.focus_composer();
+    }
+
     /// Whether a dialog is open over the window. Cheaper to follow than
     /// [`Self::join_dialog`], which changes with every keystroke.
     pub fn dialog_open(&self) -> bool {
@@ -1724,7 +2138,9 @@ impl ShellModel {
     ///
     /// Every other slice is written as [`Self::apply`] writes it.
     pub fn apply_over(&self, base: &ShellState, state: ShellState) {
+        self.follow_typing(&state);
         let signals = &self.inner.signals;
+        set_if_changed(&signals.recent_emoji, state.recent_emoji.clone());
         // The toolkit's own signals first, each against what `base` held.
         let name_of = |step: &Option<Onboarding>| match step {
             Some(Onboarding::Create(create)) => Some(create.name.clone()),

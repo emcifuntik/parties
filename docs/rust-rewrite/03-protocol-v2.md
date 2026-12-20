@@ -327,6 +327,17 @@ whose host configured no public address refuses the request with
 uses. `SetNickname` without a member
 renames oneself ([13](13-profiles-access-and-hardware-keys.md) section 4), and
 `RemovePicture` is the moderation of section 3.4 of the same document.
+`UpdateServerSettings` also names the picture of the server
+(`picture_sha512`; empty for none): a hash the server holds becomes the
+picture at once, and for one it does not hold the settings stay as they are
+and the result says `picture_wanted`. The session then sends the bytes on a
+picture upload stream, as a member does for a profile picture, and the
+picture is the server's when they arrived and passed the same checks
+([13](13-profiles-access-and-hardware-keys.md) section 3.5). Every member
+reads the hash in `ServerSettings.picture_sha512` and fetches the bytes with
+`FetchPicture`. `ServerUpdated` carries the part that changed: the settings,
+or the owner; `owner_id` 0 says that the owner is who it was, and a client
+must not read it as "no owner".
 `LeaveServer` ends the member's own membership as a kick ends it: roles,
 seats and sessions go, the member's unused join codes are revoked, and the
 messages stay. Every session of the member receives `Removed` with the kind
@@ -661,8 +672,11 @@ streams the file from disk. Its reply before the bytes gives the size, the
 offset and the SHA-512 of the whole file; a client checks what it holds in
 the end against the hash of the attachment record.
 
-**Picture upload** (`0x04`): after `picture_wanted`, the client writes the
-hash, the format and the size of the picture, then its bytes. The server
+**Picture upload** (`0x04`): after `picture_wanted` (of `Authenticate` and
+`UpdateProfile` for the member's own picture, of `UpdateServerSettings` for
+the picture of the server), the client writes the hash, the format and the
+size of the picture, then its bytes. The server knows from the hash which of
+the pictures it asked this session for the bytes are, and takes no other. It
 answers once, with `completed` or a refusal. The same stream carries the
 preview picture of a video track (section 6.6): its header names the track
 (`preview_track_id`), the format PNG and the size, and no hash.

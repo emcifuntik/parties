@@ -487,6 +487,7 @@ async fn a_list_of_the_partys_settings_offers_its_choices_and_sends_the_choice()
         Some(Payload::UpdateServerSettings(
             v2::UpdateServerSettingsResult {
                 settings: Some(settings),
+                picture_wanted: false,
             },
         )),
     )
@@ -506,7 +507,7 @@ async fn a_list_of_the_partys_settings_offers_its_choices_and_sends_the_choice()
     live.dispatch(Command::CloseMenus);
     assert_eq!(live.state().open_list, None);
     // A list without a source does not open.
-    live.dispatch(Command::OpenList(ListField::ChannelBitrate));
+    live.dispatch(Command::OpenList(ListField::PickerAudioScope));
     assert_eq!(live.state().open_list, None);
 }
 

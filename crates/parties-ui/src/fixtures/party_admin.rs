@@ -452,7 +452,6 @@ fn join_codes(pictures: &Pictures) -> JoinCodes {
         ],
         filter: CodeFilter::All,
         created: None,
-        default_expiry: "7 days".to_owned(),
         unused_per_member: "5 codes".to_owned(),
     }
 }
@@ -566,7 +565,6 @@ fn channels(pictures: &Pictures) -> ChannelSettings {
         selected: AdminChannel::Voice(ROOM_GENERAL),
         name: "General".to_owned(),
         topic: "Hang out, no agenda. Streams welcome.".to_owned(),
-        bitrate: "96 kbps".to_owned(),
         user_limit: "No limit".to_owned(),
         people_now: 5,
         overrides: vec![

@@ -3,7 +3,7 @@
 //! panels).
 
 use lurq::{
-    app::{component::Component, ctx::Ctx},
+    app::{component::Component, ctx::Ctx, events::KeyboardEvent},
     components::{
         ChromeBorderPolicy, ChromeTitleBar, Column, Rect, ResizeHandlePlacement,
         ResizeHandlePolicy, Row, Stack, WindowChrome, WindowChromeMode, WindowChromeProps,
@@ -39,7 +39,7 @@ use crate::{
         motion::SIDE_PANEL_SLOT,
         tokens::{Backdrop, Wash},
     },
-    view_model::ShellModel,
+    view_model::{KeyOutcome, ShellModel},
 };
 
 const TRANSPARENT: Color = Color::new(0, 0, 0, 0);
@@ -80,6 +80,12 @@ impl Component for Shell {
         // A stream on the whole screen is all the window draws: no title
         // bar, no panels, nothing to drag or resize the window by. What the
         // window says or asks still lies over it.
+        //
+        // The root has the one handler for Escape and for Enter on a
+        // dialog. The toolkit gives a key to the handlers from the root
+        // down, so this one is asked before any field's.
+        let keys = model.clone();
+        let backdrop = backdrop.on_key_down(move |event: KeyboardEvent| layer_key(&keys, &event));
         let root = if model.stream_fullscreen() {
             backdrop.child(ctx.mount::<StreamFullscreen>(model.clone()))
         } else {
@@ -132,6 +138,27 @@ impl Component for Shell {
         } else {
             root
         }
+    }
+}
+
+/// Escape and Enter, by the one rule of the layers (`model::layer`):
+/// Escape closes the topmost layer and nothing else, Enter goes through
+/// with the dialog on top. A key the rule used, or that a layer kept by
+/// staying, goes no further: no field under the layer hears of it, and
+/// the toolkit does not act on it either.
+fn layer_key(model: &ShellModel, event: &KeyboardEvent) {
+    // A key of an input method's composition is the composition's.
+    if event.composing {
+        return;
+    }
+    let outcome = match event.key.as_str() {
+        "Escape" => model.escape(),
+        "Enter" if !(event.shift || event.ctrl || event.alt || event.meta) => model.enter(),
+        _ => return,
+    };
+    if outcome != KeyOutcome::Nothing {
+        event.prevent_default();
+        event.stop_propagation();
     }
 }
 

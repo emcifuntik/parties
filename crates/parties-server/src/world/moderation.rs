@@ -1026,6 +1026,24 @@ impl World {
         self.sessions.get(&session)?.wanted_picture
     }
 
+    /// The picture of the server a session named in `UpdateServerSettings`
+    /// and the server asked it to upload.
+    #[must_use]
+    pub fn server_picture_wanted(&self, session: SessionId) -> Option<PictureHash> {
+        self.sessions.get(&session)?.wanted_server_picture
+    }
+
+    /// Whether the server asked `session` for the picture with this hash,
+    /// as the member's own or as the server's. The network part accepts a
+    /// picture upload only then.
+    #[must_use]
+    pub fn picture_asked(&self, session: SessionId, hash: &PictureHash) -> bool {
+        self.sessions.get(&session).is_some_and(|live| {
+            live.wanted_picture.as_ref() == Some(hash)
+                || live.wanted_server_picture.as_ref() == Some(hash)
+        })
+    }
+
     /// Stores a picture the network part received from `session` on a
     /// picture upload stream. The network part has checked what needs a
     /// decoder: that the bytes are an image of the format given, with the
@@ -1060,7 +1078,15 @@ impl World {
     ) -> Result<(), Reject> {
         let live = self.sessions.get(&session).ok_or_else(Reject::not_found)?;
         let user = live.user;
-        if live.wanted_picture != Some(hash) || !self.d.settings.pictures_enabled {
+        let for_member = live.wanted_picture == Some(hash) && self.d.settings.pictures_enabled;
+        // The picture of the server: the right to change the server is
+        // asked again, since it may have gone since the picture was named.
+        let for_server = live.wanted_server_picture == Some(hash)
+            && self.perm(user).is_some_and(|perm| {
+                perm.server_wide(self.now)
+                    .contains(Permissions::MANAGE_SERVER)
+            });
+        if !for_member && !for_server {
             return Err(Reject::precondition(
                 "the session was not asked for this picture",
             ));
@@ -1071,31 +1097,45 @@ impl World {
         if Sha512::digest(data).as_slice() != hash.as_bytes() {
             return Err(Reject::invalid("the picture does not have the hash"));
         }
-        let mut member = self
-            .d
-            .members
-            .get(&user)
-            .cloned()
-            .ok_or_else(Reject::not_found)?;
-        member.picture = Some(hash);
         let info = PictureInfo {
             size: u32::try_from(data.len()).unwrap_or(u32::MAX),
             media_type: format,
             added_at: self.now,
         };
-        self.replace_profile(member, Some((hash, info, data)), None)?;
-        if let Some(live) = self.sessions.get_mut(&session) {
-            live.wanted_picture = None;
+        if for_member {
+            let mut member = self
+                .d
+                .members
+                .get(&user)
+                .cloned()
+                .ok_or_else(Reject::not_found)?;
+            member.picture = Some(hash);
+            self.replace_profile(member, Some((hash, info, data)), None)?;
+            if let Some(live) = self.sessions.get_mut(&session) {
+                live.wanted_picture = None;
+            }
+        }
+        if for_server {
+            // The member's own picture, stored a moment ago, is the same
+            // bytes: they are written once.
+            let new = (!self.d.pictures.contains_key(&hash)).then_some((info, data));
+            self.set_server_picture(user, hash, new)?;
+            if let Some(live) = self.sessions.get_mut(&session) {
+                live.wanted_server_picture = None;
+            }
         }
         Ok(())
     }
 
-    /// Whether a member other than `except` refers to a picture.
+    /// Whether a member other than `except` refers to a picture, or the
+    /// server has it as its own.
     pub(super) fn picture_in_use(&self, hash: &PictureHash, except: UserId) -> bool {
-        self.d
-            .members
-            .values()
-            .any(|member| member.id != except && member.picture.as_ref() == Some(hash))
+        self.d.settings.picture.as_ref() == Some(hash)
+            || self
+                .d
+                .members
+                .values()
+                .any(|member| member.id != except && member.picture.as_ref() == Some(hash))
     }
 
     /// Stores a member whose name or picture changed, drops a picture

@@ -70,8 +70,16 @@ pub(crate) fn content(tokens: &Tokens, model: &ShellModel, crop: &PictureCrop) -
                 .height(TITLE)
                 .align_items(Alignment::Center)
                 .child(
-                    text(TextRole::HeadingPage, tokens.text, "Adjust your picture")
-                        .id("crop-title"),
+                    text(
+                        TextRole::HeadingPage,
+                        tokens.text,
+                        if crop.for_party {
+                            "Adjust the party's picture"
+                        } else {
+                            "Adjust your picture"
+                        },
+                    )
+                    .id("crop-title"),
                 ),
         )
         .child(Spacer::new().height(16.0))
@@ -264,10 +272,17 @@ fn previews(tokens: &Tokens, crop: &PictureCrop) -> Row {
                 paragraph(
                     TextRole::Caption,
                     tokens.text_muted,
-                    &format!(
-                        "Saved as {side} \u{d7} {side} on this device. Each party downloads \
-                         it once, and again only when it changes."
-                    ),
+                    &if crop.for_party {
+                        format!(
+                            "Sent to the party as {side} \u{d7} {side}. Each member downloads \
+                             it once, and again only when it changes."
+                        )
+                    } else {
+                        format!(
+                            "Saved as {side} \u{d7} {side} on this device. Each party \
+                             downloads it once, and again only when it changes."
+                        )
+                    },
                 )
                 .id("crop-note")
                 .width(FILL),

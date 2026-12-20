@@ -5,7 +5,7 @@ use lurq::{
     app::{
         component::Component,
         ctx::Ctx,
-        events::{KeyboardEvent, MouseButton, MouseEvent},
+        events::{MouseButton, MouseEvent},
     },
     components::{Column, Placement, Popup, Rect, Row, ScrollVertical, Spacer, Stack},
     core::ElementRef,
@@ -14,9 +14,9 @@ use lurq::{
 };
 
 use super::{
-    avatar::{AvatarLook, avatar},
+    avatar::{AvatarLook, avatar, party_picture},
     icon::{Icon, icon},
-    icon_button, menu_below,
+    icon_button, menu_below, on_enter,
     surface::{FILL, glass, scrollbar, surfaced},
     tokens,
 };
@@ -209,7 +209,12 @@ fn party_header(
                     .justify(Justify::Center),
                 tokens.tile_party
             )
-            .child(icon(party_icon(party.icon), 18.0, tokens.text)),
+            .child(match &party.picture {
+                Some(picture) => party_picture(picture, 36.0, tokens.tile_party.radius)
+                    .id("party-picture")
+                    .into(),
+                None => Element::from(icon(party_icon(party.icon), 18.0, tokens.text)),
+            }),
         )
         .child(
             Column::new()
@@ -619,7 +624,7 @@ fn rename_row(
                             ..tokens.field
                         }
                     )
-                    .child(
+                    .child(on_enter(
                         text_input(
                             TextRole::Detail,
                             tokens.text,
@@ -630,19 +635,10 @@ fn rename_row(
                         .ref_element(field.clone())
                         .caret_color(tokens.accent)
                         .selection_color(tokens.accent_line)
-                        .flex(1.0)
-                        .on_key_down(move |event: KeyboardEvent| match event.key.as_str() {
-                            "Enter" => {
-                                event.prevent_default();
-                                keys.dispatch(Command::CommitRename);
-                            }
-                            "Escape" => {
-                                event.prevent_default();
-                                keys.dispatch(Command::CancelRename);
-                            }
-                            _ => {}
-                        }),
-                    ),
+                        .flex(1.0),
+                        field,
+                        move || keys.dispatch(Command::CommitRename),
+                    )),
                 ),
         )
         .child(

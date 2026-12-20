@@ -678,7 +678,10 @@ pub fn settle(
         Outcome::PictureChosen(chosen) => {
             match chosen {
                 Ok(Some((picture, size))) => {
-                    view.crop = Some(crate::model::PictureCrop::new(picture, size));
+                    view.crop = Some(
+                        crate::model::PictureCrop::new(picture, size)
+                            .for_party(view.picture_for_party),
+                    );
                 }
                 // The user chose nothing: what was open stays as it was.
                 Ok(None) => {}
@@ -709,6 +712,26 @@ pub fn settle(
             match removed {
                 Ok(()) => view.done("Picture removed", now_ms),
                 Err(text) => view.failed(format!("The picture was not removed. {text}"), now_ms),
+            }
+            Vec::new()
+        }
+        Outcome::PartyPictureSaved(saved) => {
+            match saved {
+                Ok(()) => view.done("Party picture saved", now_ms),
+                Err(text) => view.failed(
+                    format!("The party's picture was not changed. {text}"),
+                    now_ms,
+                ),
+            }
+            Vec::new()
+        }
+        Outcome::PartyPictureRemoved(removed) => {
+            match removed {
+                Ok(()) => view.done("Party picture removed", now_ms),
+                Err(text) => view.failed(
+                    format!("The party's picture was not removed. {text}"),
+                    now_ms,
+                ),
             }
             Vec::new()
         }

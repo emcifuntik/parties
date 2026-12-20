@@ -173,9 +173,13 @@ fn escape_and_the_button_of_the_bar_go_back_into_the_window() {
     for id in WINDOWED {
         assert!(shell.exists(id), "{id} is back");
     }
-    // In the window Escape is not the stream's: it stays on show.
+    // In the window the next Escape leaves the stream for the tiles of
+    // the room, which the user stays in.
     press_escape(&mut shell);
-    assert!(shell.model.snapshot().stream_view.is_some());
+    let state = shell.model.snapshot();
+    assert!(state.stream_view.is_none());
+    assert!(state.me.room.is_some());
+    assert!(shell.exists("room"));
 
     // The button that led there leads back.
     let mut shell = fullscreen();

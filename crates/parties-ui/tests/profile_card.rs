@@ -168,3 +168,33 @@ fn the_card_stands_at_the_edge_when_the_members_panel_is_hidden() {
     let bounds = shell.bounds("profile-card");
     assert_eq!(bounds.0, 1440.0 - 12.0 - 9.0 - 310.0);
 }
+
+/// What a party does not tell about a member is not drawn: a card without
+/// a key has neither the two facts of a key nor the button that would copy
+/// nothing, and the Members page has no column for it. That is what a
+/// party of this protocol gives: it names no key of a member.
+#[test]
+fn a_member_whose_key_the_party_does_not_tell_has_no_key_on_show() {
+    let mut shell = Harness::new();
+    shell.click("member-2");
+    assert!(shell.exists("profile-card-copy"));
+    let mut state = shell.model.snapshot();
+    let card = state.profile_card.as_mut().expect("the card is open");
+    card.fingerprint.clear();
+    card.joined_with.clear();
+    let mut shell = Harness::with(state);
+    assert!(shell.exists("profile-card"));
+    assert_eq!(shell.text("profile-card-name"), "IceTroll");
+    assert!(!shell.exists("profile-card-fingerprint"));
+    assert!(!shell.exists("profile-card-copy"));
+
+    let mut shell = Harness::party_settings(parties_ui::model::PartySettingsPage::Members);
+    assert!(shell.exists("members-head-key"));
+    let mut state = shell.model.snapshot();
+    for row in &mut state.party_admin.members.rows {
+        row.fingerprint.clear();
+    }
+    let mut shell = Harness::with(state);
+    assert!(shell.exists("members-search"));
+    assert!(!shell.exists("members-head-key"));
+}

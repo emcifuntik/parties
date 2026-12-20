@@ -363,3 +363,106 @@ async fn a_profile_picture_travels_through_the_real_server() {
     drop(jonas);
     server.shutdown().await;
 }
+
+/// A file that starts as a PNG of 256 by 256 pixels and is filled with
+/// `fill`. Neither the engine nor the server decodes a picture: both read
+/// its header.
+fn png_of(fill: u8) -> Bytes {
+    let mut picture = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    picture.extend_from_slice(&13_u32.to_be_bytes());
+    picture.extend_from_slice(b"IHDR");
+    picture.extend_from_slice(&256_u32.to_be_bytes());
+    picture.extend_from_slice(&256_u32.to_be_bytes());
+    picture.resize(40_000, fill);
+    Bytes::from(picture)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_picture_of_a_party_travels_through_the_real_server() {
+    let server = RealServer::start(203);
+    let link = ServerRef::link(&server.link(None)).expect("a link");
+    let mila = seat(
+        Client::new(9),
+        link.clone()
+            .with_display_name("Mila")
+            .with_join_code(server.owner_code()),
+    )
+    .await;
+    let code = soon(mila.handle.request(v2::CreateJoinCode::default()))
+        .await
+        .expect("a join code")
+        .code;
+    let jonas = seat(
+        Client::new(10),
+        link.with_display_name("Jonas")
+            .with_join_code(support::real::secret(&code)),
+    )
+    .await;
+    assert_eq!(mila.handle.server_picture(), PictureLookup::None);
+    assert_eq!(jonas.handle.server_picture(), PictureLookup::None);
+
+    // A file that is no picture of a party is refused before anything is
+    // sent.
+    assert!(
+        soon(mila.handle.set_server_picture(Bytes::from_static(b"text")))
+            .await
+            .is_err()
+    );
+
+    // The owner names a picture: the server asks for the bytes and takes
+    // them, and the owner has it at once, without a fetch.
+    let picture = png_of(0x5A);
+    let hash = PictureHash::of(&picture);
+    soon(mila.handle.set_server_picture(picture.clone()))
+        .await
+        .expect("the server took the picture");
+    let mut reader = mila.handle.reader();
+    soon(reader.wait_for(|state| state.settings.picture_sha512.as_ref() == hash.as_bytes()))
+        .await
+        .expect("the session is alive");
+    let ready = PictureLookup::Ready(Picture {
+        format: PictureFormat::Png,
+        bytes: picture,
+    });
+    assert_eq!(mila.handle.server_picture(), ready);
+
+    // The other member is told the hash and fetches the bytes by it.
+    let mut reader = jonas.handle.reader();
+    soon(reader.wait_for(|state| state.settings.picture_sha512.as_ref() == hash.as_bytes()))
+        .await
+        .expect("the session is alive");
+    soon(async {
+        while jonas.handle.server_picture() != ready {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+
+    // Who may not change the party is refused, and nothing changes.
+    assert!(
+        soon(jonas.handle.set_server_picture(png_of(0x11)))
+            .await
+            .is_err()
+    );
+    assert!(soon(jonas.handle.remove_server_picture()).await.is_err());
+    assert_eq!(
+        mila.handle.state().settings.picture_sha512.as_ref(),
+        hash.as_bytes()
+    );
+
+    // The owner takes it away: both go back to no picture.
+    soon(mila.handle.remove_server_picture())
+        .await
+        .expect("the server dropped the picture");
+    for seat in [&mila, &jonas] {
+        let mut reader = seat.handle.reader();
+        soon(reader.wait_for(|state| state.settings.picture_sha512.is_empty()))
+            .await
+            .expect("the session is alive");
+        assert_eq!(seat.handle.server_picture(), PictureLookup::None);
+    }
+
+    drop(mila);
+    drop(jonas);
+    server.shutdown().await;
+}

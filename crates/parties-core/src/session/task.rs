@@ -207,6 +207,11 @@ pub(super) enum Answer {
         picture: Option<OwnPicture>,
         reply: PictureReply,
     },
+    /// A caller who named a picture for the server.
+    ServerPicture {
+        picture: Option<OwnPicture>,
+        reply: PictureReply,
+    },
     /// The session itself: the track of a share.
     VideoPublish { kind: ShareKind, generation: u64 },
     /// The session itself: the codec and the size of a share's frames.
@@ -894,6 +899,10 @@ impl SessionTask {
                 self.own_picture(None, picture, reply);
                 None
             }
+            Command::ServerPicture { picture, reply } => {
+                self.server_picture(None, picture, reply);
+                None
+            }
             Command::VoiceFlags {
                 muted,
                 deafened,
@@ -1094,6 +1103,9 @@ impl SessionTask {
                     Some(Command::FetchInline(wanted)) => self.inline_wanted(wanted),
                     Some(Command::OwnPicture { picture, reply }) => {
                         self.own_picture(Some(&mut live), picture, reply);
+                    }
+                    Some(Command::ServerPicture { picture, reply }) => {
+                        self.server_picture(Some(&mut live), picture, reply);
                     }
                 },
                 // Evaluated without a deadline too, where the branch is
@@ -1503,6 +1515,9 @@ impl SessionTask {
             Answer::ChatAck { channel_id } => self.chat_acked(channel_id, &result),
             Answer::UploadBegin { id, attempt } => self.upload_announced(id, attempt, result),
             Answer::Profile { picture, reply } => self.profile_answered(picture, reply, result),
+            Answer::ServerPicture { picture, reply } => {
+                self.server_picture_answered(picture, reply, result);
+            }
             Answer::VideoPublish { kind, generation } => {
                 self.video_published(kind, generation, result);
             }

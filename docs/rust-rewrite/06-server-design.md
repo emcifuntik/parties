@@ -321,7 +321,7 @@ binary; the server backs up the database file before applying one.
 |---|---|
 | `users` | Display name, nickname, joined and last-seen times, identity level, picture hash, moderation state |
 | `user_keys` | The identity keys of an account, each with a label and the time of its last use ([13](13-profiles-access-and-hardware-keys.md) section 6.4) |
-| `pictures` | The profile pictures the server holds, by hash, with their bytes ([13](13-profiles-access-and-hardware-keys.md) section 3) |
+| `pictures` | The pictures the server holds, by hash, with their bytes: the profile pictures of its members and its own picture, whose hash is the setting `picture` ([13](13-profiles-access-and-hardware-keys.md) sections 3 and 3.5) |
 | `roles`, `member_roles`, `overwrites` | See [05](05-permissions-and-roles.md) section 11 |
 | `channels` | Kind, parent, position, name, topic, user limit, bitrate, slow mode, flags, revision |
 | `messages`, `message_mentions` | Channel, author, text, reply-to, mentions, edited time, pinned. A deleted message is a deleted row |

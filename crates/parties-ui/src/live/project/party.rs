@@ -72,6 +72,7 @@ impl<'a> PartyView<'a> {
                 .sources
                 .party(self.party)
                 .map_or(PartyIcon::Server, |record| record.icon),
+            picture: data.party_picture(),
             locked: locked(data),
             owned: data.owned(),
             access: self.access(),

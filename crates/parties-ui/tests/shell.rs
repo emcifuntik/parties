@@ -1444,13 +1444,14 @@ fn the_keys_page_lists_the_keys_and_keeps_the_last_one() {
 }
 
 #[test]
-fn the_hardware_key_rule_is_a_switch() {
+fn the_keys_page_draws_no_switch_that_does_nothing() {
+    // "Always ask for a hardware key" could not mean what it said: an
+    // identity on a hardware key asks for it whatever the switch says,
+    // and no other identity has one to ask. It is gone, and what is
+    // left of its column is the notice.
     let mut shell = Harness::settings(SettingsPage::Keys);
-    assert!(!shell.has_class("keys-always-hardware-key", "on"));
-
-    shell.click("keys-always-hardware-key");
-    assert!(shell.model.snapshot().keys.always_ask_hardware_key);
-    assert!(shell.has_class("keys-always-hardware-key", "on"));
+    assert!(shell.exists("settings-keys"));
+    assert!(!shell.exists("keys-always-hardware-key"));
 }
 
 #[test]

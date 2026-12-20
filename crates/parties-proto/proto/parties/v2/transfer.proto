@@ -15,9 +15,10 @@
 //   picture   client: PictureUploadHeader, then the bytes, then FIN
 //             server: UploadReply (completed), FIN
 //
-// A picture upload stream carries a profile picture the server asked for,
-// or the preview picture of a video track the session publishes
-// (`PictureUploadHeader.preview_track_id`).
+// A picture upload stream carries a picture the server asked for (the
+// profile picture of the member, or the picture of the server that
+// `UpdateServerSettings` named), or the preview picture of a video track
+// the session publishes (`PictureUploadHeader.preview_track_id`).
 //
 // A server that refuses a transfer writes a reply with `refused` in place
 // of the reply above, finishes its side, and asks the client to stop
@@ -120,8 +121,9 @@ message DownloadReply {
 // The first thing a client writes on a picture upload stream. The server
 // asked for the picture with `picture_wanted`; the bytes follow at once.
 message PictureUploadHeader {
-  // SHA-512 of the picture: the hash the client put in `Authenticate` or
-  // in `UpdateProfile`.
+  // SHA-512 of the picture: the hash the client put in `Authenticate`, in
+  // `UpdateProfile` or in `UpdateServerSettings`. The server knows from the
+  // hash which of the pictures it asked this session for the bytes are.
   bytes sha512 = 1;
   PictureFormat format = 2;
   // The length of the picture in bytes, at most 128 KiB.

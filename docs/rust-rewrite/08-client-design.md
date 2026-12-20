@@ -1728,15 +1728,33 @@ which square is kept (`PictureCrop`), and cutting, scaling and storing the
 256 px square is the core's. Not built yet elsewhere: reading the keys of a
 new shortcut (the page shows the capture; the keys come from the core),
 asking the address typed
-into the join dialog (the fixture knows one party), a picture for a party,
-and popping a stream out or to full screen. "Show recovery phrase" on the
+into the join dialog (the fixture knows one party),
+and popping a stream out or to full screen. "Change" on the Overview page of
+a party's settings opens the same dialog for the picture of the party
+([13](13-profiles-access-and-hardware-keys.md) section 3.5). "Show recovery phrase" on the
 Keys page opens a dialog with the twelve words, "Copy" and "Save as file":
 the core hands the words over only after whatever unlock the key needs, and
 the window's state holds them only while the dialog is open.
 
 In the chat a press of the right button on a message opens its menu:
-reply, the two reactions, copy, and for those who may: edit (one's own),
+reply, the two quick reactions and "Add reaction" (any emoji, from the
+picker), copy, and for those who may: edit (one's own),
 pin and delete (one's own, or any for a moderator; deleting asks first).
+The smiley of the composer opens the emoji picker above itself: the emoji
+used lately (kept in the client database, 27 at most), the nine groups of
+Unicode as pages, and a search by name whose field has the keyboard when
+the picker opens. A pick goes into the draft where the caret is and the
+picker closes; from the menu of a message it is the reaction. The names
+and the groups come from the `emojis` crate (tables, no code that runs).
+The picker is the window's and no core knows of it; a snapshot of the
+state names it all the same (`ShellState::emoji_picker`), so that whoever
+reads the state sees every layer that lies over the window.
+The field of the composer has several lines: Enter sends, Shift+Enter
+starts a new line, and the field grows to six lines before it scrolls.
+The caret is in the field wherever a person would go on typing: after a
+message was sent, a mention or an emoji was taken, a file was attached,
+"Reply" or "Edit" of the menu, a change of channel, and when a dialog or a
+menu closed.
 The composer does one thing at a time: it writes a new message, answers
 one (a bar above the field names it) or changes one (the draft is its
 text; sending saves the change, Escape gives it up). Typing `@` opens a
@@ -1749,8 +1767,9 @@ that was typed by hand is text. A message that mentions the user is
 tinted, and a channel with unread mentions shows their number in place of
 its dot. A line under the
 messages says who is typing, a row above the first message loads the
-older ones, and a message the party did not take says so and offers to
-send it again. The paperclip attaches files to the message being written
+older ones, and a message the party did not take says why ("Not sent. You
+are writing too fast. You can write again in 4 s.", a timeout, a missing
+right, a text the party does not accept) and offers to send it again. The paperclip attaches files to the message being written
 (up to ten, as the protocol allows): each stands above the field with how
 far the party has it and a cross, and the message goes out once all of
 them arrived; files alone are a message. The card of a file in a message
@@ -1764,7 +1783,7 @@ it found (Enter searches; the core asks the server, whose search is whole
 words). A press on a message of either list closes it and lights the
 message in the chat; scrolling to a message that is out of view is not
 built. The panel is part of the chat and not a popup, for the pictures in
-its rows. Not built yet in the chat: the emoji picker, looking at an
+its rows. Not built yet in the chat: looking at an
 image at its full size, dropping files onto the window, and a list that
 draws only the rows in view.
 
@@ -2039,8 +2058,9 @@ has four parts, three of them pure:
   than its frame is stretched to fill it; "Copy text" on a message
   without text copies nothing and says it did; the send button looks
   inert while a file uploads and still sends; an answer to a deleted
-  message draws an empty picture and name; the emoji button does
-  nothing; messages of one author in a row are not grouped; and the
+  message draws an empty picture and name; the emoji button did
+  nothing (it opens the picker since 2026-12-20); messages of one author
+  in a row are not grouped; and the
   Appearance page now fits the design height by 8 pixels, while a
   settings page that scrolls loses presses in a band of its right
   column in the headless tree (not tried in a window).
@@ -2484,13 +2504,39 @@ has four parts, three of them pure:
   that step) asks first, saying that the key leaves the device and with it
   every membership unless the phrase is kept; it ends the sessions and
   removes the key. The parties stay in the list.
+- **Layers, Escape and Enter.** What is open over the window is a stack
+  of layers, and one function of the model says which is on top
+  (`model::layer`): a menu or a list, the list of mentions, a dialog or a
+  prompt, a rename in place, the capture of a shortcut, the card of a
+  member, the drawer of the chat (pins, search), an edit or a reply in the
+  composer, a stream on the whole screen, a watched stream. The root of
+  the window has the one handler for Escape: it closes the topmost layer
+  and nothing under it, so two presses close two layers. A layer that
+  must not be dismissed stays and says why (the dialog with a join code
+  that was just made: "Shown once. It names the party's address and
+  key."). A press beside a dialog does what Escape does. Enter presses the default button of the topmost
+  dialog, when it has one that is safe to press blind: a question that
+  removes something ("Kick…?", "Trust this key?") has none. Components
+  have no Escape handlers of their own. While a dialog is open the
+  keyboard is its own: its first field has the caret, or nothing has.
+  A press on a second list while one is open opens the second in the same
+  press, and a press on a button of the title bar is taken whatever is
+  open: the close button ends the client with one press.
+- **A watched stream** is left without leaving the room: the first
+  control of its bar (an arrow back) and Escape go back to the tiles;
+  on the whole screen the first Escape goes back into the window and the
+  second back to the tiles.
 - **No source yet.** What the window shows that nothing can give yet
   (pictures on the graphics card, the still of a stream in a room the
-  user is not in, reactions beyond the two the model draws, the pictures
+  user is not in, the key of another member, the pictures
   of images beyond the bounds) is listed in one table
   in the documentation of the
   module, with the neutral value it shows. A list with no source does not
-  open.
+  open. A control with no source is not drawn: the rule of 2026-12-20 is
+  that whatever the window draws as a control works, so "View as role",
+  the voice bitrate of a channel, the default lifetime of a join code, the
+  switch "Always ask for hardware key" and the key of another member (with
+  its copy button) left the window until the protocol has what they need.
 - **The shell's part.** What is the platform shell's to do reaches it
   through the hooks of the module: an observer that sees every command
   before it is routed (the key file and the recovery phrase, the logs

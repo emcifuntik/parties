@@ -22,10 +22,11 @@ use parties_perm::Permissions;
 use parties_proto::v2::client_frame::Body;
 use parties_proto::v2::{self, StatusCode, fetch_history, response};
 use parties_ui::Command;
+use parties_ui::commands::AdminCommand;
 use parties_ui::live::{FileRequest, LiveOptions};
 use parties_ui::model::{
     Attachment, ChannelId, ChatDrawer, ChatItem, Delivery, FileKind, MentionQuery, MentionTarget,
-    Message, MessageId, Prompt, ReactionKind, ShellState, ToastKind, Transfer, View,
+    Message, MessageId, Prompt, ShellState, ToastKind, Transfer, View,
 };
 
 /// The files a test hands to the hooks of the shell, in place of dialogs.
@@ -398,10 +399,12 @@ async fn two_windows_in_one_channel_see_each_others_messages() {
     assert!(!texts(&state).contains(&"hello".to_owned()));
 
     // A reaction: counted for both, and the one who reacted sees it as
-    // their own. Pressing the chip takes it back.
+    // their own. Pressing the chip takes it back. Any emoji is one: this
+    // is none of the two the menu of a message offers.
+    const PARTY_POPPER: &str = "\u{1f389}";
     jonas.dispatch(Command::React {
         message: hello.id,
-        kind: ReactionKind::ThumbsUp,
+        emoji: PARTY_POPPER.to_owned(),
     });
     let state = mila
         .until("the reaction", |state| {
@@ -410,8 +413,8 @@ async fn two_windows_in_one_channel_see_each_others_messages() {
         .await;
     let reaction = &message(&state, "hello, kitchen").reactions[0];
     assert_eq!(
-        (reaction.kind, reaction.count, reaction.mine),
-        (ReactionKind::ThumbsUp, 1, false)
+        (reaction.emoji.as_str(), reaction.count, reaction.mine),
+        (PARTY_POPPER, 1, false)
     );
     let state = jonas
         .until("his own reaction", |state| {
@@ -849,6 +852,135 @@ async fn a_members_picture_appears_after_it_was_set() {
         state.profile.picture.is_none()
     })
     .await;
+
+    mila.core.stop().await;
+    jonas.core.stop().await;
+    server.shutdown().await;
+}
+
+/// The copy button beside the fingerprint of a party's key, on the Overview
+/// page of its settings: it puts the fingerprint the page shows on the
+/// clipboard and says so. It was wired to the command of the trust dialog
+/// and did nothing while no such dialog was open.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_fingerprint_of_a_partys_key_is_copied_from_its_overview_page() {
+    let Kitchen {
+        server,
+        mila,
+        milas,
+        jonas,
+        ..
+    } = kitchen().await;
+    mila.dispatch(Command::ShowPartySettings(
+        parties_ui::model::PartySettingsPage::Overview,
+    ));
+    let state = mila
+        .until("the page", |state| {
+            !state.party_admin.fingerprint.is_empty()
+        })
+        .await;
+    let shown = state.party_admin.fingerprint;
+
+    mila.dispatch(Command::Admin(AdminCommand::CopyPartyKey));
+    let state = mila
+        .until("the notice", |state| !state.toasts.is_empty())
+        .await;
+    assert_eq!(notices(&state), ["Key fingerprint copied"]);
+    assert_eq!(milas.lock().unwrap().copied, [shown]);
+
+    mila.core.stop().await;
+    jonas.core.stop().await;
+    server.shutdown().await;
+}
+
+/// The picture of a party, end to end: a member who may change the party
+/// chooses a file on its Overview page, the dialog cuts it, the real server
+/// takes it, and every member sees it where the party is drawn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_picture_of_a_party_appears_for_everybody_after_it_was_set() {
+    let dir = TempDir::new("live-party-picture");
+    let Kitchen {
+        server,
+        mila,
+        milas,
+        jonas,
+        ..
+    } = kitchen().await;
+    // Everywhere a party is drawn: its header, its item of the switcher
+    // and its card on Home.
+    let shown = |state: &ShellState| {
+        let tab = state.switcher.parties.first()?.picture.clone()?;
+        let card = state.home.parties.first()?.picture.clone()?;
+        let header = state.party.picture.clone()?;
+        (tab == header && card == header).then_some(header)
+    };
+    assert_eq!(shown(&mila.state()), None);
+    assert_eq!(shown(&jonas.state()), None);
+
+    let file = dir.file("party.png");
+    let mut png = Vec::new();
+    image::DynamicImage::ImageRgba8(image::RgbaImage::from_fn(400, 300, |x, y| {
+        image::Rgba([(x % 256) as u8, 40, (y % 256) as u8, 255])
+    }))
+    .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+    .expect("a PNG");
+    std::fs::write(&file, png).expect("the file is written");
+    milas.lock().unwrap().picture = Some(file);
+
+    // "Change" of the Overview page opens the dialog on the file of the
+    // shell, for the party and not for the user.
+    mila.dispatch(Command::Admin(AdminCommand::ChangePartyPicture));
+    let state = mila.until("the dialog", |state| state.crop.is_some()).await;
+    let crop = state.crop.expect("the dialog is open");
+    assert!(crop.for_party);
+    assert_eq!((crop.width, crop.height), (400, 300));
+    mila.dispatch(Command::SaveCrop);
+    assert_eq!(mila.state().crop, None, "the dialog closes at once");
+    let state = mila
+        .until("the notice", |state| !state.toasts.is_empty())
+        .await;
+    assert_eq!(notices(&state), ["Party picture saved"]);
+    assert_eq!(state.profile.picture, None, "her own picture is not it");
+
+    // Both see it, and it is the square the dialog kept.
+    let state = mila
+        .until("the picture, for who set it", |state| {
+            shown(state).is_some()
+        })
+        .await;
+    let hers = shown(&state).expect("a picture");
+    let state = jonas
+        .until("the picture, for the other member", |state| {
+            shown(state).is_some()
+        })
+        .await;
+    let his = shown(&state).expect("a picture");
+    assert_eq!(hers, his);
+    let decoded = image::load_from_memory(&his.bytes).expect("a picture file");
+    assert_eq!((decoded.width(), decoded.height()), (256, 256));
+
+    // Who may not change the party is told so, and nothing changes.
+    jonas.dispatch(Command::Admin(AdminCommand::RemovePartyPicture));
+    let state = jonas
+        .until("the refusal", |state| !state.toasts.is_empty())
+        .await;
+    let refusal = notices(&state).join(" ");
+    assert!(
+        refusal.starts_with("The party's picture was not removed."),
+        "{refusal}"
+    );
+    assert!(shown(&mila.state()).is_some());
+
+    // "Remove" takes it away for everybody.
+    mila.dispatch(Command::Admin(AdminCommand::RemovePartyPicture));
+    for live in [&mila, &jonas] {
+        live.until("no picture of the party", |state| {
+            state.party.picture.is_none()
+                && state.switcher.parties[0].picture.is_none()
+                && state.home.parties[0].picture.is_none()
+        })
+        .await;
+    }
 
     mila.core.stop().await;
     jonas.core.stop().await;
@@ -1545,6 +1677,12 @@ async fn a_refused_send_is_a_failed_row_and_one_notice() {
         ["Your message was not sent. You need the permission \"Send messages\" for that."]
     );
     assert_eq!(texts(&state), ["may I?"], "one row, not two");
+    // The row itself says why, for as long as it stands there: the notice
+    // goes after a moment.
+    assert_eq!(
+        message(&state, "may I?").failure,
+        "You need the permission \"Send messages\" for that."
+    );
     // Later projections of the same row say nothing more.
     for _ in 0..10 {
         live.dispatch(Command::CloseMenus);
