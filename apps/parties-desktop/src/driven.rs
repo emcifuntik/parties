@@ -17,6 +17,7 @@
 //! | shows a notification | nothing is shown; listed in `system.notifications` |
 //! | brings its window to the front | the window is shown where it is and is not activated; counted in `system.window.activations_asked` |
 //! | hides the pointer of the mouse | the pointer of the machine is left alone; what was asked last is told in `system.window.pointer_hidden` |
+//! | makes or asks a passkey or a hardware key | answered in memory by `FakeAuthenticator`: the passkey dialog of the system is never opened |
 //! | asks whether somebody looks at its window | what the test said (`system_attend`), since the window never has the focus; told in `system.window.attended` |
 //!
 //! `system.window` also says where the window is on the screen and
@@ -45,6 +46,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
+use parties_ui::live::authenticator::FakeAuthenticator;
 use parties_ui::mcp::{HostTool, McpOptions};
 use serde_json::{Value, json};
 
@@ -382,6 +384,10 @@ pub fn install(services: &mut Services) -> (Arc<Driven>, McpOptions) {
     services.dialogs = Arc::clone(&driven) as Arc<dyn FileDialogs>;
     services.files = Arc::clone(&driven) as Arc<dyn FileManager>;
     services.notifier = Arc::clone(&driven) as Arc<dyn Notifier>;
+    // The passkey interface of the system opens a dialog on the user's
+    // screen and waits for their touch: a driven client never reaches it.
+    // Its credentials are made and asked in memory.
+    services.authenticator = Some(Arc::new(FakeAuthenticator::new()));
     services.window = Arc::new(QuietWindow {
         window: Arc::clone(&window),
         driven: Arc::clone(&driven),
