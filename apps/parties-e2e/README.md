@@ -67,7 +67,20 @@ A person may be working on the machine the runner runs on.
   (`apps/parties-desktop/src/driven.rs`).
 - **No device is used.** The clients start with `--audio none --video
   none --keystore file --no-hotkeys --no-notifications
-  --no-autostart-change --no-tray`: what they share is a test pattern.
+  --no-autostart-change --no-tray`: what they share is a test pattern,
+  their microphone and speakers are virtual, their camera is a test
+  pattern, their codecs are software, and the sound of the machine they
+  "capture" for music is a tone. `app_state` says so under
+  `system.devices`, and the runner starts no scenario with a client
+  that says `system` there.
+- **No dialog of the system for a passkey or a hardware key.** A client
+  started with `--mcp` asks an authenticator of its own
+  (`DrivenAuthenticator` in `driven.rs`) and never the system's;
+  `app_state` says so under `system.authenticator.driven`, and the
+  runner starts no scenario with a client that does not.
+- **No key chord of the clipboard.** `Client::key` refuses Ctrl+C,
+  Ctrl+X and Ctrl+V: a paste goes through `Client::paste`, which hands
+  the text to the window and reads no clipboard.
 - **Maximise and the whole screen** need a monitor. A window that is
   maximised or made to fill a screen from where no monitor is lands on
   the main one, so the runner first moves it onto the monitor to the
@@ -82,15 +95,30 @@ A person may be working on the machine the runner runs on.
 
 Every program the runner starts has no console window and ends with the
 runner, also when the runner panics. A runner that is killed leaves them
-behind; the next run ends them first (their process ids are in
-`target/e2e-reports/running.txt`, and only a `parties` or
-`parties-server` with such an id is ended).
+behind; the next run from the same reports folder ends them first. Each
+run keeps the process ids of what it started in a list of its own
+(`running-<pid of the runner>.txt` beside the report folders); a list
+whose runner still runs is left alone, and only a `parties` or
+`parties-server` with a listed id is ended.
+
+Several runs at once are safe: each has a report folder of its own
+(made atomically, so two runs of one second get two folders), its data
+under that folder, a free loopback port for its server, and its own
+list of programs. Every call of a tool is a connection of its own, and
+a run makes tens of them a second: when the machine has no port for one
+at the moment, the call is tried again for up to ten seconds
+(`mcp::connect`), and the report says how long that took under "Time
+the runner waited".
 
 ## The report
 
-`report.md` lists what failed and was not known before the run, then the
-failures that are defects known before (`src/known.rs`), then what was
-skipped and why, then every step. A step names its files:
+`report.md` lists the failures nobody has yet ("Product, new"), then
+the failures that are defects known and assigned, each with who has it
+(`src/known.rs`), then what could not be tested here and why, then
+every step. Its head says how long each scenario took, where the time
+went in the clients' tools, and what the runner itself waited for (a
+window to come to rest, and by name every wait that ran out). A step
+names its files:
 
 - `shots/`: screenshots. A layout finding has a picture of its place;
   a scenario that stopped has a picture, the tree (`-tree.txt`) and the
@@ -123,11 +151,31 @@ skipped and why, then every step. A step names its files:
   once more at the smallest size of the window. What changes by itself
   is not the effect of a press: a field such as `latency_ms`, or a
   notice that goes away while the press is recorded.
-- **Motion** (`src/motion.rs`): what comes, goes or moves is recorded
-  frame by frame. It counts as animated when at least five frames differ
-  from the one before, no single frame carries more than 60 % of the
-  change, and the change takes 60 ms or more. One frame that carries all
-  of it is a jump cut.
+- **Motion** (`src/motion.rs`, the verdict in
+  `crates/parties-ui/src/mcp/sheet.rs`): what comes, goes or moves is
+  recorded frame by frame, and each frame is placed on the way from the
+  first picture to the last. It counts as animated when at least two
+  frames lie between the two, no frame covers more than 70 % of the
+  way, and the way takes 40 ms or more (timed from the first frame that
+  left the first picture, with one frame of the way added for the one
+  before it); a frame that came late while the window was drawing
+  shares its step with the one frame that was dropped before it; a
+  picture that ends where it began (a pulse) is judged by
+  counting its frames. Record the thing
+  that moves and nothing else: a bar that appears at once beside a
+  sliding switch makes the recording a jump cut (`screen::switch`
+  records the pill of the switch for that reason).
+- **Motion on a live picture**: a window that shows a stream or a
+  camera preview presents most frames without the recorder seeing them.
+  `Motion::unseen` tells such a recording, and its step is skipped with
+  that reason. The controls on a stream are judged by
+  `screen::watch` and `motion::watched`: the element must come or go
+  while an animation of the toolkit runs for 60 ms or more. Whether a
+  live picture moves is told from screenshots (`share::smoothness`).
+- **Sound**: `Client::sound` speaks a tone into the virtual microphone
+  and `Client::hears` says how loud a tone is in what the virtual
+  speakers were handed. Music between two clients is a tone of 440 Hz
+  on the left that the sharer's device "plays".
 
 ## The tools of a client
 
@@ -145,6 +193,14 @@ own (`crates/parties-ui/src/mcp/`, `apps/parties-desktop/src/driven.rs`):
 | `system_answer_dialog` | Queues what the next file dialog of a kind answers |
 | `system_attend` | Says whether somebody looks at the window, which the client otherwise tells by the focus it never has here |
 | `system_point_on_screen` | Whether a point of the screen is on a monitor |
+| `system_authenticator` | Scripts the authenticator of a driven client: `fail_next` and `fail_next_ask` with an `error` (`cancelled`, `no_prf`, `no_authenticator`, `no_credential`, `exists`, `full`, `timeout`, `pin_invalid`, `pin_blocked`, `unsupported`, `unavailable`, `too_old`, `failed`), `waits` (a request stays open until it is cancelled), `choose` (a passkey or a hardware key answers), `next_seed`, `add_credential`, `delete_credential` |
+| `system_sound` | The virtual devices: `speak` a tone into the microphone, `listen` and `heard` for what the speakers were handed, `capture_fails` and `capture_ends` for the sound of the machine that music shares |
+
+`app_state` also says under `system.authenticator` what the
+authenticator holds and what it was asked, under `system.devices` what
+the client runs on, and under `window` whether the window is at rest
+(`idle`, `needs_redraw`, `animating`) and how many frames it drew
+(`frames`). Ask with `fields: []` for the window alone.
 
 The endpoint listens on the loopback interface and asks for the token of
 its discovery file (`%LOCALAPPDATA%\lurq\mcp\<pid>.json`).
@@ -183,8 +239,23 @@ fixed its check passes; do not weaken a check to make a run green.
   goes by how many pixels a letter of that size usually takes.
 - One scale of the screen: the one of the machine. The sizes of the
   layout audit are logical pixels times that scale.
-- What needs a device is skipped and named in the report: real audio
-  devices, a camera, a passkey or a hardware key.
+- What needs a device is not tested: real audio devices, a real
+  camera, a captured screen, a hardware encoder, the system's own
+  dialog for a passkey or a hardware key (Windows Hello, a password
+  manager, a real YubiKey). The flows around them are tested on the
+  virtual ones.
+- `lurq_wait` answers five seconds after its limit when a window never
+  comes to rest. `Client::settle` asks `window.idle` instead.
+- The recorder keeps a frame only when the window lays out again. On a
+  window with a live picture a recording holds two or three frames of
+  hundreds: see "Motion on a live picture" above.
+- The tray icon is not there in a run (`--no-tray`), so "Close to
+  tray", which hides the window at a request to close and keeps the
+  client, is not tested: `closing` tests that a client without a tray
+  icon ends at the first request in every state.
+- A client that was closed must have ended before it is started again
+  on the same data: the second start would hand over to the first and
+  end at once. Use `Client::close`, then `World::stop_client`.
 - What a person does with the frame of the window is not played: a drag
   of the title bar or of an edge is a loop of the system's on the real
   pointer. So the smallest size of the window is not tested against a

@@ -4,10 +4,8 @@
 use std::time::{Duration, Instant};
 
 use crate::client::{Area, Client, NETWORK, Res, SOON};
-use crate::known;
 use crate::png;
 use crate::press::{self, truthy};
-use crate::report::Outcome;
 use crate::screen::{self, Screen};
 use crate::world::{NAME_A, World};
 
@@ -20,108 +18,6 @@ fn bare(fingerprint: &str) -> String {
         .filter(char::is_ascii_alphanumeric)
         .map(|character| character.to_ascii_uppercase())
         .collect()
-}
-
-/// Closes the dialog that says why a key home cannot be used. When
-/// neither Escape nor a press beside it does, the dialog's own way out
-/// is taken, which keeps the key on this device: then the identity is
-/// made, and the answer is yes.
-fn leave_refusal(world: &World, a: &Client, what: &str) -> Res<bool> {
-    if !truthy(a.state()?.at("key_dialog")) {
-        return Ok(false);
-    }
-    a.escape()?;
-    let mut open = truthy(a.state()?.at("key_dialog"));
-    world.report.check(
-        &format!("Escape closes the dialog that refuses: {what}"),
-        !open,
-        if open { "the dialog is still open" } else { "" },
-    );
-    if open {
-        let (x, y) = screen::beside(&a.layout()?);
-        a.click_at(x, y)?;
-        a.settle();
-        open = truthy(a.state()?.at("key_dialog"));
-        world.report.check(
-            &format!("a press beside it closes the dialog that refuses: {what}"),
-            !open,
-            if open { "the dialog is still open" } else { "" },
-        );
-    }
-    if !open {
-        return Ok(false);
-    }
-    a.click("key-dialog-alternative")?;
-    let made = a.wait_id("backup-written").is_ok();
-    world.report.check(
-        &format!("the other way the dialog offers leads on, after: {what}"),
-        made,
-        "\"Keep it on this device\" makes the identity on this device",
-    );
-    Ok(made)
-}
-
-/// Tries to make the identity in a key home that is not this device and
-/// says whether it worked. Leaves the create card as it was when it did
-/// not.
-fn try_home(world: &World, a: &Client, home: &str, what: &str, known: &'static str) -> Res<bool> {
-    let pressed = press::press(
-        a,
-        home,
-        &format!("choose-{home}"),
-        &Area::Element {
-            id: "create-card".to_owned(),
-            margin: 0.0,
-        },
-    )?;
-    world.report.check(
-        &format!("\"{what}\" can be chosen as the home of the key"),
-        pressed.did_something(),
-        pressed.effect(),
-    );
-    screen::expect_animated(
-        world,
-        &format!("choosing \"{what}\" is animated"),
-        &pressed.motion,
-        Some(known::OTHER_MOTION),
-    );
-    a.click("create-identity")?;
-    let deadline = Instant::now() + NETWORK;
-    loop {
-        let state = a.state()?;
-        let layout = a.layout()?;
-        if layout.has("backup-written") || !truthy(state.at("onboarding")) {
-            world.report.pass(
-                &format!("an identity is created in: {what}"),
-                "the recovery phrase is shown next",
-            );
-            return Ok(true);
-        }
-        let refused = truthy(state.at("key_dialog"))
-            || state
-                .at("toasts")
-                .to_string()
-                .to_lowercase()
-                .contains("key");
-        if refused || Instant::now() >= deadline {
-            let said = if layout.has("key-dialog") {
-                layout.text_in("key-dialog")
-            } else if refused {
-                state.at("toasts").to_string()
-            } else {
-                "nothing happened".to_owned()
-            };
-            world.report.add(
-                &format!("an identity is created in: {what}"),
-                Outcome::Fail,
-                format!("no identity was made; the window says: {said}"),
-                Some(known),
-                &a.shot_or_none(&format!("create-in-{home}")),
-            );
-            return leave_refusal(world, a, what);
-        }
-        std::thread::sleep(Duration::from_millis(80));
-    }
 }
 
 /// The create card, as far as it goes before the identity is made.
@@ -167,12 +63,7 @@ fn create_card(world: &mut World, a: &Client) -> Res<bool> {
     );
     if a.wait_id("crop-save").is_ok() {
         screen::audit_overlay(world, a, "the crop dialog")?;
-        screen::expect_animated(
-            world,
-            "the crop dialog comes in animated",
-            &pressed.motion,
-            Some(known::OTHER_MOTION),
-        );
+        screen::expect_animated(world, "the crop dialog comes in animated", &pressed.motion);
         a.click("crop-save")?;
         a.wait_gone("crop-save")?;
         world.report.check(
@@ -192,10 +83,12 @@ fn create_card(world: &mut World, a: &Client) -> Res<bool> {
         calm(a);
     }
 
-    // The homes of the key other than this device.
-    for (home, what, known) in [
-        ("key-home-passkey", "Passkey", known::PASSKEY),
-        ("key-home-hardware-key", "Hardware key", known::HARDWARE_KEY),
+    // The three homes of the key can be chosen. What a passkey and a
+    // hardware key then do is the work of the key scenarios (`keys.rs`).
+    for (home, what, value) in [
+        ("key-home-passkey", "Passkey", "Passkey"),
+        ("key-home-hardware-key", "Hardware key", "HardwareKey"),
+        ("key-home-device", "This device", "Device"),
     ] {
         if !a.layout()?.has(home) {
             world.report.fail(
@@ -204,13 +97,25 @@ fn create_card(world: &mut World, a: &Client) -> Res<bool> {
             );
             continue;
         }
-        if try_home(world, a, home, what, known)? {
-            return Ok(true);
-        }
-        calm(a);
-        if !a.layout()?.has("create-identity") {
-            return Err("the create card went away after a key home refused".into());
-        }
+        let pressed = press::press(
+            a,
+            home,
+            &format!("choose-{home}"),
+            &Area::Element {
+                id: "create-card".to_owned(),
+                margin: 0.0,
+            },
+        )?;
+        world.report.check(
+            &format!("\"{what}\" can be chosen as the home of the key"),
+            pressed.after.at("onboarding")["Create"]["home"] == value,
+            pressed.effect(),
+        );
+        screen::expect_animated(
+            world,
+            &format!("choosing \"{what}\" is animated"),
+            &pressed.motion,
+        );
     }
     a.click("key-home-device")?;
     a.click("create-identity")?;
@@ -291,15 +196,14 @@ fn backup_card(world: &mut World, a: &Client) -> Res<()> {
         },
     )?;
     world.report.check(
-        "the \"written down\" switch toggles",
+        "the \"written down\" checkbox toggles",
         switched.did_something(),
         switched.effect(),
     );
     screen::expect_animated(
         world,
-        "the \"written down\" switch moves when toggled",
+        "the \"written down\" checkbox moves when toggled",
         &switched.motion,
-        Some(known::SWITCH_MOTION),
     );
     let done = press::press(a, "backup-continue", "backup-continue", &Area::Window)?;
     a.wait_state("Home after the backup", SOON, |state| {
@@ -310,7 +214,6 @@ fn backup_card(world: &mut World, a: &Client) -> Res<()> {
         world,
         "the change from onboarding to Home is animated",
         &done.motion,
-        Some(known::OTHER_MOTION),
     );
     Ok(())
 }
@@ -376,12 +279,7 @@ pub fn restore(world: &mut World) -> Res<()> {
     world
         .report
         .pass("\"Restore\" opens the restore card", opened.effect());
-    screen::expect_animated(
-        world,
-        "the restore card comes in animated",
-        &opened.motion,
-        Some(known::OTHER_MOTION),
-    );
+    screen::expect_animated(world, "the restore card comes in animated", &opened.motion);
     screen::audit_layouts(
         world,
         &c,

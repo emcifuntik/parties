@@ -73,7 +73,8 @@ Options:
                           sees and drives the window. The clipboard, the
                           file dialogs, the file manager and the
                           notifications of the system are then not used:
-                          the test plays their part.
+                          the test plays their part. Implies
+                          `--audio none --video none`, whatever was asked.
   -h, --help             Print this text.
   -V, --version           Print the version.
 ";
@@ -367,6 +368,13 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Invocation, CliEr
     }
     if options.mcp && options.data_dir.is_none() {
         return Err(CliError::McpNeedsDataDir);
+    }
+    if options.mcp {
+        // A driven client opens no device of the machine, whatever else
+        // was asked: its microphone, speakers, screens and cameras are the
+        // virtual ones of a test.
+        options.audio = AudioArg::None;
+        options.video = VideoArg::None;
     }
     Ok(Invocation::Run(Box::new(options)))
 }
@@ -668,6 +676,18 @@ mod tests {
     fn a_driven_client_has_its_own_data_and_a_build_made_for_it() {
         assert_eq!(run(&["--mcp"]), Err(CliError::McpNeedsDataDir));
         assert!(options(&["--data-dir", "trial", "--mcp"]).mcp);
+        // No device of the machine, whatever else the line asks for.
+        let driven = options(&[
+            "--data-dir",
+            "trial",
+            "--mcp",
+            "--audio",
+            "system",
+            "--video",
+            "system",
+        ]);
+        assert_eq!(driven.audio, AudioArg::None);
+        assert_eq!(driven.video, VideoArg::None);
         assert!(!options(&["--data-dir", "trial"]).mcp);
         assert_eq!(allow_mcp(true, false), Err(CliError::McpNotBuilt));
         assert_eq!(allow_mcp(true, true), Ok(()));

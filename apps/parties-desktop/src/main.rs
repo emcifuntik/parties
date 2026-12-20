@@ -212,6 +212,13 @@ fn run(options: Options) -> Result<(), String> {
         may_register,
         engine: EngineConfig::default(),
     };
+    // A driven client that was told to leave the devices of the machine
+    // alone gets devices its test plays, and says what it runs on.
+    #[cfg(feature = "mcp")]
+    let setup = match &driven {
+        Some(driven) => driven.with_devices(setup),
+        None => setup,
+    };
     let shell = runtime
         .block_on(Shell::start(setup, services))
         .map_err(|error| error.to_string())?;

@@ -96,7 +96,9 @@ pub(super) fn record_tool(recorder: Arc<Recorder>) -> McpTool {
              picture as it is now. Answers at once with `recording`; do the interaction, \
              then call frames_sheet. A recording that runs already is dropped. Only \
              frames that are presented are recorded: a window that draws nothing records \
-             nothing.",
+             nothing, and a window whose only change is a live picture (a stream, a \
+             camera preview) records almost nothing: compare `window.frames` of \
+             app_state before and after to see how many frames the window drew.",
         )
         .scope(SCOPE)
         .input_schema(json!({
@@ -224,7 +226,14 @@ pub(super) fn sheet_tool(recorder: Arc<Recorder>) -> McpTool {
              frame's number and its time in ms since the first (yellow when the frame \
              differs from the one before). Waits until the recording has its frames, \
              until no frame came for `idle_ms`, or for `timeout_ms`, whichever is \
-             first. Answers with `sheet` (the path), `times_ms`, `changed` and `step` \
+             first. Answers with `sheet` (the path), `verdict` (`still`, `jump_cut` or \
+             `animated`: at least two frames between the first picture and the last, \
+             none covering more than 0.7 of the way, over 40 ms or more), `progress` \
+             per frame (how far it is on that way, 0 to 1) and `transit` (the frames \
+             between, the largest step, when the way began and ended, and `took_ms`: \
+             that time and one frame of the way more, for the frame before it began), \
+             `times_ms`, \
+             `changed` and `step` \
              per frame, and the measures: `changed_frames` (frames that differ from \
              their predecessor), `largest_step_share` (the largest change between two \
              consecutive frames against the change from the first frame to the last: \
@@ -435,6 +444,15 @@ fn write_sheet(
         "largest_step_share_of_path": measures.largest_step_share_of_path,
         "first_change_ms": measures.first_change_ms.map(round),
         "last_change_ms": measures.last_change_ms.map(round),
+        "verdict": measures.verdict().name(),
+        "progress": measures.progress.iter().map(|&at| round(at)).collect::<Vec<_>>(),
+        "transit": measures.transit.map(|transit| json!({
+            "between_frames": transit.between_frames,
+            "largest_step": round(transit.largest_step),
+            "began_ms": round(transit.began_ms),
+            "ended_ms": round(transit.ended_ms),
+            "took_ms": round(transit.took_ms()),
+        })),
         "frame_ms": measures.frame_ms.map(|(min, avg, max)| json!({
             "min": round(min), "avg": round(avg), "max": round(max),
         })),
@@ -492,6 +510,12 @@ mod tests {
         assert_eq!(answer["largest_step_share"], 0.5);
         assert_eq!(answer["times_ms"], json!([0.0, 16.0, 33.0]));
         assert_eq!(answer["frame_ms"]["max"], 17.0);
+        // Two steps of the same size: one frame between the pictures,
+        // which is no animation.
+        assert_eq!(answer["progress"], json!([0.0, 0.5, 1.0]));
+        assert_eq!(answer["transit"]["between_frames"], 1);
+        assert_eq!(answer["verdict"], "jump_cut");
+        assert_eq!(answer["ended_by"], "frames");
         let path = dir.join("probe.png");
         let picture = image::open(&path).unwrap();
         assert_eq!(

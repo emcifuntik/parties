@@ -25,8 +25,14 @@ pub(super) fn tool(model: ShellModel, host: Option<HostState>) -> McpTool {
              `Variant(x)` is {\"Variant\": x}, an id its number, None is null. `fields` \
              keeps only those top-level fields. `hash` changes whenever any field does. \
              `system` is what the platform shell adds; `window` holds the smallest size \
-             the window takes, in screenshot pixels, and whether it is idle (nothing \
-             to draw, no animation running).",
+             the window takes, in screenshot pixels, whether it is idle (nothing to \
+             draw, no animation running), which of the two keeps it from being idle \
+             (`needs_redraw`, `animating`), and `frames`, the count of the frames it \
+             drew so far: two readings of it say how many frames a second the window \
+             draws. A test that waits for the window to come to rest asks for no \
+             field (`fields: []`) and reads `window.idle`: unlike lurq_wait, that \
+             answers at once, also for a window that shows a live picture and never \
+             rests.",
         )
         .scope(SCOPE)
         .read_only()
@@ -59,6 +65,9 @@ pub(super) fn tool(model: ShellModel, host: Option<HostState>) -> McpTool {
                     "min_width": (WINDOW_MIN_WIDTH as f32 * scale).round(),
                     "min_height": (WINDOW_MIN_HEIGHT as f32 * scale).round(),
                     "idle": !ctx.tree.needs_redraw() && !ctx.tree.has_active_timeline(),
+                    "needs_redraw": ctx.tree.needs_redraw(),
+                    "animating": ctx.tree.has_active_timeline(),
+                    "frames": ctx.tree.frame_count(),
                 },
             }))
         })

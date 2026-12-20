@@ -1,7 +1,11 @@
 //! Settings: every page, and the key dialogs.
 
-use crate::client::{Area, Client, Res, SOON};
-use crate::known;
+use std::time::Duration;
+
+use serde_json::json;
+
+use crate::client::{Area, Client, NETWORK, Res, SHORTLY, SOON};
+use crate::motion::{Motion, Verdict};
 use crate::press::{self, truthy};
 use crate::report::Outcome;
 use crate::screen::{self, Screen};
@@ -22,7 +26,7 @@ const PAGES: [&str; 8] = [
 ];
 
 /// Opens a page of Settings.
-fn open_page(client: &Client, page: &str) -> Res<()> {
+pub(super) fn open_page(client: &Client, page: &str) -> Res<()> {
     calm(client);
     if client.state()?.at("switcher.view") != "Settings" {
         client.click("switch-settings")?;
@@ -182,7 +186,6 @@ pub fn settings(world: &mut World) -> Res<()> {
             world,
             &format!("the change to the page \"{page}\" is animated"),
             &pressed.motion,
-            Some(known::OTHER_MOTION),
         );
     }
 
@@ -196,7 +199,15 @@ pub fn settings(world: &mut World) -> Res<()> {
                 name: &name,
                 root: Some("settings-page"),
                 // Pressed below, once there is something to reset.
-                skip: &["hotkeys-reset"],
+                // and the tests of the audio and video pages, which
+                // have steps of their own below: a preview or a test
+                // left running would be in every recording after it.
+                skip: &[
+                    "hotkeys-reset",
+                    "video-preview-toggle",
+                    "voice-test-microphone",
+                    "voice-test-output",
+                ],
                 // A row like the rows of switches beside it; what it
                 // holds is a slider, which is dragged below.
                 inert: &["app-sound-volume-row"],
@@ -226,6 +237,7 @@ pub fn settings(world: &mut World) -> Res<()> {
                 "app-sound-volume-value",
             )?,
             "appearance" => {
+                reduced_motion(world, &a)?;
                 // Back to the light the run started with.
                 open_page(&a, page)?;
                 let _ = a.click_if_there(&format!("light-{light}"));
@@ -236,50 +248,265 @@ pub fn settings(world: &mut World) -> Res<()> {
     Ok(())
 }
 
-/// What the generic audit does not say about the voice page.
+/// The longest a dialog takes to show with "Reduce motion" on: the
+/// short fade of the client is 120 ms, and a frame or two lie around it.
+const REDUCED_FADE_MS: f64 = 180.0;
+
+/// Sets the "Reduce motion" switch of the Appearance page.
+fn set_reduce_motion(a: &Client, on: bool) -> Res<()> {
+    open_page(a, "appearance")?;
+    if (a.state()?.at("reduce_motion") == true) != on {
+        a.click("settings-reduce-motion")?;
+        a.wait_state("the motion setting", SOON, |state| {
+            (state.at("reduce_motion") == true) == on
+        })?;
+    }
+    calm(a);
+    Ok(())
+}
+
+/// How the dialog about a passkey comes in. It asks the system nothing
+/// before its own button is pressed, and it is cancelled here.
+fn dialog_motion(a: &Client, name: &str) -> Res<Motion> {
+    open_page(a, "keys")?;
+    let pressed = press::press(a, "keys-add-passkey", name, &Area::Window)?;
+    a.click_if_there("key-dialog-cancel")?;
+    calm(a);
+    Ok(pressed.motion)
+}
+
+/// "Reduce motion": with it on, what lies over the window fades shortly
+/// or is there at once, and with it off it moves as designed.
+fn reduced_motion(world: &World, a: &Client) -> Res<()> {
+    open_page(a, "appearance")?;
+    if !a.layout()?.has("settings-reduce-motion") {
+        world.report.fail(
+            "the Appearance page has \"Reduce motion\"",
+            "there is no #settings-reduce-motion",
+        );
+        return Ok(());
+    }
+    set_reduce_motion(a, false)?;
+    let full = dialog_motion(a, "dialog-with-motion")?;
+    set_reduce_motion(a, true)?;
+    let reduced = dialog_motion(a, "dialog-with-reduced-motion");
+    // Off again whatever happened: the rest of the run judges motion.
+    set_reduce_motion(a, false)?;
+    let reduced = reduced?;
+    let took = |motion: &Motion| motion.transit.map_or(0.0, |transit| transit.took_ms);
+    let short = reduced.verdict() != Verdict::Animated || took(&reduced) <= REDUCED_FADE_MS;
+    let shorter = full.verdict() != Verdict::Animated || took(&reduced) < took(&full);
+    world.report.add(
+        "with \"Reduce motion\" on a dialog fades shortly or is there at once",
+        if short && shorter {
+            Outcome::Pass
+        } else {
+            Outcome::Fail
+        },
+        format!(
+            "with motion it took {:.0} ms ({}); reduced it took {:.0} ms ({})",
+            took(&full),
+            full.summary(),
+            took(&reduced),
+            reduced.summary()
+        ),
+        None,
+        &[full.sheet.clone(), reduced.sheet.clone()],
+    );
+    screen::expect_animated(world, "a dialog comes in animated with motion on", &full);
+    world.report.check(
+        "\"Reduce motion\" is off again after its test",
+        a.state()?.at("reduce_motion") != true,
+        "",
+    );
+    Ok(())
+}
+
+/// The names of the rows of the list that the control `id` opens. The
+/// list is closed again.
+fn rows_of(a: &Client, id: &str) -> Res<Vec<String>> {
+    a.click(id)?;
+    let layout = a.wait_layout(&format!("the list of #{id}"), SOON, |layout| {
+        layout.has("list-option-0")
+    })?;
+    let rows = (0..)
+        .map(|index| format!("list-option-{index}-label"))
+        .take_while(|label| layout.has(label))
+        .map(|label| layout.text_in(&label))
+        .collect();
+    a.escape()?;
+    if truthy(a.state()?.at("open_list")) {
+        a.click(id)?;
+    }
+    Ok(rows)
+}
+
+/// The tone a test speaks into the virtual microphone, in Hz: none of
+/// the tones the client makes itself.
+const SPOKEN_HZ: f64 = 620.0;
+/// How loud a tone must be in what the speakers were handed to count as
+/// heard, and how quiet to count as not heard. A tone of 0.3 that runs
+/// all the time comes out at about that; half a second of it in a second
+/// at half.
+const HEARD: f64 = 0.03;
+const SILENT: f64 = 0.01;
+
+/// What the generic audit does not say about the voice page: the two
+/// tests, on the virtual devices of a driven client.
 fn voice_page(world: &World, a: &Client) -> Res<()> {
     open_page(a, "voice-and-audio")?;
-    world.report.skip(
-        "the lists of input and output devices name the machine's devices",
-        "a client under test runs with --audio none and has no devices: whether the lists show real ones \
-         cannot be seen here (the lists themselves are opened and audited above)",
-    );
-    for (id, what, known) in [
-        (
-            "voice-test-microphone",
-            "Test microphone",
-            known::TEST_MICROPHONE,
-        ),
-        ("voice-test-output", "Test output", known::OUTPUT),
+    // The lists name what the client runs on, and nothing of the machine.
+    for (id, virtual_name) in [
+        ("voice-input-device", "Virtual microphone"),
+        ("voice-output-device", "Virtual speakers"),
     ] {
-        if !a.layout()?.has(id) {
-            world.report.fail(
-                &format!("the voice page has \"{what}\""),
-                format!("there is no #{id}"),
-            );
-            continue;
+        let rows = rows_of(a, id)?;
+        world.report.check(
+            &format!(
+                "#{id} lists the virtual device of a driven client and no device of the machine"
+            ),
+            rows.iter().any(|row| row.contains(virtual_name))
+                && rows
+                    .iter()
+                    .all(|row| row.contains(virtual_name) || row.contains("System default")),
+            format!("its rows: {}", rows.join(" | ")),
+        );
+    }
+
+    // "Test microphone": the user hears their microphone.
+    if !a.layout()?.has("voice-test-microphone") {
+        world.report.fail(
+            "the voice page has \"Test microphone\"",
+            "there is no #voice-test-microphone",
+        );
+    } else {
+        if a.state()?.at("voice.microphone_test") == true {
+            a.click("voice-test-microphone")?;
         }
-        let pressed = press::press(a, id, &format!("press-{id}-again"), &Area::Window)?;
+        let quiet = a.hears(SPOKEN_HZ, Duration::from_millis(400))?;
+        let started = press::press(a, "voice-test-microphone", "test-microphone", &Area::Window)?;
+        screen::discard(&started.motion);
+        let on = a
+            .wait_state("the microphone test to run", SOON, |state| {
+                state.at("voice.microphone_test") == true
+            })
+            .is_ok();
+        let label = a.layout()?.text_in("voice-test-microphone");
         world.report.add(
-            &format!("\"{what}\" starts a test, or says why it cannot"),
-            if pressed.did_something() {
+            "\"Test microphone\" starts the test and reads \"Stop test\"",
+            if on && label.contains("Stop test") {
                 Outcome::Pass
             } else {
                 Outcome::Fail
             },
-            pressed.effect(),
-            Some(known),
-            std::slice::from_ref(&pressed.motion.sheet),
+            format!("the button says \"{label}\"; {}", started.effect()),
+            None,
+            &a.shot_or_none("microphone-test"),
         );
-        // A test that started is stopped again.
-        if pressed.did_something() && !pressed.changed.iter().any(|field| field == "toasts") {
-            let _ = a.click_if_there(id);
+        if on {
+            a.sound(&json!({ "action": "speak", "hz": SPOKEN_HZ, "ms": 1600 }))?;
+            // The meter follows what the microphone hears.
+            let level = a
+                .wait_state("the input level to rise", SOON, |state| {
+                    state.at("voice.input_level").as_f64().unwrap_or(0.0) > 0.05
+                })
+                .map(|state| state.at("voice.input_level").as_f64().unwrap_or(0.0));
+            world.report.check(
+                "the input level rises while the microphone hears a tone",
+                level.is_ok(),
+                match &level {
+                    Ok(level) => format!("the level is {level:.2}"),
+                    Err(_) => format!("the level stays at {}", a.state()?.at("voice.input_level")),
+                },
+            );
+            let heard = a.hears(SPOKEN_HZ, Duration::from_millis(900))?;
+            world.report.check(
+                "the microphone test plays the microphone to the speakers",
+                heard >= HEARD && quiet <= SILENT,
+                format!(
+                    "a tone of {SPOKEN_HZ} Hz spoken into the virtual microphone is in what the virtual \
+                     speakers were handed at {heard:.3}; before the test at {quiet:.3}"
+                ),
+            );
+            a.click("voice-test-microphone")?;
+            let off = a
+                .wait_state("the microphone test to stop", SOON, |state| {
+                    state.at("voice.microphone_test") == false
+                })
+                .is_ok();
+            let label = a.layout()?.text_in("voice-test-microphone");
+            world.report.check(
+                "\"Stop test\" stops the test and reads \"Test microphone\" again",
+                off && label.contains("Test microphone"),
+                format!("the button says \"{label}\""),
+            );
+            a.sound(&json!({ "action": "speak", "hz": SPOKEN_HZ, "ms": 700 }))?;
+            let after = a.hears(SPOKEN_HZ, Duration::from_millis(600))?;
+            world.report.check(
+                "after the test the microphone is not played any more",
+                after <= SILENT,
+                format!("the spoken tone is in what the speakers were handed at {after:.3}"),
+            );
         }
     }
+
+    // "Test output": a sound of the client's own on the speakers.
+    if !a.layout()?.has("voice-test-output") {
+        world.report.fail(
+            "the voice page has \"Test output\"",
+            "there is no #voice-test-output",
+        );
+        return Ok(());
+    }
+    a.sound(&json!({ "action": "listen" }))?;
+    // The test sound lasts little more than a second: the press is not
+    // recorded and the window is not waited for, or the test would be
+    // over before it is looked at.
+    let (x, y) = a.reach("voice-test-output")?.rect.center();
+    a.click_at(x, y)?;
+    let playing = a
+        .wait_layout("the output test to play", SHORTLY, |layout| {
+            layout.text_in("voice-test-output") == "Playing"
+        })
+        .is_ok();
+    let state = a.state()?.at("voice.output_test").clone();
+    let label = a.layout()?.text_in("voice-test-output");
+    world.report.add(
+        "\"Test output\" plays and reads \"Playing\"",
+        if playing {
+            Outcome::Pass
+        } else {
+            Outcome::Fail
+        },
+        format!("the button says \"{label}\"; the state says that the test runs: {state}"),
+        None,
+        &a.shot_or_none("output-test"),
+    );
+    let ended = a
+        .wait_state("the output test to end", NETWORK, |state| {
+            state.at("voice.output_test") == false
+        })
+        .is_ok();
+    let heard = a.sound(&json!({ "action": "heard" }))?;
+    let peak = heard["peak"].as_f64().unwrap_or(0.0);
+    world.report.check(
+        "the output test hands a sound to the speakers and ends by itself",
+        ended && peak >= HEARD,
+        format!(
+            "the virtual speakers were handed {:.0} ms with a peak of {peak:.3}; the button says \"{}\"",
+            heard["ms"].as_f64().unwrap_or(0.0),
+            a.layout()?.text_in("voice-test-output")
+        ),
+    );
     Ok(())
 }
 
-/// What the generic audit does not say about the video page.
+/// The slowest a window may draw while it shows a live picture, in
+/// frames a second, before the run says that it stutters.
+const LIVE_FRAME_RATE: f64 = 20.0;
+
+/// What the generic audit does not say about the video page: the camera
+/// preview, the encoder, the bitrate.
 fn video_page(world: &World, a: &Client) -> Res<()> {
     open_page(a, "video-and-sharing")?;
     let state = a.state()?;
@@ -288,21 +515,181 @@ fn video_page(world: &World, a: &Client) -> Res<()> {
         .as_str()
         .unwrap_or_default()
         .to_owned();
+    let shown = a.layout()?.text_in("video-encoder");
     world.report.add(
         "the video page names the encoder",
-        if encoder.trim().is_empty() {
+        if encoder.trim().is_empty() || !shown.contains(encoder.trim()) {
             Outcome::Fail
         } else {
             Outcome::Pass
         },
-        if encoder.trim().is_empty() {
-            "the encoder is empty in the state, and the page shows no name".to_owned()
-        } else {
-            format!("the encoder is \"{encoder}\"")
-        },
-        Some(known::ENCODER),
+        format!("the state says \"{encoder}\", the field shows \"{shown}\""),
+        None,
         &a.shot_or_none("video-page-encoder"),
     );
+    world.report.check(
+        "the settings have no Language card",
+        !a.layout()?.nodes.iter().any(|node| {
+            node.text
+                .as_deref()
+                .is_some_and(|text| text.trim() == "Language")
+        }),
+        "",
+    );
+
+    // The cameras are test patterns, each with its modes.
+    let cameras = rows_of(a, "video-camera")?;
+    world.report.check(
+        "the camera list names the test patterns of a driven client and no camera of the machine",
+        !cameras.is_empty()
+            && cameras
+                .iter()
+                .all(|row| row.to_lowercase().contains("pattern") || row.contains("No camera")),
+        format!("its rows: {}", cameras.join(" | ")),
+    );
+    for (id, what, unit) in [
+        ("video-camera-resolution", "resolutions", "x"),
+        ("video-camera-frame-rate", "frame rates", "fps"),
+    ] {
+        let rows = rows_of(a, id)?;
+        world.report.check(
+            &format!("the camera offers its {what}"),
+            !rows.is_empty()
+                && rows.iter().all(|row| {
+                    let row = row.to_lowercase();
+                    row.contains(unit) || (unit == "x" && row.contains('\u{d7}'))
+                }),
+            format!("its rows: {}", rows.join(" | ")),
+        );
+    }
+
+    // The bitrate, in words, against what the roles of the user allow.
+    let value = a.layout()?.text_in("video-bitrate-value");
+    let hint = a.layout()?.text_in("video-bitrate-hint");
+    let set = state.at("video.share_bitrate_mbps").as_f64();
+    let limit = state.at("video.share_bitrate_limit_mbps").as_f64();
+    let said = match (set, limit) {
+        (Some(set), Some(limit)) if set > limit => {
+            value.contains("sent") && hint.contains(&format!("{limit:.0} Mbps"))
+        }
+        (Some(set), _) => value.contains(&format!("{set:.0}")),
+        _ => false,
+    };
+    world.report.check(
+        "the bitrate says what is set, and what is sent when the roles allow less",
+        said,
+        format!(
+            "set {set:?} Mbps, the roles allow {limit:?} Mbps; the page says \"{value}\" and \"{hint}\""
+        ),
+    );
+
+    // The preview: a picture arrives, moves, and the window keeps drawing.
+    if !a.layout()?.has("video-preview-toggle") {
+        world.report.fail(
+            "the video page has the camera preview",
+            "there is no #video-preview-toggle",
+        );
+        return Ok(());
+    }
+    if state.at("video.camera_preview") == true {
+        a.click("video-preview-toggle")?;
+        a.wait_state("the preview to stop", SOON, |state| {
+            state.at("video.camera_preview") != true
+        })?;
+    }
+    let at_rest = a.frame_rate(Duration::from_millis(700))?;
+    let started = press::press(a, "video-preview-toggle", "start-preview", &Area::Window)?;
+    screen::discard(&started.motion);
+    let live = a.wait_layout("the picture of the camera", NETWORK, |layout| {
+        layout.has("video-preview-live")
+    });
+    world.report.add(
+        "\"Start preview\" brings the picture of the camera",
+        if live.is_ok() {
+            Outcome::Pass
+        } else {
+            Outcome::Fail
+        },
+        format!(
+            "the preview says \"{}\"; {}",
+            a.layout()?.text_in("video-preview-state"),
+            started.effect()
+        ),
+        None,
+        &a.shot_or_none("camera-preview"),
+    );
+    if live.is_ok() {
+        // The frames of a camera are not frames a recording keeps (the
+        // window draws them from what it laid out before): the picture
+        // is looked at instead.
+        let moving = super::share::smoothness(a, "video-preview-live")?;
+        let rate = a.frame_rate(Duration::from_secs(1))?;
+        let rest = a.rest()?;
+        world.report.add(
+            "the picture of the preview moves",
+            if moving.pictures >= 8.0 {
+                Outcome::Pass
+            } else {
+                Outcome::Fail
+            },
+            format!(
+                "{:.1} different pictures a second, at {:.1} looks a second",
+                moving.pictures, moving.looks
+            ),
+            None,
+            &a.shot_or_none("camera-preview-moving"),
+        );
+        world.report.add(
+            "the window keeps drawing while the camera preview runs",
+            if rate >= LIVE_FRAME_RATE {
+                Outcome::Pass
+            } else {
+                Outcome::Fail
+            },
+            format!(
+                "it draws {rate:.0} frames a second with the preview on ({at_rest:.0} at rest); it says it \
+                 needs to draw: {}, animates: {}",
+                rest.needs_redraw, rest.animating
+            ),
+            None,
+            &[],
+        );
+        // A list opens over the live picture. How it comes in is not
+        // judged here: a recording keeps no frames of this window.
+        let opened = press::press(
+            a,
+            "video-share-frame-rate",
+            "list-beside-preview",
+            &Area::Window,
+        )?;
+        screen::discard(&opened.motion);
+        world.report.add(
+            "a list opens while the preview runs",
+            if truthy(opened.after.at("open_list")) && opened.layout.has("list-option-0") {
+                Outcome::Pass
+            } else {
+                Outcome::Fail
+            },
+            opened.effect(),
+            None,
+            &a.shot_or_none("list-beside-preview"),
+        );
+        a.escape()?;
+        a.click("video-preview-toggle")?;
+        let stopped = a
+            .wait_state("the preview to stop", SOON, |state| {
+                state.at("video.camera_preview") != true
+            })
+            .is_ok();
+        world.report.check(
+            "\"Stop preview\" ends the preview",
+            stopped && !a.layout()?.has("video-preview-live"),
+            format!(
+                "the preview says \"{}\"",
+                a.layout()?.text_in("video-preview-state")
+            ),
+        );
+    }
     Ok(())
 }
 
@@ -323,12 +710,7 @@ pub fn keys(world: &mut World) -> Res<()> {
             truthy(shown.after.at("key_dialog")),
             shown.effect(),
         );
-        screen::expect_animated(
-            world,
-            "the key dialog comes in animated",
-            &shown.motion,
-            Some(known::OTHER_MOTION),
-        );
+        screen::expect_animated(world, "the key dialog comes in animated", &shown.motion);
         // Whatever the dialog asks before it shows the words.
         for _ in 0..2 {
             let layout = a.layout()?;
@@ -374,62 +756,8 @@ pub fn keys(world: &mut World) -> Res<()> {
         );
     }
 
-    // Another key for the same identity.
-    for (id, what, known) in [
-        ("keys-add-passkey", "a passkey", known::PASSKEY),
-        (
-            "keys-add-hardware-key",
-            "a hardware key",
-            known::HARDWARE_KEY,
-        ),
-    ] {
-        open_page(&a, "keys")?;
-        if !a.layout()?.has(id) {
-            world.report.fail(
-                &format!("the keys page offers to add {what}"),
-                format!("there is no #{id}"),
-            );
-            continue;
-        }
-        let pressed = press::press(&a, id, &format!("press-{id}"), &Area::Window)?;
-        let layout = a.layout()?;
-        let state = a.state()?;
-        let shot = a.shot_or_none(&format!("add-{id}"));
-        if layout.has("key-dialog-problem") {
-            world.report.add(
-                &format!("{what} can be added to the identity"),
-                Outcome::Fail,
-                format!("the dialog says: {}", layout.text_in("key-dialog-problem")),
-                Some(known),
-                &shot,
-            );
-        } else if truthy(state.at("key_dialog")) {
-            // A dialog that waits for a real authenticator: this run
-            // has none and must not ask the machine for one.
-            world.report.skip(
-                &format!("{what} can be added to the identity"),
-                format!(
-                    "the dialog opened and waits for an authenticator, which a run without the machine's \
-                     devices cannot give: {}",
-                    layout.text_in("dialog-layer")
-                ),
-            );
-        } else {
-            world.report.add(
-                &format!("{what} can be added to the identity"),
-                Outcome::Fail,
-                pressed.effect(),
-                Some(known),
-                &shot,
-            );
-        }
-        screen::discard(&pressed.motion);
-        calm(&a);
-        if truthy(a.state()?.at("key_dialog")) {
-            let _ = a.click_if_there("key-dialog-cancel");
-        }
-    }
-
+    // Adding and removing keys is the work of the key scenarios, on
+    // clients of their own (`keys.rs`).
     open_page(&a, "keys")?;
     if a.layout()?.has("keys-copy-fingerprint") {
         a.click("keys-copy-fingerprint")?;

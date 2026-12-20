@@ -5,7 +5,6 @@ use std::time::Duration;
 
 use crate::audit;
 use crate::client::{Area, Client, NETWORK, Res, SOON};
-use crate::known;
 use crate::png;
 use crate::press::{self, truthy};
 use crate::report::Outcome;
@@ -255,12 +254,7 @@ pub fn chat(world: &mut World) -> Res<()> {
         "a press of the right button on a message opens its menu",
         layout.text_in("message-menu"),
     );
-    screen::expect_animated(
-        world,
-        "the message menu comes in animated",
-        &opened,
-        Some(known::OTHER_MOTION),
-    );
+    screen::expect_animated(world, "the message menu comes in animated", &opened);
     let shot = a.shot_or_none("message-menu");
     let seen: Vec<screen::Seen> = screen::overlay_findings(&layout, &Screen::default())
         .into_iter()
@@ -340,7 +334,7 @@ pub fn chat(world: &mut World) -> Res<()> {
     choose(&b, &first, "thumbs-up")?;
     let reacted = a
         .wait_state("the reaction at the owner", NETWORK, |state| {
-            state.at("chat.items").to_string().contains("ThumbsUp")
+            state.at("chat.items").to_string().contains('\u{1f44d}')
         })
         .is_ok();
     world.report.add(
@@ -378,12 +372,7 @@ pub fn chat(world: &mut World) -> Res<()> {
         None,
         &b.shot_or_none("pinned-drawer"),
     );
-    screen::expect_animated(
-        world,
-        "the list of pins comes in animated",
-        &drawer.motion,
-        Some(known::OTHER_MOTION),
-    );
+    screen::expect_animated(world, "the list of pins comes in animated", &drawer.motion);
     calm(&b);
 
     // Search.
@@ -423,7 +412,7 @@ pub fn chat(world: &mut World) -> Res<()> {
         "the message to delete arrives",
     );
     choose(&b, &doomed, "delete")?;
-    if b.wait_id("prompt-accept").is_ok() {
+    if b.shows_shortly("prompt-accept") {
         b.click("prompt-accept")?;
     }
     let gone = a

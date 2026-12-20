@@ -6,6 +6,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use serde_json::{Value, json};
+
 use crate::client::{Client, Fault, Res, Start};
 use crate::proc::{self, Proc};
 use crate::report::Report;
@@ -74,6 +76,40 @@ const SIDE_GAP: i32 = 240;
 /// The size the window has between audits: the design's.
 pub const HOME_SIZE: (u32, u32) = (1440, 900);
 
+/// How often a server is started before the run gives up on it.
+const SERVER_STARTS: usize = 3;
+
+/// Whether `system` of a client's `app_state` says that its passkeys and
+/// hardware keys are the driven ones, kept in memory.
+#[must_use]
+pub fn driven_authenticator(system: &Value) -> bool {
+    system["authenticator"]["driven"] == true
+}
+
+/// What of the machine's devices a client may open, from `system` of its
+/// `app_state`; `None` for a client that runs on virtual audio devices
+/// and on test patterns, and says so.
+#[must_use]
+pub fn machine_devices(system: &Value) -> Option<String> {
+    let devices = &system["devices"];
+    if devices["audio"] == "virtual" && devices["video"] == "synthetic" {
+        return None;
+    }
+    Some(format!(
+        "does not say that it runs on virtual audio devices and on test patterns \
+         (system.devices of app_state is {devices})"
+    ))
+}
+
+/// The seed of the first credential the client that was started as the
+/// `start`-th of the run makes: a row of eight for each start, so that no
+/// two clients of a run share a secret, nor a client and the one that
+/// ran on its data before it.
+#[must_use]
+pub const fn key_seed(start: u8) -> u8 {
+    1 + (start % 31) * 8
+}
+
 /// What earlier scenarios found out and later ones use.
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
@@ -101,6 +137,8 @@ pub struct World {
     pub quick: bool,
     pub server: Option<Server>,
     clients: BTreeMap<String, Arc<Client>>,
+    /// How many clients were started so far.
+    starts: u8,
     pub facts: Facts,
     /// Where a window is maximised or made to fill a screen, once it
     /// was looked for: see [`World::side_place`].
@@ -131,6 +169,7 @@ impl World {
             quick,
             server: None,
             clients: BTreeMap::new(),
+            starts: 0,
             facts: Facts::default(),
             side_place: None,
         }
@@ -150,7 +189,21 @@ impl World {
             .ok_or_else(|| Fault("no server".to_owned()))
     }
 
+    /// Starts the server. Its port is one that was free a moment before:
+    /// another run on this machine may take it in between, so a server
+    /// that ends at once is started again on another port, a few times.
     fn start_server(&self) -> Res<Server> {
+        let mut last = Fault("the server was not started".to_owned());
+        for _ in 0..SERVER_STARTS {
+            match self.start_server_once() {
+                Ok(server) => return Ok(server),
+                Err(fault) => last = fault,
+            }
+        }
+        Err(last)
+    }
+
+    fn start_server_once(&self) -> Res<Server> {
         let data = self.work.join("server");
         std::fs::create_dir_all(&data)?;
         let port = proc::free_udp_port()?;
@@ -266,6 +319,27 @@ impl World {
             )
             .into());
         }
+        // Nor is one whose passkeys and hardware keys are the system's: a
+        // press on "Passkey" would open the system's dialog on the screen
+        // of the person at this machine and wait for their touch.
+        let system = client.state()?.system;
+        if !driven_authenticator(&system) {
+            return Err(format!(
+                "client {name} does not say that its passkeys and hardware keys are kept in memory \
+                 (system.authenticator.driven of app_state is {}): it is not driven",
+                system["authenticator"]["driven"]
+            )
+            .into());
+        }
+        // Nor one that may open a microphone, speakers, a screen or a
+        // camera of the machine.
+        if let Some(open) = machine_devices(&system) {
+            return Err(format!("client {name} {open}: it is not driven").into());
+        }
+        // Its new credentials get secrets of their own, so that two
+        // clients of a run never make the same identity.
+        client.authenticator(&json!({ "action": "next_seed", "seed": key_seed(self.starts) }))?;
+        self.starts = self.starts.wrapping_add(1);
         // Somebody looks at the window that is driven: what a person
         // sees there counts as seen.
         client.attend(true)?;
@@ -282,6 +356,14 @@ impl World {
     ///
     /// When the second start does not end cleanly.
     pub fn open_link(&self, name: &str, link: &str) -> Res<()> {
+        // Without the client that takes the link over, the second start
+        // would be a client of its own, with a window and with the
+        // services of the system: it is not made.
+        if !self.clients.get(name).is_some_and(|client| client.runs()) {
+            return Err(
+                format!("client {name} does not run: no second start hands a link to it").into(),
+            );
+        }
         let mut args = crate::client::arguments(&self.data_dir(name), self.position);
         // The second start opens no window: it only passes the link on.
         args.retain(|arg| arg != "--mcp");
@@ -400,6 +482,62 @@ pub fn snapshot(world: &World, label: &str) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_client_that_says_its_keys_are_in_memory_is_driven() {
+        assert!(driven_authenticator(&json!({
+            "authenticator": { "driven": true, "credentials": [] }
+        })));
+        // A client built before the driven authenticator says nothing,
+        // and one that says anything else is not believed either.
+        assert!(!driven_authenticator(&json!({ "clipboard": null })));
+        assert!(!driven_authenticator(&json!({ "authenticator": null })));
+        assert!(!driven_authenticator(
+            &json!({ "authenticator": { "driven": false } })
+        ));
+        assert!(!driven_authenticator(
+            &json!({ "authenticator": { "driven": "yes" } })
+        ));
+        assert!(!driven_authenticator(&Value::Null));
+    }
+
+    #[test]
+    fn only_a_client_on_virtual_devices_is_driven() {
+        assert_eq!(
+            machine_devices(&json!({
+                "devices": { "audio": "virtual", "video": "synthetic", "capture": null }
+            })),
+            None
+        );
+        for devices in [
+            json!({ "audio": "system", "video": "synthetic" }),
+            json!({ "audio": "speakers", "video": "synthetic" }),
+            json!({ "audio": "virtual", "video": "system" }),
+            json!({ "audio": "virtual", "video": "custom" }),
+            Value::Null,
+        ] {
+            let said = machine_devices(&json!({ "devices": devices })).expect("refused");
+            assert!(said.contains("system.devices"), "{said}");
+        }
+        // A client built before it said anything about its devices.
+        assert!(machine_devices(&json!({ "clipboard": null })).is_some());
+    }
+
+    #[test]
+    fn every_start_of_a_client_gets_seeds_of_its_own() {
+        let seeds: Vec<u8> = (0..31).map(key_seed).collect();
+        for (index, seed) in seeds.iter().enumerate() {
+            // Eight credentials of one start never reach the next start's.
+            assert!(
+                seeds
+                    .iter()
+                    .skip(index + 1)
+                    .all(|other| other.abs_diff(*seed) >= 8)
+            );
+        }
+        assert_eq!(key_seed(0), 1);
+        assert!(seeds.iter().all(|seed| *seed <= 247));
+    }
 
     #[test]
     fn the_first_join_code_is_found_in_what_the_server_wrote() {

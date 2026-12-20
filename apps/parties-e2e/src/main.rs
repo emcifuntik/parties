@@ -23,6 +23,7 @@ mod proc;
 mod report;
 mod scenarios;
 mod screen;
+mod timing;
 mod tree;
 mod world;
 
@@ -144,6 +145,28 @@ fn stamp(seconds: u64) -> String {
     )
 }
 
+/// Makes a folder for this run alone in `reports`: `name`, or `name` with
+/// a number after it when another run took that one in the same second.
+/// The folder is made here, and making it is what takes the name, so two
+/// runs that start together never share one.
+fn own_folder(reports: &Path, name: &str) -> std::io::Result<PathBuf> {
+    let mut number = 1_u32;
+    loop {
+        let dir = if number == 1 {
+            reports.join(name)
+        } else {
+            reports.join(format!("{name}_{number}"))
+        };
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && number < 1000 => {
+                number += 1;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 /// The root of the workspace this program was built in.
 fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -216,16 +239,19 @@ fn run(options: &Options) -> Result<bool, String> {
         }
     }
     let reports = workspace().join("target").join("e2e-reports");
+    std::fs::create_dir_all(&reports).map_err(|error| error.to_string())?;
     let seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
-    let dir = options
-        .report_dir
-        .clone()
-        .unwrap_or_else(|| reports.join(stamp(seconds)));
+    let dir = match &options.report_dir {
+        Some(dir) => {
+            std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+            dir.clone()
+        }
+        None => own_folder(&reports, &stamp(seconds)).map_err(|error| error.to_string())?,
+    };
     std::fs::create_dir_all(dir.join("shots")).map_err(|error| error.to_string())?;
     std::fs::create_dir_all(dir.join("sheets")).map_err(|error| error.to_string())?;
-    std::fs::create_dir_all(&reports).map_err(|error| error.to_string())?;
     // What a run that was cut off left behind.
     for line in proc::sweep(&reports) {
         println!("{line}");
@@ -280,6 +306,9 @@ fn run(options: &Options) -> Result<bool, String> {
             "Took".to_owned(),
             format!("{} s", started.elapsed().as_secs()),
         ),
+        ("Scenario times".to_owned(), timing::scenarios()),
+        ("Time in the clients' tools".to_owned(), timing::tools()),
+        ("Time the runner waited".to_owned(), timing::waits()),
     ];
     let text = world.report.markdown("Parties end-to-end run", &facts);
     std::fs::write(dir.join("report.md"), text).map_err(|error| error.to_string())?;
@@ -287,7 +316,7 @@ fn run(options: &Options) -> Result<bool, String> {
     // clients and server that exist for it alone.
     let _ = std::fs::remove_dir_all(&world.work);
     println!(
-        "\n{} passed, {} failed ({} of them known before), {} skipped, in {} s\nreport: {}",
+        "\n{} passed, {} failed ({} of them assigned already), {} skipped, in {} s\nreport: {}",
         count(Outcome::Pass),
         count(Outcome::Fail),
         entries
@@ -365,6 +394,22 @@ mod tests {
         }
         assert!(parse(&args("--position left")).is_err());
         assert!(DEFAULT_POSITION.0 < -20_000);
+    }
+
+    #[test]
+    fn two_runs_of_the_same_second_get_a_folder_each() {
+        let reports =
+            std::env::temp_dir().join(format!("parties-e2e-folders-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&reports);
+        std::fs::create_dir_all(&reports).unwrap();
+        let first = own_folder(&reports, "2026-12-20_12-00-00").unwrap();
+        let second = own_folder(&reports, "2026-12-20_12-00-00").unwrap();
+        let third = own_folder(&reports, "2026-12-20_12-00-00").unwrap();
+        assert_eq!(first, reports.join("2026-12-20_12-00-00"));
+        assert_eq!(second, reports.join("2026-12-20_12-00-00_2"));
+        assert_eq!(third, reports.join("2026-12-20_12-00-00_3"));
+        assert!(first.is_dir() && second.is_dir() && third.is_dir());
+        std::fs::remove_dir_all(&reports).unwrap();
     }
 
     #[test]

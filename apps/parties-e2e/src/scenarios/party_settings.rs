@@ -3,7 +3,6 @@
 //! log.
 
 use crate::client::{Area, Client, NETWORK, Res, SOON};
-use crate::known;
 use crate::press::{self, truthy};
 use crate::report::Outcome;
 use crate::screen::{self, Screen};
@@ -76,7 +75,6 @@ pub fn party_settings(world: &mut World) -> Res<()> {
         world,
         "the change to the party's settings is animated",
         &opened.motion,
-        Some(known::OTHER_MOTION),
     );
 
     // What the owner may do to a member, before anything of the party
@@ -208,7 +206,7 @@ fn codes(world: &World, a: &Client) -> Res<()> {
         .check("the list of join codes has the new code", true, "");
     if let Some(revoke) = revoke {
         a.click(&revoke)?;
-        if a.wait_id("prompt-accept").is_ok() {
+        if a.shows_shortly("prompt-accept") {
             a.click("prompt-accept")?;
         }
         let status = revoke.replace("-revoke", "-status");
@@ -350,17 +348,12 @@ fn member_menu(world: &World, a: &Client, b: &Client, b_user: u64) -> Res<bool> 
         menu.layout.has("member-menu"),
         menu.layout.text_in("member-menu"),
     );
-    screen::expect_animated(
-        world,
-        "the member menu comes in animated",
-        &menu.motion,
-        Some(known::OTHER_MOTION),
-    );
+    screen::expect_animated(world, "the member menu comes in animated", &menu.motion);
 
     // Server mute.
     if menu.layout.has("member-menu-mute") {
         a.click("member-menu-mute")?;
-        if a.wait_id("prompt-accept").is_ok() {
+        if a.shows_shortly("prompt-accept") {
             a.click("prompt-accept")?;
         }
         let muted = b
@@ -380,7 +373,7 @@ fn member_menu(world: &World, a: &Client, b: &Client, b_user: u64) -> Res<bool> 
         a.click(&more)?;
         a.wait_id("member-menu")?;
         a.click("member-menu-mute")?;
-        if a.wait_id("prompt-accept").is_ok() {
+        if a.shows_shortly("prompt-accept") {
             a.click("prompt-accept")?;
         }
         let unmuted = b
@@ -412,7 +405,7 @@ fn ban(world: &World, a: &Client, b: &Client, b_user: u64) -> Res<()> {
         return Ok(());
     }
     a.click("member-menu-ban")?;
-    let asked = a.wait_id("prompt-accept").is_ok();
+    let asked = a.shows_shortly("prompt-accept");
     world.report.check("a ban asks first", asked, "");
     if asked {
         a.click("prompt-accept")?;
@@ -465,7 +458,7 @@ fn ban(world: &World, a: &Client, b: &Client, b_user: u64) -> Res<()> {
             .find(|id| id.ends_with("-unban"));
         if let Some(unban) = unban {
             a.click(&unban)?;
-            if a.wait_id("prompt-accept").is_ok() {
+            if a.shows_shortly("prompt-accept") {
                 a.click("prompt-accept")?;
             }
             let lifted = a
@@ -510,7 +503,7 @@ fn ban(world: &World, a: &Client, b: &Client, b_user: u64) -> Res<()> {
             let menu = format!("party-menu-{party}");
             if b.click_if_there(&menu)? && b.wait_id("party-menu-forget").is_ok() {
                 b.click("party-menu-forget")?;
-                if b.wait_id("prompt-accept").is_ok() {
+                if b.shows_shortly("prompt-accept") {
                     b.click("prompt-accept")?;
                 }
                 let _ = b.wait_state("the party to be gone", NETWORK, |state| {

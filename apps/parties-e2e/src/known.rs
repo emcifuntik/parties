@@ -1,66 +1,77 @@
-//! The defects that were known before this runner existed.
+//! The failures that are somebody's work already.
 //!
-//! The owner of the project found them by hand in an hour, on
-//! 2026-12-20; the unit tests had seen none of them. A failure that is
-//! one of them carries its label in the report, so that a run tells what
-//! is still broken from what it found anew. A label says nothing about
-//! whether the check passes: every check runs the same either way, and
-//! once a defect is fixed its check simply passes.
+//! While a defect is being worked on, its line here gives the failure a
+//! label in the report, so that a run tells what is new from what is
+//! known. The labels name single controls, fields and steps: anything
+//! else that fails, and anything that was fixed and breaks again, is new.
+//! A label says nothing about whether a check passes: every check runs the
+//! same either way, and once a defect is fixed its line here is removed.
+//!
+//! Nothing is assigned at the moment: the tables are empty, and every
+//! failure of a run is new.
 
-/// A passkey cannot hold a new identity.
-pub const PASSKEY: &str = "known 1: an identity cannot be created in a passkey";
-/// A hardware key cannot hold a new identity.
-pub const HARDWARE_KEY: &str = "known 2: an identity cannot be created on a hardware key";
-/// Names in Cyrillic are drawn with wide gaps between the letters.
-pub const CYRILLIC_GAPS: &str = "known 3: Cyrillic names have wide gaps between letters";
-/// The list of input devices does not show the machine's devices.
-pub const INPUT_DEVICES: &str = "known 4: the input device list does not show real devices";
-/// "Test microphone" does nothing.
-pub const TEST_MICROPHONE: &str = "known 5: Test microphone does nothing";
-/// The output device list and "Test output" do nothing.
-pub const OUTPUT: &str = "known 6: choosing an output does nothing";
-/// The list of cameras does not open.
-pub const CAMERA_LIST: &str = "known 7: the camera list does not open";
-/// The encoder is not named.
-pub const ENCODER: &str = "known 8: the encoder is not shown";
-/// A second press on a list does not close it.
-pub const LIST_SECOND_PRESS: &str = "known 9: a second press on a list does not close it";
-/// The rows of the frame-rate list are cut.
-pub const FPS_ROWS: &str = "known 10: text in the rows of the FPS list is cut";
-/// Switches change without an animation.
-pub const SWITCH_MOTION: &str = "known 11: switches are not animated";
-/// The "+" of the title bar does nothing.
-pub const TITLE_BAR_ADD: &str = "known 12: the + of the title bar does nothing";
-/// The share picker shows no previews.
-pub const SHARE_PREVIEWS: &str = "known 13: the share picker shows no previews";
-/// A music share cannot be started.
-pub const MUSIC_SHARE: &str = "known 14: music cannot be shared";
-/// The members panel shows and hides without an animation.
-pub const MEMBERS_PANEL_MOTION: &str = "known 15: the members panel is not animated";
-/// The own preview of a screen share is choppy.
-pub const OWN_PREVIEW: &str = "known 16: the own preview of a share is choppy";
-/// The controls of a stream that fills the screen vanish without a fade.
-pub const FULLSCREEN_FADE: &str = "known 17: the full-screen stream controls hide without a fade";
-/// The wish that came with 17: a marked place on a stream that fills
-/// the screen where the pointer hides at once, and the controls with it.
-pub const PARKING_SLOT: &str = "known 17: a stream on the whole screen has no cursor parking slot";
-/// Lists, dialogs, menus, notices and view changes come and go without
-/// an animation: the same complaint as 11 and 15, for the rest of the
-/// window ("the whole interface should be alive").
-pub const OTHER_MOTION: &str = "known 11/15: the interface is not animated";
+/// Escape, the keyboard focus, controls that do nothing, the menu of a
+/// member.
+pub const BEHAVIOUR: &str = "assigned: behaviour";
+/// What does not fit at some window sizes.
+pub const LAYOUT: &str = "assigned: layout";
+/// What changes without an animation.
+pub const MOTION: &str = "assigned: motion";
 
-/// The known defect a control that does nothing is, by its id.
+/// The fields of the state for what Escape does not close.
+const ESCAPE_LEAVES_OPEN: [&str; 0] = [];
+
+/// The label of "Escape does not close what `field` of the state holds".
+#[must_use]
+pub fn escape(field: &str) -> Option<&'static str> {
+    ESCAPE_LEAVES_OPEN.contains(&field).then_some(BEHAVIOUR)
+}
+
+/// The controls that are drawn and do nothing, by their ids.
+const DEAD_CONTROLS: [&str; 0] = [];
+
+/// The label of a control that does nothing, by its id.
 #[must_use]
 pub fn dead_control(id: &str) -> Option<&'static str> {
-    match id {
-        "switch-add" => Some(TITLE_BAR_ADD),
-        "voice-test-microphone" => Some(TEST_MICROPHONE),
-        "voice-test-output" | "voice-output-device" => Some(OUTPUT),
-        "voice-input-device" => Some(INPUT_DEVICES),
-        _ if id.contains("music") => Some(MUSIC_SHARE),
-        _ if id.contains("camera") => Some(CAMERA_LIST),
-        _ => None,
-    }
+    DEAD_CONTROLS.contains(&id).then_some(BEHAVIOUR)
+}
+
+/// The labels of the window sizes at which a layout is known not to fit.
+const LAYOUT_SIZES: [&str; 0] = [];
+
+/// The label of what the audit of a layout found at `sizes`, the labels
+/// of the window sizes it was found at: known when every one of them is.
+#[must_use]
+pub fn layout(sizes: &[String]) -> Option<&'static str> {
+    let known = |size: &String| LAYOUT_SIZES.contains(&size.as_str());
+    (!sizes.is_empty() && sizes.iter().all(known)).then_some(LAYOUT)
+}
+
+/// The steps that say "animated" about what the product changes at once,
+/// by the parts of their text that must all be in it.
+const MOTION_GAPS: [&[&str]; 0] = [];
+
+/// The label of a step about motion that fails.
+#[must_use]
+pub fn motion(step: &str) -> Option<&'static str> {
+    MOTION_GAPS
+        .iter()
+        .any(|gap| gap.iter().all(|part| step.contains(part)))
+        .then_some(MOTION)
+}
+
+/// The steps of the scenarios that are known to fail, by a part of their
+/// text.
+const BEHAVIOUR_STEPS: [&str; 0] = [];
+
+/// The label of a step that fails and names none itself.
+#[must_use]
+pub fn step(step: &str) -> Option<&'static str> {
+    BEHAVIOUR_STEPS
+        .iter()
+        .any(|named| step.contains(named))
+        .then_some(BEHAVIOUR)
+        .or_else(|| motion(step))
 }
 
 #[cfg(test)]
@@ -68,11 +79,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_dead_control_is_matched_to_what_was_reported() {
-        assert_eq!(dead_control("switch-add"), Some(TITLE_BAR_ADD));
-        assert_eq!(dead_control("voice-test-microphone"), Some(TEST_MICROPHONE));
-        assert_eq!(dead_control("share-tab-music"), Some(MUSIC_SHARE));
-        assert_eq!(dead_control("video-camera"), Some(CAMERA_LIST));
+    fn what_was_fixed_is_new_when_it_breaks_again() {
+        assert_eq!(escape("prompt"), None);
         assert_eq!(dead_control("composer-emoji"), None);
+        assert_eq!(
+            motion("Party settings / roles: #role-perm-speak moves when toggled"),
+            None
+        );
+        assert_eq!(step("Escape closes the camera menu"), None);
+        assert_eq!(
+            step("the change from the chat to the room is animated"),
+            None
+        );
+        assert_eq!(layout(&["minimum".to_owned()]), None);
+        assert_eq!(layout(&[]), None);
     }
 }

@@ -9,7 +9,8 @@
 //! That is little enough to write out: one connection per call, HTTP/1.1
 //! with `Connection: close`, and nothing kept between calls but the id of
 //! the session. No TLS, no redirects, no pooling: the other end is a
-//! process this program started on the same machine.
+//! process this program started on the same machine. A connection the
+//! system has no port for at the moment is tried again ([`connect`]).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -239,8 +240,7 @@ impl Mcp {
     /// the session the server named.
     fn post(&self, message: &Value) -> Result<(Option<Value>, Option<String>), McpError> {
         let body = message.to_string();
-        let mut stream =
-            TcpStream::connect_timeout(&self.discovery.address, Duration::from_secs(5))?;
+        let mut stream = connect(&self.discovery.address)?;
         stream.set_read_timeout(Some(CALL_TIMEOUT))?;
         stream.set_write_timeout(Some(Duration::from_secs(10)))?;
         let mut request = format!(
@@ -285,6 +285,39 @@ impl Mcp {
             )
         };
         Ok((answer, response.header("mcp-session-id").map(str::to_owned)))
+    }
+}
+
+/// How often a connection is tried again when the system has no port
+/// for it, and how long after the last try.
+const CONNECT_TRIES: u32 = 100;
+const CONNECT_AGAIN_AFTER: Duration = Duration::from_millis(100);
+
+/// Whether a connection failed because the system had no port to make it
+/// from. Every call is a connection of its own, and a port that was used
+/// stays taken for a while after: several runs at once, each with tens
+/// of calls a second, can use up the ports of the machine for a moment.
+fn no_port(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::AddrInUse | std::io::ErrorKind::AddrNotAvailable
+    )
+}
+
+/// A connection to the endpoint. When the system has no port for it at
+/// the moment, it is tried again for a while: nothing was sent yet, so
+/// trying again repeats nothing.
+fn connect(address: &SocketAddr) -> std::io::Result<TcpStream> {
+    let mut tries = 0;
+    loop {
+        match TcpStream::connect_timeout(address, Duration::from_secs(5)) {
+            Err(error) if no_port(&error) && tries < CONNECT_TRIES => {
+                tries += 1;
+                crate::timing::waited("a port to call a client from", CONNECT_AGAIN_AFTER);
+                std::thread::sleep(CONNECT_AGAIN_AFTER);
+            }
+            other => return other,
+        }
     }
 }
 
@@ -438,6 +471,16 @@ mod tests {
     use std::io::Cursor;
 
     use super::*;
+
+    #[test]
+    fn only_a_missing_port_is_tried_again() {
+        use std::io::{Error, ErrorKind};
+        assert!(no_port(&Error::from(ErrorKind::AddrInUse)));
+        assert!(no_port(&Error::from(ErrorKind::AddrNotAvailable)));
+        // A client that is gone, or does not answer, is not asked again.
+        assert!(!no_port(&Error::from(ErrorKind::ConnectionRefused)));
+        assert!(!no_port(&Error::from(ErrorKind::TimedOut)));
+    }
 
     #[test]
     fn a_discovery_file_names_a_loopback_endpoint() {

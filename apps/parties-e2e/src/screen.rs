@@ -18,12 +18,12 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use crate::audit::{self, Finding, Rule};
+use crate::audit::{self, Finding};
 use crate::client::{Area, Client, Res, State};
 use crate::known;
-use crate::motion::{Motion, Verdict};
+use crate::motion::{self, Look, Motion, Verdict};
 use crate::press::{self, Pressed, truthy};
 use crate::report::Outcome;
 use crate::tree::{Layout, Node, Rect};
@@ -53,8 +53,9 @@ pub type Enter<'a> = &'a dyn Fn(&Client) -> Res<()>;
 pub type Seen = (Finding, Vec<String>, Option<PathBuf>);
 
 /// What no audit presses: it closes or hides the window, leaves the
-/// screen for good, removes something a later scenario needs, or asks
-/// the system for a key.
+/// screen for good, removes something a later scenario needs, or makes
+/// a key (the key scenarios press those by name, with the authenticator
+/// of the driven client scripted for each).
 const NEVER: [&str; 16] = [
     "window-close",
     "window-minimise",
@@ -87,13 +88,14 @@ const PANELS: [&str; 1] = ["chat.drawer"];
 const MAX_CONTROLS: usize = 70;
 
 /// The fields of the state that say something lies over the screen.
-const OVERLAYS: [&str; 17] = [
+const OVERLAYS: [&str; 19] = [
     "hotkeys.capturing",
     "join",
     "trust",
     "prompt",
     "key_dialog",
     "share",
+    "music_menu",
     "camera_menu",
     "channel_menu",
     "home_menu",
@@ -105,6 +107,7 @@ const OVERLAYS: [&str; 17] = [
     "renaming",
     "chat.menu",
     "chat.drawer",
+    "emoji_picker",
 ];
 
 /// The fields of the state that say which screen is shown.
@@ -182,22 +185,6 @@ fn maximise(world: &mut World, client: &Client) -> Res<bool> {
     Ok(client.main_window()?["maximized"] == true)
 }
 
-/// The known defect a finding is, when it is one.
-fn known_finding(finding: &Finding) -> Option<&'static str> {
-    match finding.rule {
-        Rule::TextSpaced if !finding.element.is_ascii() => Some(known::CYRILLIC_GAPS),
-        Rule::TextCut | Rule::TextOverflow
-            if finding
-                .owner
-                .as_deref()
-                .is_some_and(|owner| owner.starts_with("list-option") || owner == "list-popup") =>
-        {
-            Some(known::FPS_ROWS)
-        }
-        _ => None,
-    }
-}
-
 /// Reports what the audit of a layout found, one step per rule.
 pub fn report_findings(world: &World, step: &str, seen: &[Seen], shots: &[PathBuf]) {
     if seen.is_empty() {
@@ -207,7 +194,7 @@ pub fn report_findings(world: &World, step: &str, seen: &[Seen], shots: &[PathBu
     let mut by_rule: BTreeMap<(&'static str, Option<&'static str>), Vec<&Seen>> = BTreeMap::new();
     for entry in seen {
         by_rule
-            .entry((entry.0.rule.name(), known_finding(&entry.0)))
+            .entry((entry.0.rule.name(), known::layout(&entry.1)))
             .or_default()
             .push(entry);
     }
@@ -431,11 +418,11 @@ enum Kind {
     Lookalike,
 }
 
-/// Whether `node` holds the track and the knob of a switch: a pill about
-/// twice as wide as high with one square in it.
-fn is_switch(layout: &Layout, node: &Node) -> bool {
+/// The track of the switch `node` holds: a pill about twice as wide as
+/// high with one square in it, the knob.
+fn switch_track<'a>(layout: &'a Layout, node: &'a Node) -> Option<&'a Node> {
     let scale = layout.scale;
-    layout.descendants(node).any(|track| {
+    layout.descendants(node).find(|track| {
         let (width, height) = (track.rect.w / scale, track.rect.h / scale);
         (14.0..=30.0).contains(&height) && (1.5..=2.3).contains(&(width / height)) && {
             let knobs: Vec<&Node> = layout.children(track).collect();
@@ -445,6 +432,31 @@ fn is_switch(layout: &Layout, node: &Node) -> bool {
                 && knobs[0].rect.h >= track.rect.h * 0.55
         }
     })
+}
+
+/// Whether `node` holds the track and the knob of a switch.
+fn is_switch(layout: &Layout, node: &Node) -> bool {
+    switch_track(layout, node).is_some()
+}
+
+/// What came over `rect` between two layouts: the first element with an
+/// id that `before` did not have, that is no part of the element `own`
+/// and that covers a third of `rect` or more. A switch under a bar that
+/// its own press brought in is not seen moving, whatever it does.
+fn came_over(before: &Layout, after: &Layout, rect: &Rect, own: &str) -> Option<String> {
+    let own_node = after.by_id(own)?;
+    let mine: Vec<usize> = std::iter::once(own_node)
+        .chain(after.ancestors(own_node))
+        .chain(after.descendants(own_node))
+        .map(|node| node.index)
+        .collect();
+    after
+        .nodes
+        .iter()
+        .filter(|node| !mine.contains(&node.index))
+        .filter(|node| node.id.as_deref().is_some_and(|id| !before.has(id)))
+        .find(|node| after.visible_part(node).intersection(rect).area() >= rect.area() / 3.0)
+        .map(Node::label)
 }
 
 /// Whether `node` shows the present choice: a press on it rightly
@@ -519,7 +531,7 @@ pub fn beside(layout: &Layout) -> (f32, f32) {
 
 /// The buttons that close a dialog, for one that neither Escape nor a
 /// press beside it closes.
-const WAYS_OUT: [&str; 9] = [
+const WAYS_OUT: [&str; 10] = [
     "prompt-cancel",
     "prompt-close",
     "join-cancel",
@@ -528,6 +540,7 @@ const WAYS_OUT: [&str; 9] = [
     "key-dialog-cancel",
     "crop-cancel",
     "share-cancel",
+    "music-cancel",
     "composer-mode-cancel",
 ];
 
@@ -590,13 +603,18 @@ fn restore(client: &Client, baseline: &State, enter: Enter<'_>) -> Res<()> {
 }
 
 /// Reports whether a change was animated.
-pub fn expect_animated(
-    world: &World,
-    step: &str,
-    motion: &Motion,
-    known: Option<&'static str>,
-) -> bool {
+pub fn expect_animated(world: &World, step: &str, motion: &Motion) -> bool {
     let animated = motion.verdict() == Verdict::Animated;
+    if !animated && let Some(unseen) = motion.unseen() {
+        world.report.add(
+            step,
+            Outcome::Skip,
+            unseen,
+            None,
+            std::slice::from_ref(&motion.sheet),
+        );
+        return false;
+    }
     world.report.check_known(
         step,
         animated,
@@ -605,8 +623,78 @@ pub fn expect_animated(
         } else {
             format!("not animated: {}", motion.summary())
         },
-        known,
+        known::motion(step),
         std::slice::from_ref(&motion.sheet),
+    )
+}
+
+/// Looks at the window of `client` until the element `id` has come
+/// (`comes`) or gone and the toolkit's animations are over, or `limit`
+/// has passed: what [`motion::watched`] judges. For a window that shows
+/// a live picture, of which a recording keeps no frames.
+///
+/// # Errors
+///
+/// When the client does not answer.
+pub fn watch(client: &Client, id: &str, comes: bool, limit: Duration) -> Res<Vec<Look>> {
+    let started = Instant::now();
+    let mut looks = Vec::new();
+    let mut changed: Option<Instant> = None;
+    loop {
+        let rest = client.rest()?;
+        let there = client.layout()?.has(id);
+        looks.push(Look {
+            at_ms: started.elapsed().as_secs_f64() * 1000.0,
+            animating: rest.animating,
+            there,
+        });
+        if there == comes {
+            let since = changed.get_or_insert_with(Instant::now).elapsed();
+            if (!rest.animating && since >= Duration::from_millis(60))
+                || since >= Duration::from_secs(1)
+            {
+                break;
+            }
+        }
+        if started.elapsed() >= limit {
+            break;
+        }
+    }
+    Ok(looks)
+}
+
+/// Reports whether what [`watch`] looked at came or went animated.
+pub fn expect_watched(world: &World, step: &str, looks: &[Look], comes: bool) -> bool {
+    let (verdict, ran) = motion::watched(looks, comes);
+    let said = match verdict {
+        Verdict::Animated => format!(
+            "an animation of the toolkit ran for {ran:.0} ms around the change; the element {} {:.0} ms after \
+             the first look ({} looks)",
+            if comes { "was there" } else { "was gone" },
+            looks
+                .iter()
+                .find(|look| look.there == comes)
+                .map_or(0.0, |look| look.at_ms),
+            looks.len()
+        ),
+        Verdict::JumpCut => format!(
+            "not animated: it {} with no animation of the toolkit around it (the longest ran {ran:.0} ms; {} \
+             looks)",
+            if comes { "was there" } else { "was gone" },
+            looks.len()
+        ),
+        Verdict::Still => format!(
+            "not animated: it never {} in {} looks",
+            if comes { "came" } else { "went" },
+            looks.len()
+        ),
+    };
+    world.report.check_known(
+        step,
+        verdict == Verdict::Animated,
+        said,
+        known::motion(step),
+        &[],
     )
 }
 
@@ -791,7 +879,7 @@ fn lists_at_smallest(
                 } else {
                     problems.join("; ")
                 },
-                Some(known::FPS_ROWS),
+                None,
                 &shot.into_iter().collect::<Vec<_>>(),
             );
             client.escape()?;
@@ -838,16 +926,17 @@ fn list_problems(layout: &Layout) -> (Vec<String>, Vec<String>) {
 
 /// A switch: it changes, it moves while it does, and a second press puts
 /// it back.
+///
+/// What is recorded is the switch itself, its track and a little around
+/// it, not the row it is in: a row also holds what a press changes at
+/// once (a "Changed" mark, a line that says what the switch does now),
+/// and a bar that the press brings in may come over it.
 fn switch(world: &World, client: &Client, step: &str, id: &str) -> Res<()> {
     let name = format!("switch-{id}");
-    let area = Area::Element {
-        id: id.to_owned(),
-        margin: 6.0,
-    };
-    let was_on = client
-        .layout()?
-        .by_id(id)
-        .is_some_and(|node| node.has_class("on"));
+    client.reach(id)?;
+    let before = client.layout()?;
+    let (track, area) = switch_area(&before, id);
+    let was_on = before.by_id(id).is_some_and(|node| node.has_class("on"));
     let first = press::press(client, id, &name, &area)?;
     let now_on = first
         .layout
@@ -864,12 +953,12 @@ fn switch(world: &World, client: &Client, step: &str, id: &str) -> Res<()> {
     if !first.did_something() {
         return Ok(());
     }
-    expect_animated(
-        world,
-        &format!("{step} moves when toggled"),
-        &first.motion,
-        Some(known::SWITCH_MOTION),
-    );
+    // Something the press brought in lies over the switch: the way back
+    // is judged instead, on which that something leaves.
+    let covered = track.and_then(|seen| came_over(&before, &first.layout, &seen, id));
+    if covered.is_none() {
+        expect_animated(world, &format!("{step} moves when toggled"), &first.motion);
+    }
     let second = press::press(client, id, &format!("{name}-back"), &area)?;
     let back_on = second
         .layout
@@ -881,7 +970,69 @@ fn switch(world: &World, client: &Client, step: &str, id: &str) -> Res<()> {
         second.effect(),
     );
     discard(&second.motion);
+    let (Some(over), Some(seen)) = (covered, track) else {
+        return Ok(());
+    };
+    // The switch was under what its press brought in. Once more from
+    // further up its list, where that may not reach.
+    let (x, y) = seen.center();
+    client.wheel(x, y, seen.h * 6.0)?;
+    let moved = client.layout()?;
+    let (track, area) = switch_area(&moved, id);
+    let again = press::press(client, id, &format!("{name}-higher"), &area)?;
+    match track.and_then(|seen| came_over(&moved, &again.layout, &seen, id)) {
+        None if track.is_some_and(|now| (now.y - seen.y).abs() > 1.0) => {
+            let _ = std::fs::remove_file(&first.motion.sheet);
+            expect_animated(
+                world,
+                &format!("{step} moves when toggled"),
+                &again.motion,
+            );
+        }
+        _ => world.report.add(
+            &format!("{step} moves when toggled"),
+            Outcome::Skip,
+            format!(
+                "{over} comes over the switch when it is pressed, also with its list scrolled as far as it \
+                 goes: the switch is not seen while it changes"
+            ),
+            None,
+            &[first.motion.sheet.clone(), again.motion.sheet.clone()],
+        ),
+    }
+    let back = press::press(client, id, &format!("{name}-higher-back"), &area)?;
+    discard(&back.motion);
     Ok(())
+}
+
+/// The part of the window a switch is recorded in: its track with a
+/// little around it, and the track itself as far as it is seen. A
+/// control without a track is recorded whole.
+fn switch_area(layout: &Layout, id: &str) -> (Option<Rect>, Area) {
+    let track = layout
+        .by_id(id)
+        .and_then(|row| switch_track(layout, row))
+        .map(|track| layout.visible_part(track))
+        .filter(|seen| seen.area() > 0.0);
+    let area = match track {
+        Some(seen) => {
+            let margin = 4.0 * layout.scale;
+            Area::Rect(
+                Rect::new(
+                    seen.x - margin,
+                    seen.y - margin,
+                    seen.w + 2.0 * margin,
+                    seen.h + 2.0 * margin,
+                )
+                .intersection(&layout.window()),
+            )
+        }
+        None => Area::Element {
+            id: id.to_owned(),
+            margin: 6.0,
+        },
+    };
+    (track, area)
 }
 
 /// A button: it does something, and what it opens is looked at. Says
@@ -930,7 +1081,6 @@ fn button(
             world,
             &format!("{step}: what it opens ({field}) comes in animated"),
             &pressed.motion,
-            Some(known::OTHER_MOTION),
         );
         let mut seen: Vec<Seen> = overlay_findings(&pressed.layout, screen)
             .into_iter()
@@ -974,17 +1124,29 @@ fn button(
             world,
             &format!("{step}: the change of view is animated"),
             &pressed.motion,
-            Some(known::OTHER_MOTION),
         );
         return Ok(false);
     }
     if pressed.changed.iter().any(|field| field == "toasts") {
-        expect_animated(
-            world,
-            &format!("{step}: its notice comes in animated"),
-            &pressed.motion,
-            Some(known::OTHER_MOTION),
-        );
+        let notice = format!("{step}: its notice comes in animated");
+        // The recording is of the whole window: what the press changed
+        // at once is in it beside the notice.
+        if pressed.motion.mixed() {
+            world.report.add(
+                &notice,
+                Outcome::Skip,
+                format!(
+                    "the recording of the whole window holds an animation and one frame that carries most of \
+                     the change: what was pressed changed at once beside the notice, and which of the two \
+                     jumped is not told by it ({})",
+                    pressed.motion.summary()
+                ),
+                None,
+                std::slice::from_ref(&pressed.motion.sheet),
+            );
+        } else {
+            expect_animated(world, &notice, &pressed.motion);
+        }
         return Ok(false);
     }
     discard(&pressed.motion);
@@ -1003,7 +1165,7 @@ fn closes(
 ) -> Res<()> {
     let (state, mut motion) = press::key_recorded(client, "Escape", &format!("{name}-escape"))?;
     let mut closed = !truthy(state.at(field));
-    world.report.check(
+    world.report.check_known(
         &format!("{step}: Escape closes what it opens ({field})"),
         closed,
         if closed {
@@ -1011,6 +1173,8 @@ fn closes(
         } else {
             format!("{field} is still open")
         },
+        known::escape(field),
+        &[],
     );
     if !closed && PANELS.contains(&field) {
         discard(&motion);
@@ -1057,7 +1221,6 @@ fn closes(
             world,
             &format!("{step}: what it opens ({field}) goes out animated"),
             &motion,
-            Some(known::OTHER_MOTION),
         );
     } else {
         discard(&motion);
@@ -1143,7 +1306,6 @@ fn list(world: &World, client: &Client, step: &str, id: &str, opened: &Pressed) 
         world,
         &format!("{step}: its list opens animated"),
         &opened.motion,
-        Some(known::OTHER_MOTION),
     );
     let layout = &opened.layout;
     let rows = list_rows(layout);
@@ -1157,7 +1319,7 @@ fn list(world: &World, client: &Client, step: &str, id: &str, opened: &Pressed) 
         } else {
             problems.join("; ")
         },
-        Some(known::FPS_ROWS),
+        None,
         &shot.into_iter().collect::<Vec<_>>(),
     );
 
@@ -1172,7 +1334,7 @@ fn list(world: &World, client: &Client, step: &str, id: &str, opened: &Pressed) 
         } else {
             "the list is still open".to_owned()
         },
-        Some(known::LIST_SECOND_PRESS),
+        None,
         std::slice::from_ref(&again.motion.sheet),
     );
     if closed {
@@ -1180,7 +1342,6 @@ fn list(world: &World, client: &Client, step: &str, id: &str, opened: &Pressed) 
             world,
             &format!("{step}: its list closes animated"),
             &again.motion,
-            Some(known::OTHER_MOTION),
         );
         client.click(id)?;
     }

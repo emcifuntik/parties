@@ -21,8 +21,8 @@ pub struct Entry {
     pub step: String,
     pub outcome: Outcome,
     pub detail: String,
-    /// The defect this failure is, when it is one that was known before
-    /// the run ([`crate::known`]).
+    /// Whose work this failure is already, when it is somebody's
+    /// ([`crate::known`]).
     pub known: Option<&'static str>,
     /// Screenshots and contact sheets, relative to the report directory.
     pub artifacts: Vec<PathBuf>,
@@ -80,7 +80,7 @@ impl Report {
             outcome,
             detail: detail.into(),
             known: if outcome == Outcome::Fail {
-                known
+                known.or_else(|| crate::known::step(step))
             } else {
                 None
             },
@@ -184,8 +184,8 @@ impl Report {
         if !failures.is_empty() {
             out.push_str("## Failures\n\n");
             for (heading, wanted) in [
-                ("Not known before this run", false),
-                ("Known defects", true),
+                ("Product, new", false),
+                ("Product, known and assigned", true),
             ] {
                 let rows: Vec<&&Entry> = failures
                     .iter()
@@ -195,7 +195,7 @@ impl Report {
                     continue;
                 }
                 let _ = writeln!(out, "### {heading}\n");
-                out.push_str("| Scenario | Step | What was seen | Known as | Files |\n|---|---|---|---|---|\n");
+                out.push_str("| Scenario | Step | What was seen | Assigned to | Files |\n|---|---|---|---|---|\n");
                 for entry in rows {
                     out.push_str(&row(entry, true));
                 }
@@ -207,7 +207,7 @@ impl Report {
             .filter(|entry| entry.outcome == Outcome::Skip)
             .collect();
         if !skipped.is_empty() {
-            out.push_str("## Skipped\n\n| Scenario | Step | Why |\n|---|---|---|\n");
+            out.push_str("## Not testable here\n\n| Scenario | Step | Why |\n|---|---|---|\n");
             for entry in skipped {
                 let _ = writeln!(
                     out,
@@ -300,8 +300,8 @@ mod tests {
         assert_eq!(report.failures(), 2);
         let text = report.markdown("Run", &[("Server".to_owned(), "127.0.0.1:1".to_owned())]);
         assert!(text.contains("- Steps: 1 passed, 2 failed, 1 skipped"));
-        let unknown = text.find("### Not known before this run").unwrap();
-        let known = text.find("### Known defects").unwrap();
+        let unknown = text.find("### Product, new").unwrap();
+        let known = text.find("### Product, known and assigned").unwrap();
         assert!(unknown < known);
         assert!(text.contains("| first run | a passkey makes an identity | a dialog said \\| no | #1 | [a.png](shots/a.png) |"));
         assert!(text.contains("| home | maximised | no second monitor |"));

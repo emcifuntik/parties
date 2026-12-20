@@ -8,7 +8,7 @@
 //! touched.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -66,6 +66,9 @@ pub type Res<T> = Result<T, Fault>;
 pub const START_TIMEOUT: Duration = Duration::from_secs(40);
 /// How long something that should happen at once is waited for.
 pub const SOON: Duration = Duration::from_secs(4);
+/// How long what a press shows at once may take to show: a frame and
+/// the animation it comes in with.
+pub const SHORTLY: Duration = Duration::from_secs(1);
 /// How long something that takes a round trip to the server is waited
 /// for.
 pub const NETWORK: Duration = Duration::from_secs(12);
@@ -111,6 +114,12 @@ pub struct Client {
     counter: AtomicU32,
     /// The size of the window and its scale, as the last layout said.
     bounds: Mutex<Option<(f32, f32, f32)>>,
+    /// The last wait for the window to come to rest ran out: something in
+    /// it moves by itself (a camera preview, a stream, a level meter).
+    restless: AtomicBool,
+    /// The count of the frames the window had drawn when the recording
+    /// that runs began.
+    drawn_at_record: Mutex<Option<u64>>,
     /// Where the window was started, and belongs between the steps: its
     /// top left corner in physical pixels of the screen.
     pub home: (i32, i32),
@@ -189,6 +198,81 @@ pub fn arguments(data_dir: &Path, position: (i32, i32)) -> Vec<String> {
     args
 }
 
+/// How long a window that moves by itself gets to finish what a step set
+/// off: the longest animation of the client is 320 ms.
+pub const RESTLESS_WAIT: Duration = Duration::from_millis(420);
+
+/// How often a window is asked whether it is at rest.
+const REST_POLL: Duration = Duration::from_millis(12);
+
+/// What a window says about its rest (`window` of `app_state`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rest {
+    /// Nothing to draw and no animation running.
+    pub idle: bool,
+    /// It has something to draw.
+    pub needs_redraw: bool,
+    /// An animation or a transition runs.
+    pub animating: bool,
+    /// The frames it drew so far.
+    pub frames: u64,
+}
+
+impl Rest {
+    fn from_json(window: &Value) -> Self {
+        Self {
+            idle: window["idle"].as_bool().unwrap_or(true),
+            needs_redraw: window["needs_redraw"].as_bool().unwrap_or(false),
+            animating: window["animating"].as_bool().unwrap_or(false),
+            frames: window["frames"].as_u64().unwrap_or(0),
+        }
+    }
+}
+
+/// Whether a wait of `limit` for the window to come to rest ran out
+/// rather than ended: it took nine tenths of the limit or more.
+#[must_use]
+pub fn ran_out(took: Duration, limit: Duration) -> bool {
+    took.as_secs_f64() >= limit.as_secs_f64() * 0.9
+}
+
+/// Whether a chord copies, cuts or pastes in a field of text. The
+/// toolkit does that with the clipboard of the system, which is not the
+/// test's: text is pasted with [`Client::paste`], which names it, and
+/// what the client copies is read from its state.
+#[must_use]
+pub fn touches_the_clipboard(key: &str, modifiers: &[&str]) -> bool {
+    let held = |name: &str| {
+        modifiers
+            .iter()
+            .any(|modifier| modifier.eq_ignore_ascii_case(name))
+    };
+    let command = held("ctrl") || held("control") || held("cmd") || held("meta");
+    let key = key.to_ascii_lowercase();
+    (command && matches!(key.as_str(), "c" | "x" | "v"))
+        || (key == "insert" && (held("shift") || command))
+        || (key == "delete" && held("shift"))
+}
+
+/// The number in a file name `NNN-<client>-<what>.png`, for `client`.
+fn number_of(file: &str, client: &str) -> Option<u32> {
+    let (number, rest) = file.split_once('-')?;
+    rest.starts_with(&format!("{client}-"))
+        .then(|| number.parse().ok())
+        .flatten()
+}
+
+/// The highest number a picture of `client` has in `folder`; 0 for none.
+fn last_number(folder: &Path, client: &str) -> u32 {
+    std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| number_of(&entry.file_name().to_string_lossy(), client))
+        .max()
+        .unwrap_or(0)
+}
+
 fn file_name(text: &str) -> String {
     let name: String = text
         .chars()
@@ -255,8 +339,18 @@ impl Client {
             mcp: Mutex::new(mcp),
             shots: start.shots.to_path_buf(),
             sheets: start.sheets.to_path_buf(),
-            counter: AtomicU32::new(1),
+            // A client that is started again goes on counting where the
+            // one before it stopped: its pictures have the same names.
+            counter: AtomicU32::new(
+                1 + [start.shots, start.sheets]
+                    .iter()
+                    .map(|folder| last_number(folder, start.name))
+                    .max()
+                    .unwrap_or(0),
+            ),
             bounds: Mutex::new(None),
+            restless: AtomicBool::new(false),
+            drawn_at_record: Mutex::new(None),
             home: start.position,
         };
         client.wait_layout("the window is laid out", START_TIMEOUT, |layout| {
@@ -276,10 +370,20 @@ impl Client {
     ///
     /// What the tool or the connection failed with.
     pub fn call(&self, tool: &str, arguments: Value) -> Result<Answer, McpError> {
-        self.mcp
+        // What is done to a window is told apart by what it is: a press
+        // answers at once, a wait for the window to rest does not.
+        let named = match arguments.get("action").and_then(Value::as_str) {
+            Some(action) => format!("{tool}/{action}"),
+            None => tool.to_owned(),
+        };
+        let asked = Instant::now();
+        let answer = self
+            .mcp
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .call(tool, arguments)
+            .call(tool, arguments);
+        crate::timing::called(&named, asked.elapsed());
+        answer
     }
 
     fn call_json(&self, tool: &str, arguments: Value) -> Res<Value> {
@@ -328,12 +432,71 @@ impl Client {
     }
 
     /// Waits until the window has nothing left to draw, or `limit` is
-    /// over: a page that animates by itself never comes to rest.
+    /// over: a window that shows a live picture never comes to rest.
+    ///
+    /// Such a window would cost the whole limit at every step, which made
+    /// a page with a camera preview take thirteen seconds a step. So once
+    /// a wait ran out, the next ones give the window only
+    /// [`RESTLESS_WAIT`], the length of the longest animation and a
+    /// little more, until one of them finds the window at rest again.
+    ///
+    /// The window is asked again and again whether it is at rest
+    /// (`window.idle` of `app_state`), and is at rest when it says so
+    /// twice in a row. The toolkit's own wait (`lurq_wait`) is not used
+    /// for this: it answers five seconds after the limit it is given when
+    /// the window does not come to rest.
     pub fn settle_within(&self, limit: Duration) {
-        let _ = self.call(
-            "lurq_wait",
-            json!({ "timeout_ms": limit.as_millis() as u64 }),
+        let limit = if self.restless.load(Ordering::Relaxed) {
+            limit.min(RESTLESS_WAIT)
+        } else {
+            limit
+        };
+        let began = Instant::now();
+        let mut calm = 0;
+        while began.elapsed() < limit {
+            match self.rest() {
+                Ok(rest) if rest.idle => calm += 1,
+                Ok(_) => calm = 0,
+                Err(_) => break,
+            }
+            if calm >= 2 {
+                break;
+            }
+            std::thread::sleep(REST_POLL);
+        }
+        let ran_out = ran_out(began.elapsed(), limit);
+        crate::timing::waited(
+            if ran_out {
+                "a window that did not come to rest"
+            } else {
+                "a window to come to rest"
+            },
+            began.elapsed(),
         );
+        self.restless.store(ran_out, Ordering::Relaxed);
+    }
+
+    /// What the window says about its rest, and how many frames it drew.
+    ///
+    /// # Errors
+    ///
+    /// When the client does not answer.
+    pub fn rest(&self) -> Res<Rest> {
+        let answer = self.call_json("app_state", json!({ "fields": [] }))?;
+        Ok(Rest::from_json(&answer["window"]))
+    }
+
+    /// How many frames a second the window draws, measured over `over`.
+    ///
+    /// # Errors
+    ///
+    /// When the client does not answer.
+    pub fn frame_rate(&self, over: Duration) -> Res<f64> {
+        let first = self.rest()?;
+        let began = Instant::now();
+        std::thread::sleep(over);
+        let last = self.rest()?;
+        Ok(last.frames.saturating_sub(first.frames) as f64 / began.elapsed().as_secs_f64())
     }
 
     pub fn settle(&self) {
@@ -385,6 +548,7 @@ impl Client {
                 return Ok(state);
             }
             if Instant::now() >= deadline {
+                crate::timing::waited(&format!("in vain for {what}"), timeout);
                 return Err(
                     format!("[{}] waited {timeout:?} in vain for: {what}", self.name).into(),
                 );
@@ -406,6 +570,7 @@ impl Client {
                 return Ok(layout);
             }
             if Instant::now() >= deadline {
+                crate::timing::waited(&format!("in vain for {what}"), timeout);
                 return Err(
                     format!("[{}] waited {timeout:?} in vain for: {what}", self.name).into(),
                 );
@@ -417,6 +582,16 @@ impl Client {
     /// Waits for the element with `id` to be in the window.
     pub fn wait_id(&self, id: &str) -> Res<Layout> {
         self.wait_layout(&format!("#{id} to appear"), SOON, |layout| layout.has(id))
+    }
+
+    /// Whether the element with `id` comes within a second: for what a
+    /// press shows at once or not at all, such as a question before
+    /// something is removed.
+    pub fn shows_shortly(&self, id: &str) -> bool {
+        self.wait_layout(&format!("#{id} to appear"), SHORTLY, |layout| {
+            layout.has(id)
+        })
+        .is_ok()
     }
 
     pub fn wait_gone(&self, id: &str) -> Res<Layout> {
@@ -436,7 +611,7 @@ impl Client {
         let seen = layout.visible_part(node);
         let (x, y) = node.rect.center();
         if seen.contains(x, y) {
-            return Ok(node.clone());
+            return self.clear_of_edges(id, node.clone());
         }
         // Out of view in something that scrolls: bring it in.
         let found = self.call("lurq_find_by_id", json!({ "id": id }))?;
@@ -467,6 +642,42 @@ impl Client {
         // Press the part that is seen.
         if !seen.contains(node.rect.center().0, node.rect.center().1) {
             node.rect = seen;
+        }
+        self.clear_of_edges(id, node)
+    }
+
+    /// An element whose middle is on an edge of the window cannot be
+    /// pressed there ([`EDGE`]): what scrolls under it is moved a little,
+    /// one way and then the other, until its middle is clear. Answers
+    /// with the element as it was when nothing moves it.
+    fn clear_of_edges(&self, id: &str, node: Node) -> Res<Node> {
+        let (x, y) = node.rect.center();
+        if self.off_the_edges(x, y).is_ok() {
+            return Ok(node);
+        }
+        let layout = self.layout()?;
+        let at = (
+            x.clamp(40.0, (layout.width - 40.0).max(40.0)),
+            layout.height / 2.0,
+        );
+        for delta in [-160.0, 320.0] {
+            self.wheel(at.0, at.1, delta)?;
+            let layout = self.layout()?;
+            let Some(moved) = layout.by_id(id) else {
+                continue;
+            };
+            let seen = layout.visible_part(moved);
+            let mut moved = moved.clone();
+            if !seen.contains(moved.rect.center().0, moved.rect.center().1) {
+                if seen.area() < 4.0 {
+                    continue;
+                }
+                moved.rect = seen;
+            }
+            let (x, y) = moved.rect.center();
+            if self.off_the_edges(x, y).is_ok() {
+                return Ok(moved);
+            }
         }
         Ok(node)
     }
@@ -539,7 +750,19 @@ impl Client {
     }
 
     /// Presses a key, with modifiers held ("ctrl", "shift", "alt").
+    ///
+    /// # Errors
+    ///
+    /// When the chord is one that copies, cuts or pastes: the clipboard
+    /// of the machine is its user's ([`touches_the_clipboard`]).
     pub fn key(&self, key: &str, modifiers: &[&str]) -> Res<()> {
+        if touches_the_clipboard(key, modifiers) {
+            return Err(format!(
+                "[{}] {modifiers:?}+{key} is not pressed: it would read or write the clipboard of the machine",
+                self.name
+            )
+            .into());
+        }
         self.call(
             "lurq_interact",
             json!({ "action": "key", "key": key, "modifiers": modifiers }),
@@ -670,6 +893,10 @@ impl Client {
         // The frame the recording begins with is on its way: let it be
         // presented before anything is pressed.
         self.frames(1);
+        *self
+            .drawn_at_record
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = self.rest().ok().map(|rest| rest.frames);
         Ok(())
     }
 
@@ -694,6 +921,17 @@ impl Client {
         )?;
         let mut motion = Motion::from_json(&answer);
         motion.sheet = path;
+        // How many frames the window drew meanwhile: a recording that
+        // kept far fewer did not see what the window showed.
+        let began = self
+            .drawn_at_record
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        motion.drawn = match (began, self.rest()) {
+            (Some(began), Ok(rest)) => Some(rest.frames.saturating_sub(began)),
+            _ => None,
+        };
         Ok(motion)
     }
 
@@ -862,6 +1100,41 @@ impl Client {
         Ok(())
     }
 
+    /// One step of the script of the client's passkeys and hardware keys
+    /// (`system_authenticator`): a failure for the next request, a
+    /// credential that exists already, the user's choice. Answers with
+    /// what the authenticator holds and was asked.
+    pub fn authenticator(&self, step: &Value) -> Res<Value> {
+        self.call_json("system_authenticator", step.clone())
+    }
+
+    /// One step with the sound of the client (`system_sound`): a tone
+    /// into its virtual microphone, what its virtual speakers were
+    /// handed, a capture of "what the machine plays" that fails or ends.
+    pub fn sound(&self, step: &Value) -> Res<Value> {
+        self.call_json("system_sound", step.clone())
+    }
+
+    /// How loud a tone of `hz` was in what the virtual speakers of the
+    /// client were handed over the next `over`: the larger of its two
+    /// channels, 0 to 1. A tone that sounded all the time gives its
+    /// amplitude, silence gives 0.
+    pub fn hears(&self, hz: f64, over: Duration) -> Res<f64> {
+        self.sound(&json!({ "action": "listen" }))?;
+        std::thread::sleep(over);
+        let heard = self.sound(&json!({ "action": "heard", "hz": hz }))?;
+        Ok(heard["left"]
+            .as_f64()
+            .unwrap_or(0.0)
+            .max(heard["right"].as_f64().unwrap_or(0.0)))
+    }
+
+    /// What the client's passkeys and hardware keys hold and were asked:
+    /// `system.authenticator` of its state.
+    pub fn keys_state(&self) -> Res<Value> {
+        Ok(self.state()?.system["authenticator"].clone())
+    }
+
     /// Whether a point of the screen is on a monitor.
     pub fn point_on_screen(&self, x: i32, y: i32) -> Res<bool> {
         let value = self.call_json("system_point_on_screen", json!({ "x": x, "y": y }))?;
@@ -886,6 +1159,71 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_rest_of_a_window_is_read_from_its_state() {
+        let rest = Rest::from_json(&json!({
+            "idle": false, "needs_redraw": true, "animating": false, "frames": 4211
+        }));
+        assert_eq!(
+            rest,
+            Rest {
+                idle: false,
+                needs_redraw: true,
+                animating: false,
+                frames: 4211
+            }
+        );
+        // A client that says nothing is not waited for.
+        assert!(Rest::from_json(&Value::Null).idle);
+    }
+
+    #[test]
+    fn the_number_of_a_picture_is_read_for_its_client_only() {
+        assert_eq!(number_of("017-e-key-waiting.png", "e"), Some(17));
+        assert_eq!(number_of("017-e-key-waiting.png", "f"), None);
+        assert_eq!(number_of("notes.txt", "e"), None);
+        assert_eq!(last_number(Path::new("no-such-folder-of-pictures"), "e"), 0);
+    }
+
+    #[test]
+    fn a_wait_that_took_its_whole_limit_ran_out() {
+        let limit = Duration::from_millis(1500);
+        assert!(ran_out(Duration::from_millis(1500), limit));
+        assert!(ran_out(Duration::from_millis(1400), limit));
+        assert!(!ran_out(Duration::from_millis(300), limit));
+        assert!(!ran_out(Duration::ZERO, limit));
+        // The longest animation of the client fits into the short wait.
+        assert!(RESTLESS_WAIT >= Duration::from_millis(320));
+    }
+
+    #[test]
+    fn a_chord_of_the_clipboard_is_never_pressed() {
+        for (key, modifiers) in [
+            ("c", &["ctrl"][..]),
+            ("V", &["ctrl"]),
+            ("x", &["Ctrl", "shift"]),
+            ("v", &["cmd"]),
+            ("Insert", &["shift"]),
+            ("Insert", &["ctrl"]),
+            ("Delete", &["shift"]),
+        ] {
+            assert!(touches_the_clipboard(key, modifiers), "{modifiers:?}+{key}");
+        }
+        for (key, modifiers) in [
+            ("a", &["ctrl"][..]),
+            ("End", &["ctrl"]),
+            ("c", &[]),
+            ("F9", &["ctrl", "shift"]),
+            ("Delete", &[]),
+            ("Enter", &["shift"]),
+        ] {
+            assert!(
+                !touches_the_clipboard(key, modifiers),
+                "{modifiers:?}+{key}"
+            );
+        }
+    }
 
     #[test]
     fn a_client_under_test_uses_nothing_of_the_machine() {

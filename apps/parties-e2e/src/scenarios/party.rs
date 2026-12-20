@@ -4,7 +4,6 @@ use parties_identity::JoinLink;
 
 use crate::audit;
 use crate::client::{Area, Client, NETWORK, Res, SOON};
-use crate::known;
 use crate::press::{self, truthy};
 use crate::report::Outcome;
 use crate::screen::{self, Screen};
@@ -54,7 +53,7 @@ pub fn home(world: &mut World) -> Res<()> {
         "the + of the title bar opens the join dialog",
         opened,
         pressed.effect(),
-        Some(known::TITLE_BAR_ADD),
+        None,
         std::slice::from_ref(&pressed.motion.sheet),
     );
     calm(&a);
@@ -99,7 +98,6 @@ pub fn home(world: &mut World) -> Res<()> {
         world,
         "the change from Home to Settings is animated",
         &to_settings.motion,
-        Some(known::OTHER_MOTION),
     );
     let back = press::press(&a, "switch-home", "settings-to-home", &Area::Window)?;
     world.report.check(
@@ -129,12 +127,7 @@ pub fn join_owner(world: &mut World) -> Res<()> {
         truthy(opened.after.at("join")),
         opened.effect(),
     );
-    screen::expect_animated(
-        world,
-        "the join dialog comes in animated",
-        &opened.motion,
-        Some(known::OTHER_MOTION),
-    );
+    screen::expect_animated(world, "the join dialog comes in animated", &opened.motion);
     screen::audit_overlay(world, &a, "the join dialog")?;
 
     // A press beside the dialog closes it.
@@ -273,7 +266,7 @@ pub fn party_view(world: &mut World) -> Res<()> {
                     "a Cyrillic letter takes {wide:.1} pixels, a Latin one {narrow:.1}: {:.2} times as much",
                     wide / narrow
                 ),
-                Some(known::CYRILLIC_GAPS),
+                None,
                 &shot.into_iter().collect::<Vec<_>>(),
             );
         }
@@ -364,12 +357,7 @@ pub fn party_view(world: &mut World) -> Res<()> {
             && hide.after.at("members_panel_open") == false,
         hide.effect(),
     );
-    screen::expect_animated(
-        world,
-        "the members panel hides animated",
-        &hide.motion,
-        Some(known::MEMBERS_PANEL_MOTION),
-    );
+    screen::expect_animated(world, "the members panel hides animated", &hide.motion);
     let findings = audit::audit(&hide.layout, &audit::Options::default());
     let shot = a.shot_or_none("party-view-without-members");
     let seen: Vec<screen::Seen> = findings
@@ -388,12 +376,7 @@ pub fn party_view(world: &mut World) -> Res<()> {
         show.after.at("members_panel_open") == true,
         show.effect(),
     );
-    screen::expect_animated(
-        world,
-        "the members panel shows animated",
-        &show.motion,
-        Some(known::MEMBERS_PANEL_MOTION),
-    );
+    screen::expect_animated(world, "the members panel shows animated", &show.motion);
     Ok(())
 }
 
@@ -525,12 +508,7 @@ pub fn leave_party(world: &mut World) -> Res<()> {
         truthy(asked.after.at("prompt")),
         asked.effect(),
     );
-    screen::expect_animated(
-        world,
-        "the question comes in animated",
-        &asked.motion,
-        Some(known::OTHER_MOTION),
-    );
+    screen::expect_animated(world, "the question comes in animated", &asked.motion);
     b.click("prompt-accept")?;
     let left = b.wait_state(
         "the party to be gone from the title bar",

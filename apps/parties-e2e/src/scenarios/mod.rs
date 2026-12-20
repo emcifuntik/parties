@@ -24,7 +24,9 @@ use crate::tree::Layout;
 use crate::world::{NAME_A, NAME_B, World, snapshot};
 
 mod chat;
+mod closing;
 mod first_run;
+mod keys;
 mod party;
 mod party_settings;
 mod settings;
@@ -43,16 +45,26 @@ pub struct Scenario {
 }
 
 /// Every scenario, in the order a full run takes them.
-pub const ALL: [Scenario; 17] = [
+pub const ALL: [Scenario; 20] = [
     Scenario {
         name: "first-run",
-        about: "Onboarding: the three homes of a key, a name, a picture, the recovery phrase",
+        about: "Onboarding on this device: a name, a picture, the three homes of a key, the recovery phrase",
         run: first_run::first_run,
     },
     Scenario {
         name: "restore",
         about: "A second device restores the identity from its recovery phrase, and closes cleanly",
         run: first_run::restore,
+    },
+    Scenario {
+        name: "key-passkey",
+        about: "An identity in a passkey: each failure's dialog, Cancel, the Keys page (add, name, remove, the phrase), the next start, restore on a second device",
+        run: keys::passkey,
+    },
+    Scenario {
+        name: "key-hardware",
+        about: "An identity on a hardware key: each failure's dialog, Cancel, no recovery phrase, the unlock step of the next start, restore on a second device",
+        run: keys::hardware_key,
     },
     Scenario {
         name: "home",
@@ -111,7 +123,7 @@ pub const ALL: [Scenario; 17] = [
     },
     Scenario {
         name: "keys",
-        about: "The key dialogs of Settings: recovery phrase, passkey, hardware key",
+        about: "The Keys page of an identity on this device: the recovery phrase again, the fingerprint",
         run: settings::keys,
     },
     Scenario {
@@ -128,6 +140,11 @@ pub const ALL: [Scenario; 17] = [
         name: "window",
         about: "The window: its smallest size, maximise, minimise, close",
         run: window::window,
+    },
+    Scenario {
+        name: "closing",
+        about: "One request to close ends a client in every state: a dialog, a list, a preview, a stream, a share",
+        run: closing::closing,
     },
 ];
 
@@ -152,7 +169,10 @@ pub fn run(world: &mut World, filters: &[String]) -> usize {
         }
         ran += 1;
         world.report.begin(scenario.name);
-        if let Err(fault) = (scenario.run)(world) {
+        let began = std::time::Instant::now();
+        let outcome = (scenario.run)(world);
+        crate::timing::scenario(scenario.name, began.elapsed());
+        if let Err(fault) = outcome {
             let files = snapshot(world, scenario.name);
             world.report.add(
                 "the scenario runs to its end",

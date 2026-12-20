@@ -154,6 +154,237 @@ pub struct Measures {
     /// frames from the first change on. The wait before the first change
     /// is not a frame time: nothing was drawn then.
     pub frame_ms: Option<(f64, f64, f64)>,
+    /// How far each frame is on the way from the first picture to the
+    /// last, 0 to 1 ([`progress`]). Empty when the first and the last
+    /// frame are the same picture: there is no way then.
+    pub progress: Vec<f64>,
+    /// The way from the first picture to the last, read from `progress`.
+    pub transit: Option<Transit>,
+}
+
+/// Below this much of the way a frame still shows the first picture: a
+/// pressed look, a pointer, a caret.
+pub const TRANSIT_BEGINS: f64 = 0.1;
+/// From this much of the way on a frame shows the last picture: what is
+/// left is a curve that settles.
+pub const TRANSIT_ENDS: f64 = 0.9;
+
+/// How a recording got from its first picture to its last.
+///
+/// The count of frames that differ from their predecessor does not tell
+/// an animation from a jump cut by itself: a press that changes the
+/// picture at once also draws a pressed look before it and a pointer or a
+/// caret after it. What tells them apart is whether any frame shows a
+/// picture *between* the first and the last: a jump cut has none, however
+/// many frames changed around it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Transit {
+    /// The frames that are between the first picture and the last: more
+    /// than [`TRANSIT_BEGINS`] and less than [`TRANSIT_ENDS`] of the way.
+    pub between_frames: usize,
+    /// The most of the way one frame covered. A frame that came late
+    /// while the window was drawing stands for the frame that was not
+    /// presented before it as well, and its step counts for both
+    /// ([`step_per_frame`]).
+    pub largest_step: f64,
+    /// When the way began, in milliseconds since the first frame: the
+    /// first frame that had left the first picture. The frame before it
+    /// may be much older (a recording begins before the press, and a
+    /// window at rest presents nothing), so the way is timed from here:
+    /// it is short by at most one frame.
+    pub began_ms: f64,
+    /// When the way ended: the first frame that showed the last picture.
+    pub ended_ms: f64,
+    /// The mean time between the frames of the way, in milliseconds; 0
+    /// when one frame is the whole way. It stands for the frame the way
+    /// is timed short by ([`Transit::took_ms`]).
+    pub frame_ms: f64,
+}
+
+impl Transit {
+    /// How long the way took, in milliseconds: from the first frame that
+    /// had left the first picture to the first that showed the last, and
+    /// one frame of the way more, for the one before it began. Without
+    /// that frame a change of three steps would count two of them, and a
+    /// short eased movement seen at sixty frames a second, whose middle
+    /// takes three frames, would be timed like a cut.
+    #[must_use]
+    pub fn took_ms(&self) -> f64 {
+        self.ended_ms - self.began_ms + self.frame_ms
+    }
+}
+
+/// How far `frame` is on the way from the picture `first` to the picture
+/// `last`, 0 to 1, when the two differ by `whole`.
+///
+/// It is where the frame falls on the line between the two pictures:
+/// half of `(d(first, frame) - d(frame, last) + d(first, last)) /
+/// d(first, last)`. A frame that only adds something of its own beside
+/// the change (a pressed look, a caret, a notice elsewhere) is as far from
+/// one end as from the other by that much, and stays where it was.
+#[must_use]
+pub fn progress(from_first: f64, to_last: f64, whole: f64) -> f64 {
+    if whole <= 0.0 {
+        return 0.0;
+    }
+    ((from_first - to_last + whole) / (2.0 * whole)).clamp(0.0, 1.0)
+}
+
+/// Reads the way from the first picture to the last out of how far each
+/// frame is on it. `None` without frames.
+#[must_use]
+pub fn transit(progress: &[f64], times_ms: &[f64]) -> Option<Transit> {
+    if progress.is_empty() || progress.len() != times_ms.len() {
+        return None;
+    }
+    // The way begins with the first frame that left the first picture and
+    // ends with the first one after it that shows the last.
+    let left = progress
+        .iter()
+        .position(|&at| at > TRANSIT_BEGINS)
+        .unwrap_or(progress.len() - 1);
+    let arrived = (left..progress.len())
+        .find(|&index| progress[index] >= TRANSIT_ENDS)
+        .unwrap_or(progress.len() - 1);
+    let mut transit = Transit {
+        began_ms: times_ms[left],
+        ended_ms: times_ms[arrived],
+        frame_ms: if arrived > left {
+            (times_ms[arrived] - times_ms[left]) / (arrived - left) as f64
+        } else {
+            0.0
+        },
+        ..Transit::default()
+    };
+    // The pace the window drew at on the way: the shortest time between
+    // two frames of it. A way of one frame has none, and what came
+    // before the way does not count: a recording begins with two frames
+    // of its own, and a window at rest presents nothing.
+    let pace = (left + 1..=arrived)
+        .map(|index| times_ms[index] - times_ms[index - 1])
+        .filter(|&between| between > 0.0)
+        .fold(f64::INFINITY, f64::min);
+    for index in left.max(1)..=arrived {
+        let step = progress[index] - progress[index - 1];
+        let came_after = times_ms[index] - times_ms[index - 1];
+        // Whether the window was drawing just before: then a long time
+        // since the frame before is a frame that was not presented, and
+        // not a window at rest.
+        let drawing =
+            index >= 2 && times_ms[index - 1] - times_ms[index - 2] <= pace * DRAWING_WITHIN;
+        transit.largest_step = transit.largest_step.max(if drawing {
+            step_per_frame(step, came_after, pace)
+        } else {
+            step
+        });
+        if index < arrived && progress[index] > TRANSIT_BEGINS && progress[index] < TRANSIT_ENDS {
+            transit.between_frames += 1;
+        }
+    }
+    Some(transit)
+}
+
+/// A frame is late when it came this many times the pace of the window
+/// after the one before it.
+const LATE_AFTER: f64 = 1.6;
+/// The window counts as drawing when the frame before came within this
+/// many times its pace of the one before that.
+const DRAWING_WITHIN: f64 = 3.0;
+
+/// What a step of the way is per frame, when its frame came `came_after`
+/// milliseconds after the one before and the window draws a frame every
+/// `pace`: a frame that came late stands for the one that was not
+/// presented too, so its step is shared between the two. Never more than
+/// two: a longer gap is not a frame that was dropped.
+#[must_use]
+pub fn step_per_frame(step: f64, came_after: f64, pace: f64) -> f64 {
+    if !pace.is_finite() || pace <= 0.0 || came_after < pace * LATE_AFTER {
+        return step;
+    }
+    step * (pace / came_after).max(0.5)
+}
+
+/// How the picture changed while it was recorded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// No frame differs from its predecessor.
+    Still,
+    /// The picture changed at once: no frame shows it on its way.
+    JumpCut,
+    /// The change is spread over frames and time.
+    Animated,
+}
+
+impl Verdict {
+    /// Its name in the answer of `frames_sheet`.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Still => "still",
+            Self::JumpCut => "jump_cut",
+            Self::Animated => "animated",
+        }
+    }
+}
+
+/// The fewest frames between the first picture and the last for the way
+/// to count as animated. A jump cut has none; one alone is what a layout
+/// that settles a frame late gives.
+pub const MIN_BETWEEN_FRAMES: usize = 2;
+/// The most of the way one frame may cover in an animation. A curve that
+/// starts fast, seen at thirty frames a second, covers a little over 0.6
+/// of a short fade in one frame; a jump cut behind a pressed look covers
+/// 0.8 or more.
+pub const MAX_TRANSIT_STEP: f64 = 0.7;
+/// The shortest the way of an animation takes ([`Transit::took_ms`]), in
+/// milliseconds. The shortest movement of the interface is 120 ms, of
+/// which a curve that eases both ways spends about 50 between a tenth
+/// and nine tenths. Three steps at 144 frames a second take 21: no
+/// movement of the interface is that short.
+pub const MIN_TRANSIT_MS: f64 = 40.0;
+/// When the picture ends where it began (a notice that came and went, a
+/// pulse), there is no way to follow and the frames are counted instead:
+/// at least this many differ from their predecessor,
+pub const MIN_ANIMATED_FRAMES: usize = 5;
+/// none of them carries more than this much of all change,
+pub const MAX_STEP_SHARE: f64 = 0.6;
+/// and the first is at least this many milliseconds before the last.
+pub const MIN_ANIMATED_MS: f64 = 60.0;
+/// A picture that went this many times further from its first frame than
+/// its last frame is counts as one that came back: its way is not judged.
+const RETURNED_FROM: f64 = 4.0;
+
+impl Measures {
+    /// Whether the recording shows nothing, a jump cut or an animation.
+    #[must_use]
+    pub fn verdict(&self) -> Verdict {
+        if self.changed_frames == 0 {
+            return Verdict::Still;
+        }
+        let animated = match self.transit {
+            Some(transit) => {
+                transit.between_frames >= MIN_BETWEEN_FRAMES
+                    && transit.largest_step <= MAX_TRANSIT_STEP
+                    && transit.took_ms() >= MIN_TRANSIT_MS
+            }
+            None => {
+                let duration = match (self.first_change_ms, self.last_change_ms) {
+                    (Some(first), Some(last)) => last - first,
+                    _ => 0.0,
+                };
+                self.changed_frames >= MIN_ANIMATED_FRAMES
+                    && self
+                        .largest_step_share_of_path
+                        .is_some_and(|share| share <= MAX_STEP_SHARE)
+                    && duration >= MIN_ANIMATED_MS
+            }
+        };
+        if animated {
+            Verdict::Animated
+        } else {
+            Verdict::JumpCut
+        }
+    }
 }
 
 /// The measures of `frames`, in the order they were presented.
@@ -180,6 +411,27 @@ pub fn measure(frames: &[Frame]) -> Measures {
     }
     if let Some(last) = frames.last() {
         measures.total = difference(first, last);
+        if measures.total.differs() && measures.total.amount > 0.0 {
+            let whole = measures.total.amount;
+            let from_first: Vec<f64> = frames
+                .iter()
+                .map(|frame| difference(first, frame).amount)
+                .collect();
+            let furthest = from_first.iter().copied().fold(0.0, f64::max);
+            // A picture that went far and came back nearly to where it
+            // began has no way from its first frame to its last.
+            if furthest <= whole * RETURNED_FROM {
+                measures.progress = frames
+                    .iter()
+                    .zip(&from_first)
+                    .map(|(frame, &from_first)| {
+                        progress(from_first, difference(frame, last).amount, whole)
+                    })
+                    .collect();
+                let times: Vec<f64> = frames.iter().map(|frame| frame.at_ms).collect();
+                measures.transit = transit(&measures.progress, &times);
+            }
+        }
     }
     if measures.total.differs() && measures.total.amount > 0.0 {
         measures.largest_step_share = Some(measures.largest_step / measures.total.amount);
@@ -414,6 +666,265 @@ mod tests {
         assert_eq!(measures.first_change_ms, Some(16.0));
         assert_eq!(measures.last_change_ms, Some(160.0));
         assert_eq!(measures.frame_ms, Some((16.0, 16.0, 16.0)));
+    }
+
+    /// A frame of 40 by 12: a dark track with a light knob 8 wide at
+    /// `knob`, a `tint` added to the whole track (the pressed look), and a
+    /// caret two pixels wide in the corner when `caret`.
+    fn switch_frame(at_ms: f64, knob: u32, tint: u8, caret: bool) -> Frame {
+        let (width, height) = (40_u32, 12_u32);
+        let mut rgba = Vec::new();
+        for y in 0..height {
+            for x in 0..width {
+                let value = if caret && x < 2 && y < 2 {
+                    255
+                } else if (knob..knob + 8).contains(&x) {
+                    230
+                } else {
+                    40 + tint
+                };
+                rgba.extend_from_slice(&[value, value, value, 255]);
+            }
+        }
+        Frame {
+            at_ms,
+            width,
+            height,
+            rgba,
+        }
+    }
+
+    /// The eased position of `cubic-bezier(0.4, 0, 0.2, 1)` at `t`, near
+    /// enough: the curve the thumb of a switch moves on.
+    fn eased(t: f64) -> f64 {
+        let t = t.clamp(0.0, 1.0);
+        // Solve the curve's x for its parameter by bisection.
+        let (x1, y1, x2, y2) = (0.4, 0.0, 0.2, 1.0);
+        let at = |s: f64, a: f64, b: f64| {
+            3.0 * (1.0 - s) * (1.0 - s) * s * a + 3.0 * (1.0 - s) * s * s * b + s * s * s
+        };
+        let (mut low, mut high) = (0.0_f64, 1.0_f64);
+        for _ in 0..40 {
+            let middle = f64::midpoint(low, high);
+            if at(middle, x1, x2) < t {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        at(f64::midpoint(low, high), y1, y2)
+    }
+
+    /// The knob of a switch going from 2 to 30 in `duration` ms, a frame
+    /// every `every` ms, after a pressed look and before a caret.
+    fn animated_switch(duration: f64, every: f64) -> Vec<Frame> {
+        let mut frames = vec![
+            switch_frame(0.0, 2, 0, false),
+            switch_frame(5.0, 2, 0, false),
+            // The pressed look comes a while later: the press.
+            switch_frame(60.0, 2, 12, false),
+        ];
+        let mut at = every;
+        loop {
+            let position = 2.0 + 28.0 * eased(at / duration);
+            frames.push(switch_frame(60.0 + at, position.round() as u32, 0, false));
+            if at >= duration {
+                break;
+            }
+            at += every;
+        }
+        frames.push(switch_frame(60.0 + at + 300.0, 30, 0, true));
+        frames
+    }
+
+    #[test]
+    fn a_switch_that_slides_is_animated_at_any_frame_rate() {
+        for (duration, every) in [(180.0, 16.7), (180.0, 33.3), (120.0, 16.7), (120.0, 33.3)] {
+            let frames = animated_switch(duration, every);
+            let measures = measure(&frames);
+            let transit = measures.transit.expect("a way");
+            assert_eq!(
+                measures.verdict(),
+                Verdict::Animated,
+                "{duration} ms at a frame every {every} ms: {transit:?}, {:?}",
+                measures.progress
+            );
+            assert!(transit.between_frames >= MIN_BETWEEN_FRAMES);
+        }
+    }
+
+    #[test]
+    fn the_way_is_timed_with_the_frame_it_began_before() {
+        // A short eased movement at sixty frames a second: its middle is
+        // three steps, of which the frames show the last two.
+        let eased = transit(
+            &[0.0, 0.0, 0.33, 0.66, 1.0, 1.0],
+            &[0.0, 300.0, 317.0, 333.0, 350.0, 367.0],
+        )
+        .expect("a way");
+        assert_eq!(eased.between_frames, 2);
+        assert!((eased.ended_ms - eased.began_ms - 33.0).abs() < 0.01);
+        assert!((eased.took_ms() - 49.5).abs() < 0.01, "{eased:?}");
+        assert!(eased.took_ms() >= MIN_TRANSIT_MS);
+        // The same three steps at 144 frames a second are no movement of
+        // the interface: 21 ms.
+        let quick = transit(
+            &[0.0, 0.0, 0.33, 0.66, 1.0, 1.0],
+            &[0.0, 300.0, 307.0, 314.0, 321.0, 328.0],
+        )
+        .expect("a way");
+        assert_eq!(quick.between_frames, 2);
+        assert!(quick.took_ms() < MIN_TRANSIT_MS, "{quick:?}");
+        // A cut is one frame, and takes no time at all.
+        let cut = transit(&[0.0, 0.0, 1.0, 1.0], &[0.0, 300.0, 317.0, 333.0]).expect("a way");
+        assert_eq!(cut.between_frames, 0);
+        assert!(cut.took_ms() < 1.0, "{cut:?}");
+    }
+
+    #[test]
+    fn a_frame_that_came_late_stands_for_the_one_that_was_dropped() {
+        // A menu that drops in fast, over a hover that was animating: the
+        // frame at 67 ms was not presented, and the one at 81 ms shows
+        // 0.72 of the way at once. Then it goes on frame by frame.
+        let progress = [0.0, 0.0, 0.01, 0.02, 0.03, 0.75, 0.86, 0.93, 1.0, 1.0];
+        let late = [0.0, 3.0, 17.0, 34.0, 53.0, 81.0, 95.0, 109.0, 126.0, 142.0];
+        let dropped = transit(&progress, &late).expect("a way");
+        assert_eq!(dropped.between_frames, 2);
+        assert!(dropped.largest_step <= MAX_TRANSIT_STEP, "{dropped:?}");
+        // The same steps at an even pace are a jump: nothing was dropped.
+        let even = [0.0, 3.0, 17.0, 34.0, 53.0, 67.0, 81.0, 95.0, 109.0, 126.0];
+        let jumped = transit(&progress, &even).expect("a way");
+        assert!(jumped.largest_step > MAX_TRANSIT_STEP, "{jumped:?}");
+        // A window at rest that changes at once has a long time before
+        // its change as well: that is no late frame, and it stays a cut.
+        let cut =
+            transit(&[0.0, 0.0, 1.0, 1.0, 1.0], &[0.0, 3.0, 400.0, 414.0, 428.0]).expect("a way");
+        assert_eq!(cut.between_frames, 0);
+        assert!(cut.largest_step > 0.99, "{cut:?}");
+        // A late frame shares its step with one frame, not with many.
+        assert!((step_per_frame(0.9, 300.0, 14.0) - 0.45).abs() < 1e-9);
+        assert!((step_per_frame(0.9, 14.0, 14.0) - 0.9).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_switch_that_jumps_is_a_jump_cut_whatever_is_drawn_around_it() {
+        // A pressed look over two frames, the knob at its end at once, the
+        // pressed look gone, a caret, a second caret frame: five frames
+        // differ from their predecessor over 400 ms, and none of them
+        // shows the knob on its way.
+        let frames = [
+            switch_frame(0.0, 2, 0, false),
+            switch_frame(40.0, 2, 10, false),
+            switch_frame(56.0, 2, 20, false),
+            switch_frame(72.0, 30, 20, false),
+            switch_frame(88.0, 30, 0, false),
+            switch_frame(400.0, 30, 0, true),
+            switch_frame(416.0, 30, 0, true),
+        ];
+        let measures = measure(&frames);
+        assert!(measures.changed_frames >= 5, "{}", measures.changed_frames);
+        let transit = measures.transit.expect("a way");
+        assert_eq!(transit.between_frames, 0, "{:?}", measures.progress);
+        assert!(transit.largest_step > 0.8, "{transit:?}");
+        assert_eq!(measures.verdict(), Verdict::JumpCut);
+        // The plain case: before, after.
+        let plain = [
+            switch_frame(0.0, 2, 0, false),
+            switch_frame(50.0, 30, 0, false),
+            switch_frame(66.0, 30, 0, false),
+        ];
+        assert_eq!(measure(&plain).verdict(), Verdict::JumpCut);
+    }
+
+    #[test]
+    fn a_jump_in_two_steps_and_a_rush_of_frames_are_no_animation() {
+        // The result, and a layout that settles a frame late.
+        let late = [
+            switch_frame(0.0, 2, 0, false),
+            switch_frame(50.0, 16, 0, false),
+            switch_frame(66.0, 30, 0, false),
+        ];
+        assert_eq!(measure(&late).verdict(), Verdict::JumpCut);
+        // Positions on the way, all within a few milliseconds: nothing a
+        // person sees move.
+        let rush: Vec<Frame> = [2_u32, 9, 16, 23, 30]
+            .into_iter()
+            .enumerate()
+            .map(|(index, knob)| switch_frame(index as f64 * 4.0, knob, 0, false))
+            .collect();
+        let measures = measure(&rush);
+        assert!(measures.transit.expect("a way").between_frames >= MIN_BETWEEN_FRAMES);
+        assert_eq!(measures.verdict(), Verdict::JumpCut);
+    }
+
+    #[test]
+    fn something_that_changes_at_once_beside_an_animation_makes_it_a_jump_cut() {
+        // The knob slides, and in the first frame of it a bar covers all
+        // of the rectangle that was recorded but its first row: the
+        // rectangle is the wrong one, and the verdict says that the
+        // picture jumped, which it did.
+        let mut frames = animated_switch(180.0, 16.7);
+        for frame in frames.iter_mut().skip(3) {
+            for pixel in frame.rgba.chunks_exact_mut(4).skip(40) {
+                pixel[..3].copy_from_slice(&[90, 120, 110]);
+            }
+        }
+        let measures = measure(&frames);
+        assert!(
+            measures.transit.expect("a way").largest_step > MAX_TRANSIT_STEP,
+            "{:?}",
+            measures.progress
+        );
+        assert_eq!(measures.verdict(), Verdict::JumpCut);
+    }
+
+    #[test]
+    fn a_picture_that_comes_back_is_judged_by_its_frames() {
+        // A bar grows and shrinks again, and a caret is left behind: the
+        // first and the last frame differ by the caret only.
+        let mut frames: Vec<Frame> = (0..=6)
+            .chain((0..6).rev())
+            .enumerate()
+            .map(|(index, bar)| frame(index as f64 * 16.0, bar * 3))
+            .collect();
+        let last = frames.last_mut().expect("frames");
+        last.rgba[..16].copy_from_slice(&[255; 16]);
+        let measures = measure(&frames);
+        assert!(measures.total.differs());
+        assert_eq!(measures.transit, None);
+        assert_eq!(measures.verdict(), Verdict::Animated);
+        // The same in one step there and one step back is not.
+        let mut blink = vec![frame(0.0, 0), frame(16.0, 18), frame(200.0, 0)];
+        blink[2].rgba[..16].copy_from_slice(&[255; 16]);
+        assert_eq!(measure(&blink).verdict(), Verdict::JumpCut);
+        // And a recording in which nothing changed is still.
+        assert_eq!(
+            measure(&[frame(0.0, 4), frame(16.0, 4)]).verdict(),
+            Verdict::Still
+        );
+    }
+
+    #[test]
+    fn a_frame_is_placed_on_the_way_between_the_two_pictures() {
+        assert_eq!(progress(0.0, 1.0, 1.0), 0.0);
+        assert_eq!(progress(1.0, 0.0, 1.0), 1.0);
+        assert_eq!(progress(0.5, 0.5, 1.0), 0.5);
+        // Something of its own beside the change moves it nowhere.
+        assert_eq!(progress(0.2, 1.2, 1.0), 0.0);
+        assert_eq!(progress(0.7, 0.7, 1.0), 0.5);
+        // No way, no place on it.
+        assert_eq!(progress(0.3, 0.3, 0.0), 0.0);
+        // The way is read from the first frame that left to the first
+        // that arrived.
+        let way = transit(
+            &[0.0, 0.05, 0.3, 0.6, 0.95, 1.0],
+            &[0.0, 50.0, 66.0, 83.0, 100.0, 116.0],
+        )
+        .expect("a way");
+        assert_eq!(way.between_frames, 2);
+        assert_eq!((way.began_ms, way.ended_ms), (66.0, 100.0));
+        assert!((way.largest_step - 0.35).abs() < 1e-9, "{way:?}");
+        assert_eq!(transit(&[], &[]), None);
     }
 
     #[test]

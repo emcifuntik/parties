@@ -3,7 +3,6 @@
 use std::time::Duration;
 
 use crate::client::{Area, Client, NETWORK, Res, State};
-use crate::known;
 use crate::press::{self, truthy};
 use crate::report::Outcome;
 use crate::screen::{self, Screen};
@@ -263,7 +262,6 @@ pub fn voice(world: &mut World) -> Res<()> {
         world,
         "the change from the chat to the room is animated",
         &joined.motion,
-        Some(known::OTHER_MOTION),
     );
     join_room(&b)?;
     let a_user = user_of(&a)?;
@@ -352,12 +350,7 @@ pub fn voice(world: &mut World) -> Res<()> {
             "a press on a member in the members panel opens their card",
             card.effect(),
         );
-        screen::expect_animated(
-            world,
-            "the member's card comes in animated",
-            &card.motion,
-            Some(known::OTHER_MOTION),
-        );
+        screen::expect_animated(world, "the member's card comes in animated", &card.motion);
         let shot = a.shot_or_none("profile-card");
         let seen: Vec<screen::Seen> = screen::overlay_findings(&card.layout, &Screen::default())
             .into_iter()
