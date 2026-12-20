@@ -52,7 +52,10 @@
 //! # The decoder (`OpenH264Decoder`)
 //!
 //! Annex B in, [`Surface::I420`] out, one picture per access unit at most
-//! (`DecodeFrameNoDelay`), with OpenH264's slice-copy error concealment. Any
+//! (`DecodeFrameNoDelay`, and `FlushFrame` when that holds the picture
+//! back for a reordering no stream of Parties has: the picture of a unit
+//! is handed out with that unit), with OpenH264's slice-copy error
+//! concealment. Any
 //! decoding state beyond "frame pending" is [`DecodeError::Corrupt`] and the
 //! concealed picture is not shown: the C++ fix that stops concealment from
 //! smearing damage forward until the next IDR.
@@ -968,9 +971,22 @@ impl OpenH264Decoder {
         data: &[u8],
         timestamp: i64,
     ) -> Result<Option<GpuFrame>, DecodeError> {
-        let (state, picture) = self.decoder.decode(data);
+        let (state, mut picture) = self.decoder.decode(data);
         if let Some(failure) = decoding_state_error(state) {
             return Err(DecodeError::Corrupt(failure));
+        }
+        if picture.is_none() && state == dsErrorFree {
+            // OpenH264 holds a picture back while a later one could come
+            // before it in display order, which it assumes of every stream
+            // above the baseline profile that does not say otherwise:
+            // NVENC's H.264 came out one picture late, each under the time
+            // of the unit after it. No encoder of Parties reorders (none
+            // makes B-frames), so the picture of this unit is the one that
+            // is held, and it is taken out now.
+            let (flushed, held) = self.decoder.flush();
+            if flushed == dsErrorFree {
+                picture = held;
+            }
         }
         match picture {
             None => Ok(None),

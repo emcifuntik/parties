@@ -62,6 +62,18 @@ pub(crate) fn bitrate_hint(video: &VideoSettings) -> String {
     }
 }
 
+/// The value beside the bitrate's label: what is set, and what is sent of
+/// it when the user's roles allow less. The slider keeps the whole range,
+/// so that the setting holds for a party that allows more.
+pub(crate) fn bitrate_value(video: &VideoSettings) -> String {
+    match video.share_bitrate_limit_mbps {
+        Some(limit) if video.share_bitrate_mbps > limit => {
+            format!("{} Mbps set, {limit} Mbps sent", video.share_bitrate_mbps)
+        }
+        _ => format!("{} Mbps", video.share_bitrate_mbps),
+    }
+}
+
 /// The cards of the page, top to bottom.
 pub(crate) fn video_cards(tokens: &Tokens, model: &ShellModel) -> [Stack; 2] {
     let video = model.video();
@@ -289,13 +301,9 @@ fn sharing_card(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) -> S
             "Detected on this PC. Falls back to software when busy.",
         ));
 
-    let bitrate: Element = text(
-        TextRole::Caption,
-        tokens.text_muted,
-        &format!("{} Mbps", video.share_bitrate_mbps),
-    )
-    .id("video-bitrate-value")
-    .into();
+    let bitrate: Element = text(TextRole::Caption, tokens.text_muted, &bitrate_value(video))
+        .id("video-bitrate-value")
+        .into();
     let format_and_rate = Column::new()
         .flex(1.0)
         .child(

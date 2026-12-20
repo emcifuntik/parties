@@ -196,6 +196,10 @@ impl VideoSource for Tee {
         self.source.set_rate(fps);
     }
 
+    fn last_frame_used(&mut self, used: bool) {
+        self.source.last_frame_used(used);
+    }
+
     fn stop(&mut self) {
         self.source.stop();
         if let Some(preview) = &mut self.preview {

@@ -116,6 +116,17 @@ pub trait VideoSource: Send {
     /// The share's frame rate changed. A hint; the pipeline paces anyway.
     fn set_rate(&mut self, _fps: u32) {}
 
+    /// Whether the frame [`next_frame`](Self::next_frame) returned last
+    /// went on toward the encoder. `false`: the pacer dropped it, and
+    /// until this is called again with `true` (the frame is sent after
+    /// all, because the source stood still) the source may write its next
+    /// frame over it.
+    ///
+    /// A source that delivers faster than the share's rate, as a screen
+    /// does, would otherwise use up the storage it lends out for frames
+    /// nobody encodes. A source that wraps another passes this on.
+    fn last_frame_used(&mut self, _used: bool) {}
+
     /// Stops capturing and releases what the source holds. Called once by
     /// the pipeline; dropping the source must do the same.
     fn stop(&mut self) {}

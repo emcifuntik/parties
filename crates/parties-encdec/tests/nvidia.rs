@@ -34,7 +34,8 @@ fn nvenc_gets_the_settings_of_the_cpp_encoder() {
     assert_eq!(parameters.preset, NvencPreset::P4);
     assert_eq!(parameters.tuning, NvencTuning::UltraLowLatency);
     assert_eq!(parameters.fallback_tuning, NvencTuning::LowLatency);
-    assert_eq!(parameters.multi_pass, NvencMultiPass::QuarterResolution);
+    assert_eq!(parameters.multi_pass, NvencMultiPass::Disabled);
+    assert!(parameters.spatial_aq);
     // Constant bitrate with a VBV of two frame intervals.
     assert_eq!(parameters.average_bitrate, 8_000_000);
     assert_eq!(parameters.max_bitrate, 8_000_000);
@@ -141,7 +142,8 @@ mod windows_only {
         assert_eq!(nv.preset, Preset::P4);
         assert_eq!(nv.tuning, Tuning::UltraLowLatency);
         assert_eq!(nv.fallback_tuning, Some(Tuning::LowLatency));
-        assert_eq!(nv.multi_pass, MultiPass::QuarterResolution);
+        assert_eq!(nv.multi_pass, MultiPass::Disabled);
+        assert!(nv.spatial_aq);
         assert_eq!(
             nv.rate_control,
             ConstantBitrate {
@@ -302,10 +304,21 @@ mod gpu {
         assert_eq!(units.len(), 30, "NVENC returns every frame at once");
         assert!(units[0].keyframe);
         assert!(units.iter().all(|unit| unit.codec == codec));
+        // Every picture, against the source of its own unit. The floor
+        // tells a picture that is one unit late from one that is not:
+        // 26 dB against 51 dB and more on this pattern. At 28 dB it let
+        // the software H.264 decoder pass while it handed out each picture
+        // one unit late.
         let mut decoder = host_decoder(codec);
-        assert!(check_round_trip(&mut decoder, &units, (width, height), 28.0) >= 20);
+        assert_eq!(
+            check_round_trip(&mut decoder, &units, (width, height), 40.0),
+            30
+        );
         if let Some(mut software) = software_decoder(codec) {
-            assert!(check_round_trip(software.as_mut(), &units, (width, height), 28.0) >= 20);
+            assert_eq!(
+                check_round_trip(software.as_mut(), &units, (width, height), 40.0),
+                30
+            );
         }
     }
 

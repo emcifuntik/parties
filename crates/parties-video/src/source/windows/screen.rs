@@ -11,10 +11,15 @@
 //!   a thread of the system, which only signals the capture thread here.
 //! - `IsBorderRequired(false)` and `IsCursorCaptureEnabled(true)`, where the
 //!   system supports them; failures are ignored, as in C++.
-//! - `MinUpdateInterval` at the share's frame interval where the system has
-//!   it (Windows 11 24H2). Without it the C++ added a software limiter at
-//!   90 % of the interval; here the pipeline's pacer does that work for
-//!   every source ([`crate::pacing`]).
+//! - `MinUpdateInterval` where the system has it (Windows 11 24H2), but
+//!   not at the share's frame interval, which is what the C++ set: at a
+//!   quarter of it ([`source_min_interval_us`]). The system delivers at
+//!   the first tick of the display that is at least that long after the
+//!   frame before, so a whole frame interval made a 144 Hz display deliver
+//!   every third tick: 48 frames per second of a share set to 60. The
+//!   pipeline's pacer thins what arrives for every source
+//!   ([`crate::pacing`]); what arrived and what it took are counted in the
+//!   share's statistics.
 //! - A change of the content size recreates the pool at the new size, and
 //!   the frame of the old size is skipped.
 //! - The `Closed` event of the item, and a window that no longer exists,
@@ -32,7 +37,11 @@
 //! C++ did the same copy (into its scale or convert target). The ring is
 //! sized so that a texture is not overwritten while the pipeline still
 //! holds it: one frame in the slot, one in the encoder, one being captured,
-//! one spare. `parties-encdec`'s handle holds only the texture, so the
+//! one spare. That count is of frames that go on toward the encoder: the
+//! system delivers up to four frames per frame of the share (see below),
+//! the pipeline says which of them its pacer dropped
+//! ([`VideoSource::last_frame_used`]), and the next frame is written over
+//! a dropped one instead of taking the next texture of the ring. `parties-encdec`'s handle holds only the texture, so the
 //! source cannot tell when the encoder let go of one; see the crate report.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -66,7 +75,7 @@ use super::preview::D3d11PreviewReader;
 use super::scaler::D3d11Scaler;
 use super::{create_d3d11_device, ensure_com, platform_error};
 use crate::clock::now_us;
-use crate::pacing::frame_interval_us;
+use crate::pacing::source_min_interval_us;
 use crate::preview::PreviewReaderFactory;
 use crate::scale::ScalerFactory;
 use crate::source::{CapturedFrame, SourceError, SourceKind, SourceRequest, VideoSource};
@@ -134,6 +143,10 @@ struct Session {
     ring: Vec<ID3D11Texture2D>,
     ring_size: (u32, u32),
     ring_next: usize,
+    /// The pipeline dropped the frame handed out last
+    /// ([`VideoSource::last_frame_used`]): the next one is written over
+    /// it, and the ring does not move.
+    last_unused: bool,
 }
 
 impl Drop for Session {
@@ -337,20 +350,27 @@ impl ScreenSource {
             ring: Vec::with_capacity(RING_TEXTURES),
             ring_size: (0, 0),
             ring_next: 0,
+            last_unused: false,
         })
     }
 
     /// The next texture of the ring, made at `size` when the ring is of
-    /// another size.
+    /// another size; the one handed out last again when the pipeline
+    /// dropped its frame, so that the ring moves once per frame that goes
+    /// on and not once per frame the system delivers.
     fn ring_texture(
         &self,
         session: &mut Session,
         size: (u32, u32),
     ) -> Result<ID3D11Texture2D, SourceError> {
+        let reuse = core::mem::take(&mut session.last_unused);
         if session.ring_size != size {
             session.ring.clear();
             session.ring_size = size;
             session.ring_next = 0;
+        } else if reuse && !session.ring.is_empty() {
+            let last = session.ring_next.wrapping_sub(1) % session.ring.len();
+            return Ok(session.ring[last].clone());
         }
         if session.ring.len() < RING_TEXTURES {
             let desc = D3D11_TEXTURE2D_DESC {
@@ -408,10 +428,11 @@ fn protect(device: &ID3D11Device) -> Result<(), SourceError> {
     Ok(())
 }
 
-/// `fps` as the `TimeSpan` of `MinUpdateInterval` (units of 100 ns).
+/// The `TimeSpan` of `MinUpdateInterval` (units of 100 ns) for a share of
+/// `fps` frames per second: [`source_min_interval_us`].
 fn interval(fps: u32) -> TimeSpan {
     TimeSpan {
-        Duration: frame_interval_us(fps) * 10,
+        Duration: source_min_interval_us(fps) * 10,
     }
 }
 
@@ -445,6 +466,12 @@ impl VideoSource for ScreenSource {
         self.fps = fps;
         if let Some(session) = &self.session {
             let _ = session.session.SetMinUpdateInterval(interval(fps));
+        }
+    }
+
+    fn last_frame_used(&mut self, used: bool) {
+        if let Some(session) = &mut self.session {
+            session.last_unused = !used;
         }
     }
 

@@ -142,11 +142,14 @@ pub enum NvencTuning {
 /// The first pass of the rate control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NvencMultiPass {
-    /// `NV_ENC_TWO_PASS_QUARTER_RESOLUTION`.
-    QuarterResolution,
+    /// `NV_ENC_MULTI_PASS_DISABLED`: one pass. The C++ ran a first pass at
+    /// quarter resolution; what it cost is measured in
+    /// `parties_nvcodec::nvenc::EncoderConfig::low_latency`.
+    Disabled,
 }
 
-/// Everything the C++ NVENC encoder sets, as values: what
+/// Everything the NVENC encoder sets, as values (the C++ encoder's, but
+/// for the first pass and the adaptive quantisation): what
 /// [`nvenc_parameters`] makes of an [`EncoderConfig`], and what the Windows
 /// encoder hands to `parties-nvcodec` (`nvenc_config`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -175,6 +178,9 @@ pub struct NvencParameters {
     pub vbv_initial_delay: u32,
     /// `rcParams.multiPass`.
     pub multi_pass: NvencMultiPass,
+    /// `rcParams.enableAQ`: spatial adaptive quantisation, on, at the
+    /// driver's strength. The C++ left it off.
+    pub spatial_aq: bool,
     /// `gopLength`: the keyframe safety interval in frames.
     pub gop_length: u32,
     /// `idrPeriod`: the same as the GOP.
@@ -215,7 +221,8 @@ pub const fn nvenc_parameters(config: &EncoderConfig, codec: Codec) -> NvencPara
         max_bitrate: rate.peak_bitrate,
         vbv_buffer_size: rate.vbv_buffer_size,
         vbv_initial_delay: rate.vbv_initial_delay,
-        multi_pass: NvencMultiPass::QuarterResolution,
+        multi_pass: NvencMultiPass::Disabled,
+        spatial_aq: true,
         gop_length: gop,
         idr_period: gop,
         frame_interval_p: 1,

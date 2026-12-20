@@ -67,8 +67,9 @@ pub fn nvenc_config(parameters: &NvencParameters) -> nvenc::EncoderConfig {
     config.tuning = tuning(parameters.tuning);
     config.fallback_tuning = Some(tuning(parameters.fallback_tuning));
     config.multi_pass = match parameters.multi_pass {
-        NvencMultiPass::QuarterResolution => MultiPass::QuarterResolution,
+        NvencMultiPass::Disabled => MultiPass::Disabled,
     };
+    config.spatial_aq = parameters.spatial_aq;
     config.repeat_headers = parameters.repeat_headers;
     config
 }

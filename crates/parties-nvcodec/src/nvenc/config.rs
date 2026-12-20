@@ -3,10 +3,13 @@
 //!
 //! The safe configuration covers low-latency streaming, the way the C++
 //! encoder of Parties sets NVENC up: a preset and a tuning, constant bitrate
-//! with an explicit buffer, no B-frames, a two-pass rate control at quarter
-//! resolution, headers repeated with every keyframe, and either a keyframe
-//! interval or intra refresh. [`EncoderConfig::apply`] is a pure function
-//! over the raw configuration, so it is tested without a GPU.
+//! with an explicit buffer, no B-frames, headers repeated with every
+//! keyframe, and either a keyframe interval or intra refresh. Three things
+//! are not the C++'s, each for a measured reason: a single-pass rate
+//! control with spatial adaptive quantisation
+//! ([`EncoderConfig::low_latency`]), and the colours of the stream said in
+//! it (BT.709 in the studio range). [`EncoderConfig::apply`] is a pure
+//! function over the raw configuration, so it is tested without a GPU.
 
 use crate::Guid;
 use crate::codec::Codec;
@@ -296,6 +299,10 @@ pub struct EncoderConfig {
     pub rate_control: ConstantBitrate,
     /// The first pass of the rate control.
     pub multi_pass: MultiPass,
+    /// Spatial adaptive quantisation (`enableAQ`, strength chosen by the
+    /// driver): flat parts of a picture are coded finer and busy parts
+    /// coarser, for the same bitrate.
+    pub spatial_aq: bool,
     /// Periodic keyframes, or intra refresh.
     pub refresh: Refresh,
     /// Whether the stream headers (SPS and PPS, or the AV1 sequence header)
@@ -310,10 +317,42 @@ pub struct EncoderConfig {
 pub const MAX_DIMENSION: u32 = 16_384;
 
 impl EncoderConfig {
-    /// The configuration of the C++ encoder for a live stream: preset P4,
-    /// ultra-low-latency tuning with low latency as the fallback, constant
-    /// bitrate, a quarter-resolution first pass, headers with every
-    /// keyframe, and a keyframe every `keyframe_interval` frames.
+    /// The configuration for a live stream: preset P4, ultra-low-latency
+    /// tuning with low latency as the fallback, constant bitrate, headers
+    /// with every keyframe, and a keyframe every `keyframe_interval`
+    /// frames, as the C++ encoder; and, unlike it, one pass of rate control
+    /// with spatial adaptive quantisation.
+    ///
+    /// The C++ ran a first pass at quarter resolution without adaptive
+    /// quantisation. Measured on an RTX 5090 (2026-12-20) with the scene
+    /// of `parties-video`'s `gpu_share_path` test: a 1986x1080 window with
+    /// a flat dark side bar next to a picture that takes every bit, at
+    /// 8 Mbit/s and 60 frames per second, without and with text in the
+    /// side bar. "Off" is the largest share, in any frame after the first
+    /// second, of the chroma samples of the flat colour within 64 pixels
+    /// of something else that are more than 3 steps wrong:
+    ///
+    /// | | Quarter pass, no AQ | One pass, spatial AQ |
+    /// |---|---|---|
+    /// | AV1: off | 2.80 % and 3.31 % | 1.03 % and 1.31 % |
+    /// | H.265: off | 1.05 % and 3.85 % | 0.27 % and 0.57 % |
+    /// | H.264: off | 1.50 % and 2.56 % | 0.09 % and 0.11 % |
+    /// | AV1: bitrate reached of 8000 kbit/s | 8000 and 7999 | 8004 and 8003 |
+    /// | H.265: the same | 1882 and 1858 | 7804 and 7794 |
+    /// | H.264: the same | 7373 and 7351 | 7708 and 7744 |
+    /// | Mean luma error of the busy part, AV1 / H.265 / H.264 | 9.0 / 7.9 / 10.1 | 8.8 / 2.0 / 10.3 |
+    ///
+    /// The damage of the first column does not heal: a keyframe has to
+    /// fit two frame intervals of bits, what it gets wrong in the chroma
+    /// of a flat part stays while the part stands still (the next keyframe
+    /// is two minutes away), and it shows as a fine regular pattern of
+    /// coloured dots on a dark flat colour. And the quarter pass made
+    /// H.265 use a quarter of its bitrate on this picture. Tried and
+    /// without effect on the pattern: a longer buffer of the rate control
+    /// short of one that overshoots the bitrate, temporal adaptive
+    /// quantisation, intra refresh, chroma quantiser offsets, the
+    /// low-latency and high-quality tunings, presets P2 and P6, and a
+    /// first pass at full resolution (worse).
     #[must_use]
     pub fn low_latency(
         codec: Codec,
@@ -332,7 +371,8 @@ impl EncoderConfig {
             tuning: Tuning::UltraLowLatency,
             fallback_tuning: Some(Tuning::LowLatency),
             rate_control,
-            multi_pass: MultiPass::QuarterResolution,
+            multi_pass: MultiPass::Disabled,
+            spatial_aq: true,
             refresh: Refresh::KeyframeInterval {
                 frames: keyframe_interval,
             },
@@ -378,6 +418,12 @@ impl EncoderConfig {
         raw.version = sys::NVCODEC_NV_ENC_CONFIG_VER;
         apply_rate(&self.rate_control, &mut raw.rcParams);
         raw.rcParams.multiPass = self.multi_pass.raw();
+        // The strength is the driver's choice (0), which follows the
+        // picture; a fixed strength of 15 measured the same. Temporal
+        // adaptive quantisation stays as the preset has it (off): it
+        // changed nothing in the measurement of `low_latency`.
+        raw.rcParams.set_enableAQ(u32::from(self.spatial_aq));
+        raw.rcParams.set_aqStrength(0);
         // Reference pictures only in the past: nothing is held back, every
         // input picture produces its bitstream at once.
         raw.frameIntervalP = 1;
@@ -412,6 +458,7 @@ impl EncoderConfig {
                 codec.set_enableIntraRefresh(refresh_on);
                 codec.intraRefreshPeriod = refresh_period;
                 codec.intraRefreshCnt = refresh_frames;
+                apply_colour(&mut codec.h264VUIParameters);
             }
             Codec::Hevc => {
                 // SAFETY: as above.
@@ -422,6 +469,7 @@ impl EncoderConfig {
                 codec.set_enableIntraRefresh(refresh_on);
                 codec.intraRefreshPeriod = refresh_period;
                 codec.intraRefreshCnt = refresh_frames;
+                apply_colour(&mut codec.hevcVUIParameters);
             }
             Codec::Av1 => {
                 // SAFETY: as above.
@@ -431,9 +479,37 @@ impl EncoderConfig {
                 codec.set_enableIntraRefresh(refresh_on);
                 codec.intraRefreshPeriod = refresh_period;
                 codec.intraRefreshCnt = refresh_frames;
+                codec.colorPrimaries = sys::NV_ENC_VUI_COLOR_PRIMARIES_BT709;
+                codec.transferCharacteristics = sys::NV_ENC_VUI_TRANSFER_CHARACTERISTIC_BT709;
+                codec.matrixCoefficients = sys::NV_ENC_VUI_MATRIX_COEFFS_BT709;
+                codec.colorRange = COLOUR_RANGE_LIMITED;
             }
         }
     }
+}
+
+/// `colorRange` of AV1 and `videoFullRangeFlag` of H.264 and H.265 for the
+/// studio range: luma 16 to 235, chroma 16 to 240.
+const COLOUR_RANGE_LIMITED: u32 = 0;
+
+/// Writes the colour of every stream: BT.709 in the studio range.
+///
+/// The driver converts an RGB input picture with the matrix the stream
+/// signals, and a stream that signals none gets one chosen by its size:
+/// BT.601 up to 720 columns, BT.709 above (measured on an RTX 5090,
+/// 2026-12-20: 642x362 came out as BT.601, 854x480 and larger as BT.709).
+/// A viewer converts every stream back with one matrix, so a small picture
+/// (a camera, a small window) had its colours shifted. Signalled, the
+/// matrix is the same at every size, and a decoder that reads the
+/// description is told the truth.
+const fn apply_colour(vui: &mut sys::NV_ENC_CONFIG_H264_VUI_PARAMETERS) {
+    vui.videoSignalTypePresentFlag = 1;
+    vui.videoFormat = sys::NV_ENC_VUI_VIDEO_FORMAT_UNSPECIFIED;
+    vui.videoFullRangeFlag = COLOUR_RANGE_LIMITED;
+    vui.colourDescriptionPresentFlag = 1;
+    vui.colourPrimaries = sys::NV_ENC_VUI_COLOR_PRIMARIES_BT709;
+    vui.transferCharacteristics = sys::NV_ENC_VUI_TRANSFER_CHARACTERISTIC_BT709;
+    vui.colourMatrix = sys::NV_ENC_VUI_MATRIX_COEFFS_BT709;
 }
 
 /// Checks a rate control without the driver.
@@ -469,6 +545,16 @@ pub(crate) fn apply_rate(rate: &ConstantBitrate, raw: &mut sys::NV_ENC_RC_PARAMS
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The stream says BT.709 in the studio range.
+    fn assert_bt709(vui: &sys::NV_ENC_CONFIG_H264_VUI_PARAMETERS) {
+        assert_eq!(vui.videoSignalTypePresentFlag, 1);
+        assert_eq!(vui.videoFullRangeFlag, 0);
+        assert_eq!(vui.colourDescriptionPresentFlag, 1);
+        assert_eq!(vui.colourPrimaries, 1);
+        assert_eq!(vui.transferCharacteristics, 1);
+        assert_eq!(vui.colourMatrix, 1);
+    }
 
     fn config(codec: Codec) -> EncoderConfig {
         let frame_rate = FrameRate::fps(60);
@@ -513,7 +599,7 @@ mod tests {
     }
 
     #[test]
-    fn the_low_latency_configuration_is_the_one_of_the_cpp_encoder() {
+    fn the_low_latency_configuration_is_set_field_by_field() {
         for codec in Codec::ALL {
             let config = config(codec);
             config.validate().expect("valid");
@@ -537,10 +623,11 @@ mod tests {
             assert_eq!(raw.rcParams.maxBitRate, 6_000_000);
             assert_eq!(raw.rcParams.vbvBufferSize, 200_000);
             assert_eq!(raw.rcParams.vbvInitialDelay, 200_000);
-            assert_eq!(
-                raw.rcParams.multiPass,
-                sys::NV_ENC_TWO_PASS_QUARTER_RESOLUTION
-            );
+            // One pass, with spatial adaptive quantisation at the driver's
+            // strength: see `low_latency`.
+            assert_eq!(raw.rcParams.multiPass, sys::NV_ENC_MULTI_PASS_DISABLED);
+            assert_eq!(raw.rcParams.enableAQ(), 1);
+            assert_eq!(raw.rcParams.aqStrength(), 0);
             assert_eq!(raw.rcParams.enableMinQP(), 0);
             assert_eq!(raw.rcParams.enableMaxQP(), 0);
             assert_eq!(raw.rcParams.enableLookahead(), 0);
@@ -557,6 +644,7 @@ mod tests {
                         assert_eq!(codec.idrPeriod, 7200);
                         assert_eq!(codec.enableFillerDataInsertion(), 0);
                         assert_eq!(codec.enableIntraRefresh(), 0);
+                        assert_bt709(&codec.h264VUIParameters);
                     }
                     Codec::Hevc => {
                         let codec = &raw.encodeCodecConfig.hevcConfig;
@@ -564,12 +652,18 @@ mod tests {
                         assert_eq!(codec.idrPeriod, 7200);
                         assert_eq!(codec.enableFillerDataInsertion(), 0);
                         assert_eq!(codec.enableIntraRefresh(), 0);
+                        assert_bt709(&codec.hevcVUIParameters);
                     }
                     Codec::Av1 => {
                         let codec = &raw.encodeCodecConfig.av1Config;
                         assert_eq!(codec.repeatSeqHdr(), 1);
                         assert_eq!(codec.idrPeriod, 7200);
                         assert_eq!(codec.enableIntraRefresh(), 0);
+                        // BT.709 in the studio range, at every size.
+                        assert_eq!(codec.colorPrimaries, 1);
+                        assert_eq!(codec.transferCharacteristics, 1);
+                        assert_eq!(codec.matrixCoefficients, 1);
+                        assert_eq!(codec.colorRange, 0);
                     }
                 }
             }

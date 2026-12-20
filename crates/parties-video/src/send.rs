@@ -244,6 +244,7 @@ struct SendShared {
     reported_refused: NewestSeq,
 
     // The capture thread's counters.
+    frames_delivered: AtomicU64,
     frames_paced: AtomicU64,
     drops_pacing: AtomicU64,
     drops_too_small: AtomicU64,
@@ -443,6 +444,7 @@ impl SendPipeline {
             refusal_episodes: AtomicU64::new(0),
             refusal_episode_us: AtomicI64::new(0),
             reported_refused: NewestSeq::default(),
+            frames_delivered: AtomicU64::new(0),
             frames_paced: AtomicU64::new(0),
             drops_pacing: AtomicU64::new(0),
             drops_too_small: AtomicU64::new(0),
@@ -532,13 +534,16 @@ fn capture_loop(shared: &SendShared, mut source: Box<dyn VideoSource>) {
         }
         match source.next_frame(MAX_SOURCE_WAIT) {
             Ok(Some(frame)) => {
+                shared.frames_delivered.fetch_add(1, Ordering::AcqRel);
                 if frame.frame.width < MIN_ENCODE_DIMENSION
                     || frame.frame.height < MIN_ENCODE_DIMENSION
                 {
                     shared.drops_too_small.fetch_add(1, Ordering::AcqRel);
+                    source.last_frame_used(false);
                     continue;
                 }
                 let admitted = pacer.admit(frame.capture_us);
+                source.last_frame_used(admitted);
                 newest = can_repeat(&frame).then(|| frame.clone());
                 newest_went_on = admitted;
                 if !admitted {
@@ -571,6 +576,8 @@ fn capture_loop(shared: &SendShared, mut source: Box<dyn VideoSource>) {
                         .timestamp
                         .saturating_add(stood.saturating_mul(10));
                     newest_went_on = true;
+                    // It goes on after all: the source keeps it.
+                    source.last_frame_used(true);
                     shared.frames_repeated.fetch_add(1, Ordering::AcqRel);
                     shared.frames_paced.fetch_add(1, Ordering::AcqRel);
                     if shared.slot.put(again).is_some() {
@@ -678,6 +685,7 @@ struct SendCore {
     refusal: RefusalHold,
 
     drops: SendDrops,
+    frames_submitted: u64,
     frames_encoded: u64,
     frames_sent: u64,
     keyframes_sent: u64,
@@ -686,8 +694,9 @@ struct SendCore {
     sent: RateMeter,
     encode_time: DurationMeter,
     last_stats_us: Option<i64>,
-    paced_at: Option<(i64, u64)>,
+    paced_at: Option<(i64, u64, u64)>,
     fps_captured: f64,
+    fps_delivered: f64,
 }
 
 impl SendCore {
@@ -729,6 +738,7 @@ impl SendCore {
             frame_seq: 0,
             refusal: RefusalHold::new(),
             drops: SendDrops::default(),
+            frames_submitted: 0,
             frames_encoded: 0,
             frames_sent: 0,
             keyframes_sent: 0,
@@ -739,6 +749,7 @@ impl SendCore {
             last_stats_us: None,
             paced_at: None,
             fps_captured: 0.0,
+            fps_delivered: 0.0,
         }
     }
 
@@ -773,6 +784,14 @@ impl SendCore {
             self.controller.on_connection_stats(now, &sample);
         }
         if let Some(target) = lock(&shared.pending_target_bps).take() {
+            if target != self.target_bps {
+                tracing::info!(
+                    track = self.track.0,
+                    from_kbps = self.target_bps / 1000,
+                    to_kbps = target / 1000,
+                    "the ceiling of a share's bitrate changed"
+                );
+            }
             self.target_bps = target;
             self.controller.set_target_bitrate(target);
         }
@@ -781,7 +800,24 @@ impl SendCore {
             .peak_outstanding
             .max(self.controller.outstanding_bytes());
         if let Some(update) = self.controller.take_bitrate_update() {
-            self.bitrate_bps = update.clamp(VIDEO_MIN_BITRATE, VIDEO_MAX_BITRATE);
+            let update = update.clamp(VIDEO_MIN_BITRATE, VIDEO_MAX_BITRATE);
+            if update != self.bitrate_bps {
+                // The send controller moved the encoder's bitrate: down
+                // for a queue that stands or frames it turned away, back
+                // up toward the ceiling when the link is clean.
+                let controller = self.controller.stats();
+                tracing::info!(
+                    track = self.track.0,
+                    from_kbps = self.bitrate_bps / 1000,
+                    to_kbps = update / 1000,
+                    ceiling_kbps = self.target_bps / 1000,
+                    queue_ms = controller.queue_delay_ms,
+                    acknowledged_kbps = controller.goodput_bps / 1000,
+                    rtt_ms = controller.rtt_us / 1000,
+                    "the encoder's bitrate of a share changed"
+                );
+            }
+            self.bitrate_bps = update;
             if let Some(active) = &mut self.encoder {
                 active.encoder.set_bitrate(self.bitrate_bps);
             }
@@ -881,6 +917,7 @@ impl SendCore {
         let Some(active) = &mut self.encoder else {
             return;
         };
+        self.frames_submitted = self.frames_submitted.saturating_add(1);
         let started = now_us();
         let result = active.encoder.encode(&input, force);
         let finished = now_us();
@@ -1012,6 +1049,21 @@ impl SendCore {
         match self.codecs.create_encoder(&config, self.use_software) {
             Ok(created) => {
                 let info = created.instance.info();
+                tracing::info!(
+                    track = self.track.0,
+                    backend = %info.backend,
+                    codec = %info.codec,
+                    width = info.width,
+                    height = info.height,
+                    captured_width = frame.width,
+                    captured_height = frame.height,
+                    scaled_before_it = scaled,
+                    fps,
+                    bitrate_kbps = config.bitrate / 1000,
+                    ceiling_kbps = self.target_bps / 1000,
+                    software = self.use_software,
+                    "video encoder made"
+                );
                 self.encoder = Some(ActiveEncoder {
                     encoder: created.instance,
                     info,
@@ -1026,7 +1078,15 @@ impl SendCore {
                 self.force_keyframe = true;
                 true
             }
-            Err(_) => {
+            Err(error) => {
+                tracing::warn!(
+                    track = self.track.0,
+                    %error,
+                    width,
+                    height,
+                    software = self.use_software,
+                    "no video encoder could be made"
+                );
                 if !self.use_software {
                     // Nothing in the primary chain worked: the software
                     // codecs are the last resort.
@@ -1128,14 +1188,16 @@ impl SendCore {
         self.sent.roll(now);
         self.encode_time.roll(now);
         let paced = shared.frames_paced.load(Ordering::Acquire);
+        let delivered = shared.frames_delivered.load(Ordering::Acquire);
         match self.paced_at {
-            Some((at, count)) if now.saturating_sub(at) >= RATE_WINDOW_US => {
-                self.fps_captured =
-                    paced.saturating_sub(count) as f64 * 1e6 / now.saturating_sub(at) as f64;
-                self.paced_at = Some((now, paced));
+            Some((at, count, source)) if now.saturating_sub(at) >= RATE_WINDOW_US => {
+                let window = now.saturating_sub(at) as f64;
+                self.fps_captured = paced.saturating_sub(count) as f64 * 1e6 / window;
+                self.fps_delivered = delivered.saturating_sub(source) as f64 * 1e6 / window;
+                self.paced_at = Some((now, paced, delivered));
             }
             Some(_) => {}
-            None => self.paced_at = Some((now, paced)),
+            None => self.paced_at = Some((now, paced, delivered)),
         }
         let mut drops = self.drops;
         drops.add_n(
@@ -1160,14 +1222,17 @@ impl SendCore {
             height,
             target_fps: shared.fps.load(Ordering::Acquire),
             target_bitrate_bps: self.target_bps,
+            fps_delivered: self.fps_delivered,
             fps_captured: self.fps_captured,
             fps_sent: self.sent.events_per_s(),
             bitrate_sent_bps: self.sent.bits_per_s(),
             encoder: self.encoder.as_ref().map(|active| active.info),
             software_fallback: self.use_software,
             encoders_created: self.encoders_created,
+            frames_delivered: delivered,
             frames_paced: paced,
             frames_repeated: shared.frames_repeated.load(Ordering::Acquire),
+            frames_submitted: self.frames_submitted,
             frames_encoded: self.frames_encoded,
             frames_sent: self.frames_sent,
             keyframes_sent: self.keyframes_sent,

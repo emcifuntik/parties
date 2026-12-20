@@ -1149,6 +1149,33 @@ fn the_bitrate_says_what_the_roles_allow_when_the_slider_reaches_above_it() {
     let (x, _, width, _) = shell.bounds("video-bitrate-hint");
     let (card_x, _, card_width, _) = shell.bounds("settings-sharing");
     assert!(x + width <= card_x + card_width - 28.0, "{x} {width}");
+    // A bitrate the roles allow is the one that is sent.
+    assert_eq!(shell.text("video-bitrate-value"), "8 Mbps");
+    let (short_x, _, short_width, _) = shell.bounds("video-bitrate-value");
+
+    // Set above what the roles allow, the value says what is sent of it.
+    let mut state = fixtures::glass_shell(&Pictures::none());
+    state.settings_page = SettingsPage::VideoAndSharing;
+    state.switcher.view = View::Settings;
+    state.video.share_bitrate_mbps = 20;
+    state.video.share_bitrate_limit_mbps = Some(8);
+    let mut shell = Harness::with(state);
+    assert_eq!(
+        shell.text("video-bitrate-value"),
+        "20 Mbps set, 8 Mbps sent"
+    );
+    // The longer value ends where the short one does, at the end of its
+    // row, and leaves the label of the row its room.
+    let (x, _, width, _) = shell.bounds("video-bitrate-value");
+    let (slider_x, _, slider_width, _) = shell.bounds("video-bitrate");
+    assert!(
+        (x + width - (short_x + short_width)).abs() < 0.5,
+        "{x} {width}, the short one {short_x} {short_width}"
+    );
+    assert!(
+        x >= slider_x + slider_width / 3.0 && x + width <= slider_x + slider_width + 0.5,
+        "{x} {width} in a row of {slider_x} {slider_width}"
+    );
 }
 
 // --- Settings: Hotkeys ---

@@ -3,7 +3,7 @@
 //!
 //! | Function | C++ |
 //! |---|---|
-//! | [`bgra_to_i420`] | The BGRA to I420 loop of `OpenH264Encoder::encode` (BT.601, limited range, top-left chroma sample) |
+//! | [`bgra_to_i420`] | The BGRA to I420 loop of `OpenH264Encoder::encode` (now BT.709 in the studio range, chroma the mean of its block) |
 //! | [`nv12_to_i420`] | The deinterleaving loop of `MftDecoder::collect_output` |
 //! | [`i420_to_nv12`] | New: the Media Foundation encoder fed from system memory |
 //! | [`pad_i420`] | New: an odd-sized picture handed to an encoder that encodes the even size `create_encoder` rounds up to |
@@ -35,10 +35,14 @@ pub const fn nv12_len(width: u32, height: u32) -> usize {
 /// Converts packed BGRA (`stride` bytes from one row to the next) into
 /// I420 in `out`, which must be [`i420_len`] bytes long.
 ///
-/// The arithmetic is the C++ one exactly: BT.601 with limited range in
-/// fixed point (`Y = ((66 R + 129 G + 25 B + 128) >> 8) + 16`), and each
-/// chroma sample taken from the top-left pixel of its 2x2 block instead of
-/// their average.
+/// BT.709 in the studio range, in fixed point
+/// (`Y = ((47 R + 157 G + 16 B + 128) >> 8) + 16`): the matrix every
+/// encoder of the crate is set to and the one a viewer converts back with
+/// (the C++ loop this replaces used BT.601, which a viewer showed with
+/// shifted colours). Each chroma sample is the mean of the pixels of its
+/// 2x2 block (of the one or two there are at an odd edge), as the hardware
+/// encoders make theirs: the top-left pixel alone, which the C++ took,
+/// gives thin coloured text the colour of every other column.
 ///
 /// `None` when a slice is too short or the stride shorter than a row.
 #[must_use]
@@ -56,9 +60,12 @@ pub fn bgra_to_i420(
     let (cw, ch) = (width.div_ceil(2) as usize, height.div_ceil(2) as usize);
     let (y_plane, chroma) = out.split_at_mut(w * h);
     let (u_plane, v_plane) = chroma.split_at_mut(cw * ch);
-    for y in 0..h {
+    let row_of = |y: usize| {
         let start = y.checked_mul(stride)?;
-        let row = bgra.get(start..start.checked_add(w * 4)?)?;
+        bgra.get(start..start.checked_add(w * 4)?)
+    };
+    for y in 0..h {
+        let row = row_of(y)?;
         let y_row = &mut y_plane[y * w..(y + 1) * w];
         for (pixel, luma) in row.chunks_exact(4).zip(y_row.iter_mut()) {
             let (b, g, r) = (
@@ -66,20 +73,28 @@ pub fn bgra_to_i420(
                 i32::from(pixel[1]),
                 i32::from(pixel[2]),
             );
-            *luma = (((66 * r + 129 * g + 25 * b + 128) >> 8) + 16) as u8;
+            *luma = (((47 * r + 157 * g + 16 * b + 128) >> 8) + 16) as u8;
         }
         if y % 2 == 0 {
+            // The row below, or this one again at an odd bottom edge.
+            let below = if y + 1 < h { row_of(y + 1)? } else { row };
             let uv_row = y / 2;
             let u_row = &mut u_plane[uv_row * cw..(uv_row + 1) * cw];
             let v_row = &mut v_plane[uv_row * cw..(uv_row + 1) * cw];
-            for (x, pixel) in row.chunks_exact(4).step_by(2).enumerate() {
-                let (b, g, r) = (
-                    i32::from(pixel[0]),
-                    i32::from(pixel[1]),
-                    i32::from(pixel[2]),
-                );
-                u_row[x] = (((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128) as u8;
-                v_row[x] = (((112 * r - 94 * g - 18 * b + 128) >> 8) + 128) as u8;
+            for (x, (top, bottom)) in row.chunks(8).zip(below.chunks(8)).enumerate() {
+                // Two pixels of each row, or one at an odd right edge.
+                let (mut b, mut g, mut r) = (0_i32, 0_i32, 0_i32);
+                let mut count = 0_i32;
+                for pixel in top.chunks_exact(4).chain(bottom.chunks_exact(4)) {
+                    b += i32::from(pixel[0]);
+                    g += i32::from(pixel[1]);
+                    r += i32::from(pixel[2]);
+                    count += 1;
+                }
+                let half = count / 2;
+                let (b, g, r) = ((b + half) / count, (g + half) / count, (r + half) / count);
+                u_row[x] = (((-26 * r - 86 * g + 112 * b + 128) >> 8) + 128) as u8;
+                v_row[x] = (((112 * r - 102 * g - 10 * b + 128) >> 8) + 128) as u8;
             }
         }
     }

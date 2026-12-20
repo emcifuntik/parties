@@ -696,9 +696,11 @@ fn share_card(data: &DiagnosticsData, session: &SessionSource, kind: VideoKind) 
             "encoder",
             sent.as_ref().and_then(encoder_name),
         ))
-        // What the user set, what the roles leave of it, and what the
-        // refusals of the server leave of that.
-        .with(known("target", "target", share, |share| {
+        // What the user set, what the roles leave of it, what the
+        // refusals of the server leave of that, and what the encoder is
+        // set to now: the connection may hold it below the ceiling. What
+        // is sent is the bitrate of the network group.
+        .with(known("target", "asked", share, |share| {
             rate(share.settings.fps, share.settings.bitrate_bps)
         }))
         .with(known("limit", "role limit", share, |share| {
@@ -711,6 +713,9 @@ fn share_card(data: &DiagnosticsData, session: &SessionSource, kind: VideoKind) 
         .with(known("ceiling", "ceiling", ceiling, |ceiling| {
             rate(ceiling.fps, ceiling.bitrate_bps)
         }))
+        .with(known("encoder-rate", "encoder set to", stats, |stats| {
+            text::bitrate(f64::from(stats.controller.bitrate_bps))
+        }))
         .with(Reading::maybe(
             "scaling",
             "scaling",
@@ -718,6 +723,11 @@ fn share_card(data: &DiagnosticsData, session: &SessionSource, kind: VideoKind) 
         ));
 
     let mut frames = ReadingGroup::new("frames", "Frames")
+        // The rate of the source before the pacer, beside the rate asked
+        // for: a source below it is what holds the share back.
+        .with(known("source", "from the source", stats, |stats| {
+            format!("{:.0} of {} fps", stats.fps_delivered, stats.target_fps)
+        }))
         // What the source delivered: what the pacer let through, less the
         // pictures sent again, and what it turned away.
         .with(known("captured", "captured", stats, |stats| {
@@ -731,6 +741,9 @@ fn share_card(data: &DiagnosticsData, session: &SessionSource, kind: VideoKind) 
         }))
         .with(known("paced", "paced out", stats, |stats| {
             count(stats.drops.get(SendDrop::Pacing))
+        }))
+        .with(known("submitted", "to the encoder", stats, |stats| {
+            count(stats.frames_submitted)
         }))
         .with(known("encoded", "encoded", stats, |stats| {
             count(stats.frames_encoded)

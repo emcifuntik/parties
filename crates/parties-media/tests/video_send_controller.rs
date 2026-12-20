@@ -808,3 +808,114 @@ fn queue_spike_is_not_congestion() {
     assert_eq!(c.stats().decreases, 0);
     expect_no_update(&mut c, "nothing changed");
 }
+
+/// The configuration a share runs with: the defaults, at `target`.
+fn share_cfg(target: u32) -> VideoSendControllerConfig {
+    VideoSendControllerConfig {
+        target_bitrate_bps: target,
+        ..VideoSendControllerConfig::default()
+    }
+}
+
+/// One window of a clean link at 60 frames per second: every frame of the
+/// current bitrate is handed over and has left before the window ends.
+/// Returns the time of the tick.
+fn clean_window(c: &mut VideoSendController, cfg: &VideoSendControllerConfig, t: i64) -> i64 {
+    let frames = 60 * cfg.window_ms / 1000;
+    let frame = (c.bitrate_bps() / 8 / 60) as usize;
+    for _ in 0..frames {
+        assert!(c.admit_frame(), "a clean link turned a frame away");
+        c.on_enqueued(frame);
+        c.on_completed(frame);
+    }
+    let t = t + i64::from(cfg.window_ms) * MS;
+    c.tick(t);
+    t
+}
+
+/// How many seconds of a clean link the controller needs to be back at
+/// its target.
+fn seconds_to_target(c: &mut VideoSendController, cfg: &VideoSendControllerConfig, t: i64) -> f64 {
+    let mut now = t;
+    // Bounded: two minutes.
+    for _ in 0..120_000 / cfg.window_ms {
+        if c.bitrate_bps() == cfg.target_bitrate_bps {
+            break;
+        }
+        now = clean_window(c, cfg, now);
+    }
+    assert_eq!(c.bitrate_bps(), cfg.target_bitrate_bps, "never back");
+    (now - t) as f64 / 1e6
+}
+
+/// Not in the C++. A share on a clean link encodes at the bitrate it was
+/// given from its first frame, and stays there: there is no ramp-up. The
+/// owner's 5.8 Mbit/s of 20 asked for was not the controller's (the roles
+/// allowed 8, and the encoder spent three quarters of that).
+#[test]
+fn a_share_starts_at_its_bitrate_and_stays_there_on_a_clean_link() {
+    for target in [8_000_000, 20_000_000] {
+        let cfg = share_cfg(target);
+        let mut c = VideoSendController::new(cfg);
+        expect_update(&mut c, target, "the first bitrate is the target");
+        c.tick(T0);
+        let mut t = T0;
+        // Thirty seconds.
+        for _ in 0..30_000 / cfg.window_ms {
+            t = clean_window(&mut c, &cfg, t);
+            assert_eq!(c.bitrate_bps(), target);
+        }
+        assert_eq!(c.stats().decreases, 0);
+        assert_eq!(c.stats().admission_drops, 0);
+        expect_no_update(&mut c, "nothing changed");
+    }
+}
+
+/// Not in the C++. How long a clean link needs to bring the bitrate back:
+/// two seconds after one step down, and from the floor ten per cent a
+/// second, which is 25 seconds to 8 Mbit/s and 34 to 20. A ceiling that is
+/// raised while a share runs (the roles, the slider) is reached at the
+/// same pace: ten seconds from 8 to 20 Mbit/s.
+#[test]
+fn a_clean_link_brings_the_bitrate_back_within_bounds() {
+    // One step down.
+    let cfg = share_cfg(8_000_000);
+    let mut c = VideoSendController::new(cfg);
+    // The queue stands from before the first window.
+    c.on_enqueued(4_000_000);
+    c.tick(T0);
+    let t = run_windows(&mut c, &cfg, T0, cfg.congested_windows);
+    assert_eq!(c.stats().decreases, 1);
+    assert!(c.bitrate_bps() < 8_000_000);
+    c.on_completed(4_000_000);
+    let seconds = seconds_to_target(&mut c, &cfg, t);
+    assert!(seconds <= 2.0, "one step down: {seconds} s");
+
+    // From the floor.
+    for (target, bound) in [(8_000_000, 25.0), (20_000_000, 34.0)] {
+        let cfg = share_cfg(target);
+        let mut c = VideoSendController::new(cfg);
+        c.on_enqueued(40_000_000);
+        c.tick(T0);
+        let mut t = T0;
+        // Bounded: a minute of a standing queue.
+        for _ in 0..60_000 / cfg.window_ms {
+            t = run_windows(&mut c, &cfg, t, 1);
+        }
+        assert_eq!(c.bitrate_bps(), VIDEO_ADAPT_MIN_BITRATE, "the floor");
+        c.on_completed(40_000_000);
+        let seconds = seconds_to_target(&mut c, &cfg, t);
+        assert!(seconds <= bound, "from the floor to {target}: {seconds} s");
+        assert!(seconds >= bound - 3.0, "the bound is stale: {seconds} s");
+    }
+
+    // A ceiling raised while the share runs.
+    let cfg = share_cfg(8_000_000);
+    let mut c = VideoSendController::new(cfg);
+    c.tick(T0);
+    c.set_target_bitrate(20_000_000);
+    assert_eq!(c.bitrate_bps(), 8_000_000, "raising widens the room only");
+    let raised = share_cfg(20_000_000);
+    let seconds = seconds_to_target(&mut c, &raised, T0);
+    assert!(seconds <= 10.0, "from 8 to 20 Mbit/s: {seconds} s");
+}

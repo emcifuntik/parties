@@ -1052,6 +1052,131 @@ viewer's. It also showed:
   network, and the sound together with a voice.
 
 
+### 5.2.2 What the first shared window showed (2026-12-20)
+
+The owner shared a browser window that played a 60 fps video, from one
+client to another on one machine: 20 Mbit/s and 60 fps set, 5.6 to
+5.8 Mbit/s and 46 to 48 fps watched, and a fine pattern of coloured dots on
+the flat dark side bar at the left and in the bottom left corner. Three
+causes, none of them the network's (0 % loss, 2 ms).
+
+**The bitrate.** Four numbers stand between the slider and the wire, and the
+window showed one of them:
+
+| | What decides it | In the report |
+|---|---|---|
+| Asked | The slider of the settings page, 1 to 20 Mbit/s | 20 |
+| Allowed | `max_video_bitrate` of the member's roles, clamped in `apply_limits` | 8 |
+| Ceiling | The allowed bitrate, lowered by 0.7 per refusal of the server and raised again when it is quiet (`LimitBackoff`) | 8 |
+| Encoder | What the send controller sets the encoder to: the ceiling from the first frame, less after a queue that stands (times 0.85 or 0.9 of what arrived), plus 10 % a second on a clean link | 8 |
+| Sent | What the encoder makes of it | 5.8 |
+
+The controller is not a ramp: a share starts at its ceiling (tested in
+`parties-media`: 30 s of a clean link at 8 and at 20 Mbit/s without a step;
+back from one step down within 2 s, from the floor within 25 s at 8 Mbit/s
+and 34 s at 20; a ceiling raised from 8 to 20 while a share runs is reached
+in 10 s). The last step of the table was the encoder's: a constant bitrate
+is a budget per frame at the nominal frame rate, so 46 frames of 60 spend
+46/60 of it (6.1 of 8 Mbit/s), and the quarter-resolution first pass of the
+C++ settings undershot by another 7 % on a busy picture (7.45 of 8 Mbit/s at
+a full 60 fps). The "10.0 Mbps" beside the bitrate's graph was the scale of
+the graph.
+
+What changed: the settings page says what is sent beside the value when the
+roles allow less ("20 Mbps set, 8 Mbps sent", above the line that says what
+the roles allow); the diagnostics card of a share has the four numbers
+("asked", "role limit", "ceiling", "encoder set to", and "bitrate" under
+Network); and the encoder's first pass is gone (below). What did not: a
+share whose source delivers fewer frames than it asks for still spends less
+than its bitrate, by the same ratio. An encoder told the rate of its source
+would spend the whole budget on fewer frames, each larger; that is a
+decision about bursts against the server's limit and is not made here.
+
+**The frame rate.** The capture asked Windows for at least a frame interval
+between two frames (`MinUpdateInterval` of 16.666 ms for 60 fps), as the C++
+did. The system delivers at the first tick of the display that is at least
+that long after the frame before: on a 144 Hz display two ticks are 13.9 ms,
+too early, so every third tick delivers, 20.8 ms apart, 48 frames per
+second. On a 60 Hz display the request equals the tick and the jitter of
+the composition decides. The capture now asks for a quarter of the frame
+interval (`pacing::source_min_interval_us`), which is shorter than a tick of
+every display up to four times the share's rate, and the pacer thins what
+arrives as it does for every source. The source's ring of four textures
+was counted for one frame per interval; the pipeline now tells the source
+which frames its pacer dropped (`VideoSource::last_frame_used`), and the
+next frame is written over a dropped one, so the ring still moves once per
+frame that goes on. Each frame the system delivers is still one copy on
+the graphics card, up to four per frame of the share. This is arithmetic and a simulation of
+that rule (the tests of `pacing.rs`: 48.0 fps before on 144 Hz and 55 on
+165 Hz, the share's rate after on 60 to 360 Hz, a 60 fps video on a 144 Hz
+display included); it is not a measurement of a real capture, which the
+tests may not open. The share's statistics count what the source delivered
+before the pacer (`SendStats::frames_delivered`, `fps_delivered`), the card
+shows it ("from the source: 144 of 60 fps") and the log has it, so that a
+run says whether the source was the cause.
+
+**The pattern of dots.** Reproduced without a window in
+`parties-video/tests/gpu_share_path.rs`: a 3840 x 2088 picture of that
+layout through the Direct3D 11 scaler to 1986 x 1080, NVENC at 8 Mbit/s and
+NVDEC. The scaler is exact (a flat colour in is the same flat colour out,
+the left edge starts at column 0); NVENC and both decoders keep every edge
+and every corner at 1986 x 1080 and five other sizes that are not multiples
+of 16 or 64 (`parties-encdec/tests/awkward_sizes.rs`: within 1 step of luma
+and 4 of chroma against BT.709, the hardware and the software decoder
+identical); the window's conversion and the toolkit's shader do not dither.
+What makes the pattern is the encoder under a starved rate control: with
+the C++ settings (a first pass at quarter resolution, no adaptive
+quantisation) the first keyframe is squeezed into two frame intervals of
+bits, the chroma of flat parts within a block or so of a hard edge or of
+the busy picture comes out wrong by up to 14 steps, alternating from sample
+to sample with the luma exact, and nothing repairs it while that part
+stands still: the same values at frame 30 and at frame 900. With one pass
+and spatial adaptive quantisation
+(`parties_nvcodec::nvenc::EncoderConfig::low_latency` has the table) the
+share of such samples falls from 2.8 to 3.3 % to 1.0 to 1.3 % for AV1, from
+1.1 to 3.9 % to 0.3 to 0.6 % for H.265 and from 1.5 to 2.6 % to 0.1 % for
+H.264, H.265 spends its bitrate (7.8 of 8 Mbit/s where it spent 1.9), and
+the busy part of the picture is no worse. What is left for AV1 does not
+heal either. Larger buffers of the rate control remove it and overshoot the
+bitrate (10.0 of 8 Mbit/s at eight frame intervals); intra refresh, chroma
+quantiser offsets, temporal adaptive quantisation, other presets and
+tunings did nothing for it. Open: a repair of parts that stand still (a
+periodic keyframe costs a burst the two-interval buffer exists to prevent),
+and whether H.265 should be preferred to AV1 on NVIDIA for a screen: on
+this synthetic picture its error in the busy part was a quarter of AV1's at
+the same bitrate, which wants a measurement on real pictures first.
+
+**The colours**, found on the way: NVENC converts an RGB input with a matrix
+it picks by size when the stream names none. 642 x 362 came back as BT.601
+(pure red as Y 81, U 90), 854 x 480 and larger as BT.709 (Y 63, U 102),
+and the viewers convert with BT.709 at every size, so a small share (a
+camera at 360 lines, a share scaled down) had its colours off. The stream
+now says BT.709 in the studio range for all three codecs, and the encoder
+follows it at every size. The software path's conversion
+(`parties_encdec::convert::bgra_to_i420`, OpenH264) was BT.601 with the
+top left pixel as the chroma of each block, and is BT.709 with the mean of
+the block.
+
+**One picture late in software**, found by the stricter reference: the
+software H.264 decoder (OpenH264) handed out the picture of the unit before
+for every unit of NVENC's H.264, under the time of the unit it was given
+(26 dB against its own source, 54 to 59 dB against the one before; the
+test's floor of 28 dB had let 29.7 dB pass). OpenH264 holds a picture back
+for a reordering it assumes of streams above the baseline profile; no
+encoder of Parties reorders, so the decoder now takes the held picture out
+with its unit (`FlushFrame` after a `DecodeFrameNoDelay` that gave none).
+The round trip's floor is 40 dB.
+
+**The log** said nothing of a share at INFO. It now has, per share: one
+line at its start ("a share starts": asked, allowed and starting frame
+rate, bitrate and height, the kind of source, the codec), one when the
+settings change, one for every encoder made (backend, codec, size, captured
+size, where it is scaled, bitrate) and for every step of the encoder's
+bitrate (from, to, ceiling, queue, acknowledged), and every ten seconds a
+line "share" with the frames at each stage (delivered, paced, submitted,
+encoded, sent, dropped), the rates and the five bitrates; and per watched
+stream a line "watched stream" every ten seconds beside the decoder's own.
+
 ### 5.3 Codec choice
 
 Today the publisher prefers AV1 > H.265 > H.264 and every viewer must cope,
@@ -1144,7 +1269,9 @@ BGRA texture at 1280 × 720, NVENC converts to YUV with the BT.709 matrix
 (54 dB against a BT.709 reference, 30 dB against BT.601, for all three
 codecs), while the conversion kernel of the decoder's fallback path, taken
 over from the C++, converts back with BT.601. Whatever turns a decoded frame
-into RGB has to use the matrix the encoder used.
+into RGB has to use the matrix the encoder used. That matrix depended on the
+size while the stream named none (BT.601 below 854 × 480); the encoder now
+names BT.709 in the studio range and uses it at every size (section 5.2.2).
 
 The ported tests come along: the decoder state machines and sequence policy
 as plain unit tests, and the hardware suites (`nvdec_d3d12_interop_test`,

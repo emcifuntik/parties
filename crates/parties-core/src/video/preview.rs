@@ -399,6 +399,10 @@ impl VideoSource for PreviewTee {
         self.source.set_rate(fps);
     }
 
+    fn last_frame_used(&mut self, used: bool) {
+        self.source.last_frame_used(used);
+    }
+
     fn stop(&mut self) {
         self.source.stop();
         // What the preview of pictures on the graphics card did while the

@@ -989,6 +989,9 @@ pub(crate) struct SessionVideo {
     /// Those of them the server said to send later, with when: at most
     /// [`MAX_QUEUED_VIDEO_REQUESTS`].
     retries: Vec<(Instant, Body, u8)>,
+    /// When the log last got its line of what each share and each watched
+    /// stream does ([`VIDEO_LOG_INTERVAL`]).
+    logged_at: Option<Instant>,
     /// The session asked to join or to leave a voice room and the server
     /// has not answered: a track of a share that ends now ended with its
     /// room.
@@ -1028,6 +1031,7 @@ impl SessionVideo {
             viewers: BTreeMap::new(),
             requests: Vec::new(),
             retries: Vec::new(),
+            logged_at: None,
             moving: false,
             stale: true,
             answers: Vec::new(),
@@ -1140,6 +1144,47 @@ impl SessionVideo {
 }
 
 /// The kind of track a share is published as.
+/// How often the log gets a line of what each share and each watched
+/// stream does.
+const VIDEO_LOG_INTERVAL: core::time::Duration = core::time::Duration::from_secs(10);
+
+/// A size as the log prints it: `1986x1080`.
+struct Size(u32, u32);
+
+impl core::fmt::Display for Size {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}x{}", self.0, self.1)
+    }
+}
+
+/// A rate or a time as the log prints it: one decimal.
+struct Rate(f64);
+
+impl core::fmt::Display for Rate {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{:.1}", self.0)
+    }
+}
+
+/// A share as the log names it.
+const fn share_name(kind: ShareKind) -> &'static str {
+    match kind {
+        ShareKind::Screen => "screen",
+        ShareKind::Camera => "camera",
+    }
+}
+
+/// What kind of source a share has, for the log: never its name, which is
+/// the title of a window.
+const fn source_name(source: &ShareSource) -> &'static str {
+    match source {
+        ShareSource::Screen { .. } => "screen",
+        ShareSource::Window { .. } => "window",
+        ShareSource::Camera { .. } => "camera",
+        ShareSource::Synthetic(_) => "synthetic",
+    }
+}
+
 const fn track_kind(kind: ShareKind) -> TrackKind {
     match kind {
         ShareKind::Screen => TrackKind::Screen,
@@ -1673,6 +1718,27 @@ impl SessionTask {
         // The clamp, with the ceilings of the back-off: a share that
         // starts is at its clamp.
         let applied = slot.backoff.applied(&slot.applied);
+        // What was asked for, what the roles allow of it and what the
+        // share starts with: the three differ, and a share that looks
+        // worse than its settings is read from this line first.
+        tracing::info!(
+            session = self.id.get(),
+            share = share_name(kind),
+            track,
+            source = source_name(&source),
+            asked_fps = settings.fps,
+            asked_kbps = settings.bitrate_bps / 1000,
+            asked_max_height = settings.max_height.unwrap_or(0),
+            scale = ?settings.scale,
+            allowed_fps = slot.applied.fps,
+            allowed_kbps = slot.applied.bitrate_bps / 1000,
+            allowed_max_height = slot.applied.max_height,
+            start_fps = applied.fps,
+            start_kbps = applied.bitrate_bps / 1000,
+            start_max_height = applied.max_height,
+            codec = %preferred,
+            "a share starts"
+        );
         slot.outflow = Some(outflow);
         slot.announcement = Some(Arc::clone(&announcement));
         slot.asked = 0;
@@ -2448,6 +2514,24 @@ impl SessionTask {
             return;
         };
         let pipeline = &running.pipeline;
+        if now != told {
+            tracing::info!(
+                session = self.id.get(),
+                share = share_name(kind),
+                asked_fps = settings.fps,
+                asked_kbps = settings.bitrate_bps / 1000,
+                allowed_kbps = slot.applied.bitrate_bps / 1000,
+                fps = now.applied.fps,
+                kbps = now.applied.bitrate_bps / 1000,
+                max_height = now.applied.max_height,
+                was_fps = told.applied.fps,
+                was_kbps = told.applied.bitrate_bps / 1000,
+                was_max_height = told.applied.max_height,
+                scale = ?now.scale,
+                codec = %now.preferred,
+                "the settings of a share changed"
+            );
+        }
         if now.applied.bitrate_bps != told.applied.bitrate_bps {
             pipeline.set_target_bitrate(now.applied.bitrate_bps);
         }
@@ -2867,7 +2951,88 @@ impl SessionTask {
         {
             pipeline.set_rtt(rtt_us);
         }
+        self.video_log(now);
         self.video_report(false);
+    }
+
+    /// Writes one line per share and per watched stream to the log every
+    /// [`VIDEO_LOG_INTERVAL`]: the frames at each stage since the start,
+    /// the rates of the last second and the bitrates asked for, allowed,
+    /// aimed at and reached. Where a stream loses its frames or its bits
+    /// is read from two such lines.
+    fn video_log(&mut self, now: Instant) {
+        if self
+            .video
+            .logged_at
+            .is_some_and(|at| now.duration_since(at) < VIDEO_LOG_INTERVAL)
+        {
+            return;
+        }
+        self.video.logged_at = Some(now);
+        for kind in ShareKind::ALL {
+            let slot = &self.video.slots[kind.index()];
+            let (Some(running), Some((_, settings))) = (&slot.running, &slot.wanted) else {
+                continue;
+            };
+            let stats = running.pipeline.stats();
+            tracing::info!(
+                session = self.id.get(),
+                share = share_name(kind),
+                size = %Size(stats.width, stats.height),
+                encoder = %stats.encoder.map_or_else(
+                    || String::from("none"),
+                    |info| format!("{} {}", info.backend, info.codec)
+                ),
+                fps_asked = settings.fps,
+                fps_target = stats.target_fps,
+                fps_source = %Rate(stats.fps_delivered),
+                fps_paced = %Rate(stats.fps_captured),
+                fps_sent = %Rate(stats.fps_sent),
+                delivered = stats.frames_delivered,
+                paced = stats.frames_paced,
+                submitted = stats.frames_submitted,
+                encoded = stats.frames_encoded,
+                sent = stats.frames_sent,
+                keyframes = stats.keyframes_sent,
+                dropped = stats.drops.total(),
+                kbps_asked = settings.bitrate_bps / 1000,
+                kbps_allowed = slot.applied.bitrate_bps / 1000,
+                kbps_ceiling = stats.target_bitrate_bps / 1000,
+                kbps_encoder = stats.controller.bitrate_bps / 1000,
+                kbps_sent = stats.bitrate_sent_bps as u64 / 1000,
+                queue_ms = stats.controller.queue_delay_ms,
+                encode_ms = %Rate(stats.encode_mean_us as f64 / 1000.0),
+                "share"
+            );
+        }
+        for (track, watch) in &self.video.pipelines {
+            let Some(pipeline) = &watch.pipeline else {
+                continue;
+            };
+            let stats = pipeline.stats();
+            tracing::info!(
+                session = self.id.get(),
+                track,
+                size = %Size(stats.width, stats.height),
+                decoder = %stats.decoder.map_or_else(
+                    || String::from("none"),
+                    |info| format!("{} {}", info.backend, info.codec)
+                ),
+                fps_received = %Rate(stats.fps_received),
+                fps_decoded = %Rate(stats.fps_decoded),
+                received = stats.frames_received,
+                keyframes = stats.keyframes_received,
+                decoded = stats.pictures_decoded,
+                dropped = stats.drops.total(),
+                lost = stats.frames_lost,
+                freezes = stats.freezes,
+                kbps_received = stats.bitrate_received_bps as u64 / 1000,
+                jitter_ms = stats.router.jitter_us / 1000,
+                playout_ms = stats.router.playout_delay_us / 1000,
+                decode_ms = %Rate(stats.decode_mean_us as f64 / 1000.0),
+                "watched stream"
+            );
+        }
     }
 
     /// Answers the refusals of the server for a share that runs: one step

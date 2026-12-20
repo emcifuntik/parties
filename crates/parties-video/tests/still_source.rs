@@ -68,9 +68,18 @@ struct Window {
     given: Arc<AtomicU64>,
     lives: Lives,
     ring: Vec<NativeHandle>,
+    /// What the pipeline said of each frame: whether it went on.
+    verdicts: Arc<Mutex<Vec<bool>>>,
 }
 
 impl VideoSource for Window {
+    fn last_frame_used(&mut self, used: bool) {
+        self.verdicts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(used);
+    }
+
     fn kind(&self) -> SourceKind {
         SourceKind::Window
     }
@@ -193,6 +202,7 @@ struct Run {
     given: Arc<AtomicU64>,
     sent: Arc<Sent>,
     timestamps: Arc<Mutex<Vec<i64>>>,
+    verdicts: Arc<Mutex<Vec<bool>>>,
 }
 
 impl Run {
@@ -213,6 +223,7 @@ impl Run {
         config.device = Some(NativeHandle::new("device"));
         let moving = Arc::new(AtomicBool::new(true));
         let given = Arc::new(AtomicU64::new(0));
+        let verdicts = Arc::new(Mutex::new(Vec::new()));
         let pipeline = SendPipeline::start(
             config,
             Box::new(Window {
@@ -220,6 +231,7 @@ impl Run {
                 given: Arc::clone(&given),
                 lives,
                 ring: (0..4_u64).map(NativeHandle::new).collect(),
+                verdicts: Arc::clone(&verdicts),
             }),
             codecs,
             Box::new(Delivering {
@@ -233,7 +245,15 @@ impl Run {
             given,
             sent,
             timestamps,
+            verdicts,
         }
+    }
+
+    fn verdicts(&self) -> Vec<bool> {
+        self.verdicts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Waits until `done` holds, at most five seconds.
@@ -338,6 +358,26 @@ fn the_last_picture_of_a_window_goes_out_though_the_pacer_dropped_it() {
     let repeated = handle.frames_repeated();
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(handle.frames_repeated(), repeated, "it is sent once");
+
+    // The source was told of every frame whether it went on: a screen
+    // writes its next frame over one that did not, and must not do that
+    // to one that is sent after all. One verdict per frame, and one more
+    // for the frame that was sent again.
+    let verdicts = run.verdicts();
+    let given = run.given.load(Ordering::Acquire);
+    assert_eq!(verdicts.len() as u64, given + repeated);
+    assert_eq!(verdicts.last(), Some(&true), "the newest frame went on");
+    let went_on = verdicts.iter().filter(|used| **used).count() as u64;
+    run.until("the statistics of the pipeline at rest", |run| {
+        let stats = run.pipeline.stats();
+        stats.frames_paced == went_on && stats.frames_delivered == given
+    });
+    let stats = run.pipeline.stats();
+    assert_eq!(
+        stats.drops.get(parties_video::SendDrop::Pacing),
+        given + repeated - went_on,
+        "every frame the pacer dropped was said to be free"
+    );
 }
 
 #[test]

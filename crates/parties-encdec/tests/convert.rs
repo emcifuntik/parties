@@ -1,58 +1,94 @@
-//! The CPU pixel conversions (`convert`): the BGRA to I420 loop of the C++
-//! OpenH264 encoder, value for value, and the NV12 and padding helpers.
+//! The CPU pixel conversions (`convert`): the BGRA to I420 loop of the
+//! software encoder, against BT.709 in floating point, and the NV12 and
+//! padding helpers.
 
 use parties_encdec::I420Frame;
 use parties_encdec::convert::{
     bgra_to_i420, i420_len, i420_to_nv12, nv12_len, nv12_to_i420, pad_i420,
 };
 
-/// The C++ arithmetic, written out the way `openh264_encoder.cpp` writes
-/// it (`static_cast<uint8_t>(...) + 16` into a `uint8_t`).
-fn cpp_y(r: i32, g: i32, b: i32) -> u8 {
-    (((66 * r + 129 * g + 25 * b + 128) >> 8) as u8).wrapping_add(16)
-}
-fn cpp_u(r: i32, g: i32, b: i32) -> u8 {
-    (((-38 * r - 74 * g + 112 * b + 128) >> 8) as u8).wrapping_add(128)
-}
-fn cpp_v(r: i32, g: i32, b: i32) -> u8 {
-    (((112 * r - 94 * g - 18 * b + 128) >> 8) as u8).wrapping_add(128)
+/// BT.709 in the studio range, in floating point: (Y, U, V).
+fn bt709(r: f64, g: f64, b: f64) -> (f64, f64, f64) {
+    (
+        16.0 + (46.559 * r + 156.629 * g + 15.812 * b) / 255.0,
+        128.0 + (-25.664 * r - 86.336 * g + 112.0 * b) / 255.0,
+        128.0 + (112.0 * r - 101.730 * g - 10.270 * b) / 255.0,
+    )
 }
 
 #[test]
-fn bgra_to_i420_matches_the_cpp_loop() {
-    let (width, height) = (6_u32, 4_u32);
-    let stride = 6 * 4 + 8; // rows padded, as a mapped texture's are
-    let mut bgra = vec![0xEE_u8; stride * 4];
+fn bgra_to_i420_is_bt709_with_averaged_chroma() {
+    // Odd sides: the last column and row have blocks of two pixels, the
+    // corner one of a single pixel.
+    let (width, height) = (7_usize, 5_usize);
+    let stride = width * 4 + 8; // rows padded, as a mapped texture's are
+    let mut bgra = vec![0xEE_u8; stride * height];
     let mut seed = 1_u32;
-    for row in 0..4 {
-        for col in 0..6 {
+    for row in 0..height {
+        for col in 0..width {
             for channel in 0..4 {
                 seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
                 bgra[row * stride + col * 4 + channel] = (seed >> 16) as u8;
             }
         }
     }
-    let mut out = vec![0; i420_len(width, height)];
-    bgra_to_i420(&bgra, stride, width, height, &mut out).expect("valid input");
-    let (y, chroma) = out.split_at(24);
-    let (u, v) = chroma.split_at(6);
-    for row in 0..4 {
-        for col in 0..6 {
-            let p = &bgra[row * stride + col * 4..];
-            let (b, g, r) = (i32::from(p[0]), i32::from(p[1]), i32::from(p[2]));
-            assert_eq!(y[row * 6 + col], cpp_y(r, g, b), "Y at {col},{row}");
-            if row % 2 == 0 && col % 2 == 0 {
-                assert_eq!(u[row / 2 * 3 + col / 2], cpp_u(r, g, b));
-                assert_eq!(v[row / 2 * 3 + col / 2], cpp_v(r, g, b));
-            }
+    let mut out = vec![0; i420_len(7, 5)];
+    bgra_to_i420(&bgra, stride, 7, 5, &mut out).expect("valid input");
+    let (y, chroma) = out.split_at(width * height);
+    let (cw, ch) = (width.div_ceil(2), height.div_ceil(2));
+    let (u, v) = chroma.split_at(cw * ch);
+    let pixel = |col: usize, row: usize| {
+        let p = &bgra[row * stride + col * 4..];
+        (f64::from(p[2]), f64::from(p[1]), f64::from(p[0]))
+    };
+    for row in 0..height {
+        for col in 0..width {
+            let (r, g, b) = pixel(col, row);
+            let expected = bt709(r, g, b).0;
+            let got = f64::from(y[row * width + col]);
+            assert!(
+                (got - expected).abs() <= 1.0,
+                "Y at {col},{row}: {got} for {expected}"
+            );
         }
     }
-    // The corners of the range.
-    for (r, g, b, ey, eu, ev) in [(0, 0, 0, 16, 128, 128), (255, 255, 255, 235, 128, 128)] {
+    for row in 0..ch {
+        for col in 0..cw {
+            // The mean of the block, of what there is of it.
+            let (mut r, mut g, mut b, mut count) = (0.0, 0.0, 0.0, 0.0);
+            for (c, w) in [
+                (col * 2, row * 2),
+                (col * 2 + 1, row * 2),
+                (col * 2, row * 2 + 1),
+                (col * 2 + 1, row * 2 + 1),
+            ] {
+                if c < width && w < height {
+                    let (pr, pg, pb) = pixel(c, w);
+                    r += pr;
+                    g += pg;
+                    b += pb;
+                    count += 1.0;
+                }
+            }
+            let (_, eu, ev) = bt709(r / count, g / count, b / count);
+            let (gu, gv) = (f64::from(u[row * cw + col]), f64::from(v[row * cw + col]));
+            assert!((gu - eu).abs() <= 1.5, "U at {col},{row}: {gu} for {eu}");
+            assert!((gv - ev).abs() <= 1.5, "V at {col},{row}: {gv} for {ev}");
+        }
+    }
+    // The corners of the range, and the primaries: what a viewer's BT.709
+    // conversion turns back into the same colours.
+    for (r, g, b, ey, eu, ev) in [
+        (0, 0, 0, 16, 128, 128),
+        (255, 255, 255, 235, 128, 128),
+        (255, 0, 0, 63, 102, 240),
+        (0, 255, 0, 172, 42, 26),
+        (0, 0, 255, 32, 240, 118),
+    ] {
         let pixel = [b, g, r, 255];
         let mut out = vec![0; i420_len(1, 1)];
         bgra_to_i420(&pixel, 4, 1, 1, &mut out).expect("valid input");
-        assert_eq!(out, [ey, eu, ev]);
+        assert_eq!(out, [ey, eu, ev], "for red {r}, green {g}, blue {b}");
     }
 }
 

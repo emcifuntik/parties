@@ -139,6 +139,7 @@ fn sending() -> SendStats {
         height: 1080,
         target_fps: 60,
         target_bitrate_bps: 6_000_000,
+        fps_delivered: 143.6,
         fps_captured: 60.0,
         fps_sent: 59.8,
         bitrate_sent_bps: 5_800_000.0,
@@ -148,8 +149,10 @@ fn sending() -> SendStats {
             width: 1920,
             height: 1080,
         }),
+        frames_delivered: 43_214,
         frames_paced: 43_210,
         frames_repeated: 8,
+        frames_submitted: 43_196,
         frames_encoded: 43_190,
         frames_sent: 43_188,
         keyframes_sent: 14,
@@ -163,6 +166,7 @@ fn sending() -> SendStats {
     };
     stats.drops.add_n(SendDrop::Pacing, 12);
     stats.drops.add_n(SendDrop::Admission, 14);
+    stats.controller.bitrate_bps = 5_100_000;
     stats.controller.goodput_bps = 5_700_000;
     stats.controller.queue_delay_ms = 12;
     stats.controller.outstanding_bytes = 151_000;
@@ -614,9 +618,10 @@ fn the_card_of_a_share_shows_what_is_captured_encoded_and_sent() {
             ("captured", "captured", "2560 \u{d7} 1440"),
             ("codec", "codec", "AV1"),
             ("encoder", "encoder", "NVENC, hardware"),
-            ("target", "target", "60 fps, 2.0 Mbps"),
+            ("target", "asked", "60 fps, 2.0 Mbps"),
             ("limit", "role limit", "60 fps, 2.0 Mbps, 1080p"),
             ("ceiling", "ceiling", "60 fps, 4.2 Mbps"),
+            ("encoder-rate", "encoder set to", "5.1 Mbps"),
             ("scaling", "scaling", "on the graphics card"),
         ]
     );
@@ -625,8 +630,10 @@ fn the_card_of_a_share_shows_what_is_captured_encoded_and_sent() {
         [
             // 43210 through the pacer, 8 of them sent again, 12 turned
             // away by it.
+            ("source", "from the source", "144 of 60 fps"),
             ("captured", "captured", "43214"),
             ("paced", "paced out", "12"),
+            ("submitted", "to the encoder", "43196"),
             ("encoded", "encoded", "43190"),
             ("sent", "sent", "43188"),
             ("dropped", "dropped", "26"),

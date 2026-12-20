@@ -229,7 +229,13 @@ pub struct SendStats {
     /// controller adapts below
     /// ([`SendHandle::set_target_bitrate`](crate::SendHandle::set_target_bitrate)).
     pub target_bitrate_bps: u32,
-    /// Frames per second the source delivered.
+    /// Frames per second the source delivered, before the pacer: what a
+    /// screen composed and the capture handed over. Below the frame rate
+    /// asked for, the source is what holds the share back (a picture that
+    /// changes less often, or a capture that delivers too few).
+    pub fps_delivered: f64,
+    /// Frames per second the pacer let through toward the encoder: never
+    /// more than the frame rate asked for.
     pub fps_captured: f64,
     /// Frames per second handed to the transport.
     pub fps_sent: f64,
@@ -242,6 +248,8 @@ pub struct SendStats {
     pub software_fallback: bool,
     /// Encoders made since the start (the first included).
     pub encoders_created: u64,
+    /// Frames the source delivered since the start, before the pacer.
+    pub frames_delivered: u64,
     /// Frames the pacer let through to the encoder: what the source
     /// delivered, less what came faster than the frame rate allows
     /// ([`SendDrop::Pacing`]) or too small ([`SendDrop::TooSmall`]), plus
@@ -251,6 +259,10 @@ pub struct SendStats {
     /// Of those, the pictures of a source that stood still, sent again so
     /// that a viewer who joins gets one.
     pub frames_repeated: u64,
+    /// Frames handed to the encoder: what the pacer let through, less
+    /// what was dropped before it (superseded by a newer frame, turned
+    /// away by admission, on hold, not scaled, without an encoder).
+    pub frames_submitted: u64,
     /// Frames the encoder produced.
     pub frames_encoded: u64,
     /// Frames handed to the transport.
