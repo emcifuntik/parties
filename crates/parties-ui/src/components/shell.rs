@@ -27,7 +27,7 @@ use super::{
     settings::Settings,
     stream_view::StreamFullscreen,
     surface::{FILL, glass},
-    swapped,
+    swapped, swapped_as,
     title_bar::TitleBar,
     voice_block::VoiceBlock,
 };
@@ -35,8 +35,8 @@ use crate::{
     model::{CenterView, View},
     theme::{
         Animated, Enter, Exit, Motion, Tokens,
-        metrics::{PANEL_GAP, PANEL_PADDING, RESIZE_ZONE, SIDE_PANEL_WIDTH, TITLE_BAR_HEIGHT},
-        motion::SIDE_PANEL_SLOT,
+        metrics::{Fit, PANEL_GAP, PANEL_PADDING, RESIZE_ZONE, SIDE_PANEL_WIDTH, TITLE_BAR_HEIGHT},
+        motion::{FrameDriver, FramePulse, SIDE_PANEL_SLOT},
         tokens::{Backdrop, Wash},
     },
     view_model::{KeyOutcome, ShellModel},
@@ -67,10 +67,15 @@ impl Component for Shell {
         // And the one place that decides how much the window moves: less
         // when the system asks for it, or the user did.
         let motion = Motion::reduced_if(ctx.reduced_motion() || model.reduce_motion());
-        let tokens = tokens.with_motion(motion);
+        // And how much room the views have: they lay themselves out by
+        // the width of the window, and are rendered again only when it
+        // crosses a width that changes a layout.
+        let window = ctx.window();
+        let tokens = tokens
+            .with_motion(motion)
+            .with_fit(Fit::of_width(window.logical_width()));
         ctx.provide_if_changed(tokens);
 
-        let window = ctx.window();
         let backdrop = backdrop(
             &tokens.backdrop,
             window.logical_width(),
@@ -115,12 +120,8 @@ impl Component for Shell {
         };
         // The diagnostics overlay lies over the view and under everything
         // the window says or asks.
-        let root = if model.diagnostics_overlay_shown() {
-            root.child(ctx.mount::<DiagnosticsOverlay>(model.clone()))
-        } else {
-            root
-        };
-        // The three layers that follow stay mounted, and draw nothing
+        let root = root.child(ctx.mount::<DiagnosticsOverlay>(model.clone()));
+        // It and the three layers that follow stay mounted, and draw nothing
         // while they have nothing to show: what they showed leaves with its
         // exit, which a layer that is unmounted with its content could not
         // play ([`super::layer_host`]).
@@ -132,6 +133,11 @@ impl Component for Shell {
         let root = root.child(ctx.mount::<Notices>(model.clone()));
         // A dialog lies over everything, the title bar included.
         let root = root.child(ctx.mount::<DialogLayer>(model.clone()));
+        // A window that is hosted has a pulse: see `FramePulse`.
+        let root = match ctx.use_context::<FramePulse>() {
+            Some(pulse) => root.child(ctx.mount::<FrameDriver>(pulse)),
+            None => root,
+        };
         // The list of a field hangs under it, wherever the field is.
         if model.list_shown() {
             root.child(ctx.mount::<ListLayer>(model.clone()))
@@ -209,28 +215,18 @@ fn party_view(ctx: &mut Ctx, tokens: &Tokens, model: &ShellModel) -> Row {
     // The middle panel: the chat, or the voice room the user is in. The
     // glass stays; what is on it comes in over what was.
     let motion = tokens.motion;
-    let chat = match model.center() {
-        CenterView::Chat => glass(
-            &tokens.panel_reading,
-            swapped(
-                motion,
-                "chat",
-                Enter::Page,
-                ctx.mount::<ChatPanel>(model.clone()),
-            ),
-        )
-        .id("chat-panel"),
-        CenterView::Room => glass(
-            &tokens.panel_reading,
-            swapped(
-                motion,
-                "room",
-                Enter::Page,
-                ctx.mount::<RoomStage>(model.clone()),
-            ),
-        )
-        .id("room-panel"),
-    }
+    let (id, key, content): (&str, &str, Element) = match model.center() {
+        CenterView::Chat => ("chat-panel", "chat", ctx.mount::<ChatPanel>(model.clone())),
+        CenterView::Room => ("room-panel", "room", ctx.mount::<RoomStage>(model.clone())),
+    };
+    // One glass under both, and the name on what changes: an element
+    // that changed its name is a new one to the toolkit, which would take
+    // the leaving content with it in one frame.
+    let chat = glass(
+        &tokens.panel_reading,
+        swapped_as(motion, (key, id), Enter::Page, content),
+    )
+    .key("center-panel")
     .flex(1.0)
     .height(FILL);
 

@@ -2573,14 +2573,41 @@ The tokens:
 
 | Token | Value | For |
 |---|---|---|
-| `duration::FAST` | 120 ms | A colour that follows the pointer or a state, a focus ring, a press, the way out of a menu or a view |
-| `duration::BASE` | 180 ms | The way in of a menu, a row, a tile, a page; a switch; the way out of a dialog |
-| `duration::SLOW` | 240 ms | The way in of a dialog, a view, a side panel, a notice |
-| `duration::SLOWER` | 320 ms | The controls over a stream that fills the screen, going |
-| `easing::STANDARD` | cubic-bezier(0.4, 0, 0.2, 1) | Between two states it can return from |
-| `easing::ENTER` | cubic-bezier(0.16, 1, 0.3, 1) | A way in: fast, then settling |
+| `duration::FAST` | 140 ms | A colour that follows the pointer or a state, the colour of a text, a focus ring, a press, the way out of a menu or a view |
+| `duration::BASE` | 220 ms | The way in of a menu, a row, a tile, a page; a switch, a check box, a radio mark; the way out of a dialog |
+| `duration::SLOW` | 320 ms | The way in of a dialog, a view, a side panel, a notice; a row that leaves a list |
+| `duration::SLOWER` | 480 ms | The controls over a stream that fills the screen, going |
+| `easing::STANDARD` | cubic-bezier(0.4, 0, 0.2, 1) | Between two states it can return from: a colour, the thumb of a switch |
+| `easing::ENTER` | cubic-bezier(0.3, 0.2, 0.2, 1) | A way in: it gathers speed in its first frames, then settles |
 | `easing::EXIT` | cubic-bezier(0.4, 0, 1, 1) | A way out: it gathers speed |
-| `easing::SPRING` | lurq's spring, no start velocity, no overshoot | What has weight: a dialog, a panel, a notice, the thumb of a switch |
+| `easing::SPRING` | cubic-bezier(0.25, 0.35, 0.2, 1) | What has weight: a dialog, a panel, a notice. Quicker at first than `ENTER`, longer in coming to rest, never past its end |
+
+**Why these numbers (2026-12-20).** The first set was 120/180/240/320 ms
+with cubic-bezier(0.16, 1, 0.3, 1) for a way in and lurq's spring for what
+has weight. Recorded in the running client, most movements had 60 to 94%
+of their change in one frame and read as no movement at all. The cause is
+arithmetic, not a fault of the recording: a curve that starts at its full
+speed spends its way at the start, and the frame after a press is the
+slowest frame there is (the state changed, the views render and are laid
+out anew). The share of the way the first frame carries:
+
+| Curve and duration | First frame 17 ms | 33 ms | 50 ms |
+|---|---|---|---|
+| old `ENTER`, 180 ms | 47% | 72% | 86% |
+| lurq's spring, 240 ms (a notice) | 16% | 40% | 62% |
+| lurq's spring, 180 ms (a switch) | 23% | 55% | 73% |
+| new `ENTER`, 220 ms | 7% | 20% | 38% |
+| new `SPRING`, 320 ms | 9% | 19% | 32% |
+| `STANDARD`, 220 ms (a switch now) | 1% | 7% | 19% |
+
+So no curve of the interface starts at its full speed, the steps are a
+little longer, and the thumb of a switch moves on `STANDARD` in step with
+its track. At sixty frames a second no frame of a movement carries more
+than a fifth of the way, and a first frame of 50 ms no more than two
+fifths; a unit test of `theme::motion` holds every way in, every way out
+and the slide of a switch to these bounds. (A colour that follows the
+pointer blends in 140 ms and may take a third in a frame: that one should
+feel immediate.)
 
 Distances are as small as the durations: a view rises 10 px into place, a
 page, a row or a menu 6 px, a dialog and a menu grow from 96%, a tile from
@@ -2597,25 +2624,30 @@ Where each applies:
 
 | What changes | How it is drawn |
 |---|---|
-| The pointer over a row, a button, a tile, a tab | The fill blends in and out (`hover_fill`, `hover_tint`), 120 ms |
+| The pointer over a row, a button, a tile, a tab | The fill blends in and out (`hover_fill`, `hover_tint`), 140 ms |
 | A press on anything that can be clicked | It dims to 72% while held (`pressable`) |
 | The keyboard on a control it can stand on | A ring fades in around it (`ringed`) |
-| A switch | The thumb slides on the spring and the track blends; a second click turns it where it is |
-| A checkbox, a radio mark | The fill and the border blend, the tick or the dot fades |
+| A switch | The thumb slides and the track blends, both in 220 ms on the same curve; a second click turns it where it is. One function draws every switch (`settings::switch`) |
+| A check box, a radio mark | The fill and the border blend, the tick fades and grows from 60%, the dot fades. One function each (`settings::check_mark`, `settings_voice::radio_mark`) for every place that ticks: the first run, the trust dialog, the roles of a member; the mark of the chosen source in the share dialog fades the same way |
+| The colour of a text | Every text blends from the colour it had to the one a render gives it, in 140 ms: the name of the channel that becomes current, a label that is turned off, a value that turns into a warning |
 | The selected row of a list, a tab, a segment, the item of the party switcher | Both the old and the new one keep the same shape, clear or filled, so the selection blends from one to the other (`selectable`); the label of the switcher's item fades in |
 | A card or a button that is lit or chosen (a codec, an input mode, a filter chip, the members button) | Its surface blends: every `surfaced!` element carries the two transitions |
 | A list of a field, the menus of a party, a channel, a message, a member, the presence and the stream menu, the list of mentions | Drop in from the control they hang from, or lift when they open upwards; leave half that way, fading |
-| A dialog | The scrim fades; the dialog grows from 96% and rises 10 px on the spring, and shrinks away in 180 ms |
+| A dialog | The scrim fades; the dialog grows from 96% and rises 10 px on `SPRING`, and shrinks away in 220 ms |
 | A notice | Comes down into a slot that opens for it, so the ones under it are pushed down; when one leaves, its slot closes and the ones under it move up |
-| The members panel | Its slot opens from nothing to its width on the spring while the panel fades in, so the middle of the window narrows with it; the reverse when it closes |
+| The members panel | Its slot opens from nothing to its width on `SPRING` while the panel fades in, so the middle of the window narrows with it; the reverse when it closes |
 | Home, a party, Settings, the party's settings | The new view rises 10 px and fades in over the old one, which fades out in the same place (`swapped`) |
-| Chat and room in the middle panel; the pages of Settings and of the party's settings | The same with 6 px |
-| The list of pinned messages and the search of a chat; the profile card; the bar under a page with unsaved changes | Drop in or fade, and fade out |
+| Chat and room in the middle panel; the pages of Settings and of the party's settings; the steps of the first run | The same (6 px for the panel and the pages, 10 px for a step) |
+| The diagnostics overlay | Drops in under the title bar and fades out, as a menu does |
+| A member who leaves a voice room (the rows under the room in the channel list), a row of the members panel that goes (a member who left, a search that no longer finds them) | The row fades in its place, and then its place closes from its height to nothing, so the rows under it move up: 320 ms in all, the first 45% of them the fade (`Exit::Row`). The fade comes first because lurq plays the exits of everything inside a panel or a view that leaves: rows that closed from the first frame squeezed every list of a view on its way out. By the time these rows move, what holds them has faded |
+| The list of pinned messages and the search of a chat; the profile card | Drop in or fade, and fade out |
+| The bar under the Roles page | It is there whether or not something is changed. What it says ("No unsaved changes" with its two buttons at rest, or what is changed with "Reset" and "Save changes") changes through a fade. It was a bar that came with the first change: it took the last 72 px of the page from under the pointer, the switch just pressed among them, and put "Save changes" where that switch had been |
+| The picture of the Profile page and the initials that stand for it; its "Remove" button | Change places through a fade; the button fades as it comes and goes, and stands before "Change picture", which keeps its place |
 | A message that arrives; somebody joining the room; a stream that starts | The row rises 6 px, the tile grows from 94%. Only what comes after its list was first drawn: the rows a view opens with stand still |
 | A message on its way and then delivered | Dimmed, and it brightens |
 | Somebody starts or stops speaking | The ring around the picture fades in and out; the tile's surface blends |
-| The controls over a stream on the whole screen | Fade in 180 ms and out in 320 ms |
-| The two buttons of a popped-out stream, as the pointer comes over its window and leaves it | Fade in 180 ms and out in 120 ms |
+| The controls over a stream on the whole screen | Fade in 220 ms and out in 480 ms |
+| The two buttons of a popped-out stream, as the pointer comes over its window and leaves it | Fade in 220 ms and out in 140 ms |
 
 **Reduced motion.** `Motion::Reduced` is in force when the system asks for
 less motion (lurq reads the setting) or when "Reduce motion" is on, a
@@ -2623,7 +2655,7 @@ switch of Settings > Appearance kept with the other appearance settings
 (`appearance.reduce_motion`, off by default); the switch can only add to
 what the system says. Then nothing slides, grows or scales. What lies over
 the window (a dialog, a menu, the controls of a stream) and a view or a
-page fade in 120 ms; what is part of the layout (a side panel, a notice, a
+page fade in 140 ms; what is part of the layout (a side panel, a notice, a
 row, a tile, the thumb of a switch) is there or gone at once. Colours
 still blend: a blend is no motion. The headless tests of every other file
 run in this mode, so what they find after a pass is where it stays.
@@ -2642,14 +2674,89 @@ sheet (`sheet.png`, a bar under each frame says how far it is).
 `--reduce-motion` starts with the switch on. A recording that the window
 never draws a frame for ends with an error after 45 seconds.
 
-What is not animated, and why: the colour of a text or an icon (lurq can
-blend a text's colour, but a transition on every text keeps the tree's
-animation walk from skipping them); a width that follows its content,
-such as the party switcher's item getting its label; a fill that is a
-gradient; a tile or a row *leaving* a list, because what leaves keeps its
-place in the layout until it is gone and would push the grid of the room
-out of shape. The level meter of the microphone follows the sound and has
-no motion of its own.
+**Four rules the toolkit sets, found the hard way (2026-12-20).**
+
+1. *An element that changes its id is a new element.* lurq carries an
+   element from one render to the next only when its key **and** its id
+   are the same (`Node::can_reuse_id_from`). The glass of the middle panel
+   was named `chat-panel` or `room-panel` by what it showed: with the name
+   the whole panel was replaced, and the content that should have faded
+   out under the new one went with it in one frame. The name now sits on
+   the part that changes (`swapped_as`), and the glass has a key. No
+   element of the interface takes its id from a state any more.
+2. *A sibling without a key after one that comes and goes is rebuilt.* The
+   row of a permission gains a "Changed" mark before its switch when it
+   differs from what is saved: the switch moved one place on, was a new
+   element, and showed its new state in one frame while every other
+   switch slid. Both have keys now. The rule for components: a child that
+   is there only in some states has a key, and so has every sibling after
+   it that has a transition.
+3. *While a live picture is on show, a movement needs a whole pass for
+   each of its frames.* A window that shows a `Video` source is presented
+   by lurq from the render list of its last pass with the new picture put
+   in (`can_reuse_cached_render_list`), and such a frame does not take a
+   transition or an animation a step further. Nothing asked for a whole
+   pass either: with a stream on show the shell skips its own request for
+   the frames of a timeline. So the bar over a stream on the whole screen,
+   told to fade by the idle timer, stood until the pointer moved (2 frames
+   of 16 in a second), and the lists of the Video page opened in two or
+   three steps while its camera preview ran. `theme::motion::FramePulse`
+   closes the gap from our side: the window's `on_paint` beats it after
+   each frame that showed a live picture while a timeline was active, and
+   a component that draws nothing (`FrameDriver`, mounted by the shell)
+   follows the beat, which makes the next pass a whole one. Nothing beats
+   in a window at rest or without a live picture. The window of a
+   popped-out stream has no pulse yet. The fix belongs in lurq (an issue
+   is to be filed): a pass with an active timeline should not reuse the
+   list, or the shell should ask for timeline frames with a video on show.
+   Seen in the running client (the end-to-end run of 2026-12-20): the
+   lists of the Video page open and close in more than five frames, its
+   switch slides, and the bar over a stream on the whole screen fades.
+4. *What leaves takes everything inside it through its way out.* When a
+   container with presence keeps a child that was removed, lurq turns the
+   whole subtree to its exit animations (`Node::begin_exit`), and keeps
+   the child for as long as the longest of them. An exit that moves the
+   layout (a row closing its place) therefore plays when the panel or the
+   view around it leaves, too. The rule for components: an exit that
+   changes a size begins with a fade that is longer than the way out of a
+   view (140 ms) and changes the size after it.
+
+**The window opens complete.** A keyframe animation plays from the moment
+its element is mounted, and at the start everything is mounted at once:
+the whole window faded and rose into place in its first third of a
+second. That is no movement of anything the user did, and the system
+already shows a new window with a movement of its own, so the decision is
+that the window has no opening movement. `window::open_complete` makes the
+first pass before the window exists, at a clock it then moves two seconds
+on: every way in has ended, and lurq never plays an ended one again. What
+is mounted later comes in as designed. A test mounts the shell the same
+way and finds nothing on its way in at the first frame.
+
+What is not animated, and why:
+
+- *The colour of an icon.* An icon is an SVG with a fill, and lurq has no
+  transition for it. (The colour of a text is animated now. The first
+  round left it out because a transition on every text makes the tree's
+  animation walk visit every text. Measured on the chat with a command
+  every 250 ms, a debug build, two runs each: 5.7 and 6.0 ms of work a
+  frame with the transition, 5.7 and 6.0 ms without. It costs nothing
+  that can be measured, and a window at rest still runs nothing.)
+- *A width or a height that follows its content*: the item of the party
+  switcher getting its label, a card that grows by a line. A transition
+  needs two numbers, and layout decides these. The label fades in; the
+  item takes its width at once.
+- *A width that is a share of its parent*: the bar of a party's storage.
+  The same reason, and a transform cannot stand in for it without the
+  width in pixels.
+- *A fill that is a gradient.*
+- *A tile leaving the grid of a room, a message leaving the chat.* What
+  leaves keeps its place until it is gone, and then the rest takes its new
+  place in one frame: the grid of the room is laid out anew (three tiles
+  become two larger ones), and a message has no height a keyframe could
+  name. Only lurq can animate a layout from where it was to where it is.
+  Rows of a known height do leave with a movement, see the table.
+- The level meter of the microphone follows the sound and has no motion
+  of its own.
 
 **The cursor parking slot.** On a stream that fills the screen the pointer
 of the mouse is hidden together with the controls: three seconds after it
@@ -2671,6 +2778,79 @@ things that are the system's: on Windows `ShowCursor` on the window's
 thread, whose count the shell keeps between zero and minus one; over
 another program's window the pointer shows as ever. The shells of the
 other systems do not hide it yet.
+
+### 6.6 Layout at every size
+
+The window is drawn at 1440 x 900 and must hold from its smallest size to
+a maximised 4K screen, at any scale of the system. "Hold" means: nothing
+is drawn outside the window or outside its own box, no text lies under
+its neighbour or is cut in the middle of a letter, the title and the
+buttons of every page and dialog can be reached, and what cannot fit
+scrolls inside its own region.
+
+**The smallest window stays 1020 x 640** logical pixels. A laptop of
+1920 x 1080 at 150% has 1280 x 672 after the taskbar, so a smaller least
+height would be of use to nobody and a larger one would not fit there;
+1020 wide leaves the middle panel 720 px beside the left panel (444 px
+with the members panel open), which is the narrowest the chat and a
+stream tile were laid out for. Below 1360 px a page of two columns has
+one, so the smallest window needs no layout of its own beyond the rules
+below.
+
+The first version laid out by the numbers of the design: cards and
+dialogs of a fixed height, rows of fixed widths, two columns always. At
+1020 x 640 content left the window on most pages. The causes, and the
+rule that replaced each:
+
+| Cause | Rule |
+|---|---|
+| A card, a panel or a dialog had the height the design drew it with | A surface is as high as what is in it (`glass`, through a grid of one cell), with the designed height as its least where the design depends on it. What wraps makes it higher |
+| Two columns side by side at every width | `split` and `beside` (in `components`): side by side from `TWO_COLUMNS_FROM` (1360 px), under each other below it. `Fit` travels with the tokens, so a view is rendered again only when the window crosses a width that changes a layout |
+| A table of five or six columns | Below 1360 px a row has two lines (members, join codes, bans, the audit log): who and what on the first, the rest on the second |
+| A text had the width of its content and pushed its neighbours out | Every text is one of four kinds (`theme::typography`): `text` is one line that gives way and ends in an ellipsis; `fixed` keeps its width (a count, a time, "you"); `paragraph` wraps; `excerpt` is a line that is cut by design because the whole is shown elsewhere, and says so with a class, so that an audit does not report it |
+| lurq shares what a row lacks by the shrink factor alone, not by size: "5" beside a name of 64 letters went to nothing | The factor of a `text` is its length in letters, so two texts give way in proportion; a short label that must stay is `fixed` |
+| A row as wide as its content never asks its texts to give way | A row that holds a name fills its parent (`width(FILL)`) |
+| A child that grows (`flex`) takes what is left and makes no sibling give way | A name that should give way last has its own width, and a spacer after it grows |
+| A row that had to give way has nothing left to grow: when a part went entirely (`Drop`), the room it freed beyond what was lacking went back to the texts that had been trimmed, never to the spacer before the buttons, and the buttons stood in the middle of the row (the header of a chat at 1020 px, the footer of a stream tile with a note) | What must stand at the right edge is a direct child of the row, and all that may give way is one group before it that grows (`flex(1.0)`) and gives way inside itself: the name, the topic and the line between them in a header; who shares, the note and the count of who watches in the footer of a tile; the volume and the count in the bar over a stream; the name and the mark in a tile of the strip |
+| Everything in a row gave way at once | The least important goes first (`shrink_order`), and may go entirely (`ShrinkLimit::Drop`, `shrink_drop_below`): the topic of a channel, the count of people watching, the quality mark of a stream, the label of a button whose icon says the same |
+| A dialog was as large as the design drew it | No dialog is larger than the window less 16 px on each side and the title bar (`dialog::room`). One that is higher adapts where it can (the picture of the crop dialog shrinks to 200 px, the grid of the share dialog scrolls and keeps its buttons) and otherwise scrolls as a whole |
+| The steps of the first run stood in the middle of the window whatever its height, and their cards are 550 to 673 px high | The card of a step has a head (its title) and a foot (its buttons) that stay, and a middle that scrolls where the window is too low for all of it (`onboarding::step_card`): the smallest window, and a laptop of 1920 x 1080 at 150% or of 1366 x 768, where 20 to 70 px of the middle are out of sight. A step is lifted above the middle of the window only by what the window has over 780 px. A window lower than the head, the foot and 160 px of the middle scrolls the whole step |
+| A page of settings was as wide as the window: on a 4K screen at 100% a switch stood 3000 px from its name | A page of Settings and of the settings of a party is 1720 px wide at most (`metrics::PAGE_MOST`), beside its navigation |
+| A card over the stage (diagnostics) had its designed size | What lies over the middle panel is given the panel's size (`metrics::main_panel`): the diagnostics card has one column where two do not fit, a fixed head, and a body that scrolls |
+| The diagnostics overlay takes no input and so cannot scroll | In a low window it drops whole parts, the least important first: freezes, then streams, then voices |
+| A layer was positioned by a number of the design (`absolute(0, top, FILL, FILL)` reached 40 px past the chat) | A layer is laid out inside what it covers |
+| The name of the party in the title bar had no limit | 220 px, then an ellipsis |
+
+The full text of a name that ended in an ellipsis is one click away
+everywhere (the card of a member, the settings of a party, the list of
+rooms); lurq has no tooltip to show it on the spot.
+
+**How it is checked.** `tests/layout_sizes.rs` lays out every screen,
+dialog, menu and page of the fixtures at nine sizes from 1020 x 640 to
+3840 x 2160 without a window and holds each to the rules the end-to-end
+runner applies to the running client: nothing outside the window, no text
+outside its box, no text without room, no text cut to less than its
+usual width (an `excerpt` excepted), nothing over its neighbour. The same
+screens are checked with the longest names a party admits (64 letters in
+one word, Latin and Cyrillic, a long party name, German-length labels;
+`fixtures::with_long_names`, `glass_shell --long-names`). Pictures of all
+of them at 1020 x 640, 1280 x 720, 1600 x 900, 2160 x 1350 and 3840 x 2160
+were looked at once (2026-12-20); a picture is the only check of what a
+rule cannot say, such as a page that holds but looks empty.
+
+Two rules have tests of their own, because the audit cannot see them
+(nothing is out of its box when a button stands in the middle of its
+row, or when a button is below the fold): `tests/right_edge.rs` holds the
+buttons of the headers, of a stream tile and of the bar over a stream at
+the right edge at 1020 and 1180 px, with short and with the longest
+names, and `tests/onboarding.rs` holds the title and the button of every
+step of the first run inside the window at 640, 672 and 720 px of height.
+The end-to-end runner audits the running client at the smallest size,
+1280 x 720, 1600 x 900, 2160 x 1350 and maximised.
+
+What the scale of the system changes is the number of logical pixels:
+a 4K screen at 200% is the window at 1920 x 1080. Text at twice its size
+inside an unchanged window is not something lurq offers yet.
 
 ## 7. Platform shells
 

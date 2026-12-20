@@ -26,15 +26,18 @@
 
 use lurq::{
     app::{component::Component, ctx::Ctx},
-    components::{Column, Rect, Row, Spacer, Stack},
-    layout::{Alignment, layout_kind::Justify},
+    components::{Column, Rect, Row, ScrollVertical, Spacer, Stack},
+    layout::{
+        Alignment,
+        layout_kind::{Justify, ShrinkLimit},
+    },
     node::{Element, HitTestBehavior, color::Color},
 };
 
 use super::{
     icon::{Icon, icon},
-    icon_button,
-    surface::{FILL, glass, surfaced},
+    icon_button, layer_host,
+    surface::{FILL, glass, scrollbar, surfaced},
     tokens,
 };
 use crate::{
@@ -44,7 +47,7 @@ use crate::{
         Reading, ReadingGroup, RoomStream, SpeakerRow, StreamCard, StreamLine, StreamSource,
     },
     theme::{
-        Glass, Surface, TextRole, Tokens,
+        Animated, Enter, Exit, Glass, Surface, TextRole, Tokens,
         metrics::{PANEL_GAP, TITLE_BAR_HEIGHT},
         tokens::{RADIUS_BLOCK, RADIUS_CHIP, RADIUS_MENU},
         typography::{paragraph, text},
@@ -251,8 +254,10 @@ const fn health_color(tokens: &Tokens, health: Health) -> Color {
 }
 
 /// The two columns of a card: the graphs and the first groups on the
-/// left, the rest on the right, so that the two are about as high.
-fn columns(tokens: &Tokens, id: &str, card: &StreamCard) -> Row {
+/// left, the rest on the right, so that the two are about as high. Where
+/// the card has the width of one column only (`one`), the right one comes
+/// under the left one.
+fn columns(tokens: &Tokens, id: &str, card: &StreamCard, one: bool) -> Element {
     let graphs = card.graphs.len() as f32 * GRAPH;
     let total: f32 = graphs
         + card
@@ -283,32 +288,88 @@ fn columns(tokens: &Tokens, id: &str, card: &StreamCard) -> Row {
             right_height += height;
         }
     }
+    if one {
+        return Column::new()
+            .width(FILL)
+            .spacing(GROUP_GAP)
+            .child(left)
+            .child(right)
+            .into();
+    }
     Row::new()
         .width(FILL)
         .spacing(COLUMN_GAP)
         .align_items(Alignment::Start)
         .child(left)
         .child(right)
+        .into()
 }
 
 /// A diagnostics card: the header, the two columns, the line about how
 /// the stream is doing, its last freezes, and under them `note`, which
 /// for a share of the user says what holds it back, on as many lines as
 /// it takes. `id` names the card and everything in it.
+///
+/// `room` is what the card may take of what it lies over. Narrower than
+/// its two columns, it has one; lower than what it shows, the card keeps
+/// its header and what is under it scrolls.
 fn card(
     tokens: &Tokens,
     model: &ShellModel,
     id: &str,
     shown: &StreamCard,
     note: &str,
-    close: Command,
+    (close, room): (Command, (f32, f32)),
 ) -> Column {
-    let mut column = surfaced!(
+    let one = room.0 < CARD_WIDTH;
+    let width = if one {
+        COLUMN + PADDING * 2.0
+    } else {
+        CARD_WIDTH
+    };
+    let mut column = Column::new()
+        .width(FILL)
+        .child(columns(tokens, id, shown, one))
+        .child(Spacer::new().height(8.0))
+        .child(Rect::new(FILL, 1.0).background(tokens.hairline))
+        .child(Spacer::new().height(8.0))
+        .child(
+            Row::new()
+                .height(16.0)
+                .spacing(8.0)
+                .align_items(Alignment::Center)
+                .child(
+                    Rect::new(6.0, 6.0)
+                        .rounded(3.0)
+                        .background(health_color(tokens, shown.health)),
+                )
+                .child(
+                    text(TextRole::Caption, tokens.text_secondary, &shown.summary)
+                        .id(format!("{id}-summary")),
+                ),
+        );
+    for (index, line) in shown
+        .freezes
+        .iter()
+        .take(StreamCard::MAX_FREEZES)
+        .enumerate()
+    {
+        column = column.child(freeze_line(tokens, id, index, line));
+    }
+    if !note.is_empty() {
+        column = column.child(Spacer::new().height(6.0)).child(
+            paragraph(TextRole::Caption, tokens.text_secondary, note)
+                .id(format!("{id}-note"))
+                .width(FILL),
+        );
+    }
+    let under = (room.1 - PADDING * 2.0 - HEADER - 8.0).max(ROW);
+    surfaced!(
         // What is under the card is blurred: the text of a tile or the
         // picture of a stream is not read through its numbers.
         Column::new()
             .id(id)
-            .width(CARD_WIDTH)
+            .width(width)
             .padding(PADDING)
             .backdrop_blur(tokens.menu.backdrop_blur),
         Surface {
@@ -318,47 +379,26 @@ fn card(
     )
     .child(header(tokens, model, id, "Diagnostics", close))
     .child(Spacer::new().height(8.0))
-    .child(columns(tokens, id, shown))
-    .child(Spacer::new().height(8.0))
-    .child(Rect::new(FILL, 1.0).background(tokens.hairline))
-    .child(Spacer::new().height(8.0))
     .child(
-        Row::new()
-            .height(16.0)
-            .spacing(8.0)
-            .align_items(Alignment::Center)
-            .child(
-                Rect::new(6.0, 6.0)
-                    .rounded(3.0)
-                    .background(health_color(tokens, shown.health)),
-            )
-            .child(
-                text(TextRole::Caption, tokens.text_secondary, &shown.summary)
-                    .id(format!("{id}-summary")),
-            ),
-    );
-    for (index, line) in shown
-        .freezes
-        .iter()
-        .take(StreamCard::MAX_FREEZES)
-        .enumerate()
-    {
-        column = column.child(freeze_line(tokens, id, index, line));
-    }
-    if note.is_empty() {
-        return column;
-    }
-    column.child(Spacer::new().height(6.0)).child(
-        paragraph(TextRole::Caption, tokens.text_secondary, note)
-            .id(format!("{id}-note"))
-            .width(FILL),
+        ScrollVertical::new(column)
+            .id(format!("{id}-scroll"))
+            .scrollbar(scrollbar(tokens))
+            .width(FILL)
+            .max_height(under),
     )
 }
 
 /// The diagnostics card of the stream in the stream view, while it is
 /// open: `None` until the first numbers of it are there. `note` is what
 /// holds a share of the user back ([`RoomStream::note`]).
-pub(crate) fn stream_card(tokens: &Tokens, model: &ShellModel, note: &str) -> Option<Column> {
+///
+/// `room` is what the picture leaves the card: see [`card`].
+pub(crate) fn stream_card(
+    tokens: &Tokens,
+    model: &ShellModel,
+    note: &str,
+    room: (f32, f32),
+) -> Option<Column> {
     let shown = model.diagnostics().stream?;
     Some(card(
         tokens,
@@ -366,7 +406,7 @@ pub(crate) fn stream_card(tokens: &Tokens, model: &ShellModel, note: &str) -> Op
         "stream-diagnostics",
         &shown,
         note,
-        Command::SetStreamDiagnostics(false),
+        (Command::SetStreamDiagnostics(false), room),
     ))
 }
 
@@ -436,8 +476,16 @@ pub(crate) fn share_button_on_picture(
 
 /// The stage of the room with the card of a share of the user over it,
 /// at its top right, while that card is open. Without it the stage is as
-/// it was. A press beside the card reaches the tiles under it.
-pub(crate) fn over_stage(tokens: &Tokens, model: &ShellModel, stage: impl Into<Element>) -> Stack {
+/// it was. A press beside the card reaches the tiles under it. `size` is
+/// the size of the stage.
+pub(crate) fn over_stage(
+    tokens: &Tokens,
+    model: &ShellModel,
+    stage: impl Into<Element>,
+    size: (f32, f32),
+) -> Stack {
+    let inset = INSET + PADDING;
+    let room = (size.0 - 2.0 * inset, size.1 - 2.0 * inset);
     let stack = Stack::new().width(FILL).flex(1.0).child(stage);
     let Some(share) = model.diagnostics().share else {
         return stack;
@@ -464,7 +512,7 @@ pub(crate) fn over_stage(tokens: &Tokens, model: &ShellModel, stage: impl Into<E
             .id("share-diagnostics-layer")
             .width(FILL)
             .height(FILL)
-            .padding(INSET + PADDING)
+            .padding(inset)
             .align_items(Alignment::Start)
             .justify(Justify::End)
             .hit_test(HitTestBehavior::ContentOnly)
@@ -474,7 +522,7 @@ pub(crate) fn over_stage(tokens: &Tokens, model: &ShellModel, stage: impl Into<E
                 "share-diagnostics",
                 &share.card,
                 &note,
-                Command::SetShareDiagnostics(None),
+                (Command::SetShareDiagnostics(None), room),
             )),
     )
 }
@@ -639,8 +687,20 @@ fn overlay_height(overlay: &Overlay) -> f32 {
     PADDING * 2.0 + HEADER + 8.0 + left.max(right) + speakers + streams + freezes
 }
 
-/// What the overlay shows, under its header.
-fn overlay_body(tokens: &Tokens, overlay: &Overlay) -> Column {
+/// What the overlay shows, under its header: its parts from the top.
+///
+/// The overlay takes no input, so it cannot scroll: in a window too low
+/// for all of it, whole parts give way from the bottom (the freezes, then
+/// the streams, then the voices), and what is shown is shown whole.
+fn overlay_parts(tokens: &Tokens, overlay: &Overlay) -> Vec<Element> {
+    // A part that gives way: the higher `rank`, the sooner.
+    let gives_way = |part: Column, rank: i32| -> Element {
+        part.flex_shrink(1.0)
+            .shrink_order(-rank)
+            .shrink_limit(ShrinkLimit::Drop)
+            .pointer_events_none()
+            .into()
+    };
     const ID: &str = "diagnostics-overlay";
     let mut right = Column::new().width(COLUMN);
     for shown in &overlay.graphs {
@@ -656,14 +716,16 @@ fn overlay_body(tokens: &Tokens, overlay: &Overlay) -> Column {
         .child(group(tokens, ID, &overlay.connection))
         .child(group(tokens, ID, &overlay.server))
         .child(group(tokens, ID, &overlay.process));
-    let mut body = Column::new().width(FILL).spacing(GROUP_GAP).child(
+    let mut body: Vec<Element> = vec![
         Row::new()
             .width(FILL)
             .spacing(COLUMN_GAP)
             .align_items(Alignment::Start)
+            .pointer_events_none()
             .child(left)
-            .child(right),
-    );
+            .child(right)
+            .into(),
+    ];
     if !overlay.speakers.is_empty() {
         let mut voices = Column::new()
             .id("diagnostics-overlay-voices")
@@ -680,7 +742,7 @@ fn overlay_body(tokens: &Tokens, overlay: &Overlay) -> Column {
                 "voices",
             ));
         }
-        body = body.child(voices);
+        body.push(gives_way(voices, 1));
     }
     if !overlay.streams.is_empty() {
         let mut streams = Column::new()
@@ -698,7 +760,7 @@ fn overlay_body(tokens: &Tokens, overlay: &Overlay) -> Column {
                 "streams",
             ));
         }
-        body = body.child(streams);
+        body.push(gives_way(streams, 2));
     }
     if !overlay.freezes.is_empty() {
         let mut freezes = Column::new()
@@ -713,7 +775,7 @@ fn overlay_body(tokens: &Tokens, overlay: &Overlay) -> Column {
         {
             freezes = freezes.child(freeze_line(tokens, ID, index, line));
         }
-        body = body.child(freezes);
+        body.push(gives_way(freezes, 3));
     }
     body
 }
@@ -739,9 +801,13 @@ impl Component for DiagnosticsOverlay {
         let model = ctx.props::<ShellModel>().clone();
         let window = ctx.window();
         let (window_width, window_height) = (window.logical_width(), window.logical_height());
-        let Some(overlay) = model.diagnostics().overlay else {
-            // Between two updates of the state there is nothing to draw.
-            return Stack::new().id(ID).absolute(0.0, 0.0, 0.0, 0.0);
+        let overlay = model
+            .diagnostics_overlay_shown()
+            .then(|| model.diagnostics().overlay)
+            .flatten();
+        let Some(overlay) = overlay else {
+            // Closed: the overlay that was open leaves from the host.
+            return layer_host(None);
         };
         let top = TITLE_BAR_HEIGHT + OVERLAY_MARGIN;
         let width = CARD_WIDTH.min((window_width - 2.0 * PANEL_GAP).max(0.0));
@@ -756,12 +822,12 @@ impl Component for DiagnosticsOverlay {
             .width(FILL)
             .height(FILL)
             .padding(PADDING)
-            .spacing(8.0)
+            .spacing(GROUP_GAP)
             .clip()
             .hit_test(HitTestBehavior::ContentOnly)
             .child(header)
-            .child(overlay_body(&tokens, &overlay).pointer_events_none());
-        glass(
+            .with_children(overlay_parts(&tokens, &overlay));
+        let card = glass(
             &Glass {
                 radius: RADIUS_MENU,
                 ..tokens.menu
@@ -776,6 +842,9 @@ impl Component for DiagnosticsOverlay {
             height,
         )
         .hit_test(HitTestBehavior::ContentOnly)
+        .entering(tokens.motion, Enter::MenuBelow)
+        .leaving(tokens.motion, Exit::MenuBelow);
+        layer_host(Some(card.into()))
     }
 }
 

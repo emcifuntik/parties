@@ -10,6 +10,7 @@ use lurq::node::color::Color;
 use super::{
     color::{Rgb, over, rgba},
     lights::LightId,
+    metrics::Fit,
     motion::Motion,
 };
 
@@ -169,6 +170,9 @@ pub struct Tokens {
     /// How much the interface moves: all of [`motion`](super::motion), or
     /// fades only. It travels with the colours so that every view has it.
     pub motion: Motion,
+    /// How much room the window gives: it travels with the colours for
+    /// the same reason.
+    pub fit: Fit,
     pub backdrop: Backdrop,
 
     // Accent.
@@ -307,6 +311,7 @@ impl Tokens {
         Self {
             light,
             motion: Motion::Full,
+            fit: Fit::DESIGN,
             backdrop: Backdrop {
                 base: colors.base.opaque(),
                 wash_top_left: Wash {
@@ -452,6 +457,12 @@ impl Tokens {
         self.menu = self.menu.unblurred().opaque();
         self.menu_stream = self.menu_stream.unblurred().opaque();
         self.switcher_blur = 0.0;
+        self
+    }
+
+    /// These tokens for a window that gives the room `fit` says.
+    pub const fn with_fit(mut self, fit: Fit) -> Self {
+        self.fit = fit;
         self
     }
 

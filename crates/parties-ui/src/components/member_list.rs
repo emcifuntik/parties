@@ -18,8 +18,9 @@ use crate::{
     commands::Command,
     model::{Member, MemberGroup, Presence, name_matches},
     theme::{
-        Animated, TextRole, Tokens,
+        Animated, Exit, TextRole, Tokens,
         metrics::PANEL_PADDING,
+        motion::ListRow,
         tokens::RADIUS_CONTROL,
         typography::{text, text_input},
     },
@@ -48,7 +49,10 @@ impl Component for MemberList {
 
         let card_of = model.profile_card_user();
 
-        let mut list = Column::new().width(FILL).spacing(2.0);
+        // The 2 px that part the rows are in the place of each row, so
+        // that a member who is gone (or whom a search no longer finds)
+        // gives the whole of it back as the row fades.
+        let mut list = Column::new().width(FILL).keeps_leaving();
         for group in &members.groups {
             let shown: Vec<&Member> = group
                 .members
@@ -60,12 +64,20 @@ impl Component for MemberList {
             }
             list = list.child(group_header(&tokens, group, query.is_empty()));
             for member in shown {
-                list = list.child(member_row(
-                    &tokens,
-                    &model,
-                    member,
-                    card_of == Some(member.user),
-                ));
+                list = list.child(
+                    Column::new()
+                        .key(format!("member-place-{}", member.user.0))
+                        .width(FILL)
+                        .height(ListRow::Member.slot_height())
+                        .clip()
+                        .leaving(tokens.motion, Exit::Row(ListRow::Member))
+                        .child(member_row(
+                            &tokens,
+                            &model,
+                            member,
+                            card_of == Some(member.user),
+                        )),
+                );
             }
         }
         // "Show more" counts members the list does not hold, so it cannot
@@ -120,7 +132,7 @@ fn search_field(tokens: &Tokens, model: &ShellModel) -> Row {
 fn group_header(tokens: &Tokens, group: &MemberGroup, show_count: bool) -> Row {
     let mut header = Row::new()
         .width(FILL)
-        .padding_custom(Padding::new().top(12.0).right(8.0).bottom(4.0).left(8.0))
+        .padding_custom(Padding::new().top(12.0).right(8.0).bottom(6.0).left(8.0))
         .align_items(Alignment::Center)
         .justify(Justify::SpaceBetween)
         .child(text(TextRole::Control, tokens.text_muted, &group.title));

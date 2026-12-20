@@ -13,7 +13,7 @@
 use lurq::{
     app::{component::Component, ctx::Ctx},
     components::{Column, Rect, Row, ScrollVertical, Spacer, Stack},
-    layout::Alignment,
+    layout::{Alignment, layout_kind::Justify},
     node::{CursorIcon, Element, Gradient, padding::Padding, transform::Transform2D},
 };
 
@@ -34,7 +34,7 @@ use crate::{
     model::{SettingsGroup, SettingsPage},
     theme::{
         Animated, Enter, LightId, Surface, TextRole, Tokens,
-        metrics::{PANEL_GAP, PANEL_PADDING, SIDE_PANEL_WIDTH},
+        metrics::{PAGE_MOST, PANEL_GAP, PANEL_PADDING, SIDE_PANEL_WIDTH},
         motion,
         tokens::RADIUS_BLOCK,
         typography::{paragraph, text},
@@ -64,6 +64,11 @@ const LIGHT_GRID_GAP: (f32, f32) = (16.0, 20.0);
 const LIGHTS_PER_ROW: usize = 4;
 /// Size of a switch, the space around its knob, the knob, and how far the
 /// knob goes from one end to the other.
+/// A check box, the mark in it, and the scale the mark grows from.
+const CHECK: f32 = 18.0;
+const CHECK_RADIUS: f32 = 5.0;
+const CHECK_MARK: f32 = 11.0;
+const CHECK_MARK_FROM: f32 = 0.6;
 const SWITCH: (f32, f32) = (36.0, 20.0);
 const SWITCH_INSET: f32 = 2.0;
 const SWITCH_KNOB: f32 = SWITCH.1 - SWITCH_INSET * 2.0;
@@ -112,6 +117,7 @@ impl Component for Settings {
         let mut content = Column::new()
             .id("settings-page")
             .width(FILL)
+            .max_width(PAGE_MOST)
             .padding_custom(Padding::new().right(PANEL_GAP).bottom(PANEL_GAP))
             .spacing(PANEL_GAP)
             // The shadow of the last card reaches past the end of the column.
@@ -300,12 +306,16 @@ fn page_header(tokens: &Tokens, page: SettingsPage, summary: &str) -> Column {
         .padding_custom(Padding::new().top(20.0).bottom(23.0).left(10.0))
         .spacing(3.0)
         .child(text(TextRole::HeadingLarge, tokens.text, page.label()).id("settings-title"))
-        .child(text(TextRole::Body, tokens.text_secondary, summary))
+        .child(paragraph(TextRole::Body, tokens.text_secondary, summary).width(FILL))
 }
 
 /// A card of a page: a title, an optional line under it or a button next to
-/// it, and `body`. `body` is `body_height` tall: a glass surface cannot take
-/// its height from its content (see `surface::glass`), so a card computes it.
+/// it, and `body`.
+///
+/// The card is as high as what is in it: the line under the title wraps
+/// where the card is narrow, and so may anything in `body`. `body_height`
+/// is the least the body takes, which keeps the cards of a page at the
+/// heights they were drawn with wherever nothing wraps.
 pub(crate) fn card(
     tokens: &Tokens,
     id: &'static str,
@@ -316,31 +326,34 @@ pub(crate) fn card(
     body: impl Into<Element>,
 ) -> Stack {
     let title = text(TextRole::HeadingPage, tokens.text, title);
-    let (mut head, mut head_height, gap) = match action {
+    let (mut head, gap) = match action {
         Some(action) => (
             Column::new().width(FILL).child(
                 Row::new()
                     .width(FILL)
-                    .height(CARD_ACTION_LINE)
+                    .min_height(CARD_ACTION_LINE)
+                    .spacing(12.0)
                     .align_items(Alignment::Center)
                     .child(title)
                     .child(Spacer::new().flex(1.0))
                     .child(action),
             ),
-            CARD_ACTION_LINE,
             CARD_ACTION_GAP,
         ),
         None => (
-            Column::new().width(FILL).child(title),
-            CARD_TITLE,
+            Column::new()
+                .width(FILL)
+                .child(Row::new().width(FILL).min_height(CARD_TITLE).child(title)),
             CARD_BODY_GAP,
         ),
     };
     if let Some(hint) = hint {
-        head = head
-            .child(Spacer::new().height(4.0))
-            .child(text(TextRole::Detail, tokens.text_muted, hint).id(format!("{id}-hint")));
-        head_height += 4.0 + CARD_HINT;
+        head = head.child(Spacer::new().height(4.0)).child(
+            paragraph(TextRole::Detail, tokens.text_muted, hint)
+                .id(format!("{id}-hint"))
+                .width(FILL)
+                .min_height(CARD_HINT),
+        );
     }
     glass(
         &tokens.panel_reading,
@@ -349,11 +362,15 @@ pub(crate) fn card(
             .padding(CARD_PADDING)
             .child(head)
             .child(Spacer::new().height(gap))
-            .child(body),
+            .child(
+                Column::new()
+                    .width(FILL)
+                    .min_height(body_height)
+                    .child(body),
+            ),
     )
     .id(id)
     .width(FILL)
-    .height(CARD_PADDING * 2.0 + head_height + gap + body_height)
 }
 
 /// A switch. It shows `on`; the row around it carries the click.
@@ -382,6 +399,39 @@ pub(crate) fn switch(tokens: &Tokens, on: bool) -> Row {
                 .transform(Transform2D::translate(shift, 0.0))
                 .transition(tokens.motion.slide())
                 .transition(motion::state_fill()),
+        )
+}
+
+/// A check box. It shows `on`; the row around it carries the click.
+///
+/// One element in both states, as the switch is: the box blends from its
+/// outline to the accent, and the mark fades and grows into it.
+pub(crate) fn check_mark(tokens: &Tokens, on: bool) -> Row {
+    let (fill, line, shown, scale) = if on {
+        (tokens.accent, tokens.accent, 1.0, 1.0)
+    } else {
+        (
+            motion::clear(tokens.accent),
+            tokens.text_muted,
+            0.0,
+            CHECK_MARK_FROM,
+        )
+    };
+    Row::new()
+        .size(CHECK, CHECK)
+        .align_items(Alignment::Center)
+        .justify(Justify::Center)
+        .rounded(CHECK_RADIUS)
+        .background(fill)
+        .border_inside(1.5, line)
+        .follows_state()
+        .child(
+            Row::new()
+                .opacity(shown)
+                .transform(Transform2D::scale_uniform(scale))
+                .follows_state()
+                .transition(tokens.motion.slide())
+                .child(icon(Icon::Check, CHECK_MARK, tokens.on_accent)),
         )
 }
 

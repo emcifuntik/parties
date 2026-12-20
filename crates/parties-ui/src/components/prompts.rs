@@ -18,7 +18,7 @@ use super::{
     list_popup::opens_list,
     party_settings::{BUTTON, list_field, plain_button, primary_button, role_color},
     qr::qr_code,
-    settings::switch,
+    settings::{check_mark, switch},
     settings_voice::field_label,
     surface::{FILL, scrollbar, surfaced},
 };
@@ -29,7 +29,7 @@ use crate::{
         PickRow, Picker, Prompt, RenameChannel, Role, SHOWN_ONCE,
     },
     theme::{
-        Animated, Surface, TextRole, Tokens, motion,
+        Animated, Surface, TextRole, Tokens,
         tokens::{RADIUS_CHIP, RADIUS_CONTROL},
         typography::{paragraph, text, text_input},
     },
@@ -642,7 +642,7 @@ fn pick_row(tokens: &Tokens, model: &ShellModel, multiple: bool, row: &PickRow) 
         .child(Spacer::new().flex(1.0))
         .child(text(TextRole::Caption, tokens.text_muted, &row.detail));
     if multiple {
-        line = line.child(tick(tokens, row.checked));
+        line = line.child(check_mark(tokens, row.checked));
         if row.checked {
             line = line.class("checked");
         }
@@ -656,30 +656,6 @@ fn pick_row(tokens: &Tokens, model: &ShellModel, multiple: bool, row: &PickRow) 
             .hover_fill(hover)
             .on_click(model.command(Command::Pick(row.id)))
     }
-}
-
-/// The box at the end of a row that can be ticked. One element in both
-/// states: the fill and the border blend, and the tick fades.
-fn tick(tokens: &Tokens, on: bool) -> Element {
-    let (fill, border, shown) = if on {
-        (tokens.accent, tokens.accent, 1.0)
-    } else {
-        (motion::clear(tokens.accent), tokens.text_muted, 0.0)
-    };
-    Row::new()
-        .size(18.0, 18.0)
-        .align_items(Alignment::Center)
-        .justify(Justify::Center)
-        .rounded(5.0)
-        .background(fill)
-        .border_inside(1.5, border)
-        .follows_state()
-        .child(Row::new().opacity(shown).follows_state().child(icon(
-            Icon::Check,
-            12.0,
-            tokens.on_accent,
-        )))
-        .into()
 }
 
 /// The name someone goes by in a party: a field, and what an empty one

@@ -25,14 +25,20 @@
 
 use lurq::{
     app::{component::Component, ctx::Ctx},
-    components::{Column, Grid, Rect, Row, Spacer, Stack, TextOverflow},
-    layout::{Alignment, grid::GridTrack, layout_kind::Justify},
+    components::{Column, Grid, Rect, Row, Spacer, Stack},
+    layout::{
+        Alignment,
+        grid::GridTrack,
+        layout_kind::{Justify, ShrinkLimit},
+        text_style::TextAlign,
+    },
     node::{CursorIcon, Element, border::Border, color::Color, padding::Padding},
 };
 
 use super::{
     Arrivals,
     avatar::{AvatarLook, avatar},
+    chat_panel::header_topic,
     icon::{Icon, icon},
     icon_button,
     stream_view::{stream_picture, stream_view},
@@ -44,9 +50,9 @@ use crate::{
     model::{RoomActivity, RoomId, RoomMember, RoomStream, StreamSource, UserId, VoiceRoom},
     theme::{
         Animated, Enter, Surface, TextRole, Tokens,
-        metrics::{PANEL_GAP, TITLE_BAR_HEIGHT},
+        metrics::{PANEL_GAP, TITLE_BAR_HEIGHT, main_panel},
         tokens::{RADIUS_CHIP, RADIUS_CONTROL, RADIUS_MENU},
-        typography::text,
+        typography::{excerpt, fixed, paragraph, text},
     },
     view_model::ShellModel,
 };
@@ -65,6 +71,8 @@ const STREAM_SPAN: usize = 2;
 const AVATAR: f32 = 96.0;
 /// Height of the line under a stream's picture: who shares, and "Watch".
 const STREAM_FOOTER: f32 = 58.0;
+/// The space between two words that are laid out as texts of their own.
+const WORD_GAP: f32 = 3.0;
 /// From this many streams on, the stage shows a grid of streams.
 const GRID_FROM: usize = 2;
 /// Columns of the grid of streams.
@@ -181,7 +189,21 @@ impl Component for RoomStage {
             return stage;
         };
         stage = stage.child(header(&tokens, &model, room, model.members_panel_open()));
-        let window_height = ctx.window().logical_height();
+        // The stage under its header, and what it has inside its padding.
+        let (window_height, stage_size, size) = {
+            let window = ctx.window();
+            let window = (window.logical_width(), window.logical_height());
+            let panel = main_panel(window, model.members_panel_open());
+            let stage = (panel.0, (panel.1 - HEADER).max(0.0));
+            (
+                window.1,
+                stage,
+                (
+                    (stage.0 - 2.0 * PADDING).max(0.0),
+                    (stage.1 - 2.0 * PADDING).max(0.0),
+                ),
+            )
+        };
 
         // A stream that is watched takes the place of the tiles.
         let watched = model.stream_view().and_then(|view| {
@@ -192,7 +214,7 @@ impl Component for RoomStage {
         });
         let body: Element = match watched {
             Some((stream, view)) => {
-                stream_view(&tokens, &model, room, stream, &view, me.user).into()
+                stream_view(&tokens, &model, room, stream, &view, (me.user, size)).into()
             }
             None if room.streams.len() >= GRID_FROM => {
                 streams_grid(&tokens, &model, room, me.user, window_height).into()
@@ -253,6 +275,7 @@ impl Component for RoomStage {
                 .height(FILL)
                 .padding(PADDING)
                 .child(body),
+            stage_size,
         ))
     }
 }
@@ -293,18 +316,21 @@ fn header(tokens: &Tokens, model: &ShellModel, room: &VoiceRoom, members_open: b
         .spacing(10.0)
         .align_items(Alignment::Center)
         .border_bottom(Border::inside(1.0, tokens.hairline))
-        .child(icon(Icon::Speaker, 18.0, tokens.text_muted))
-        .child(text(TextRole::HeadingPage, tokens.text, &room.name).id("room-title"))
-        .child(Rect::new(1.0, 16.0).background(tokens.divider))
+        // As in the header of a chat: what names the room takes what the
+        // buttons leave, the topic gives way before the name, and goes
+        // where there is room for a few words of it only.
         .child(
-            text(
-                TextRole::Detail,
-                tokens.text_muted,
-                &live_line(room).unwrap_or_else(|| room.topic.clone()),
-            )
-            .id("room-topic")
-            .text_overflow(TextOverflow::Elipsis)
-            .flex(1.0),
+            Row::new()
+                .flex(1.0)
+                .spacing(10.0)
+                .align_items(Alignment::Center)
+                .child(icon(Icon::Speaker, 18.0, tokens.text_muted))
+                .child(text(TextRole::HeadingPage, tokens.text, &room.name).id("room-title"))
+                .child(header_topic(
+                    tokens,
+                    "room-topic",
+                    &live_line(room).unwrap_or_else(|| room.topic.clone()),
+                )),
         )
         .child(
             Row::new()
@@ -336,11 +362,18 @@ fn activity_line(tokens: &Tokens, member: &RoomMember, is_self: bool) -> Row {
         RoomActivity::Deafened => line
             .child(icon(Icon::SpeakerOff, 14.0, tokens.text_muted))
             .child(text(TextRole::Detail, tokens.text_muted, "Deafened")),
-        RoomActivity::Listening | RoomActivity::SharingScreen if is_self => line.child(text(
-            TextRole::Detail,
-            tokens.text_muted,
-            "Double-click your name to rename",
-        )),
+        // A sentence: on a narrow tile it takes a second line.
+        RoomActivity::Listening | RoomActivity::SharingScreen if is_self => {
+            line.width(FILL).justify(Justify::Center).child(
+                paragraph(
+                    TextRole::Detail,
+                    tokens.text_muted,
+                    "Double-click your name to rename",
+                )
+                .text_align(TextAlign::Center)
+                .flex(1.0),
+            )
+        }
         RoomActivity::Listening | RoomActivity::SharingScreen => {
             line.child(text(TextRole::Detail, tokens.text_muted, "Listening"))
         }
@@ -375,11 +408,14 @@ fn person_tile(tokens: &Tokens, model: &ShellModel, member: &RoomMember, is_self
         name = name
             .id("stage-own-name")
             .on_dblclick(model.command(Command::StartRename))
-            .child(text(TextRole::Caption, tokens.text_muted, "you"));
+            .child(fixed(TextRole::Caption, tokens.text_muted, "you"));
     }
+    // The name and the line under it have the width of the tile less
+    // this, and end in an ellipsis in it.
     let tile = surfaced!(
         Column::new()
             .id(person_id(member))
+            .padding_horizontal(12.0)
             .align_items(Alignment::Center)
             .justify(Justify::Center),
         surface
@@ -433,9 +469,10 @@ fn stream_caption(
     if stream.note.is_empty() {
         return text(TextRole::Caption, color, state).into();
     }
-    text(TextRole::Caption, tokens.text_secondary, &stream.note)
+    // The start of what holds the share back: its diagnostics card has
+    // all of it.
+    excerpt(TextRole::Caption, tokens.text_secondary, &stream.note)
         .id(format!("{id}-note"))
-        .text_overflow(TextOverflow::Elipsis)
         .width(FILL)
         .into()
 }
@@ -444,22 +481,33 @@ fn stream_caption(
 /// (`kind`), its format, and a speaker when it has sound
 /// ([`RoomStream::sound`]).
 fn stream_chips(tokens: &Tokens, id: &str, stream: &RoomStream, kind: Row) -> Row {
+    // On a narrow picture what the stream is stays, and how it is sent
+    // goes: the chips never stand on one another.
     let chips = Row::new()
-        .absolute(12.0, 12.0, FILL, 22.0)
+        .absolute(0.0, 12.0, FILL, 22.0)
+        .padding_horizontal(12.0)
         .spacing(8.0)
         .pointer_events_none()
         .child(kind)
-        .child(badge(
-            tokens.overlay_chip,
-            text(TextRole::Code, tokens.text, &stream.quality),
-        ));
+        .child(
+            badge(
+                tokens.overlay_chip,
+                fixed(TextRole::Code, tokens.text, &stream.quality),
+            )
+            .flex_shrink(1.0)
+            .shrink_order(-2)
+            .shrink_limit(ShrinkLimit::Drop),
+        );
     if stream.sound {
         chips.child(
             badge(
                 tokens.overlay_chip,
                 icon(Icon::Speaker, 13.0, tokens.text_secondary),
             )
-            .id(format!("{id}-sound")),
+            .id(format!("{id}-sound"))
+            .flex_shrink(1.0)
+            .shrink_order(-1)
+            .shrink_limit(ShrinkLimit::Drop),
         )
     } else {
         chips
@@ -549,35 +597,57 @@ fn stream_tile(
     };
 
     let watching = watching_label(stream);
+    // Who shares, what, and how many watch: all of it takes what the
+    // button leaves and gives way inside its own row, so the button
+    // stands at the right edge whatever went. The count of who watches
+    // goes first (it is the one thing here that stands at the right, and
+    // a row that had to give way does not grow a space again); then the
+    // name and the line under it end in an ellipsis. A note under the
+    // name is long by nature and gives way before anything else.
+    let mut owner_lines = Column::new()
+        .flex_shrink(1.0)
+        .spacing(1.0)
+        .child(text(TextRole::Label, tokens.text, &owner.name))
+        .child(stream_caption(
+            tokens,
+            id,
+            stream,
+            sharing(stream.source),
+            tokens.text_muted,
+        ));
+    if !stream.note.is_empty() {
+        owner_lines = owner_lines.shrink_order(-3);
+    }
+    let mut who = Row::new()
+        .flex(1.0)
+        .spacing(10.0)
+        .align_items(Alignment::Center)
+        .child(avatar(tokens, &owner.avatar, AvatarLook::plain(28.0)))
+        .child(owner_lines)
+        .child(Spacer::new().flex(1.0));
+    // How many watch, where the party told: it tells the one who shares.
+    if let Some(watching) = &watching {
+        who = who.child(
+            Row::new()
+                .spacing(10.0)
+                .align_items(Alignment::Center)
+                .flex_shrink(1.0)
+                .shrink_order(-2)
+                .shrink_limit(ShrinkLimit::Drop)
+                .child(icon(Icon::Watching, 14.0, tokens.text_muted))
+                .child(
+                    fixed(TextRole::Caption, tokens.text_muted, watching)
+                        .id(format!("{id}-watching")),
+                ),
+        );
+    }
     let footer = Row::new()
         .width(FILL)
         .height(STREAM_FOOTER)
         .padding_custom(Padding::new().right(11.0).left(12.0))
         .spacing(10.0)
         .align_items(Alignment::Center)
-        .child(avatar(tokens, &owner.avatar, AvatarLook::plain(28.0)))
-        .child(
-            Column::new()
-                .flex(1.0)
-                .spacing(1.0)
-                .child(text(TextRole::Label, tokens.text, &owner.name))
-                .child(stream_caption(
-                    tokens,
-                    id,
-                    stream,
-                    sharing(stream.source),
-                    tokens.text_muted,
-                )),
-        );
-    // How many watch, where the party told: it tells the one who shares.
-    let footer = match &watching {
-        Some(watching) => footer
-            .child(icon(Icon::Watching, 14.0, tokens.text_muted))
-            .child(
-                text(TextRole::Caption, tokens.text_muted, watching).id(format!("{id}-watching")),
-            ),
-        None => footer,
-    };
+        .child(who);
     let footer = footer.child(
         Row::new()
             .id(format!("{id}-watch"))
@@ -591,7 +661,7 @@ fn stream_tile(
             .pressable()
             .on_click(model.command(watch))
             .child(icon(Icon::Screen, 14.0, tokens.on_accent))
-            .child(text(TextRole::LabelStrong, tokens.on_accent, "Watch")),
+            .child(fixed(TextRole::LabelStrong, tokens.on_accent, "Watch")),
     );
 
     surfaced!(
@@ -688,44 +758,60 @@ fn grid_tile(
         )
         .child(text(TextRole::CaptionStrong, tokens.on_accent, "Live"))
     };
-    // Who sees it, at the top right.
+    // Who sees it, at the top right: the number, with the words around it
+    // that a narrow picture drops.
     let audience = if is_self {
         stream.watching.map(|count| {
             (
                 Icon::Members,
-                if count == 1 {
-                    "Visible to 1 person".to_owned()
-                } else {
-                    format!("Visible to {count} people")
-                },
+                (
+                    "Visible to",
+                    count,
+                    if count == 1 { "person" } else { "people" },
+                ),
             )
         })
     } else {
         // A party tells only the one who shares who watches: no number
         // for a stream of somebody else.
-        watching_label(stream).map(|label| (Icon::Watching, label))
+        stream
+            .watching
+            .map(|count| (Icon::Watching, ("", count, "watching")))
     };
-    let picture = picture.child(stream_chips(tokens, id, stream, kind));
-    let picture = match audience {
-        Some((glyph, audience)) => picture.child(
-            Row::new()
-                .absolute(0.0, 12.0, FILL, 22.0)
-                .padding_right(12.0)
-                .justify(Justify::End)
-                .pointer_events_none()
-                .child(
-                    badge(
-                        tokens.overlay_chip,
-                        icon(glyph, 13.0, tokens.text_secondary),
-                    )
-                    .child(
-                        text(TextRole::Caption, tokens.text, &audience)
-                            .id(format!("{id}-audience")),
-                    ),
-                ),
-        ),
-        None => picture,
-    };
+    // Who sees it stands at the end of the line of the chips, and is the
+    // last of them to give way: it ends in an ellipsis.
+    let chips = stream_chips(tokens, id, stream, kind);
+    let picture = picture.child(match audience {
+        Some((glyph, (before, count, after))) => {
+            let word = |word: &str| {
+                fixed(TextRole::Caption, tokens.text, word)
+                    .flex_shrink(1.0)
+                    .shrink_limit(ShrinkLimit::Drop)
+            };
+            let mut said = Row::new()
+                .id(format!("{id}-audience"))
+                .spacing(WORD_GAP)
+                .align_items(Alignment::Center)
+                .flex_shrink(1.0)
+                .shrink_limit(ShrinkLimit::Content);
+            if !before.is_empty() {
+                said = said.child(word(before));
+            }
+            let said = said
+                .child(fixed(TextRole::Caption, tokens.text, &count.to_string()))
+                .child(word(after));
+            chips.child(Spacer::new().flex(1.0)).child(
+                badge(
+                    tokens.overlay_chip,
+                    icon(glyph, 13.0, tokens.text_secondary),
+                )
+                .flex_shrink(1.0)
+                .shrink_limit(ShrinkLimit::Content)
+                .child(said),
+            )
+        }
+        None => chips,
+    });
 
     let (state, state_color, mark) = if speaking {
         ("Speaking", tokens.accent, Icon::Speaking)
@@ -741,7 +827,7 @@ fn grid_tile(
         .align_items(Alignment::Center)
         .child(text(TextRole::Label, tokens.text, &owner.name));
     if is_self {
-        name = name.child(text(TextRole::Caption, tokens.text_muted, "you"));
+        name = name.child(fixed(TextRole::Caption, tokens.text_muted, "you"));
     }
     let footer = Row::new()
         .width(FILL)

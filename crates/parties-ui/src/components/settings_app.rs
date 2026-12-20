@@ -18,12 +18,17 @@ use super::{
     list_popup::opens_list,
     settings::{card, switch},
     settings_voice::{device_field, icon_text_button, slider},
+    split,
     surface::FILL,
 };
 use crate::{
     commands::Command,
     model::{AppSettings, AppSwitch, ListField},
-    theme::{Animated, TextRole, Tokens, metrics::PANEL_GAP, typography::text},
+    theme::{
+        Animated, TextRole, Tokens,
+        metrics::PANEL_GAP,
+        typography::{fixed, paragraph, text},
+    },
     view_model::ShellModel,
 };
 
@@ -39,32 +44,32 @@ const DIVIDER_GAP: (f32, f32) = (15.0, 16.0);
 /// One setting of a card and its height.
 pub(crate) type Setting = (Element, f32);
 
-/// The cards of the page, in two columns.
-pub(crate) fn app_cards(tokens: &Tokens, model: &ShellModel) -> Row {
+/// The cards of the page: in two columns where the window has the width
+/// for them, under each other where it does not.
+pub(crate) fn app_cards(tokens: &Tokens, model: &ShellModel) -> Column {
     let app = model.app();
     // lurq clips a container's children to it; the shadow of a card reaches
     // past the column the card stands in.
-    Row::new()
+    Column::new()
         .id("settings-app")
         .width(FILL)
-        .spacing(PANEL_GAP)
         .overflow_visible()
-        .child(
-            Column::new()
-                .flex(1.0)
-                .spacing(PANEL_GAP)
-                .overflow_visible()
-                .child(notifications(tokens, model, &app))
-                .child(updates(tokens, &app)),
-        )
-        .child(
-            Column::new()
-                .flex(1.0)
-                .spacing(PANEL_GAP)
-                .overflow_visible()
-                .child(start_up(tokens, model, &app))
-                .child(diagnostics(tokens, model, &app)),
-        )
+        .child(split(
+            tokens,
+            PANEL_GAP,
+            [
+                Column::new()
+                    .spacing(PANEL_GAP)
+                    .overflow_visible()
+                    .child(notifications(tokens, model, &app))
+                    .child(updates(tokens, &app)),
+                Column::new()
+                    .spacing(PANEL_GAP)
+                    .overflow_visible()
+                    .child(start_up(tokens, model, &app))
+                    .child(diagnostics(tokens, model, &app)),
+            ],
+        ))
 }
 
 /// A card that is a list of settings with a hairline between them.
@@ -104,16 +109,19 @@ pub(crate) fn setting(
     control: impl Into<Element>,
     height: f32,
 ) -> Row {
+    // The line about the setting is a sentence: it wraps where the card
+    // is narrow, and the setting is as high as it then needs.
     Row::new()
         .width(FILL)
-        .height(height)
+        .min_height(height)
+        .spacing(16.0)
         .align_items(Alignment::Center)
         .child(
             Column::new()
                 .flex(1.0)
                 .spacing(3.0)
                 .child(text(TextRole::Label, tokens.text, title))
-                .child(text(hint_role, tokens.text_muted, hint)),
+                .child(paragraph(hint_role, tokens.text_muted, hint).width(FILL)),
         )
         .child(control)
 }
@@ -231,16 +239,21 @@ fn updates(tokens: &Tokens, app: &AppSettings) -> Stack {
     let row = Row::new()
         .id("app-updates")
         .width(FILL)
-        .height(ROW)
+        .min_height(ROW)
+        .spacing(16.0)
         .align_items(Alignment::Center)
         .child(
             Column::new()
                 .flex(1.0)
                 .spacing(3.0)
                 .child(text(TextRole::Label, tokens.text, "Current version"))
-                .child(text(TextRole::Caption, tokens.text_muted, NO_UPDATER).id("app-no-updater")),
+                .child(
+                    paragraph(TextRole::Caption, tokens.text_muted, NO_UPDATER)
+                        .id("app-no-updater")
+                        .width(FILL),
+                ),
         )
-        .child(text(TextRole::Code, tokens.text_secondary, &app.version).id("app-version"));
+        .child(fixed(TextRole::Code, tokens.text_secondary, &app.version).id("app-version"));
     settings_card(
         tokens,
         "settings-updates",
@@ -287,7 +300,7 @@ fn diagnostics(tokens: &Tokens, model: &ShellModel, app: &AppSettings) -> Stack 
                     tokens,
                     ("Build", "Include it when you report a problem."),
                     TextRole::Caption,
-                    text(TextRole::Code, tokens.text_secondary, &app.build).id("app-build"),
+                    fixed(TextRole::Code, tokens.text_secondary, &app.build).id("app-build"),
                     ROW,
                 )
                 .into(),

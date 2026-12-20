@@ -110,7 +110,7 @@ use lurq::{
         ctx::Ctx,
         events::{KeyboardEvent, MouseEvent},
     },
-    components::{Row, Stack, TextInput},
+    components::{Column, Row, Stack, TextInput},
     core::ElementRef,
     layout::{Alignment, layout_kind::Justify},
     node::{CursorIcon, Element, HitTestBehavior, color::Color},
@@ -127,6 +127,72 @@ use crate::theme::{Animated, Enter, Exit, LightId, Motion, Tokens};
 pub(crate) fn tokens(ctx: &mut Ctx) -> Tokens {
     ctx.use_context::<Tokens>()
         .unwrap_or_else(|| Tokens::for_light(LightId::default()))
+}
+
+/// The most space between two parts that stand under each other: what
+/// parts them side by side is too much there.
+const STACKED_GAP: f32 = 28.0;
+
+/// Parts of a page or of a card that stand side by side, each as wide as
+/// the others, where the window has the width for it, and under each
+/// other where it does not ([`Fit::narrow`](crate::theme::metrics::Fit)).
+/// `gap` is the space between them either way.
+pub(crate) fn split(tokens: &Tokens, gap: f32, parts: impl IntoIterator<Item = Column>) -> Element {
+    if tokens.fit.narrow {
+        let mut column = Column::new()
+            .width(FILL)
+            .spacing(gap.min(STACKED_GAP))
+            .overflow_visible();
+        for part in parts {
+            column = column.child(part.width(FILL));
+        }
+        column.into()
+    } else {
+        let mut row = Row::new().width(FILL).spacing(gap).overflow_visible();
+        for part in parts {
+            row = row.child(part.flex(1.0));
+        }
+        row.into()
+    }
+}
+
+/// A card of its own width (`side`) next to what takes the rest of the
+/// page (`main`): the list of a page and what is chosen in it. Where the
+/// window is narrow ([`Fit::narrow`](crate::theme::metrics::Fit)) the two
+/// stand under each other, each as wide as the page, `side` first when
+/// `side_first`.
+pub(crate) fn beside(
+    tokens: &Tokens,
+    gap: f32,
+    side: Stack,
+    main: Column,
+    side_first: bool,
+) -> Element {
+    let (side, main): (Element, Element) = if tokens.fit.narrow {
+        (side.width(FILL).into(), main.width(FILL).into())
+    } else {
+        (side.into(), main.flex(1.0).into())
+    };
+    let parts = if side_first {
+        [side, main]
+    } else {
+        [main, side]
+    };
+    if tokens.fit.narrow {
+        Column::new()
+            .width(FILL)
+            .spacing(gap)
+            .overflow_visible()
+            .with_children(parts)
+            .into()
+    } else {
+        Row::new()
+            .width(FILL)
+            .spacing(gap)
+            .overflow_visible()
+            .with_children(parts)
+            .into()
+    }
 }
 
 /// Keeps a press on a control inside the title bar from starting a window
@@ -265,13 +331,37 @@ pub(crate) fn swapped(
     enter: Enter,
     content: impl Into<Element>,
 ) -> Stack {
-    Stack::new().width(FILL).height(FILL).keeps_leaving().child(
-        Stack::new()
-            .key(key)
-            .width(FILL)
-            .height(FILL)
-            .entering(motion, enter)
-            .leaving(motion, Exit::Fade)
-            .child(content),
-    )
+    swapping(swapped_part(motion, key, enter, content))
+}
+
+/// [`swapped`], with the name the content answers to: `chat-panel` or
+/// `room-panel` on the one glass of the middle panel. The name belongs to
+/// the part that changes and not to the place: an element whose name
+/// changed is a new element to the toolkit, with or without a key, and a
+/// new place has nothing leaving in it.
+pub(crate) fn swapped_as(
+    motion: Motion,
+    (key, id): (&str, &str),
+    enter: Enter,
+    content: impl Into<Element>,
+) -> Stack {
+    swapping(swapped_part(motion, key, enter, content).id(id))
+}
+
+fn swapping(part: Stack) -> Stack {
+    Stack::new()
+        .width(FILL)
+        .height(FILL)
+        .keeps_leaving()
+        .child(part)
+}
+
+fn swapped_part(motion: Motion, key: &str, enter: Enter, content: impl Into<Element>) -> Stack {
+    Stack::new()
+        .key(key)
+        .width(FILL)
+        .height(FILL)
+        .entering(motion, enter)
+        .leaving(motion, Exit::Fade)
+        .child(content)
 }

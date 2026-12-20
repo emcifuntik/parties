@@ -252,3 +252,48 @@ fn the_ways_to_restore_are_one_choice_and_back_returns_to_creating() {
     assert!(matches!(step(&shell), Some(Onboarding::Create(_))));
     assert_eq!(shell.text("onboarding-title"), "Create your identity");
 }
+
+#[test]
+fn a_low_window_keeps_the_title_and_the_button_of_a_step_in_sight() {
+    // The smallest window, a laptop of 1920 x 1080 at 150 %, and one of
+    // 1366 x 768: the card of a step is higher than each has room for.
+    // Its middle scrolls; its title and its button stay.
+    let pictures = Pictures::none();
+    let steps = [
+        (
+            fixtures::glass_welcome(&pictures),
+            "create-card",
+            "create-identity",
+        ),
+        (
+            fixtures::glass_restore(&pictures),
+            "restore-card",
+            "restore-accept",
+        ),
+        (
+            fixtures::glass_backup(&pictures),
+            "backup-card",
+            "backup-continue",
+        ),
+    ];
+    for (state, card, button) in steps {
+        for size in [(1020_u32, 640_u32), (1280, 672), (1280, 720)] {
+            let mut shell = Harness::with(state.clone());
+            shell.tree.resize(size.0, size.1);
+            shell.pass();
+            shell.pass();
+            let frame = shell.bounds(card);
+            assert!(
+                frame.1 >= 52.0 && frame.1 + frame.3 <= size.1 as f32,
+                "{card} at {size:?} is at {frame:?}"
+            );
+            for part in ["onboarding-title", button] {
+                let part_at = shell.bounds(part);
+                assert!(
+                    part_at.1 >= frame.1 && part_at.1 + part_at.3 <= frame.1 + frame.3,
+                    "{part} of {card} at {size:?} is at {part_at:?}, the card at {frame:?}"
+                );
+            }
+        }
+    }
+}

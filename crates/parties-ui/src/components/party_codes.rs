@@ -10,6 +10,7 @@ use lurq::{
 
 use super::{
     avatar::{AvatarLook, avatar},
+    beside,
     icon::{Icon, icon},
     icon_button,
     list_popup::opens_list,
@@ -52,24 +53,29 @@ const SETTING_LIST: f32 = 160.0;
 
 /// The page: the codes and the defaults, and the new code next to them
 /// while there is one.
-pub(crate) fn page(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Row {
+pub(crate) fn page(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Element {
     let codes = &admin.join_codes;
-    let mut page = Row::new()
+    // The table has all its columns where it has the width for them: in
+    // a window as wide as the design, or with no panel beside it.
+    let compact = tokens.fit.narrow || (codes.created.is_some() && !tokens.fit.roomy);
+    let cards = Column::new()
         .width(FILL)
         .spacing(PANEL_GAP)
         .overflow_visible()
-        .child(
-            Column::new()
-                .flex(1.0)
-                .spacing(PANEL_GAP)
-                .overflow_visible()
-                .child(codes_card(tokens, model, codes, &admin.roles))
-                .child(defaults_card(tokens, model, codes)),
-        );
-    if let Some(created) = &codes.created {
-        page = page.child(new_code_panel(tokens, model, created, &admin.roles));
+        .child(codes_card(tokens, model, codes, &admin.roles, compact))
+        .child(defaults_card(tokens, model, codes));
+    match &codes.created {
+        // In a narrow window the new code stands above the table: it is
+        // what the user asked for.
+        Some(created) => beside(
+            tokens,
+            PANEL_GAP,
+            new_code_panel(tokens, model, created, &admin.roles),
+            cards,
+            tokens.fit.narrow,
+        ),
+        None => cards.into(),
     }
-    page
 }
 
 // --- The list ---
@@ -98,7 +104,13 @@ fn status_chip(tokens: &Tokens, status: CodeStatus) -> Row {
     .child(text(TextRole::MicroStrong, color, status.label()))
 }
 
-fn code_row(tokens: &Tokens, model: &ShellModel, roles: &Roles, code: &JoinCodeRow) -> Column {
+fn code_row(
+    tokens: &Tokens,
+    model: &ShellModel,
+    roles: &Roles,
+    code: &JoinCodeRow,
+    compact: bool,
+) -> Column {
     let live = code.status == CodeStatus::Unused;
     let (strong, plain) = if live {
         (tokens.text, tokens.text_body)
@@ -111,17 +123,33 @@ fn code_row(tokens: &Tokens, model: &ShellModel, roles: &Roles, code: &JoinCodeR
         Some(role) => role_badge(tokens, role, !live).into(),
         None => Spacer::new().into(),
     };
-    let mut row = Row::new()
+    let row = Row::new()
         .id(format!("code-{id}"))
         .width(FILL)
         .flex(1.0)
-        .align_items(Alignment::Center)
-        .child(Row::new().width(CODE_WIDTH).child(text(
-            TextRole::CodeBody,
-            strong,
-            &masked(&code.prefix),
-        )))
-        .child(
+        .align_items(Alignment::Center);
+    let prefix = text(TextRole::CodeBody, strong, &masked(&code.prefix));
+    // Where the table is narrow, who made the code stands under it.
+    let row = if compact {
+        row.child(
+            Column::new()
+                .width(CODE_WIDTH)
+                .spacing(1.0)
+                .child(prefix)
+                .child(
+                    Row::new()
+                        .spacing(6.0)
+                        .align_items(Alignment::Center)
+                        .child(avatar(
+                            tokens,
+                            &code.creator_avatar,
+                            AvatarLook::plain(14.0).dimmed(!live),
+                        ))
+                        .child(text(TextRole::Caption, tokens.text_muted, &code.creator)),
+                ),
+        )
+    } else {
+        row.child(Row::new().width(CODE_WIDTH).child(prefix)).child(
             Row::new()
                 .width(CREATOR_WIDTH)
                 .spacing(10.0)
@@ -133,6 +161,8 @@ fn code_row(tokens: &Tokens, model: &ShellModel, roles: &Roles, code: &JoinCodeR
                 ))
                 .child(text(TextRole::Detail, plain, &code.creator)),
         )
+    };
+    let mut row = row
         .child(Row::new().width(ROLE_WIDTH).child(role))
         .child(
             Row::new()
@@ -179,11 +209,19 @@ fn code_row(tokens: &Tokens, model: &ShellModel, roles: &Roles, code: &JoinCodeR
 }
 
 /// The codes: the filters, the button that creates one, and the table.
-fn codes_card(tokens: &Tokens, model: &ShellModel, codes: &JoinCodes, roles: &Roles) -> Stack {
+fn codes_card(
+    tokens: &Tokens,
+    model: &ShellModel,
+    codes: &JoinCodes,
+    roles: &Roles,
+    compact: bool,
+) -> Stack {
+    // The button goes under the filters where the two do not fit a line.
     let mut toolbar = Row::new()
         .width(FILL)
-        .height(TOOLBAR)
+        .min_height(TOOLBAR)
         .spacing(8.0)
+        .wrap()
         .align_items(Alignment::Center);
     for filter in CodeFilter::ALL {
         let count = filter.counted().then(|| codes.count(filter) as u32);
@@ -207,9 +245,15 @@ fn codes_card(tokens: &Tokens, model: &ShellModel, codes: &JoinCodes, roles: &Ro
     let header = Row::new()
         .width(FILL)
         .height(16.0)
-        .align_items(Alignment::Center)
-        .child(Row::new().width(CODE_WIDTH).child(head("Code")))
-        .child(Row::new().width(CREATOR_WIDTH).child(head("Created by")))
+        .align_items(Alignment::Center);
+    let header = if compact {
+        header.child(Row::new().width(CODE_WIDTH).child(head("Code, created by")))
+    } else {
+        header
+            .child(Row::new().width(CODE_WIDTH).child(head("Code")))
+            .child(Row::new().width(CREATOR_WIDTH).child(head("Created by")))
+    };
+    let header = header
         .child(Row::new().width(ROLE_WIDTH).child(head("Grants role")))
         .child(Row::new().width(EXPIRES_WIDTH).child(head("Expires")))
         .child(Row::new().flex(1.0).child(head("Status")));
@@ -221,7 +265,7 @@ fn codes_card(tokens: &Tokens, model: &ShellModel, codes: &JoinCodes, roles: &Ro
         .push(header, 16.0)
         .gap(9.0);
     for code in &visible {
-        table = table.push(code_row(tokens, model, roles, code), ROW);
+        table = table.push(code_row(tokens, model, roles, code, compact), ROW);
     }
     if visible.is_empty() {
         table = table.push(
@@ -247,23 +291,25 @@ fn codes_card(tokens: &Tokens, model: &ShellModel, codes: &JoinCodes, roles: &Ro
         .push(
             Row::new()
                 .width(FILL)
-                .height(16.0)
+                .min_height(16.0)
                 .spacing(8.0)
                 .align_items(Alignment::Center)
                 .child(icon(Icon::Lock, 13.0, tokens.text_muted))
-                .child(text(
-                    TextRole::Caption,
-                    tokens.text_muted,
-                    "Codes are stored hashed. The full code is shown once, when it is created.",
-                )),
+                .child(
+                    paragraph(
+                        TextRole::Caption,
+                        tokens.text_muted,
+                        "Codes are stored hashed. The full code is shown once, when it is created.",
+                    )
+                    .flex(1.0),
+                ),
             16.0,
         );
 
-    let (column, height) = table.finish();
+    let (column, _) = table.finish();
     glass(&tokens.panel_reading, column.padding(PADDING))
         .id("codes-card")
         .width(FILL)
-        .height(PADDING * 2.0 + height)
 }
 
 /// "Defaults and limits": what a new code gets when its creator does not
@@ -437,7 +483,7 @@ fn new_code_panel(
                 )
                 .id("new-code-hint")
                 .width(FILL)
-                .height(32.0),
+                .min_height(32.0),
                 32.0,
             )
             .gap(17.0)
@@ -484,7 +530,7 @@ fn new_code_panel(
             )
             .id("new-code-hint")
             .width(FILL)
-            .height(32.0),
+            .min_height(32.0),
             32.0,
         )
         .gap(21.0)
@@ -521,14 +567,13 @@ fn new_code_panel(
                 .spacing(8.0)
                 .align_items(Alignment::Center)
                 .child(
-                    Row::new().flex(1.0).child(
-                        text(
-                            TextRole::Caption,
-                            tokens.text_muted,
-                            "Or show it as a QR code to scan.",
-                        )
-                        .id("new-code-qr-hint"),
-                    ),
+                    paragraph(
+                        TextRole::Caption,
+                        tokens.text_muted,
+                        "Or show it as a QR code to scan.",
+                    )
+                    .id("new-code-qr-hint")
+                    .flex(1.0),
                 )
                 .child(surfaced!(
                     icon_button(
@@ -591,7 +636,7 @@ fn new_code_panel(
 
 /// The glass of the panel of a new code around `content`.
 fn panel(tokens: &Tokens, content: Tall) -> Stack {
-    let (column, height) = content.finish();
+    let (column, _) = content.finish();
     glass(
         &tokens.panel_reading,
         column.padding_custom(
@@ -604,5 +649,4 @@ fn panel(tokens: &Tokens, content: Tall) -> Stack {
     )
     .id("new-code")
     .width(PANEL_WIDTH)
-    .height(PADDING * 2.0 - 1.0 + height)
 }

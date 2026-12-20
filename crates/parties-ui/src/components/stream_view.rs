@@ -48,7 +48,10 @@ use lurq::{
     components::{Column, Image, Rect, Row, Slider, Spacer, Stack, Video},
     core::Signal,
     images::{ImageKey, ImageSource},
-    layout::{Alignment, layout_kind::Justify},
+    layout::{
+        Alignment,
+        layout_kind::{Justify, ShrinkLimit},
+    },
     node::{
         BoxShadow, CursorIcon, Element, HitTestBehavior,
         border::{Border, BorderPlacement},
@@ -73,7 +76,7 @@ use crate::{
     theme::{
         Animated, Enter, Exit, Surface, TextRole, Tokens,
         tokens::{RADIUS_BLOCK, RADIUS_CHIP, RADIUS_CONTROL, RADIUS_MENU},
-        typography::{paragraph, text},
+        typography::{fixed, paragraph, text},
     },
     view_model::ShellModel,
 };
@@ -86,9 +89,14 @@ const STRIP: f32 = 116.0;
 const INSET: f32 = 12.0;
 /// Height of the chip at the top left and of the bar along the bottom.
 const CHIP: f32 = 34.0;
+/// The width the chip of who shares keeps beside a diagnostics card of
+/// two columns: where the picture has less, the card has one column.
+const CHIP_ROOM: f32 = 240.0;
 const BAR: f32 = 46.0;
 /// Width of the volume slider.
 const VOLUME_WIDTH: f32 = 112.0;
+/// The least the slider of the volume is, on a bar that is short.
+const VOLUME_LEAST: f32 = 56.0;
 /// Side of a button of the bar.
 const BAR_BUTTON: f32 = 34.0;
 /// The widest the line gets that says why a stream has no picture, and
@@ -190,14 +198,15 @@ pub(crate) fn stream_picture(model: &ShellModel, stream: &RoomStream) -> Option<
     )
 }
 
-/// The middle panel while a stream is watched: the stream and the strip.
+/// The middle panel while a stream is watched: the stream and the strip,
+/// in a stage of `size`.
 pub(crate) fn stream_view(
     tokens: &Tokens,
     model: &ShellModel,
     room: &VoiceRoom,
     stream: &RoomStream,
     view: &StreamView,
-    me: UserId,
+    (me, size): (UserId, (f32, f32)),
 ) -> Column {
     let owner = room
         .members
@@ -222,9 +231,16 @@ pub(crate) fn stream_view(
         .flex(1.0)
         .spacing(GAP)
         .child(
-            picture(tokens, model, stream, owner, view, (true, None))
-                .width(FILL)
-                .flex(1.0),
+            picture(
+                tokens,
+                model,
+                stream,
+                owner,
+                view,
+                (true, None, (size.0, size.1 - STRIP - GAP)),
+            )
+            .width(FILL)
+            .flex(1.0),
         )
         .child(strip)
 }
@@ -233,14 +249,15 @@ pub(crate) fn stream_view(
 /// the chip of who shares it and the bar of controls are left out: on the
 /// whole screen they come and go with the pointer, and fade as they do.
 /// The diagnostics card stays while it is open: it was asked for. With
-/// `parking`, the bar ends in the cursor parking slot.
+/// `parking`, the bar ends in the cursor parking slot. `size` is the size
+/// of the picture: what lies on it fits itself in.
 fn picture(
     tokens: &Tokens,
     model: &ShellModel,
     stream: &RoomStream,
     owner: Option<&RoomMember>,
     view: &StreamView,
-    (overlays, parking): (bool, Option<&Parking>),
+    (overlays, parking, size): (bool, Option<&Parking>, (f32, f32)),
 ) -> Stack {
     let motion = tokens.motion;
     let mut stack = surfaced!(
@@ -276,7 +293,7 @@ fn picture(
     // What comes and goes has a place of its own that stays (a stack as
     // large as what it holds): the one that fades out and the one that
     // fades in lie in it over each other, and nothing beside them moves.
-    let mut chip_place = Stack::new().keeps_leaving();
+    let mut chip_place = Stack::new().keeps_leaving().flex_shrink(1.0);
     if overlays {
         chip_place = chip_place.child(
             owner_chip(tokens, stream, owner)
@@ -291,7 +308,14 @@ fn picture(
         .child(chip_place)
         .child(Spacer::new().flex(1.0));
     if view.diagnostics_open
-        && let Some(card) = super::diagnostics::stream_card(tokens, model, &stream.note)
+        && let Some(card) = super::diagnostics::stream_card(
+            tokens,
+            model,
+            &stream.note,
+            // Between the edges of the picture, above the bar, beside
+            // the chip of who shares.
+            (size.0 - 2.0 * INSET - CHIP_ROOM, size.1 - 3.0 * INSET - BAR),
+        )
     {
         top = top.child(card);
     }
@@ -542,6 +566,8 @@ fn owner_chip(tokens: &Tokens, stream: &RoomStream, owner: Option<&RoomMember>) 
             ..tokens.overlay_chip
         }
     );
+    // Beside a diagnostics card on a narrow picture the chip gives way:
+    // the format of the stream goes, then the name ends in an ellipsis.
     if let Some(owner) = owner {
         chip = chip
             .child(avatar(tokens, &owner.avatar, AvatarLook::plain(22.0)))
@@ -560,9 +586,16 @@ fn owner_chip(tokens: &Tokens, stream: &RoomStream, owner: Option<&RoomMember>) 
                     .rounded(3.0)
                     .background(tokens.on_accent),
             )
-            .child(text(TextRole::CaptionStrong, tokens.on_accent, "Live")),
+            .child(fixed(TextRole::CaptionStrong, tokens.on_accent, "Live")),
     )
-    .child(text(TextRole::Code, tokens.text_secondary, &stream.quality))
+    .child(
+        fixed(TextRole::Code, tokens.text_secondary, &stream.quality)
+            .flex_shrink(1.0)
+            .shrink_order(-1)
+            .shrink_limit(ShrinkLimit::Drop),
+    )
+    .flex_shrink(1.0)
+    .shrink_limit(ShrinkLimit::Content)
 }
 
 /// A button of the bar; lit while what it shows is on.
@@ -621,15 +654,20 @@ fn sound_controls(
     } else {
         mute
     };
+    // Where the bar is short the number goes, then the slider narrows.
     let controls = Row::new()
         .id("stream-sound")
         .spacing(10.0)
         .align_items(Alignment::Center)
+        .flex_shrink(1.0)
+        .shrink_order(-1)
         .child(mute)
         .child(
             Row::new()
                 .id("stream-volume")
                 .width(VOLUME_WIDTH)
+                .min_width(VOLUME_LEAST)
+                .flex_shrink(1.0)
                 .height(16.0)
                 .align_items(Alignment::Center)
                 .child(
@@ -643,12 +681,15 @@ fn sound_controls(
                 ),
         )
         .child(
-            text(
+            fixed(
                 TextRole::Code,
                 tokens.text_secondary,
                 &format!("{}%", view.volume),
             )
-            .id("stream-volume-value"),
+            .id("stream-volume-value")
+            .flex_shrink(1.0)
+            .shrink_order(-1)
+            .shrink_limit(ShrinkLimit::Drop),
         );
     if view.has_sound {
         controls
@@ -671,6 +712,33 @@ fn control_bar(tokens: &Tokens, model: &ShellModel, stream: &RoomStream, view: &
         diagnostics
     };
 
+    // The volume and who watches take what the buttons leave and give
+    // way inside their own row, so the buttons stand at the right edge
+    // whatever went. On a narrow picture the count of who watches is the
+    // first to go (it is the one thing here that stands at the right, and
+    // a row that had to give way does not grow a space again), and the
+    // volume after it.
+    let mut beside_buttons = Row::new()
+        .flex(1.0)
+        .spacing(10.0)
+        .align_items(Alignment::Center)
+        .child(sound_controls(tokens, model, view, (track, fill, thumb)))
+        .child(Spacer::new().flex(1.0));
+    // How many watch, where the party told: it tells the one who shares.
+    if let Some(watching) = &watching {
+        beside_buttons = beside_buttons.child(
+            Row::new()
+                .spacing(10.0)
+                .align_items(Alignment::Center)
+                .flex_shrink(1.0)
+                .shrink_order(-2)
+                .shrink_limit(ShrinkLimit::Drop)
+                .child(icon(Icon::Watching, 14.0, tokens.text_muted))
+                .child(
+                    fixed(TextRole::Caption, tokens.text_secondary, watching).id("stream-watching"),
+                ),
+        );
+    }
     let bar = surfaced!(
         Row::new()
             .id("stream-bar")
@@ -691,15 +759,7 @@ fn control_bar(tokens: &Tokens, model: &ShellModel, stream: &RoomStream, view: &
             .id("stream-back")
             .on_click(model.command(Command::CloseStream)),
     )
-    .child(sound_controls(tokens, model, view, (track, fill, thumb)))
-    .child(Spacer::new().flex(1.0));
-    // How many watch, where the party told: it tells the one who shares.
-    let bar = match &watching {
-        Some(watching) => bar
-            .child(icon(Icon::Watching, 14.0, tokens.text_muted))
-            .child(text(TextRole::Caption, tokens.text_secondary, watching).id("stream-watching")),
-        None => bar,
-    };
+    .child(beside_buttons);
     // The camera of the one who shares: lit while its small picture is on
     // the stream; a press puts it away, or brings it back.
     let bar = match view.camera {
@@ -833,6 +893,10 @@ impl Component for StreamFullscreen {
     fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
         let tokens = tokens(ctx);
         let model = self.model.clone();
+        let window = {
+            let window = ctx.window();
+            (window.logical_width(), window.logical_height())
+        };
         let me = model.me();
         let rooms = model.voice_rooms();
         let room = me
@@ -879,7 +943,7 @@ impl Component for StreamFullscreen {
                     stream,
                     owner,
                     &view,
-                    (self.overlays.get(), Some(&parking)),
+                    (self.overlays.get(), Some(&parking), window),
                 )
             }
             // Between two updates of the state there is nothing to draw.
@@ -945,7 +1009,7 @@ fn strip_tile(tokens: &Tokens, member: &RoomMember, is_self: bool) -> Row {
         .align_items(Alignment::Center)
         .child(text(TextRole::Title, tokens.text, &member.name));
     if is_self {
-        name = name.child(text(TextRole::Caption, tokens.text_muted, "you"));
+        name = name.child(fixed(TextRole::Caption, tokens.text_muted, "you"));
     }
     let mut tile = surfaced!(
         Row::new()
@@ -962,15 +1026,32 @@ fn strip_tile(tokens: &Tokens, member: &RoomMember, is_self: bool) -> Row {
         tokens,
         &member.avatar,
         AvatarLook::plain(44.0).speaking(speaking),
-    ))
-    .child(Column::new().flex(1.0).spacing(2.0).child(name).child(text(
-        TextRole::Caption,
-        status_color,
-        status,
-    )));
+    ));
+    // The name and what the member does take what the picture leaves and
+    // give way inside their own row: on a narrow tile the mark at the
+    // right goes first, and only then the name ends in an ellipsis.
+    let mut who = Row::new()
+        .flex(1.0)
+        .spacing(12.0)
+        .align_items(Alignment::Center)
+        .child(
+            Column::new()
+                .flex_shrink(1.0)
+                .spacing(2.0)
+                .child(name)
+                .child(text(TextRole::Caption, status_color, status)),
+        )
+        .child(Spacer::new().flex(1.0));
     if let Some((glyph, color)) = mark {
-        tile = tile.child(icon(glyph, 16.0, color));
+        who = who.child(
+            Row::new()
+                .flex_shrink(1.0)
+                .shrink_order(-1)
+                .shrink_limit(ShrinkLimit::Drop)
+                .child(icon(glyph, 16.0, color)),
+        );
     }
+    tile = tile.child(who);
     if speaking {
         tile.class("speaking")
     } else {

@@ -157,8 +157,8 @@ fn the_presence_dot_of_the_voice_block_shows_whole() {
         (clip.x, clip.y, clip.width, clip.height)
     });
 
-    // A long name is still cut where the line ends: letting the dot out
-    // did not let the name out.
+    // A long name still ends where the line ends, in an ellipsis: letting
+    // the dot out did not let the name out.
     let mut state = fixtures::glass_shell(&Pictures::none());
     state.me.name = "A very long display name that does not fit".to_owned();
     let mut shell = Harness::with(state);
@@ -175,8 +175,8 @@ fn the_presence_dot_of_the_voice_block_shows_whole() {
         .expect("the name in the voice block");
     assert!(name.clip.active);
     assert!(
-        name.x + name.width > line.0 + line.2,
-        "the name is too long"
+        name.x + name.width <= line.0 + line.2 + 0.01,
+        "the name gives way inside its line"
     );
     assert!(name.clip.x + name.clip.width <= line.0 + line.2 + 0.01);
 }

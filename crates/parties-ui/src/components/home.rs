@@ -675,7 +675,11 @@ fn identity_card(
         .width(FILL)
         .padding(CARD_PADDING)
         .child(
+            // The row is as wide as the card, so that a long name ends in
+            // it: a row as wide as what it holds never makes a text give
+            // way.
             Row::new()
+                .width(FILL)
                 .spacing(12.0)
                 .align_items(Alignment::Center)
                 .child(avatar(
@@ -685,6 +689,7 @@ fn identity_card(
                 ))
                 .child(
                     Column::new()
+                        .flex(1.0)
                         .spacing(3.0)
                         .child(text(TextRole::HeadingPage, tokens.text, &me.name))
                         .child(text(

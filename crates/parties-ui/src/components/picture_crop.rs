@@ -39,7 +39,9 @@ const TITLE: f32 = 24.0;
 /// The square the picture is adjusted in.
 const FRAME: f32 = WIDTH - PADDING * 2.0;
 /// The round frame inside it: what is kept.
-pub(crate) const CIRCLE: f32 = 320.0;
+const CIRCLE: f32 = 320.0;
+/// The smallest the square is drawn: a picture cannot be placed in less.
+const FRAME_LEAST: f32 = 200.0;
 /// The line that draws the round frame.
 const RING: f32 = 2.0;
 /// The minus and the plus at the ends of the slider.
@@ -52,14 +54,28 @@ const PREVIEWS: [f32; 3] = [72.0, 40.0, 24.0];
 /// 200% display until it is zoomed in far.
 const DECODE: u32 = 1024;
 
-/// The size of the dialog.
-pub(crate) const SIZE: (f32, f32) = (
-    WIDTH,
-    PADDING * 2.0 + TITLE + 16.0 + FRAME + 16.0 + BUTTON + 16.0 + PREVIEWS[0] + 20.0 + BUTTON,
-);
+/// The height of the dialog without the square.
+const AROUND_FRAME: f32 =
+    PADDING * 2.0 + TITLE + 16.0 + 16.0 + BUTTON + 16.0 + PREVIEWS[0] + 20.0 + BUTTON;
 
-/// What the dialog holds.
-pub(crate) fn content(tokens: &Tokens, model: &ShellModel, crop: &PictureCrop) -> Column {
+/// The size of the dialog in a window that has `room` for its height: as
+/// drawn, or with a square as large as the window lets it be, down to
+/// [`FRAME_LEAST`].
+pub(crate) fn size(room: f32) -> (f32, f32) {
+    let frame = (room - AROUND_FRAME).clamp(FRAME_LEAST, FRAME);
+    (WIDTH, AROUND_FRAME + frame)
+}
+
+/// What the dialog holds, in a dialog `height` high ([`size`]).
+pub(crate) fn content(
+    tokens: &Tokens,
+    model: &ShellModel,
+    crop: &PictureCrop,
+    height: f32,
+) -> Column {
+    // The square takes what the rest leaves; the circle keeps its
+    // distance from the edge of the square.
+    let side = (height - AROUND_FRAME).clamp(FRAME_LEAST, FRAME);
     Column::new()
         .width(FILL)
         .height(FILL)
@@ -83,7 +99,12 @@ pub(crate) fn content(tokens: &Tokens, model: &ShellModel, crop: &PictureCrop) -
                 ),
         )
         .child(Spacer::new().height(16.0))
-        .child(frame(tokens, model, crop))
+        .child(
+            Row::new()
+                .width(FILL)
+                .justify(Justify::Center)
+                .child(frame(tokens, model, crop, side)),
+        )
         .child(Spacer::new().height(16.0))
         .child(zoom_row(tokens, model, crop))
         .child(Spacer::new().height(16.0))
@@ -133,13 +154,14 @@ fn picture(crop: &PictureCrop, square: f32, origin: f32) -> Image {
 /// The picture under the round frame. What the frame leaves out is dimmed,
 /// so the picture is drawn twice: dimmed in the square, and as it is in
 /// the circle. Dragging moves the picture under the frame.
-fn frame(tokens: &Tokens, model: &ShellModel, crop: &PictureCrop) -> Stack {
+fn frame(tokens: &Tokens, model: &ShellModel, crop: &PictureCrop, side: f32) -> Stack {
     let inset = (FRAME - CIRCLE) / 2.0;
+    let circle = side - 2.0 * inset;
     let (zoom, center) = (model.crop_zoom_signal(), model.crop_center_signal());
     let dragged = crop.clone();
     Stack::new()
         .id("crop-frame")
-        .size(FRAME, FRAME)
+        .size(side, side)
         .rounded(RADIUS_CONTROL)
         .background(tokens.crop_backdrop)
         .clip()
@@ -150,34 +172,34 @@ fn frame(tokens: &Tokens, model: &ShellModel, crop: &PictureCrop) -> Stack {
             let now = dragged
                 .clone()
                 .at(zoom.get_untracked(), center.get_untracked());
-            center.set(now.dragged((event.delta_x, event.delta_y), CIRCLE));
+            center.set(now.dragged((event.delta_x, event.delta_y), circle));
         })
-        .child(picture(crop, CIRCLE, inset))
+        .child(picture(crop, circle, inset))
         .child(
-            Rect::new(FRAME, FRAME)
-                .absolute(0.0, 0.0, FRAME, FRAME)
+            Rect::new(side, side)
+                .absolute(0.0, 0.0, side, side)
                 .background(tokens.crop_dim)
                 .pointer_events_none(),
         )
         .child(
             Stack::new()
                 .id("crop-circle")
-                .absolute(inset, inset, CIRCLE, CIRCLE)
-                .rounded(CIRCLE / 2.0)
+                .absolute(inset, inset, circle, circle)
+                .rounded(circle / 2.0)
                 .clip()
                 .pointer_events_none()
-                .child(picture(crop, CIRCLE, 0.0).id("crop-picture")),
+                .child(picture(crop, circle, 0.0).id("crop-picture")),
         )
         .child(
-            Rect::new(CIRCLE, CIRCLE)
-                .absolute(inset, inset, CIRCLE, CIRCLE)
-                .rounded(CIRCLE / 2.0)
+            Rect::new(circle, circle)
+                .absolute(inset, inset, circle, circle)
+                .rounded(circle / 2.0)
                 .border_inside(RING, tokens.crop_ring)
                 .pointer_events_none(),
         )
         .child(
-            Rect::new(FRAME, FRAME)
-                .absolute(0.0, 0.0, FRAME, FRAME)
+            Rect::new(side, side)
+                .absolute(0.0, 0.0, side, side)
                 .rounded(RADIUS_CONTROL)
                 .border_inside(1.0, tokens.image_border)
                 .pointer_events_none(),

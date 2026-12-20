@@ -211,6 +211,26 @@ fn the_roles_page_shows_the_editor_and_what_is_not_saved() {
 }
 
 #[test]
+fn the_first_change_moves_nothing_on_the_page() {
+    // The bar is there before anything is changed: a bar that came with
+    // the first change took the place of the rows in view.
+    let mut shell = Harness::party_settings(PartySettingsPage::Roles);
+    shell.click("roles-reset");
+    assert!(!shell.exists("roles-unsaved"));
+    assert!(shell.exists("roles-saved"));
+    let bar = shell.bounds("roles-bar");
+    let row = shell.bounds("role-perm-kickmembers");
+    let page = shell.bounds("party-settings-page");
+
+    shell.click("role-perm-kickmembers");
+    assert!(shell.exists("roles-unsaved"));
+    assert_eq!(shell.bounds("roles-bar"), bar);
+    assert_eq!(shell.bounds("roles-unsaved"), bar);
+    assert_eq!(shell.bounds("role-perm-kickmembers"), row);
+    assert_eq!(shell.bounds("party-settings-page"), page);
+}
+
+#[test]
 fn reset_drops_the_changes_and_save_keeps_them() {
     let mut shell = Harness::party_settings(PartySettingsPage::Roles);
     shell.click("roles-reset");

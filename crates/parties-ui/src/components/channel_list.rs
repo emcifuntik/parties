@@ -27,9 +27,10 @@ use crate::{
         TextChannel, UserId, VoiceRoom,
     },
     theme::{
-        Animated, TextRole, Tokens,
+        Animated, Exit, TextRole, Tokens,
+        motion::ListRow,
         tokens::RADIUS_CONTROL,
-        typography::{text, text_input},
+        typography::{fixed, text, text_input},
     },
     view_model::ShellModel,
 };
@@ -37,7 +38,7 @@ use crate::{
 /// Height of a room or channel row.
 const ROW: f32 = 32.0;
 /// Height of a member row under a room.
-const MEMBER_ROW: f32 = 28.0;
+const MEMBER_ROW: f32 = ListRow::RoomMember.slot_height();
 /// The party menu: its width, its rows, and where it hangs from its
 /// button (to the right of the button's right edge, below its bottom).
 const MENU_WIDTH: f32 = 262.0;
@@ -549,7 +550,7 @@ fn voice_room(
         row = row.hover_fill(hover);
     }
     if !room.members.is_empty() {
-        row = row.child(text(
+        row = row.child(fixed(
             TextRole::Control,
             tokens.text_muted,
             &room.members.len().to_string(),
@@ -557,16 +558,35 @@ fn voice_room(
     }
 
     // In the lit block the rows touch; outside it they keep the panel's
-    // 2 px rhythm.
-    let mut block = Column::new()
-        .width(FILL)
-        .spacing(if lit { 0.0 } else { 2.0 })
-        .child(row);
+    // 2 px rhythm, which each member's place holds above its row. A
+    // member who leaves the room gives the place back: the row fades as
+    // the ones under it move up.
+    let leaves = if lit {
+        ListRow::RoomMember
+    } else {
+        ListRow::RoomMemberApart
+    };
+    let mut block = Column::new().width(FILL).keeps_leaving().child(row);
     for member in &room.members {
         let is_self = member.user == me;
+        let place = Column::new()
+            .key(format!("room-{}-member-{}", room.id.0, member.user.0))
+            .width(FILL)
+            .justify(Justify::End)
+            .clip();
         block = match renaming.filter(|_| is_self) {
-            Some(field) => block.child(rename_row(tokens, model, member, field)),
-            None => block.child(room_member(tokens, model, member, is_self)),
+            // The field is higher than a row: its place is as high as it.
+            Some(field) => block.child(
+                place
+                    .padding_top(leaves.slot_height() - MEMBER_ROW)
+                    .child(rename_row(tokens, model, member, field)),
+            ),
+            None => block.child(
+                place
+                    .height(leaves.slot_height())
+                    .leaving(tokens.motion, Exit::Row(leaves))
+                    .child(room_member(tokens, model, member, is_self)),
+            ),
         };
     }
     if lit {
@@ -678,7 +698,7 @@ fn room_member(tokens: &Tokens, model: &ShellModel, member: &RoomMember, is_self
         row = row
             .id("own-room-row")
             .on_dblclick(model.command(Command::StartRename))
-            .child(text(TextRole::Caption, tokens.text_muted, "you"));
+            .child(fixed(TextRole::Caption, tokens.text_muted, "you"));
     }
     row = row.child(Spacer::new().flex(1.0));
     if let Some((glyph, color)) = activity_mark(tokens, member.activity) {

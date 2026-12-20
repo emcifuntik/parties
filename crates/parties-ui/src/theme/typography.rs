@@ -29,9 +29,10 @@
 //! not cover (Chinese, Japanese, Korean, emoji) falls back to the system's
 //! face for that script at a weight that face has.
 
+use super::motion;
 use lurq::{
     app::{App, theme::TypographyStyle},
-    components::{Text, TextInput},
+    components::{Text, TextInput, TextOverflow},
     core::Signal,
     layout::text_style::{FontWeight, TextStyle},
     node::color::Color,
@@ -271,10 +272,47 @@ pub fn install(app: &mut App) {
 }
 
 /// A single line of text in `role`.
+///
+/// It never leaves the box it is in: in a row that has less room than
+/// its children take it gives way and ends in an ellipsis, and so it does
+/// in a column narrower than it. A line that must not give way (a number
+/// beside a name, a short label) says so with [`fixed`]; a sentence is a
+/// [`paragraph`], which wraps.
+///
+/// Two of them in one row give way in proportion to their lengths, so
+/// that a long name does not take a short one out of the row: the toolkit
+/// shares what is missing by the factor alone, and the factor of a text
+/// is its length.
 pub fn text(role: TextRole, color: Color, content: &str) -> Text {
+    let length = content.chars().count().max(1);
     Text::new(content)
         .variant(role.typography_style())
-        .color(color)
+        .foreground(color)
+        .transition(motion::tint())
+        .nowrap()
+        .text_overflow(TextOverflow::Elipsis)
+        .flex_shrink(length as f32)
+}
+
+/// The class of an [`excerpt`]: what audits the layout reads it.
+pub const EXCERPT_CLASS: &str = "excerpt";
+
+/// The start of a text that is shown whole somewhere else (the message a
+/// reply answers, the note of a tile that its card spells out): one line
+/// that ends in an ellipsis wherever its row ends, by design. It says so
+/// with [`EXCERPT_CLASS`], so that an audit of the layout does not take it
+/// for a label that lost its room.
+pub fn excerpt(role: TextRole, color: Color, content: &str) -> Text {
+    text(role, color, content).class(EXCERPT_CLASS)
+}
+
+/// A single line of text in `role` that keeps its whole width whatever
+/// the row has: what stands beside it gives way.
+pub fn fixed(role: TextRole, color: Color, content: &str) -> Text {
+    Text::new(content)
+        .variant(role.typography_style())
+        .foreground(color)
+        .transition(motion::tint())
         .nowrap()
 }
 
@@ -282,7 +320,8 @@ pub fn text(role: TextRole, color: Color, content: &str) -> Text {
 pub fn paragraph(role: TextRole, color: Color, content: &str) -> Text {
     Text::new(content)
         .variant(role.typography_style())
-        .color(color)
+        .foreground(color)
+        .transition(motion::tint())
 }
 
 /// A single-line text input whose text and placeholder use `role`.

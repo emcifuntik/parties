@@ -26,7 +26,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use lurq::{
     app::{
@@ -46,7 +46,10 @@ use crate::{
     components::pop_out::{self, PopOutProps},
     model::{PopOutPlace, Proportions},
     theme,
-    theme::metrics::{WINDOW_HEIGHT, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH, WINDOW_WIDTH},
+    theme::{
+        metrics::{WINDOW_HEIGHT, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH, WINDOW_WIDTH},
+        motion::FramePulse,
+    },
 };
 
 /// The window title the taskbar shows.
@@ -243,6 +246,36 @@ pub fn frameless(window: WinitWindow) -> WinitWindow {
         .with_min_size(WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT)
         .with_decorations(false)
         .with_rounded_corners(true)
+}
+
+/// Longer than any way in of the interface: what [`open_complete`] moves
+/// the clock of the movements on by.
+const OPENING: Duration = Duration::from_secs(2);
+
+/// Makes the window open complete: call it once, after the root is mounted
+/// in `tree` and before the window is made.
+///
+/// What comes in with a movement plays it from the moment it is mounted,
+/// and at the start everything is mounted at once: the whole window would
+/// fade and rise into place in its first third of a second, which is no
+/// movement of anything the user did. The window has no opening movement
+/// of its own: the system shows a new window with its own. So the first
+/// pass is made here, without a window, at a clock that is then moved
+/// past every way in; a way in that has ended is never played again. What
+/// is mounted later (a dialog, a row, the next view) comes in as it
+/// should.
+///
+/// `size` is what the window opens with, in logical pixels, as
+/// [`StartOptions::size`]: the views lay themselves out by it.
+pub fn open_complete(tree: &mut Tree, app: &mut App, size: Option<(u32, u32)>) {
+    let (width, height) = size.unwrap_or((WINDOW_WIDTH, WINDOW_HEIGHT));
+    tree.resize(width, height);
+    let mounted = Instant::now();
+    tree.set_animation_clock(Some(mounted));
+    tree.pass_headless(app);
+    tree.set_animation_clock(Some(mounted + OPENING));
+    tree.pass_headless(app);
+    tree.set_animation_clock(None);
 }
 
 /// Opens the main window on `model` and runs until it is closed. A stream
@@ -457,6 +490,7 @@ type HostSlot = Arc<Mutex<Option<Host>>>;
 #[derive(Clone)]
 struct HostedProps {
     model: ShellModel,
+    pulse: FramePulse,
     on_wake: Option<OnWake>,
     on_close: Option<OnClose>,
     pop_out: Option<PopOutPlatform>,
@@ -517,6 +551,7 @@ impl Component for Hosted {
 
     fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
         let props = ctx.props::<HostedProps>().clone();
+        ctx.provide_if_changed(props.pulse.clone());
         follow_pop_out(
             ctx,
             &props.model,
@@ -535,18 +570,21 @@ pub fn run_with(model: ShellModel, options: StartOptions) {
     let mut app = app();
     let mut tree = tree_with(options.renderer, options.on_gpu_memory);
     let slot = HostSlot::default();
+    let pulse = FramePulse::new();
     #[cfg(feature = "mcp")]
     let tree_model = model.clone();
     tree.mount_root::<Hosted>(
         &mut app,
         HostedProps {
             model,
+            pulse: pulse.clone(),
             on_wake: options.on_wake,
             on_close: options.on_close,
             pop_out: options.pop_out,
             host: Arc::clone(&slot),
         },
     );
+    open_complete(&mut tree, &mut app, options.size);
     let host = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
     #[cfg(feature = "mcp")]
     if let Some(mcp) = options.mcp {
@@ -579,5 +617,7 @@ pub fn run_with(model: ShellModel, options: StartOptions) {
     if let Some(on_resized) = options.on_resized {
         window = window.on_size_changed(on_resized);
     }
+    // Movements go on to their end while a stream is on show.
+    window = window.on_paint(move |tree, _, report| pulse.after_frame(tree, report));
     window.run();
 }

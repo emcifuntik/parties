@@ -26,7 +26,7 @@ use crate::{
     theme::{
         Animated, Surface, TextRole, Tokens,
         tokens::{RADIUS_CHIP, RADIUS_CONTROL},
-        typography::text,
+        typography::{paragraph, text},
     },
     view_model::ShellModel,
 };
@@ -156,7 +156,7 @@ fn shortcut_row(
     };
     Row::new()
         .width(FILL)
-        .height(ROW)
+        .min_height(ROW)
         .spacing(13.0)
         .align_items(Alignment::Center)
         .child(
@@ -164,11 +164,10 @@ fn shortcut_row(
                 .flex(1.0)
                 .spacing(3.0)
                 .child(text(TextRole::Label, tokens.text, shortcut.action.title()))
-                .child(text(
-                    TextRole::Caption,
-                    tokens.text_muted,
-                    shortcut.action.hint(),
-                )),
+                .child(
+                    paragraph(TextRole::Caption, tokens.text_muted, shortcut.action.hint())
+                        .width(FILL),
+                ),
         )
         .child(note)
         .child(unset_button(tokens, model, shortcut, capturing))
@@ -204,23 +203,26 @@ fn conflict_notice(tokens: &Tokens, model: &ShellModel, action: HotkeyAction, ke
         Row::new()
             .id(format!("hotkey-{}-conflict", action.slug()))
             .width(FILL)
-            .height(NOTICE)
+            .min_height(NOTICE)
             .padding_left(12.0)
             .padding_right(5.0)
+            .padding_vertical(5.0)
             .spacing(10.0)
             .align_items(Alignment::Center),
         tokens.card
     )
     .child(icon(Icon::Warning, 14.0, tokens.idle))
-    .child(text(
-        TextRole::Caption,
-        tokens.text_secondary,
-        &format!(
-            "{keys} is already taken by another app, so {} may not work in the background.",
-            action.title()
-        ),
-    ))
-    .child(Spacer::new().flex(1.0))
+    .child(
+        paragraph(
+            TextRole::Caption,
+            tokens.text_secondary,
+            &format!(
+                "{keys} is already taken by another app, so {} may not work in the background.",
+                action.title()
+            ),
+        )
+        .flex(1.0),
+    )
     .child(
         surfaced!(
             Row::new()
@@ -267,16 +269,17 @@ fn clash_question(tokens: &Tokens, model: &ShellModel, clash: &HotkeyClash) -> R
         Row::new()
             .id(format!("hotkey-{}-clash", clash.action.slug()))
             .width(FILL)
-            .height(NOTICE)
+            .min_height(NOTICE)
             .padding_left(12.0)
             .padding_right(5.0)
+            .padding_vertical(5.0)
             .spacing(8.0)
             .align_items(Alignment::Center),
         tokens.card
     )
     .child(icon(Icon::Warning, 14.0, tokens.idle))
     .child(
-        text(
+        paragraph(
             TextRole::Caption,
             tokens.text_secondary,
             &format!(
@@ -285,9 +288,9 @@ fn clash_question(tokens: &Tokens, model: &ShellModel, clash: &HotkeyClash) -> R
                 clash.holder.title()
             ),
         )
-        .id("hotkey-clash-text"),
+        .id("hotkey-clash-text")
+        .flex(1.0),
     )
-    .child(Spacer::new().flex(1.0))
     .child(choice(clash.action, "new"))
     .child(choice(clash.holder, "old"))
 }

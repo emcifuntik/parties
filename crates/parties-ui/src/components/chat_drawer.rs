@@ -6,9 +6,9 @@
 
 use lurq::{
     app::events::MouseEvent,
-    components::{Column, Row, ScrollVertical, Spacer, Stack, TextOverflow},
+    components::{Column, Row, ScrollVertical, Spacer, Stack},
     layout::{Alignment, layout_kind::Justify},
-    node::{CursorIcon, Element},
+    node::{CursorIcon, Element, HitTestBehavior},
 };
 
 use super::{
@@ -22,7 +22,7 @@ use crate::{
     model::{ChatDrawer, ChatSearch, MessageSummary},
     theme::{
         Animated, Enter, Exit, Surface, TextRole, Tokens,
-        typography::{text, text_input},
+        typography::{excerpt, text, text_input},
     },
     view_model::ShellModel,
 };
@@ -49,7 +49,7 @@ pub(crate) fn drawer_layer(
     model: &ShellModel,
     drawer: &ChatDrawer,
     top: f32,
-) -> Row {
+) -> Column {
     let (content, height) = match drawer {
         ChatDrawer::Pinned(pinned) => {
             let (list, list_height) = summaries(
@@ -69,16 +69,18 @@ pub(crate) fn drawer_layer(
         }
         ChatDrawer::Search(search) => searching(tokens, model, search),
     };
-    Row::new()
+    // The layer ends where the chat ends: it starts under the header, so
+    // it is laid out under a space as high as the header, which lets a
+    // press through to the buttons there.
+    let layer = Row::new()
         .id("chat-drawer-layer")
-        .absolute(0.0, top, FILL, FILL)
+        .width(FILL)
+        .flex(1.0)
         .justify(Justify::End)
         .padding_right(MARGIN.0)
         .padding_top(MARGIN.1)
+        .padding_bottom(MARGIN.1)
         .on_click(model.command(Command::CloseChatDrawer))
-        // The panel drops in like a menu; the whole layer fades as it
-        // closes.
-        .leaving(tokens.motion, Exit::Fade)
         .child(
             glass(
                 &tokens.menu,
@@ -91,10 +93,21 @@ pub(crate) fn drawer_layer(
             .id("chat-drawer")
             .width(WIDTH)
             .height(height + PADDING * 2.0)
+            // Never wider than the chat.
+            .flex_shrink(1.0)
             .entering(tokens.motion, Enter::MenuBelow)
             // A press inside the panel is not a press beside it.
             .on_click(|event: MouseEvent| event.stop_propagation()),
-        )
+        );
+    Column::new()
+        .key("chat-drawer-layer")
+        .absolute(0.0, 0.0, FILL, FILL)
+        .hit_test(HitTestBehavior::ContentOnly)
+        // The panel drops in like a menu; the whole layer fades as it
+        // closes.
+        .leaving(tokens.motion, Exit::Fade)
+        .child(Spacer::new().height(top))
+        .child(layer)
 }
 
 fn title(tokens: &Tokens, content: &str) -> Row {
@@ -215,9 +228,7 @@ fn summary(tokens: &Tokens, model: &ShellModel, entry: &MessageSummary) -> Row {
                         .child(text(TextRole::Micro, tokens.text_muted, &entry.time)),
                 )
                 .child(
-                    text(TextRole::Caption, tokens.text_secondary, &entry.excerpt)
-                        .text_overflow(TextOverflow::Elipsis)
-                        .width(FILL),
+                    excerpt(TextRole::Caption, tokens.text_secondary, &entry.excerpt).width(FILL),
                 ),
         )
 }
@@ -230,7 +241,7 @@ pub(crate) fn lit(tokens: &Tokens, button: Row) -> Row {
 
 /// The layer of the chat, with the open list over the messages. `Stack`
 /// is here so that callers need not name it.
-pub(crate) fn over(content: Column, layer: Option<Row>) -> Stack {
+pub(crate) fn over(content: Column, layer: Option<Column>) -> Stack {
     let stack = Stack::new()
         .width(FILL)
         .height(FILL)

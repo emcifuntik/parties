@@ -11,7 +11,6 @@
 
 use lurq::{
     components::{Row, Stack},
-    layout::Alignment,
     node::Element,
 };
 
@@ -19,13 +18,12 @@ use super::{
     icon::Icon,
     list_popup::opens_list,
     settings_app::{TALL_ROW, described_settings_card, setting},
-    settings_voice::{UNAVAILABLE, device_field, icon_text_button},
-    surface::FILL,
+    settings_voice::{UNAVAILABLE, device_field, icon_text_button, note},
 };
 use crate::{
     commands::Command,
     model::{ListField, StorageSettings},
-    theme::{TextRole, Tokens, typography::text},
+    theme::{TextRole, Tokens},
     view_model::ShellModel,
 };
 
@@ -71,18 +69,11 @@ fn picture_cache(tokens: &Tokens, model: &ShellModel, storage: &StorageSettings)
         unavailable(clear)
     };
 
-    let footnote = Row::new()
-        .width(FILL)
-        .height(FOOTNOTE)
-        .align_items(Alignment::Center)
-        .child(
-            text(
-                TextRole::Caption,
-                tokens.text_muted,
-                "Encrypted with a key each party gives when you enter. Without the party they cannot be read.",
-            )
-            .id("storage-pictures-note"),
-        );
+    let footnote = note(
+        tokens.text_muted,
+        "Encrypted with a key each party gives when you enter. Without the party they cannot be read.",
+    )
+    .id("storage-pictures-note");
 
     described_settings_card(
         tokens,

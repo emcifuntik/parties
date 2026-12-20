@@ -33,31 +33,104 @@ use lurq::{
     animation::{
         AnimatableProperty, Animation, AnimationFillMode, Keyframes, KeyframesId, Transition,
     },
-    app::Tree,
-    components::{Column, Row, Stack},
-    node::{Outline, color::Color, transform::Transform2D},
+    app::{PassReport, Tree, component::Component, ctx::Ctx},
+    components::{Column, Row, Spacer, Stack},
+    core::Signal,
+    node::{Element, Outline, color::Color, transform::Transform2D},
 };
 
 use super::{
-    metrics::{PANEL_GAP, SIDE_PANEL_WIDTH, TOAST_GAP, TOAST_HEIGHTS},
+    metrics::{LIST_ROW_SLOTS, PANEL_GAP, SIDE_PANEL_WIDTH, TOAST_GAP, TOAST_HEIGHTS},
     tokens::Surface,
 };
 
+/// What keeps every movement going to its end while a stream is on show.
+///
+/// A window that shows a live stream is drawn by the toolkit from the
+/// list of its last pass, with the new picture of the stream put in: a
+/// movement of the interface that runs meanwhile is not taken a step
+/// further by such a frame, and waits for whatever draws the window anew
+/// (a fade that the idle timer of a stream on the whole screen started
+/// waited for the pointer; a list of the Video page opened at the pace of
+/// the camera). The pulse beats after each frame that showed a stream
+/// while something moved ([`FramePulse::after_frame`], for the window's
+/// `on_paint`), and a beat makes the next frame a whole pass
+/// ([`FrameDriver`], mounted by the shell). Nothing beats in a window at
+/// rest, and nothing beats without a stream: there the toolkit asks for
+/// the frames of a movement itself.
+#[derive(Clone, Debug)]
+pub struct FramePulse(Signal<u64>);
+
+impl FramePulse {
+    pub fn new() -> Self {
+        Self(Signal::new(0))
+    }
+
+    /// Call after each frame the window presented, with the tree and what
+    /// the pass said of itself.
+    pub fn after_frame(&self, tree: &Tree, report: PassReport) {
+        if report.reasons.continuous_redraw_image && tree.has_active_timeline() {
+            self.0.update(|beats| *beats = beats.wrapping_add(1));
+        }
+    }
+}
+
+impl Default for FramePulse {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// One window has one pulse.
+impl PartialEq for FramePulse {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.id() == other.0.id()
+    }
+}
+
+/// Follows the [`FramePulse`] of its window and draws nothing: being
+/// rendered again is what makes the pass after a beat a whole one.
+pub struct FrameDriver;
+
+impl Component for FrameDriver {
+    type Props = FramePulse;
+
+    fn create(_ctx: &mut Ctx) -> Self {
+        Self
+    }
+
+    fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
+        let _beats = ctx.props::<FramePulse>().0.get();
+        Spacer::new().absolute(0.0, 0.0, 0.0, 0.0)
+    }
+}
+
 /// How long things take, in milliseconds. Four steps, and no others.
+///
+/// A movement must be seen as one: at sixty frames a second, at thirty,
+/// and when the frame after a press, which renders and lays out anew, is
+/// a slow one. With the curves below no frame carries more than a fifth
+/// of the way at sixty frames a second, and a first frame that took fifty
+/// milliseconds carries no more than two fifths.
 pub mod duration {
     /// A colour that follows the pointer, a ring, the way out of a menu.
-    pub const FAST: u64 = 120;
+    pub const FAST: u64 = 140;
     /// The way in of a menu, a row or a tile; a switch.
-    pub const BASE: u64 = 180;
+    pub const BASE: u64 = 220;
     /// The way in of a dialog, a view, a panel; a notice.
-    pub const SLOW: u64 = 240;
+    pub const SLOW: u64 = 320;
     /// What should not be noticed going: the controls over a stream that
     /// fills the screen.
-    pub const SLOWER: u64 = 320;
+    pub const SLOWER: u64 = 480;
 }
 
 /// The curves. A way in decelerates, a way out accelerates, and what moves
 /// between two states it can return from does both.
+///
+/// No curve starts at its full speed. One that does (the usual "ease out",
+/// and the toolkit's spring) spends half of its way in the first frames,
+/// and the first frame after a press is the slowest: the element is then
+/// seen nearly in place at once, which reads as no movement at all.
 pub mod easing {
     use lurq::animation::Easing;
 
@@ -68,11 +141,11 @@ pub mod easing {
         x2: 0.2,
         y2: 1.0,
     };
-    /// A way in: fast at first, then settling.
+    /// A way in: it gathers speed in its first frames, then settles.
     pub const ENTER: Easing = Easing::CubicBezier {
-        x1: 0.16,
-        y1: 1.0,
-        x2: 0.3,
+        x1: 0.3,
+        y1: 0.2,
+        x2: 0.2,
         y2: 1.0,
     };
     /// A way out: it gathers speed and is gone.
@@ -82,9 +155,15 @@ pub mod easing {
         x2: 1.0,
         y2: 1.0,
     };
-    /// A spring that comes to rest without passing its end: what has
-    /// weight (a dialog, a panel, a thumb).
-    pub const SPRING: Easing = Easing::Spring { velocity: 0.0 };
+    /// What has weight (a dialog, a panel, a notice): quicker at first
+    /// than [`ENTER`] and longer in coming to rest, without passing its
+    /// end.
+    pub const SPRING: Easing = Easing::CubicBezier {
+        x1: 0.25,
+        y1: 0.35,
+        x2: 0.2,
+        y2: 1.0,
+    };
 }
 
 /// Distances and scales of the movements, in logical pixels.
@@ -182,12 +261,13 @@ impl Motion {
             (Self::Full, Exit::Notice(lines)) => {
                 (Frames::NoticeOut(lines), duration::BASE, easing::STANDARD)
             }
+            (Self::Full, Exit::Row(row)) => (Frames::RowOut(row), duration::SLOW, easing::STANDARD),
             (
                 Self::Reduced,
                 Exit::Fade | Exit::Layer | Exit::Dialog | Exit::MenuBelow | Exit::MenuAbove,
             ) => (Frames::FadeOut, duration::FAST, easing::STANDARD),
             (Self::Reduced, Exit::Linger) => (Frames::FadeOut, duration::FAST, easing::STANDARD),
-            (Self::Reduced, Exit::SidePanel | Exit::Notice(_)) => return None,
+            (Self::Reduced, Exit::SidePanel | Exit::Notice(_) | Exit::Row(_)) => return None,
         };
         Some(
             Animation::new(frames.id())
@@ -209,7 +289,7 @@ impl Motion {
     pub fn slide(self) -> Transition {
         Transition::transform()
             .duration_ms(self.moving(duration::BASE))
-            .easing(easing::SPRING)
+            .easing(easing::STANDARD)
     }
 }
 
@@ -258,6 +338,31 @@ pub enum Exit {
     /// A notice of so many lines: it gives its height back, and the ones
     /// under it move up.
     Notice(NoticeLines),
+    /// A row of a list: it fades and gives its height back, and the rows
+    /// under it move up.
+    Row(ListRow),
+}
+
+/// The rows that leave a list by giving their place back: a keyframe needs
+/// the height it starts from, so only rows of a known height can.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ListRow {
+    /// A member under the voice room the user is in.
+    RoomMember,
+    /// A member under another voice room.
+    RoomMemberApart,
+    /// A row of the members panel.
+    Member,
+}
+
+impl ListRow {
+    const ALL: [Self; 3] = [Self::RoomMember, Self::RoomMemberApart, Self::Member];
+
+    /// What the row takes of its list, the gap that parts it from the
+    /// next one included.
+    pub const fn slot_height(self) -> f32 {
+        LIST_ROW_SLOTS[self as usize]
+    }
 }
 
 /// How many lines a notice has, which decides its height.
@@ -303,6 +408,7 @@ enum Frames {
     SidePanelOut,
     NoticeIn(NoticeLines),
     NoticeOut(NoticeLines),
+    RowOut(ListRow),
 }
 
 /// The ids of this module's keyframes start here, clear of what a host
@@ -327,6 +433,7 @@ impl Frames {
             Self::SidePanelOut => 12,
             Self::NoticeIn(lines) => 16 + lines as u16,
             Self::NoticeOut(lines) => 24 + lines as u16,
+            Self::RowOut(row) => 32 + row as u16,
         };
         KeyframesId::new(FIRST_ID + offset)
     }
@@ -386,6 +493,16 @@ const fn high(pose: Pose, height: f32) -> Pose {
 /// Keyframes from `from` to `to`. A pose that moves or scales sets the
 /// transform in both frames, so the two interpolate.
 fn frames(id: KeyframesId, from: Pose, to: Pose) -> Keyframes {
+    frames_through(id, from, None, to)
+}
+
+/// Keyframes from `from` to `to`, by way of a pose at a part of the time.
+fn frames_through(
+    id: KeyframesId,
+    from: Pose,
+    between: Option<(f32, Pose)>,
+    to: Pose,
+) -> Keyframes {
     let transformed = |pose: &Pose| pose.shift != (0.0, 0.0) || pose.scale != 1.0;
     let moves = transformed(&from) || transformed(&to);
     let frame = move |pose: Pose| {
@@ -406,10 +523,17 @@ fn frames(id: KeyframesId, from: Pose, to: Pose) -> Keyframes {
             }
         }
     };
-    Keyframes::new(id)
-        .frame(0.0, frame(from))
-        .frame(1.0, frame(to))
+    let keyframes = Keyframes::new(id).frame(0.0, frame(from));
+    match between {
+        Some((at, pose)) => keyframes.frame(at, frame(pose)),
+        None => keyframes,
+    }
+    .frame(1.0, frame(to))
 }
+
+/// The part of its way out at which a row of a list has faded and begins
+/// to give its place back: longer than a view or a panel takes to fade.
+const ROW_FADED: f32 = 0.45;
 
 /// The width the members panel takes with the gap that parts it from the
 /// panel beside it.
@@ -474,6 +598,19 @@ fn all_keyframes() -> Vec<Keyframes> {
             high(GONE, 0.0),
         ));
     }
+    for row in ListRow::ALL {
+        // The row fades in its place, and only then is the place given
+        // back. (When a panel or a view leaves, lurq plays the exits of
+        // all that is in it: a row that gave its place back from the
+        // first frame squeezed every list of a view on its way out. By
+        // the time these rows move, what holds them has faded.)
+        all.push(frames_through(
+            Frames::RowOut(row).id(),
+            high(REST, row.slot_height()),
+            Some((ROW_FADED, high(GONE, row.slot_height()))),
+            high(GONE, 0.0),
+        ));
+    }
     all
 }
 
@@ -491,6 +628,15 @@ pub fn install(tree: &mut Tree) {
 /// A fill that follows the pointer or a selection.
 pub fn fill() -> Transition {
     Transition::background_color()
+        .duration_ms(duration::FAST)
+        .easing(easing::STANDARD)
+}
+
+/// The colour of a text: every text of the interface blends from the
+/// colour it had to the one it is given (a row that becomes the current
+/// one, a label that is turned off), as the fills around it do.
+pub fn tint() -> Transition {
+    Transition::foreground()
         .duration_ms(duration::FAST)
         .easing(easing::STANDARD)
 }
@@ -521,6 +667,21 @@ pub fn dim() -> Transition {
 /// state and not with the pointer, a little slower than [`fill`].
 pub fn state_fill() -> Transition {
     Transition::background_color()
+        .duration_ms(duration::BASE)
+        .easing(easing::STANDARD)
+}
+
+/// The outline of what shows a state, in step with [`state_fill`].
+pub fn state_stroke() -> Transition {
+    Transition::border_color()
+        .duration_ms(duration::BASE)
+        .easing(easing::STANDARD)
+}
+
+/// What a state shows and hides (the dot of a radio mark, the mark of a
+/// check box), in step with [`state_fill`].
+pub fn state_dim() -> Transition {
+    Transition::opacity()
         .duration_ms(duration::BASE)
         .easing(easing::STANDARD)
 }
@@ -657,8 +818,8 @@ macro_rules! animated {
 
             fn follows_state(self) -> Self {
                 self.transition(state_fill())
-                    .transition(stroke())
-                    .transition(dim())
+                    .transition(state_stroke())
+                    .transition(state_dim())
                     .transition(glow())
             }
         }
@@ -687,7 +848,7 @@ mod tests {
         Enter::Notice(NoticeLines::Three),
         Enter::Notice(NoticeLines::Banner),
     ];
-    const EXITS: [Exit; 11] = [
+    const EXITS: [Exit; 14] = [
         Exit::Fade,
         Exit::Linger,
         Exit::Layer,
@@ -699,6 +860,9 @@ mod tests {
         Exit::Notice(NoticeLines::Two),
         Exit::Notice(NoticeLines::Three),
         Exit::Notice(NoticeLines::Banner),
+        Exit::Row(ListRow::RoomMember),
+        Exit::Row(ListRow::RoomMemberApart),
+        Exit::Row(ListRow::Member),
     ];
 
     #[test]
@@ -769,5 +933,41 @@ mod tests {
         );
         assert!(Motion::Reduced.slide().duration.is_zero());
         assert!(!Motion::Full.slide().duration.is_zero());
+    }
+
+    /// The largest share of its way a movement covers in one frame of
+    /// `frame` milliseconds, the first frame included.
+    fn largest_step(easing: &lurq::animation::Easing, duration: f64, frame: f64) -> f64 {
+        let at = |millis: f64| easing.evaluate((millis / duration).min(1.0));
+        let frames = (duration / frame).ceil() as u32;
+        (0..frames)
+            .map(|index| at(f64::from(index + 1) * frame) - at(f64::from(index) * frame))
+            .fold(0.0, f64::max)
+    }
+
+    #[test]
+    fn no_frame_carries_a_movement() {
+        // A movement is seen as one when no frame of it holds most of the
+        // way: at sixty frames a second none more than a fifth, and a
+        // first frame that took fifty milliseconds (the frame after a
+        // press renders and lays out anew) no more than two fifths.
+        const SIXTY: f64 = 1000.0 / 60.0;
+        const SLOW_FIRST: f64 = 50.0;
+        let enters = ENTERS
+            .into_iter()
+            .filter_map(|enter| Motion::Full.enter(enter));
+        let exits = EXITS.into_iter().filter_map(|exit| Motion::Full.exit(exit));
+        let slide = Motion::Full.slide();
+        let all = enters
+            .chain(exits)
+            .map(|animation| (animation.easing, animation.duration))
+            .chain([(slide.easing, slide.duration)]);
+        for (easing, duration) in all {
+            let millis = duration.as_secs_f64() * 1000.0;
+            let step = largest_step(&easing, millis, SIXTY);
+            assert!(step <= 0.2, "{easing:?} in {millis} ms: {step}");
+            let first = easing.evaluate((SLOW_FIRST / millis).min(1.0));
+            assert!(first <= 0.4, "{easing:?} in {millis} ms: {first}");
+        }
     }
 }

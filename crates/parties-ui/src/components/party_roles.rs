@@ -10,13 +10,15 @@ use lurq::{
 
 use super::{
     avatar::{AvatarLook, avatar},
-    enter_does,
+    beside, enter_does,
     icon::{Icon, icon},
     icon_button,
     party_settings::{Tall, plain_button, primary_button, role_color},
     settings::switch,
     settings_voice::field_label,
+    split,
     surface::{FILL, glass, surfaced},
+    swapped,
 };
 use crate::{
     commands::{AdminCommand, Command},
@@ -25,10 +27,10 @@ use crate::{
         permission_copy::{PermissionCopy, PermissionSection, ROLE_COLUMNS},
     },
     theme::{
-        Animated, Surface, TextRole, Tokens,
+        Animated, Enter, Surface, TextRole, Tokens,
         metrics::PANEL_GAP,
         tokens::{RADIUS_CHIP, RADIUS_CONTROL},
-        typography::{paragraph, text, text_input},
+        typography::{fixed, paragraph, text, text_input},
     },
     view_model::ShellModel,
 };
@@ -57,23 +59,23 @@ pub(crate) const COLUMN_GAP: f32 = 40.0;
 const WARNING: (f32, f32) = (10.0, 58.0);
 /// Height of the bar of unsaved changes.
 pub(crate) const UNSAVED_BAR: f32 = 56.0;
+/// How much of a button of the bar shows while there is nothing to save.
+const IDLE: f32 = 0.45;
 
 /// The page: the list on the left, the editor and the permissions on the
 /// right.
-pub(crate) fn page(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> Row {
-    Row::new()
-        .width(FILL)
-        .spacing(PANEL_GAP)
-        .overflow_visible()
-        .child(roles_card(tokens, model, roles))
-        .child(
-            Column::new()
-                .flex(1.0)
-                .spacing(PANEL_GAP)
-                .overflow_visible()
-                .child(editor_card(tokens, model, &roles.draft))
-                .child(permissions_card(tokens, model, roles)),
-        )
+pub(crate) fn page(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> Element {
+    beside(
+        tokens,
+        PANEL_GAP,
+        roles_card(tokens, model, roles),
+        Column::new()
+            .spacing(PANEL_GAP)
+            .overflow_visible()
+            .child(editor_card(tokens, model, &roles.draft))
+            .child(permissions_card(tokens, model, roles)),
+        true,
+    )
 }
 
 // --- The list ---
@@ -318,7 +320,7 @@ fn roles_card(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> Stack {
     list = list.gap(20.0).push(
         Row::new()
             .width(FILL)
-            .height(32.0)
+            .min_height(32.0)
             .padding_horizontal(TEXT_INSET - ROW_INSET)
             .child(
                 paragraph(
@@ -331,7 +333,7 @@ fn roles_card(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> Stack {
         32.0,
     );
 
-    let (column, height) = list.finish();
+    let (column, _) = list.finish();
     glass(
         &tokens.panel_reading,
         column.padding_custom(
@@ -344,7 +346,6 @@ fn roles_card(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> Stack {
     )
     .id("roles-list")
     .width(LIST_WIDTH)
-    .height(TEXT_INSET * 2.0 + height)
 }
 
 // --- The editor ---
@@ -389,13 +390,13 @@ fn half_switch(
     let row = Row::new()
         .id(id)
         .flex(1.0)
-        .height(24.0)
+        .min_height(24.0)
+        .spacing(12.0)
         .align_items(Alignment::Center)
         .cursor(CursorIcon::Pointer)
         .pressable()
         .on_click(toggle)
-        .child(text(TextRole::Label, tokens.text, label))
-        .child(Spacer::new().flex(1.0))
+        .child(paragraph(TextRole::Label, tokens.text, label).flex(1.0))
         .child(switch(tokens, on));
     if on { row.class("on") } else { row }
 }
@@ -455,10 +456,12 @@ fn editor_card(tokens: &Tokens, model: &ShellModel, draft: &Role) -> Stack {
             .into()
     } else {
         Column::new()
-            .width(360.0)
+            .flex(1.0)
+            .min_width(200.0)
+            .max_width(360.0)
             .child(Spacer::new().height(25.0))
             .child(
-                Row::new().height(FIELD).align_items(Alignment::Center).child(
+                Row::new().min_height(FIELD).align_items(Alignment::Center).child(
                     paragraph(
                         TextRole::Caption,
                         tokens.text_muted,
@@ -491,9 +494,11 @@ fn editor_card(tokens: &Tokens, model: &ShellModel, draft: &Role) -> Stack {
         );
     }
 
+    // What does not fit beside the name goes under it.
     let top = Row::new()
         .width(FILL)
         .spacing(24.0)
+        .wrap()
         .child(name)
         .child(colours)
         .child(Spacer::new().flex(1.0))
@@ -506,7 +511,7 @@ fn editor_card(tokens: &Tokens, model: &ShellModel, draft: &Role) -> Stack {
     let switches: Element = if custom {
         Row::new()
             .width(FILL)
-            .height(24.0)
+            .min_height(24.0)
             .spacing(24.0)
             .align_items(Alignment::Center)
             .child(half_switch(
@@ -528,13 +533,16 @@ fn editor_card(tokens: &Tokens, model: &ShellModel, draft: &Role) -> Stack {
     } else {
         Row::new()
             .width(FILL)
-            .height(24.0)
+            .min_height(24.0)
             .align_items(Alignment::Center)
-            .child(text(
-                TextRole::Caption,
-                tokens.text_muted,
-                "A member's other roles add to these permissions.",
-            ))
+            .child(
+                paragraph(
+                    TextRole::Caption,
+                    tokens.text_muted,
+                    "A member's other roles add to these permissions.",
+                )
+                .flex(1.0),
+            )
             .into()
     };
 
@@ -542,6 +550,7 @@ fn editor_card(tokens: &Tokens, model: &ShellModel, draft: &Role) -> Stack {
         &tokens.panel_reading,
         Column::new()
             .width(FILL)
+            .min_height(EDITOR)
             .padding_custom(
                 Padding::new()
                     .top(24.0)
@@ -557,7 +566,6 @@ fn editor_card(tokens: &Tokens, model: &ShellModel, draft: &Role) -> Stack {
     )
     .id("role-editor")
     .width(FILL)
-    .height(EDITOR)
 }
 
 // --- The permissions ---
@@ -591,9 +599,12 @@ pub(crate) fn permission_line(
     } else {
         Rect::new(FILL, 1.0).background(tokens.hairline).into()
     };
+    // What the permission grants is a sentence: it wraps where the
+    // column is narrow, and the row is as high as it then needs.
     let mut row = row
         .width(FILL)
-        .height(PERMISSION_ROW - 1.0)
+        .min_height(PERMISSION_ROW - 1.0)
+        .padding_vertical(4.0)
         .spacing(12.0)
         .align_items(Alignment::Center)
         .child(
@@ -601,16 +612,12 @@ pub(crate) fn permission_line(
                 .flex(1.0)
                 .spacing(1.0)
                 .child(text(TextRole::Label, tokens.text, label))
-                .child(text(TextRole::Caption, tokens.text_muted, hint)),
+                .child(paragraph(TextRole::Caption, tokens.text_muted, hint).width(FILL)),
         );
     for control in controls {
         row = row.child(control);
     }
-    Column::new()
-        .width(FILL)
-        .height(PERMISSION_ROW)
-        .child(line)
-        .child(row)
+    Column::new().width(FILL).child(line).child(row)
 }
 
 fn permission_row(
@@ -633,6 +640,8 @@ fn permission_row(
             surfaced!(
                 Row::new()
                     .id(format!("role-perm-{slug}-changed"))
+                    .key("changed")
+                    .entering(tokens.motion, Enter::Fade)
                     .height(20.0)
                     .padding_horizontal(8.0)
                     .align_items(Alignment::Center),
@@ -645,7 +654,10 @@ fn permission_row(
             .into(),
         );
     }
-    controls.push(switch(tokens, on).into());
+    // The switch is named: the mark that comes to stand before it would
+    // otherwise take its place among the children of the row, and the
+    // switch would be built anew at its end with nothing to slide from.
+    controls.push(switch(tokens, on).key("switch").into());
     permission_line(tokens, (entry.label, entry.hint), first, row, controls)
 }
 
@@ -663,7 +675,7 @@ fn permission_column(
 ) -> (Column, f32) {
     let changed = roles.changed_permissions();
     let held = roles.draft.permissions;
-    let mut column = Column::new().flex(1.0);
+    let mut column = Column::new();
     let mut rows = 0;
     for section in sections {
         column = column.child(section_head(tokens, section.kind.title()));
@@ -694,7 +706,8 @@ fn permissions_card(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> Stack
                 Row::new()
                     .id("role-administrator-note")
                     .width(FILL)
-                    .height(WARNING.1)
+                    .min_height(WARNING.1)
+                    .padding_vertical(10.0)
                     .padding_horizontal(13.0)
                     .spacing(12.0)
                     .align_items(Alignment::Center),
@@ -727,52 +740,62 @@ fn permissions_card(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> Stack
             .child(
                 Row::new()
                     .width(FILL)
-                    .height(20.0)
+                    .min_height(20.0)
+                    .spacing(4.0)
+                    .wrap()
                     .align_items(Alignment::Center)
-                    .child(text(TextRole::HeadingPage, tokens.text, "Permissions"))
+                    .child(fixed(TextRole::HeadingPage, tokens.text, "Permissions"))
                     .child(Spacer::new().flex(1.0))
-                    .child(text(
+                    .child(fixed(
                         TextRole::Caption,
                         tokens.text_muted,
                         "Applies in every channel unless a channel overrides it",
                     )),
             )
             .child(Spacer::new().height(2.0))
-            .child(
-                Row::new()
-                    .width(FILL)
-                    .spacing(COLUMN_GAP)
-                    .child(left)
-                    .child(right),
-            ),
+            .child(Column::new().width(FILL).min_height(body).child(split(
+                tokens,
+                COLUMN_GAP,
+                [left, right],
+            ))),
     )
     .id("role-permissions")
     .width(FILL)
-    .height(24.0 + 20.0 + 2.0 + body + TEXT_INSET)
 }
 
 // --- Unsaved changes ---
 
-/// The bar under the page while the editor holds changes that are not
-/// saved; `None` when it holds none.
-pub(crate) fn unsaved_bar(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> Option<Stack> {
-    let summary = roles.change_summary()?;
-    Some(
-        glass(
-            &tokens.panel,
-            Row::new()
-                .width(FILL)
-                .height(FILL)
-                .padding_custom(Padding::new().left(20.0).right(10.0))
-                .spacing(12.0)
-                .align_items(Alignment::Center)
+/// The bar under the page: what the editor holds that is not saved, and
+/// the two buttons for it. It is there while nothing is changed too, with
+/// its buttons at rest: a bar that came with the first change took the
+/// place of the last rows in view, the switch that had just been pressed
+/// among them, and put "Save changes" where that switch had been.
+pub(crate) fn save_bar(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> Stack {
+    let row = || {
+        Row::new()
+            .width(FILL)
+            .height(FILL)
+            .padding_custom(Padding::new().left(20.0).right(10.0))
+            .spacing(12.0)
+            .align_items(Alignment::Center)
+    };
+    let (key, row) = match roles.change_summary() {
+        Some(summary) => (
+            "unsaved",
+            row()
+                .id("roles-unsaved")
                 .child(Rect::new(8.0, 8.0).rounded(4.0).background(tokens.accent))
-                .child(text(TextRole::LabelStrong, tokens.text, "Unsaved changes"))
                 .child(
-                    text(TextRole::Body, tokens.text_secondary, &summary)
-                        .id("roles-unsaved-summary"),
+                    Row::new()
+                        .flex(1.0)
+                        .spacing(12.0)
+                        .align_items(Alignment::Center)
+                        .child(fixed(TextRole::LabelStrong, tokens.text, "Unsaved changes"))
+                        .child(
+                            text(TextRole::Body, tokens.text_secondary, &summary)
+                                .id("roles-unsaved-summary"),
+                        ),
                 )
-                .child(Spacer::new().flex(1.0))
                 .child(
                     plain_button(tokens, "roles-reset", "Reset")
                         .on_click(model.admin(AdminCommand::ResetRole)),
@@ -781,9 +804,42 @@ pub(crate) fn unsaved_bar(tokens: &Tokens, model: &ShellModel, roles: &Roles) ->
                     primary_button(tokens, "roles-save", None, "Save changes")
                         .on_click(model.admin(AdminCommand::SaveRole)),
                 ),
-        )
-        .id("roles-unsaved")
+        ),
+        None => (
+            "saved",
+            row()
+                .id("roles-saved")
+                .child(
+                    Rect::new(8.0, 8.0)
+                        .rounded(4.0)
+                        .background(tokens.text_muted),
+                )
+                .child(
+                    Row::new()
+                        .flex(1.0)
+                        .align_items(Alignment::Center)
+                        .child(text(
+                            TextRole::Body,
+                            tokens.text_muted,
+                            "No unsaved changes",
+                        )),
+                )
+                .child(
+                    plain_button(tokens, "roles-reset-idle", "Reset")
+                        .opacity(IDLE)
+                        .class("inert")
+                        .pointer_events_none(),
+                )
+                .child(
+                    primary_button(tokens, "roles-save-idle", None, "Save changes")
+                        .opacity(IDLE)
+                        .class("inert")
+                        .pointer_events_none(),
+                ),
+        ),
+    };
+    glass(&tokens.panel, swapped(tokens.motion, key, Enter::Fade, row))
+        .id("roles-bar")
         .width(FILL)
-        .height(UNSAVED_BAR),
-    )
+        .height(UNSAVED_BAR)
 }

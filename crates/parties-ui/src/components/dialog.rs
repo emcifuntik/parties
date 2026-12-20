@@ -19,19 +19,21 @@ use std::sync::{Mutex, PoisonError};
 
 use lurq::{
     app::{component::Component, ctx::Ctx, events::MouseEvent},
-    components::{Rect, Stack},
+    components::{Column, Rect, ScrollVertical, Stack},
     node::Element,
 };
 
 use super::{
     camera_menu, join_dialog, key_dialog, layer_host, music_menu, picture_crop, prompts,
     share_picker,
-    surface::{FILL, glass},
+    surface::{FILL, glass, scrollbar},
     tokens, trust_dialog,
 };
 use crate::{
     theme::{
-        Animated, Enter, Exit, Glass, Tokens, metrics::TITLE_BAR_HEIGHT, tokens::RADIUS_PANEL,
+        Animated, Enter, Exit, Glass, Tokens,
+        metrics::{DIALOG_MARGIN, TITLE_BAR_HEIGHT},
+        tokens::RADIUS_PANEL,
     },
     view_model::ShellModel,
 };
@@ -125,20 +127,25 @@ impl Component for DialogLayer {
                 key_dialog::content(&tokens, &model, &dialog),
             )
         } else if let Some(crop) = model.crop() {
+            // The frame the picture is adjusted in is as large as the
+            // window lets the dialog be.
+            let size = picture_crop::size(room(window).1);
             layer(
                 &tokens,
                 &model,
                 window,
-                ("picture-crop", picture_crop::SIZE),
-                picture_crop::content(&tokens, &model, &crop),
+                ("picture-crop", size),
+                picture_crop::content(&tokens, &model, &crop, size.1),
             )
         } else if let Some(share) = model.share() {
+            // The sources scroll in what the window leaves them.
+            let size = share_picker::size(room(window).1);
             layer(
                 &tokens,
                 &model,
                 window,
-                ("share-dialog", share_picker::SIZE),
-                share_picker::content(&tokens, &model, &share),
+                ("share-dialog", size),
+                share_picker::content(&tokens, &model, &share, size.1),
             )
         } else if let Some(menu) = model.camera_menu() {
             layer(
@@ -179,11 +186,26 @@ fn has_field(name: &str) -> bool {
     matches!(name, "join" | "key-name" | "key-pin") || prompts::has_field(name)
 }
 
+/// The room a window of `window` logical pixels has for a dialog: the
+/// window under its title bar, less the margin on every side.
+fn room(window: (f32, f32)) -> (f32, f32) {
+    (
+        (window.0 - 2.0 * DIALOG_MARGIN).max(0.0),
+        (window.1 - TITLE_BAR_HEIGHT - 2.0 * DIALOG_MARGIN).max(0.0),
+    )
+}
+
 /// The scrim and a dialog of `size` around `content` in the middle of a
 /// window of `window` logical pixels. A press on the scrim leaves the
 /// dialog the way Escape does, by the one rule of the layers
 /// ([`ShellModel::press_beside_dialog`]): a dialog that stays for Escape
 /// stays for the press.
+///
+/// A dialog is never larger than the [`room`] the window has for it. The
+/// two that are high (the picture being adjusted, the share dialog) are
+/// given that room and lay themselves out in it; any other that would
+/// not fit, whatever it holds, scrolls inside its glass, so that nothing
+/// of it is out of reach.
 fn layer(
     tokens: &Tokens,
     model: &ShellModel,
@@ -192,11 +214,28 @@ fn layer(
     content: impl Into<Element>,
 ) -> Stack {
     let beside = model.clone();
-    let (width, height) = size;
+    let room = room(window);
+    let (width, height) = (size.0.min(room.0), size.1.min(room.1));
+    let content: Element = if height < size.1 || width < size.0 {
+        ScrollVertical::new(
+            Column::new()
+                .width(size.0.min(room.0))
+                .height(size.1)
+                .child(content),
+        )
+        .scrollbar(scrollbar(tokens))
+        .width(FILL)
+        .height(FILL)
+        .into()
+    } else {
+        content.into()
+    };
     let x = ((window.0 - width) / 2.0).max(0.0);
-    // On whole pixels: a dialog as high as its content may be odd.
+    // On whole pixels: a dialog as high as its content may be odd. Never
+    // nearer the title bar than the margin.
     let y = ((window.1 - height) / 2.0 - LIFT)
         .round()
+        .max(TITLE_BAR_HEIGHT + DIALOG_MARGIN.min((window.1 - TITLE_BAR_HEIGHT - height) / 2.0))
         .max(TITLE_BAR_HEIGHT);
     let motion = tokens.motion;
     Stack::new()

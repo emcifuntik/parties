@@ -4,7 +4,7 @@
 
 use lurq::{
     app::{component::Component, ctx::Ctx},
-    components::{Column, Row, Spacer, Stack},
+    components::{Column, Row, ScrollVertical, Spacer, Stack},
     layout::{Alignment, layout_kind::Justify},
     node::{CursorIcon, Element, color::Color, padding::Padding},
 };
@@ -14,9 +14,10 @@ use super::{
     enter_does,
     icon::{Icon, icon},
     party_settings::{BUTTON, Tall, plain_button, primary_button},
+    settings::check_mark,
     settings_voice::{field_label, radio_mark},
-    surface::{FILL, glass, surfaced},
-    tokens,
+    surface::{FILL, glass, scrollbar, surfaced},
+    swapped, tokens,
 };
 use crate::{
     commands::Command,
@@ -25,7 +26,8 @@ use crate::{
         RestoreMethod,
     },
     theme::{
-        Animated, Surface, TextRole, Tokens,
+        Animated, Enter, Surface, TextRole, Tokens,
+        metrics::TITLE_BAR_HEIGHT,
         tokens::{RADIUS_CHIP, RADIUS_CONTROL},
         typography::{paragraph, text, text_input},
     },
@@ -39,11 +41,31 @@ const LIFT: f32 = 40.0;
 /// Width of the card of "Create your identity", and of the other two.
 const CREATE_WIDTH: f32 = 460.0;
 const CARD_WIDTH: f32 = 540.0;
-/// Where the words about an identity start, and how wide they run.
+/// Where the words about an identity start in a window of the size the
+/// design is drawn at, and how wide they run.
 const WELCOME_LEFT: f32 = 156.0;
 const WELCOME_WIDTH: f32 = 470.0;
-/// Space between the card of "Create your identity" and the window edge.
+/// Space between the card of "Create your identity" and the window edge
+/// there, and between the words and the card.
 const CREATE_RIGHT: f32 = 152.0;
+const CREATE_BETWEEN: f32 = 202.0;
+/// The least each of the three spaces is: what they are at the smallest
+/// window, where the words and the card just stand side by side.
+const CREATE_SPACE_LEAST: f32 = 24.0;
+/// The widest the words and the card stand apart: on a wide monitor the
+/// two stay one thing in the middle of the window.
+const CREATE_MOST: f32 = 1680.0;
+/// Space above and below a card that is higher than the window, where the
+/// step scrolls.
+const SCROLL_MARGIN: f32 = 16.0;
+/// The least of the middle of a card that shows while it scrolls.
+const BODY_LEAST: f32 = 160.0;
+/// What the middle of a card leaves free at its right for the bar it
+/// scrolls with.
+const BODY_GUTTER: f32 = 12.0;
+/// The height of the window from which a step is lifted above the middle:
+/// by what the window has over it, up to `LIFT`.
+const LIFT_FROM: f32 = 780.0;
 const FIELD: f32 = 40.0;
 /// A way to keep or to bring back a key, as a card with a radio mark.
 const CHOICE: f32 = 62.0;
@@ -66,40 +88,132 @@ impl Component for OnboardingView {
     fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
         let tokens = tokens(ctx);
         let model = ctx.props::<ShellModel>().clone();
-        let step: Element = match model.onboarding() {
-            Some(Onboarding::Create(create)) => Row::new()
-                .width(FILL)
-                .height(FILL)
-                .align_items(Alignment::Center)
-                .child(Spacer::new().width(WELCOME_LEFT))
-                .child(welcome(&tokens))
-                .child(Spacer::new().flex(1.0))
-                .child(create_card(&tokens, &model, &create))
-                .child(Spacer::new().width(CREATE_RIGHT))
-                .into(),
-            Some(Onboarding::Restore(restore)) => centred(restore_card(&tokens, &model, &restore)),
-            Some(Onboarding::Backup(backup)) => centred(backup_card(&tokens, &model, &backup)),
+        // What the window has under its title bar. A step stands in the
+        // middle of it; a step that is higher scrolls in it, so that the
+        // top of its card and its button can both be reached.
+        // A window with height to spare has the step a little above its
+        // middle; a low one needs all of its height for the step.
+        let window = ctx.window().logical_height();
+        let lift = (window - LIFT_FROM).clamp(0.0, LIFT);
+        let room = (window - TITLE_BAR_HEIGHT - lift).max(0.0);
+        let (key, step): (&str, Element) = match model.onboarding() {
+            // The three spaces share what the words and the card leave of
+            // the width, in the proportion they are drawn with.
+            Some(Onboarding::Create(create)) => (
+                "create",
+                centred(
+                    &tokens,
+                    Row::new()
+                        .flex(1.0)
+                        .max_width(CREATE_MOST)
+                        .align_items(Alignment::Center)
+                        .child(space(WELCOME_LEFT))
+                        .child(welcome(&tokens))
+                        .child(space(CREATE_BETWEEN))
+                        .child(create_card(&tokens, &model, &create, room))
+                        .child(space(CREATE_RIGHT)),
+                    room,
+                ),
+            ),
+            Some(Onboarding::Restore(restore)) => (
+                "restore",
+                centred(&tokens, restore_card(&tokens, &model, &restore, room), room),
+            ),
+            Some(Onboarding::Backup(backup)) => (
+                "backup",
+                centred(&tokens, backup_card(&tokens, &model, &backup, room), room),
+            ),
             // Closed between two state updates: nothing to draw.
-            None => Spacer::new().into(),
+            None => ("none", Spacer::new().into()),
         };
+        // A step comes in over the one before it, as a view does.
         Column::new()
             .id("onboarding")
             .width(FILL)
             .height(FILL)
-            .padding_bottom(LIFT)
-            .child(step)
+            .padding_bottom(lift)
+            .child(swapped(tokens.motion, key, Enter::View, step))
     }
 }
 
-/// A card alone in the middle of the window.
-fn centred(card: Stack) -> Element {
-    Row::new()
-        .width(FILL)
-        .height(FILL)
-        .align_items(Alignment::Center)
-        .justify(Justify::Center)
-        .child(card)
-        .into()
+/// One of the spaces around the words and the card of the first step: it
+/// takes its share (`design`, what it is in the window the design is
+/// drawn at) of what the two leave.
+fn space(design: f32) -> Spacer {
+    Spacer::new().flex(design).min_width(CREATE_SPACE_LEAST)
+}
+
+/// A step alone in the middle of what the window has (`room` high), and
+/// scrolled in it where it is higher.
+fn centred(tokens: &Tokens, step: impl Into<Element>, room: f32) -> Element {
+    ScrollVertical::new(
+        Row::new()
+            .width(FILL)
+            .min_height(room)
+            .padding_vertical(SCROLL_MARGIN)
+            .align_items(Alignment::Center)
+            .justify(Justify::Center)
+            // The shadow of the card reaches past the row.
+            .overflow_visible()
+            .child(step),
+    )
+    .scrollbar(scrollbar(tokens))
+    .width(FILL)
+    .height(FILL)
+    .into()
+}
+
+/// The card of a step: `head`, `body` and `foot` under each other. In a
+/// window too low for all of it (`room` is what the window has under its
+/// title bar) the head and the foot stay and the body scrolls between
+/// them: the title of a step and its buttons are always in sight.
+/// `padding` is that of the card: top, sides, bottom.
+fn step_card(
+    tokens: &Tokens,
+    (id, width): (&'static str, f32),
+    padding: (f32, f32, f32),
+    [head, body, foot]: [Tall; 3],
+    room: f32,
+) -> Stack {
+    let (head, head_height) = head.finish();
+    let (body, body_height) = body.finish();
+    let (foot, foot_height) = foot.finish();
+    let fixed = padding.0 + padding.2 + head_height + foot_height;
+    let limit = room - 2.0 * SCROLL_MARGIN;
+    let (body, height): (Element, f32) = if fixed + body_height <= limit {
+        (body.into(), fixed + body_height)
+    } else {
+        // A window that has no room for the least of the body either
+        // scrolls the whole card, as `centred` lays it out.
+        let shown = (limit - fixed).max(BODY_LEAST).min(body_height);
+        (
+            ScrollVertical::new(body.padding_right(BODY_GUTTER))
+                .id(format!("{id}-scroll"))
+                .scrollbar(scrollbar(tokens))
+                .width(FILL)
+                .height(shown)
+                .into(),
+            fixed + shown,
+        )
+    };
+    glass(
+        &tokens.panel_reading,
+        Column::new()
+            .width(FILL)
+            .padding_custom(
+                Padding::new()
+                    .top(padding.0)
+                    .right(padding.1)
+                    .bottom(padding.2)
+                    .left(padding.1),
+            )
+            .child(head)
+            .child(body)
+            .child(foot),
+    )
+    .id(id)
+    .width(width)
+    .height(height)
 }
 
 // --- What an identity is ---
@@ -305,7 +419,7 @@ const fn home_height(home: KeyHome) -> f32 {
 }
 
 /// "Create your identity": a name, a picture, and where the key lives.
-fn create_card(tokens: &Tokens, model: &ShellModel, create: &CreateIdentity) -> Stack {
+fn create_card(tokens: &Tokens, model: &ShellModel, create: &CreateIdentity, room: f32) -> Stack {
     let submit = model.clone();
     let picture = Avatar::monogram(if create.name.trim().is_empty() {
         "?"
@@ -384,7 +498,7 @@ fn create_card(tokens: &Tokens, model: &ShellModel, create: &CreateIdentity) -> 
         move || submit.dispatch(Command::CreateIdentity),
     ));
 
-    let mut content = Tall::new()
+    let head = Tall::new()
         .push(
             Row::new()
                 .height(16.0)
@@ -415,7 +529,8 @@ fn create_card(tokens: &Tokens, model: &ShellModel, create: &CreateIdentity) -> 
                 )),
             16.0,
         )
-        .gap(21.0)
+        .gap(21.0);
+    let mut content = Tall::new()
         .push(picture_row, 64.0)
         .gap(19.0)
         .push(field_label(tokens, "Display name"), 16.0)
@@ -472,35 +587,33 @@ fn create_card(tokens: &Tokens, model: &ShellModel, create: &CreateIdentity) -> 
     } else {
         button.class("inert")
     };
-    let (column, height) = content
-        .gap(21.0)
-        .push(button, FIELD)
-        .gap(14.0)
-        .push(
-            Row::new()
-                .width(FILL)
-                .height(16.0)
-                .justify(Justify::Center)
-                .align_items(Alignment::Center)
-                .child(
-                    Row::new()
-                        .id("create-restore")
-                        .cursor(CursorIcon::Pointer)
-                        .pressable()
-                        .on_click(model.command(Command::ShowRestore))
-                        .child(text(
-                            TextRole::Label,
-                            tokens.accent_text,
-                            "I already have a key",
-                        )),
-                ),
-            16.0,
-        )
-        .finish();
-    glass(&tokens.panel_reading, column.padding(28.0))
-        .id("create-card")
-        .width(CREATE_WIDTH)
-        .height(56.0 + height)
+    let foot = Tall::new().gap(21.0).push(button, FIELD).gap(14.0).push(
+        Row::new()
+            .width(FILL)
+            .height(16.0)
+            .justify(Justify::Center)
+            .align_items(Alignment::Center)
+            .child(
+                Row::new()
+                    .id("create-restore")
+                    .cursor(CursorIcon::Pointer)
+                    .pressable()
+                    .on_click(model.command(Command::ShowRestore))
+                    .child(text(
+                        TextRole::Label,
+                        tokens.accent_text,
+                        "I already have a key",
+                    )),
+            ),
+        16.0,
+    );
+    step_card(
+        tokens,
+        ("create-card", CREATE_WIDTH),
+        (28.0, 28.0, 28.0),
+        [head, content, foot],
+        room,
+    )
 }
 
 // --- The words of a phrase ---
@@ -659,9 +772,14 @@ const FOUND: f32 = 16.0 + 6.0 + FOUND_BOX + 6.0 + 16.0;
 /// words. For an identity whose key is missing from the keystore it is
 /// "Enter your recovery phrase": the phrase only, and "Use another
 /// identity" beside it.
-fn restore_card(tokens: &Tokens, model: &ShellModel, restore: &RestoreIdentity) -> Stack {
+fn restore_card(
+    tokens: &Tokens,
+    model: &ShellModel,
+    restore: &RestoreIdentity,
+    room: f32,
+) -> Stack {
     let (title, line) = (restore.title(), restore.line());
-    let mut content = Tall::new()
+    let head = Tall::new()
         .push(
             Row::new()
                 .height(24.0)
@@ -678,6 +796,7 @@ fn restore_card(tokens: &Tokens, model: &ShellModel, restore: &RestoreIdentity) 
             20.0,
         )
         .gap(15.0);
+    let mut content = Tall::new();
     // The key on record is brought back by what keeps it only.
     let methods = restore.methods();
     for (index, method) in methods.iter().copied().enumerate() {
@@ -759,29 +878,26 @@ fn restore_card(tokens: &Tokens, model: &ShellModel, restore: &RestoreIdentity) 
             .child(text(TextRole::Label, tokens.text, "Back"))
     };
     let accept = restore.accept();
-    let (column, height) = content
-        .gap(21.0)
-        .push(
-            Row::new()
-                .width(FILL)
-                .height(BUTTON)
-                .align_items(Alignment::Center)
-                .child(way_back)
-                .child(Spacer::new().flex(1.0))
-                .child(
-                    primary_button(tokens, "restore-accept", None, accept)
-                        .on_click(model.command(Command::RestoreIdentity)),
-                ),
-            BUTTON,
-        )
-        .finish();
-    glass(
-        &tokens.panel_reading,
-        column.padding_custom(Padding::new().top(24.0).right(24.0).bottom(23.0).left(24.0)),
+    let foot = Tall::new().gap(21.0).push(
+        Row::new()
+            .width(FILL)
+            .height(BUTTON)
+            .align_items(Alignment::Center)
+            .child(way_back)
+            .child(Spacer::new().flex(1.0))
+            .child(
+                primary_button(tokens, "restore-accept", None, accept)
+                    .on_click(model.command(Command::RestoreIdentity)),
+            ),
+        BUTTON,
+    );
+    step_card(
+        tokens,
+        ("restore-card", CARD_WIDTH),
+        (24.0, 24.0, 23.0),
+        [head, content, foot],
+        room,
     )
-    .id("restore-card")
-    .width(CARD_WIDTH)
-    .height(47.0 + height)
 }
 
 // --- Back up ---
@@ -796,7 +912,7 @@ fn advice(tokens: &Tokens, glyph: Icon, line: &str) -> Row {
 }
 
 /// "Save your recovery phrase": the words, and what to do with them.
-fn backup_card(tokens: &Tokens, model: &ShellModel, backup: &BackupPhrase) -> Stack {
+fn backup_card(tokens: &Tokens, model: &ShellModel, backup: &BackupPhrase, room: f32) -> Stack {
     let hover = tokens.control_hover.fill;
     let small = |id: &'static str, glyph: Icon, label: &str| {
         surfaced!(
@@ -815,18 +931,6 @@ fn backup_card(tokens: &Tokens, model: &ShellModel, backup: &BackupPhrase) -> St
         .child(text(TextRole::Label, tokens.text, label))
     };
     let written = backup.written;
-    let check = Row::new()
-        .size(18.0, 18.0)
-        .align_items(Alignment::Center)
-        .justify(Justify::Center)
-        .rounded(5.0);
-    let check = if written {
-        check
-            .background(tokens.accent)
-            .child(icon(Icon::Check, 11.0, tokens.on_accent))
-    } else {
-        check.border_inside(1.5, tokens.text_muted)
-    };
     let toggle = Row::new()
         .id("backup-written")
         .height(BUTTON)
@@ -835,7 +939,7 @@ fn backup_card(tokens: &Tokens, model: &ShellModel, backup: &BackupPhrase) -> St
         .cursor(CursorIcon::Pointer)
         .pressable()
         .on_click(model.command(Command::SetPhraseWritten(!written)))
-        .child(check)
+        .child(check_mark(tokens, written))
         .child(text(TextRole::Label, tokens.text, "I wrote it down"));
     let proceed = primary_button(tokens, "backup-continue", None, "Continue").opacity(if written {
         1.0
@@ -848,7 +952,7 @@ fn backup_card(tokens: &Tokens, model: &ShellModel, backup: &BackupPhrase) -> St
         proceed.class("inert")
     };
 
-    let (column, height) = Tall::new()
+    let head = Tall::new()
         .push(
             Row::new().height(24.0).align_items(Alignment::Center).child(
                 text(
@@ -871,7 +975,8 @@ fn backup_card(tokens: &Tokens, model: &ShellModel, backup: &BackupPhrase) -> St
             .height(40.0),
             40.0,
         )
-        .gap(14.0)
+        .gap(14.0);
+    let content = Tall::new()
         .push(word_grid(tokens, &backup.words, None), WORDS_HEIGHT)
         .gap(16.0)
         .push(
@@ -936,24 +1041,22 @@ fn backup_card(tokens: &Tokens, model: &ShellModel, backup: &BackupPhrase) -> St
                 "Parties never sends these words anywhere.",
             ),
             27.0,
-        )
-        .gap(12.0)
-        .push(
-            Row::new()
-                .width(FILL)
-                .height(BUTTON)
-                .align_items(Alignment::Center)
-                .child(if written { toggle.class("on") } else { toggle })
-                .child(Spacer::new().flex(1.0))
-                .child(proceed),
-            BUTTON,
-        )
-        .finish();
-    glass(
-        &tokens.panel_reading,
-        column.padding_custom(Padding::new().top(24.0).right(24.0).bottom(23.0).left(24.0)),
+        );
+    let foot = Tall::new().gap(12.0).push(
+        Row::new()
+            .width(FILL)
+            .height(BUTTON)
+            .align_items(Alignment::Center)
+            .child(if written { toggle.class("on") } else { toggle })
+            .child(Spacer::new().flex(1.0))
+            .child(proceed),
+        BUTTON,
+    );
+    step_card(
+        tokens,
+        ("backup-card", CARD_WIDTH),
+        (24.0, 24.0, 23.0),
+        [head, content, foot],
+        room,
     )
-    .id("backup-card")
-    .width(CARD_WIDTH)
-    .height(47.0 + height)
 }

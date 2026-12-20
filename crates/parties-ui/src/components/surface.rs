@@ -10,9 +10,9 @@
 //!   rings and two gradient lines ([`glass_border`]).
 
 use lurq::{
-    components::{Column, Rect, Row, Stack},
-    layout::{layout_kind::Justify, scrollbar::ScrollBarStyle},
-    node::{BoxShadow, Element, Gradient, color::Color, dimension::Dimension},
+    components::{Column, Grid, Rect, Row, Stack},
+    layout::{grid::GridTrack, layout_kind::Justify, scrollbar::ScrollBarStyle},
+    node::{BoxShadow, Element, Gradient, HitTestBehavior, color::Color, dimension::Dimension},
 };
 
 use crate::theme::{Glass, Tokens};
@@ -46,10 +46,20 @@ fn vertical(top: Color, bottom: Color) -> Gradient {
 }
 
 /// A glass surface around `content`: what is behind it shows through its
-/// fill, blurred. The caller sizes the returned stack; `content` should fill
-/// it. The stack needs a height of its own (given, flexed or stretched): its
-/// border is an overlay as tall as the stack, and lurq cannot size an overlay
-/// to a parent that takes its height from its content.
+/// fill, blurred.
+///
+/// The caller gives the returned stack its width, and its height or none:
+/// a surface with no height of its own is as high as `content`. That is
+/// what lets a card hold text that wraps: no height is computed for it
+/// anywhere. (A surface that takes its width from its content is
+/// [`glass_fitted`].)
+///
+/// The border is an overlay as large as the surface. lurq cannot size an
+/// overlay to a parent that takes its size from its content (a length in
+/// percent of such a parent is nothing), but the items of a grid cell are
+/// stretched to the cell, and the cell is as large as its largest item.
+/// So the content and the border share the one cell of a grid: the content
+/// sizes it where the caller did not, and the border is stretched over it.
 pub(crate) fn glass(glass: &Glass, content: impl Into<Element>) -> Stack {
     let shadow = glass.shadow;
     Stack::new()
@@ -62,15 +72,28 @@ pub(crate) fn glass(glass: &Glass, content: impl Into<Element>) -> Stack {
             shadow.blur,
             shadow.color,
         ))
-        .child(content)
-        .child(glass_border(glass))
+        .child(
+            Grid::new()
+                .columns([GridTrack::Fr(1.0)])
+                .rows([GridTrack::Fr(1.0)])
+                .width(FILL)
+                .height(FILL)
+                // The grid is no surface of its own: a press on it is a
+                // press on the stack, which the caller may have told to
+                // let presses through.
+                .hit_test(HitTestBehavior::ContentOnly)
+                // The first item takes the cell; the second names it, and
+                // is put there over the first.
+                .child(content)
+                .child(glass_border(glass).grid_column(0).grid_row(0)),
+        )
 }
 
 /// A glass surface that is as wide as `content` makes it: a list whose
-/// longest row decides. The caller gives the height, as for [`glass`].
-/// The border is laid over the stack once the stack has its size; a
-/// border that is a child in the flow would ask for the whole width there
-/// is, and get it.
+/// longest row decides. The caller gives the height. The border is laid
+/// over the stack once the stack has its size: the grid of [`glass`] asks
+/// for the whole width there is, which a surface without a width of its
+/// own does not have to give.
 pub(crate) fn glass_fitted(glass: &Glass, content: impl Into<Element>) -> Stack {
     let shadow = glass.shadow;
     Stack::new()

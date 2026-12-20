@@ -18,8 +18,10 @@ use super::{
     icon::{Icon, icon},
     icon_button,
     settings::{CARD_PADDING, card},
-    settings_voice::{caption, field_label, icon_text_button},
+    settings_voice::{field_label, icon_text_button},
+    split,
     surface::{FILL, glass, surfaced},
+    swapped,
 };
 use crate::{
     commands::Command,
@@ -27,9 +29,9 @@ use crate::{
         IdentityCard, KeyEntry, KeyKind, KeyStorage, Keys, PartyIcon, PartyName, Profile, SelfState,
     },
     theme::{
-        Animated, Surface, TextRole, Tokens,
+        Animated, Enter, Exit, Surface, TextRole, Tokens,
         tokens::{RADIUS_CHIP, RADIUS_CONTROL},
-        typography::{text, text_input},
+        typography::{fixed, paragraph, text, text_input},
     },
     view_model::ShellModel,
 };
@@ -49,6 +51,8 @@ const PICTURE: f32 = 72.0;
 const PICTURE_CARD: f32 = PICTURE + 2.0 * CARD_PADDING;
 /// Height of a row of "Names in your parties" and of "Your keys".
 const NAME_ROW: f32 = 48.0;
+/// The least a name of that row keeps when the other one is long.
+const NAME_LEAST: f32 = 72.0;
 const KEY_ROW: f32 = 60.0;
 /// Height of the notice beside the keys.
 const NOTICE: f32 = 38.0;
@@ -109,39 +113,52 @@ pub(crate) fn profile_cards(tokens: &Tokens, model: &ShellModel) -> [Stack; 2] {
 /// The picture, what is known about its file, and the two things to do
 /// with it.
 fn picture_card(tokens: &Tokens, model: &ShellModel, me: &SelfState, profile: &Profile) -> Stack {
-    let mut about =
-        Column::new()
-            .spacing(4.0)
-            .child(text(TextRole::HeadingPage, tokens.text, "Picture"));
-    let mut buttons = Row::new().spacing(8.0).child(
-        icon_text_button(tokens, Icon::Image, "Change picture")
-            .id("profile-change-picture")
-            .height(BUTTON)
-            .on_click(model.command(Command::ChangePicture)),
-    );
+    // What is said about the picture takes the room the buttons leave,
+    // and wraps in it.
+    let mut about = Column::new().flex(1.0).spacing(4.0).child(text(
+        TextRole::HeadingPage,
+        tokens.text,
+        "Picture",
+    ));
+    // "Remove" is there only while there is a picture. It stands before
+    // the other button and fades as it comes and goes: the button that
+    // stays keeps its place at the edge of the card.
+    let mut buttons = Row::new().spacing(8.0).keeps_leaving();
+    let change = icon_text_button(tokens, Icon::Image, "Change picture")
+        .id("profile-change-picture")
+        .key("change")
+        .height(BUTTON)
+        .on_click(model.command(Command::ChangePicture));
     match &profile.picture {
         Some(file) => {
             about = about
-                .child(text(
-                    TextRole::Detail,
-                    tokens.text_muted,
-                    "Stored on this device. A party asks for it only when it has changed.",
-                ))
+                .child(
+                    paragraph(
+                        TextRole::Detail,
+                        tokens.text_muted,
+                        "Stored on this device. A party asks for it only when it has changed.",
+                    )
+                    .width(FILL),
+                )
                 .child(text(TextRole::Code, tokens.text_muted, file).id("profile-picture-file"));
             buttons = buttons.child(
                 button(tokens, "Remove")
                     .id("profile-remove-picture")
+                    .key("remove")
+                    .entering(tokens.motion, Enter::Fade)
+                    .leaving(tokens.motion, Exit::Fade)
                     .on_click(model.command(Command::RemovePicture)),
             );
         }
         None => {
             about = about.child(
-                text(
+                paragraph(
                     TextRole::Detail,
                     tokens.text_muted,
                     "No picture. Parties show your initials.",
                 )
-                .id("profile-no-picture"),
+                .id("profile-no-picture")
+                .width(FILL),
             );
         }
     }
@@ -149,17 +166,27 @@ fn picture_card(tokens: &Tokens, model: &ShellModel, me: &SelfState, profile: &P
         &tokens.panel_reading,
         Row::new()
             .width(FILL)
+            .min_height(PICTURE_CARD)
             .padding(CARD_PADDING)
             .spacing(20.0)
             .align_items(Alignment::Center)
-            .child(avatar(tokens, &me.avatar, AvatarLook::plain(PICTURE)))
+            // The picture and the initials that stand for it change
+            // places through a fade.
+            .child(Stack::new().size(PICTURE, PICTURE).child(swapped(
+                tokens.motion,
+                if profile.picture.is_some() {
+                    "picture"
+                } else {
+                    "initials"
+                },
+                Enter::Fade,
+                avatar(tokens, &me.avatar, AvatarLook::plain(PICTURE)),
+            )))
             .child(about)
-            .child(Spacer::new().flex(1.0))
-            .child(buttons),
+            .child(buttons.child(change)),
     )
     .id("settings-picture")
     .width(FILL)
-    .height(PICTURE_CARD)
 }
 
 /// One party and the name the user goes by in it.
@@ -194,12 +221,15 @@ fn party_name_row(tokens: &Tokens, model: &ShellModel, profile: &Profile, name: 
             )
             .child(icon(party_icon(name.icon), 14.0, tile_icon)),
         )
-        .child(text(TextRole::Label, tokens.text, &name.party_name))
+        // The two names share the row: each gives way to the other
+        // before it leaves it.
+        .child(text(TextRole::Label, tokens.text, &name.party_name).min_width(NAME_LEAST))
         .child(Spacer::new().flex(1.0))
-        .child(text(TextRole::Caption, tokens.text_muted, kind))
+        .child(fixed(TextRole::Caption, tokens.text_muted, kind))
         .child(
             text(TextRole::Label, tokens.text, value)
-                .id(format!("profile-party-{}-name", name.party.0)),
+                .id(format!("profile-party-{}-name", name.party.0))
+                .min_width(NAME_LEAST),
         )
         .child(
             icon_button(
@@ -242,15 +272,19 @@ fn name_card(tokens: &Tokens, model: &ShellModel, profile: &Profile) -> Stack {
         move || commit.dispatch(Command::CommitDisplayName),
     ));
     let display_name = Column::new()
-        .flex(1.0)
         .child(field_label(tokens, "Display name"))
         .child(Spacer::new().height(LABEL_GAP))
         .child(input)
         .child(Spacer::new().height(8.0))
-        .child(caption(
-            tokens.text_muted,
-            "Tip: double-click your own name anywhere in the app to rename yourself.",
-        ));
+        .child(
+            paragraph(
+                TextRole::Caption,
+                tokens.text_muted,
+                "Tip: double-click your own name anywhere in the app to rename yourself.",
+            )
+            .width(FILL)
+            .min_height(LABEL),
+        );
 
     let rows: Vec<Row> = profile
         .party_names
@@ -259,7 +293,6 @@ fn name_card(tokens: &Tokens, model: &ShellModel, profile: &Profile) -> Stack {
         .collect();
     let list_height = boxed_list_height(rows.len(), NAME_ROW);
     let names = Column::new()
-        .flex(1.0)
         .child(field_label(tokens, "Names in your parties"))
         .child(Spacer::new().height(LABEL_GAP))
         .child(boxed_list(tokens, "profile-party-names", rows));
@@ -272,11 +305,7 @@ fn name_card(tokens: &Tokens, model: &ShellModel, profile: &Profile) -> Stack {
         None,
         None,
         body,
-        Row::new()
-            .width(FILL)
-            .spacing(COLUMN_GAP)
-            .child(display_name)
-            .child(names),
+        split(tokens, COLUMN_GAP, [display_name, names]),
     )
 }
 
@@ -302,7 +331,6 @@ const fn storage_icon(storage: KeyStorage) -> Icon {
 fn identity_card(tokens: &Tokens, model: &ShellModel, identity: &IdentityCard) -> Stack {
     let hover = tokens.control_hover.fill;
     let fingerprint = Column::new()
-        .flex(1.0)
         .child(field_label(tokens, "Fingerprint"))
         .child(Spacer::new().height(LABEL_GAP))
         .child(
@@ -338,7 +366,6 @@ fn identity_card(tokens: &Tokens, model: &ShellModel, identity: &IdentityCard) -
                 )),
         );
     let storage = Column::new()
-        .flex(1.0)
         .child(field_label(tokens, "Storage"))
         .child(Spacer::new().height(LABEL_GAP))
         .child(
@@ -348,8 +375,11 @@ fn identity_card(tokens: &Tokens, model: &ShellModel, identity: &IdentityCard) -
                 .spacing(10.0)
                 .align_items(Alignment::Center)
                 .child(icon(storage_icon(identity.key), 16.0, tokens.text_muted))
-                .child(text(TextRole::Body, tokens.text, identity.key.label()).id("keys-storage"))
-                .child(Spacer::new().flex(1.0))
+                .child(
+                    text(TextRole::Body, tokens.text, identity.key.label())
+                        .id("keys-storage")
+                        .flex(1.0),
+                )
                 .child(
                     button(tokens, "Show recovery phrase")
                         .id("keys-show-recovery-phrase")
@@ -370,11 +400,7 @@ fn identity_card(tokens: &Tokens, model: &ShellModel, identity: &IdentityCard) -
                 .into(),
         ),
         LABEL + LABEL_GAP + FIELD,
-        Row::new()
-            .width(FILL)
-            .spacing(COLUMN_GAP)
-            .child(fingerprint)
-            .child(storage),
+        split(tokens, COLUMN_GAP, [fingerprint, storage]),
     )
 }
 
@@ -387,8 +413,9 @@ fn key_row(tokens: &Tokens, model: &ShellModel, key: &KeyEntry) -> Row {
     Row::new()
         .id(format!("key-{}", key.id))
         .width(FILL)
-        .height(KEY_ROW)
+        .min_height(KEY_ROW)
         .padding_horizontal(12.0)
+        .padding_vertical(10.0)
         .spacing(12.0)
         .align_items(Alignment::Center)
         .child(
@@ -409,7 +436,7 @@ fn key_row(tokens: &Tokens, model: &ShellModel, key: &KeyEntry) -> Row {
                 .flex(1.0)
                 .spacing(3.0)
                 .child(text(TextRole::Label, tokens.text, &key.name))
-                .child(text(TextRole::Caption, tokens.text_muted, &key.detail)),
+                .child(paragraph(TextRole::Caption, tokens.text_muted, &key.detail).width(FILL)),
         )
         .child(
             button(tokens, "Remove")
@@ -456,22 +483,26 @@ fn keys_card(tokens: &Tokens, model: &ShellModel, keys: &Keys) -> Stack {
         .map(|key| key_row(tokens, model, key))
         .collect();
     let list_height = boxed_list_height(rows.len(), KEY_ROW);
-    let rule = Column::new().flex(1.0).child(
+    let rule = Column::new().child(
         surfaced!(
             Row::new()
                 .width(FILL)
-                .height(NOTICE)
+                .min_height(NOTICE)
                 .padding_horizontal(12.0)
+                .padding_vertical(10.0)
                 .spacing(10.0)
                 .align_items(Alignment::Center),
             tokens.card
         )
         .child(icon(Icon::Info, 14.0, tokens.text_secondary))
-        .child(text(
-            TextRole::Caption,
-            tokens.text_secondary,
-            "Keep at least two keys or a recovery phrase. Losing your only key locks you out.",
-        )),
+        .child(
+            paragraph(
+                TextRole::Caption,
+                tokens.text_secondary,
+                "Keep at least two keys or a recovery phrase. Losing your only key locks you out.",
+            )
+            .flex(1.0),
+        ),
     );
 
     card(
@@ -483,14 +514,13 @@ fn keys_card(tokens: &Tokens, model: &ShellModel, keys: &Keys) -> Stack {
         ),
         Some(add),
         list_height.max(NOTICE),
-        Row::new()
-            .width(FILL)
-            .spacing(COLUMN_GAP)
-            .child(
-                Column::new()
-                    .flex(1.0)
-                    .child(boxed_list(tokens, "keys-list", rows)),
-            )
-            .child(rule),
+        split(
+            tokens,
+            COLUMN_GAP,
+            [
+                Column::new().child(boxed_list(tokens, "keys-list", rows)),
+                rule,
+            ],
+        ),
     )
 }

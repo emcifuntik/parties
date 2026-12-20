@@ -16,6 +16,7 @@ use lurq::{
 
 use super::{
     icon::{Icon, icon},
+    settings::check_mark,
     surface::{FILL, surfaced},
 };
 use crate::{
@@ -197,20 +198,6 @@ fn first_contact(
             "You have no invite link to compare this key with",
         )
     };
-    let checkbox = if remember {
-        Row::new()
-            .size(18.0, 18.0)
-            .align_items(Alignment::Center)
-            .justify(Justify::Center)
-            .rounded(5.0)
-            .background(tokens.accent)
-            .child(icon(Icon::Check, 12.0, tokens.on_accent))
-    } else {
-        Row::new()
-            .size(18.0, 18.0)
-            .rounded(5.0)
-            .border_inside(1.5, tokens.text_muted)
-    };
     let remember_row = Row::new()
         .id("trust-remember")
         .height(20.0)
@@ -219,7 +206,7 @@ fn first_contact(
         .cursor(CursorIcon::Pointer)
         .pressable()
         .on_click(model.command(Command::SetRememberKey(!remember)))
-        .child(checkbox)
+        .child(check_mark(tokens, remember))
         .child(text(TextRole::Label, tokens.text, "Remember this key"));
     let remember_row = if remember {
         remember_row.class("on")

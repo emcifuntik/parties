@@ -63,6 +63,8 @@
 //! - `--tile <px>`: how wide a frame is on the sheet (480 at most when
 //!   omitted).
 //! - `--reduce-motion`: start with "Reduce motion" on.
+//! - `--long-names`: the longest names a party admits everywhere a name is
+//!   drawn, in Latin and Cyrillic (`fixtures::with_long_names`).
 //! - `--names "<name>|<name>|..."`: other names for the voice rooms and
 //!   then the text channels of the party, to see how a script is drawn.
 //! - `--light <name>`: Night, Ember, Smoke, Ocean, Dusk, Rose, Honey or Moss.
@@ -869,6 +871,7 @@ struct Options {
     crop: Option<Crop>,
     tile: Option<u32>,
     reduce_motion: bool,
+    long_names: bool,
     /// Names for the rooms and channels of the party, in place of the
     /// fixture's.
     names: Vec<String>,
@@ -879,7 +882,7 @@ fn usage(problem: &str) -> ! {
     eprintln!(
         "usage: glass_shell [--capture <path>] [--view home|settings|party|room|stream|join|trust|key-changed] [--page <settings page>] [--parties <n>] [--party-page <party settings page>] [--menu \
          stream|presence] [--light <name>] [--profile] [--seconds <n>] [--exercise] [--sweep] [--no-blur] \
-         [--renderer wgpu|dx12] [--size <width>x<height>] [--position <x>,<y>] [--reduce-motion] [--names \"<name>|...\"] \
+         [--renderer wgpu|dx12] [--size <width>x<height>] [--position <x>,<y>] [--reduce-motion] [--long-names] [--names \"<name>|...\"] \
          [--record <dir> [--frames <n>] [--every <ms>] [--act \"<step> ...\"] [--crop <id>[:<margin>]|<x>,<y>,<w>,<h>] [--tile <px>]]"
     );
     std::process::exit(2);
@@ -910,6 +913,7 @@ fn parse_options() -> Options {
         crop: None,
         tile: None,
         reduce_motion: false,
+        long_names: false,
         names: Vec::new(),
     };
     let mut args = std::env::args().skip(1);
@@ -964,6 +968,7 @@ fn parse_options() -> Options {
                 _ => usage("--tile takes a width in pixels"),
             },
             "--reduce-motion" => options.reduce_motion = true,
+            "--long-names" => options.long_names = true,
             "--names" => {
                 options.names = value("--names").split('|').map(str::to_owned).collect();
             }
@@ -1224,6 +1229,9 @@ fn main() {
         StartView::Backup => fixtures::glass_backup(&pictures),
         StartView::PartySettings => fixtures::glass_party_settings(&pictures, options.party_page),
     };
+    if options.long_names {
+        state = fixtures::with_long_names(state);
+    }
     state.light = options.light;
     state.open_menu = options.menu;
     state.backdrop_blur = options.backdrop_blur;
@@ -1290,6 +1298,12 @@ fn main() {
             window: window_slot.clone(),
         },
     );
+
+    // As the client's own window opens: complete, with no way in to play.
+    let opens_at = options
+        .size
+        .or((options.view == StartView::PopOut).then_some((480, 270)));
+    window::open_complete(&mut tree, &mut app, opens_at);
 
     let mut shell = window::frameless(WinitWindow::new(app, tree));
     if options.view == StartView::PopOut {

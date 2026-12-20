@@ -22,7 +22,7 @@ use crate::{
     theme::{
         Animated, Surface, TextRole, Tokens,
         tokens::RADIUS_CHIP,
-        typography::{text, text_input},
+        typography::{fixed, text, text_input},
     },
     view_model::ShellModel,
 };
@@ -127,10 +127,14 @@ pub(crate) fn page(
             .offset(0.0, 6.0),
         );
     }
-    glass(&tokens.panel_reading, column)
-        .id("members-card")
-        .width(FILL)
-        .height(PADDING * 2.0 + height)
+    // As high as what is in it: the toolbar takes a second line where
+    // the card is narrow.
+    glass(
+        &tokens.panel_reading,
+        column.min_height(PADDING * 2.0 + height),
+    )
+    .id("members-card")
+    .width(FILL)
 }
 
 /// Whether the party told the key of any member the page has loaded.
@@ -169,10 +173,12 @@ fn toolbar(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Row {
         .flex(1.0),
     );
 
+    // The filters that do not fit beside the search go under it.
     let mut row = Row::new()
         .width(FILL)
-        .height(TOOLBAR)
+        .min_height(TOOLBAR)
         .spacing(8.0)
+        .wrap()
         .align_items(Alignment::Center)
         .child(search)
         .child(Spacer::new().width(4.0));
@@ -237,7 +243,7 @@ fn toolbar(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Row {
             .spacing(7.0)
             .align_items(Alignment::Center)
             .child(icon(Icon::Sort, 14.0, tokens.text_secondary))
-            .child(text(
+            .child(fixed(
                 TextRole::Control,
                 tokens.text_secondary,
                 "Sorted by role",
@@ -245,12 +251,24 @@ fn toolbar(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Row {
     )
 }
 
+/// The headings of the table. In a narrow window the table has three
+/// columns: how a member joined stands under their name, and their key,
+/// where the party tells one, under when they were last seen.
 fn header(tokens: &Tokens, keys: bool) -> Row {
     let head = |title: &str| text(TextRole::Control, tokens.text_muted, title);
-    let mut row = Row::new()
+    let row = Row::new()
         .width(FILL)
         .height(16.0)
-        .align_items(Alignment::Center)
+        .align_items(Alignment::Center);
+    if tokens.fit.narrow {
+        let seen = if keys { "Last seen, key" } else { "Last seen" };
+        return row
+            .child(Row::new().flex(1.0).child(head("Member, joined")))
+            .child(Row::new().width(ROLE_WIDTH).child(head("Role")))
+            .child(Row::new().width(SEEN_WIDTH).child(head(seen)))
+            .child(Spacer::new().width(MORE));
+    }
+    let mut row = row
         .child(Row::new().flex(MEMBER_FLEX).child(head("Member")))
         .child(Row::new().width(ROLE_WIDTH).child(head("Role")))
         .child(Row::new().flex(JOINED_FLEX).child(head("Joined")))
@@ -283,8 +301,24 @@ fn member_row(
     };
     let id = row.user.0;
 
-    let mut who = Row::new()
-        .flex(MEMBER_FLEX)
+    let narrow = tokens.fit.narrow;
+    // The name gives way to what stands beside it and ends in an
+    // ellipsis; "you" and the mark of a mute keep their width.
+    let mut name = Row::new()
+        .spacing(10.0)
+        .align_items(Alignment::Center)
+        .child(text(TextRole::Label, name_color, &row.name).id(format!("member-row-{id}-name")));
+    if row.is_self {
+        name = name.child(fixed(TextRole::Caption, tokens.text_muted, "you"));
+    }
+    if row.server_muted {
+        name = name.child(Row::new().id(format!("member-row-{id}-muted")).child(icon(
+            Icon::MicOff,
+            14.0,
+            tokens.danger_icon,
+        )));
+    }
+    let who = Row::new()
         .spacing(10.0)
         .align_items(Alignment::Center)
         .child(avatar(
@@ -293,18 +327,18 @@ fn member_row(
             AvatarLook::plain(28.0)
                 .presence(row.presence)
                 .dimmed(offline),
-        ))
-        .child(text(TextRole::Label, name_color, &row.name).id(format!("member-row-{id}-name")));
-    if row.is_self {
-        who = who.child(text(TextRole::Caption, tokens.text_muted, "you"));
-    }
-    if row.server_muted {
-        who = who.child(Row::new().id(format!("member-row-{id}-muted")).child(icon(
-            Icon::MicOff,
-            14.0,
-            tokens.danger_icon,
-        )));
-    }
+        ));
+    let who = if narrow {
+        who.flex(1.0).child(
+            Column::new()
+                .flex(1.0)
+                .spacing(1.0)
+                .child(name.width(FILL))
+                .child(text(TextRole::Caption, tokens.text_muted, &row.joined)),
+        )
+    } else {
+        who.flex(MEMBER_FLEX).child(name.flex(1.0))
+    };
 
     let role: Element = match roles.get(row.role) {
         Some(role) => role_badge(tokens, role, offline).into(),
@@ -341,33 +375,50 @@ fn member_row(
         Spacer::new().width(MORE).height(MORE).into()
     };
 
-    let mut cells = Row::new()
+    let key = Row::new()
+        .spacing(if narrow { 6.0 } else { 9.0 })
+        .align_items(Alignment::Center)
+        .child(icon(key_icon, if narrow { 12.0 } else { 14.0 }, key_color));
+    let cells = Row::new()
         .id(format!("member-row-{id}"))
         .width(FILL)
         .flex(1.0)
         .align_items(Alignment::Center)
         .child(who)
-        .child(Row::new().width(ROLE_WIDTH).child(role))
-        .child(
-            Row::new()
-                .flex(JOINED_FLEX)
-                .child(text(TextRole::Detail, text_color, &row.joined)),
-        )
-        .child(Row::new().width(SEEN_WIDTH).child(text(
+        .child(Row::new().width(ROLE_WIDTH).child(role));
+    let cells = if narrow {
+        let seen = Column::new().width(SEEN_WIDTH).spacing(1.0).child(text(
             TextRole::Detail,
             text_color,
             &row.last_seen,
-        )));
-    if keys {
-        cells = cells.child(
-            Row::new()
-                .width(KEY_WIDTH)
-                .spacing(9.0)
-                .align_items(Alignment::Center)
-                .child(icon(key_icon, 14.0, key_color))
-                .child(text(TextRole::Detail, text_color, row.key.label())),
-        );
-    }
+        ));
+        cells.child(if keys {
+            seen.child(key.child(text(TextRole::Caption, tokens.text_muted, row.key.label())))
+        } else {
+            seen
+        })
+    } else {
+        let cells = cells
+            .child(Row::new().flex(JOINED_FLEX).child(text(
+                TextRole::Detail,
+                text_color,
+                &row.joined,
+            )))
+            .child(Row::new().width(SEEN_WIDTH).child(text(
+                TextRole::Detail,
+                text_color,
+                &row.last_seen,
+            )));
+        if keys {
+            cells.child(key.width(KEY_WIDTH).child(text(
+                TextRole::Detail,
+                text_color,
+                row.key.label(),
+            )))
+        } else {
+            cells
+        }
+    };
     Column::new()
         .width(FILL)
         .height(ROW)

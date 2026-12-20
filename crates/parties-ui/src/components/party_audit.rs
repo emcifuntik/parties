@@ -16,7 +16,11 @@ use super::{
 use crate::{
     commands::AdminCommand,
     model::{AuditActor, AuditEntry, AuditFilter, AuditLog, AuditPart, Avatar, Ban},
-    theme::{Animated, Surface, TextRole, Tokens, tokens::RADIUS_CHIP, typography::text},
+    theme::{
+        Animated, Surface, TextRole, Tokens,
+        tokens::RADIUS_CHIP,
+        typography::{fixed, text},
+    },
     view_model::ShellModel,
 };
 
@@ -27,6 +31,18 @@ const HEAD: f32 = 32.0;
 const ENTRY: f32 = 40.0;
 /// Height of a ban.
 const BAN: f32 = 44.0;
+/// Height of a ban of two lines, in a narrow window.
+const BAN_TWO_LINES: f32 = 52.0;
+
+/// The height of a ban in a window of this width.
+const fn ban_height(tokens: &Tokens) -> f32 {
+    if tokens.fit.narrow {
+        BAN_TWO_LINES
+    } else {
+        BAN
+    }
+}
+
 /// Side of the picture of who did something.
 const ACTOR: f32 = 22.0;
 /// Width of the column with the time of an entry.
@@ -102,12 +118,14 @@ fn entry_row(tokens: &Tokens, entry: &AuditEntry, index: usize) -> Column {
 /// "Audit log": the entries, newest first, and the filters by what they are
 /// about.
 pub(crate) fn audit_card(tokens: &Tokens, model: &ShellModel, audit: &AuditLog) -> Stack {
+    // The filters go under the title where they do not fit beside it.
     let mut head = Row::new()
         .width(FILL)
-        .height(HEAD)
+        .min_height(HEAD)
         .spacing(8.0)
+        .wrap()
         .align_items(Alignment::Center)
-        .child(text(TextRole::HeadingPage, tokens.text, "Audit log"))
+        .child(fixed(TextRole::HeadingPage, tokens.text, "Audit log"))
         .child(Spacer::new().flex(1.0));
     for filter in AuditFilter::ALL {
         head = head.child(
@@ -172,13 +190,14 @@ pub(crate) fn audit_card(tokens: &Tokens, model: &ShellModel, audit: &AuditLog) 
         );
     }
 
-    let (column, height) = log.finish();
+    let (column, _) = log.finish();
     glass(&tokens.panel_reading, column.padding(PADDING))
         .id("audit-card")
         .width(FILL)
-        .height(PADDING * 2.0 + height)
 }
 
+/// One ban. In a narrow window the row has two lines: the fingerprint
+/// stands under the name, and who banned under the reason.
 fn ban_row(tokens: &Tokens, model: &ShellModel, ban: &Ban, first: bool) -> Column {
     let (picture, name): (Element, &str) = match &ban.name {
         Some(name) => (
@@ -193,12 +212,31 @@ fn ban_row(tokens: &Tokens, model: &ShellModel, ban: &Ban, first: bool) -> Colum
     } else {
         Rect::new(FILL, 1.0).background(tokens.hairline).into()
     };
-    Column::new().width(FILL).height(BAN).child(rule).child(
-        Row::new()
-            .id(format!("ban-{}", ban.id))
-            .width(FILL)
-            .flex(1.0)
-            .align_items(Alignment::Center)
+    let cells = Row::new()
+        .id(format!("ban-{}", ban.id))
+        .width(FILL)
+        .flex(1.0)
+        .spacing(if tokens.fit.narrow { 12.0 } else { 0.0 })
+        .align_items(Alignment::Center);
+    let cells = if tokens.fit.narrow {
+        cells
+            .child(picture)
+            .child(
+                Column::new()
+                    .flex(1.0)
+                    .spacing(1.0)
+                    .child(text(TextRole::Label, tokens.text, name))
+                    .child(text(TextRole::Code, tokens.text_muted, &ban.fingerprint)),
+            )
+            .child(
+                Column::new()
+                    .flex(1.0)
+                    .spacing(1.0)
+                    .child(text(TextRole::Detail, tokens.text_body, &ban.reason))
+                    .child(text(TextRole::Caption, tokens.text_muted, &ban.by)),
+            )
+    } else {
+        cells
             .child(
                 Row::new()
                     .width(NAME_WIDTH)
@@ -222,7 +260,13 @@ fn ban_row(tokens: &Tokens, model: &ShellModel, ban: &Ban, first: bool) -> Colum
                 tokens.text_secondary,
                 &ban.by,
             )))
-            .child(
+    };
+    Column::new()
+        .width(FILL)
+        .height(ban_height(tokens))
+        .child(rule)
+        .child(
+            cells.child(
                 Row::new().width(UNBAN_WIDTH).justify(Justify::End).child(
                     surfaced!(
                         Row::new()
@@ -242,7 +286,7 @@ fn ban_row(tokens: &Tokens, model: &ShellModel, ban: &Ban, first: bool) -> Colum
                     .child(text(TextRole::Control, tokens.text, "Unban")),
                 ),
             ),
-    )
+        )
 }
 
 /// "Bans": the keys that may not join.
@@ -250,18 +294,21 @@ pub(crate) fn bans_card(tokens: &Tokens, model: &ShellModel, bans: &[Ban]) -> St
     let head = |title: &str| text(TextRole::Control, tokens.text_muted, title);
     let mut table = Tall::new()
         .push(
+            // The sentence goes under the title where the two do not
+            // fit a line.
             Row::new()
                 .width(FILL)
-                .height(20.0)
+                .min_height(20.0)
                 .spacing(10.0)
+                .wrap()
                 .align_items(Alignment::Center)
-                .child(text(TextRole::HeadingPage, tokens.text, "Bans"))
+                .child(fixed(TextRole::HeadingPage, tokens.text, "Bans"))
                 .child(
-                    text(TextRole::Detail, tokens.text_muted, &bans.len().to_string())
+                    fixed(TextRole::Detail, tokens.text_muted, &bans.len().to_string())
                         .id("bans-count"),
                 )
                 .child(Spacer::new().flex(1.0))
-                .child(text(
+                .child(fixed(
                     TextRole::Caption,
                     tokens.text_muted,
                     "A banned key cannot join, even with a valid join code.",
@@ -284,33 +331,38 @@ pub(crate) fn bans_card(tokens: &Tokens, model: &ShellModel, bans: &[Ban]) -> St
             BAN,
         );
     } else {
+        let headings = Row::new()
+            .width(FILL)
+            .height(16.0)
+            .align_items(Alignment::Center);
+        let headings = if tokens.fit.narrow {
+            headings
+                .spacing(12.0)
+                .child(Spacer::new().width(ACTOR))
+                .child(Row::new().flex(1.0).child(head("Name, fingerprint")))
+                .child(Row::new().flex(1.0).child(head("Reason, banned by")))
+        } else {
+            headings
+                .child(Row::new().width(NAME_WIDTH).child(head("Name")))
+                .child(
+                    Row::new()
+                        .width(FINGERPRINT_WIDTH)
+                        .child(head("Fingerprint")),
+                )
+                .child(Row::new().flex(1.0).child(head("Reason")))
+                .child(Row::new().width(BY_WIDTH).child(head("Banned by")))
+        };
         table = table
-            .push(
-                Row::new()
-                    .width(FILL)
-                    .height(16.0)
-                    .align_items(Alignment::Center)
-                    .child(Row::new().width(NAME_WIDTH).child(head("Name")))
-                    .child(
-                        Row::new()
-                            .width(FINGERPRINT_WIDTH)
-                            .child(head("Fingerprint")),
-                    )
-                    .child(Row::new().flex(1.0).child(head("Reason")))
-                    .child(Row::new().width(BY_WIDTH).child(head("Banned by")))
-                    .child(Spacer::new().width(UNBAN_WIDTH)),
-                16.0,
-            )
+            .push(headings.child(Spacer::new().width(UNBAN_WIDTH)), 16.0)
             .gap(9.0)
             .push(Rect::new(FILL, 1.0).background(tokens.hairline), 1.0);
         for (index, ban) in bans.iter().enumerate() {
-            table = table.push(ban_row(tokens, model, ban, index == 0), BAN);
+            table = table.push(ban_row(tokens, model, ban, index == 0), ban_height(tokens));
         }
     }
 
-    let (column, height) = table.finish();
+    let (column, _) = table.finish();
     glass(&tokens.panel_reading, column.padding(PADDING))
         .id("bans-card")
         .width(FILL)
-        .height(PADDING * 2.0 + height)
 }

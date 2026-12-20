@@ -109,6 +109,10 @@ const fn party_icon(icon: PartyIcon) -> Icon {
     }
 }
 
+/// The most the name of the party in view takes of the switcher: a longer
+/// one ends in an ellipsis there, and is whole in the left panel.
+const PARTY_NAME_MOST: f32 = 220.0;
+
 fn switcher_bar(tokens: &Tokens, model: &ShellModel, switcher: &Switcher) -> Row {
     let mut bar = surfaced!(
         Row::new()
@@ -261,7 +265,7 @@ fn party_item(tokens: &Tokens, party: &PartyTab, connected: bool, in_view: bool)
             .child(mark(15.0, icon_color))
             .child(in_view_only(
                 tokens,
-                text(TextRole::Label, tokens.text, &party.name),
+                text(TextRole::Label, tokens.text, &party.name).max_width(PARTY_NAME_MOST),
             ))
             .child(in_view_only(
                 tokens,

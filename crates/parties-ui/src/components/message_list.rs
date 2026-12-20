@@ -9,7 +9,7 @@ use std::collections::HashSet;
 
 use lurq::{
     app::events::{MouseButton, MouseEvent},
-    components::{Column, Image, Rect, Row, ScrollVertical, Spacer, Stack, TextOverflow},
+    components::{Column, Image, Rect, Row, ScrollVertical, Spacer, Stack},
     core::ElementRef,
     images::{ImageKey, ImageSource},
     layout::{
@@ -36,7 +36,7 @@ use crate::{
     theme::{
         Animated, Enter, TextRole, Tokens,
         tokens::{RADIUS_CHIP, RADIUS_CONTROL},
-        typography::{paragraph, text},
+        typography::{excerpt, fixed, paragraph, text},
     },
     view_model::ShellModel,
 };
@@ -184,7 +184,7 @@ fn system_line(tokens: &Tokens, line: &SystemLine) -> Row {
                 .child(icon(Icon::Ticket, 16.0, tokens.text_muted)),
         )
         .child(words)
-        .child(text(TextRole::Micro, tokens.text_muted, &line.time))
+        .child(fixed(TextRole::Micro, tokens.text_muted, &line.time))
 }
 
 /// The row at the top of a chat that has messages before its first.
@@ -236,10 +236,10 @@ fn message(
         .spacing(8.0)
         .align_items(Alignment::Center)
         .child(text(TextRole::BodyStrong, tokens.text, &entry.author))
-        .child(text(TextRole::Micro, tokens.text_muted, &entry.time));
+        .child(fixed(TextRole::Micro, tokens.text_muted, &entry.time));
     if entry.edited {
         heading = heading.child(
-            text(TextRole::Micro, tokens.text_muted, "edited")
+            fixed(TextRole::Micro, tokens.text_muted, "edited")
                 .id(format!("message-{}-edited", entry.id.0)),
         );
     }
@@ -410,11 +410,7 @@ fn reply_reference(tokens: &Tokens, reply: &ReplyReference) -> Row {
             tokens.text_secondary,
             &reply.author,
         ))
-        .child(
-            text(TextRole::Caption, tokens.text_muted, &reply.excerpt)
-                .text_overflow(TextOverflow::Elipsis)
-                .flex(1.0),
-        )
+        .child(excerpt(TextRole::Caption, tokens.text_muted, &reply.excerpt).flex(1.0))
 }
 
 /// A picture of a message: the picture in its frame, and under it what

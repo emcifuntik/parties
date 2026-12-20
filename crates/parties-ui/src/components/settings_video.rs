@@ -20,8 +20,9 @@ use super::{
     list_popup::opens_list,
     settings::card,
     settings_voice::{
-        caption, field_label, icon_text_button, labelled, radio_mark, slider, switch_row,
+        field_label, icon_text_button, labelled, note, radio_mark, slider, switch_row,
     },
+    split,
     surface::{FILL, surfaced},
 };
 use crate::{
@@ -151,7 +152,7 @@ fn camera_preview(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) ->
         return Stack::new()
             .id("video-preview")
             .class("on")
-            .flex(1.0)
+            .width(FILL)
             .height(PREVIEW_HEIGHT)
             .rounded(RADIUS_BLOCK)
             .clip()
@@ -192,7 +193,7 @@ fn camera_preview(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) ->
     let preview = surfaced!(
         Column::new()
             .id("video-preview")
-            .flex(1.0)
+            .width(FILL)
             .height(PREVIEW_HEIGHT)
             .align_items(Alignment::Center)
             .justify(Justify::Center),
@@ -218,7 +219,6 @@ fn camera_card(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) -> St
     let preview = camera_preview(tokens, model, video);
 
     let device = Column::new()
-        .flex(1.0)
         .child(labelled_field(
             tokens,
             "Camera",
@@ -270,7 +270,7 @@ fn camera_card(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) -> St
             ),
         ))
         .child(Spacer::new().height(FIELD_GAP))
-        .child(caption(
+        .child(note(
             tokens.text_muted,
             "Your camera is sent to the room only while it is on. Changes apply right away, even mid-call.",
         ));
@@ -282,11 +282,7 @@ fn camera_card(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) -> St
         None,
         None,
         PREVIEW_HEIGHT,
-        Row::new()
-            .width(FILL)
-            .spacing(COLUMN_GAP)
-            .child(preview)
-            .child(device),
+        split(tokens, COLUMN_GAP, [Column::new().child(preview), device]),
     )
 }
 
@@ -329,12 +325,11 @@ fn sharing_card(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) -> S
         codecs = codecs.child(codec_choice(tokens, model, codec, codec == video.codec));
     }
     let codec_and_encoder = Column::new()
-        .flex(1.0)
         .child(field_label(tokens, "Preferred codec"))
         .child(Spacer::new().height(LABEL_GAP))
         .child(codecs)
         .child(Spacer::new().height(HINT_GAP))
-        .child(caption(tokens.text_muted, video.codec.hint()))
+        .child(note(tokens.text_muted, video.codec.hint()))
         .child(Spacer::new().height(24.0))
         .child(labelled_field(
             tokens,
@@ -349,7 +344,7 @@ fn sharing_card(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) -> S
             ),
         ))
         .child(Spacer::new().height(HINT_GAP))
-        .child(caption(
+        .child(note(
             tokens.text_muted,
             "Detected on this PC. Falls back to software when busy.",
         ));
@@ -358,7 +353,6 @@ fn sharing_card(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) -> S
         .id("video-bitrate-value")
         .into();
     let format_and_rate = Column::new()
-        .flex(1.0)
         .child(
             Row::new()
                 .width(FILL)
@@ -412,15 +406,7 @@ fn sharing_card(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) -> S
             BITRATE_RANGE,
         ))
         .child(Spacer::new().height(10.0))
-        .child(
-            Row::new()
-                .height(16.0)
-                .align_items(Alignment::Center)
-                .child(
-                    text(TextRole::Caption, tokens.text_muted, &bitrate_hint(video))
-                        .id("video-bitrate-hint"),
-                ),
-        )
+        .child(note(tokens.text_muted, &bitrate_hint(video)).id("video-bitrate-hint"))
         .child(Spacer::new().height(24.0))
         .child(switch_row(
             tokens,
@@ -441,10 +427,6 @@ fn sharing_card(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) -> S
         None,
         None,
         SHARING_BODY,
-        Row::new()
-            .width(FILL)
-            .spacing(COLUMN_GAP)
-            .child(codec_and_encoder)
-            .child(format_and_rate),
+        split(tokens, COLUMN_GAP, [codec_and_encoder, format_and_rate]),
     )
 }

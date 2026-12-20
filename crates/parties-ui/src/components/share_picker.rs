@@ -31,9 +31,19 @@ use crate::{
     view_model::ShellModel,
 };
 
-/// The dialog. Its grid always has room for two rows of three sources,
-/// and scrolls when there are more.
-pub(crate) const SIZE: (f32, f32) = (720.0, 660.0);
+/// The dialog as it is drawn. Its grid then has room for two rows of
+/// three sources, and scrolls when there are more.
+const SIZE: (f32, f32) = (720.0, 660.0);
+/// The least the grid shows of its sources: most of one row.
+const GRID_LEAST: f32 = 128.0;
+
+/// The size of the dialog in a window that has `room` for its height: as
+/// drawn, or as high as the window lets it be, down to a grid of
+/// [`GRID_LEAST`].
+pub(crate) fn size(room: f32) -> (f32, f32) {
+    let least = SIZE.1 - (TILE.1 * 2.0 + GAP) + GRID_LEAST;
+    (SIZE.0, SIZE.1.min(room.max(least)))
+}
 const PADDING: f32 = 24.0;
 const GAP: f32 = 12.0;
 /// A source: its picture, its name and what it shows.
@@ -224,27 +234,34 @@ fn tile(tokens: &Tokens, model: &ShellModel, source: &ShareSource, chosen: bool)
         .id(format!("share-source-{}", source.id))
         .size(TILE.0, TILE.1)
         .child(card);
+    // The mark of the choice, in the corner of the picture: there in both
+    // states, so that it fades in and out with the choice.
+    tile = tile.child(
+        Row::new()
+            .absolute(TILE.0 - 34.0, 12.0, 22.0, 22.0)
+            .align_items(Alignment::Center)
+            .justify(Justify::Center)
+            .rounded(11.0)
+            .background(tokens.accent)
+            .opacity(if chosen { 1.0 } else { 0.0 })
+            .follows_state()
+            .pointer_events_none()
+            .child(icon(Icon::Check, 12.0, tokens.on_accent)),
+    );
     if chosen {
-        // The mark of the choice, in the corner of the picture.
-        tile = tile.class("current").child(
-            Row::new()
-                .absolute(TILE.0 - 34.0, 12.0, 22.0, 22.0)
-                .align_items(Alignment::Center)
-                .justify(Justify::Center)
-                .rounded(11.0)
-                .background(tokens.accent)
-                .pointer_events_none()
-                .child(icon(Icon::Check, 12.0, tokens.on_accent)),
-        );
+        tile = tile.class("current");
     }
     tile
 }
 
 /// Rows of three sources, two in view; what is missing leaves its place
-/// empty. Every source is listed: past six the grid scrolls.
-fn grid(tokens: &Tokens, model: &ShellModel, picker: &SharePicker) -> Column {
+/// empty. Every source is listed: past six the grid scrolls, and so it
+/// does where a low window leaves it less than its two rows (`height`
+/// is what the dialog has, [`size`]).
+fn grid(tokens: &Tokens, model: &ShellModel, picker: &SharePicker, dialog: f32) -> Column {
     let listed = picker.listed();
-    let height = TILE.1 * 2.0 + GAP;
+    let two_rows = TILE.1 * 2.0 + GAP;
+    let height = two_rows - (SIZE.1 - dialog).max(0.0);
     let grid = Column::new().id("share-grid").width(FILL).height(height);
     if listed.is_empty() {
         return grid.child(
@@ -274,7 +291,7 @@ fn grid(tokens: &Tokens, model: &ShellModel, picker: &SharePicker) -> Column {
         }
         rows = rows.child(line);
     }
-    if listed.len() > GRID {
+    if listed.len() > GRID || (height < two_rows && listed.len() > PER_ROW) {
         grid.child(
             ScrollVertical::new(rows)
                 .id("share-grid-scroll")
@@ -339,8 +356,13 @@ pub(crate) fn still_line(room: &str) -> String {
     format!("Members who can join {room} see a still of it until they open it.")
 }
 
-/// What the dialog holds.
-pub(crate) fn content(tokens: &Tokens, model: &ShellModel, picker: &SharePicker) -> Column {
+/// What the dialog holds, in a dialog `height` high ([`size`]).
+pub(crate) fn content(
+    tokens: &Tokens,
+    model: &ShellModel,
+    picker: &SharePicker,
+    height: f32,
+) -> Column {
     let closed = |id: &'static str, glyph: Option<Icon>, value: &str| {
         list_field(tokens, id, glyph, value)
             .width(FILL)
@@ -435,7 +457,7 @@ pub(crate) fn content(tokens: &Tokens, model: &ShellModel, picker: &SharePicker)
                 ),
         )
         .child(Spacer::new().height(16.0))
-        .child(grid(tokens, model, picker))
+        .child(grid(tokens, model, picker, height))
         .child(Spacer::new().height(16.0))
         .child(
             Row::new()

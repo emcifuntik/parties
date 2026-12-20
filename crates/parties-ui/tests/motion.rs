@@ -13,9 +13,10 @@ mod common;
 use common::Harness;
 use lurq::layout::quad::{Quad, QuadContent};
 use parties_ui::{
-    Command,
+    Command, Shell, ShellModel,
     fixtures::{self, Pictures},
-    model::{PartySettingsPage, SettingsPage, ShellState},
+    model::{AppSwitch, PartySettingsPage, SettingsPage, ShellState, UserId},
+    theme, window,
 };
 
 /// Somewhere inside every motion of the interface, in milliseconds.
@@ -353,4 +354,214 @@ fn a_window_at_rest_runs_nothing() {
             "{name} is drawn again and again"
         );
     }
+}
+
+/// How many times the text that contains `needle` is drawn.
+fn times(shell: &mut Harness, needle: &str) -> usize {
+    drawn(shell, needle).len()
+}
+
+/// The colour the first text `needle` is drawn in (the panels are drawn
+/// from the left), as its red, green and blue.
+fn colour(shell: &mut Harness, needle: &str) -> (u8, u8, u8) {
+    let found: Vec<(u8, u8, u8)> = shell
+        .quads()
+        .iter()
+        .filter_map(|quad| match &quad.content {
+            QuadContent::Text { text, style, .. } if text == needle => {
+                Some((style.color.r(), style.color.g(), style.color.b()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(!found.is_empty(), "{needle:?} is drawn");
+    found[0]
+}
+
+#[test]
+fn a_permission_switch_slides_also_when_its_row_gains_a_mark() {
+    // The row of a permission that differs from what is saved shows
+    // "Changed" before its switch: the switch is the same element with
+    // the mark and without it, and slides.
+    const ROW: &str = "role-perm-connect";
+    let roles = || fixtures::glass_party_settings(&Pictures::none(), PartySettingsPage::Roles);
+    let mut still = Harness::with(roles());
+    let before = knob(&mut still, ROW);
+    still.click(ROW);
+    let after = knob(&mut still, ROW);
+    assert!((after - before).abs() > 10.0, "the knob crosses the track");
+
+    let mut moving = Harness::moving(roles());
+    moving.click(ROW);
+    assert_eq!(knob(&mut moving, ROW), before, "it starts where it was");
+    moving.advance(INSIDE);
+    let inside = knob(&mut moving, ROW);
+    assert!(
+        between(inside, before, after),
+        "{inside} between {before} and {after}"
+    );
+    moving.settle();
+    assert_eq!(knob(&mut moving, ROW), after);
+    assert!(!moving.tree.has_active_timeline());
+}
+
+#[test]
+fn the_middle_panel_keeps_what_leaves_while_the_room_comes_in() {
+    const CHAT: &str = "Welcome, Nadia";
+    const ROOM: &str = "Listening";
+    let mut moving = Harness::moving(fixtures::glass_shell(&Pictures::none()));
+    assert_eq!((times(&mut moving, CHAT), times(&mut moving, ROOM)), (1, 0));
+    let panel = moving.bounds("chat-panel");
+    moving.model.dispatch(Command::ShowRoom);
+    moving.pass();
+    // The panel is the room's with the command; the chat is still drawn
+    // on its way out, under the room on its way in.
+    assert_eq!(moving.bounds("room-panel"), panel);
+    moving.advance(INSIDE);
+    assert_eq!((times(&mut moving, CHAT), times(&mut moving, ROOM)), (1, 1));
+    assert!(moving.tree.has_active_timeline());
+    moving.settle();
+    assert_eq!((times(&mut moving, CHAT), times(&mut moving, ROOM)), (0, 1));
+    assert!(!moving.tree.has_active_timeline());
+}
+
+#[test]
+fn a_step_of_the_first_run_comes_in_over_the_one_before_it() {
+    const FIRST: &str = "Your identity is a key";
+    const RESTORE: &str = "Restore your identity";
+    let mut still = Harness::with(fixtures::glass_welcome(&Pictures::none()));
+    still.click("create-restore");
+    let heading = place(&mut still, RESTORE);
+
+    let mut moving = Harness::moving(fixtures::glass_welcome(&Pictures::none()));
+    moving.click("create-restore");
+    moving.advance(INSIDE);
+    assert_eq!(times(&mut moving, FIRST), 1, "the first step is leaving");
+    let rising = place(&mut moving, RESTORE);
+    assert!(rising.1 > heading.1, "it rises into place: {rising:?}");
+    moving.settle();
+    assert_eq!(times(&mut moving, FIRST), 0);
+    assert_eq!(place(&mut moving, RESTORE), heading);
+    assert!(!moving.tree.has_active_timeline());
+}
+
+#[test]
+fn the_overlay_comes_in_and_leaves_with_a_movement() {
+    const TITLE: &str = "diagnostics-overlay-title";
+    let mut moving = Harness::moving(fixtures::glass_overlay(&Pictures::none()));
+    let rest = moving.bounds(TITLE);
+    let close = Command::SetAppSwitch(AppSwitch::DiagnosticsOverlay, false);
+    moving.model.dispatch(close);
+    moving.pass();
+    moving.advance(INSIDE);
+    // Closed with the command, and drawn while it leaves.
+    assert!(moving.tree.has_active_timeline());
+    assert_eq!(times(&mut moving, "Diagnostics"), 1);
+    moving.settle();
+    assert_eq!(times(&mut moving, "Diagnostics"), 0);
+    assert!(!moving.tree.has_active_timeline());
+
+    let open = Command::SetAppSwitch(AppSwitch::DiagnosticsOverlay, true);
+    moving.model.dispatch(open);
+    moving.pass();
+    moving.advance(INSIDE);
+    assert!(moving.tree.has_active_timeline());
+    moving.settle();
+    assert_eq!(moving.bounds(TITLE), rest);
+    assert!(!moving.tree.has_active_timeline());
+}
+
+/// A time at which a row that leaves a list is giving its place back.
+const ROW_CLOSING: u64 = 240;
+
+#[test]
+fn a_member_who_leaves_a_room_gives_the_place_back_in_steps() {
+    // Under the room in the channel list: the rows below move up as the
+    // row fades, and end where a window without motion has them.
+    const ROOM: &str = "room-2";
+    let gone = |mut state: ShellState| {
+        let room = &mut state.voice_rooms[0];
+        room.members.retain(|member| member.user != UserId(2));
+        state
+    };
+    let start = fixtures::glass_room(&Pictures::none());
+    let mut still = Harness::with(start.clone());
+    let before = still.bounds(ROOM).1;
+    still.model.apply(gone(start.clone()));
+    still.pass();
+    let after = still.bounds(ROOM).1;
+    assert!(before - after > 20.0, "a row less: {before} to {after}");
+
+    let mut moving = Harness::moving(start.clone());
+    assert_eq!(moving.bounds(ROOM).1, before);
+    moving.model.apply(gone(start));
+    moving.pass();
+    // The row fades in its place first: nothing under it has moved yet.
+    moving.advance(INSIDE);
+    assert_eq!(moving.bounds(ROOM).1, before);
+    moving.advance(ROW_CLOSING - INSIDE);
+    let inside = moving.bounds(ROOM).1;
+    assert!(
+        between(inside, before, after),
+        "{inside} between {before} and {after}"
+    );
+    moving.settle();
+    assert_eq!(moving.bounds(ROOM).1, after);
+    assert!(!moving.tree.has_active_timeline());
+}
+
+#[test]
+fn a_text_blends_to_the_colour_of_its_new_state() {
+    // The channel that stops being the current one: its name goes from
+    // the colour of what is chosen to the colour of the rest.
+    const NAME: &str = "clips-and-links";
+    let mut still = Harness::with(fixtures::glass_shell(&Pictures::none()));
+    let chosen = colour(&mut still, NAME);
+
+    let mut moving = Harness::moving(fixtures::glass_shell(&Pictures::none()));
+    assert_eq!(colour(&mut moving, NAME), chosen);
+    moving.click("channel-3");
+    moving.advance(INSIDE);
+    let inside = colour(&mut moving, NAME);
+    moving.settle();
+    let rest = colour(&mut moving, NAME);
+    assert!(rest.0 < chosen.0, "dimmer at rest: {chosen:?} to {rest:?}");
+    assert!(
+        inside.0 < chosen.0 && inside.0 > rest.0,
+        "{inside:?} between {chosen:?} and {rest:?}"
+    );
+    assert!(!moving.tree.has_active_timeline());
+}
+
+#[test]
+fn a_window_opens_complete() {
+    // What the window does before it is shown (`window::open_complete`):
+    // after it nothing is on its way in, and everything is where a window
+    // at rest has it.
+    const HOME: &str = "Your parties";
+    let mut still = Harness::with(fixtures::glass_home(&Pictures::none()));
+    let heading = place(&mut still, HOME);
+
+    let mut app = lurq::app::App::new();
+    theme::install(&mut app);
+    app.theme().set_reduced_motion(Some(false));
+    let mut tree = window::tree();
+    let model = ShellModel::new(fixtures::glass_home(&Pictures::none()));
+    tree.mount_root::<Shell>(&mut app, model);
+    window::open_complete(&mut tree, &mut app, None);
+    // The first frame the window draws, at the wall clock.
+    tree.pass_headless(&mut app);
+    assert!(!tree.has_active_timeline(), "nothing is on its way in");
+    let layout = tree.last_layout().expect("a pass was made");
+    let found: Vec<(f32, f32, f32)> = tree
+        .resolve_quads(layout)
+        .iter()
+        .filter_map(|quad| match &quad.content {
+            QuadContent::Text { text, .. } if text.contains(HOME) => {
+                Some((quad.x, quad.y, quad.opacity))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(found, vec![(heading.0, heading.1, 1.0)]);
 }

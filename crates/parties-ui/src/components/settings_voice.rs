@@ -18,7 +18,7 @@
 //! touched by it.
 
 use lurq::{
-    components::{Column, Rect, Row, Slider, Spacer, Stack},
+    components::{Column, Rect, Row, Slider, Spacer, Stack, Text},
     core::Signal,
     layout::{Alignment, layout_kind::Justify},
     node::{CursorIcon, Element, color::Color},
@@ -28,12 +28,17 @@ use super::{
     icon::{Icon, icon},
     list_popup::opens_list,
     settings::{card, switch},
+    split,
     surface::{FILL, surfaced},
 };
 use crate::{
     commands::Command,
     model::{InputMode, ListField, VoiceSettings},
-    theme::{Animated, Surface, TextRole, Tokens, tokens::RADIUS_CONTROL, typography::text},
+    theme::{
+        Animated, Surface, TextRole, Tokens,
+        tokens::RADIUS_CONTROL,
+        typography::{paragraph, text},
+    },
     view_model::ShellModel,
 };
 
@@ -293,6 +298,7 @@ fn mode_card(tokens: &Tokens, model: &ShellModel, mode: InputMode, current: bool
     .child(mark)
     .child(
         Column::new()
+            .flex(1.0)
             .spacing(3.0)
             .child(text(TextRole::Label, tokens.text, mode.label()))
             .child(text(TextRole::Caption, tokens.text_muted, mode.hint())),
@@ -309,10 +315,13 @@ pub(crate) fn switch_row(
     on: bool,
     command: Command,
 ) -> Row {
+    // What the setting does is a sentence: it wraps where the row is
+    // narrow, and the row is as high as it then needs.
     let row = Row::new()
         .id(id)
         .width(FILL)
-        .height(SWITCH_ROW)
+        .min_height(SWITCH_ROW)
+        .spacing(16.0)
         .align_items(Alignment::Center)
         .cursor(CursorIcon::Pointer)
         .pressable()
@@ -322,7 +331,7 @@ pub(crate) fn switch_row(
                 .flex(1.0)
                 .spacing(3.0)
                 .child(text(TextRole::Label, tokens.text, title))
-                .child(text(TextRole::Caption, tokens.text_muted, hint)),
+                .child(paragraph(TextRole::Caption, tokens.text_muted, hint).width(FILL)),
         )
         .child(switch(tokens, on));
     if on { row.class("on") } else { row }
@@ -336,6 +345,15 @@ fn divider(tokens: &Tokens) -> Column {
         .child(Spacer::new().height(20.0))
 }
 
+/// A sentence under a control, in the role of a caption: it takes the
+/// width of what it is under and wraps in it.
+pub(crate) fn note(color: Color, content: &str) -> Text {
+    paragraph(TextRole::Caption, color, content)
+        .width(FILL)
+        .min_height(LABEL)
+}
+
+/// A few words in the role of a caption, on one line.
 pub(crate) fn caption(color: Color, content: &str) -> Row {
     Row::new()
         .height(LABEL)
@@ -412,7 +430,7 @@ fn input_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> Sta
             (VoiceSettings::METER_FLOOR_DB, 0),
         ))
         .child(Spacer::new().height(10.0))
-        .child(caption(
+        .child(note(
             tokens.text_muted,
             "Anything quieter than this is not sent.",
         ));
@@ -422,7 +440,6 @@ fn input_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> Sta
         (level, gate)
     };
     let device_and_level = Column::new()
-        .flex(1.0)
         .child(field_label(tokens, "Input device"))
         .child(Spacer::new().height(LABEL_GAP))
         .child(device)
@@ -436,7 +453,6 @@ fn input_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> Sta
         modes = modes.child(mode_card(tokens, model, mode, mode == voice.input_mode));
     }
     let mode_and_cleanup = Column::new()
-        .flex(1.0)
         .child(field_label(tokens, "Input mode"))
         .child(Spacer::new().height(LABEL_GAP))
         .child(modes)
@@ -500,11 +516,7 @@ fn input_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> Sta
         None,
         Some(test.into()),
         INPUT_BODY,
-        Row::new()
-            .width(FILL)
-            .spacing(COLUMN_GAP)
-            .child(device_and_level)
-            .child(mode_and_cleanup),
+        split(tokens, COLUMN_GAP, [device_and_level, mode_and_cleanup]),
     )
 }
 
@@ -533,12 +545,11 @@ fn output_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> St
             .into(),
         ),
         OUTPUT_BODY,
-        Row::new()
-            .width(FILL)
-            .spacing(COLUMN_GAP)
-            .child(
+        split(
+            tokens,
+            COLUMN_GAP,
+            [
                 Column::new()
-                    .flex(1.0)
                     .child(field_label(tokens, "Output device"))
                     .child(Spacer::new().height(LABEL_GAP))
                     .child(opens_list(
@@ -551,10 +562,7 @@ fn output_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> St
                             &voice.output_device,
                         ),
                     )),
-            )
-            .child(
                 Column::new()
-                    .flex(1.0)
                     .child(labelled(tokens, "Output volume", volume))
                     // The slider is level with the middle of the device field.
                     .child(Spacer::new().height(LABEL_GAP + (FIELD - SLIDER) / 2.0))
@@ -564,6 +572,7 @@ fn output_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> St
                         model.output_volume_signal(),
                         (0, 100),
                     )),
-            ),
+            ],
+        ),
     )
 }

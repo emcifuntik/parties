@@ -4,7 +4,7 @@ use std::sync::{Mutex, PoisonError};
 
 use lurq::{
     app::{component::Component, ctx::Ctx},
-    components::{Column, Placement, Popup, Rect, Row, Stack, TextOverflow},
+    components::{Column, Placement, Popup, Rect, Row, Stack},
     core::ElementRef,
     layout::{Alignment, layout_kind::ScrollState},
     node::{Element, border::Border, padding::Padding},
@@ -35,6 +35,8 @@ const HEADER: f32 = 52.0;
 const EMOJI_LIFT: f32 = 16.0;
 /// Side of a header action button.
 const ACTION: f32 = 32.0;
+/// The least width the topic of a channel is shown at: narrower, it goes.
+const TOPIC_LEAST: f32 = 160.0;
 
 pub(crate) struct ChatPanel {
     scroll: ScrollState,
@@ -181,13 +183,19 @@ fn header(tokens: &Tokens, model: &ShellModel, chat: &Chat, members_open: bool) 
         .spacing(10.0)
         .align_items(Alignment::Center)
         .border_bottom(Border::inside(1.0, tokens.hairline))
-        .child(icon(Icon::Hash, 18.0, tokens.text_muted))
-        .child(text(TextRole::HeadingPage, tokens.text, &chat.name).id("chat-title"))
-        .child(Rect::new(1.0, 16.0).background(tokens.divider))
+        // What names the channel takes what the buttons leave, and gives
+        // way inside its own row: the buttons stand at the right edge
+        // whatever went. (A row that had to give way has nothing left to
+        // grow: a space between the name and the buttons would not open
+        // again once the topic was gone.)
         .child(
-            text(TextRole::Detail, tokens.text_muted, &chat.topic)
-                .text_overflow(TextOverflow::Elipsis)
-                .flex(1.0),
+            Row::new()
+                .flex(1.0)
+                .spacing(10.0)
+                .align_items(Alignment::Center)
+                .child(icon(Icon::Hash, 18.0, tokens.text_muted))
+                .child(text(TextRole::HeadingPage, tokens.text, &chat.name).id("chat-title"))
+                .child(header_topic(tokens, "chat-topic", &chat.topic)),
         )
         .child(
             Row::new()
@@ -217,6 +225,21 @@ fn header(tokens: &Tokens, model: &ShellModel, chat: &Chat, members_open: bool) 
                         .on_click(model.command(Command::ToggleMembersPanel)),
                 ),
         )
+}
+
+/// The topic in the header of a channel or a room, behind the line that
+/// parts it from the name. It gives way before the name does, and ends in
+/// an ellipsis; where the header has room for a few words of it at most,
+/// it goes with its line: a topic nobody can read says nothing.
+pub(crate) fn header_topic(tokens: &Tokens, id: &str, topic: &str) -> Row {
+    Row::new()
+        .spacing(10.0)
+        .align_items(Alignment::Center)
+        .flex_shrink(1.0)
+        .shrink_order(-1)
+        .shrink_drop_below(TOPIC_LEAST)
+        .child(Rect::new(1.0, 16.0).background(tokens.divider))
+        .child(text(TextRole::Detail, tokens.text_muted, topic).id(id))
 }
 
 /// A header button that opens a list: lit while its list is open.

@@ -22,6 +22,7 @@ use super::{
     party_audit, party_channels, party_codes, party_members, party_roles,
     settings::card,
     settings_voice::{caption, field_label},
+    split,
     surface::{FILL, glass, scrollbar, surfaced},
     swapped, tokens,
     voice_block::VoiceBlock,
@@ -34,7 +35,7 @@ use crate::{
     },
     theme::{
         Animated, Enter, Exit, Surface, TextRole, Tokens,
-        metrics::{PANEL_GAP, PANEL_PADDING, SIDE_PANEL_WIDTH},
+        metrics::{PAGE_MOST, PANEL_GAP, PANEL_PADDING, SIDE_PANEL_WIDTH},
         tokens::RADIUS_CONTROL,
         typography::{paragraph, text, text_area, text_input},
     },
@@ -249,6 +250,7 @@ impl Component for PartySettings {
         let mut content = Column::new()
             .id("party-settings-page")
             .width(FILL)
+            .max_width(PAGE_MOST)
             .padding_custom(Padding::new().right(PANEL_GAP).bottom(PANEL_GAP))
             .spacing(PANEL_GAP)
             // The shadow of the last card reaches past the end of the column.
@@ -265,28 +267,24 @@ impl Component for PartySettings {
                 content = content.child(refused(&tokens, page));
             }
             PartySettingsPage::Overview => {
-                content = content.child(stat_tiles(&tokens, &admin.stats)).child(
-                    Row::new()
-                        .width(FILL)
-                        .spacing(PANEL_GAP)
-                        .overflow_visible()
-                        .child(
+                content = content
+                    .child(stat_tiles(&tokens, &admin.stats))
+                    .child(split(
+                        &tokens,
+                        PANEL_GAP,
+                        [
                             Column::new()
-                                .flex(1.0)
                                 .overflow_visible()
                                 .child(profile_card(&tokens, &model, &admin)),
-                        )
-                        .child(
                             Column::new()
-                                .flex(1.0)
                                 .overflow_visible()
                                 .child(access_card(&tokens, &model, &admin)),
-                        ),
-                );
+                        ],
+                    ));
             }
             PartySettingsPage::Roles => {
                 content = content.child(party_roles::page(&tokens, &model, &admin.roles));
-                bar = party_roles::unsaved_bar(&tokens, &model, &admin.roles);
+                bar = Some(party_roles::save_bar(&tokens, &model, &admin.roles));
             }
             PartySettingsPage::Members => {
                 content = content.child(party_members::page(
@@ -330,7 +328,7 @@ impl Component for PartySettings {
 
         // The page scrolls; a bar under it stays in view.
         // A page comes in over the one before it, which fades out; the
-        // bar fades as it comes and goes.
+        // bar of a page fades as it comes and goes with the page.
         let mut page_column = Column::new().flex(1.0).height(FILL).keeps_leaving().child(
             Stack::new().width(FILL).flex(1.0).child(swapped(
                 tokens.motion,
@@ -349,6 +347,7 @@ impl Component for PartySettings {
                     .entering(tokens.motion, Enter::Fade)
                     .leaving(tokens.motion, Exit::Fade)
                     .width(FILL)
+                    .max_width(PAGE_MOST)
                     .padding_custom(
                         Padding::new()
                             .top(PANEL_GAP)
@@ -517,7 +516,7 @@ fn page_header(tokens: &Tokens, page: PartySettingsPage) -> Column {
         .padding_custom(Padding::new().top(22.0).bottom(21.0).left(10.0))
         .spacing(3.0)
         .child(text(TextRole::HeadingLarge, tokens.text, page.title()).id("party-settings-title"))
-        .child(text(TextRole::Body, tokens.text_secondary, page.summary()))
+        .child(paragraph(TextRole::Body, tokens.text_secondary, page.summary()).width(FILL))
 }
 
 // --- Overview ---
@@ -561,8 +560,9 @@ fn stat_tile(
     .height(STAT_TILE)
 }
 
-/// The four tiles at the top of Overview.
-fn stat_tiles(tokens: &Tokens, stats: &PartyStats) -> Row {
+/// The four tiles at the top of Overview: in one row, or two to a row
+/// where the window is narrow.
+fn stat_tiles(tokens: &Tokens, stats: &PartyStats) -> Column {
     let line = |content: String| -> Element {
         text(TextRole::Caption, tokens.text_muted, &content).into()
     };
@@ -595,27 +595,24 @@ fn stat_tiles(tokens: &Tokens, stats: &PartyStats) -> Row {
                 ),
         )
         .into();
-    Row::new()
-        .width(FILL)
-        .spacing(PANEL_GAP)
-        .overflow_visible()
-        .child(stat_tile(
+    let tiles = [
+        stat_tile(
             tokens,
             "party-stat-members",
             glyph(Icon::Members),
             "Members",
             &stats.members.to_string(),
             line(format!("{} joined this month", stats.joined_this_month)),
-        ))
-        .child(stat_tile(
+        ),
+        stat_tile(
             tokens,
             "party-stat-online",
             Rect::new(8.0, 8.0).rounded(4.0).background(tokens.online),
             "Online",
             &stats.online.to_string(),
             line(format!("{} in voice right now", stats.in_voice)),
-        ))
-        .child(stat_tile(
+        ),
+        stat_tile(
             tokens,
             "party-stat-rooms",
             glyph(Icon::Speaker),
@@ -625,15 +622,30 @@ fn stat_tiles(tokens: &Tokens, stats: &PartyStats) -> Row {
                 "{} in use \u{b7} {} text channels",
                 stats.voice_rooms_in_use, stats.text_channels
             )),
-        ))
-        .child(stat_tile(
+        ),
+        stat_tile(
             tokens,
             "party-stat-storage",
             glyph(Icon::Storage),
             "Storage",
             &stats.storage_used,
             storage,
-        ))
+        ),
+    ];
+    let per_row = if tokens.fit.narrow { 2 } else { 4 };
+    let mut rows = Column::new()
+        .width(FILL)
+        .spacing(PANEL_GAP)
+        .overflow_visible();
+    let mut tiles = tiles.into_iter().peekable();
+    while tiles.peek().is_some() {
+        let mut row = Row::new().width(FILL).spacing(PANEL_GAP).overflow_visible();
+        for tile in tiles.by_ref().take(per_row) {
+            row = row.child(tile);
+        }
+        rows = rows.child(row);
+    }
+    rows
 }
 
 /// "Profile": the party's picture, name and description.
@@ -675,7 +687,7 @@ fn profile_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Stac
     };
     let mut picture = Row::new()
         .width(FILL)
-        .height(PICTURE)
+        .min_height(PICTURE)
         .spacing(16.0)
         .align_items(Alignment::Center)
         .child(
@@ -816,9 +828,11 @@ pub(crate) fn setting(
     control: impl Into<Element>,
     height: f32,
 ) -> Row {
+    // The line about the setting is a sentence: it wraps where the card
+    // is narrow, and the setting is as high as it then needs.
     Row::new()
         .width(FILL)
-        .height(height)
+        .min_height(height)
         .spacing(12.0)
         .align_items(Alignment::Center)
         .child(
@@ -826,7 +840,7 @@ pub(crate) fn setting(
                 .flex(1.0)
                 .spacing(3.0)
                 .child(text(TextRole::Label, tokens.text, title))
-                .child(text(TextRole::Caption, tokens.text_muted, hint)),
+                .child(paragraph(TextRole::Caption, tokens.text_muted, hint).width(FILL)),
         )
         .child(control)
 }

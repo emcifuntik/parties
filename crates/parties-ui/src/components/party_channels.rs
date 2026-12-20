@@ -10,13 +10,14 @@ use lurq::{
 
 use super::{
     avatar::{AvatarLook, avatar},
-    enter_does,
+    beside, enter_does,
     icon::{Icon, icon},
     icon_button,
     list_popup::opens_list,
     party_roles::{COLUMN_GAP, column_height, permission_line, section_head},
     party_settings::{Tall, list_field, role_color},
     settings_voice::field_label,
+    split,
     surface::{FILL, glass, surfaced},
 };
 use crate::{
@@ -34,7 +35,7 @@ use crate::{
         metrics::PANEL_GAP,
         motion,
         tokens::RADIUS_CHIP,
-        typography::{paragraph, text, text_input},
+        typography::{fixed, paragraph, text, text_input},
     },
     view_model::ShellModel,
 };
@@ -61,20 +62,18 @@ pub(crate) fn page(
     admin: &PartyAdmin,
     rooms: &[VoiceRoom],
     channels: &[TextChannel],
-) -> Row {
-    Row::new()
-        .width(FILL)
-        .spacing(PANEL_GAP)
-        .overflow_visible()
-        .child(list_card(tokens, model, &admin.channels, rooms, channels))
-        .child(
-            Column::new()
-                .flex(1.0)
-                .spacing(PANEL_GAP)
-                .overflow_visible()
-                .child(editor_card(tokens, model, &admin.channels))
-                .child(overrides_card(tokens, model, admin)),
-        )
+) -> Element {
+    beside(
+        tokens,
+        PANEL_GAP,
+        list_card(tokens, model, &admin.channels, rooms, channels),
+        Column::new()
+            .spacing(PANEL_GAP)
+            .overflow_visible()
+            .child(editor_card(tokens, model, &admin.channels))
+            .child(overrides_card(tokens, model, admin)),
+        true,
+    )
 }
 
 // --- The list ---
@@ -225,7 +224,7 @@ fn list_card(
         .push(
             Row::new()
                 .width(FILL)
-                .height(32.0)
+                .min_height(32.0)
                 .padding_horizontal(TEXT_INSET - ROW_INSET)
                 .child(
                     paragraph(
@@ -238,7 +237,7 @@ fn list_card(
             32.0,
         );
 
-    let (column, height) = list.finish();
+    let (column, _) = list.finish();
     glass(
         &tokens.panel_reading,
         column.padding_custom(
@@ -251,7 +250,6 @@ fn list_card(
     )
     .id("admin-channels")
     .width(LIST_WIDTH)
-    .height(TEXT_INSET * 2.0 + height)
 }
 
 // --- The channel ---
@@ -386,6 +384,7 @@ fn editor_card(tokens: &Tokens, model: &ShellModel, settings: &ChannelSettings) 
         &tokens.panel_reading,
         Column::new()
             .width(FILL)
+            .min_height(EDITOR)
             .padding_custom(
                 Padding::new()
                     .top(24.0)
@@ -399,7 +398,6 @@ fn editor_card(tokens: &Tokens, model: &ShellModel, settings: &ChannelSettings) 
     )
     .id("admin-channel-editor")
     .width(FILL)
-    .height(EDITOR)
 }
 
 // --- The overrides ---
@@ -469,7 +467,7 @@ fn override_column(
     entry_of: &ChannelOverride,
     sections: &[PermissionSection],
 ) -> (Column, f32) {
-    let mut column = Column::new().flex(1.0);
+    let mut column = Column::new();
     let (mut heads, mut rows) = (0, 0);
     for section in sections {
         let entries: Vec<&PermissionCopy> = section
@@ -576,14 +574,16 @@ fn effective_line(tokens: &Tokens, model: &ShellModel, check: &EffectiveCheck) -
         Row::new()
             .id("override-effective")
             .width(FILL)
-            .height(EFFECTIVE)
+            .min_height(EFFECTIVE)
             .padding_horizontal(14.0)
+            .padding_vertical(9.0)
             .spacing(10.0)
+            .wrap()
             .align_items(Alignment::Center),
         tokens.card
     )
     .child(icon(Icon::Effective, 15.0, tokens.text_secondary))
-    .child(text(TextRole::Label, tokens.text, "Effective for"))
+    .child(fixed(TextRole::Label, tokens.text, "Effective for"))
     .child(
         surfaced!(
             Row::new()
@@ -605,7 +605,7 @@ fn effective_line(tokens: &Tokens, model: &ShellModel, check: &EffectiveCheck) -
         .child(icon(Icon::CaretDown, 11.0, tokens.text_muted)),
     )
     .child(Rect::new(1.0, 18.0).background(tokens.hairline))
-    .child(text(TextRole::LabelStrong, tokens.text, &check.permission))
+    .child(fixed(TextRole::LabelStrong, tokens.text, &check.permission))
     .child(
         surfaced!(
             Row::new()
@@ -620,7 +620,7 @@ fn effective_line(tokens: &Tokens, model: &ShellModel, check: &EffectiveCheck) -
         )
         .child(text(TextRole::MicroStrong, color, verdict)),
     )
-    .child(text(
+    .child(fixed(
         TextRole::Caption,
         tokens.text_secondary,
         &check.reason,
@@ -648,10 +648,12 @@ fn overrides_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> St
     let current = settings.current().copied().unwrap_or(empty);
     let target = admin.roles.get(settings.target);
 
+    // The chips that do not fit on the line go to the next one.
     let mut chips = Row::new()
         .width(FILL)
-        .height(32.0)
+        .min_height(32.0)
         .spacing(8.0)
+        .wrap()
         .align_items(Alignment::Center);
     for entry in &settings.overrides {
         if let Some(role) = admin.roles.get(entry.role) {
@@ -696,7 +698,7 @@ fn overrides_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> St
         );
     }
     chips = chips.child(Spacer::new().flex(1.0)).child(
-        text(
+        fixed(
             TextRole::Caption,
             tokens.text_muted,
             &format!(
@@ -713,27 +715,31 @@ fn overrides_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> St
     let (right, right_height) = override_column(tokens, model, &current, columns[1]);
     let body = left_height.max(right_height);
 
-    let mut head = Row::new()
-        .width(FILL)
-        .height(20.0)
-        .spacing(18.0)
-        .align_items(Alignment::Center)
-        .child(text(
-            TextRole::HeadingPage,
-            tokens.text,
-            "Permission overrides",
-        ))
-        .child(Spacer::new().flex(1.0));
+    // The legend goes under the title where the two do not fit on a line.
+    let mut marks = Row::new().spacing(18.0).align_items(Alignment::Center);
     for state in OverrideState::ALL {
-        head = head.child(legend(tokens, state));
+        marks = marks.child(legend(tokens, state));
     }
-    head = head
+    marks = marks
         .child(Rect::new(1.0, 14.0).background(tokens.hairline))
-        .child(text(
+        .child(fixed(
             TextRole::Caption,
             tokens.text_muted,
             "Inherit uses the role's permission.",
         ));
+    let head = Row::new()
+        .width(FILL)
+        .min_height(20.0)
+        .spacing(8.0)
+        .wrap()
+        .align_items(Alignment::Center)
+        .child(fixed(
+            TextRole::HeadingPage,
+            tokens.text,
+            "Permission overrides",
+        ))
+        .child(Spacer::new().flex(1.0))
+        .child(marks);
 
     let content = Tall::new()
         .push(head, 20.0)
@@ -741,12 +747,11 @@ fn overrides_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> St
         .push(chips, 32.0)
         .gap(2.0)
         .push(
-            Row::new()
-                .width(FILL)
-                .height(body)
-                .spacing(COLUMN_GAP)
-                .child(left)
-                .child(right),
+            Column::new().width(FILL).min_height(body).child(split(
+                tokens,
+                COLUMN_GAP,
+                [left, right],
+            )),
             body,
         )
         .gap(24.0)
@@ -754,7 +759,7 @@ fn overrides_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> St
             effective_line(tokens, model, &settings.effective),
             EFFECTIVE,
         );
-    let (column, height) = content.finish();
+    let (column, _) = content.finish();
     glass(
         &tokens.panel_reading,
         column.padding_custom(
@@ -767,5 +772,4 @@ fn overrides_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> St
     )
     .id("admin-overrides")
     .width(FILL)
-    .height(48.0 + height)
 }
