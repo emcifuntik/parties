@@ -8,15 +8,16 @@
 //! packets -> jitter buffer and decoder per track -> auxiliary mix ---+-> limiter -> out
 //! packets -> deeper jitter buffer and decoder per track -> stream mix +       |
 //! cues ---------------------------------------------------------------+       |
-//! the user's own microphone, while it is tested -> monitor mix -------+       |
 //! the test sound -----------------------------------------------------+       |
-//!                                                                              +-> far end of echo cancellation
+//!                                                                      |       +-> far end of echo cancellation
+//! the user's own microphone, while it is tested -> monitor mix ----------------+-> out
 //! ```
 //!
-//! What leaves the limiter is what the device is given, and it is also the
-//! reference of echo cancellation ([`crate::echo`]): every source of this
-//! chain is in it. A source that played past this chain would come back
-//! from the other side as echo.
+//! What leaves the limiter is the reference of echo cancellation
+//! ([`crate::echo`]): every source of this chain but one is in it. A
+//! source that played past this chain would come back from the other side
+//! as echo. The one that is left out is the microphone test, which is
+//! added after the reference was taken: see below.
 //!
 //! The chain owns no device, thread or clock. Whoever drives it pushes the
 //! packets that arrived and asks for the frames the device will need next;
@@ -58,7 +59,16 @@
 //!   input volume, echo cancellation, noise suppression, automatic gain,
 //!   the gate and Opus. It is heard while deafened, since deafening is
 //!   about the others, and it has the volume of everything that is played
-//!   ([`PlaybackChain::set_monitor_volume`]).
+//!   ([`PlaybackChain::set_monitor_volume`]). It is **not** in the
+//!   reference of echo cancellation. With the user's voice as the far
+//!   end, the canceller is asked to remove from the microphone what the
+//!   microphone itself said a moment ago, and for a held sound it does:
+//!   the voice is cancelled, the test falls silent, the reference with
+//!   it, the canceller lets go, and the voice comes back, about once a
+//!   second (the owner's report of 2026-12-20: "a second of signal, a
+//!   second of none"). The price is that a test over loudspeakers is
+//!   heard by the microphone again; the settings page says to use
+//!   headphones.
 //! - **The test sound** ([`PlaybackChain::play_test_sound`]) is two notes
 //!   that are computed, not read from a file: [`TEST_SOUND_MS`] long, on
 //!   both channels, at the volume it is asked for with, heard while
@@ -445,8 +455,9 @@ impl PlaybackChain {
     /// Renders the next frames for the speakers into `output`: interleaved
     /// stereo at 48 kHz, any whole number of frames. `output` is
     /// overwritten. `now_us` is a reading of a monotonic clock in
-    /// microseconds. `echo` gets what was rendered, as the reference of
-    /// echo cancellation; while that is off it takes nothing.
+    /// microseconds. `echo` gets what was rendered, less the microphone
+    /// test, as the reference of echo cancellation; while that is off it
+    /// takes nothing.
     pub fn render(&mut self, output: &mut [f32], now_us: i64, echo: &mut EchoStage) {
         output.fill(0.0);
         for block in output.chunks_mut(FRAME_SIZE * 2) {
@@ -456,9 +467,8 @@ impl PlaybackChain {
                 self.render_aux(block, frames, now_us);
                 self.render_streams(block, frames, now_us);
             }
-            // The two tests of the settings page are the user's own: they
-            // are heard while deafened, like the cues.
-            self.render_monitor(block, frames, now_us);
+            // The test sound of the settings page is the user's own: it
+            // is heard while deafened, like the cues.
             if let Some(sound) = &mut self.test_sound
                 && !sound.mix_into(&mut block[..frames * 2])
             {
@@ -471,8 +481,16 @@ impl PlaybackChain {
             for sample in block.iter_mut() {
                 *sample = sample.clamp(-1.0, 1.0);
             }
+            echo.push_far_end(block);
+            // The microphone test comes after the reference was taken:
+            // the user's own voice is not an echo to remove from it. It
+            // is heard while deafened too.
+            if self.render_monitor(block, frames, now_us) {
+                for sample in block.iter_mut() {
+                    *sample = sample.clamp(-1.0, 1.0);
+                }
+            }
         }
-        echo.push_far_end(output);
     }
 
     /// The voice mix: mono, optionally normalised, onto both channels.
@@ -501,11 +519,11 @@ impl PlaybackChain {
     }
 
     /// The microphone test, added on top on both channels: the user's own
-    /// voice as a room would hear it.
-    fn render_monitor(&mut self, block: &mut [f32], frames: usize, now_us: i64) {
+    /// voice as a room would hear it. Returns whether a test runs.
+    fn render_monitor(&mut self, block: &mut [f32], frames: usize, now_us: i64) -> bool {
         // No test runs: nothing to mix.
         if self.monitor.source_count() == 0 {
-            return;
+            return false;
         }
         let mono = &mut self.voice_block[..frames];
         self.monitor.mix_output(mono, now_us);
@@ -513,6 +531,7 @@ impl PlaybackChain {
             frame[0] += sample;
             frame[1] += sample;
         }
+        true
     }
 
     /// The auxiliary mix, added on top: no normalisation, no make-up gain.
@@ -806,6 +825,30 @@ mod tests {
         for frame in output.chunks_exact(2) {
             assert_eq!(frame[0], frame[1]);
         }
+    }
+
+    #[test]
+    fn the_microphone_test_is_heard_and_is_not_in_the_reference() {
+        // The user's own voice as the far end makes the canceller remove a
+        // held sound from the microphone, then let go, about once a second.
+        let packets = encode(EncoderConfig::VOICE, 10, 0.1);
+        let mut chain = PlaybackChain::new(ChannelLayout::Mono);
+        let far_end = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut echo = EchoStage::with(Box::new(RecordingEcho(Arc::clone(&far_end))));
+        let mut played = Vec::new();
+        let mut output = [0.0_f32; 2 * OPUS_FRAME_SIZE];
+        for (seq, packet) in packets.iter().enumerate() {
+            chain.push_monitor(&header(7, seq), packet);
+            chain.render(&mut output, 0, &mut echo);
+            played.extend_from_slice(&output);
+        }
+        assert!(played.iter().any(|&sample| sample != 0.0), "the test plays");
+        let far_end = far_end.lock().expect("far end");
+        assert_eq!(far_end.len(), played.len());
+        assert!(
+            far_end.iter().all(|&sample| sample == 0.0),
+            "the reference holds nothing of the test"
+        );
     }
 
     #[test]

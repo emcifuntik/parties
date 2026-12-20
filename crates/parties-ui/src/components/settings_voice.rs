@@ -509,12 +509,27 @@ fn input_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> Sta
     } else {
         test.on_click(model.command(Command::TestMicrophone))
     };
+    // While the test runs the user hears their microphone. It is not in
+    // the reference of echo cancellation (their own voice is no echo to
+    // remove), so loudspeakers feed it back into the microphone.
+    let mut action = Row::new().spacing(12.0).align_items(Alignment::Center);
+    if voice.microphone_test {
+        action = action.child(
+            text(
+                TextRole::Caption,
+                tokens.text_muted,
+                "You hear your microphone. Use headphones.",
+            )
+            .id("voice-test-hint"),
+        );
+    }
+    let action = action.child(test);
     card(
         tokens,
         "settings-input",
         "Input",
         None,
-        Some(test.into()),
+        Some(action.into()),
         INPUT_BODY,
         split(tokens, COLUMN_GAP, [device_and_level, mode_and_cleanup]),
     )

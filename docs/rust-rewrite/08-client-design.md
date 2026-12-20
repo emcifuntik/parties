@@ -633,7 +633,13 @@ the devices and through the chains a call uses.
   makes is also decoded into a mix of its own in the playback chain, which
   is the voice mix's kind and has the output volume: the user hears their
   microphone as a room would, after noise suppression, the gate, the
-  gains and the codec, late by the jitter buffer of a voice. Nothing is
+  gains and the codec, late by the jitter buffer of a voice. The test is
+  the one thing played that is not in the reference of echo cancellation:
+  with the user's own voice as the far end the canceller removes a held
+  sound from the microphone, the test falls silent, the canceller lets
+  go, and the voice comes back, about once a second (the owner's report
+  of 2026-12-20). Over loudspeakers the microphone therefore hears the
+  test again, and the page says to use headphones. Nothing is
   taken from the outgoing side: a room the user is in hears them as
   before, so the test
   runs across joining and leaving a room and needs no rule for a call.
@@ -1942,7 +1948,8 @@ has four parts, three of them pure:
   to the microphone for the input meter only while the page with the meter
   is in view.
 - **The two tests.** "Test microphone" turns the engine's microphone test
-  on (section 4) and reads "Stop test" while it is on; the test ends with
+  on (section 4) and reads "Stop test" while it is on, with "You hear
+  your microphone. Use headphones." beside it; the test ends with
   a second press and when the Voice and audio page leaves the view. "Test
   output" plays the engine's test sound once and reads "Playing" while the
   engine says that it plays. Neither is offered a reason to stop for a

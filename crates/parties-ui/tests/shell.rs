@@ -762,6 +762,25 @@ fn settings_keeps_its_navigation_in_a_small_window() {
 // --- Settings: Voice and audio ---
 
 #[test]
+fn a_running_microphone_test_says_to_use_headphones_and_moves_nothing() {
+    let mut state = fixtures::glass_settings(&Pictures::none(), SettingsPage::VoiceAndAudio);
+    let mut shell = Harness::with(state.clone());
+    let card = shell.bounds("settings-input");
+    assert!(!shell.exists("voice-test-hint"));
+
+    // The test is not in the reference of echo cancellation, so over
+    // loudspeakers the microphone hears it again: the page says so, beside
+    // the button, and the card stays where it was.
+    state.voice.microphone_test = true;
+    let mut shell = Harness::with(state);
+    assert_eq!(
+        shell.text("voice-test-hint"),
+        "You hear your microphone. Use headphones."
+    );
+    assert_eq!(shell.bounds("settings-input"), card);
+}
+
+#[test]
 fn the_voice_page_sits_where_the_design_draws_it() {
     let mut shell = Harness::settings(SettingsPage::VoiceAndAudio);
     assert_eq!(shell.text("settings-title"), "Voice and audio");
