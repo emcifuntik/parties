@@ -393,7 +393,7 @@ impl VoiceMixer {
                         COMPRESSION_SMOOTHING * (desired - stream.compress_gain);
                 }
 
-                // The volume is a slider position on the curve in decibels;
+                // The volume is a slider position on the loudness curve;
                 // the compression gain is linear.
                 let gain = volume_position_to_gain(stream.volume)
                     * if stream.compress {

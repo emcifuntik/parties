@@ -108,11 +108,13 @@ pub enum Series {
     FramesLost,
     Frozen,
     /// A share: frames sent a second, bits a second, the queueing delay
-    /// in milliseconds, the packet loss.
+    /// in milliseconds, the packet loss, and how often viewers asked for
+    /// a whole picture since the sample before.
     SentFps,
     SentBitrate,
     Queue,
     SentLoss,
+    SentRequests,
 }
 
 /// What the diagnostics are projected from: the newest sample, and the
@@ -298,6 +300,13 @@ impl DiagnosticsBook {
                 self.push(scope, Series::SentBitrate, stats.bitrate_sent_bps as f32);
                 self.push(scope, Series::Queue, stats.controller.queue_delay_ms as f32);
                 self.push(scope, Series::SentLoss, stats.controller.loss_ratio as f32);
+                // A pipeline that started over counts from 0 again.
+                let asked = before
+                    .and_then(|before| before.video.sent(sent.kind))
+                    .map_or(0, |earlier| {
+                        grown(stats.keyframe_requests, earlier.stats.keyframe_requests)
+                    });
+                self.push(scope, Series::SentRequests, asked as f32);
             }
         }
         DiagnosticsData {

@@ -167,6 +167,10 @@ struct Signals {
     /// pictures of the streams
     /// ([`ShellModel::set_camera_preview_surface`]).
     camera_preview_surface: Signal<Option<ImageData>>,
+    /// How many times a live picture got new pixels
+    /// ([`ShellModel::picture_drawn`]): what the window draws a frame
+    /// for, since the toolkit does not redraw a live picture by itself.
+    pictures_drawn: Signal<u64>,
     /// Where the small picture of a camera is while it is dragged over
     /// its stream: its top left corner in the stream's area. `None` while
     /// it rests in its corner. Not part of the state: the drag is the
@@ -674,6 +678,7 @@ impl ShellModel {
             stream_surfaces: Signal::new(Vec::new()),
             share_thumbnails: Signal::new(Vec::new()),
             camera_preview_surface: Signal::new(None),
+            pictures_drawn: Signal::new(0),
             camera_drag: Signal::new(None),
             stream_area_size: Signal::new((0.0, 0.0)),
             recent_emoji: Signal::new(state.recent_emoji),
@@ -2110,6 +2115,32 @@ impl ShellModel {
     /// follows this read.
     pub fn camera_preview_picture(&self) -> Option<ImageData> {
         self.inner.signals.camera_preview_surface.get_untracked()
+    }
+
+    /// A live picture on show got new pixels: the window draws one frame.
+    ///
+    /// The pictures of the streams and of the camera preview are not
+    /// redrawn by the toolkit for as long as they are on show, which
+    /// would be at the rate of the display whatever the rate of the
+    /// stream. Whoever writes their pixels says so here, once for all the
+    /// pictures written at one time. May be called from any thread.
+    pub fn picture_drawn(&self) {
+        self.inner
+            .signals
+            .pictures_drawn
+            .update(|drawn| *drawn = drawn.wrapping_add(1));
+    }
+
+    /// How often [`Self::picture_drawn`] was called. The view that reads
+    /// it is drawn again each time, which is what makes the window draw
+    /// (`components::PictureDriver`): no other view reads it.
+    pub fn pictures_drawn(&self) -> u64 {
+        self.inner.signals.pictures_drawn.get()
+    }
+
+    /// The same, as a test reads it: nothing follows this read.
+    pub fn pictures_drawn_so_far(&self) -> u64 {
+        self.inner.signals.pictures_drawn.get_untracked()
     }
 }
 

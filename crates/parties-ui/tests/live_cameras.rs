@@ -385,12 +385,25 @@ async fn the_preview_shows_the_camera_and_releases_it_with_the_page() {
     assert_eq!(requests[0].0, "desk");
     assert_eq!(requests[0].1.fps, 30);
     assert_eq!(requests[0].1.max_size.map(|(_, height)| height), Some(720));
-    // Its pictures keep coming.
+    // Its pictures keep coming. The picture is not one the toolkit
+    // draws again by itself, at the rate of the display: the window is
+    // told of each picture that was copied, and draws then.
+    let shown = live.model.camera_preview_picture().expect("the picture");
+    assert!(!shown.requires_continuous_redraw());
     let copied = live.core.picture_counters().copied;
+    let drawn = live.model.pictures_drawn_so_far();
     eventually("more pictures", || {
         live.core.picture_counters().copied >= copied + 5
     })
     .await;
+    eventually("a frame of the window for each", || {
+        live.model.pictures_drawn_so_far() >= drawn + 4
+    })
+    .await;
+    assert!(
+        live.model.pictures_drawn_so_far() <= live.core.picture_counters().copied,
+        "never more frames than pictures"
+    );
 
     // Another frame rate: the preview is started again with it, on the
     // same camera, which was let go of first.
@@ -428,9 +441,15 @@ async fn the_preview_shows_the_camera_and_releases_it_with_the_page() {
     // Coming back starts nothing.
     live.dispatch(Command::ShowSettingsPage(SettingsPage::VideoAndSharing));
     live.settled().await;
+    let drawn = live.model.pictures_drawn_so_far();
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(!live.state().video.camera_preview);
     assert_eq!(desk.opened(), 4);
+    assert_eq!(
+        live.model.pictures_drawn_so_far(),
+        drawn,
+        "without a picture nothing has the window draw"
+    );
     assert_eq!(
         desk.most_open.load(Ordering::Acquire),
         1,

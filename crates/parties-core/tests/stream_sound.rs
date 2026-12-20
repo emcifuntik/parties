@@ -610,7 +610,7 @@ async fn the_volume_scales_the_sound_and_mute_and_deafen_silence_it() {
     jonas.hears().await;
     let unity = level(&jonas.listen(Duration::from_secs(1)).await, 0, LEFT_HZ);
 
-    // Half the slider: the curve of the volume, in decibels.
+    // Half the slider: the curve of the volume, which follows loudness.
     jonas
         .audio()
         .set_stream_volume(jonas.session, mila.user_id, 0.5)

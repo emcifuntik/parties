@@ -657,6 +657,16 @@ mod tests {
             apply_limits(&settings(), &RoleLimits::UNLIMITED).map(|applied| applied.max_height),
             Ok(MAX_ANNOUNCED_SIDE)
         );
+        // Which is no limit, and is not read as a height.
+        assert_eq!(
+            apply_limits(&settings(), &RoleLimits::UNLIMITED).map(|applied| applied.height_limit()),
+            Ok(None)
+        );
+        assert_eq!(
+            apply_limits(&settings(), &RoleLimits::EVERYONE_DEFAULT)
+                .map(|applied| applied.height_limit()),
+            Ok(Some(1080))
+        );
         let tight = RoleLimits {
             max_video_fps: 5,
             max_video_bitrate: 300,

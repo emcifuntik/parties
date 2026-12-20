@@ -246,7 +246,7 @@ fn the_card_of_a_share_lies_over_the_tiles_and_lets_presses_through_beside_it() 
             ("encoder-codec", "AV1"),
             ("encoder-encoder", "NVENC, hardware"),
             ("encoder-target", "60 fps, 6.0 Mbps"),
-            ("encoder-limit", "60 fps, 6.0 Mbps, 1080p"),
+            ("encoder-limit", "60 fps, 8.0 Mbps, 1080p"),
             ("encoder-ceiling", "60 fps, 6.0 Mbps"),
             ("encoder-scaling", "on the graphics card"),
             ("frames-captured", "43214"),

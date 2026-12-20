@@ -21,7 +21,7 @@ use parties_transport::ConnectionStats;
 
 use super::super::diagnostics::{DiagnosticsBook, Sample, SessionSample};
 use super::super::source::Sources;
-use super::super::testing::{JONAS, ME, NOW, data, in_lobby, one_party, stream};
+use super::super::testing::{JONAS, ME, NOW, data, in_lobby, one_party, share, stream};
 use super::super::view::{StreamOnShow, ViewState};
 use super::project;
 use crate::model::{
@@ -141,6 +141,21 @@ fn sending() -> SendStats {
         target_bitrate_bps: 6_000_000,
         fps_delivered: 143.6,
         fps_captured: 60.0,
+        fps_moving: 60.0,
+        moving_share: 1.0,
+        delivery: parties_core::video::DeliveryStats {
+            interval_p50_us: 6_940,
+            interval_p95_us: 13_900,
+            interval_max_us: 31_000,
+            composed_clock: true,
+            close: 310,
+            lag_p50_us: Some(1_200),
+            lag_p95_us: Some(3_400),
+            small: Some(57),
+            unchanged: Some(3),
+            ..parties_core::video::DeliveryStats::default()
+        },
+        frames_held: 5_120,
         fps_sent: 59.8,
         bitrate_sent_bps: 5_800_000.0,
         encoder: Some(parties_encdec::EncoderInfo {
@@ -619,7 +634,8 @@ fn the_card_of_a_share_shows_what_is_captured_encoded_and_sent() {
             ("codec", "codec", "AV1"),
             ("encoder", "encoder", "NVENC, hardware"),
             ("target", "asked", "60 fps, 2.0 Mbps"),
-            ("limit", "role limit", "60 fps, 2.0 Mbps, 1080p"),
+            // What the roles allow, not what is left of what was asked.
+            ("limit", "role limit", "60 fps, 8.0 Mbps, 1080p"),
             ("ceiling", "ceiling", "60 fps, 4.2 Mbps"),
             ("encoder-rate", "encoder set to", "5.1 Mbps"),
             ("scaling", "scaling", "on the graphics card"),
@@ -633,6 +649,13 @@ fn the_card_of_a_share_shows_what_is_captured_encoded_and_sent() {
             ("source", "from the source", "144 of 60 fps"),
             ("captured", "captured", "43214"),
             ("paced", "paced out", "12"),
+            // The rhythm of the source.
+            ("moving", "moving", "100 % of the time, 60 fps"),
+            ("rhythm", "between pictures", "6.9 ms, 95 % within 13.9 ms"),
+            ("close", "within 4 ms", "310"),
+            ("lag", "picked up after", "1.2 ms, 95 % within 3.4 ms"),
+            ("small", "small changes", "57"),
+            ("held", "sent at the deadline", "5120"),
             ("submitted", "to the encoder", "43196"),
             ("encoded", "encoded", "43190"),
             ("sent", "sent", "43188"),
@@ -665,10 +688,13 @@ fn the_card_of_a_share_shows_what_is_captured_encoded_and_sent() {
             ("unsent", "not sent", "2"),
         ]
     );
-    // The server refused a higher bitrate: the ceiling is under what was
-    // set.
+    // Of what holds this share, the height of the roles comes first: the
+    // picture is 1440 high and they allow 1080.
     assert_eq!(card.health, Health::Fair);
-    assert_eq!(card.summary, "Held below what was set");
+    assert_eq!(
+        card.summary,
+        "Your roles allow 1080p; what you share is 1440p"
+    );
     assert!(card.freezes.is_empty());
     let graphs: Vec<_> = card
         .graphs
@@ -702,6 +728,145 @@ fn the_card_of_a_share_shows_what_is_captured_encoded_and_sent() {
     let shown = project(&sources, &view, NOW).diagnostics;
     assert_eq!(shown.stream, Some(card));
     assert!(shown.share.is_none());
+}
+
+/// The user's screen share where the roles allow `limits`: what they
+/// leave of its height with it, as the engine keeps the two in step.
+fn limited(mut sources: Sources, limits: parties_perm::RoleLimits) -> Sources {
+    let (mut share, _) = share(VideoKind::Screen, OWN);
+    share.applied.max_height = limits.max_video_height.min(65_534);
+    let party = data(&mut sources);
+    party.video_limits = limits;
+    party.shares = [(VideoKind::Screen, share)].into_iter().collect();
+    sources
+}
+
+/// The summary of the card of the user's screen share, after two samples
+/// a second apart which `change` made what the test is about.
+fn share_summary(
+    limits: parties_perm::RoleLimits,
+    change: impl Fn(&mut VideoDiagnostics, u64),
+) -> (Health, String) {
+    let mut sources = limited(room(), limits);
+    let mut book = DiagnosticsBook::new();
+    for second in [10, 11] {
+        let mut taken = sample(second);
+        change(Arc::make_mut(&mut taken.sessions[0].video), second);
+        sources.diagnostics = Arc::new(book.record(taken));
+    }
+    let mut view = on_party();
+    view.share_diagnostics = Some(VideoKind::Screen);
+    let card = project(&sources, &view, NOW)
+        .diagnostics
+        .share
+        .expect("the card of the share is open")
+        .card;
+    (card.health, card.summary)
+}
+
+#[test]
+fn the_card_of_a_share_names_the_first_thing_that_holds_it() {
+    use parties_perm::RoleLimits;
+    // Without a limit of the roles the reading says so, and no number
+    // stands for "no limit": 65534p did.
+    let sources = limited(sampled_twice(room()), RoleLimits::UNLIMITED);
+    let mut view = on_party();
+    view.share_diagnostics = Some(VideoKind::Screen);
+    let card = project(&sources, &view, NOW)
+        .diagnostics
+        .share
+        .expect("the card of the share is open")
+        .card;
+    assert_eq!(card.value("encoder", "limit"), "no limit");
+    for group in &card.groups {
+        for row in &group.rows {
+            assert!(
+                !row.value.contains("65534") && !row.value.contains("4294967295"),
+                "{} / {}: {}",
+                group.key,
+                row.key,
+                row.value
+            );
+        }
+    }
+    // Nothing of the roles holds it then: the refusals of the server do.
+    assert_eq!(
+        (card.health, card.summary.as_str()),
+        (
+            Health::Fair,
+            "The server refused a higher bitrate: sent at up to 4.2 Mbps"
+        )
+    );
+
+    // Without them, the connection: the encoder is set under its ceiling.
+    assert_eq!(
+        share_summary(RoleLimits::UNLIMITED, |video, _| video.ceilings.clear()),
+        (
+            Health::Fair,
+            "The connection: the encoder is held at 5.1 Mbps of 6 Mbps".to_owned()
+        )
+    );
+    // A connection that holds nothing leaves the viewers, who asked for a
+    // whole picture six times between the two samples.
+    let free = |video: &mut VideoDiagnostics, second: u64| {
+        video.ceilings.clear();
+        let stats = &mut video.sent[0].stats;
+        stats.controller.bitrate_bps = stats.target_bitrate_bps;
+        stats.keyframe_requests = 3 + (second - 10) * 6;
+    };
+    assert_eq!(
+        share_summary(RoleLimits::UNLIMITED, free),
+        (
+            Health::Fair,
+            "A viewer keeps asking for whole pictures: 6 times in the last 10 s".to_owned()
+        )
+    );
+    // And a share nothing holds says so.
+    let free = |video: &mut VideoDiagnostics, _| {
+        video.ceilings.clear();
+        let stats = &mut video.sent[0].stats;
+        stats.controller.bitrate_bps = stats.target_bitrate_bps;
+    };
+    assert_eq!(
+        share_summary(RoleLimits::UNLIMITED, free),
+        (Health::Good, "Nothing holds this share back".to_owned())
+    );
+
+    // The source comes before all of them: 30 pictures of the 60 asked
+    // for is not "nothing holds this share back".
+    let slow = |video: &mut VideoDiagnostics, _| {
+        let stats = &mut video.sent[0].stats;
+        stats.fps_delivered = 30.2;
+        stats.fps_captured = 30.2;
+        stats.fps_moving = 30.2;
+        stats.fps_sent = 30.2;
+    };
+    assert_eq!(
+        share_summary(RoleLimits::EVERYONE_DEFAULT, slow),
+        (
+            Health::Good,
+            "The source: what you share changes only 30 times a second; you asked for 60 fps"
+                .to_owned()
+        )
+    );
+    // A window that stood still for a part of the second is as fast as it
+    // moves.
+    let part_time = |video: &mut VideoDiagnostics, _| {
+        let stats = &mut video.sent[0].stats;
+        stats.fps_delivered = 95.7;
+        stats.fps_captured = 42.0;
+        stats.fps_sent = 42.0;
+        stats.moving_share = 0.7;
+        stats.fps_moving = 60.0;
+    };
+    assert_eq!(
+        share_summary(RoleLimits::EVERYONE_DEFAULT, part_time),
+        (
+            Health::Good,
+            "What you share stood still for 30 % of the last second: 60 fps while it moves"
+                .to_owned()
+        )
+    );
 }
 
 #[test]

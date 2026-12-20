@@ -53,9 +53,11 @@ pub const DB_FLOOR: f32 = -60.0;
 /// decoded voice sits well below full scale.
 pub const VOICE_OUTPUT_GAIN_DB: f32 = 6.0;
 
-/// The attenuation at the bottom of a volume slider, just before mute, in
-/// dB (`VOLUME_FLOOR_DB`).
-pub const VOLUME_FLOOR_DB: f32 = -40.0;
+/// What each halving of a volume slider below unity takes off, in dB
+/// (`VOLUME_HALVING_DB`): 10 dB is what a listener hears as half as loud,
+/// so half the slider is half the loudness. See
+/// [`volume_position_to_gain`].
+pub const VOLUME_HALVING_DB: f32 = -10.0;
 
 /// The boost at the top of a volume slider in dB (`VOLUME_MAX_BOOST_DB`).
 pub const VOLUME_MAX_BOOST_DB: f32 = 6.0;
@@ -98,14 +100,29 @@ pub fn db_to_gain(db: f32) -> f32 {
 }
 
 /// Maps the position of a volume slider (0 to 2, 1 is unity) to a linear
-/// gain along a curve in decibels (`volume_position_to_gain`):
+/// gain (`volume_position_to_gain`). Every volume slider of the client
+/// goes through it: of a member, of a stream, of the music that is sent,
+/// of the output, of the microphone and of the sounds.
 ///
-/// | Position | Gain |
-/// |---|---|
-/// | 0 | 0: mute |
-/// | 0 to 1 | -40 dB to 0 dB |
-/// | 1 | 1 |
-/// | 1 to 2 | 0 dB to +6 dB |
+/// Below unity the slider follows loudness: each halving of the position
+/// takes [`VOLUME_HALVING_DB`] off, which a listener hears as half as
+/// loud, so the gain is `position` to the power of 1.66 and runs into
+/// mute without a step. Above unity it is linear in decibels, up to
+/// [`VOLUME_MAX_BOOST_DB`].
+///
+/// | Position | Slider | Level | Gain |
+/// |---|---|---|---|
+/// | 0 | 0 % | mute | 0 |
+/// | 0.25 | 25 % | -20 dB | 0.100 |
+/// | 0.5 | 50 % | -10 dB | 0.316 |
+/// | 0.75 | 75 % | -4.2 dB | 0.620 |
+/// | 1 | 100 % | 0 dB | 1 |
+/// | 1.5 | 150 % | +3 dB | 1.413 |
+/// | 2 | 200 % | +6 dB | 1.995 |
+///
+/// The curve before this one was linear in decibels over 40 dB, which
+/// left a tenth of the amplitude at half the slider (-20 dB, a quarter of
+/// the loudness) and jumped from -40 dB to mute at its end.
 ///
 /// A position that is not a number is mute.
 #[must_use]
@@ -117,7 +134,7 @@ pub fn volume_position_to_gain(position: f32) -> f32 {
     let db = if position >= 1.0 {
         (position - 1.0) * VOLUME_MAX_BOOST_DB
     } else {
-        (1.0 - position) * VOLUME_FLOOR_DB
+        -VOLUME_HALVING_DB * position.log2()
     };
     10.0_f32.powf(db / 20.0)
 }
@@ -164,14 +181,53 @@ mod tests {
     }
 
     #[test]
-    fn the_volume_curve_has_its_four_fixed_points() {
+    fn the_volume_curve_has_its_fixed_points() {
         assert_eq!(volume_position_to_gain(0.0), 0.0);
         assert_eq!(volume_position_to_gain(-3.0), 0.0);
         assert_eq!(volume_position_to_gain(f32::NAN), 0.0);
         assert!((volume_position_to_gain(1.0) - 1.0).abs() < 1e-6);
         assert!((volume_position_to_gain(2.0) - db_to_gain(6.0)).abs() < 1e-6);
         assert!((volume_position_to_gain(9.0) - db_to_gain(6.0)).abs() < 1e-6);
-        assert!((volume_position_to_gain(0.5) - db_to_gain(-20.0)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn half_the_slider_is_half_as_loud() {
+        // 0, 25, 50, 75 and 100 % of a slider: the level in dB and the
+        // amplitude that passes.
+        let points = [
+            (0.25, -20.0, 0.100),
+            (0.5, -10.0, 0.316),
+            (0.75, -4.150, 0.620),
+            (1.0, 0.0, 1.0),
+        ];
+        assert_eq!(volume_position_to_gain(0.0), 0.0);
+        for (position, db, gain) in points {
+            let got = volume_position_to_gain(position);
+            assert!(
+                (got - db_to_gain(db)).abs() < 1e-3,
+                "{position}: {got} is not {db} dB"
+            );
+            assert!((got - gain).abs() < 1e-3, "{position}: {got} is not {gain}");
+        }
+        // The music tile at 50 %: 0.250 of amplitude passes as 0.079, not
+        // as the 0.025 of the curve before.
+        assert!((0.25 * volume_position_to_gain(0.5) - 0.079).abs() < 1e-3);
+        // It rises all the way, without a step at either end: the first
+        // percent is next to nothing, and the last one ends at unity.
+        let mut before = 0.0;
+        for percent in 1_u8..=200 {
+            let gain = volume_position_to_gain(f32::from(percent) / 100.0);
+            assert!(gain > before, "{percent} %: {gain} after {before}");
+            assert!(
+                gain - before < 0.02,
+                "{percent} %: a step of {}",
+                gain - before
+            );
+            before = gain;
+        }
+        assert!(volume_position_to_gain(0.01) < 0.001);
+        // Above unity the slider boosts, linear in decibels.
+        assert!((volume_position_to_gain(1.5) - db_to_gain(3.0)).abs() < 1e-6);
     }
 
     #[test]

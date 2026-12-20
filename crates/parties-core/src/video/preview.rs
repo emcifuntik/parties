@@ -410,6 +410,10 @@ impl VideoSource for PreviewTee {
         self.source.last_frame_used(used);
     }
 
+    fn last_frame_detail(&self) -> parties_video::FrameDetail {
+        self.source.last_frame_detail()
+    }
+
     fn stop(&mut self) {
         self.source.stop();
         // What the preview of pictures on the graphics card did while the

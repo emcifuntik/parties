@@ -992,6 +992,9 @@ pub(crate) struct SessionVideo {
     /// When the log last got its line of what each share and each watched
     /// stream does ([`VIDEO_LOG_INTERVAL`]).
     logged_at: Option<Instant>,
+    /// What each share's line of the log before said, for the rates over
+    /// the time between two lines.
+    logged: [Option<parties_video::SendStats>; 2],
     /// The session asked to join or to leave a voice room and the server
     /// has not answered: a track of a share that ends now ended with its
     /// room.
@@ -1032,6 +1035,7 @@ impl SessionVideo {
             requests: Vec::new(),
             retries: Vec::new(),
             logged_at: None,
+            logged: [None; 2],
             moving: false,
             stale: true,
             answers: Vec::new(),
@@ -1166,6 +1170,43 @@ impl core::fmt::Display for Rate {
     }
 }
 
+/// The highest picture of a share as the log writes it: the pixels, or
+/// `none` where nothing bounds the height (never the bound of what a
+/// frame can announce, which reads as a height nobody set).
+struct Height(Option<u32>);
+
+impl core::fmt::Display for Height {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.0 {
+            Some(height) => write!(f, "{height}"),
+            None => f.write_str("none"),
+        }
+    }
+}
+
+/// A time in microseconds as the log writes it: milliseconds with one
+/// decimal.
+struct Millis(i64);
+
+impl core::fmt::Display for Millis {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{:.1}", self.0 as f64 / 1000.0)
+    }
+}
+
+/// A value the source of a share may not tell, as the log writes it:
+/// the value, or `unknown`. Never a number that stands for "not known".
+struct Known<T>(Option<T>);
+
+impl<T: core::fmt::Display> core::fmt::Display for Known<T> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match &self.0 {
+            Some(value) => value.fmt(f),
+            None => f.write_str("unknown"),
+        }
+    }
+}
+
 /// A share as the log names it.
 const fn share_name(kind: ShareKind) -> &'static str {
     match kind {
@@ -1231,7 +1272,9 @@ impl StartJob {
         let opened = self.host.sources.open(&self.source)?;
         let (source, preview) = PreviewTee::new(opened.source, opened.preview);
         let config = SendConfig {
-            device: opened.device,
+            // A camera, whose pictures are in memory, is encoded on a
+            // device like a screen's, or no hardware encoder takes it.
+            device: self.host.share_device(&self.source, opened.device),
             scaler: opened.scaler,
             ..self.config
         };
@@ -1728,14 +1771,14 @@ impl SessionTask {
             source = source_name(&source),
             asked_fps = settings.fps,
             asked_kbps = settings.bitrate_bps / 1000,
-            asked_max_height = settings.max_height.unwrap_or(0),
+            asked_max_height = %Height(settings.max_height),
             scale = ?settings.scale,
             allowed_fps = slot.applied.fps,
             allowed_kbps = slot.applied.bitrate_bps / 1000,
-            allowed_max_height = slot.applied.max_height,
+            allowed_max_height = %Height(slot.applied.height_limit()),
             start_fps = applied.fps,
             start_kbps = applied.bitrate_bps / 1000,
-            start_max_height = applied.max_height,
+            start_max_height = %Height(applied.height_limit()),
             codec = %preferred,
             "a share starts"
         );
@@ -2523,10 +2566,10 @@ impl SessionTask {
                 allowed_kbps = slot.applied.bitrate_bps / 1000,
                 fps = now.applied.fps,
                 kbps = now.applied.bitrate_bps / 1000,
-                max_height = now.applied.max_height,
+                max_height = %Height(now.applied.height_limit()),
                 was_fps = told.applied.fps,
                 was_kbps = told.applied.bitrate_bps / 1000,
-                was_max_height = told.applied.max_height,
+                was_max_height = %Height(told.applied.height_limit()),
                 scale = ?now.scale,
                 codec = %now.preferred,
                 "the settings of a share changed"
@@ -2957,9 +3000,10 @@ impl SessionTask {
 
     /// Writes one line per share and per watched stream to the log every
     /// [`VIDEO_LOG_INTERVAL`]: the frames at each stage since the start,
-    /// the rates of the last second and the bitrates asked for, allowed,
-    /// aimed at and reached. Where a stream loses its frames or its bits
-    /// is read from two such lines.
+    /// the rates of the last second, the rhythm of the source's
+    /// deliveries and the bitrates asked for, allowed, aimed at and
+    /// reached. Where a stream loses its frames or its bits is read from
+    /// two such lines.
     fn video_log(&mut self, now: Instant) {
         if self
             .video
@@ -2972,9 +3016,20 @@ impl SessionTask {
         for kind in ShareKind::ALL {
             let slot = &self.video.slots[kind.index()];
             let (Some(running), Some((_, settings))) = (&slot.running, &slot.wanted) else {
+                self.video.logged[kind.index()] = None;
                 continue;
             };
             let stats = running.pipeline.stats();
+            // Over the time since the line before, as the counts are; a
+            // share that started anew since counts from nothing again.
+            let (moving, fps_moving) = self.video.logged[kind.index()]
+                .filter(|before| {
+                    before.at_us <= stats.at_us && before.frames_delivered <= stats.frames_delivered
+                })
+                .map_or((stats.moving_share, stats.fps_moving), |before| {
+                    stats.moving_since(&before)
+                });
+            self.video.logged[kind.index()] = Some(stats);
             tracing::info!(
                 session = self.id.get(),
                 share = share_name(kind),
@@ -2988,8 +3043,36 @@ impl SessionTask {
                 fps_source = %Rate(stats.fps_delivered),
                 fps_paced = %Rate(stats.fps_captured),
                 fps_sent = %Rate(stats.fps_sent),
+                // The rhythm of the source: for how much of the time
+                // since the line before it moved and the rate of the
+                // share over that part; the time between two deliveries
+                // (median, 95th percentile, longest, without the gaps it
+                // stood still in) and on whose clock; how long a picture
+                // waited for the capture thread. `unknown`: the source
+                // does not tell.
+                moving_pct = %Rate(moving * 100.0),
+                fps_moving = %Rate(fps_moving),
+                interval_ms_p50 = %Millis(stats.delivery.interval_p50_us),
+                interval_ms_p95 = %Millis(stats.delivery.interval_p95_us),
+                interval_ms_max = %Millis(stats.delivery.interval_max_us),
+                interval_clock = if stats.delivery.composed_clock { "system" } else { "pickup" },
+                lag_ms_p50 = %Known(stats.delivery.lag_p50_us.map(Millis)),
+                lag_ms_p95 = %Known(stats.delivery.lag_p95_us.map(Millis)),
                 delivered = stats.frames_delivered,
+                // Since the start: deliveries within 4 ms of the one
+                // before, gaps of more than 100 ms and the seconds in
+                // them, deliveries a newer one replaced before the
+                // capture thread took them, deliveries of which under
+                // 1 % of the picture changed and of which nothing did.
+                close = stats.delivery.close,
+                stills = stats.delivery.stills,
+                still_s = %Rate(stats.delivery.still_us as f64 / 1e6),
+                merged = stats.delivery.merged,
+                small = %Known(stats.delivery.small),
+                unchanged = %Known(stats.delivery.unchanged),
                 paced = stats.frames_paced,
+                held = stats.frames_held,
+                stalls = stats.pacer_stalls,
                 submitted = stats.frames_submitted,
                 encoded = stats.frames_encoded,
                 sent = stats.frames_sent,
@@ -3219,6 +3302,29 @@ mod tests {
     use parties_video::FrameCompletion;
 
     use super::*;
+
+    #[test]
+    fn what_is_no_limit_or_not_known_is_written_in_words() {
+        // The log of a share said `allowed_max_height=65534` of a member
+        // whose roles limit no height: the bound of what a frame can
+        // announce is not a height.
+        let unlimited = AppliedSettings {
+            fps: 60,
+            bitrate_bps: 2_000_000,
+            max_height: crate::video::share::MAX_ANNOUNCED_SIDE,
+        };
+        assert_eq!(Height(unlimited.height_limit()).to_string(), "none");
+        let limited = AppliedSettings {
+            max_height: 1080,
+            ..unlimited
+        };
+        assert_eq!(Height(limited.height_limit()).to_string(), "1080");
+        assert_eq!(Height(None).to_string(), "none");
+        // And what a source does not tell is not a number either.
+        assert_eq!(Known(Some(Millis(1_240))).to_string(), "1.2");
+        assert_eq!(Known(Some(57_u64)).to_string(), "57");
+        assert_eq!(Known::<u64>(None).to_string(), "unknown");
+    }
 
     fn header(codec: VideoCodecId, width: u16, height: u16) -> VideoFrameHeader {
         VideoFrameHeader {

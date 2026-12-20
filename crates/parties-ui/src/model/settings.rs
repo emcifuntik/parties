@@ -201,6 +201,10 @@ pub struct VideoSettings {
     /// The highest bitrate the user's roles allow where the user shares,
     /// in whole Mbps, when the slider reaches above it.
     pub share_bitrate_limit_mbps: Option<i32>,
+    /// The highest picture the user's roles allow where the user shares,
+    /// in pixels, when they limit it: a higher one is scaled down before
+    /// it is sent. `None` without a limit, which is never a number.
+    pub share_height_limit: Option<u32>,
     /// A share sends the sound of what is shared, unless turned off.
     pub share_audio: bool,
 }

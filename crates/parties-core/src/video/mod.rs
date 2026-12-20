@@ -128,8 +128,8 @@ pub use parties_video::sizing::Scale;
 pub use parties_video::source::camera_format::{CameraMode, CameraPixelFormat};
 pub use parties_video::source::targets::{CameraTarget, ScreenTarget, WindowTarget};
 pub use parties_video::{
-    CapturedFrame, DisplayFrame, Freeze, FreezeCause, FreezeLog, LatestFrame, PreviewStats,
-    ProbedEncoder, ReceiveDrop, ReceiveStats, SendDrop, SendStats, SourceError,
+    CapturedFrame, DeliveryStats, DisplayFrame, Freeze, FreezeCause, FreezeLog, LatestFrame,
+    PreviewStats, ProbedEncoder, ReceiveDrop, ReceiveStats, SendDrop, SendStats, SourceError,
 };
 
 pub use self::camera::{CAMERA_PREVIEW_POLL, Camera, CameraFormat, CameraPreviewState};
@@ -326,8 +326,26 @@ pub struct AppliedSettings {
     pub fps: u32,
     /// The highest bitrate, in bits a second.
     pub bitrate_bps: u32,
-    /// The highest picture, in pixels.
+    /// The highest picture, in pixels. Without a height of the user's or
+    /// of the roles' it is the highest a frame can announce, which is no
+    /// limit: read it through [`AppliedSettings::height_limit`] wherever
+    /// it is shown or written down.
     pub max_height: u32,
+}
+
+impl AppliedSettings {
+    /// The highest picture, in pixels, when there is one: `None` when
+    /// neither the settings nor the roles bound the height, so that only
+    /// what a frame can announce does. That bound (65534) is no height
+    /// anybody set, and is never to be shown as one.
+    #[must_use]
+    pub const fn height_limit(&self) -> Option<u32> {
+        if self.max_height >= share::MAX_ANNOUNCED_SIDE {
+            None
+        } else {
+            Some(self.max_height)
+        }
+    }
 }
 
 /// Where a share of the user stands.

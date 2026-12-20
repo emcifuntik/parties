@@ -17,6 +17,7 @@ use super::super::route::diagnostics_in_view;
 use super::super::source::{PartyData, SessionSource, Sources};
 use super::super::text;
 use super::super::view::ViewState;
+use super::share_limit::{self, ASKED_WINDOW, Facts};
 use super::video::stream_source;
 use crate::model::{
     Diagnostics, FreezeKind, FreezeLine, GRAPH_FULL, Graph, Health, Overlay, Reading, ReadingGroup,
@@ -703,12 +704,11 @@ fn share_card(data: &DiagnosticsData, session: &SessionSource, kind: VideoKind) 
         .with(known("target", "asked", share, |share| {
             rate(share.settings.fps, share.settings.bitrate_bps)
         }))
-        .with(known("limit", "role limit", share, |share| {
-            format!(
-                "{}, {}p",
-                rate(share.applied.fps, share.applied.bitrate_bps),
-                share.applied.max_height
-            )
+        // What the roles allow where the user shares, each value that
+        // is a limit: without one the reading says "no limit", never the
+        // largest number a limit can hold.
+        .with(known("limit", "role limit", share, |_| {
+            share_limit::role_limits_words(&party.video_limits)
         }))
         .with(known("ceiling", "ceiling", ceiling, |ceiling| {
             rate(ceiling.fps, ceiling.bitrate_bps)
@@ -741,6 +741,55 @@ fn share_card(data: &DiagnosticsData, session: &SessionSource, kind: VideoKind) 
         }))
         .with(known("paced", "paced out", stats, |stats| {
             count(stats.drops.get(SendDrop::Pacing))
+        }))
+        // The rhythm of the source, which says why it gives what it
+        // gives: how much of the last second it moved and what the share
+        // made of that time, how far apart its pictures come, how many
+        // came right behind another one, how long they waited for the
+        // capture, and how many changed next to nothing (a pointer, a
+        // caret). A source that does not tell leaves a dash.
+        .with(known("moving", "moving", stats, |stats| {
+            format!(
+                "{:.0} % of the time, {:.0} fps",
+                stats.moving_share.clamp(0.0, 1.0) * 100.0,
+                stats.fps_moving
+            )
+        }))
+        .with(Reading::maybe(
+            "rhythm",
+            "between pictures",
+            stats
+                .filter(|stats| stats.delivery.interval_p50_us > 0)
+                .map(|stats| {
+                    format!(
+                        "{}, 95 % within {}",
+                        text::fine_millis(stats.delivery.interval_p50_us),
+                        text::fine_millis(stats.delivery.interval_p95_us)
+                    )
+                }),
+        ))
+        .with(known("close", "within 4 ms", stats, |stats| {
+            count(stats.delivery.close)
+        }))
+        .with(Reading::maybe(
+            "lag",
+            "picked up after",
+            stats.and_then(|stats| {
+                let delivery = stats.delivery;
+                Some(format!(
+                    "{}, 95 % within {}",
+                    text::fine_millis(delivery.lag_p50_us?),
+                    text::fine_millis(delivery.lag_p95_us?)
+                ))
+            }),
+        ))
+        .with(Reading::maybe(
+            "small",
+            "small changes",
+            stats.and_then(|stats| stats.delivery.small).map(count),
+        ))
+        .with(known("held", "sent at the deadline", stats, |stats| {
+            count(stats.frames_held)
         }))
         .with(known("submitted", "to the encoder", stats, |stats| {
             count(stats.frames_submitted)
@@ -849,16 +898,28 @@ fn share_card(data: &DiagnosticsData, session: &SessionSource, kind: VideoKind) 
     }
 
     let scope = Scope::Sent(session.key.0, kind);
-    let (health, summary) = match (stats, ceiling) {
-        (None, _) => (Health::Good, "No numbers yet"),
-        (Some(stats), _) if stats.holding => {
-            (Health::Fair, "On hold: the server refused its frames")
-        }
-        (Some(_), Some(ceiling)) if ceiling.held_back() => {
-            (Health::Fair, "Held below what was set")
-        }
-        (Some(_), _) => (Health::Good, "Nothing holds this share back"),
-    };
+    // The first thing that holds the share, from its source to its
+    // viewers.
+    let asked = data.history(scope, Series::SentRequests);
+    let asked_lately = asked[asked.len().saturating_sub(ASKED_WINDOW)..]
+        .iter()
+        .sum::<f32>()
+        .round() as u32;
+    let (health, summary) = share_limit::what_limits(&Facts {
+        kind,
+        stats: stats.as_ref(),
+        share: share.map(|share| &**share),
+        ceiling: ceiling.as_ref(),
+        limits: &party.video_limits,
+        // The height that is captured, when the roles are why less of
+        // it is sent.
+        height_held: share
+            .zip(sent.as_ref())
+            .filter(|(share, sent)| share.height_held_by_roles(sent).is_some())
+            .and_then(|(_, sent)| sent.captured)
+            .map(|(_, height)| height),
+        asked_lately,
+    });
     StreamCard {
         own: true,
         graphs: vec![
@@ -897,7 +958,7 @@ fn share_card(data: &DiagnosticsData, session: &SessionSource, kind: VideoKind) 
         ],
         groups,
         health,
-        summary: summary.to_owned(),
+        summary,
         freezes: Vec::new(),
     }
 }

@@ -66,6 +66,8 @@ struct Window {
     moving: Arc<AtomicBool>,
     /// Frames handed out.
     given: Arc<AtomicU64>,
+    /// The timestamp of each frame handed out.
+    stamps: Arc<Mutex<Vec<i64>>>,
     lives: Lives,
     ring: Vec<NativeHandle>,
     /// What the pipeline said of each frame: whether it went on.
@@ -105,6 +107,10 @@ impl VideoSource for Window {
             }),
             Lives::InMemory => Surface::I420(black()),
         };
+        self.stamps
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(capture_us * 10);
         Ok(Some(CapturedFrame {
             frame: GpuFrame {
                 timestamp: capture_us * 10,
@@ -118,13 +124,14 @@ impl VideoSource for Window {
 }
 
 struct Encoders {
+    backend: Backend,
     /// The timestamps the encoder was given, to see that they only go up.
     timestamps: Arc<Mutex<Vec<i64>>>,
 }
 
 impl EncoderFactory for Encoders {
     fn backend(&self) -> Backend {
-        Backend::Nvenc
+        self.backend
     }
 
     fn codecs(&self) -> Option<CodecSet> {
@@ -136,10 +143,18 @@ impl EncoderFactory for Encoders {
         config: &EncoderConfig,
         codec: Codec,
     ) -> Result<Box<dyn VideoEncoder>, CreateError> {
+        // Like the hardware encoders of Windows: no session without the
+        // device of the share, whatever the pictures are made of.
+        if self.backend == Backend::Nvenc && config.device.is_none() {
+            return Err(CreateError::Unavailable {
+                backend: self.backend,
+                reason: "the configuration has no device",
+            });
+        }
         Ok(Box::new(Encoder {
             timestamps: Arc::clone(&self.timestamps),
             info: EncoderInfo {
-                backend: Backend::Nvenc,
+                backend: self.backend,
                 codec,
                 width: config.width,
                 height: config.height,
@@ -200,6 +215,7 @@ struct Run {
     pipeline: SendPipeline,
     moving: Arc<AtomicBool>,
     given: Arc<AtomicU64>,
+    stamps: Arc<Mutex<Vec<i64>>>,
     sent: Arc<Sent>,
     timestamps: Arc<Mutex<Vec<i64>>>,
     verdicts: Arc<Mutex<Vec<bool>>>,
@@ -207,28 +223,39 @@ struct Run {
 
 impl Run {
     fn start(lives: Lives) -> Self {
+        Self::start_on(lives, true)
+    }
+
+    /// A share whose encoder is given a device, or none: a hardware
+    /// encoder that needs one, and a software one behind it.
+    fn start_on(lives: Lives, device: bool) -> Self {
         let sent = Arc::new(Sent::default());
         let timestamps = Arc::new(Mutex::new(Vec::new()));
         let mut registry = Registry::new(Platform::Windows);
-        registry
-            .register_encoder(Box::new(Encoders {
-                timestamps: Arc::clone(&timestamps),
-            }))
-            .expect("NVENC is in the chain");
+        for backend in [Backend::Nvenc, Backend::OpenH264] {
+            registry
+                .register_encoder(Box::new(Encoders {
+                    backend,
+                    timestamps: Arc::clone(&timestamps),
+                }))
+                .expect("a backend of the chain");
+        }
         let registry = Arc::new(registry);
         let codecs = Codecs::new(Arc::clone(&registry), registry);
         let mut config = SendConfig::new(TrackId(1));
         config.fps = 30;
         config.preferred_codec = Codec::H264;
-        config.device = Some(NativeHandle::new("device"));
+        config.device = device.then(|| NativeHandle::new("device"));
         let moving = Arc::new(AtomicBool::new(true));
         let given = Arc::new(AtomicU64::new(0));
+        let stamps = Arc::new(Mutex::new(Vec::new()));
         let verdicts = Arc::new(Mutex::new(Vec::new()));
         let pipeline = SendPipeline::start(
             config,
             Box::new(Window {
                 moving: Arc::clone(&moving),
                 given: Arc::clone(&given),
+                stamps: Arc::clone(&stamps),
                 lives,
                 ring: (0..4_u64).map(NativeHandle::new).collect(),
                 verdicts: Arc::clone(&verdicts),
@@ -243,6 +270,7 @@ impl Run {
             pipeline,
             moving,
             given,
+            stamps,
             sent,
             timestamps,
             verdicts,
@@ -340,44 +368,83 @@ fn a_viewer_who_comes_to_a_still_window_gets_a_keyframe() {
 }
 
 #[test]
-fn the_last_picture_of_a_window_goes_out_though_the_pacer_dropped_it() {
-    // The window gives 200 frames a second and the share takes 30: most are
-    // dropped by the pacer, and the one before the window stood still is
-    // most likely one of them. Viewers must be left with that one.
+fn the_last_picture_of_a_window_goes_out_though_it_came_early() {
+    // The window gives 200 frames a second and the share takes 30: most
+    // come before their time and are held, a newer one takes the place of
+    // each, and the one before the window stood still is most likely held
+    // too. Viewers must be left with that one, at its deadline: not after
+    // the window stood still for a while, which is the rule for a keyframe
+    // that is owed and counts as a frame sent again.
     let run = Run::start(Lives::OnTheGraphicsCard);
     run.stand_still();
     let handle = run.pipeline.handle();
     let stats = run.pipeline.stats();
     let dropped = stats.drops.get(parties_video::SendDrop::Pacing);
     assert!(dropped > 0, "the pacer dropped frames: {stats:?}");
-    // Either the last frame captured was admitted, or it was sent again
-    // within the wait of the capture thread: in both cases the newest frame
-    // the transport got was captured no earlier than 100 ms before the
-    // window stood still, and nothing is repeated more than once.
-    assert!(handle.frames_repeated() <= 1);
-    let repeated = handle.frames_repeated();
+    assert_eq!(handle.frames_repeated(), 0, "nothing is sent twice");
     std::thread::sleep(Duration::from_millis(500));
-    assert_eq!(handle.frames_repeated(), repeated, "it is sent once");
+    assert_eq!(handle.frames_repeated(), 0);
 
     // The source was told of every frame whether it went on: a screen
     // writes its next frame over one that did not, and must not do that
     // to one that is sent after all. One verdict per frame, and one more
-    // for the frame that was sent again.
-    let verdicts = run.verdicts();
+    // for every frame that was held and went on at its deadline.
     let given = run.given.load(Ordering::Acquire);
-    assert_eq!(verdicts.len() as u64, given + repeated);
-    assert_eq!(verdicts.last(), Some(&true), "the newest frame went on");
-    let went_on = verdicts.iter().filter(|used| **used).count() as u64;
     run.until("the statistics of the pipeline at rest", |run| {
         let stats = run.pipeline.stats();
-        stats.frames_paced == went_on && stats.frames_delivered == given
+        stats.frames_delivered == given && run.verdicts().len() as u64 == given + stats.frames_held
     });
     let stats = run.pipeline.stats();
+    let verdicts = run.verdicts();
+    assert_eq!(verdicts.last(), Some(&true), "the newest frame went on");
+    let went_on = verdicts.iter().filter(|used| **used).count() as u64;
+    assert_eq!(stats.frames_paced, went_on);
+    assert!(stats.frames_held > 0, "frames went on at their deadline");
     assert_eq!(
         stats.drops.get(parties_video::SendDrop::Pacing),
-        given + repeated - went_on,
-        "every frame the pacer dropped was said to be free"
+        given - went_on,
+        "every frame a newer one took the place of was said to be free"
     );
+    // What went on at its deadline keeps the time it was captured at:
+    // its sound is of that time, not of the deadline. The times the
+    // encoder saw are those the source gave, and only go up.
+    let timestamps = run
+        .timestamps
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    assert!(
+        timestamps.windows(2).all(|pair| pair[0] < pair[1]),
+        "{timestamps:?}"
+    );
+    let stamps = run
+        .stamps
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    assert!(
+        timestamps.iter().all(|stamp| stamps.contains(stamp)),
+        "{timestamps:?} of {stamps:?}"
+    );
+    assert_eq!(timestamps.last(), stamps.last(), "the newest picture");
+}
+
+#[test]
+fn a_frame_in_memory_that_came_early_goes_out_at_its_deadline_too() {
+    // Holding a frame costs no copy, whatever it is made of.
+    let run = Run::start(Lives::InMemory);
+    run.stand_still();
+    let given = run.given.load(Ordering::Acquire);
+    run.until("the statistics of the pipeline at rest", |run| {
+        let stats = run.pipeline.stats();
+        stats.frames_delivered == given && run.verdicts().len() as u64 == given + stats.frames_held
+    });
+    assert_eq!(
+        run.verdicts().last(),
+        Some(&true),
+        "the newest frame went on"
+    );
+    assert_eq!(run.pipeline.handle().frames_repeated(), 0);
 }
 
 #[test]
@@ -392,4 +459,27 @@ fn frames_in_memory_are_not_kept_to_be_sent_again() {
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(run.sent.frames().len(), before);
     assert_eq!(handle.frames_repeated(), 0);
+}
+
+#[test]
+fn pictures_in_memory_get_the_hardware_encoder_when_the_share_has_a_device() {
+    // A camera hands out pictures in memory. The hardware encoder takes
+    // them, on the device the share was given; without a device it makes
+    // nothing, and the share is encoded in software. That was every
+    // camera: its source has no device of its own
+    // (`parties-core`'s `VideoHost::share_device` gives it one now).
+    let backend = |device: bool| {
+        let run = Run::start_on(Lives::InMemory, device);
+        run.until("the first frames", |run| run.sent.frames().len() >= 3);
+        run.until("the statistics", |run| {
+            run.pipeline.stats().encoder.is_some()
+        });
+        let stats = run.pipeline.stats();
+        // Neither is a fallback after a fault: it is what could be made.
+        assert!(!stats.software_fallback);
+        assert_eq!(stats.encoders_created, 1);
+        stats.encoder.map(|encoder| encoder.backend)
+    };
+    assert_eq!(backend(true), Some(Backend::Nvenc));
+    assert_eq!(backend(false), Some(Backend::OpenH264));
 }

@@ -10,7 +10,12 @@
 //! - A free-threaded frame pool of three BGRA buffers; the frames arrive on
 //!   a thread of the system, which only signals the capture thread here.
 //! - `IsBorderRequired(false)` and `IsCursorCaptureEnabled(true)`, where the
-//!   system supports them; failures are ignored, as in C++.
+//!   system supports them; failures are ignored, as in C++. The dirty
+//!   region mode is left at the system's default (the whole picture is
+//!   rendered, the regions are reported), and the regions are read to say
+//!   how much of a delivery changed ([`FrameDetail`]): whether the system
+//!   delivers a frame for a pointer that moved is not documented, and is
+//!   read off a real share that way.
 //! - `MinUpdateInterval` where the system has it (Windows 11 24H2), but
 //!   not at the share's frame interval, which is what the C++ set: at a
 //!   quarter of it ([`source_min_interval_us`]). The system delivers at
@@ -43,15 +48,30 @@
 //! ([`VideoSource::last_frame_used`]), and the next frame is written over
 //! a dropped one instead of taking the next texture of the ring. `parties-encdec`'s handle holds only the texture, so the
 //! source cannot tell when the encoder let go of one; see the crate report.
+//! A frame the pacer holds for its deadline is such a dropped one until it
+//! goes on: a newer frame is written over it and takes its place, which is
+//! what the pipeline does with the two as well.
+//!
+//! # What is measured
+//!
+//! Each frame carries what the system says of it ([`FrameDetail`]): when
+//! the compositor rendered it (`SystemRelativeTime`, a reading of the
+//! performance counter, from which the time it waited for this thread
+//! follows), how much of it changed (the dirty regions, Windows 11 24H2),
+//! and how many frames of the pool it replaced because this thread came
+//! late. A wait ends when a frame is there or the time is up, not at a
+//! signal with nothing behind it: the signal of a frame that was taken
+//! with the one before used to end the next wait at once, which the
+//! pipeline read as a source that stands still.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use parties_encdec::{D3d11Texture, GpuFrame, NativeHandle, PixelFormat, Surface, SurfaceLayout};
 use windows::Foundation::{TimeSpan, TypedEventHandler};
 use windows::Graphics::Capture::{
-    Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
+    Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
 };
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
@@ -64,6 +84,7 @@ use windows::Win32::Graphics::Direct3D11::{
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::Graphics::Gdi::HMONITOR;
+use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::WinRT::Direct3D11::{
     CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess,
 };
@@ -78,13 +99,23 @@ use crate::clock::now_us;
 use crate::pacing::source_min_interval_us;
 use crate::preview::PreviewReaderFactory;
 use crate::scale::ScalerFactory;
-use crate::source::{CapturedFrame, SourceError, SourceKind, SourceRequest, VideoSource};
+use crate::source::{
+    CapturedFrame, FrameDetail, SourceError, SourceKind, SourceRequest, VideoSource,
+};
 
 /// Buffers of the frame pool (`kFramePoolBuffers`).
 pub const FRAME_POOL_BUFFERS: i32 = 3;
 
 /// Textures of the source's own ring. See the module documentation.
 pub const RING_TEXTURES: usize = 4;
+
+/// Dirty regions of a frame that are added up
+/// ([`FrameDetail::changed`]); a frame with more counts as changed whole.
+pub const MAX_DIRTY_REGIONS: u32 = 256;
+
+/// A frame the system says it composed longer ago than this, in
+/// microseconds, or in the future, has no known time of composition.
+const MAX_PLAUSIBLE_LAG_US: i64 = 10_000_000;
 
 /// Sessions start one at a time.
 static SETUP: Mutex<()> = Mutex::new(());
@@ -147,6 +178,8 @@ struct Session {
     /// ([`VideoSource::last_frame_used`]): the next one is written over
     /// it, and the ring does not move.
     last_unused: bool,
+    /// What the system told of the frame handed out last.
+    detail: FrameDetail,
 }
 
 impl Drop for Session {
@@ -351,6 +384,7 @@ impl ScreenSource {
             ring_size: (0, 0),
             ring_next: 0,
             last_unused: false,
+            detail: FrameDetail::default(),
         })
     }
 
@@ -428,6 +462,60 @@ fn protect(device: &ID3D11Device) -> Result<(), SourceError> {
     Ok(())
 }
 
+/// How long ago the system composed `frame`, in microseconds: the time
+/// from its `SystemRelativeTime` (the reading of the performance counter
+/// at which the compositor rendered it, in units of 100 ns) to now. `None`
+/// when the system does not say, or says a time that is not within ten
+/// seconds before now: then the two are not on one clock here, and the
+/// reading would be a lie.
+fn lag_us(frame: &Direct3D11CaptureFrame) -> Option<i64> {
+    static FREQUENCY: OnceLock<i64> = OnceLock::new();
+    let composed = frame.SystemRelativeTime().ok()?.Duration;
+    let frequency = *FREQUENCY.get_or_init(|| {
+        let mut frequency = 0_i64;
+        // SAFETY: the call writes one integer to the place it is given.
+        #[allow(unsafe_code)]
+        let read = unsafe { QueryPerformanceFrequency(&mut frequency) };
+        if read.is_ok() { frequency } else { 0 }
+    });
+    if frequency <= 0 {
+        return None;
+    }
+    let mut counter = 0_i64;
+    // SAFETY: as above.
+    #[allow(unsafe_code)]
+    unsafe { QueryPerformanceCounter(&mut counter) }.ok()?;
+    let now = i128::from(counter) * 10_000_000 / i128::from(frequency);
+    let lag = i64::try_from((now - i128::from(composed)) / 10).ok()?;
+    (0..=MAX_PLAUSIBLE_LAG_US).contains(&lag).then_some(lag)
+}
+
+/// The share of the picture that changed since the frame before, from the
+/// frame's dirty regions (Windows 11 24H2). `None` where the system does
+/// not report them.
+fn changed_share(frame: &Direct3D11CaptureFrame, width: u32, height: u32) -> Option<f32> {
+    let regions = frame.DirtyRegions().ok()?;
+    let count = regions.Size().ok()?;
+    if count > MAX_DIRTY_REGIONS {
+        // Too many to add up: that is no small change.
+        return Some(1.0);
+    }
+    let mut area = 0_u64;
+    for index in 0..count {
+        let region = regions.GetAt(index).ok()?;
+        area = area.saturating_add(
+            u64::from(region.Width.max(0).unsigned_abs())
+                * u64::from(region.Height.max(0).unsigned_abs()),
+        );
+    }
+    let whole = u64::from(width) * u64::from(height);
+    if whole == 0 {
+        return None;
+    }
+    // Regions may overlap: the sum is an upper bound, capped at the whole.
+    Some((area as f64 / whole as f64).min(1.0) as f32)
+}
+
 /// The `TimeSpan` of `MinUpdateInterval` (units of 100 ns) for a share of
 /// `fps` frames per second: [`source_min_interval_us`].
 fn interval(fps: u32) -> TimeSpan {
@@ -475,6 +563,12 @@ impl VideoSource for ScreenSource {
         }
     }
 
+    fn last_frame_detail(&self) -> FrameDetail {
+        self.session
+            .as_ref()
+            .map_or_else(FrameDetail::default, |session| session.detail)
+    }
+
     fn stop(&mut self) {
         self.session = None;
     }
@@ -486,23 +580,37 @@ impl ScreenSource {
         session: &mut Session,
         timeout: Duration,
     ) -> Result<Option<CapturedFrame>, SourceError> {
-        // Take the newest frame; older ones are dropped with their buffers.
+        // Take the newest frame; older ones are dropped with their buffers,
+        // and counted: the capture thread came late for them.
+        let deadline = Instant::now() + timeout;
+        let mut merged = 0_u32;
         let mut newest = None;
-        while let Ok(frame) = session.pool.TryGetNextFrame() {
-            newest = Some(frame);
-        }
-        if newest.is_none() && self.arrival.wait(timeout) {
+        loop {
+            while let Ok(frame) = session.pool.TryGetNextFrame() {
+                if newest.replace(frame).is_some() {
+                    merged = merged.saturating_add(1);
+                }
+            }
+            if newest.is_some() {
+                break;
+            }
+            // A raise may be of a frame that was taken on the turn before,
+            // with nothing behind it: that is not the end of the wait.
+            // Giving up early would tell the pipeline that the source
+            // stands still when it does not.
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() || !self.arrival.wait(left) {
+                return Ok(None);
+            }
             if self.closed.load(Ordering::Acquire) {
                 return Err(SourceError::Closed(self.kind()));
-            }
-            while let Ok(frame) = session.pool.TryGetNextFrame() {
-                newest = Some(frame);
             }
         }
         let Some(frame) = newest else {
             return Ok(None);
         };
         let capture_us = now_us();
+        let composed_us = lag_us(&frame).map(|lag| capture_us.saturating_sub(lag));
 
         let content = frame
             .ContentSize()
@@ -559,6 +667,11 @@ impl ScreenSource {
                 .context
                 .CopySubresourceRegion(&target, 0, 0, 0, 0, &source, 0, Some(&region));
         }
+        session.detail = FrameDetail {
+            composed_us,
+            changed: changed_share(&frame, width, height),
+            merged,
+        };
         // The pool's buffer goes back now; the copy is ordered before any
         // later use of it on the same immediate context.
         let _ = frame.Close();

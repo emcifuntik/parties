@@ -172,7 +172,7 @@ pub fn share_card() -> StreamCard {
                     ("codec", "codec", "AV1"),
                     ("encoder", "encoder", "NVENC, hardware"),
                     ("target", "target", "60 fps, 6.0 Mbps"),
-                    ("limit", "role limit", "60 fps, 6.0 Mbps, 1080p"),
+                    ("limit", "role limit", "60 fps, 8.0 Mbps, 1080p"),
                     ("ceiling", "ceiling", "60 fps, 6.0 Mbps"),
                     ("scaling", "scaling", "on the graphics card"),
                 ],

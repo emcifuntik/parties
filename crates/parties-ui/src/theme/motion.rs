@@ -33,77 +33,15 @@ use lurq::{
     animation::{
         AnimatableProperty, Animation, AnimationFillMode, Keyframes, KeyframesId, Transition,
     },
-    app::{PassReport, Tree, component::Component, ctx::Ctx},
-    components::{Column, Row, Spacer, Stack},
-    core::Signal,
-    node::{Element, Outline, color::Color, transform::Transform2D},
+    app::Tree,
+    components::{Column, Row, Stack},
+    node::{Outline, color::Color, transform::Transform2D},
 };
 
 use super::{
     metrics::{LIST_ROW_SLOTS, PANEL_GAP, SIDE_PANEL_WIDTH, TOAST_GAP, TOAST_HEIGHTS},
     tokens::Surface,
 };
-
-/// What keeps every movement going to its end while a stream is on show.
-///
-/// A window that shows a live stream is drawn by the toolkit from the
-/// list of its last pass, with the new picture of the stream put in: a
-/// movement of the interface that runs meanwhile is not taken a step
-/// further by such a frame, and waits for whatever draws the window anew
-/// (a fade that the idle timer of a stream on the whole screen started
-/// waited for the pointer; a list of the Video page opened at the pace of
-/// the camera). The pulse beats after each frame that showed a stream
-/// while something moved ([`FramePulse::after_frame`], for the window's
-/// `on_paint`), and a beat makes the next frame a whole pass
-/// ([`FrameDriver`], mounted by the shell). Nothing beats in a window at
-/// rest, and nothing beats without a stream: there the toolkit asks for
-/// the frames of a movement itself.
-#[derive(Clone, Debug)]
-pub struct FramePulse(Signal<u64>);
-
-impl FramePulse {
-    pub fn new() -> Self {
-        Self(Signal::new(0))
-    }
-
-    /// Call after each frame the window presented, with the tree and what
-    /// the pass said of itself.
-    pub fn after_frame(&self, tree: &Tree, report: PassReport) {
-        if report.reasons.continuous_redraw_image && tree.has_active_timeline() {
-            self.0.update(|beats| *beats = beats.wrapping_add(1));
-        }
-    }
-}
-
-impl Default for FramePulse {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// One window has one pulse.
-impl PartialEq for FramePulse {
-    fn eq(&self, other: &Self) -> bool {
-        self.0.id() == other.0.id()
-    }
-}
-
-/// Follows the [`FramePulse`] of its window and draws nothing: being
-/// rendered again is what makes the pass after a beat a whole one.
-pub struct FrameDriver;
-
-impl Component for FrameDriver {
-    type Props = FramePulse;
-
-    fn create(_ctx: &mut Ctx) -> Self {
-        Self
-    }
-
-    fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
-        let _beats = ctx.props::<FramePulse>().0.get();
-        Spacer::new().absolute(0.0, 0.0, 0.0, 0.0)
-    }
-}
 
 /// How long things take, in milliseconds. Four steps, and no others.
 ///

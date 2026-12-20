@@ -94,6 +94,19 @@ async fn one_window_shares_and_the_other_watches() {
     assert!(counted.copied >= 8, "{counted:?}");
     assert_eq!(counted.undrawable, 0);
     assert_eq!(jonas.core.picture_counters(), PictureCounters::default());
+    // And one frame of the window, which is told of each copy: the
+    // picture is not one the toolkit draws again by itself, at the rate
+    // of the display. The window that shows no stream is told nothing.
+    assert!(!preview.image.requires_continuous_redraw());
+    soon(async {
+        // The first picture made the surface, which draws it.
+        while mila.model.pictures_drawn_so_far() + 1 < counted.copied {
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await;
+    assert!(mila.model.pictures_drawn_so_far() <= mila.core.picture_counters().copied);
+    assert_eq!(jonas.model.pictures_drawn_so_far(), 0);
     // With the chat in the middle nobody sees the room: the surface goes,
     // and nothing is copied, while the share itself goes on.
     mila.dispatch(Command::ShowChat);
@@ -104,11 +117,17 @@ async fn one_window_shares_and_the_other_watches() {
     })
     .await;
     let at_rest = mila.core.picture_counters().copied;
+    let drawn_at_rest = mila.model.pictures_drawn_so_far();
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(
         mila.core.picture_counters().copied,
         at_rest,
         "no picture is copied for a room nobody sees"
+    );
+    assert_eq!(
+        mila.model.pictures_drawn_so_far(),
+        drawn_at_rest,
+        "and nothing has the window draw"
     );
     assert!(mila.state().me.streams.screen);
     mila.dispatch(Command::ShowRoom);
@@ -465,6 +484,11 @@ async fn with_a_pump_the_pictures_are_given_on_the_callers_thread() {
         "no surface before the pump"
     );
     assert!(!live.state().me.streams.screen, "and no state");
+    assert_eq!(
+        live.model.pictures_drawn_so_far(),
+        0,
+        "and no word of a picture"
+    );
 
     // The window's thread takes both.
     pumped("the share", &|state| state.me.streams.screen).await;
@@ -482,6 +506,19 @@ async fn with_a_pump_the_pictures_are_given_on_the_callers_thread() {
     // The pictures themselves need no pump: they are drawn into the
     // surface the window has.
     assert_moving(&numbers(&preview, 6).await, "the preview");
+    // That one was copied is said on the pump, so that the window draws
+    // it: the driver woke the window's thread for it.
+    let drawn = live.model.pictures_drawn_so_far();
+    soon(async {
+        loop {
+            live.core.pump();
+            if live.model.pictures_drawn_so_far() > drawn {
+                break;
+            }
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await;
 
     // Stopping takes the surface away, on the pump again.
     live.dispatch(Command::ChooseShare(StreamSource::Screen));

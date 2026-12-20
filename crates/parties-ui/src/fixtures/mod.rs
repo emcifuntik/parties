@@ -278,6 +278,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
             share_frame_rate: "60 fps".to_owned(),
             share_bitrate_mbps: 8,
             share_bitrate_limit_mbps: None,
+            share_height_limit: None,
             share_audio: true,
         },
         hotkeys: glass_hotkeys(),

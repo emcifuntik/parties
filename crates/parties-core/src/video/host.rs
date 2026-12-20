@@ -466,6 +466,32 @@ impl VideoHost {
         }
     }
 
+    /// The device the encoder of a share of `source` works on: the one
+    /// the source's pictures live on (`opened`,
+    /// [`OpenedSource::device`]), and for a camera, whose pictures are in
+    /// memory, one like a share of a screen has
+    /// ([`VideoSources::encoder_device`]).
+    ///
+    /// The hardware encoders of Windows open their session on a device
+    /// whatever they are fed, and take pictures from memory on it. A
+    /// camera was shared without one, so every hardware encoder refused
+    /// ("the configuration has no Direct3D 11 device") and 1920 x 1080
+    /// was encoded by OpenH264 beside a share of a screen on NVENC, while
+    /// the settings page, whose look at the encoders did have a device,
+    /// named NVENC for it. A test pattern stays without one: it is what a
+    /// client without devices and every test shares, and opens no GPU.
+    pub(crate) fn share_device(
+        &self,
+        source: &ShareSource,
+        opened: Option<NativeHandle>,
+    ) -> Option<NativeHandle> {
+        match (opened, source) {
+            (Some(device), _) => Some(device),
+            (None, ShareSource::Camera { .. }) => self.sources.encoder_device(),
+            (None, _) => None,
+        }
+    }
+
     /// The same host, telling rooms it decodes each of `governed` only
     /// while a hardware decoder of it can be made: found by a probe of the
     /// primary registry
@@ -824,6 +850,47 @@ mod tests {
         // A probe of the caller's takes the place of all of it.
         let host = host.with_encoder_probe(Arc::new(EncoderSurvey::default));
         assert_eq!(host.survey_encoders(), EncoderSurvey::default());
+    }
+
+    #[test]
+    fn a_camera_is_encoded_on_a_device_like_a_screen() {
+        let codecs = || {
+            let registry = Arc::new(parties_encdec::Registry::new(
+                parties_encdec::Platform::Windows,
+            ));
+            Codecs::new(Arc::clone(&registry), registry)
+        };
+        let camera = ShareSource::Camera { id: "cam".into() };
+        let screen = ShareSource::Screen { id: 1 };
+        let pattern = ShareSource::Synthetic(SyntheticPattern {
+            kind: ShareKind::Camera,
+            width: 1280,
+            height: 720,
+            fps: 30,
+            detail: 0,
+        });
+        let host = VideoHost::new(codecs(), CodecSet::EMPTY, Desk { device: true });
+        // A camera's pictures are in memory and its source has no device:
+        // the share gets the one the look at the encoders has.
+        assert!(host.share_device(&camera, None).is_some());
+        // A source with a device of its own keeps it.
+        let own = NativeHandle::new(9_u16);
+        let kept = host
+            .share_device(&screen, Some(own.clone()))
+            .expect("the device of the source");
+        assert!(kept.downcast_ref::<u16>().is_some());
+        let kept = host
+            .share_device(&camera, Some(own))
+            .expect("the device of the source");
+        assert!(kept.downcast_ref::<u16>().is_some());
+        // Nothing else is given one: a capture that came without a device
+        // has no pictures an encoder could take on one, and a pattern
+        // opens no GPU.
+        assert!(host.share_device(&screen, None).is_none());
+        assert!(host.share_device(&pattern, None).is_none());
+        // A host without one has none to give.
+        let host = VideoHost::new(codecs(), CodecSet::EMPTY, Desk { device: false });
+        assert!(host.share_device(&camera, None).is_none());
     }
 
     #[test]

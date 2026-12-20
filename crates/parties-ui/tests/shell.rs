@@ -1112,6 +1112,87 @@ fn the_video_page_sits_where_the_design_draws_it() {
     assert_eq!(shell.text("video-bitrate-value"), "8 Mbps");
 }
 
+/// A window with a camera preview draws when a picture of the camera
+/// arrived, and not at the rate of its display: a preview of 30 pictures
+/// a second had a window of 144 Hz draw 144 times a second.
+#[test]
+fn a_camera_preview_draws_the_window_for_each_picture_and_not_at_the_display_rate() {
+    // The preview is on from the start: a press would leave the toolkit
+    // waiting for a second one, which is a frame of its own.
+    let mut state = fixtures::glass_settings(&Pictures::none(), SettingsPage::VideoAndSharing);
+    state.video.camera_preview = true;
+    let mut shell = Harness::moving(state);
+    let (width, height) = (320_u32, 180_u32);
+    let len = (width * height * 3 / 2) as usize;
+    // The picture as the driver makes it (`live::video::Surface`).
+    let picture = StreamingImage::new_nv12_manual_redraw(vec![128; len], width, height);
+    shell
+        .model
+        .set_camera_preview_surface(Some(picture.image_data()));
+    shell.settle();
+    assert!(shell.exists("video-preview-live"));
+    // Nothing asks for frames: the picture is not one the toolkit draws
+    // again by itself, and the window is at rest.
+    assert!(!picture.image_data().requires_continuous_redraw());
+    let wants_a_frame =
+        |shell: &Harness| shell.tree.needs_redraw() || shell.tree.has_active_timeline();
+    assert!(!wants_a_frame(&shell));
+    // Draws until the window is at rest again, and says how many frames
+    // that took. The toolkit follows every change of the model with one
+    // pass more (any change of state does that, not only a picture), so
+    // a picture is a frame or two, never a frame per refresh.
+    let frames_for = |shell: &mut Harness| {
+        let mut frames = 0_u32;
+        while wants_a_frame(shell) {
+            shell.pass();
+            frames += 1;
+            assert!(frames <= 2, "a picture is drawn in two frames at most");
+        }
+        frames
+    };
+
+    // One second on a display of 144 Hz, with a camera of 30 pictures a
+    // second: the window draws at a refresh only when it has to.
+    let (mut paints, mut pictures, mut idle_paints) = (0_u32, 0_u32, 0_u32);
+    let mut since_picture = u32::MAX;
+    for refresh in 0..144_u32 {
+        if refresh * 30 / 144 >= pictures {
+            picture.set_nv12(vec![(pictures % 200) as u8; len]);
+            shell.model.picture_drawn();
+            pictures += 1;
+            since_picture = 0;
+        } else {
+            since_picture = since_picture.saturating_add(1);
+        }
+        if wants_a_frame(&shell) {
+            shell.pass();
+            paints += 1;
+            // The frame of a picture and its follow-up: nothing later.
+            if since_picture > 1 {
+                idle_paints += 1;
+            }
+        }
+    }
+    assert_eq!(pictures, 30);
+    assert!(
+        (pictures..=2 * pictures).contains(&paints),
+        "{paints} frames for {pictures} pictures"
+    );
+    assert_eq!(idle_paints, 0, "no frame at a refresh without a picture");
+    frames_for(&mut shell);
+
+    // A camera that delivers nothing leaves the window at rest.
+    for _ in 0..144 {
+        assert!(!wants_a_frame(&shell));
+    }
+    // Two pictures between two refreshes are drawn as one.
+    shell.model.picture_drawn();
+    shell.model.picture_drawn();
+    assert!(wants_a_frame(&shell));
+    assert!((1..=2).contains(&frames_for(&mut shell)));
+    assert_eq!(shell.model.pictures_drawn_so_far(), 32);
+}
+
 #[test]
 fn the_preview_button_starts_and_stops_the_camera_preview() {
     let mut shell = Harness::settings(SettingsPage::VideoAndSharing);
@@ -1130,8 +1211,12 @@ fn the_preview_button_starts_and_stops_the_camera_preview() {
     let (width, height) = (320, 180);
     let luma = width * height;
     shell.model.set_camera_preview_surface(Some(
-        StreamingImage::new_nv12(vec![128; luma + luma / 2], width as u32, height as u32)
-            .image_data(),
+        StreamingImage::new_nv12_manual_redraw(
+            vec![128; luma + luma / 2],
+            width as u32,
+            height as u32,
+        )
+        .image_data(),
     ));
     shell.pass();
     assert_eq!(shell.bounds("video-preview"), place);
@@ -1216,7 +1301,7 @@ fn the_bitrate_says_what_the_roles_allow_when_the_slider_reaches_above_it() {
     let mut shell = Harness::with(state);
     assert_eq!(
         shell.text("video-bitrate-hint"),
-        "Average. Your roles allow up to 8 Mbps; more is not sent."
+        "Average. Your roles allow up to 8 Mbps."
     );
     // The line stays inside its card.
     let (x, _, width, _) = shell.bounds("video-bitrate-hint");
@@ -1236,6 +1321,42 @@ fn the_bitrate_says_what_the_roles_allow_when_the_slider_reaches_above_it() {
     assert_eq!(
         shell.text("video-bitrate-value"),
         "20 Mbps set, 8 Mbps sent"
+    );
+    // And the line under it says the limit in words.
+    assert_eq!(
+        shell.text("video-bitrate-hint"),
+        "Your roles allow 8 Mbps; you asked for 20 Mbps."
+    );
+    // With the height the roles allow, which nothing else on the page
+    // says; without a limit of the height no number stands for it.
+    let mut state = fixtures::glass_shell(&Pictures::none());
+    state.settings_page = SettingsPage::VideoAndSharing;
+    state.switcher.view = View::Settings;
+    state.video.share_bitrate_mbps = 20;
+    state.video.share_bitrate_limit_mbps = Some(8);
+    state.video.share_height_limit = Some(1080);
+    let mut limited = Harness::with(state.clone());
+    assert_eq!(
+        limited.text("video-bitrate-hint"),
+        "Your roles allow 8 Mbps and 1080p; you asked for 20 Mbps."
+    );
+    let (hint_x, _, hint_width, _) = limited.bounds("video-bitrate-hint");
+    let (card_x, _, card_width, _) = limited.bounds("settings-sharing");
+    assert!(
+        hint_x + hint_width <= card_x + card_width - 28.0,
+        "{hint_x} {hint_width}"
+    );
+    state.video.share_bitrate_mbps = 6;
+    let mut limited = Harness::with(state.clone());
+    assert_eq!(
+        limited.text("video-bitrate-hint"),
+        "Average. Your roles allow up to 8 Mbps and 1080p."
+    );
+    state.video.share_bitrate_limit_mbps = None;
+    let mut limited = Harness::with(state);
+    assert_eq!(
+        limited.text("video-bitrate-hint"),
+        "Average. Your roles allow pictures up to 1080p."
     );
     // The longer value ends where the short one does, at the end of its
     // row, and leaves the label of the row its room.

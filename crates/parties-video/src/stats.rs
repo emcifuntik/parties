@@ -6,12 +6,14 @@
 use parties_encdec::{Codec, DecoderInfo, EncoderInfo};
 use parties_media::{VideoReceiveStats, VideoSendStats};
 
+use crate::delivery::{DeliveryStats, moving_rate};
 use crate::freeze::FreezeLog;
 
 /// Why the send pipeline dropped a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SendDrop {
-    /// Captured earlier than the frame rate allows (the pacer).
+    /// Captured earlier than the frame rate allows, and replaced by a
+    /// newer capture before its deadline came (the pacer).
     Pacing,
     /// Smaller than [`MIN_ENCODE_DIMENSION`](crate::limits::MIN_ENCODE_DIMENSION).
     TooSmall,
@@ -237,6 +239,22 @@ pub struct SendStats {
     /// Frames per second the pacer let through toward the encoder: never
     /// more than the frame rate asked for.
     pub fps_captured: f64,
+    /// Frames per second the pacer let through, counted over the part of
+    /// the last window in which the source moved
+    /// ([`moving_share`](Self::moving_share)): what the share makes of a
+    /// source while it gives pictures. At the frame rate asked for while
+    /// [`fps_captured`](Self::fps_captured) is below it, the share is as
+    /// fast as its source: the rest of the time there was nothing new to
+    /// send. 0 when the source moved for less than a tenth of the window
+    /// ([`MIN_MOVING_SHARE`](crate::delivery::MIN_MOVING_SHARE)).
+    pub fps_moving: f64,
+    /// The part of the last window in which the source moved, from 0 to
+    /// 1: all of it less the gaps longer than
+    /// [`STILL_GAP_US`](crate::delivery::STILL_GAP_US) between two frames
+    /// of the source.
+    pub moving_share: f64,
+    /// The rhythm of the source's deliveries ([`crate::delivery`]).
+    pub delivery: DeliveryStats,
     /// Frames per second handed to the transport.
     pub fps_sent: f64,
     /// Bits per second handed to the transport, stream headers included.
@@ -252,13 +270,22 @@ pub struct SendStats {
     pub frames_delivered: u64,
     /// Frames the pacer let through to the encoder: what the source
     /// delivered, less what came faster than the frame rate allows
-    /// ([`SendDrop::Pacing`]) or too small ([`SendDrop::TooSmall`]), plus
-    /// the pictures sent again while the source stood still
+    /// ([`SendDrop::Pacing`]) or too small ([`SendDrop::TooSmall`]) and
+    /// the one it holds for its deadline, plus the pictures sent again
+    /// while the source stood still
     /// ([`frames_repeated`](Self::frames_repeated)).
     pub frames_paced: u64,
     /// Of those, the pictures of a source that stood still, sent again so
     /// that a viewer who joins gets one.
     pub frames_repeated: u64,
+    /// Frames that came before their time, were held, and went on at the
+    /// deadline because nothing newer had come ([`crate::pacing`]). They
+    /// are among [`frames_paced`](Self::frames_paced).
+    pub frames_held: u64,
+    /// How often the pacer re-anchored its deadline: the source gave
+    /// nothing for more than two frame intervals, and the frames of that
+    /// hole are not made up for.
+    pub pacer_stalls: u64,
     /// Frames handed to the encoder: what the pacer let through, less
     /// what was dropped before it (superseded by a newer frame, turned
     /// away by admission, on hold, not scaled, without an encoder).
@@ -299,6 +326,25 @@ pub struct SendStats {
     /// Whether a scaler was given and given up (it could not be made, or
     /// failed too often): frames on the GPU go at their captured size.
     pub scaler_given_up: bool,
+}
+
+impl SendStats {
+    /// Over the time since `before`, an earlier snapshot of the same
+    /// share: the part of it in which the source moved, from 0 to 1, and
+    /// the frames per second the pacer let through over that part alone
+    /// ([`moving_rate`]). What [`moving_share`](Self::moving_share) and
+    /// [`fps_moving`](Self::fps_moving) are of the last window, for a
+    /// longer time: the ten seconds between two lines of a log.
+    #[must_use]
+    pub fn moving_since(&self, before: &Self) -> (f64, f64) {
+        moving_rate(
+            self.at_us.saturating_sub(before.at_us),
+            self.delivery
+                .still_us
+                .saturating_sub(before.delivery.still_us),
+            self.frames_paced.saturating_sub(before.frames_paced),
+        )
+    }
 }
 
 /// The statistics of a receive pipeline.

@@ -41,8 +41,13 @@
 //!   (a counted handle; a frame in memory would be copied every time, and
 //!   the sources that stand still hand out textures), and sends it again
 //!   when the source has been still for [`MAX_SOURCE_WAIT`] and a keyframe
-//!   is owed, or when the pacer had dropped it: the picture viewers are
-//!   left with is the last one captured.
+//!   is owed.
+//! - **The newest picture at the deadline** (new in 2.0; the C++ dropped a
+//!   frame that came before its time): a frame the pacer does not take yet
+//!   is held, a newer one takes its place, and when the deadline comes and
+//!   nothing newer has, it goes on then, with the time it was captured at
+//!   ([`crate::pacing`]). The picture viewers are left with is the last
+//!   one captured, one frame interval after it at the latest.
 //! - **A frame the server refused** for a limit of the publisher's roles
 //!   is not a lost frame (this is new in 2.0: the C++ server enforced no
 //!   limits). The pipeline holds, sends nothing for a second or more, and
@@ -84,14 +89,16 @@
 //!   captured size, rounded to even, and neither the scale setting nor the
 //!   size ceiling applies to them.
 
+use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use bytes::Bytes;
 use parties_encdec::{
-    Codec, CodecSet, EncodeError, EncodedFrame, EncoderConfig, EncoderInfo, GpuFrame, NativeHandle,
-    Surface, VideoEncoder,
+    Attempt, BackendKind, Codec, CodecSet, EncodeError, EncodedFrame, EncoderConfig, EncoderInfo,
+    GpuFrame, NativeHandle, Surface, VideoEncoder,
 };
 use parties_media::{
     ConnectionStatsSample, VIDEO_ADAPT_MIN_BITRATE, VIDEO_DEFAULT_BITRATE, VIDEO_MAX_BITRATE,
@@ -103,6 +110,7 @@ use thiserror::Error;
 
 use crate::clock::{now_us, wire_ms};
 use crate::codecs::Codecs;
+use crate::delivery::{DeliveryMeter, moving_rate};
 use crate::keyframe::{KeyframeDecision, KeyframeRequestGate};
 use crate::limits::{
     ENCODE_TICK, ENCODER_REINIT_MIN_INTERVAL_US, ENCODER_RETRY_INTERVAL_US,
@@ -110,7 +118,7 @@ use crate::limits::{
     RATE_WINDOW_US, STATS_INTERVAL_US,
 };
 use crate::meter::{DurationMeter, RateMeter};
-use crate::pacing::FramePacer;
+use crate::pacing::{FramePacer, Paced};
 use crate::refusal::{HoldDecision, RefusalHold};
 use crate::scale::{GpuScaler, MAX_CONSECUTIVE_SCALE_FAILURES, ScaleError, ScalerFactory, fits};
 use crate::sizing::{Scale, encode_size, even, scale_i420};
@@ -246,6 +254,12 @@ struct SendShared {
     // The capture thread's counters.
     frames_delivered: AtomicU64,
     frames_paced: AtomicU64,
+    /// Frames that were held for their deadline and went on at it.
+    frames_held: AtomicU64,
+    /// How often the pacer re-anchored its deadline after a stall.
+    pacer_stalls: AtomicU64,
+    /// The rhythm of the source's deliveries.
+    delivery: Mutex<DeliveryMeter>,
     drops_pacing: AtomicU64,
     drops_too_small: AtomicU64,
     drops_superseded: AtomicU64,
@@ -446,6 +460,9 @@ impl SendPipeline {
             reported_refused: NewestSeq::default(),
             frames_delivered: AtomicU64::new(0),
             frames_paced: AtomicU64::new(0),
+            frames_held: AtomicU64::new(0),
+            pacer_stalls: AtomicU64::new(0),
+            delivery: Mutex::new(DeliveryMeter::new()),
             drops_pacing: AtomicU64::new(0),
             drops_too_small: AtomicU64::new(0),
             drops_superseded: AtomicU64::new(0),
@@ -521,10 +538,13 @@ impl Drop for SendPipeline {
 fn capture_loop(shared: &SendShared, mut source: Box<dyn VideoSource>) {
     let mut fps = shared.fps.load(Ordering::Acquire);
     let mut pacer = FramePacer::new(fps);
-    // The newest frame the source gave, while it can be sent again, and
-    // whether it went on to the encoder.
+    // The newest frame the source gave, while it can be sent again for a
+    // keyframe that is owed.
     let mut newest: Option<CapturedFrame> = None;
-    let mut newest_went_on = true;
+    // The frame the pacer holds for its deadline.
+    let mut held: Option<CapturedFrame> = None;
+    // When the source last gave a frame.
+    let mut last_delivery_us: Option<i64> = None;
     while !shared.stop.load(Ordering::Acquire) {
         let wanted = shared.fps.load(Ordering::Acquire);
         if wanted != fps {
@@ -532,9 +552,23 @@ fn capture_loop(shared: &SendShared, mut source: Box<dyn VideoSource>) {
             pacer.set_fps(fps);
             source.set_rate(fps);
         }
-        match source.next_frame(MAX_SOURCE_WAIT) {
+        // No longer than until the held frame is due.
+        let timeout = pacer
+            .held_due_in_us(now_us())
+            .map_or(MAX_SOURCE_WAIT, |due_in| {
+                Duration::from_micros(due_in.unsigned_abs()).min(MAX_SOURCE_WAIT)
+            });
+        match source.next_frame(timeout) {
             Ok(Some(frame)) => {
                 shared.frames_delivered.fetch_add(1, Ordering::AcqRel);
+                lock(&shared.delivery).on_delivery(frame.capture_us, &source.last_frame_detail());
+                last_delivery_us = Some(frame.capture_us);
+                // A newer frame takes the place of the held one, which the
+                // source may have written this one over.
+                if held.take().is_some() {
+                    shared.drops_pacing.fetch_add(1, Ordering::AcqRel);
+                    pacer.drop_held();
+                }
                 if frame.frame.width < MIN_ENCODE_DIMENSION
                     || frame.frame.height < MIN_ENCODE_DIMENSION
                 {
@@ -542,45 +576,60 @@ fn capture_loop(shared: &SendShared, mut source: Box<dyn VideoSource>) {
                     source.last_frame_used(false);
                     continue;
                 }
-                let admitted = pacer.admit(frame.capture_us);
-                source.last_frame_used(admitted);
                 newest = can_repeat(&frame).then(|| frame.clone());
-                newest_went_on = admitted;
-                if !admitted {
-                    shared.drops_pacing.fetch_add(1, Ordering::AcqRel);
-                    continue;
+                match pacer.offer(frame.capture_us) {
+                    Paced::Send => {
+                        source.last_frame_used(true);
+                        shared.frames_paced.fetch_add(1, Ordering::AcqRel);
+                        if shared.slot.put(frame).is_some() {
+                            shared.drops_superseded.fetch_add(1, Ordering::AcqRel);
+                        }
+                    }
+                    Paced::Hold => {
+                        source.last_frame_used(false);
+                        held = Some(frame);
+                    }
                 }
-                shared.frames_paced.fetch_add(1, Ordering::AcqRel);
-                if shared.slot.put(frame).is_some() {
-                    shared.drops_superseded.fetch_add(1, Ordering::AcqRel);
-                }
+                shared.pacer_stalls.store(pacer.stalls(), Ordering::Release);
             }
-            // The source stands still. Its newest frame goes again when
-            // the pacer had dropped it, or when a keyframe is owed that
+            // The source gave nothing in time. The held frame goes on
+            // when its deadline has come; the newest frame goes again
+            // when the source stands still and a keyframe is owed that
             // nothing else would be made of.
             Ok(None) => {
+                let now = now_us();
+                if pacer.take_held(now) {
+                    shared.pacer_stalls.store(pacer.stalls(), Ordering::Release);
+                    let Some(frame) = held.take() else {
+                        continue;
+                    };
+                    // It goes on after all: the source keeps it. With the
+                    // time it was captured at, which its sound is of: a
+                    // picture held for up to an interval and stamped with
+                    // its deadline would be shown that much behind its
+                    // sound.
+                    source.last_frame_used(true);
+                    shared.frames_held.fetch_add(1, Ordering::AcqRel);
+                    shared.frames_paced.fetch_add(1, Ordering::AcqRel);
+                    if shared.slot.put(frame).is_some() {
+                        shared.drops_superseded.fetch_add(1, Ordering::AcqRel);
+                    }
+                    continue;
+                }
+                let still = held.is_none()
+                    && last_delivery_us.is_none_or(|last| {
+                        now.saturating_sub(last)
+                            >= i64::try_from(MAX_SOURCE_WAIT.as_micros()).unwrap_or(i64::MAX)
+                    });
+                if !still {
+                    continue;
+                }
                 let owed = shared.repeat_wanted.swap(false, Ordering::AcqRel)
                     || shared.keyframe_wanted.load(Ordering::Acquire);
-                if (owed || !newest_went_on)
-                    && let Some(frame) = &newest
-                {
-                    // A picture of now: its times move on by as long as
-                    // the source stood still, in the units of each (the
-                    // timestamp of a frame counts 100 ns).
-                    let mut again = frame.clone();
-                    let now = now_us();
-                    let stood = now.saturating_sub(again.capture_us);
-                    again.capture_us = now;
-                    again.frame.timestamp = again
-                        .frame
-                        .timestamp
-                        .saturating_add(stood.saturating_mul(10));
-                    newest_went_on = true;
-                    // It goes on after all: the source keeps it.
-                    source.last_frame_used(true);
+                if owed && let Some(frame) = &newest {
                     shared.frames_repeated.fetch_add(1, Ordering::AcqRel);
                     shared.frames_paced.fetch_add(1, Ordering::AcqRel);
-                    if shared.slot.put(again).is_some() {
+                    if shared.slot.put(picture_of(frame.clone(), now)).is_some() {
                         shared.drops_superseded.fetch_add(1, Ordering::AcqRel);
                     }
                 }
@@ -592,6 +641,20 @@ fn capture_loop(shared: &SendShared, mut source: Box<dyn VideoSource>) {
         }
     }
     source.stop();
+}
+
+/// `frame` as a picture of `now_us`: the source gave nothing newer since
+/// it was captured, so it is what the source shows now. Its times move on
+/// by as long as it waited, in the units of each (the timestamp of a frame
+/// counts 100 ns).
+fn picture_of(mut frame: CapturedFrame, now_us: i64) -> CapturedFrame {
+    let waited = now_us.saturating_sub(frame.capture_us).max(0);
+    frame.capture_us = frame.capture_us.saturating_add(waited);
+    frame.frame.timestamp = frame
+        .frame
+        .timestamp
+        .saturating_add(waited.saturating_mul(10));
+    frame
 }
 
 /// Whether a captured frame can be kept to be sent again: one on the
@@ -613,13 +676,19 @@ fn encode_loop(shared: &SendShared, mut core: SendCore) {
         }
         let now = now_us();
         core.feedback(shared, now);
+        let waited_in_vain = frame.is_none();
         if let Some(frame) = frame {
             core.process(shared, frame, now);
-        } else if core.owes_keyframe() {
-            // Nothing to make it of: the capture thread sends its newest
-            // frame again if the source stands still.
-            shared.repeat_wanted.store(true, Ordering::Release);
         }
+        // A keyframe that is owed and has nothing to be made of: the
+        // capture thread sends its newest frame again if the source
+        // stands still. Said anew on every turn, so that a wish from
+        // before a frame came (the first turn of a share is one) does not
+        // stand until the source next stands still and cost a frame sent
+        // twice for nothing.
+        shared
+            .repeat_wanted
+            .store(waited_in_vain && core.owes_keyframe(), Ordering::Release);
         core.publish_stats(shared, now_us(), false);
     }
     // The encoder and the transport are dropped here, on the thread that
@@ -694,9 +763,20 @@ struct SendCore {
     sent: RateMeter,
     encode_time: DurationMeter,
     last_stats_us: Option<i64>,
-    paced_at: Option<(i64, u64, u64)>,
+    paced_at: Option<RatesAt>,
     fps_captured: f64,
     fps_delivered: f64,
+    fps_moving: f64,
+    moving_share: f64,
+}
+
+/// The capture thread's counts at the start of a rate window.
+#[derive(Clone, Copy, Debug)]
+struct RatesAt {
+    at_us: i64,
+    paced: u64,
+    delivered: u64,
+    still_us: i64,
 }
 
 impl SendCore {
@@ -750,6 +830,8 @@ impl SendCore {
             paced_at: None,
             fps_captured: 0.0,
             fps_delivered: 0.0,
+            fps_moving: 0.0,
+            moving_share: 0.0,
         }
     }
 
@@ -1061,7 +1143,14 @@ impl SendCore {
                     fps,
                     bitrate_kbps = config.bitrate / 1000,
                     ceiling_kbps = self.target_bps / 1000,
-                    software = self.use_software,
+                    // What the encoder is, and why it is that: a software
+                    // backend is chosen when the hardware gave up during
+                    // the share, or when none could be made (each one
+                    // that was tried is named with its reason).
+                    software = is_software(&info),
+                    after_hardware_fault = self.use_software,
+                    on_device = config.device.is_some(),
+                    tried_before = %tried(&created.failed),
                     "video encoder made"
                 );
                 self.encoder = Some(ActiveEncoder {
@@ -1189,15 +1278,37 @@ impl SendCore {
         self.encode_time.roll(now);
         let paced = shared.frames_paced.load(Ordering::Acquire);
         let delivered = shared.frames_delivered.load(Ordering::Acquire);
+        let delivery = lock(&shared.delivery).stats(now);
         match self.paced_at {
-            Some((at, count, source)) if now.saturating_sub(at) >= RATE_WINDOW_US => {
-                let window = now.saturating_sub(at) as f64;
-                self.fps_captured = paced.saturating_sub(count) as f64 * 1e6 / window;
-                self.fps_delivered = delivered.saturating_sub(source) as f64 * 1e6 / window;
-                self.paced_at = Some((now, paced, delivered));
+            Some(at) if now.saturating_sub(at.at_us) >= RATE_WINDOW_US => {
+                let window = now.saturating_sub(at.at_us);
+                let frames = paced.saturating_sub(at.paced) as f64;
+                self.fps_captured = frames * 1e6 / window as f64;
+                self.fps_delivered =
+                    delivered.saturating_sub(at.delivered) as f64 * 1e6 / window as f64;
+                // The part of the window in which the source moved, and
+                // the rate over that part alone.
+                (self.moving_share, self.fps_moving) = moving_rate(
+                    window,
+                    delivery.still_us.saturating_sub(at.still_us),
+                    paced.saturating_sub(at.paced),
+                );
+                self.paced_at = Some(RatesAt {
+                    at_us: now,
+                    paced,
+                    delivered,
+                    still_us: delivery.still_us,
+                });
             }
             Some(_) => {}
-            None => self.paced_at = Some((now, paced, delivered)),
+            None => {
+                self.paced_at = Some(RatesAt {
+                    at_us: now,
+                    paced,
+                    delivered,
+                    still_us: delivery.still_us,
+                });
+            }
         }
         let mut drops = self.drops;
         drops.add_n(
@@ -1224,6 +1335,9 @@ impl SendCore {
             target_bitrate_bps: self.target_bps,
             fps_delivered: self.fps_delivered,
             fps_captured: self.fps_captured,
+            fps_moving: self.fps_moving,
+            moving_share: self.moving_share,
+            delivery,
             fps_sent: self.sent.events_per_s(),
             bitrate_sent_bps: self.sent.bits_per_s(),
             encoder: self.encoder.as_ref().map(|active| active.info),
@@ -1232,6 +1346,8 @@ impl SendCore {
             frames_delivered: delivered,
             frames_paced: paced,
             frames_repeated: shared.frames_repeated.load(Ordering::Acquire),
+            frames_held: shared.frames_held.load(Ordering::Acquire),
+            pacer_stalls: shared.pacer_stalls.load(Ordering::Acquire),
             frames_submitted: self.frames_submitted,
             frames_encoded: self.frames_encoded,
             frames_sent: self.frames_sent,
@@ -1255,6 +1371,30 @@ impl SendCore {
         };
         *lock(&shared.stats) = stats;
     }
+}
+
+/// Whether an encoder is a software one, whatever made the pipeline take
+/// it.
+fn is_software(info: &EncoderInfo) -> bool {
+    info.backend.kind() == BackendKind::Software
+}
+
+/// The candidates a selection tried before the one it made, each with why
+/// it was not made, for the log: "NVENC AV1: ..., AMF AV1: ...". Empty
+/// when the first one worked.
+fn tried(failed: &[Attempt]) -> String {
+    let mut text = String::new();
+    for attempt in failed {
+        if !text.is_empty() {
+            text.push_str("; ");
+        }
+        let _ = write!(
+            text,
+            "{} {}: {}",
+            attempt.candidate.backend, attempt.candidate.codec, attempt.error
+        );
+    }
+    text
 }
 
 /// A frame in memory as the encoder takes it: scaled to the encode size.

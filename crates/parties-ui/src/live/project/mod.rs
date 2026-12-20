@@ -12,6 +12,7 @@ mod diagnostics;
 #[cfg(test)]
 mod diagnostics_tests;
 mod party;
+mod share_limit;
 mod video;
 
 use parties_core::{CacheUsage, ConnectionState, DeviceProblem, DeviceState, Reach};
@@ -614,6 +615,9 @@ fn video_settings(sources: &Sources, view: &ViewState) -> VideoSettings {
             .map(|limits| limits.max_video_bitrate / 1000)
             .filter(|limit| *limit < *stored::SHARE_BITRATE_RANGE.end() / 1000)
             .map(|limit| i32::try_from(limit).unwrap_or(i32::MAX)),
+        share_height_limit: limits
+            .map(|limits| limits.max_video_height)
+            .filter(|limit| *limit != u32::MAX),
         share_audio: video.share_audio,
     }
 }

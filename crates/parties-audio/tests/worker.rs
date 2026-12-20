@@ -1283,8 +1283,13 @@ fn the_microphone_test_plays_the_microphone_back_and_stops() {
         .expect("room for a command");
     backend.feed_capture(&speech(50));
     run(&mut core, &mut handles, 1_200);
+    // Half the slider is 10 dB less (the volume curve): about a tenth of
+    // the energy, give or take what the codec makes of the words.
     let quiet = energy(&backend.take_played());
-    assert!(quiet > 0.0 && quiet < heard / 10.0, "{quiet} of {heard}");
+    assert!(
+        quiet > heard / 20.0 && quiet < heard / 5.0,
+        "{quiet} of {heard}"
+    );
 
     // Off, in the middle of a word: what the test had queued is gone with
     // it. The 20 ms that were on their way to the device are still
@@ -1344,10 +1349,11 @@ fn the_test_sound_plays_once_at_the_volume_asked_for() {
     let tail = &played[played.len() - 2 * 4_800..];
     assert_eq!(energy(tail), 0.0);
 
-    // Half the slider is 20 dB less; nothing at all is silence.
+    // Half the slider is 10 dB less, a tenth of the energy (the volume
+    // curve); nothing at all is silence.
     let (_, played) = play(&mut core, &mut handles, 0.5);
     let soft = energy(&played);
-    assert!((loud / soft - 100.0).abs() < 5.0, "{loud} to {soft}");
+    assert!((loud / soft - 10.0).abs() < 0.5, "{loud} to {soft}");
     let (started, played) = play(&mut core, &mut handles, 0.0);
     assert!(started);
     assert_eq!(energy(&played), 0.0);

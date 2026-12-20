@@ -606,6 +606,7 @@ graph LR
 | Echo cancellation | The far-end reference is what the playback chain hands to the device, after the mix and the limiter: voices, auxiliary audio, cues. Both chains run on the audio worker, so the reference is handed over by a call, with no queue between threads. Anything the client plays must go through that chain (the sound of a watched stream too), or it comes back as echo; the interface sounds the desktop shell plays on a stream of its own, as 1.x did, are not in it yet. The delay between reference and echo is not known and drifts: the canceller finds and follows it; the worker only tells it of silence a starved device played. Off, nothing is built and nothing is copied (`parties_audio::echo`) |
 | Automatic gain | Speech is brought to -23 dB. The gain rises by at most 10 dB a second, and only while the block is speech, and falls by at most 60; a limiter keeps every sample below -1 dB. No added delay. 1.x had no gain on the microphone: its "normalise" levelled what was received (`parties_audio::gain`) |
 | Voice detection | Push-to-talk, or voice activity using the noise suppressor's speech probability instead of the current RMS threshold |
+| Volume sliders | One curve for every slider (`parties_audio::constants::volume_position_to_gain`): of a member, of a stream, of music, of the output, of the microphone and of the sounds. Below 100 % it follows loudness: each halving of the slider takes 10 dB off, which is heard as half as loud, so the gain is the position to the power of 1.66 and runs into mute without a step. 0 % is mute, 25 % is -20 dB (0.100 of the amplitude), 50 % is -10 dB (0.316), 75 % is -4.2 dB (0.620), 100 % is 0 dB. Above it the slider is linear in decibels up to +6 dB at 200 %. Until 2026-12-20 the curve was linear in decibels over 40 dB: half the slider left a tenth of the amplitude (-20 dB, a quarter of the loudness; music at 0.250 came out at 0.025), and the last step before mute was a jump from -40 dB |
 | Jitter buffer and mixers | Port of `VoiceMixer`: priming, FEC recovery, concealment, resync, per-user gain and compression; separate auxiliary bus without make-up gain. A third mix plays the sound of watched streams: stereo, no make-up gain, no normalisation, a jitter buffer of its own depth that follows the path in both directions because a film has no pauses to start over in (`parties_audio::jitter`, `JitterDepth::STREAM`). After every block it renders, the worker says which capture moment of each watched stream is handed to the device, and when: the pictures of the stream are shown by that (`parties_audio::stream_clock`, section 5.2) |
 | Devices | Hot-plug, follow-default, per-device sample-rate handling, clear errors when a device disappears |
 | Level byte | The encoder path computes the per-frame level sent in the audio header |
@@ -1119,10 +1120,17 @@ a full 60 fps). The "10.0 Mbps" beside the bitrate's graph was the scale of
 the graph.
 
 What changed: the settings page says what is sent beside the value when the
-roles allow less ("20 Mbps set, 8 Mbps sent", above the line that says what
-the roles allow); the diagnostics card of a share has the four numbers
-("asked", "role limit", "ceiling", "encoder set to", and "bitrate" under
-Network); and the encoder's first pass is gone (below). What did not: a
+roles allow less ("20 Mbps set, 8 Mbps sent", above a line that says it in
+words: "Your roles allow 8 Mbps; you asked for 20 Mbps."); the diagnostics
+card of a share has the four numbers ("asked", "role limit", "ceiling",
+"encoder set to", and "bitrate" under Network), and its line names the
+roles when they are what holds the share (section 6.4); and the encoder's
+first pass is gone (below). "role limit" is what the roles allow, each
+value that is a limit ("60 fps, 8.0 Mbps, 1080p"), and "no limit" without
+one: it was what the roles left of what was asked, and without a limit of
+the height it read "65534p", the bound of what a frame can announce
+(`AppliedSettings::height_limit` is how that bound is read now, in the
+card and in the log). What did not: a
 share whose source delivers fewer frames than it asks for still spends less
 than its bitrate, by the same ratio. An encoder told the rate of its source
 would spend the whole budget on fewer frames, each larger; that is a
@@ -1150,6 +1158,94 @@ tests may not open. The share's statistics count what the source delivered
 before the pacer (`SendStats::frames_delivered`, `fps_delivered`), the card
 shows it ("from the source: 144 of 60 fps") and the log has it, so that a
 run says whether the source was the cause.
+
+**Half the frames of the source (the second trial, 2026-12-20).** With the
+quarter interval the owner's share of a 3840 x 2088 window (60 fps and
+20 Mbit/s asked, 8 Mbit/s allowed, NVENC AV1 at 2.4 ms a frame) logged, in
+lines of ten seconds: 83.9 frames a second from the source and 37.5
+through the pacer, 129.5 and 57.3, 136.8 and 59.2, 95.7 and 42.0, 81.7 and
+43.8, and one line without a frame. The source delivered 2.2 to 2.3 times
+what the pacer admitted in every line, and what was sent followed what
+was admitted (4.8 to 7.9 Mbit/s).
+
+What the pure tests prove (`pacing.rs`, `tests/still_source.rs`):
+
+- *The pacer does not halve a source.* Fed 84 regular or jittered
+  deliveries a second, pairs 2 ms apart every 23 ms (87 a second), or 2.2
+  deliveries for each of 43, 60 and 120 pictures of content, it admits 60
+  a second, or every picture of the content where that is less. Its
+  deadline moves by one frame interval per admitted frame and its
+  tolerance takes a frame that comes a quarter interval early, so the
+  second frame of a cluster is not what is lost, and the clock it compares
+  (the pick-up of the frame) only has to be steady within that quarter.
+- *The same ratio comes from a source that moves part of the time.* A
+  window that changes at 138 Hz for seven tenths of each second and stands
+  for the rest delivers 97 frames a second and gets 43 through the pacer:
+  2.2 to 2.35 for every such mix, the display's rate over the share's.
+  The pacer admits 60 a second while the window moves and nothing while
+  it stands, and the bitrate follows. That is a share as fast as its
+  window; one rate over ten seconds could not tell it from a loss.
+- *One pattern was lost by us.* The pacer took the first frame at or after
+  its deadline and dropped every frame before it. Bursts of six ticks of a
+  144 Hz display with 40 ms between them (80 frames a second) gave 47 of
+  60, and the last picture of every movement was a dropped one, sent only
+  by the repeat for a still source 100 ms later. The pacer now **holds** a
+  frame that comes early and sends the newest one it holds when the
+  deadline comes (`FramePacer::offer`, `take_held`;
+  `SendStats::frames_held`): the same bursts give 60, the last picture of
+  a movement goes out within one interval, and a 144 Hz source is sampled
+  every 16.7 ms within a quarter interval where it was 13.9 and 20.8 ms in
+  turn. The frame that is held is the one the source keeps
+  (`last_frame_used`); a newer one takes its place. A held frame keeps
+  the time it was captured at, which its sound is of: stamped with its
+  deadline it would be shown up to an interval behind its sound. Only a
+  picture sent again for a still source is stamped anew.
+- *Two faults beside it.* The capture of a window answered "nothing new"
+  when an arrival woke it whose frame it had already taken, which the
+  pipeline read as a source that stands still; it now waits out its time.
+  And the wish for a repeated picture, set at the first turn of the encode
+  thread, stayed set and cost one duplicate at the first stillness.
+
+What only the owner's machine can say is measured now
+(`parties_video::delivery`), on the card of the share and in the "share"
+line of the log:
+
+| In the log | What it is | What to read off it |
+|---|---|---|
+| `moving_pct`, `fps_moving` | The part of the ten seconds outside gaps of more than 100 ms between two deliveries, and the frames admitted per second of that part | `fps_moving` near 60 with `moving_pct` well under 100: the window stood still the rest of the time and nothing is lost. `fps_moving` near 40 with `moving_pct` near 100: frames are lost while it moves, and the rows below say where |
+| `interval_ms_p50`, `interval_ms_p95`, `interval_ms_max`, `interval_clock` | The time between two deliveries, the still gaps left out, on the clock of the compositor (`system`: the frame's `SystemRelativeTime`) or of the pick-up (`pickup`) | A median near 6.9 ms is the composition of a 144 Hz display. A 95th percentile of several frame intervals is a source in bursts |
+| `close` | Deliveries within 4 ms of the one before | Many of them: clusters, a frame for something small right behind a frame of the content |
+| `small`, `unchanged` | Deliveries of which under 1 % of the picture changed, and of which nothing did (the dirty regions of the frame; `unknown` where the system does not tell) | Many beside a video: the pointer, a caret or an overlay delivers frames of its own |
+| `lag_ms_p50`, `lag_ms_p95`, `merged` | The time from the composition of a frame to its pick-up (`unknown` where the system does not tell), and frames the system replaced before they were picked up | More than a few milliseconds, or many merged: the capture thread is late |
+| `stills`, `still_s` | The gaps of more than 100 ms, and their time | Reads with `moving_pct` |
+| `held`, `stalls` | Frames sent at their deadline, and how often the pacer set its deadline anew after a hole of more than two intervals | Many stalls with few stills: holes of 33 to 100 ms in the source |
+
+Not known, and what the next trial is for: whether Windows delivers a
+frame for a move of the pointer or a small dirty region over content that
+stands (the documentation of `Windows.Graphics.Capture` does not say; the
+capture of the cursor, the border and the dirty region mode are left as
+the system has them), and why the owner's window moved part of the time.
+None of this ran against a real capture: the changed code of the window
+source is compiled and not run, and a frame that is held is woken for by a
+timed wait, whose precision on Windows was not measured.
+
+**The camera on the software encoder.** A camera shared beside that window
+was encoded by OpenH264 at 1920 x 1080 while NVENC was there. A camera
+delivers its pictures in memory and its source names no device, and a
+share was given the device of its source only (`OpenedSource::device`):
+the factory offers NVENC first, NVENC refuses a configuration without a
+Direct3D 11 device, and the next backend that takes the size is OpenH264.
+Neither a second session of the card nor the format of the camera was in
+the way: NVENC takes I420 from memory once it has a device. A camera share
+is now given the device the screen captures use
+(`VideoHost::share_device`, from `VideoSources::encoder_device`), gets the
+hardware encoder of that card, and falls back as before where the card has
+none or no session left. The log said `software=false` of that OpenH264:
+the field was the pipeline's "after a fault of the hardware" switch. It is
+now whether the backend is a software one, with `after_hardware_fault`,
+`on_device` and `tried_before` (each backend that refused, with why)
+beside it. Tested with stand-in encoders (`tests/still_source.rs`, and
+`video::host`); no camera and no second session of NVENC was opened.
 
 **The pattern of dots.** Reproduced without a window in
 `parties-video/tests/gpu_share_path.rs`: a 3840 x 2088 picture of that
@@ -1210,8 +1306,10 @@ settings change, one for every encoder made (backend, codec, size, captured
 size, where it is scaled, bitrate) and for every step of the encoder's
 bitrate (from, to, ceiling, queue, acknowledged), and every ten seconds a
 line "share" with the frames at each stage (delivered, paced, submitted,
-encoded, sent, dropped), the rates and the five bitrates; and per watched
+encoded, sent, dropped), the rates, the five bitrates and the rhythm of
+the source (the table above); and per watched
 stream a line "watched stream" every ten seconds beside the decoder's own.
+A height that is no limit is written `none`.
 
 ### 5.3 Codec choice
 
@@ -1468,7 +1566,8 @@ program that restarts unasked minutes later is a surprise.
 
 **Receiving.** Music is decoded and mixed apart from the voices, in
 stereo, without the levelling the voices get, and played to everyone in
-the room who is not deafened. Each listener has a volume (0 to 200 %) and
+the room who is not deafened. Each listener has a volume (0 to 200 %, on
+the one curve of every slider: section 4) and
 a mute for the music of each member, apart from that member's voice
 (`AudioControl::set_music_volume`, `set_music_muted`); muted music is not
 decoded. They hold for the session and are not kept between runs.
@@ -2281,6 +2380,25 @@ has four parts, three of them pure:
   section 10 until lurq can draw the decoder's texture (section 6.1). The view model hears of
   a surface when a stream comes on show, leaves or changes its size, and
   never of a frame: no turn runs for one and nothing is projected.
+  The window draws one frame for a picture that was copied, and none for
+  the display: the picture of the toolkit is one that is drawn when asked
+  (`StreamingImage::new_nv12_manual_redraw`), the task counts each round
+  in which it copied (`ShellModel::picture_drawn`, on the window's thread
+  where the host applies there), and a component that draws nothing reads
+  the count (`components::shell::PictureDriver`, in the main window and in
+  the window of a popped-out stream), which is what has the toolkit draw.
+  Before 2026-12-20 the picture was one the toolkit redraws by itself, at
+  the rate of the display for as long as it is on show: the camera preview
+  of 30 pictures a second had a window on a 144 Hz display draw 144 times
+  a second with nothing else changing. Tested without a window
+  (`tests/shell.rs`: one second of 144 refreshes with 30 pictures is
+  between 30 and 60 passes, none at a refresh without a picture, and none
+  while the camera gives nothing); the rate of a real window was not
+  measured. A picture costs two passes, not one: lurq follows every
+  change of a signal that a component renders from with one pass more
+  (any change of the model does that, measured on four pages), so a
+  camera of 30 pictures a second draws the window up to 60 times a
+  second. That second pass is the toolkit's to drop.
   Nothing is copied while the room is not in view. The slots of the
   engine do not say when a picture arrives, so the task looks at them
   every 4 ms while a stream is on show and not at all otherwise.
@@ -2408,6 +2526,37 @@ has four parts, three of them pure:
   nothing is scaled and nothing is said for it. A sample of the
   statistics that changes what the line is made from starts a turn
   whether or not the statistics are on show.
+- **The card of a share names the first thing that holds it**, in the
+  line under its readings (`live::project::share_limit`). A share goes
+  through its source, the pacer, the encoder, the limits of the roles,
+  the refusals of the server, the connection and the viewers, and the
+  first of them that holds it below what was asked is the one named;
+  "Nothing holds this share back" is said only when none does (it was
+  said of a share whose source gave 30 of the 60 frames asked for). A
+  screen or a window that changes less often than the share asks is no
+  fault, and keeps the green dot; everything else has the yellow one.
+
+  | What holds | When | The line |
+  |---|---|---|
+  | The server, now | Its frames are refused and the share waits | "On hold: the server refused its frames" |
+  | The source stands | A screen or a window moved for under a tenth of the last second | "What you share stands still: there is nothing new to send" |
+  | The source moves part of the time | Under nine tenths of the frame rate goes on, and while the screen or the window moved the share had its rate | "What you share stood still for 30 % of the last second: 60 fps while it moves" |
+  | The source is slow | It delivers under nine tenths of the frame rate | "The source: what you share changes only 30 times a second; you asked for 60 fps"; for a camera, which gives pictures all the time and has the yellow dot for it, "The source: your camera gives only 30 pictures a second; you asked for 60 fps" |
+  | The pacer | The source delivers enough, in bursts, and under nine tenths goes on | "The pacer: the source gives 96 pictures a second in bursts, and 42 of 60 fps can go on" |
+  | The encoder | None could be made; it takes longer than a frame interval; or under nine tenths of what it is given comes out while the connection holds nothing | "The encoder: none could be made on this device", "The encoder: 21.3 ms a picture is too slow for 60 fps", "The encoder: 40 of the 60 fps it is given come out" |
+  | The roles | They allow less bitrate, frame rate or height than was asked | "Your roles allow 8 Mbps; you asked for 20 Mbps", "Your roles allow 30 fps; you asked for 60 fps", "Your roles allow 2.5 Mbps and 30 fps; you asked for 20 Mbps and 60 fps", "Your roles allow 1080p; what you share is 1440p" |
+  | The server | It refused frames and the ceiling is under what the roles leave | "The server refused a higher bitrate: sent at up to 4.2 Mbps", "The server refused a higher frame rate: sent at up to 30 fps", "The server refused more: sent at up to 4.2 Mbps and 30 fps" |
+  | The connection | The encoder is set under its ceiling | "The connection: the encoder is held at 5.1 Mbps of 6 Mbps" |
+  | A viewer | Whole pictures were asked for five times or more in ten seconds | "A viewer keeps asking for whole pictures: 6 times in the last 10 s" |
+
+  The Video and sharing page says the limit of the roles under its
+  bitrate in the same words: "Your roles allow 8 Mbps; you asked for
+  20 Mbps." (with the height when the roles limit it: "Your roles allow
+  8 Mbps and 1080p; you asked for 20 Mbps."), "Average. Your roles allow
+  up to 8 Mbps." while the slider is under it, and "Average. Your roles
+  allow pictures up to 1080p." when only the height is limited. A limit
+  that is none (an administrator's) is never a number, in the card, on
+  the page or in the log.
 - **The statistics of the video** take a turn only while the Video and
   sharing page names the encoder of a share that runs. The freezes "of
   the last five minutes" are counted by the driver from every sample; the
@@ -2426,10 +2575,15 @@ has four parts, three of them pure:
   lost. *The card of a share of the user* (the same button when the own
   stream is opened, and a button on the tile of the share, which lays the
   card over the tiles) has the encoder (encoded and captured size, codec,
-  encoder and whether hardware, the target, what the roles leave of it,
-  the ceiling after refusals, how it is scaled), the frames (captured,
-  paced out, encoded, sent, dropped with the reasons, keyframes and the
-  requests of viewers, encode time), the network (bitrate, acknowledged
+  encoder and whether hardware, what was asked, what the roles allow,
+  the ceiling after refusals, what the encoder is set to, how it is
+  scaled), the frames (from the source against the rate asked for,
+  captured, paced out, the rhythm of the source: "moving" as "70 % of the
+  time, 60 fps", "between pictures" as "6.9 ms, 95 % within 13.9 ms",
+  "within 4 ms", "picked up after", "small changes" and "sent at the
+  deadline", which section 5.2.2 explains; then to the encoder, encoded,
+  sent, dropped with the reasons, keyframes and the requests of viewers,
+  encode time), the network (bitrate, acknowledged
   rate, queueing delay, bytes in flight, loss, round trip, decreases, how
   many watch) and its sound, with graphs of frame rate, bitrate, queue
   and loss. *The overlay* ("Show overlay" of the App page, and the hotkey
@@ -2698,27 +2852,28 @@ never draws a frame for ends with an error after 45 seconds.
    switch slid. Both have keys now. The rule for components: a child that
    is there only in some states has a key, and so has every sibling after
    it that has a transition.
-3. *While a live picture is on show, a movement needs a whole pass for
-   each of its frames.* A window that shows a `Video` source is presented
-   by lurq from the render list of its last pass with the new picture put
-   in (`can_reuse_cached_render_list`), and such a frame does not take a
-   transition or an animation a step further. Nothing asked for a whole
-   pass either: with a stream on show the shell skips its own request for
-   the frames of a timeline. So the bar over a stream on the whole screen,
-   told to fade by the idle timer, stood until the pointer moved (2 frames
-   of 16 in a second), and the lists of the Video page opened in two or
-   three steps while its camera preview ran. `theme::motion::FramePulse`
-   closes the gap from our side: the window's `on_paint` beats it after
-   each frame that showed a live picture while a timeline was active, and
-   a component that draws nothing (`FrameDriver`, mounted by the shell)
-   follows the beat, which makes the next pass a whole one. Nothing beats
-   in a window at rest or without a live picture. The window of a
-   popped-out stream has no pulse yet. The fix belongs in lurq (an issue
-   is to be filed): a pass with an active timeline should not reuse the
-   list, or the shell should ask for timeline frames with a video on show.
-   Seen in the running client (the end-to-end run of 2026-12-20): the
-   lists of the Video page open and close in more than five frames, its
-   switch slides, and the bar over a stream on the whole screen fades.
+3. *A live picture is drawn when it changes, and a movement asks for its
+   own frames.* A `Video` source that the toolkit redraws by itself is
+   presented at the rate of the display from the render list of the last
+   pass with the new picture put in (`can_reuse_cached_render_list`), and
+   such a frame does not take a transition or an animation a step
+   further; with it on show the shell also skips its own request for the
+   frames of a timeline. So the bar over a stream on the whole screen,
+   told to fade by the idle timer, stood until the pointer moved (2
+   frames of 16 in a second), and the lists of the Video page opened in
+   two or three steps while its camera preview ran. A pulse of our own
+   closed that gap at first (a whole pass after each such frame while a
+   timeline ran). Since 2026-12-20 the pictures are ones the toolkit
+   draws when asked, and the window asks once for each picture that was
+   copied (`PictureDriver`, section 6.4): such a frame is a whole pass,
+   and between two pictures the toolkit asks for the frames of a
+   movement as in a window without a stream, so the pulse is gone and
+   the window of a popped-out stream is no exception any more. The gap
+   was seen closed in the running client with the pulse (the end-to-end
+   run of 2026-12-20); with the pictures drawn when asked it is tested
+   without a window only, and a movement over a running stream is to be
+   looked at in the next run on a screen. For lurq the note stands: a
+   pass with an active timeline should not reuse the list.
 4. *What leaves takes everything inside it through its way out.* When a
    container with presence keeps a child that was removed, lurq turns the
    whole subtree to its exit animations (`Node::begin_exit`), and keeps

@@ -698,11 +698,12 @@ async fn the_test_sound_plays_on_the_chosen_output_at_its_volume() {
     assert!(loud > 10.0, "energy {loud}");
     assert!(peak(&played) < 0.5);
 
-    // Half the output volume is 20 dB less.
+    // Half the output volume is 10 dB less (the volume curve): a tenth
+    // of the energy.
     audio.update_settings(|settings| settings.output_volume = 0.5);
     let (_, played) = test_sound(&devices, &mut audio).await;
     let soft = energy(&played);
-    assert!((50.0..200.0).contains(&(loud / soft)), "{loud} to {soft}");
+    assert!((5.0..20.0).contains(&(loud / soft)), "{loud} to {soft}");
     until(&mut audio, |state| !state.running).await;
 
     // With the meter on, as on the settings page: the microphone runs, the

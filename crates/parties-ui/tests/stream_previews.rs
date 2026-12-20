@@ -284,7 +284,7 @@ fn a_live_picture_takes_the_place_of_the_still_and_is_shown_whole() {
     assert!(shell.exists("stream-still-3-screen"));
     let frame = shell.bounds("stage-stream-3-picture");
 
-    let image = StreamingImage::new_nv12(vec![128; 640 * 180 * 3 / 2], 640, 180);
+    let image = StreamingImage::new_nv12_manual_redraw(vec![128; 640 * 180 * 3 / 2], 640, 180);
     shell.model.set_stream_surfaces(vec![StreamSurface {
         owner: UserId(3),
         source: StreamSource::Screen,

@@ -78,7 +78,10 @@
 //!
 //! The pictures of the streams on show have a task of their own
 //! ([`keep_pictures`]): it copies each new picture of the engine's slots
-//! into the picture the window draws, and no turn runs for a frame. The slots do not say when a picture arrives, so while a stream
+//! into the picture the window draws, and no turn runs for a frame: the
+//! window is told that a picture was copied, and draws one frame for it
+//! (`Shared::picture_drawn`), since the toolkit does not redraw a live
+//! picture by itself. The slots do not say when a picture arrives, so while a stream
 //! is on show the task looks at them every [`PICTURE_POLL`]; while none
 //! is, it sleeps until one comes. A copy runs on the thread of the runtime
 //! the task is on, never on the window's, and holds no lock of the core.
@@ -650,6 +653,9 @@ pub(super) struct Shared {
     /// thread has not been given yet: `Some(None)` takes the picture
     /// away.
     preview_surface: Mutex<Option<Option<ImageData>>>,
+    /// A picture was copied into a surface, and a host that applies on
+    /// its own thread has not been told yet.
+    picture_undrawn: AtomicBool,
     /// Pictures copied into a surface, and pictures that could not be
     /// drawn.
     pictures_copied: AtomicU64,
@@ -741,6 +747,7 @@ impl Shared {
             undecodable: Mutex::default(),
             surfaces: Mutex::new(None),
             preview_surface: Mutex::new(None),
+            picture_undrawn: AtomicBool::new(false),
             pictures_copied: AtomicU64::new(0),
             pictures_undrawable: AtomicU64::new(0),
             lookup_wanted: watch::Sender::new(None),
@@ -836,6 +843,9 @@ impl Shared {
         self.pump_thumbnails(model);
         if let Some(picture) = lock(&self.preview_surface).take() {
             model.set_camera_preview_surface(picture);
+        }
+        if self.picture_undrawn.swap(false, Ordering::AcqRel) {
+            model.picture_drawn();
         }
         if self.unapplied.swap(false, Ordering::AcqRel) {
             self.turn(model, Input::Refresh, Apply::OnWindowThread);
@@ -1323,6 +1333,22 @@ impl Shared {
         } else {
             *lock(&self.surfaces) = Some(surfaces);
             self.unapplied.store(true, Ordering::Release);
+            if let Some(wake) = &self.options.wake {
+                wake();
+            }
+        }
+    }
+
+    /// Tells the window that a live picture got new pixels, so that it
+    /// draws a frame: the toolkit does not redraw a live picture by
+    /// itself. No turn, like the pictures themselves; a host that applies
+    /// on its own thread is told there, and several pictures before it
+    /// ran are one frame.
+    fn picture_drawn(&self, model: &ShellModel) {
+        if self.options.apply == ApplyOn::Driver {
+            model.picture_drawn();
+        } else {
+            self.picture_undrawn.store(true, Ordering::Release);
             if let Some(wake) = &self.options.wake {
                 wake();
             }
@@ -4167,11 +4193,15 @@ pub(super) async fn keep_pictures(shared: Arc<Shared>, model: ShellModel) {
             }
         }
         let mut gone = Vec::new();
+        // Whether a picture was copied in this round: the window draws
+        // one frame for all of them.
+        let mut copied = false;
         for (index, entry) in drawn.iter_mut().enumerate() {
             match entry.surface.look() {
                 Look::Nothing => entry.quiet += 1,
                 Look::Drawn => {
                     entry.quiet = 0;
+                    copied = true;
                     shared.pictures_copied.fetch_add(1, Ordering::Relaxed);
                     *lock(&shared.shown_counts)
                         .entry(entry.stream.stream)
@@ -4237,6 +4267,12 @@ pub(super) async fn keep_pictures(shared: Arc<Shared>, model: ShellModel) {
                     })
                     .collect(),
             );
+        }
+        // New pixels in a picture the window already draws: it is told,
+        // or it would not draw them. A picture that was made anew has
+        // changed the surfaces above, which draws it.
+        if copied {
+            shared.picture_drawn(&model);
         }
         // Nothing on show: nothing looks until something comes on show.
         // Something on show whose pictures the engine does not have yet:
@@ -4328,6 +4364,9 @@ pub(super) async fn keep_camera_preview(shared: Arc<Shared>, model: ShellModel) 
                 }
                 Look::Drawn => {
                     shared.pictures_copied.fetch_add(1, Ordering::Relaxed);
+                    // New pixels in the picture the page draws: the
+                    // window is told, or it would not draw them.
+                    shared.picture_drawn(&model);
                 }
                 // A camera's pictures are in memory; one that cannot be
                 // drawn is skipped, and the next one is looked at.

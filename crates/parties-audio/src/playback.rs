@@ -710,7 +710,7 @@ mod tests {
         quiet.streams_mut().set_track_volume(TrackId(1), 0.5);
         let (half, _) = play(&mut quiet, MixKind::Stream, &packets[1..], 9);
         let gain = f64::from(crate::constants::volume_position_to_gain(0.5));
-        assert!(gain < 0.5, "the slider is a curve in decibels: {gain}");
+        assert!(gain < 0.5, "the slider follows loudness: {gain}");
         // `play` numbers its packets from 0 again: the first is a
         // duplicate of the one pushed above, and one frame is concealed.
         assert!(

@@ -3823,6 +3823,10 @@ fn a_frame_rate_or_bitrate_above_the_limit_of_the_roles_is_marked() {
         project(&sources, &view, NOW).video.share_bitrate_limit_mbps,
         Some(8)
     );
+    assert_eq!(
+        project(&sources, &view, NOW).video.share_height_limit,
+        Some(1080)
+    );
 
     // The default chosen above the limit is marked where it is in use.
     sources.client.settings.video.share_frame_rate = stored::FrameRate::Fps120;
@@ -3847,6 +3851,11 @@ fn a_frame_rate_or_bitrate_above_the_limit_of_the_roles_is_marked() {
         project(&sources, &view, NOW).video.share_bitrate_limit_mbps,
         None
     );
+    // And no limit at all is no number: an administrator has none.
+    data(&mut sources).video_limits = parties_perm::RoleLimits::UNLIMITED;
+    let unlimited = project(&sources, &view, NOW).video;
+    assert_eq!(unlimited.share_bitrate_limit_mbps, None);
+    assert_eq!(unlimited.share_height_limit, None);
 
     // A party that is not connected knows no limit.
     data(&mut sources).connection = ConnectionState::Reconnecting {

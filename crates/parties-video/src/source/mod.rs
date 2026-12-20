@@ -65,6 +65,25 @@ pub struct CapturedFrame {
     pub capture_us: i64,
 }
 
+/// What a source knows of the frame it gave last, beyond the picture
+/// ([`VideoSource::last_frame_detail`]): what the rhythm of a share is
+/// measured with ([`crate::delivery`]). All of it is optional; a source
+/// that knows nothing says so with the default.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FrameDetail {
+    /// When the system composed the picture, on [`crate::clock::now_us`]:
+    /// earlier than [`CapturedFrame::capture_us`] by as long as the frame
+    /// waited for the capture thread.
+    pub composed_us: Option<i64>,
+    /// The share of the picture's area that changed since the delivery
+    /// before, from 0 to 1.
+    pub changed: Option<f32>,
+    /// How many deliveries of the system this one replaced before the
+    /// source was asked for a frame: the capture thread came late for
+    /// them, and only the newest is handed out.
+    pub merged: u32,
+}
+
 /// Why a source cannot go on.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[non_exhaustive]
@@ -117,15 +136,21 @@ pub trait VideoSource: Send {
     fn set_rate(&mut self, _fps: u32) {}
 
     /// Whether the frame [`next_frame`](Self::next_frame) returned last
-    /// went on toward the encoder. `false`: the pacer dropped it, and
-    /// until this is called again with `true` (the frame is sent after
-    /// all, because the source stood still) the source may write its next
-    /// frame over it.
+    /// went on toward the encoder. `false`: the pacer holds it for its
+    /// deadline, and until this is called again with `true` (the deadline
+    /// came and nothing newer did, so the frame is sent after all) the
+    /// source may write its next frame over it.
     ///
     /// A source that delivers faster than the share's rate, as a screen
     /// does, would otherwise use up the storage it lends out for frames
     /// nobody encodes. A source that wraps another passes this on.
     fn last_frame_used(&mut self, _used: bool) {}
+
+    /// What the source knows of the frame [`next_frame`](Self::next_frame)
+    /// returned last. A source that wraps another passes this on.
+    fn last_frame_detail(&self) -> FrameDetail {
+        FrameDetail::default()
+    }
 
     /// Stops capturing and releases what the source holds. Called once by
     /// the pipeline; dropping the source must do the same.

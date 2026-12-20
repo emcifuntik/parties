@@ -75,6 +75,7 @@
 
 pub mod clock;
 pub mod codecs;
+pub mod delivery;
 pub mod display;
 pub mod encoder_probe;
 pub mod freeze;
@@ -96,6 +97,7 @@ mod sync;
 pub mod transport;
 
 pub use codecs::Codecs;
+pub use delivery::{DeliveryMeter, DeliveryStats};
 pub use display::{DisplayFrame, LatestFrame, PictureQueue};
 pub use encoder_probe::{
     GraphicsAdapter, ProbedEncoder, adapter_of, graphics_adapters, probe_encoder,
@@ -107,7 +109,7 @@ pub use receive::sound_sync::{SoundClock, SoundReading};
 pub use receive::{ReceiveConfig, ReceiveInput, ReceivePipeline};
 pub use scale::{GpuScaler, ScaleError, ScalerFactory};
 pub use send::{SendConfig, SendHandle, SendPipeline, StartError};
-pub use source::{CapturedFrame, SourceError, SourceKind, SourceRequest, VideoSource};
+pub use source::{CapturedFrame, FrameDetail, SourceError, SourceKind, SourceRequest, VideoSource};
 pub use stats::{
     ReceiveDrop, ReceiveDrops, ReceiveStats, SendDrop, SendDrops, SendStats, SoundSyncStats,
 };

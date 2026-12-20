@@ -588,7 +588,9 @@ async fn the_cards_and_the_overlay_show_what_the_engine_measures() {
     assert_eq!(card.value("encoder", "scaling"), "none");
     assert!(card.value("encoder", "encoder").ends_with("software"));
     assert!(card.value("encoder", "target").contains(" fps, "));
-    assert!(card.value("encoder", "limit").ends_with('p'));
+    // Mila owns the party: no role limits what she shares, and the card
+    // says so in words. This read "60 fps, 2.0 Mbps, 65534p".
+    assert_eq!(card.value("encoder", "limit"), "no limit");
     assert_eq!(card.value("sound", "state"), "on");
     let captured = read(&card, "frames", "captured").expect("frames were captured");
     let encoded = read(&card, "frames", "encoded").expect("frames were encoded");

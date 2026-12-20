@@ -46,10 +46,7 @@ use crate::{
     components::pop_out::{self, PopOutProps},
     model::{PopOutPlace, Proportions},
     theme,
-    theme::{
-        metrics::{WINDOW_HEIGHT, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH, WINDOW_WIDTH},
-        motion::FramePulse,
-    },
+    theme::metrics::{WINDOW_HEIGHT, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH, WINDOW_WIDTH},
 };
 
 /// The window title the taskbar shows.
@@ -490,7 +487,6 @@ type HostSlot = Arc<Mutex<Option<Host>>>;
 #[derive(Clone)]
 struct HostedProps {
     model: ShellModel,
-    pulse: FramePulse,
     on_wake: Option<OnWake>,
     on_close: Option<OnClose>,
     pop_out: Option<PopOutPlatform>,
@@ -551,7 +547,6 @@ impl Component for Hosted {
 
     fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
         let props = ctx.props::<HostedProps>().clone();
-        ctx.provide_if_changed(props.pulse.clone());
         follow_pop_out(
             ctx,
             &props.model,
@@ -570,14 +565,12 @@ pub fn run_with(model: ShellModel, options: StartOptions) {
     let mut app = app();
     let mut tree = tree_with(options.renderer, options.on_gpu_memory);
     let slot = HostSlot::default();
-    let pulse = FramePulse::new();
     #[cfg(feature = "mcp")]
     let tree_model = model.clone();
     tree.mount_root::<Hosted>(
         &mut app,
         HostedProps {
             model,
-            pulse: pulse.clone(),
             on_wake: options.on_wake,
             on_close: options.on_close,
             pop_out: options.pop_out,
@@ -617,7 +610,5 @@ pub fn run_with(model: ShellModel, options: StartOptions) {
     if let Some(on_resized) = options.on_resized {
         window = window.on_size_changed(on_resized);
     }
-    // Movements go on to their end while a stream is on show.
-    window = window.on_paint(move |tree, _, report| pulse.after_frame(tree, report));
     window.run();
 }

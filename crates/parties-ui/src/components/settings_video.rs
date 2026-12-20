@@ -57,12 +57,33 @@ const SHARING_BODY: f32 =
 /// The bitrates the slider reaches, in Mbps.
 const BITRATE_RANGE: (i32, i32) = (1, 20);
 
-/// The line under the bitrate: what the user's roles allow, when the
-/// slider reaches above it.
+/// The line under the bitrate: what the user's roles allow of a share,
+/// in words. A bitrate set above theirs is said as what it is, "Your
+/// roles allow 8 Mbps; you asked for 20 Mbps": the share card says the
+/// same of a share that runs. The height they allow is said with it,
+/// since nothing else on the page can: a higher picture is scaled down
+/// to it. One line, which stays inside its card.
 pub(crate) fn bitrate_hint(video: &VideoSettings) -> String {
-    match video.share_bitrate_limit_mbps {
-        Some(limit) => format!("Average. Your roles allow up to {limit} Mbps; more is not sent."),
-        None => "Average. Lowered automatically on a weak connection.".to_owned(),
+    let height = video.share_height_limit;
+    match (video.share_bitrate_limit_mbps, height) {
+        (Some(limit), _) if video.share_bitrate_mbps > limit => {
+            let allowed = match height {
+                Some(height) => format!("{limit} Mbps and {height}p"),
+                None => format!("{limit} Mbps"),
+            };
+            format!(
+                "Your roles allow {allowed}; you asked for {} Mbps.",
+                video.share_bitrate_mbps
+            )
+        }
+        (Some(limit), Some(height)) => {
+            format!("Average. Your roles allow up to {limit} Mbps and {height}p.")
+        }
+        (Some(limit), None) => format!("Average. Your roles allow up to {limit} Mbps."),
+        (None, Some(height)) => {
+            format!("Average. Your roles allow pictures up to {height}p.")
+        }
+        (None, None) => "Average. Lowered automatically on a weak connection.".to_owned(),
     }
 }
 
