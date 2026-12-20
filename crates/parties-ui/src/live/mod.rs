@@ -405,7 +405,24 @@
 //!   and sharing page; what is chosen in it is this share's own. A second
 //!   press of the row stops the share. A window is shared with the sound
 //!   of its application, always: the dialog says "This window only" and
-//!   offers no choice.
+//!   offers no choice. While the dialog is open every source of the tab
+//!   on show has a small picture of what it shows now, taken anew about
+//!   once a second off the window's thread, and a window the icon of its
+//!   application; they are not state, reach the window through a signal
+//!   of their own ([`ShellModel::share_thumbnail`]) and are let go when
+//!   the dialog closes (`driver::thumbnails`).
+//! - **Music** asks first too: the "Music" row opens the music menu,
+//!   which lists everything the computer plays and then the applications
+//!   that have a window, out of the same listing of the engine
+//!   (`parties_core::video::music_targets`). "Share music" sends what is
+//!   chosen into the room as sound of its own ([`Effect::ShareMusic`]); a
+//!   second press of the row, or "Stop" on its tile, stops it. Music has a
+//!   tile without a picture, and the music of somebody else a volume and
+//!   a mute there, for this user alone and apart from that member's
+//!   voice ([`Effect::SetMusicVolume`], [`Effect::SetMusicMuted`]; the
+//!   window keeps them for at most [`limits::MAX_ROOM_MUSIC`] members).
+//!   Music that ended by itself says why in a notice
+//!   ([`Outcome::MusicEnded`]); it does not come back after a reconnect.
 //! - **A stream nobody opened shows a still.** The tile of a stream of
 //!   another member shows the preview picture its owner's client sends,
 //!   from soon after the stream starts and anew once a minute
@@ -595,7 +612,7 @@
 //! | `PartyCard::link` of a saved party without a pin (its key was accepted for one session only), and of a party beyond the 64 the engine asks | `Offline`: it is not asked, since nothing it answered could be verified | Nothing, for the first; a list that asks what is scrolled into view, for the second |
 //! | `PartyCard::name` of a party that is not connected, when it answered with another name | The name on record: a connect brings the new one | The engine writing the name of a verified answer to the record |
 //! | Pictures that live on the graphics card. Today: the user's own preview of a captured screen or window when the engine's small copy of it failed (it normally arrives in memory), a Direct3D 11 texture | Not drawn: the stream is shown without a picture, and a notice says so once for the stream. Pictures in memory are drawn: a test pattern, a camera, and what every decoder hands out as long as the engine gives it no render device | lurq taking a texture of another device (`08-client-design.md` section 6.1), or the codec library reading a picture back |
-//! | `ShareSource::preview` | `None`: what could be shared has no picture | Thumbnails for the picker |
+//! | The small picture of a source of the share dialog that is a minimised window, a window that keeps its content out of captures, or one that does not answer | The picture it had while the dialog was open, else the icon of its application; `ShareSource::preview` itself is a fixture's field and stays `None`: the pictures come through `ShellModel::share_thumbnail` | Nothing: such a window draws nothing to take a picture of |
 //! | `RoomStream::preview` of a stream in another room than the user's | `None`: its tile is in no room the window draws, and the party hands the preview of a stream only to who may watch it | Nothing |
 //! | The live pictures of several streams of others at once | One: the stream that was opened, and with a screen the camera of the same member in its corner. The tiles of the others show a still: the preview picture their owner sends once a minute | A stage that asks for the streams it shows (the engine watches up to sixteen) |
 //! | `RoomStream::watching` of somebody else's stream | `None`: no number is shown | Nothing in the window: the party tells only the one who shares how many watch |
@@ -613,7 +630,8 @@
 //! | A preview in the camera menu | None: the menu lists names | A camera the engine opens outside a share |
 //! | `SetStreamFullscreen` without [`LiveOptions::full_screen`] | The window draws the stream alone, at the size the window has | Nothing in the window: the window on the screen is the shell's |
 //! | The pointer over a stream on the whole screen | Stays visible when the bar has left | A way to hide the pointer over one element in the toolkit |
-//! | `ToggleStream` and `ChooseShare` of `Music`; `Streams::music` beyond the session's own tracks | Nothing | Sending auxiliary audio in the engine |
+//! | Music after a reconnect, and on a client whose host captures no sound (every system but Windows today) | Not started again: a notice says that it stopped. Without a capture the music menu opens and "Share music" says "This device cannot capture what it plays." | Nothing for the first (decided so: `08-client-design.md` section 5.7); a capture of what the system plays on the other systems |
+//! | The volume and the mute of somebody's music in the next run | Set of the engine and heard at once; a new session starts from the default | A row in the client database |
 //! | Reactions with another emoji than the thumb (U+1F44D) and the fire (U+1F525) | Left out: the model has a symbol for these two and no way to draw a third. Counted by the party all the same | A reaction of the model that carries its emoji |
 //! | The picture of an image that is longer than [`limits::MAX_PREVIEW_FILE_BYTES`], that states more than [`limits::MAX_PREVIEW_SIDE`] pixels a side, that is older than the newest [`limits::MAX_SHOWN_PREVIEWS`] images of the chat, or of another kind than PNG, JPEG, GIF and WebP | A file card (`Attachment::File`): the picture of an image is made from the whole file, which is fetched for it | A small picture the party makes of an image and sends on request (the protocol has none: `03-protocol-v2.md` section 7); for the older ones, the scroll position between the panel and the core |
 //! | Looking at an image at its full size | A press saves the file, like any file | A viewer in the window |
@@ -681,6 +699,7 @@ use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinHandle;
 
 use self::driver::Shared;
+pub use self::driver::ThumbnailCounters;
 pub use self::effect::{Effect, Outcome};
 use self::limits::{EFFECT_QUEUE_CAPACITY, MAX_EFFECTS_IN_FLIGHT, STOP_POLL};
 pub use self::project::project;
@@ -923,6 +942,7 @@ impl LiveCore {
             tokio::spawn(driver::keep_camera(Arc::clone(&shared))),
             tokio::spawn(driver::keep_stills(Arc::clone(&shared))),
             tokio::spawn(driver::keep_pictures(Arc::clone(&shared), model.clone())),
+            tokio::spawn(driver::keep_thumbnails(Arc::clone(&shared), model.clone())),
             tokio::spawn(driver::keep_diagnostics(Arc::clone(&shared), model.clone())),
             tokio::spawn(driver::keep_previews(Arc::clone(&shared))),
             tokio::spawn(driver::follow_queries(Arc::clone(&shared), model.clone())),
@@ -1037,6 +1057,16 @@ impl LiveCore {
     #[must_use]
     pub fn picture_counters(&self) -> video::PictureCounters {
         self.shared.picture_counters()
+    }
+
+    /// What became of the small pictures of the share dialog, counted
+    /// from the start of the core: how many the window was given, how
+    /// many rounds over the listed sources ended, and how often the
+    /// dialog asked again what there is to share. Nothing of it moves
+    /// while the dialog is closed. For a test.
+    #[must_use]
+    pub fn thumbnail_counters(&self) -> ThumbnailCounters {
+        self.shared.thumbnail_counters()
     }
 
     /// How many samples of the diagnostics the core has taken since it

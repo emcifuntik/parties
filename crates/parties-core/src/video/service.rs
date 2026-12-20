@@ -19,6 +19,9 @@ pub(crate) struct VideoService {
     /// By session and track: at most the shares and the watched streams
     /// of every session.
     frames: Mutex<BTreeMap<(SessionId, u32), VideoFrames>>,
+    /// The turn of the one small picture of a share target that is taken
+    /// at a time (`video::thumbnail`).
+    thumbnail_turn: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl VideoService {
@@ -26,7 +29,13 @@ impl VideoService {
         Self {
             host: Arc::new(host),
             frames: Mutex::new(BTreeMap::new()),
+            thumbnail_turn: Arc::new(tokio::sync::Mutex::new(())),
         }
+    }
+
+    /// The turn of the one small picture that is taken at a time.
+    pub(crate) fn thumbnail_turn(&self) -> Arc<tokio::sync::Mutex<()>> {
+        Arc::clone(&self.thumbnail_turn)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<(SessionId, u32), VideoFrames>> {

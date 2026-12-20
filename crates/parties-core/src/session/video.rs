@@ -119,6 +119,7 @@
 //! What a share sends for the members who do not watch it, and what the
 //! session fetches of the streams of others, is in [`previews`].
 
+mod music;
 mod previews;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -164,12 +165,13 @@ use crate::limits::{
 use crate::state::{Change, Row, Table};
 use crate::transfer::worker::StreamFailure;
 use crate::video::backoff::{Evidence, LimitBackoff, ServerReason, Step, StoppedFrame, classify};
+use crate::video::music::MusicSource;
 use crate::video::preview::PreviewTee;
 use crate::video::share::{
     Phase, Published, ShareMachine, Started, Stopped, apply_limits, codec_of_wire, codecs_to_wire,
     encode_box, preferred_codec, room_codecs,
 };
-use crate::video::sound::{SoundCounters, SoundSender};
+use crate::video::sound::{SoundCounters, SoundFormat, SoundSender};
 use crate::video::sound_clock::WatchSound;
 use crate::video::still::StillSchedule;
 use crate::video::watch::{
@@ -207,6 +209,13 @@ pub(crate) enum VideoCommand {
     },
     /// The streams whose preview pictures the caller shows now.
     Previews { tracks: Vec<u32> },
+    /// Share music into the room.
+    Music {
+        source: MusicSource,
+        reply: VideoReply,
+    },
+    /// Stop the music.
+    StopMusic { reply: VideoReply },
 }
 
 /// Takes a lock that only guards plain data. A panic while it was held
@@ -754,6 +763,11 @@ pub(crate) enum JobDone {
         attempt: u64,
         result: Result<Captured, StreamAudioError>,
     },
+    /// The start of the capture of the music.
+    Music {
+        attempt: u64,
+        result: Result<Captured, StreamAudioError>,
+    },
 }
 
 /// How a step of a preview picture of a share ended: see [`previews`].
@@ -953,6 +967,8 @@ pub(crate) struct SessionVideo {
     /// Those of them the server said to send later, with when: at most
     /// one per share.
     sound_retries: Vec<(Instant, ShareKind, u64, Body)>,
+    /// The music the user shares into the room ([`music`]).
+    music: music::MusicSlot,
     /// The volumes and mutes of the engine's audio the video was last
     /// brought in line with (a number that changes when they do): a
     /// stream whose sound is muted is not asked for its sound.
@@ -1003,6 +1019,7 @@ impl SessionVideo {
             sound_rx,
             sound_requests: Vec::new(),
             sound_retries: Vec::new(),
+            music: music::MusicSlot::new(),
             users_seen: 0,
             wake: Arc::new(Notify::new()),
             link: None,
@@ -1025,6 +1042,7 @@ impl SessionVideo {
             || !self.retries.is_empty()
             || !self.sound_retries.is_empty()
             || self.slots.iter().any(|slot| slot.machine.is_active())
+            || self.music.busy()
             // A preview that could not be fetched is asked for again.
             || self.previews.waiting()
     }
@@ -1267,7 +1285,9 @@ impl SessionTask {
                 | VideoCommand::Stop { reply, .. }
                 | VideoCommand::Watch { reply, .. }
                 | VideoCommand::Unwatch { reply, .. }
-                | VideoCommand::Pictures { reply, .. } => reply,
+                | VideoCommand::Pictures { reply, .. }
+                | VideoCommand::Music { reply, .. }
+                | VideoCommand::StopMusic { reply } => reply,
                 // What the caller shows is remembered with or without a
                 // connection; it has no answer.
                 VideoCommand::Previews { tracks } => {
@@ -1307,6 +1327,11 @@ impl SessionTask {
             }
             // What is new of it is fetched at the end of the round.
             VideoCommand::Previews { tracks } => self.video.previews.show(tracks),
+            VideoCommand::Music { source, reply } => self.music_share(source, reply),
+            VideoCommand::StopMusic { reply } => {
+                let stopped = self.music_stop();
+                self.video.answers.push((reply, stopped));
+            }
         }
         self.video.stale = true;
         // The voice routes the sound of what is watched.
@@ -1721,6 +1746,10 @@ impl SessionTask {
                     )));
                 }
             }
+            // Music that waits for its capture does not start.
+            if self.video.jobs.is_empty() {
+                self.music_job_lost();
+            }
             return;
         };
         let (kind, generation, result) = match done {
@@ -1735,6 +1764,10 @@ impl SessionTask {
                 result,
             } => {
                 self.video_sound_captured(kind, attempt, result);
+                return;
+            }
+            JobDone::Music { attempt, result } => {
+                self.music_captured(attempt, result);
                 return;
             }
         };
@@ -1919,6 +1952,7 @@ impl SessionTask {
         match SoundSender::start(
             track,
             source,
+            SoundFormat::STREAM,
             self.video.sound_tx.clone(),
             Arc::clone(&self.video.counters.sound),
         ) {
@@ -1973,10 +2007,11 @@ impl SessionTask {
         let mut packet = first;
         for taken in 1..=STREAM_AUDIO_SEND_BATCH {
             // Only what belongs to the track the sound has now: a packet
-            // of a share that ended waited in the queue.
+            // of a share that ended waited in the queue. The music of the
+            // session leaves here too.
             let current = self.video.slots.iter().any(|slot| {
                 matches!(slot.sound, Sound::Live { track, .. } if track == packet.header.track.0)
-            });
+            }) || self.video.music.sends(packet.header.track.0);
             // A member the server muted is not forwarded: nothing leaves.
             let sent = current
                 && !self.state.me.server_muted
@@ -2282,6 +2317,8 @@ impl SessionTask {
             let announced = reason.filter(|_| ran).cloned();
             self.video_end_slot(kind, track, announced);
         }
+        // Music belongs to its room and its connection like a share.
+        self.music_room_ended(matches!(reason, Some(ShareEnd::Disconnected)));
         for track_id in self.video.watches.clear() {
             self.video_drop_watch(track_id);
         }
@@ -2531,6 +2568,9 @@ impl SessionTask {
             }
         }
 
+        // The music, whose track the server ended or whose limit fell.
+        self.music_sync(channel);
+
         // Streams that ended: their publisher stopped or left.
         let tracks = &self.state.tracks;
         let gone = self.video.watches.retain(|track_id| {
@@ -2693,6 +2733,7 @@ impl SessionTask {
                 }
             }
         }
+        self.music_row();
     }
 
     // -----------------------------------------------------------------
@@ -2721,6 +2762,7 @@ impl SessionTask {
             );
         }
         self.video_sound_pump(live);
+        self.music_pump(live);
         self.video_previews_pump(live);
     }
 
@@ -2770,6 +2812,7 @@ impl SessionTask {
             sent_packets: stats.sent_packets,
         };
         let now = Instant::now();
+        self.music_tick();
         // What the server said to send later is due.
         let mut waiting = Vec::new();
         for (due, body, attempt) in core::mem::take(&mut self.video.retries) {

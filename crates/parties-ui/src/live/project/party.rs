@@ -10,9 +10,9 @@ use super::super::view::ViewState;
 use super::{capacity, locked, online_count, video};
 use crate::model::{
     Access, AdminChannel, Avatar, CameraMenu, ChannelId, Member, MemberGroup, MemberKey,
-    MemberList, PartyHeader, PartyIcon, PartySettingsPage, Presence, ProfileCard, RoleId,
-    RoomActivity, RoomId, RoomMember, RoomRef, SelfState, SharePicker, StreamSource, StreamView,
-    TextChannel, UserId, VoiceRoom,
+    MemberList, MusicHeard, MusicMenu, PartyHeader, PartyIcon, PartySettingsPage, Presence,
+    ProfileCard, RoleId, RoomActivity, RoomId, RoomMember, RoomRef, SelfState, SharePicker,
+    StreamSource, StreamView, TextChannel, UserId, VoiceRoom,
 };
 
 /// The presence a member's record carries. A value this version does not
@@ -413,6 +413,18 @@ impl<'a> PartyView<'a> {
     pub fn share_picker(&self) -> Option<SharePicker> {
         let room = self.own_room()?;
         video::share_picker(self.data, &room.name, self.view)
+    }
+
+    /// The music menu, while it is open.
+    pub fn music_menu(&self) -> Option<MusicMenu> {
+        let room = self.own_room()?;
+        video::music_menu(self.data, &room.name, self.view)
+    }
+
+    /// How the user hears the music each of the others shares into the
+    /// room the user is in.
+    pub fn music_heard(&self) -> Vec<MusicHeard> {
+        video::music_heard(self.data, &self.sources.audio, self.session)
     }
 
     /// The camera menu, while it is open.

@@ -4,9 +4,9 @@
 
 use parties_core::video::Codec;
 use parties_core::{
-    AudioSettings, ChatError, ChatMessage, KeyChange, LeaveCause, NamedKey, PictureHash,
-    RequestError, ServerAnswer, ShareEnd, ShareKind as VideoKind, ShareSettings, ShareSource,
-    ShareTargets, TransferError, VideoError,
+    AudioSettings, ChatError, ChatMessage, KeyChange, LeaveCause, MusicEnd, MusicSource, NamedKey,
+    PictureHash, RequestError, ServerAnswer, ShareEnd, ShareKind as VideoKind, ShareSettings,
+    ShareSource, ShareTargets, TransferError, VideoError,
 };
 use parties_identity::{Fingerprint, KeyHash, PublicKey};
 use parties_proto::v2;
@@ -161,6 +161,19 @@ pub enum Effect {
         user: u64,
         muted: bool,
     },
+    /// How loud the music one member shares is for the user, between 0
+    /// and 2. It is apart from the member's voice.
+    SetMusicVolume {
+        session: SessionKey,
+        user: u64,
+        volume: f32,
+    },
+    /// Do not hear the music one member shares, or hear it again.
+    SetMusicMuted {
+        session: SessionKey,
+        user: u64,
+        muted: bool,
+    },
     /// Something of the chat of a channel. Boxed: a call of the chat is
     /// several times the size of the other effects.
     Chat(Box<ChatAsk>),
@@ -184,6 +197,14 @@ pub enum Effect {
         session: SessionKey,
         kind: VideoKind,
     },
+    /// Share music into the voice room the session is in: what an
+    /// application plays, or the whole computer.
+    ShareMusic {
+        session: SessionKey,
+        source: MusicSource,
+    },
+    /// Stop the music.
+    StopMusic { session: SessionKey },
     /// Tell the engine whether somebody looks at the saved parties: Home
     /// came on show, or left it. The engine asks them how they are only
     /// while somebody does.
@@ -214,6 +235,8 @@ impl Effect {
                 | Self::SetUserMuted { .. }
                 | Self::SetStreamVolume { .. }
                 | Self::SetStreamMuted { .. }
+                | Self::SetMusicVolume { .. }
+                | Self::SetMusicMuted { .. }
                 | Self::WatchParties(_)
                 // After a limit that was set before it, and before one
                 // that is set after it.
@@ -234,6 +257,8 @@ impl Effect {
                 | Self::SetUserMuted { .. }
                 | Self::SetStreamVolume { .. }
                 | Self::SetStreamMuted { .. }
+                | Self::SetMusicVolume { .. }
+                | Self::SetMusicMuted { .. }
         )
     }
 }
@@ -727,6 +752,8 @@ pub enum Outcome {
     },
     /// A share of the user ended without the user stopping it.
     ShareEnded { kind: VideoKind, reason: ShareEnd },
+    /// The music of the user ended without the user stopping it.
+    MusicEnded { reason: MusicEnd },
     /// The session left its voice room, and why
     /// ([`Change::LeftRoom`](parties_core::Change::LeftRoom)).
     LeftRoom {

@@ -52,6 +52,7 @@ Each feature gets a tier:
 | Priority speaker | Yes | Channel commander | No | Soon | `PrioritySpeaker` is defined and hidden from the editors until this is built |
 | Moderated channels, request to speak | Stage channels | Talk power | No | Soon | [05](05-permissions-and-roles.md) §8; `RequestToSpeak` is hidden from the editors until this is built |
 | Soundboard | Yes | Via plugins | Auxiliary stream exists | Soon | Add clip management UI |
+| Music into the room (an application's sound, or the system's, without a picture) | Via a screen share | Via plugins | "VOICE2" | Launch | Built: the "Music" row of the Stream menu, [08](08-client-design.md) section 5.7. Windows only until the other systems have a capture of what they play |
 | Whisper to selected users or channels | No | Yes | No | Later | Needs a routing rule and a hotkey UI |
 | Voice channel status line | Yes | Channel description | No | Soon | `SetChannelStatus` is hidden from the editors until this is built |
 | Recording with a visible indicator | No | Yes | No | Later | Consent and legal questions. The first plugin (D-35) writes down what is said in a channel, which is a recording as far as consent goes |

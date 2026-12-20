@@ -338,3 +338,72 @@ fn a_scope_of_the_sound_that_follows_from_the_share_is_a_line_of_text() {
     shell.click("share-audio-scope");
     assert_eq!(shell.model.snapshot().open_list, None);
 }
+
+#[test]
+fn a_tile_draws_the_small_picture_of_its_source_and_the_icon_of_its_application() {
+    use lurq::images::ImageData;
+    use parties_ui::view_model::ShareThumbnail;
+
+    let mut shell = Harness::with(fixtures::glass_share(&Pictures::none()));
+    // Nothing was pictured yet: the outline of a window, and no icon.
+    for id in [1, 2, 3] {
+        assert!(!shell.exists(&format!("share-source-{id}-picture")));
+        assert!(!shell.exists(&format!("share-source-{id}-icon")));
+        assert!(!shell.exists(&format!("share-source-{id}-icon-alone")));
+    }
+    let title = shell.bounds("share-source-1-title");
+
+    let picture = || ImageData::from_rgba([40, 80, 120, 255].repeat(300 * 200), 300, 200);
+    let icon = || ImageData::from_rgba([200, 200, 200, 255].repeat(48 * 48), 48, 48);
+    shell.model.set_share_thumbnails(vec![
+        // A window that draws: its picture, and its icon before its name.
+        ShareThumbnail {
+            id: 1,
+            picture: Some(picture()),
+            icon: Some(icon()),
+        },
+        // A minimised window that was not seen yet: the icon stands where
+        // the picture would be, and before the name.
+        ShareThumbnail {
+            id: 2,
+            picture: None,
+            icon: Some(icon()),
+        },
+    ]);
+    shell.pass();
+    // The picture fills the place of the picture: 204 by 112 inside the
+    // tile's padding.
+    let tile = shell.bounds("share-source-1");
+    let drawn = shell.bounds("share-source-1-picture");
+    assert!(close(drawn.0, tile.0 + 6.0) && close(drawn.1, tile.1 + 6.0));
+    assert_eq!((drawn.2, drawn.3), (204.0, 112.0));
+    // The icon is 16 px, before the name, which moved to make room and
+    // still says what it said.
+    let small = shell.bounds("share-source-1-icon");
+    assert_eq!((small.2, small.3), (16.0, 16.0));
+    let moved = shell.bounds("share-source-1-title");
+    assert!(close(small.0, title.0));
+    assert!(close(moved.0, title.0 + 16.0 + 6.0));
+    assert!(!shell.exists("share-source-1-icon-alone"));
+
+    let alone = shell.bounds("share-source-2-icon-alone");
+    let tile = shell.bounds("share-source-2");
+    assert!(close(alone.0, tile.0 + 6.0));
+    assert_eq!((alone.2, alone.3), (204.0, 112.0));
+    assert!(!shell.exists("share-source-2-picture"));
+    assert!(shell.exists("share-source-2-icon"));
+    // A source nothing is known of keeps the outline.
+    assert!(!shell.exists("share-source-3-picture"));
+    assert!(!shell.exists("share-source-3-icon-alone"));
+    // The tiles are where they were, and choose as before.
+    assert_eq!((tile.2, tile.3), (216.0, 172.0));
+    shell.click("share-source-1");
+    assert_eq!(share(&shell).expect("the dialog").selected, Some(1));
+
+    // The pictures are let go: the outline is back.
+    shell.model.set_share_thumbnails(Vec::new());
+    shell.pass();
+    assert!(!shell.exists("share-source-1-picture"));
+    assert!(!shell.exists("share-source-2-icon-alone"));
+    assert!(close(shell.bounds("share-source-1-title").0, title.0));
+}

@@ -274,6 +274,7 @@ pub fn party_data(name: &str) -> PartyData {
         tracks: Table::default(),
         streams: Table::default(),
         shares: Table::default(),
+        music: None,
         video: VideoData::default(),
         read_states: Table::default(),
         server_permissions: Permissions::VIEW_CHANNEL

@@ -26,6 +26,7 @@ use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::Instant;
 
+use parties_audio::codec::ChannelLayout;
 use parties_audio::constants::volume_position_to_gain;
 use parties_audio::device::manager::{DeviceManager, DeviceNotice, Switch};
 use parties_audio::device::{
@@ -131,6 +132,8 @@ struct Control {
     voices: Sources,
     /// The sound of the watched streams in the stream mix.
     streams: Sources,
+    /// The music the members of the room share, in the auxiliary mix.
+    music: Sources,
     capture: Dir,
     playback: Dir,
     input: Wish,
@@ -216,6 +219,7 @@ impl Control {
             told: Told::default(),
             voices: Sources::default(),
             streams: Sources::default(),
+            music: Sources::default(),
             capture: Dir::default(),
             playback: Dir::default(),
             input: Wish::Default,
@@ -278,6 +282,7 @@ impl Control {
             self.seen_route.clone_from(&wanted.route);
             self.voices.wanted.clear();
             self.streams.wanted.clear();
+            self.music.wanted.clear();
             if let Some(route) = &wanted.route {
                 for (&track, &user) in route.tracks.iter() {
                     if let Some(audio) = wanted.users.get(&(route.session, user)) {
@@ -289,6 +294,13 @@ impl Control {
                 for (&track, &user) in route.streams.iter() {
                     if let Some(audio) = wanted.streams.get(&(route.session, user)) {
                         self.streams.wanted.insert(track, audio.volume);
+                    }
+                }
+                // And music the volume the user gave the music of the
+                // member who shares it.
+                for (&track, &user) in route.music.iter() {
+                    if let Some(audio) = wanted.music.get(&(route.session, user)) {
+                        self.music.wanted.insert(track, audio.volume);
                     }
                 }
             }
@@ -348,6 +360,8 @@ impl Control {
                 self.told.session = session;
                 self.voices.forget();
                 self.streams.forget();
+                self.music.forget();
+                self.music.forget();
             }
         }
         if self.told.session == session {
@@ -429,16 +443,19 @@ impl Control {
 
         self.configure_sources(MixKind::Voice, route.map(|route| &*route.tracks));
         self.configure_sources(MixKind::Stream, route.map(|route| &*route.streams));
+        self.configure_sources(MixKind::Aux, route.map(|route| &*route.music));
     }
 
-    /// The sources of the voice mix or of the stream mix: one whose track
-    /// is no longer routed (the member left the room; the user stopped
-    /// watching the stream, or it ended) is removed, and each gets the
-    /// volume the user set for it.
+    /// The sources of the voice mix, of the stream mix or of the
+    /// auxiliary mix: one whose track is no longer routed (the member
+    /// left the room; the user stopped watching the stream, or it ended;
+    /// the music stopped) is removed, and each gets the volume the user
+    /// set for it.
     fn configure_sources(&mut self, kind: MixKind, routed: Option<&BTreeMap<u32, u64>>) {
         let mut sources = core::mem::take(match kind {
             MixKind::Stream => &mut self.streams,
-            MixKind::Voice | MixKind::Aux => &mut self.voices,
+            MixKind::Aux => &mut self.music,
+            MixKind::Voice => &mut self.voices,
         });
         let gone = sources
             .present
@@ -474,7 +491,8 @@ impl Control {
         }
         *match kind {
             MixKind::Stream => &mut self.streams,
-            MixKind::Voice | MixKind::Aux => &mut self.voices,
+            MixKind::Aux => &mut self.music,
+            MixKind::Voice => &mut self.voices,
         } = sources;
     }
 
@@ -503,6 +521,8 @@ impl Control {
                     // a worker fills only while a diagnostics view is on
                     // show.
                     diagnostics: Arc::clone(&self.inner.diagnostics),
+                    // Music is shared in stereo, and played so.
+                    aux_channels: ChannelLayout::Stereo,
                     // The session stamps the track the server assigned;
                     // the echo canceller is the one of `parties-audio`.
                     ..WorkerConfig::new(TrackId(0))
@@ -593,6 +613,7 @@ impl Control {
         }
         self.voices.forget();
         self.streams.forget();
+        self.music.forget();
         self.told = Told::default();
         // Nothing is played: no stream is heard.
         self.inner.sound.set_routed(None);
@@ -802,6 +823,12 @@ impl Control {
                     } => {
                         self.streams.present.insert(track.0);
                     }
+                    WorkerEvent::TrackCreated {
+                        kind: MixKind::Aux,
+                        track,
+                    } => {
+                        self.music.present.insert(track.0);
+                    }
                     WorkerEvent::StreamRefused {
                         direction,
                         sample_rate,
@@ -816,9 +843,7 @@ impl Control {
                     // Who speaks is told from the datagrams, by the
                     // session; whether the microphone is sent is read
                     // from the meter below.
-                    WorkerEvent::TrackCreated { .. }
-                    | WorkerEvent::Speaking { .. }
-                    | WorkerEvent::Transmitting(_) => {}
+                    WorkerEvent::Speaking { .. } | WorkerEvent::Transmitting(_) => {}
                 }
             }
         }

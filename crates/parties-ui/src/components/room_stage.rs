@@ -216,6 +216,19 @@ impl Component for RoomStage {
                         Tile::Person(member) => {
                             person_tile(&tokens, member, member.user == me.user)
                         }
+                        // Music has no picture to watch: its tile holds
+                        // what can be done about its sound.
+                        Tile::Stream(stream, owner) if stream.source == StreamSource::Music => {
+                            super::music_menu::tile(
+                                &tokens,
+                                &model,
+                                &tile_id(room, stream),
+                                stream,
+                                owner,
+                                owner.user == me.user,
+                            )
+                            .column_span(STREAM_SPAN)
+                        }
                         Tile::Stream(stream, owner) => {
                             stream_tile(&tokens, &model, &tile_id(room, stream), stream, owner)
                                 .column_span(STREAM_SPAN)
@@ -810,14 +823,12 @@ fn streams_grid(
         .width(FILL)
         .height(height);
     for (stream, owner) in shown {
-        grid = grid.child(grid_tile(
-            tokens,
-            model,
-            &tile_id(room, stream),
-            stream,
-            owner,
-            owner.user == me,
-        ));
+        let id = tile_id(room, stream);
+        grid = grid.child(if stream.source == StreamSource::Music {
+            super::music_menu::tile(tokens, model, &id, stream, owner, owner.user == me)
+        } else {
+            grid_tile(tokens, model, &id, stream, owner, owner.user == me)
+        });
     }
     Column::new()
         .width(FILL)

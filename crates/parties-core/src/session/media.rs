@@ -181,6 +181,9 @@ pub(crate) struct Media {
     /// The tracks of the sound of the streams the session watches, with
     /// the members who share them, for the volumes.
     stream_tracks: Arc<BTreeMap<u32, u64>>,
+    /// The tracks of the music the members of the room share, with the
+    /// members who share them, for the volumes.
+    music_tracks: Arc<BTreeMap<u32, u64>>,
     paths: Paths,
     /// Whether the session is signed in and listed in a voice room.
     in_room: bool,
@@ -217,6 +220,7 @@ impl Media {
             source: None,
             voice_tracks: Arc::default(),
             stream_tracks: Arc::default(),
+            music_tracks: Arc::default(),
             paths: Paths::default(),
             in_room: false,
             owner: false,
@@ -333,6 +337,7 @@ impl Media {
                 play: self.paths.play,
                 tracks: Arc::clone(&self.voice_tracks),
                 streams: Arc::clone(&self.stream_tracks),
+                music: Arc::clone(&self.music_tracks),
             };
             if self.routed.as_ref() != Some(&route) {
                 audio.set_route(route.clone());
@@ -380,9 +385,11 @@ impl Media {
         let mut routes = BTreeMap::new();
         let mut voice_tracks = BTreeMap::new();
         let mut stream_tracks = BTreeMap::new();
+        let mut music_tracks = BTreeMap::new();
         if let Some(channel) = channel {
             let muted = audio.muted_users(self.session);
             let muted_streams = audio.muted_streams(self.session);
+            let muted_music = audio.muted_music(self.session);
             // At most `MAX_WATCHED_STREAMS`.
             let watched: Vec<u32> = watched.collect();
             for (id, track) in state.tracks.iter() {
@@ -425,7 +432,9 @@ impl Media {
                     MixKind::Stream => {
                         stream_tracks.insert(id, track.user_id);
                     }
-                    MixKind::Aux => {}
+                    MixKind::Aux => {
+                        music_tracks.insert(id, track.user_id);
+                    }
                 }
                 routes.insert(
                     id,
@@ -433,12 +442,13 @@ impl Media {
                         session_id: track.session_id,
                         user_id: track.user_id,
                         kind,
-                        // A stream is muted by itself: muting what a
-                        // member says leaves what they share.
-                        muted: if kind == MixKind::Stream {
-                            muted_streams.contains(&track.user_id)
-                        } else {
-                            muted.contains(&track.user_id)
+                        // A stream is muted by itself, and so is music:
+                        // muting what a member says leaves what they
+                        // share.
+                        muted: match kind {
+                            MixKind::Stream => muted_streams.contains(&track.user_id),
+                            MixKind::Aux => muted_music.contains(&track.user_id),
+                            MixKind::Voice => muted.contains(&track.user_id),
                         },
                         bucket,
                         sequence,
@@ -453,6 +463,9 @@ impl Media {
         }
         if *self.stream_tracks != stream_tracks {
             self.stream_tracks = Arc::new(stream_tracks);
+        }
+        if *self.music_tracks != music_tracks {
+            self.music_tracks = Arc::new(music_tracks);
         }
 
         // Whoever left the room is not speaking in it.
@@ -507,6 +520,7 @@ impl Media {
         self.source = None;
         self.voice_tracks = Arc::default();
         self.stream_tracks = Arc::default();
+        self.music_tracks = Arc::default();
         self.paths = Paths::default();
         self.in_room = false;
         if self.routed.take().is_some() {

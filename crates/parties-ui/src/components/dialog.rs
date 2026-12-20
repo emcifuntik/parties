@@ -21,7 +21,8 @@ use lurq::{
 };
 
 use super::{
-    camera_menu, join_dialog, key_dialog, layer_host, picture_crop, prompts, share_picker,
+    camera_menu, join_dialog, key_dialog, layer_host, music_menu, picture_crop, prompts,
+    share_picker,
     surface::{FILL, glass},
     tokens, trust_dialog,
 };
@@ -123,6 +124,15 @@ impl Component for DialogLayer {
                 ("camera-menu", camera_menu::size(&menu)),
                 camera_menu::content(&tokens, &model, &menu),
                 Command::CloseCameraMenu,
+            )
+        } else if let Some(menu) = model.music_menu() {
+            layer(
+                &tokens,
+                &model,
+                window,
+                ("music-menu", music_menu::size(&menu)),
+                music_menu::content(&tokens, &model, &menu),
+                Command::CloseMusicMenu,
             )
         } else if let Some(prompt) = model.prompt() {
             let roles = model.party_admin().roles.list;

@@ -17,8 +17,10 @@
 //! | [`MAX_SHARE_TARGETS`] | The share dialog lists no more screens and windows than this, and the camera menu no more cameras; the rest are left out |
 //! | [`MAX_TARGET_TEXT_CHARS`] | A title or a detail of the share dialog is cut there |
 //! | [`MAX_SHOWN_STREAMS`] | The window draws the pictures of no more streams than this at once: the stream it watches with the camera of its owner in a corner, or the user's own shares |
+//! | [`MAX_ROOM_MUSIC`] | The window keeps how the user hears the music of no more members of the room than this; the tile of the music of a member beyond it shows it as it was sent, whatever was set |
 //! | [`MAX_SHOWN_STILLS`] | The tiles of the room show the preview pictures of no more streams than this at once; a stream beyond it has a tile without a picture |
 //! | [`PICTURE_POLL`], [`SLOT_POLL`], [`QUIET_LOOKS`] | How often the pictures of the streams on show are looked for, and how often the engine is asked where they are; not bounds of anything that grows |
+//! | [`THUMBNAIL_REFRESH`], [`THUMBNAIL_ROUNDS_PER_LISTING`] | How often the small pictures of the sources of the share dialog are taken anew while it is open, and how often it asks again what there is to share; not bounds of anything that grows: there is one picture and one icon per listed source ([`MAX_SHARE_TARGETS`]), of at most 432 x 244 and 48 x 48 pixels, and none once the dialog closed |
 //! | [`MAX_SURFACE_SIDE`] | A picture with a longer side is not drawn |
 //! | [`MAX_UNDRAWN_REMEMBERED`] | The streams the window has said it cannot draw are remembered up to this many; beyond it the oldest is forgotten, and would be said again |
 //! | [`UNDECODABLE_NOTICE_AFTER`], [`MAX_UNDECODABLE_REMEMBERED`] | A watched stream this device cannot decode says so in place of its picture at once, and in a notice only once it has lasted this long; the streams that were given the notice are remembered up to this many, and beyond it the oldest would be told again |
@@ -125,11 +127,28 @@ pub const MAX_SHOWN_STREAMS: usize = 2;
 /// stream at most, of at most 384 KiB each.
 pub const MAX_SHOWN_STILLS: usize = parties_core::limits::MAX_SHOWN_STREAM_PREVIEWS;
 
+/// The most members of the user's room whose music the window keeps a
+/// volume and a mute for. Each member shares at most one; a room in which
+/// more than this many play music at once is not one anybody listens to.
+pub const MAX_ROOM_MUSIC: usize = 64;
+
 /// How often the driver looks for a new picture of the streams on show.
 /// The picture slots of the engine say nothing when a picture arrives, so
 /// they are looked at; a look is one comparison of two numbers per stream,
 /// and nothing looks while no stream is on show.
 pub const PICTURE_POLL: Duration = Duration::from_millis(4);
+
+/// How often the small pictures of the share dialog are taken anew while
+/// it is open: a round over the sources of the tab on show starts this
+/// long after the one before started, or when that one ended if it took
+/// longer.
+pub const THUMBNAIL_REFRESH: Duration = Duration::from_secs(1);
+
+/// After how many rounds of small pictures the share dialog asks again
+/// what can be shared, so that a window that was opened or closed while
+/// it is open is listed or leaves: every third second. A source that
+/// turns out to be gone is a reason to ask at once.
+pub const THUMBNAIL_ROUNDS_PER_LISTING: u32 = 3;
 
 /// How often the driver asks the engine again for the pictures of a stream
 /// that is on show and has none yet: a share that is starting, a stream the

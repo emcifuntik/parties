@@ -206,6 +206,30 @@ pub fn write_through(sources: &mut Sources, effects: &[Effect]) {
                     .or_default()
                     .muted = *muted;
             }
+            Effect::SetMusicVolume {
+                session,
+                user,
+                volume,
+            } => {
+                sources
+                    .audio
+                    .music
+                    .entry((*session, *user))
+                    .or_default()
+                    .volume = *volume;
+            }
+            Effect::SetMusicMuted {
+                session,
+                user,
+                muted,
+            } => {
+                sources
+                    .audio
+                    .music
+                    .entry((*session, *user))
+                    .or_default()
+                    .muted = *muted;
+            }
             Effect::SaveNickname { party, nickname } => {
                 if let Some(record) = sources
                     .client
@@ -1928,6 +1952,12 @@ pub fn route(
         | Command::RefreshCameras
         | Command::StartCamera
         | Command::CloseCameraMenu
+        | Command::SelectMusicSource(_)
+        | Command::RefreshMusicSources
+        | Command::StartMusic
+        | Command::CloseMusicMenu
+        | Command::SetMusicMuted(..)
+        | Command::SetMusicVolume(..)
         | Command::WatchStream(..)
         | Command::SetStreamDiagnostics(_)
         | Command::SetShareDiagnostics(_)

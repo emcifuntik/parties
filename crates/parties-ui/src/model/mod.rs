@@ -14,6 +14,7 @@ mod hotkeys;
 mod inset;
 mod key_dialog;
 mod list;
+mod music;
 mod notice;
 mod onboarding;
 mod party_admin;
@@ -52,6 +53,7 @@ pub use self::{
         KeyProblem, KeyTask, KeyWait, PartyLinkLine,
     },
     list::{ListField, ListOption, OpenList},
+    music::{MusicChoice, MusicHeard, MusicMenu},
     notice::{MAX_TOASTS, Reconnecting, Toast, ToastKind},
     onboarding::{
         BackupPhrase, CheckedPhrase, CreateIdentity, KeyHome, Onboarding, PHRASE_WORDS,
@@ -189,6 +191,11 @@ pub struct ShellState {
     pub share: Option<SharePicker>,
     /// The camera menu, while it is open: which camera to turn on.
     pub camera_menu: Option<CameraMenu>,
+    /// The music menu, while it is open: what to share as music.
+    pub music_menu: Option<MusicMenu>,
+    /// How the user hears the music each member shares into the room the
+    /// user is in: one row for each of the others who shares music now.
+    pub music_heard: Vec<MusicHeard>,
     /// The channel whose menu is open in the channel list. Never together
     /// with another menu.
     pub channel_menu: Option<AdminChannel>,

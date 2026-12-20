@@ -14,6 +14,13 @@
 //! sends each packet as an audio datagram of the share's screen-audio
 //! track, through the gate the voice goes through.
 //!
+//! Music the user shares into the room
+//! ([`crate::video::music`]) leaves through the same thread and the same
+//! queue, as an auxiliary audio track at the bitrate the roles leave
+//! ([`SoundFormat::music`]). It keeps time with no pictures, so its
+//! packets carry the count of the capture's samples and no
+//! `CAPTURE_CLOCK`.
+//!
 //! It is a thread of its own, not the audio worker: the worker runs only
 //! while the devices are open, and what it encodes is gated by the
 //! microphone's mute, which says nothing about the sound of a screen.
@@ -90,6 +97,34 @@ const _: () = {
     assert!(2 * frame_bytes <= parties_audio::constants::MAX_OPUS_PACKET);
 };
 
+/// How the sound of one track is encoded and stamped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SoundFormat {
+    /// The bitrate, in bits a second.
+    pub bitrate_bps: u32,
+    /// Whether the packets are stamped with their capture time on the
+    /// clock of the pictures (`CAPTURE_CLOCK`): the sound of a shared
+    /// screen. Without it the stamp counts the samples of the capture.
+    pub capture_clock: bool,
+}
+
+impl SoundFormat {
+    /// The sound of a shared screen or window.
+    pub(crate) const STREAM: Self = Self {
+        bitrate_bps: STREAM_BITRATE_BPS,
+        capture_clock: true,
+    };
+
+    /// Music at `bitrate_bps`
+    /// ([`music_bitrate`](crate::video::music::music_bitrate)).
+    pub(crate) const fn music(bitrate_bps: u32) -> Self {
+        Self {
+            bitrate_bps,
+            capture_clock: false,
+        }
+    }
+}
+
 /// What became of the sound of a session's shares, counted where it is
 /// encoded.
 #[derive(Debug, Default)]
@@ -114,8 +149,8 @@ impl core::fmt::Debug for SoundSender {
 }
 
 impl SoundSender {
-    /// Starts to encode what `source` delivers as packets of `track`, and
-    /// to hand them to `packets`.
+    /// Starts to encode what `source` delivers as packets of `track` in
+    /// `format`, and to hand them to `packets`.
     ///
     /// # Errors
     ///
@@ -123,21 +158,41 @@ impl SoundSender {
     pub(crate) fn start(
         track: u32,
         source: StreamAudioSource,
+        format: SoundFormat,
         packets: mpsc::Sender<AudioPacket>,
         counters: Arc<SoundCounters>,
     ) -> Result<Self, String> {
-        let chain = AuxSendChain::with_encoder(TrackId(track), EncoderConfig::STREAM)
+        let config = EncoderConfig {
+            bitrate: i32::try_from(format.bitrate_bps).unwrap_or(EncoderConfig::STREAM.bitrate),
+            ..EncoderConfig::STREAM
+        };
+        let chain = AuxSendChain::with_encoder(TrackId(track), config)
             .map_err(|error| error.to_string())?;
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
         let thread = std::thread::Builder::new()
             .name("parties-stream-audio".into())
-            .spawn(move || encode(chain, source, &packets, &counters, &flag))
+            .spawn(move || {
+                encode(
+                    chain,
+                    source,
+                    format.capture_clock,
+                    &packets,
+                    &counters,
+                    &flag,
+                );
+            })
             .map_err(|error| error.to_string())?;
         Ok(Self {
             stop,
             thread: Some(thread),
         })
+    }
+
+    /// Whether the thread has ended by itself: the capture is gone and
+    /// what it had delivered is encoded.
+    pub(crate) fn is_finished(&self) -> bool {
+        self.thread.as_ref().is_none_or(JoinHandle::is_finished)
     }
 }
 
@@ -179,6 +234,7 @@ fn stamped(header: AudioHeader, source: &StreamAudioSource, lookahead: u32) -> A
 fn encode(
     mut chain: AuxSendChain,
     mut source: StreamAudioSource,
+    capture_clock: bool,
     packets: &mpsc::Sender<AudioPacket>,
     counters: &SoundCounters,
     stop: &AtomicBool,
@@ -205,7 +261,11 @@ fn encode(
         chain.push(&block[..count], now_us(), |packet| {
             // The chain counts the frames of the capture; the queue knows
             // when the capture handed them over.
-            let header = stamped(packet.header, &source, lookahead);
+            let header = if capture_clock {
+                stamped(packet.header, &source, lookahead)
+            } else {
+                packet.header
+            };
             // An encoder of this crate makes no packet the queue's value
             // cannot hold.
             let Some(queued) = AudioPacket::new(header, packet.payload) else {
@@ -249,8 +309,14 @@ mod tests {
         let (mut sink, source) = stream_audio_queue();
         let (packets, mut received) = mpsc::channel(64);
         let counters = Arc::new(SoundCounters::default());
-        let sender = SoundSender::start(9, source, packets, Arc::clone(&counters))
-            .expect("the encoder starts");
+        let sender = SoundSender::start(
+            9,
+            source,
+            SoundFormat::STREAM,
+            packets,
+            Arc::clone(&counters),
+        )
+        .expect("the encoder starts");
         // A second of sound in blocks that do not line up with frames,
         // each handed over when its last frame exists, as a capture does:
         // the queue holds 200 ms.
@@ -333,8 +399,14 @@ mod tests {
         let (mut sink, source) = stream_audio_queue();
         let (packets, mut received) = mpsc::channel(STREAM_AUDIO_SEND_QUEUE);
         let counters = Arc::new(SoundCounters::default());
-        let sender = SoundSender::start(9, source, packets, Arc::clone(&counters))
-            .expect("the encoder starts");
+        let sender = SoundSender::start(
+            9,
+            source,
+            SoundFormat::STREAM,
+            packets,
+            Arc::clone(&counters),
+        )
+        .expect("the encoder starts");
         // Half a second, and nobody takes a packet.
         let pcm = tone(24_000, 440.0, 440.0);
         for piece in pcm.chunks(960) {
@@ -361,13 +433,62 @@ mod tests {
     fn the_thread_ends_with_its_capture() {
         let (sink, source) = stream_audio_queue();
         let (packets, _received) = mpsc::channel(4);
-        let sender = SoundSender::start(1, source, packets, Arc::default()).expect("starts");
+        let sender = SoundSender::start(1, source, SoundFormat::STREAM, packets, Arc::default())
+            .expect("starts");
+        assert!(!sender.is_finished());
         drop(sink);
-        let thread = &sender.thread.as_ref().expect("a thread");
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while !thread.is_finished() && std::time::Instant::now() < deadline {
+        while !sender.is_finished() && std::time::Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(2));
         }
-        assert!(thread.is_finished());
+        assert!(sender.is_finished());
+    }
+
+    #[test]
+    fn music_leaves_at_its_bitrate_and_counts_the_samples_of_its_capture() {
+        let (mut sink, source) = stream_audio_queue();
+        let (packets, mut received) = mpsc::channel(64);
+        let counters = Arc::new(SoundCounters::default());
+        let sender = SoundSender::start(
+            4,
+            source,
+            SoundFormat::music(32_000),
+            packets,
+            Arc::clone(&counters),
+        )
+        .expect("the encoder starts");
+        // Half a second of sound, handed over as it would be captured.
+        let began_us = now_us();
+        let pcm = tone(24_000, 440.0, 1_000.0);
+        let mut handed = 0i64;
+        for piece in pcm.chunks(480 * 2) {
+            handed += (piece.len() / 2) as i64;
+            parties_video::clock::sleep_until_us(began_us + handed * 1_000_000 / 48_000);
+            assert_eq!(sink.push(piece), piece.len() / 2);
+        }
+        let mut headers = Vec::new();
+        let mut bytes = 0usize;
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while headers.len() < 24 && std::time::Instant::now() < deadline {
+            match received.try_recv() {
+                Ok(packet) => {
+                    bytes += packet.payload().len();
+                    headers.push(packet.header);
+                }
+                Err(_) => std::thread::sleep(Duration::from_millis(2)),
+            }
+        }
+        drop(sender);
+        assert!(headers.len() >= 24, "{} packets", headers.len());
+        for (index, header) in headers.iter().enumerate() {
+            assert_eq!(header.track, TrackId(4));
+            assert_eq!(usize::from(header.seq), index);
+            // No pictures to keep time with: the stamp counts samples.
+            assert!(!header.flags.contains(AudioFlags::CAPTURE_CLOCK));
+            assert_eq!(header.timestamp as usize, index * OPUS_FRAME_SIZE);
+        }
+        // 32 kbit/s is 80 bytes a frame; the sound of a screen has 240.
+        let average = bytes / headers.len();
+        assert!((40..=130).contains(&average), "{average} bytes a frame");
     }
 }

@@ -38,6 +38,10 @@ const PAUSE: [f32; PAUSE_FRAMES * STREAM_AUDIO_CHANNELS] =
 pub struct SystemStreamAudio;
 
 impl StreamAudioProvider for SystemStreamAudio {
+    fn backend(&self) -> &'static str {
+        "WASAPI process loopback"
+    }
+
     fn start(
         &self,
         scope: StreamAudioScope,

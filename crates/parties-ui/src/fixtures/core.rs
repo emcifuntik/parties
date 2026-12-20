@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use self::admin::AdminCore;
 use super::{
     FIXTURE_FINGERPRINT, FIXTURE_PHRASE, Pictures, camera_menu, crop_of, hardware_key_wait,
-    other_chat, passkey_links, sample_picture, share_picker,
+    music_menu, other_chat, passkey_links, sample_picture, share_picker,
 };
 use crate::{
     commands::{AdminCommand, Command},
@@ -17,11 +17,11 @@ use crate::{
         AdminChannel, Avatar, BackupPhrase, CameraInset, CenterView, ChannelId, Chat, ChatItem,
         CheckedPhrase, Confirm, Corner, CreateIdentity, HardwareKeyName, HotkeyClash, Hotkeys,
         JoinDialog, JoinHolds, JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind, KeyProblem,
-        MAX_TOASTS, MessageId, Nickname, NicknameOf, Onboarding, PHRASE_WORDS, PartyId, PartyLink,
-        PartySettingsPage, PictureCrop, Presence, Prompt, RestoreIdentity, RestoreMethod,
-        RoomActivity, RoomId, RoomMember, RoomRef, ShareKind, ShellState, StorageSettings,
-        StreamSource, StreamView, Streams, Toast, ToastKind, TrustDialog, TrustKind, UserId, View,
-        VoiceBlockMenu,
+        MAX_TOASTS, MessageId, MusicHeard, Nickname, NicknameOf, Onboarding, PHRASE_WORDS, PartyId,
+        PartyLink, PartySettingsPage, PictureCrop, Presence, Prompt, RestoreIdentity,
+        RestoreMethod, RoomActivity, RoomId, RoomMember, RoomRef, ShareKind, ShellState,
+        StorageSettings, StreamSource, StreamView, Streams, Toast, ToastKind, TrustDialog,
+        TrustKind, UserId, View, VoiceBlockMenu,
     },
 };
 
@@ -290,6 +290,37 @@ impl FixtureCore {
             Command::RefreshCameras => {}
             Command::StartCamera => start_camera(state),
             Command::CloseCameraMenu => state.camera_menu = None,
+            Command::SelectMusicSource(id) => {
+                if let Some(menu) = &mut state.music_menu
+                    && menu.sources.iter().any(|source| source.id == id)
+                {
+                    menu.selected = Some(id);
+                }
+            }
+            // A fixture has nothing new to find.
+            Command::RefreshMusicSources => {}
+            Command::StartMusic => {
+                // Nothing is chosen: the menu stays.
+                if state
+                    .music_menu
+                    .as_ref()
+                    .is_some_and(|menu| menu.chosen().is_some())
+                {
+                    state.music_menu = None;
+                    if state.me.room.is_some() {
+                        state.me.streams.set(StreamSource::Music, true);
+                    }
+                }
+            }
+            Command::CloseMusicMenu => state.music_menu = None,
+            Command::SetMusicMuted(owner, muted) => {
+                music_heard(state, owner, |heard| heard.muted = muted);
+            }
+            Command::SetMusicVolume(owner, volume) => {
+                music_heard(state, owner, |heard| {
+                    heard.volume = volume.clamp(0, MusicHeard::VOLUME_MAX);
+                });
+            }
             Command::StartRename => {
                 close_menus(state);
                 state.renaming = Some(state.me.name.clone());
@@ -704,7 +735,7 @@ pub(super) fn first_step() -> Onboarding {
 
 /// The row of the Stream menu for `source`: stop it when it is live; else
 /// ask what to share (a screen in the share dialog, a camera in the camera
-/// menu) or start at once (music).
+/// menu, music in the music menu).
 fn choose_share(state: &mut ShellState, source: StreamSource) {
     // Streams go to a voice room; outside one there is nothing to start.
     let Some(room) = state.me.room.as_ref().map(|room| room.name.clone()) else {
@@ -726,8 +757,35 @@ fn choose_share(state: &mut ShellState, source: StreamSource) {
             close_menus(state);
             state.camera_menu = Some(camera_menu(&room, &state.video));
         }
-        StreamSource::Music => state.me.streams.set(source, true),
+        // Music has a menu of its own too: what plays it is chosen there.
+        StreamSource::Music => {
+            close_menus(state);
+            state.music_menu = Some(music_menu(&room));
+        }
     }
+}
+
+/// Changes how the user hears the music `owner` shares into the room the
+/// user is in. Nothing changes for music nobody shares there, and for the
+/// user's own.
+fn music_heard(state: &mut ShellState, owner: UserId, change: impl FnOnce(&mut MusicHeard)) {
+    let shared = state.me.user != owner
+        && state.voice_rooms.iter().any(|room| {
+            room.streams
+                .iter()
+                .any(|stream| stream.owner == owner && stream.source == StreamSource::Music)
+        });
+    if !shared {
+        return;
+    }
+    let at = match state.music_heard.iter().position(|row| row.owner == owner) {
+        Some(at) => at,
+        None => {
+            state.music_heard.push(MusicHeard::untouched(owner));
+            state.music_heard.len() - 1
+        }
+    };
+    change(&mut state.music_heard[at]);
 }
 
 /// Shares what the dialog has chosen: a screen or a window goes out as

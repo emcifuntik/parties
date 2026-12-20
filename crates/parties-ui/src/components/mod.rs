@@ -10,7 +10,8 @@
 //!   the check of a party's key, which follows it. [`prompts`]: the small
 //!   dialogs of a party (a new channel, a new name, a join code, a
 //!   question). [`share_picker`]: "Share your screen". [`camera_menu`]:
-//!   which camera to turn on. [`key_dialog`]: a
+//!   which camera to turn on. [`music_menu`]: what to share as music, and
+//!   the tile of music in the room. [`key_dialog`]: a
 //!   passkey or a hardware key being made, asked for or named.
 //!   [`picture_crop`]: "Adjust your picture".
 //! - [`settings`]: the Settings view; its navigation, the Appearance page
@@ -66,6 +67,7 @@ pub mod key_dialog;
 pub mod list_popup;
 pub mod member_list;
 pub mod message_list;
+pub mod music_menu;
 pub mod notices;
 pub mod onboarding;
 pub mod party_audit;

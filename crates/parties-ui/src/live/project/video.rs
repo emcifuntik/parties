@@ -10,13 +10,15 @@ use parties_core::{
 use parties_proto::v2::{self, TrackKind, VideoCodec};
 use parties_store::settings as stored;
 
+use super::super::limits::MAX_ROOM_MUSIC;
 use super::super::lists;
-use super::super::source::{PartyData, Sources};
+use super::super::source::{AudioData, PartyData, SessionKey, Sources};
 use super::super::text;
 use super::super::view::{SharePick, ViewState};
 use crate::model::{
-    CameraChoice, CameraInset, CameraMenu, CodecChoice, RoomStream, ShareKind, SharePicker,
-    ShareSource, StreamSource, StreamStats, StreamView, Streams, UserId,
+    CameraChoice, CameraInset, CameraMenu, CodecChoice, MusicChoice, MusicHeard, MusicMenu,
+    RoomStream, ShareKind, SharePicker, ShareSource, StreamSource, StreamStats, StreamView,
+    Streams, UserId,
 };
 
 /// What stands where a number does not apply: the decode time of the
@@ -232,12 +234,15 @@ pub(super) fn room_streams(data: &PartyData, room: u64) -> Vec<RoomStream> {
 }
 
 /// Which of the user's sources are shared: a share counts from the moment
-/// it was asked for, so that a second press stops it. Music is a track of
-/// this connection.
+/// it was asked for, so that a second press stops it, and so does music.
+/// A track of music of this connection counts too.
 pub(super) fn own_streams(data: &PartyData) -> Streams {
     let mut streams = Streams::default();
     for share in data.shares.values() {
         streams.set(stream_source(share.kind), true);
+    }
+    if data.music.is_some() {
+        streams.set(StreamSource::Music, true);
     }
     for track in data.tracks.values() {
         if track.session_id == data.server_session_id
@@ -461,6 +466,79 @@ pub(super) fn share_picker(data: &PartyData, room: &str, view: &ViewState) -> Op
         .to_owned(),
         audio_scope_fixed: true,
     })
+}
+
+/// What the music menu calls everything the computer plays.
+pub(in crate::live) const MUSIC_OF_THE_SYSTEM: &str = "Everything this PC plays";
+
+/// What the music menu calls an application whose name the system did
+/// not give.
+const MUSIC_UNNAMED: &str = "An application";
+
+/// The music menu, while it is open and the user is in a room for the
+/// music to go into.
+pub(super) fn music_menu(data: &PartyData, room: &str, view: &ViewState) -> Option<MusicMenu> {
+    let pick = view.music.as_ref()?;
+    if !data.in_room() {
+        return None;
+    }
+    Some(MusicMenu {
+        room: room.to_owned(),
+        sources: pick
+            .targets
+            .iter()
+            .map(|target| {
+                let system = target.source == parties_core::MusicSource::System;
+                MusicChoice {
+                    id: target.id,
+                    name: if system {
+                        MUSIC_OF_THE_SYSTEM.to_owned()
+                    } else if target.name.is_empty() {
+                        MUSIC_UNNAMED.to_owned()
+                    } else {
+                        target.name.clone()
+                    },
+                    system,
+                }
+            })
+            .collect(),
+        looking: !pick.listed,
+        selected: pick.selected,
+    })
+}
+
+/// How the user hears the music each of the others shares into the room
+/// the user is in: one row for each member who shares music there, in the
+/// order of their ids. At most [`MAX_ROOM_MUSIC`].
+pub(super) fn music_heard(
+    data: &PartyData,
+    audio: &AudioData,
+    session: SessionKey,
+) -> Vec<MusicHeard> {
+    let Some(room) = data.own_room() else {
+        return Vec::new();
+    };
+    let mut heard: Vec<MusicHeard> = Vec::new();
+    for track in data.tracks.values() {
+        if heard.len() >= MAX_ROOM_MUSIC {
+            break;
+        }
+        if track.kind != TrackKind::AuxAudio as i32
+            || track.channel_id != room
+            || track.user_id == data.user_id
+            || heard.iter().any(|row| row.owner == UserId(track.user_id))
+        {
+            continue;
+        }
+        let set = audio.music(session, track.user_id);
+        heard.push(MusicHeard {
+            owner: UserId(track.user_id),
+            volume: super::volume_percent(set.volume),
+            muted: set.muted,
+        });
+    }
+    heard.sort_by_key(|row| row.owner.0);
+    heard
 }
 
 /// The camera menu, while it is open and the user is in a room for the

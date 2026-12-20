@@ -20,12 +20,12 @@ use crate::{
     model::{
         AdminChannel, AppSettings, CameraMenu, CenterView, ChannelId, Chat, ChatDrawer,
         CreateIdentity, Diagnostics, Home, Hotkeys, IdentityCard, JoinDialog, JoinHolds,
-        JoinServer, KeyDialog, Keys, ListField, MemberList, MentionPicker, Onboarding, OpenList,
-        PartyAdmin, PartyCard, PartyHeader, PartyId, PartySettingsPage, PictureCrop, PopOutPlace,
-        Profile, ProfileCard, Prompt, Reconnecting, ReplyDraft, RestoreIdentity, SelfState,
-        SettingsPage, SharePicker, ShellState, StorageSettings, StreamSource, StreamView, Switcher,
-        TextChannel, Toast, TrustDialog, Upload, UserId, VideoSettings, View, VoiceBlockMenu,
-        VoiceRoom, VoiceSettings,
+        JoinServer, KeyDialog, Keys, ListField, MemberList, MentionPicker, MusicHeard, MusicMenu,
+        Onboarding, OpenList, PartyAdmin, PartyCard, PartyHeader, PartyId, PartySettingsPage,
+        PictureCrop, PopOutPlace, Profile, ProfileCard, Prompt, Reconnecting, ReplyDraft,
+        RestoreIdentity, SelfState, SettingsPage, SharePicker, ShellState, StorageSettings,
+        StreamSource, StreamView, Switcher, TextChannel, Toast, TrustDialog, Upload, UserId,
+        VideoSettings, View, VoiceBlockMenu, VoiceRoom, VoiceSettings,
     },
     theme::LightId,
 };
@@ -132,6 +132,8 @@ struct Signals {
     prompt_name: Signal<String>,
     share: Signal<Option<SharePicker>>,
     camera_menu: Signal<Option<CameraMenu>>,
+    music_menu: Signal<Option<MusicMenu>>,
+    music_heard: Signal<Vec<MusicHeard>>,
     /// The dialog about a key; the text of its field is stale here, the
     /// input owns it.
     key_dialog: Signal<Option<KeyDialog>>,
@@ -151,6 +153,10 @@ struct Signals {
     /// The live pictures of the streams on show. Not part of the state: a
     /// frame is not state ([`ShellModel::set_stream_surfaces`]).
     stream_surfaces: Signal<Vec<StreamSurface>>,
+    /// The small pictures of what the share dialog lists, while it is
+    /// open. Not part of the state, like the live pictures of the
+    /// streams ([`ShellModel::set_share_thumbnails`]).
+    share_thumbnails: Signal<Vec<ShareThumbnail>>,
     /// Where the small picture of a camera is while it is dragged over
     /// its stream: its top left corner in the stream's area. `None` while
     /// it rests in its corner. Not part of the state: the drag is the
@@ -190,6 +196,43 @@ impl std::fmt::Debug for StreamSurface {
             .field("source", &self.source)
             .field("size", &(self.image.width(), self.image.height()))
             .finish_non_exhaustive()
+    }
+}
+
+/// The small picture of one source of the share dialog, and the icon of
+/// its application: pictures of the toolkit, made off the window's
+/// thread about once a second while the dialog is open. The dialog knows
+/// a source by its number ([`ShareSource::id`](crate::model::ShareSource)).
+#[derive(Clone)]
+pub struct ShareThumbnail {
+    /// The source.
+    pub id: u32,
+    /// What it shows now. `None` while there is no picture of it: it was
+    /// not taken yet, the window is minimised and was never seen, or its
+    /// content is kept out of captures.
+    pub picture: Option<ImageData>,
+    /// The icon of its application, for a window that has one.
+    pub icon: Option<ImageData>,
+}
+
+impl PartialEq for ShareThumbnail {
+    fn eq(&self, other: &Self) -> bool {
+        let same = |a: &Option<ImageData>, b: &Option<ImageData>| {
+            a.as_ref().map(ImageData::id) == b.as_ref().map(ImageData::id)
+        };
+        self.id == other.id && same(&self.picture, &other.picture) && same(&self.icon, &other.icon)
+    }
+}
+
+impl std::fmt::Debug for ShareThumbnail {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let size =
+            |image: &Option<ImageData>| image.as_ref().map(|image| (image.width(), image.height()));
+        f.debug_struct("ShareThumbnail")
+            .field("id", &self.id)
+            .field("picture", &size(&self.picture))
+            .field("icon", &size(&self.icon))
+            .finish()
     }
 }
 
@@ -544,6 +587,8 @@ impl ShellModel {
             prompt: Signal::new(state.prompt),
             share: Signal::new(state.share),
             camera_menu: Signal::new(state.camera_menu),
+            music_menu: Signal::new(state.music_menu),
+            music_heard: Signal::new(state.music_heard),
             key_dialog_text: Signal::new(
                 state
                     .key_dialog
@@ -565,6 +610,7 @@ impl ShellModel {
             open_list: Signal::new(state.open_list),
             diagnostics: Signal::new(state.diagnostics),
             stream_surfaces: Signal::new(Vec::new()),
+            share_thumbnails: Signal::new(Vec::new()),
             camera_drag: Signal::new(None),
             stream_area_size: Signal::new((0.0, 0.0)),
         };
@@ -712,6 +758,8 @@ impl ShellModel {
             ),
             share: signals.share.get_untracked(),
             camera_menu: signals.camera_menu.get_untracked(),
+            music_menu: signals.music_menu.get_untracked(),
+            music_heard: signals.music_heard.get_untracked(),
             key_dialog: key_dialog_now(
                 signals.key_dialog.get_untracked(),
                 signals.key_dialog_text.get_untracked(),
@@ -858,6 +906,8 @@ impl ShellModel {
         set_if_changed(&signals.prompt, state.prompt);
         set_if_changed(&signals.share, state.share);
         set_if_changed(&signals.camera_menu, state.camera_menu);
+        set_if_changed(&signals.music_menu, state.music_menu);
+        set_if_changed(&signals.music_heard, state.music_heard);
         if let Some(text) = state.key_dialog.as_ref().and_then(KeyDialog::text) {
             set_if_changed(&signals.key_dialog_text, text.to_owned());
         }
@@ -1283,6 +1333,9 @@ impl ShellModel {
                 .camera_menu
                 .with(|menu: &Option<CameraMenu>| menu.is_some())
             || signals
+                .music_menu
+                .with(|menu: &Option<MusicMenu>| menu.is_some())
+            || signals
                 .key_dialog
                 .with(|dialog: &Option<KeyDialog>| dialog.is_some())
             || signals
@@ -1369,6 +1422,26 @@ impl ShellModel {
     /// The camera menu, while it is open.
     pub fn camera_menu(&self) -> Option<CameraMenu> {
         self.inner.signals.camera_menu.get()
+    }
+
+    /// The music menu, while it is open.
+    pub fn music_menu(&self) -> Option<MusicMenu> {
+        self.inner.signals.music_menu.get()
+    }
+
+    /// How the user hears the music `owner` shares into the room: what
+    /// was set, or music nobody has touched.
+    pub fn music_heard(&self, owner: UserId) -> MusicHeard {
+        self.inner
+            .signals
+            .music_heard
+            .with(|heard: &Vec<MusicHeard>| {
+                heard
+                    .iter()
+                    .find(|row| row.owner == owner)
+                    .copied()
+                    .unwrap_or(MusicHeard::untouched(owner))
+            })
     }
 
     /// The small dialog with the text its name field holds right now.
@@ -1559,6 +1632,35 @@ impl ShellModel {
     /// reads them: nothing follows this read.
     pub fn stream_surfaces(&self) -> Vec<StreamSurface> {
         self.inner.signals.stream_surfaces.get_untracked()
+    }
+
+    /// The small pictures of what the share dialog lists, by themselves.
+    ///
+    /// Not part of the state: they are taken while the dialog is open,
+    /// about once a second, and written here when one of them changed;
+    /// the dialog is drawn again then, and nothing else. An empty list
+    /// when the dialog closes lets go of every picture. May be called
+    /// from any thread.
+    pub fn set_share_thumbnails(&self, thumbnails: Vec<ShareThumbnail>) {
+        set_if_changed(&self.inner.signals.share_thumbnails, thumbnails);
+    }
+
+    /// The small picture and the icon of a source of the share dialog,
+    /// when it has either. A view that reads it is drawn again when the
+    /// pictures change.
+    pub fn share_thumbnail(&self, id: u32) -> Option<ShareThumbnail> {
+        self.inner.signals.share_thumbnails.with(|thumbnails| {
+            thumbnails
+                .iter()
+                .find(|thumbnail| thumbnail.id == id)
+                .cloned()
+        })
+    }
+
+    /// The small pictures there are, as an owner of the state or a test
+    /// reads them: nothing follows this read.
+    pub fn share_thumbnails(&self) -> Vec<ShareThumbnail> {
+        self.inner.signals.share_thumbnails.get_untracked()
     }
 }
 
@@ -1790,6 +1892,8 @@ impl ShellModel {
         set_if_changed(&signals.prompt, state.prompt);
         set_if_changed(&signals.share, state.share);
         set_if_changed(&signals.camera_menu, state.camera_menu);
+        set_if_changed(&signals.music_menu, state.music_menu);
+        set_if_changed(&signals.music_heard, state.music_heard);
         set_if_changed(&signals.key_dialog, state.key_dialog);
         set_if_changed(&signals.crop, state.crop);
         set_if_changed(&signals.open_list, state.open_list);

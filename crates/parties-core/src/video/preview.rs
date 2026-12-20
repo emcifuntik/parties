@@ -21,8 +21,10 @@
 //!   by the window. Its source gives a reader of its device
 //!   ([`OpenedSource::preview`](super::OpenedSource::preview)), and the tee
 //!   hands the slot what [`GpuPreview`] reads back: NV12 in memory, at
-//!   most 1280 x 720 and 15 pictures a second, one captured frame late,
-//!   never waiting for the GPU (`parties_video::preview`). A source
+//!   most 1280 x 720, at the frame rate of the share (the tee tells the
+//!   preview the rate the pipeline starts its source with, and every
+//!   change of it), one captured frame late, never waiting for the GPU
+//!   (`parties_video::preview`). A source
 //!   without a reader, or one whose reader failed, gives the preview up
 //!   for the share; the slot then gets the texture, as before, and the
 //!   window shows the stream without a picture. The share itself goes on
@@ -353,6 +355,14 @@ impl VideoSource for PreviewTee {
     }
 
     fn start(&mut self, request: &SourceRequest) -> Result<(), SourceError> {
+        // The preview of pictures on the GPU runs at the rate of the
+        // share: the user sees their share as smoothly as it is sent.
+        self.gpu.set_fps(request.fps);
+        tracing::info!(
+            kind = ?self.source.kind(),
+            fps = request.fps,
+            "the user's own preview of a share follows the frame rate of the share"
+        );
         self.source.start(request)
     }
 
@@ -380,11 +390,31 @@ impl VideoSource for PreviewTee {
     }
 
     fn set_rate(&mut self, fps: u32) {
+        self.gpu.set_fps(fps);
+        tracing::info!(
+            kind = ?self.source.kind(),
+            fps,
+            "the user's own preview of a share follows the new frame rate of the share"
+        );
         self.source.set_rate(fps);
     }
 
     fn stop(&mut self) {
         self.source.stop();
+        // What the preview of pictures on the graphics card did while the
+        // user's own tile was on show: all zero for a source whose pictures
+        // are in memory, which are handed on as they are.
+        let stats = self.gpu.stats();
+        tracing::info!(
+            kind = ?self.source.kind(),
+            submitted = stats.submitted,
+            read_back = stats.read_back,
+            not_ready = stats.not_ready,
+            pool_exhausted = stats.pool_exhausted,
+            failures = stats.failures,
+            given_up = stats.given_up,
+            "the user's own preview of a share ended"
+        );
         self.gpu.stop();
         self.slot.clear();
     }
@@ -530,6 +560,34 @@ mod tests {
         fn stop(&mut self) {}
     }
 
+    /// A [`TextureSource`] whose frames are `interval_us` apart on the
+    /// capture clock.
+    struct Paced {
+        source: TextureSource,
+        interval_us: i64,
+    }
+
+    impl VideoSource for Paced {
+        fn kind(&self) -> SourceKind {
+            self.source.kind()
+        }
+
+        fn start(&mut self, request: &SourceRequest) -> Result<(), SourceError> {
+            self.source.start(request)
+        }
+
+        fn next_frame(&mut self, timeout: Duration) -> Result<Option<CapturedFrame>, SourceError> {
+            Ok(self.source.next_frame(timeout)?.map(|mut frame| {
+                frame.capture_us = frame.frame.timestamp * self.interval_us;
+                frame
+            }))
+        }
+
+        fn set_rate(&mut self, _fps: u32) {}
+
+        fn stop(&mut self) {}
+    }
+
     /// What the fake reader was asked, shared with the test.
     #[derive(Debug, Default)]
     struct Asked {
@@ -617,15 +675,17 @@ mod tests {
         assert_eq!(slot.generation(), 0);
         assert_eq!(slot.stats(), PreviewStats::default());
 
-        // Somebody looks: pictures in memory, at the preview size and rate.
+        // Somebody looks: pictures in memory, at the preview size, every
+        // frame of the capture (it runs at the rate of its share).
         assert!(slot.latest().is_none());
         turn(&mut tee, 120);
         let picture = slot.latest().expect("a picture");
         let nv12 = picture.frame.as_nv12().expect("in memory, NV12");
         assert_eq!((nv12.width(), nv12.height()), (1280, 720));
-        // Two seconds of 60 frames: about 30 pictures, never the 120.
+        // Two seconds of 60 frames: all but the one that waits in the
+        // reader.
         let stats = slot.stats();
-        assert!((25..=31).contains(&stats.read_back), "{stats:?}");
+        assert_eq!(stats.read_back, 119, "{stats:?}");
         assert_eq!(slot.generation(), stats.read_back);
         assert!(!stats.given_up && stats.failures == 0);
         assert_eq!(asked.lock().expect("not poisoned").made, 1);
@@ -635,6 +695,71 @@ mod tests {
         // The share ends: the slot empties.
         tee.stop();
         assert!(slot.latest().is_none());
+    }
+
+    /// The measurement behind "the own preview is as smooth as the
+    /// share": of the frames a capture on the GPU delivers at the rate of
+    /// its share, how many reach the preview slot.
+    #[test]
+    fn the_preview_of_a_capture_on_the_gpu_keeps_the_rate_of_the_share() {
+        for fps in [30_u32, 60, 120] {
+            let asked = Arc::new(Mutex::new(Asked::default()));
+            let source = Paced {
+                source: TextureSource {
+                    n: 0,
+                    gaps: 0,
+                    gap: 0,
+                },
+                interval_us: 1_000_000 / i64::from(fps),
+            };
+            let (mut tee, slot) = PreviewTee::new(Box::new(source), Some(reader(&asked, None)));
+            tee.start(&SourceRequest {
+                fps,
+                max_size: None,
+            })
+            .expect("the source starts");
+            assert!(slot.latest().is_none());
+            // Two seconds of the share.
+            let frames = 2 * fps as usize;
+            turn(&mut tee, frames);
+            let stats = slot.stats();
+            eprintln!(
+                "own preview at {fps} fps: {} of {frames} captured frames read back, {} not ready",
+                stats.read_back, stats.not_ready
+            );
+            // Every frame but the one that still waits in the reader.
+            assert_eq!(stats.read_back, frames as u64 - 1, "{stats:?}");
+            assert_eq!(slot.generation(), stats.read_back);
+            assert_eq!(stats.not_ready, 0);
+            assert!(!stats.given_up);
+        }
+    }
+
+    #[test]
+    fn a_change_of_the_rate_of_a_share_reaches_its_preview() {
+        let asked = Arc::new(Mutex::new(Asked::default()));
+        let source = Paced {
+            source: TextureSource {
+                n: 0,
+                gaps: 0,
+                gap: 0,
+            },
+            interval_us: 1_000_000 / 60,
+        };
+        let (mut tee, slot) = PreviewTee::new(Box::new(source), Some(reader(&asked, None)));
+        tee.start(&SourceRequest {
+            fps: 60,
+            max_size: None,
+        })
+        .expect("the source starts");
+        assert!(slot.latest().is_none());
+        // The share is brought down to 15 frames a second (a role limit,
+        // a refusal of the server) while its source still delivers 60:
+        // the preview shows what the share sends, a quarter.
+        tee.set_rate(15);
+        turn(&mut tee, 120);
+        let read_back = slot.stats().read_back;
+        assert!((28..=32).contains(&read_back), "{read_back} of 120");
     }
 
     #[test]

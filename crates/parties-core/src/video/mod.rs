@@ -17,6 +17,7 @@
 //! | `sound` | The sound of a share on its way out: the thread that encodes what the capture hands over |
 //! | `preview` | The user's own stream, as captured, and the one picture of it a preview for the others is made of |
 //! | `still` | Pure: when a share sends a preview picture of itself |
+//! | [`thumbnail`] | [`Thumbnails`]: the small pictures of what can be shared, for a share picker: one at a time, on the blocking pool, logged once per target |
 //! | `service` | What the sessions and the callers share: the host and the picture slots |
 //!
 //! The session's side (requests, frame streams, keyframe requests,
@@ -80,21 +81,29 @@
 //!   ([`VideoControl::set_pictures`]): a caller that shows nothing of a
 //!   stream turns them off, and the sound goes on. A stream without
 //!   sound whose pictures are off is not subscribed to at all.
+//! - **Music is shared without a picture.** What an application or the
+//!   whole computer plays goes into the room as a track of its own
+//!   ([`VideoControl::share_music`], [`music`]): the room hears it like a
+//!   voice, each listener sets its volume apart from the voice of the
+//!   member, and the limit of the roles on auxiliary audio holds its
+//!   bitrate.
 //! - **Nothing survives its room or its connection.** Leaving the room,
-//!   losing the connection or dropping the engine stops every share and
-//!   every subscription. After a reconnect the session is back in its
-//!   room and lists the streams there; it shares and watches nothing until
-//!   asked again, as in 1.x.
+//!   losing the connection or dropping the engine stops every share, the
+//!   music and every subscription. After a reconnect the session is back
+//!   in its room and lists the streams there; it shares and watches
+//!   nothing until asked again, as in 1.x.
 
 pub(crate) mod backoff;
 pub(crate) mod capability;
 pub mod host;
+pub mod music;
 pub(crate) mod preview;
 pub(crate) mod service;
 pub(crate) mod share;
 pub(crate) mod sound;
 pub(crate) mod sound_clock;
 pub(crate) mod still;
+pub mod thumbnail;
 pub(crate) mod watch;
 
 use std::sync::Arc;
@@ -117,8 +126,12 @@ pub use self::capability::{HARDWARE_CODEC_RETRY, MAX_HARDWARE_CODEC_WITHDRAWALS}
 pub use self::host::{
     HardwareDecodeProbe, OpenedSource, SyntheticSources, VideoHost, VideoSources,
 };
+pub use self::music::{
+    Music, MusicEnd, MusicPhase, MusicSource, MusicTarget, music_bitrate, music_targets,
+};
 pub use self::preview::PreviewSlot;
 pub use self::sound::{STREAM_BITRATE_BPS, STREAM_FRAME_MS};
+pub use self::thumbnail::{Thumbnail, ThumbnailError, Thumbnails};
 use crate::engine::{SessionId, Shared};
 use crate::error::RequestError;
 use crate::session::video::VideoCommand;
@@ -557,6 +570,10 @@ pub enum VideoError {
     /// ([`MAX_WATCHED_STREAMS`](crate::limits::MAX_WATCHED_STREAMS)).
     #[error("too many streams are watched")]
     TooManyWatched,
+    /// Music did not start because its sound could not be had: this
+    /// client cannot capture it, the capture failed, or its encoder did.
+    #[error("the sound cannot be captured or sent")]
+    Sound(SoundProblem),
 }
 
 /// A picture of a stream.
@@ -976,6 +993,19 @@ impl VideoControl {
             .unwrap_or_default()
     }
 
+    /// The taking of small pictures of what can be shared, for a share
+    /// picker to hold while it is open ([`Thumbnails`]): a picture of
+    /// each target is asked for through it, one at a time, on the
+    /// blocking pool. Making it takes no picture and opens nothing.
+    #[must_use]
+    pub fn thumbnails(&self) -> Thumbnails {
+        Thumbnails::new(
+            self.engine.video.host(),
+            self.engine.runtime.clone(),
+            self.engine.video.thumbnail_turn(),
+        )
+    }
+
     /// The video codecs this client can decode, best first: what
     /// [`SessionHandle::join_voice`](crate::SessionHandle::join_voice) is
     /// to be given, so that the publishers of the room pick a codec this
@@ -1029,6 +1059,55 @@ impl VideoControl {
     /// [`VideoError::NotSharing`] when there was none.
     pub async fn stop_share(&self, session: SessionId, kind: ShareKind) -> Result<(), VideoError> {
         self.ask(session, |reply| VideoCommand::Stop { kind, reply })
+            .await
+    }
+
+    /// What can be shared as music right now: the system, and the
+    /// applications that have a window ([`music_targets`] of
+    /// [`VideoControl::targets`]).
+    pub async fn music_targets(&self) -> Vec<MusicTarget> {
+        music_targets(&self.targets().await)
+    }
+
+    /// Starts to share music into the voice room the session is in: what
+    /// `source` plays, as a track of its own that the room hears like a
+    /// voice. Returns once the capture runs and the server gave the
+    /// track; the music is [`SessionState::music`](crate::SessionState::music)
+    /// from the moment it is taken, and a row of
+    /// [`SessionState::tracks`](crate::SessionState::tracks) for every
+    /// member of the room while it is live.
+    ///
+    /// It is sent in stereo at [`music::MUSIC_BITRATE_BPS`], or at the
+    /// limit of the member's roles where that is lower. The microphone's
+    /// mute leaves it; a server mute stops it. It ends with its room and
+    /// with its connection ([`Change::MusicEnded`](crate::Change::MusicEnded)).
+    ///
+    /// # Errors
+    ///
+    /// A [`VideoError`]; nothing is shared then.
+    /// [`VideoError::Busy`] when music is shared already or on its way,
+    /// [`VideoError::Limit`] when the limit of the roles leaves no
+    /// bitrate for it, [`VideoError::Sound`] when the sound cannot be
+    /// captured, and what the server answered:
+    /// [`RequestError::PermissionDenied`] without the permission to share
+    /// music.
+    pub async fn share_music(
+        &self,
+        session: SessionId,
+        source: MusicSource,
+    ) -> Result<(), VideoError> {
+        self.ask(session, |reply| VideoCommand::Music { source, reply })
+            .await
+    }
+
+    /// Stops the music. Music that was on its way never goes live, and
+    /// its [`VideoControl::share_music`] returns [`VideoError::Stopped`].
+    ///
+    /// # Errors
+    ///
+    /// [`VideoError::NotSharing`] when there was none.
+    pub async fn stop_music(&self, session: SessionId) -> Result<(), VideoError> {
+        self.ask(session, |reply| VideoCommand::StopMusic { reply })
             .await
     }
 

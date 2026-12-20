@@ -3042,9 +3042,13 @@ fn commands_without_a_source_change_nothing() {
     view.draft = "kept".to_owned();
     let before = view.clone();
     for command in [
-        // Nothing sends music.
-        Command::ToggleStream(StreamSource::Music),
-        Command::ChooseShare(StreamSource::Music),
+        // Nobody shares music, and the music menu is not open.
+        Command::SelectMusicSource(1),
+        Command::RefreshMusicSources,
+        Command::StartMusic,
+        Command::CloseMusicMenu,
+        Command::SetMusicMuted(UserId(JONAS), true),
+        Command::SetMusicVolume(UserId(JONAS), 50),
         // Nobody shares, so nothing can fill the screen or go to a window
         // of its own, there is no camera to put away, and neither the
         // share dialog nor the camera menu is open.

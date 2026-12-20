@@ -15,7 +15,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use parties_core::{ChatMessage, PictureHash, ShareKind as VideoKind, ShareSource};
+use parties_core::{ChatMessage, MusicSource, PictureHash, ShareKind as VideoKind, ShareSource};
 use parties_proto::v2;
 use parties_store::settings as stored;
 
@@ -233,6 +233,46 @@ impl CameraPick {
     }
 }
 
+/// One thing the music menu lists: everything the computer plays, or an
+/// application. An application's name is what the system calls its
+/// program: shown, never interpreted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MusicTarget {
+    /// The number the window knows it by. A source that is listed again
+    /// while the menu is open keeps its number, so that the choice stays
+    /// on it.
+    pub id: u32,
+    /// The name of the application; empty for the system, which the
+    /// window names itself.
+    pub name: String,
+    /// What the engine is asked to share.
+    pub source: MusicSource,
+}
+
+/// The music menu while it is open: what the engine listed, and what
+/// will be shared.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MusicPick {
+    /// The engine has answered. Until then the menu says that it is
+    /// looking.
+    pub listed: bool,
+    /// What can be shared, as the engine last listed it: at most
+    /// [`MAX_SHARE_TARGETS`](super::limits::MAX_SHARE_TARGETS).
+    pub targets: Vec<MusicTarget>,
+    /// The number of the last source that was given one.
+    pub last_id: u32,
+    /// What will be shared.
+    pub selected: Option<u32>,
+}
+
+impl MusicPick {
+    /// What will be shared, when it is something the menu lists.
+    pub fn chosen(&self) -> Option<&MusicTarget> {
+        let id = self.selected?;
+        self.targets.iter().find(|target| target.id == id)
+    }
+}
+
 /// What the line of the party in the join dialog speaks of.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JoinLine {
@@ -379,6 +419,8 @@ pub struct ViewState {
     pub share: Option<SharePick>,
     /// The camera menu, while it is open.
     pub camera: Option<CameraPick>,
+    /// The music menu, while it is open.
+    pub music: Option<MusicPick>,
     /// The corner the small picture of a camera rests in, on whichever
     /// stream has one: where the user last let it go. Kept while the
     /// client runs.
@@ -634,6 +676,7 @@ impl ViewState {
             share_diagnostics: None,
             share: None,
             camera: None,
+            music: None,
             camera_corner: Corner::default(),
             admin: AdminView::default(),
         }

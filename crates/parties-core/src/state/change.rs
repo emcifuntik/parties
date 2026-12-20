@@ -9,7 +9,7 @@ use crate::chat::{Chat, ChatMessage, MessageKey};
 use crate::error::RequestError;
 use crate::pictures::PictureHash;
 use crate::transfer::{Transfer, TransferId};
-use crate::video::{Share, ShareEnd, ShareKind, VideoStream};
+use crate::video::{Music, MusicEnd, Share, ShareEnd, ShareKind, VideoStream};
 
 /// One row of a collection changed.
 #[derive(Clone, Debug, PartialEq)]
@@ -125,6 +125,18 @@ pub enum Change {
         kind: ShareKind,
         /// Why it ended.
         reason: ShareEnd,
+    },
+    /// The music the user shares started, went live or ended
+    /// ([`SessionState::music`](crate::SessionState::music)).
+    Music(Option<Arc<Music>>),
+    /// The music of the user ended without the user stopping it. Its row
+    /// leaves in the same batch, or left up to
+    /// [`LEAVE_CAUSE_GRACE`](crate::limits::LEAVE_CAUSE_GRACE) before:
+    /// when the server ends the track, what follows says whether the
+    /// session left its room.
+    MusicEnded {
+        /// Why it ended.
+        reason: MusicEnd,
     },
     /// The session left its voice room, and why. It comes before the
     /// [`Change::ShareEnded`] of the shares that ended with the room, in

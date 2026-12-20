@@ -747,6 +747,12 @@ pub fn settle(
             }
             Vec::new()
         }
+        Outcome::MusicEnded { reason } => {
+            if let Some(said) = text::music_ended_text(&reason) {
+                view.failed(said, now_ms);
+            }
+            Vec::new()
+        }
         Outcome::LeftRoom {
             session,
             room,

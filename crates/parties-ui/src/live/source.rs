@@ -34,8 +34,8 @@ use std::sync::Arc;
 
 use parties_core::{
     AudioSettings, AudioState, CacheUsage, Chat, ChatMessage, ConnectionState, DeviceState,
-    EngineState, MessageKey, PictureHash, QueryState, Reach, SessionState, SessionSummary, Share,
-    ShareKind as VideoKind, Table, Transfer, TransferKind, TransferStatus, UserAudio,
+    EngineState, MessageKey, Music, PictureHash, QueryState, Reach, SessionState, SessionSummary,
+    Share, ShareKind as VideoKind, Table, Transfer, TransferKind, TransferStatus, UserAudio,
     VideoDiagnostics, VideoStream, VoiceIntent,
 };
 use parties_identity::{Fingerprint, PublicKey};
@@ -290,6 +290,10 @@ pub struct AudioData {
     /// session and user id of that member: apart from their voice. Only
     /// what differs from the default is held.
     pub streams: BTreeMap<(SessionKey, u64), UserAudio>,
+    /// How the user hears the music a member shares, by session and user
+    /// id of that member: apart from their voice. Only what differs from
+    /// the default is held.
+    pub music: BTreeMap<(SessionKey, u64), UserAudio>,
     /// The level of the microphone, between 0 (the bottom of the meter)
     /// and 1. It has its own path into the window; here it is what a whole
     /// projection carries so that it agrees with that path.
@@ -305,6 +309,7 @@ impl AudioData {
             output: DeviceState::default(),
             users: BTreeMap::new(),
             streams: BTreeMap::new(),
+            music: BTreeMap::new(),
             level: 0.0,
         }
     }
@@ -322,6 +327,11 @@ impl AudioData {
                 .collect(),
             streams: state
                 .streams
+                .iter()
+                .map(|((session, user), audio)| ((SessionKey(session.get()), *user), *audio))
+                .collect(),
+            music: state
+                .music
                 .iter()
                 .map(|((session, user), audio)| ((SessionKey(session.get()), *user), *audio))
                 .collect(),
@@ -346,6 +356,7 @@ impl AudioData {
         }
         self.users.clone_from(&set.users);
         self.streams.clone_from(&set.streams);
+        self.music.clone_from(&set.music);
         self
     }
 
@@ -361,6 +372,15 @@ impl AudioData {
     /// was set, or the default.
     pub fn stream(&self, session: SessionKey, user: u64) -> UserAudio {
         self.streams
+            .get(&(session, user))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// How the user hears the music a member shares: what was set, or
+    /// the default.
+    pub fn music(&self, session: SessionKey, user: u64) -> UserAudio {
+        self.music
             .get(&(session, user))
             .copied()
             .unwrap_or_default()
@@ -513,6 +533,9 @@ pub struct PartyData {
     pub streams: Table<u32, VideoStream>,
     /// What the user shares, by kind: at most a screen and a camera.
     pub shares: Table<VideoKind, Share>,
+    /// The music the user shares into the room, from the moment it was
+    /// asked for.
+    pub music: Option<Arc<Music>>,
     /// The statistics of the session's video.
     pub video: VideoData,
     pub read_states: Table<u64, v2::ReadState>,
@@ -573,6 +596,7 @@ impl PartyData {
             tracks: state.tracks.clone(),
             streams: state.streams.clone(),
             shares: state.shares.clone(),
+            music: state.music.clone(),
             video,
             read_states: state.read_states.clone(),
             server_permissions: state.server_permissions,

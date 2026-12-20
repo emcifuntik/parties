@@ -5,9 +5,8 @@
 //! not run (see the [parent module](super)).
 //! The window filters are pure and tested
 //! ([`filter_windows`](crate::source::targets::filter_windows)); this
-//! module only reads what the system reports. Thumbnails are not taken
-//! here: they are captures, and belong to the picker's own use of
-//! [`super::screen`].
+//! module only reads what the system reports. The small pictures of
+//! what it lists are taken by [`super::thumbnail`].
 
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};

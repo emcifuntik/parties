@@ -1,5 +1,6 @@
-//! The user's own picture of a capture that lives on the GPU: a small,
-//! slow copy read back to system memory for the preview tile
+//! The user's own picture of a capture that lives on the GPU: a small
+//! copy read back to system memory for the preview tile, at the frame
+//! rate of the share
 //! (`docs/rust-rewrite/02-target-architecture.md` section 10, the third
 //! exception under "Copies").
 //!
@@ -14,7 +15,7 @@
 //! ```text
 //! capture thread: frame on the GPU ─► GpuPreview::offer
 //!                                       │ collect: the picture submitted before, if the GPU is done (never waits)
-//!                                       │ pacer: at most PREVIEW_MAX_FPS a second
+//!                                       │ pacer: the frame rate of the share
 //!                                       ▼ submit: on the capture's device, scale into a box of
 //!                                         PREVIEW_MAX_WIDTH x PREVIEW_MAX_HEIGHT, convert to NV12,
 //!                                         copy into a staging pair of the reader's ring
@@ -29,8 +30,9 @@
 //! Direct3D 11); a picture that is not ready is collected at the next turn
 //! (the next captured frame, or the next time the capture thread asks its
 //! source for one). A preview is therefore one captured frame late,
-//! sometimes two. When every slot of the ring still waits for the GPU, the
-//! frame is not submitted, and that is counted
+//! sometimes two. The ring is long enough for a GPU that is three frames
+//! behind (a game that takes all of it): only when every slot of the ring
+//! still waits for the GPU is the frame not submitted, and that is counted
 //! ([`PreviewStats::not_ready`]).
 //!
 //! The scale and the colour conversion run on the GPU (a pixel shader with
@@ -52,11 +54,16 @@
 //!   monitor of 3840 pixels at 150 % a tile is about 1250 physical pixels
 //!   wide, so 1280 columns are drawn at about 1:1, and anything larger
 //!   would be read back to be thrown away by the window.
-//! - **The rate**: at most [`PREVIEW_MAX_FPS`] pictures a second, by the
-//!   pacer of the send pipeline ([`FramePacer`]), whatever the capture's
-//!   rate. A picture of 1280 x 720 is 1.4 MB in NV12: about 21 MB a
-//!   second, next to the hundreds of MB a second the capture of a 4K
-//!   monitor copies on the GPU.
+//! - **The rate**: the frame rate of the share ([`GpuPreview::set_fps`]),
+//!   by the pacer of the send pipeline ([`FramePacer`]), whatever the
+//!   capture's rate, and never more than [`PREVIEW_MAX_FPS`]: the user
+//!   sees their share as smoothly as it is sent. (Until 2026-12 the
+//!   preview was held to 15 pictures a second whatever the share's rate,
+//!   which showed a share of 60 as a quarter of its frames.) A picture of
+//!   1280 x 720 is 1.4 MB in NV12: 83 MB a second copied at 60 frames a
+//!   second, on the capture thread, next to the hundreds of MB a second
+//!   the capture of a 4K monitor copies on the GPU; a copy takes a
+//!   fraction of a millisecond of the 16.7 ms the thread has for a frame.
 //! - **Nothing when nobody looks**: the tee offers frames only while the
 //!   preview slot is wanted; until then no reader is made and nothing is
 //!   scaled, copied or read back.
@@ -79,6 +86,7 @@ use std::sync::Arc;
 use parties_encdec::{FrameError, GpuFrame, Nv12Pool, SurfaceKind};
 use thiserror::Error;
 
+use crate::limits::MAX_FPS;
 use crate::pacing::FramePacer;
 use crate::source::CapturedFrame;
 
@@ -89,8 +97,10 @@ pub const PREVIEW_MAX_WIDTH: u32 = 1280;
 /// The highest preview picture, in pixels.
 pub const PREVIEW_MAX_HEIGHT: u32 = 720;
 
-/// The most preview pictures read back a second.
-pub const PREVIEW_MAX_FPS: u32 = 15;
+/// The most preview pictures read back a second: what a share sends at
+/// most. The preview follows the frame rate of its share
+/// ([`GpuPreview::set_fps`]) below it.
+pub const PREVIEW_MAX_FPS: u32 = MAX_FPS;
 
 /// Buffers of the preview's picture pool: one in the preview slot, one a
 /// renderer may still be copying from, one being written. A picture that
@@ -98,8 +108,11 @@ pub const PREVIEW_MAX_FPS: u32 = 15;
 pub const PREVIEW_POOL_BUFFERS: usize = 3;
 
 /// Staging buffers a reader keeps: one being written by the GPU while the
-/// one of the turn before is read.
-pub const PREVIEW_READBACK_SLOTS: usize = 2;
+/// one of the turn before is read, and two more for a GPU that is busy
+/// with something else (a game) and takes up to three frames of the share
+/// to finish a copy. A ring of two dropped every other frame of the
+/// preview on such a GPU once the preview ran at the rate of the share.
+pub const PREVIEW_READBACK_SLOTS: usize = 4;
 
 /// The size of the preview of a picture of `width` x `height`: inside
 /// [`PREVIEW_MAX_WIDTH`] x [`PREVIEW_MAX_HEIGHT`], the aspect kept (to the
@@ -322,7 +335,9 @@ impl core::fmt::Debug for GpuPreview {
 impl GpuPreview {
     /// The preview of a source whose frames on the GPU `factory` reads
     /// back; without one they cannot be previewed. Nothing is made until
-    /// the first frame is offered.
+    /// the first frame is offered. Until it is told the rate of its share
+    /// ([`Self::set_fps`]) it lets through every frame up to
+    /// [`PREVIEW_MAX_FPS`] a second.
     #[must_use]
     pub fn new(factory: Option<PreviewReaderFactory>) -> Self {
         Self {
@@ -332,6 +347,18 @@ impl GpuPreview {
             pool: Nv12Pool::new(PREVIEW_POOL_BUFFERS),
             stats: PreviewStats::default(),
         }
+    }
+
+    /// The frame rate of the share: the preview shows as many pictures a
+    /// second, and never more than [`PREVIEW_MAX_FPS`]. A share that is
+    /// brought down (a limit of the member's roles, a refusal of the
+    /// server) brings its preview down with it.
+    pub const fn set_fps(&mut self, fps: u32) {
+        self.pacer.set_fps(if fps > PREVIEW_MAX_FPS {
+            PREVIEW_MAX_FPS
+        } else {
+            fps
+        });
     }
 
     /// A frame captured at `now_us` while somebody looks at the preview.
@@ -644,11 +671,35 @@ mod tests {
     }
 
     #[test]
-    fn pictures_come_back_at_the_preview_rate_and_size() {
+    fn pictures_come_back_at_the_rate_of_the_share_and_the_preview_size() {
         let script = Arc::new(Script::default());
         let mut preview = GpuPreview::new(Some(factory(&script)));
+        preview.set_fps(60);
         let pictures = run(&mut preview, 4, 0);
-        // At most 15 a second from a capture of 60; one late.
+        // Every frame of a share of 60 from a capture of 60; one late.
+        assert_eq!(pictures.len(), 4 * 60 - 1);
+        let stats = preview.stats();
+        assert_eq!(stats.submitted, 4 * 60);
+        assert_eq!(stats.not_ready, 0);
+        assert!(pictures.iter().all(|&(_, w, h)| (w, h) == (1280, 720)));
+
+        // Told nothing, the preview takes what the capture delivers, up
+        // to the most a share sends.
+        let script = Arc::new(Script::default());
+        let mut preview = GpuPreview::new(Some(factory(&script)));
+        assert_eq!(run(&mut preview, 1, 0).len(), 59);
+        // A rate above that is brought to it.
+        preview.set_fps(u32::MAX);
+        assert_eq!(run(&mut preview, 1, 2_000_000).len(), 60);
+    }
+
+    #[test]
+    fn a_share_slower_than_its_capture_is_previewed_at_its_own_rate() {
+        let script = Arc::new(Script::default());
+        let mut preview = GpuPreview::new(Some(factory(&script)));
+        preview.set_fps(15);
+        let pictures = run(&mut preview, 4, 0);
+        // 15 a second from a capture of 60; one late.
         assert!(
             (55..=60).contains(&pictures.len()),
             "{} pictures",

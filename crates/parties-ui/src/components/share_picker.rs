@@ -6,7 +6,7 @@
 
 use lurq::{
     components::{Column, Image, Rect, Row, ScrollVertical, Spacer, Stack, TextOverflow},
-    images::{ImageKey, ImageSource},
+    images::{ImageData, ImageKey, ImageSource},
     layout::{Alignment, layout_kind::Justify},
     node::{CursorIcon, Element},
 };
@@ -41,6 +41,10 @@ const TILE: (f32, f32) = (216.0, 172.0);
 const PREVIEW: f32 = 112.0;
 /// The side of a picture as it is decoded.
 const PREVIEW_DECODE: u32 = 432;
+/// The icon of a source's application, before its name.
+const ICON: f32 = 16.0;
+/// The same icon where it stands in for the picture.
+const ICON_ALONE: f32 = 40.0;
 const FIELD: f32 = 40.0;
 /// How many sources the grid shows before it scrolls.
 const GRID: usize = 6;
@@ -113,9 +117,44 @@ fn placeholder(tokens: &Tokens) -> Column {
         .child(bar(56.0, tokens.accent_line))
 }
 
+/// The icon of a source's application, alone where its picture would be:
+/// what a window shows that has none (it is minimised and was not seen
+/// yet, or its content is kept out of captures).
+fn icon_alone(tokens: &Tokens, id: u32, application: ImageData) -> Row {
+    Row::new()
+        .id(format!("share-source-{id}-icon-alone"))
+        .width(FILL)
+        .height(FILL)
+        .align_items(Alignment::Center)
+        .justify(Justify::Center)
+        .background(tokens.well.fill)
+        .child(Image::new(application).width(ICON_ALONE).height(ICON_ALONE))
+}
+
 fn tile(tokens: &Tokens, model: &ShellModel, source: &ShareSource, chosen: bool) -> Stack {
-    let picture: Element = match &source.preview {
-        Some(picture) => Image::from_source(
+    // What the source shows right now, taken while the dialog is open;
+    // else the picture the state carries; else the icon of its
+    // application; else the outline of a window.
+    let live = model.share_thumbnail(source.id);
+    let (now, application) = live.map_or((None, None), |live| (live.picture, live.icon));
+    let picture: Element = match (now, &source.preview, application.clone()) {
+        (Some(now), _, _) => {
+            let now = Image::new(now);
+            // A screen fills its tile; a window is shown whole, whatever
+            // its shape.
+            let now = match source.kind {
+                ShareKind::Screen => now.cover(),
+                ShareKind::Window => now.contain(),
+            };
+            Row::new()
+                .id(format!("share-source-{}-picture", source.id))
+                .width(FILL)
+                .height(FILL)
+                .background(tokens.well.fill)
+                .child(now.width(FILL).height(FILL))
+                .into()
+        }
+        (None, Some(picture), _) => Image::from_source(
             ImageSource::Bytes(picture.bytes.clone()),
             ImageKey::new(picture.key),
         )
@@ -124,7 +163,25 @@ fn tile(tokens: &Tokens, model: &ShellModel, source: &ShareSource, chosen: bool)
         .width(FILL)
         .height(FILL)
         .into(),
-        None => placeholder(tokens).into(),
+        (None, None, Some(application)) => icon_alone(tokens, source.id, application).into(),
+        (None, None, None) => placeholder(tokens).into(),
+    };
+    let title = text(TextRole::Label, tokens.text, &source.title)
+        .id(format!("share-source-{}-title", source.id));
+    let title: Element = match application {
+        Some(application) => Row::new()
+            .width(FILL)
+            .spacing(6.0)
+            .align_items(Alignment::Center)
+            .child(
+                Image::new(application)
+                    .id(format!("share-source-{}-icon", source.id))
+                    .width(ICON)
+                    .height(ICON),
+            )
+            .child(title.text_overflow(TextOverflow::Elipsis).flex_shrink(1.0))
+            .into(),
+        None => title.into(),
     };
     let hover = tokens.control_hover.fill;
     let surface = if chosen {
@@ -156,10 +213,7 @@ fn tile(tokens: &Tokens, model: &ShellModel, source: &ShareSource, chosen: bool)
             .width(FILL)
             .padding_horizontal(6.0)
             .spacing(2.0)
-            .child(
-                text(TextRole::Label, tokens.text, &source.title)
-                    .id(format!("share-source-{}-title", source.id)),
-            )
+            .child(title)
             .child(
                 text(TextRole::Caption, tokens.text_muted, &source.detail)
                     .id(format!("share-source-{}-detail", source.id)),

@@ -147,6 +147,11 @@ pub fn project(sources: &Sources, view: &ViewState, now_ms: i64) -> ShellState {
         // What the Stream menu opens is for the room of the user's voice.
         share: voice.as_ref().and_then(PartyView::share_picker),
         camera_menu: voice.as_ref().and_then(PartyView::camera_menu),
+        music_menu: voice.as_ref().and_then(PartyView::music_menu),
+        music_heard: voice
+            .as_ref()
+            .map(PartyView::music_heard)
+            .unwrap_or_default(),
         channel_menu: view
             .channel_menu
             .filter(|channel| party.as_ref().is_some_and(|party| party.has(*channel))),

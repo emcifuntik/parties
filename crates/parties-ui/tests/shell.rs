@@ -177,10 +177,15 @@ fn the_stream_menu_opens_upwards_and_marks_what_is_live() {
     assert_eq!((x, width), (button_x, button_width));
     assert_eq!(y + height, button_y - 6.0);
 
-    // Music starts at once and leaves the menu open, so that several
-    // sources can be switched in one go. A screen and a camera ask first
-    // (tests/share_picker.rs, tests/camera_menu.rs).
-    shell.click("stream-music");
+    // Every source asks first what to share (tests/share_picker.rs,
+    // tests/camera_menu.rs, tests/music_menu.rs); what is live is marked,
+    // and its row stops it without asking and leaves the menu open.
+    shell
+        .model
+        .dispatch(Command::ChooseShare(StreamSource::Music));
+    shell.model.dispatch(Command::StartMusic);
+    shell.pass();
+    shell.click("stream-button");
     let state = shell.model.snapshot();
     assert!(state.me.streams.is_live(StreamSource::Music));
     assert_eq!(state.open_menu, Some(VoiceBlockMenu::Stream));

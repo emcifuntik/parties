@@ -39,8 +39,8 @@
 //!   away from it: decoders get no render device, so their pictures
 //!   arrive in memory, and the user's own preview of a captured screen
 //!   is a small copy the capture's device reads back for it
-//!   (`parties_core::video::preview`, at most 1280 x 720 and 15 a
-//!   second, only while this surface reads it). A texture reaches this
+//!   (`parties_core::video::preview`, at most 1280 x 720, at the frame
+//!   rate of the share, only while this surface reads it). A texture reaches this
 //!   surface only when that preview was given up; it is counted
 //!   ([`Look::Undrawable`], [`PictureCounters::undrawable`]) and the
 //!   stream is shown without a picture.

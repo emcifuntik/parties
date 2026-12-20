@@ -31,7 +31,7 @@ use parties_store::{PartyAddress, PartyId};
 
 use crate::chat::Chat;
 use crate::transfer::{Transfer, TransferId};
-use crate::video::{Share, ShareKind, VideoStream};
+use crate::video::{Music, Share, ShareKind, VideoStream};
 
 pub use self::change::{Change, ChangeBatch, Row};
 pub use self::connection::{ConnectionState, DisconnectReason, Removal, RemovalKind};
@@ -145,6 +145,11 @@ pub struct SessionState {
     /// share is here from the moment it was asked for until it ends; it
     /// does not outlive its room or its connection.
     pub shares: Table<ShareKind, Share>,
+    /// The music the user shares into the voice room, from the moment it
+    /// was asked for until it ends
+    /// ([`VideoControl::share_music`](crate::VideoControl::share_music)).
+    /// Like a share it does not outlive its room or its connection.
+    pub music: Option<Arc<Music>>,
     /// What the server said in `Removed`, until the connection ends.
     pub(crate) removal: Option<Removal>,
 }
@@ -188,6 +193,7 @@ impl SessionState {
             transfers: Table::default(),
             streams: Table::default(),
             shares: Table::default(),
+            music: None,
             removal: None,
         };
         state.install(ready, accepted);

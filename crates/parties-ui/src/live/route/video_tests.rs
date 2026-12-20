@@ -471,7 +471,7 @@ fn nothing_chosen_shares_nothing_and_a_share_is_not_started_twice() {
 }
 
 #[test]
-fn a_second_press_stops_a_share_and_music_has_no_source() {
+fn a_second_press_stops_a_share_and_music_asks_what_to_share() {
     let sources = room(vec![(VideoKind::Screen, 5)], Vec::new());
     let mut view = on_party();
     view.open_menu = Some(VoiceBlockMenu::Stream);
@@ -490,14 +490,17 @@ fn a_second_press_stops_a_share_and_music_has_no_source() {
         assert_eq!(view.open_menu, Some(VoiceBlockMenu::Stream));
     }
     assert!(project(&sources, &view, NOW).me.streams.screen);
-    assert!(
+    // Music runs next to a screen: its row asks what to share.
+    assert_eq!(
         go(
             &mut view,
             &sources,
             Command::ChooseShare(StreamSource::Music)
-        )
-        .is_empty()
+        ),
+        [Effect::ListShareTargets]
     );
+    assert!(view.music.is_some());
+    assert_eq!(view.open_menu, None);
 
     // Outside a voice room there is nothing to share into.
     let outside = one_party();
@@ -2950,4 +2953,308 @@ fn the_card_of_a_share_opens_over_the_tiles_and_closes_with_the_share() {
     stream_upkeep(&mut view, &sources);
     assert_eq!(view.share_diagnostics, None);
     assert!(project(&sources, &view, NOW).diagnostics.share.is_none());
+}
+
+// --- Music ---
+
+/// A track of music `user` shares into the Lobby.
+fn music_track(id: u32, user: u64) -> parties_proto::v2::Track {
+    parties_proto::v2::Track {
+        id,
+        kind: parties_proto::v2::TrackKind::AuxAudio as i32,
+        session_id: 90 + u64::from(id),
+        user_id: user,
+        channel_id: LOBBY,
+        ..parties_proto::v2::Track::default()
+    }
+}
+
+/// The music of the user as the engine holds it once it runs.
+fn own_music(track: u32) -> std::sync::Arc<parties_core::Music> {
+    std::sync::Arc::new(parties_core::Music {
+        source: parties_core::MusicSource::System,
+        phase: parties_core::MusicPhase::Live,
+        track_id: Some(track),
+        bitrate_bps: 96_000,
+    })
+}
+
+/// Opens the music menu and lists the desk in it.
+fn open_music(view: &mut ViewState, sources: &Sources) {
+    let effects = go(view, sources, Command::ChooseShare(StreamSource::Music));
+    assert_eq!(effects, [Effect::ListShareTargets]);
+    let more = settle(view, sources, Outcome::ShareTargets(desk()), NOW);
+    assert!(more.is_empty());
+}
+
+#[test]
+fn the_music_row_opens_a_menu_of_the_computer_and_its_applications() {
+    let sources = room(Vec::new(), Vec::new());
+    let mut view = on_party();
+    view.open_menu = Some(VoiceBlockMenu::Stream);
+
+    // The menu says that it is looking until the engine has answered.
+    assert_eq!(
+        go(
+            &mut view,
+            &sources,
+            Command::ChooseShare(StreamSource::Music)
+        ),
+        [Effect::ListShareTargets]
+    );
+    assert_eq!(view.open_menu, None);
+    let menu = project(&sources, &view, NOW).music_menu.expect("the menu");
+    assert!(menu.looking && menu.sources.is_empty() && menu.chosen().is_none());
+    assert_eq!(menu.room, "Lobby");
+    // Nothing is chosen yet: nothing starts.
+    assert!(go(&mut view, &sources, Command::StartMusic).is_empty());
+    assert!(view.music.is_some());
+
+    // The whole computer first and chosen, then one row an application:
+    // the two windows of the desk are of one process.
+    settle(&mut view, &sources, Outcome::ShareTargets(desk()), NOW);
+    let menu = project(&sources, &view, NOW).music_menu.expect("the menu");
+    assert!(!menu.looking);
+    assert_eq!(
+        menu.sources
+            .iter()
+            .map(|source| (source.id, source.name.as_str(), source.system))
+            .collect::<Vec<_>>(),
+        [(1, "Everything this PC plays", true), (2, "Tern", false)]
+    );
+    assert_eq!(menu.selected, Some(1));
+
+    // A source that is not listed cannot be chosen; one that is, can, and
+    // stays chosen when the machine is asked again.
+    go(&mut view, &sources, Command::SelectMusicSource(9));
+    assert_eq!(view.music.as_ref().and_then(|pick| pick.selected), Some(1));
+    go(&mut view, &sources, Command::SelectMusicSource(2));
+    assert_eq!(
+        go(&mut view, &sources, Command::RefreshMusicSources),
+        [Effect::ListShareTargets]
+    );
+    settle(&mut view, &sources, Outcome::ShareTargets(desk()), NOW);
+    let menu = project(&sources, &view, NOW).music_menu.expect("the menu");
+    assert_eq!(
+        menu.chosen().map(|source| source.name.as_str()),
+        Some("Tern")
+    );
+
+    // "Share music" starts what is chosen and closes the menu.
+    assert_eq!(
+        go(&mut view, &sources, Command::StartMusic),
+        [Effect::ShareMusic {
+            session: SESSION,
+            source: parties_core::MusicSource::Application { process_id: 400 },
+        }]
+    );
+    assert_eq!(view.music, None);
+    assert!(view.toasts.is_empty());
+}
+
+#[test]
+fn the_music_menu_closes_without_sharing_and_with_the_room() {
+    let mut sources = room(Vec::new(), Vec::new());
+    let mut view = on_party();
+    open_music(&mut view, &sources);
+    assert!(go(&mut view, &sources, Command::CloseMusicMenu).is_empty());
+    assert_eq!(view.music, None);
+
+    // The share dialog and the camera menu take its place, and it theirs.
+    open_music(&mut view, &sources);
+    go(
+        &mut view,
+        &sources,
+        Command::ChooseShare(StreamSource::Screen),
+    );
+    assert!(view.music.is_none() && view.share.is_some());
+    go(
+        &mut view,
+        &sources,
+        Command::ChooseShare(StreamSource::Music),
+    );
+    assert!(view.music.is_some() && view.share.is_none());
+
+    // Out of the room there is nothing to share into.
+    data(&mut sources).voice_states = table(Vec::new(), |state| state.session_id);
+    stream_upkeep(&mut view, &sources);
+    assert_eq!(view.music, None);
+    assert!(project(&sources, &view, NOW).music_menu.is_none());
+}
+
+#[test]
+fn a_second_press_stops_the_music_and_its_end_is_said() {
+    let mut sources = room(Vec::new(), Vec::new());
+    data(&mut sources).music = Some(own_music(9));
+    data(&mut sources).tracks = [(9, music_track(9, ME))].into_iter().collect();
+    let mut view = on_party();
+    view.open_menu = Some(VoiceBlockMenu::Stream);
+    assert!(project(&sources, &view, NOW).me.streams.music);
+    for command in [
+        Command::ChooseShare(StreamSource::Music),
+        Command::ToggleStream(StreamSource::Music),
+    ] {
+        assert_eq!(
+            go(&mut view, &sources, command),
+            [Effect::StopMusic { session: SESSION }]
+        );
+        assert_eq!(view.music, None);
+    }
+    // A menu that was open while the music started does not start it
+    // twice.
+    view.music = Some(super::super::view::MusicPick::default());
+    settle(&mut view, &sources, Outcome::ShareTargets(desk()), NOW);
+    assert!(go(&mut view, &sources, Command::StartMusic).is_empty());
+    assert_eq!(view.music, None);
+    assert_eq!(
+        texts(&view),
+        [("You are sharing music already.", ToastKind::Failed)]
+    );
+
+    // Music that ended by itself says why; music that ended with the room
+    // the user left says nothing of its own.
+    let mut view = on_party();
+    for (reason, said) in [
+        (parties_core::MusicEnd::LeftRoom, None),
+        (
+            parties_core::MusicEnd::Disconnected,
+            Some("Your music stopped. The connection to the party was lost."),
+        ),
+        (
+            parties_core::MusicEnd::Unpublished,
+            Some("Your music stopped. The party ended it."),
+        ),
+        (
+            parties_core::MusicEnd::SourceEnded,
+            Some("Your music stopped. What played it was closed."),
+        ),
+        (
+            parties_core::MusicEnd::Limit(LimitKind::MaxAuxAudioBitrate),
+            Some("Your music stopped. Your roles allow too low a bitrate for music."),
+        ),
+    ] {
+        view.toasts.clear();
+        settle(&mut view, &sources, Outcome::MusicEnded { reason }, NOW);
+        assert_eq!(
+            view.toasts.first().map(|entry| entry.toast.text.as_str()),
+            said
+        );
+    }
+
+    // What the engine refused is said with what was being done.
+    view.toasts.clear();
+    settle(
+        &mut view,
+        &sources,
+        Outcome::VideoRefused {
+            doing: "share music".to_owned(),
+            error: VideoError::Sound(parties_core::SoundProblem::NoCapture),
+        },
+        NOW,
+    );
+    assert_eq!(view.toasts.len(), 1);
+    assert!(
+        view.toasts[0]
+            .toast
+            .text
+            .contains("This device cannot capture what it plays."),
+        "{}",
+        view.toasts[0].toast.text
+    );
+}
+
+#[test]
+fn the_music_of_another_member_has_a_volume_and_a_mute_of_its_own() {
+    let mut sources = room(Vec::new(), Vec::new());
+    data(&mut sources).tracks = [(9, music_track(9, JONAS)), (10, music_track(10, ME))]
+        .into_iter()
+        .collect();
+    data(&mut sources).music = Some(own_music(10));
+    let mut view = on_party();
+
+    // One row for the music of Jonas, untouched; none for the user's own.
+    let shown = project(&sources, &view, NOW);
+    assert_eq!(
+        shown.music_heard,
+        [crate::model::MusicHeard::untouched(UserId(JONAS))]
+    );
+
+    assert_eq!(
+        go(
+            &mut view,
+            &sources,
+            Command::SetMusicVolume(UserId(JONAS), 60)
+        ),
+        [Effect::SetMusicVolume {
+            session: SESSION,
+            user: JONAS,
+            volume: 0.6,
+        }]
+    );
+    // Beyond the range it stays in it; what is set already asks nothing.
+    assert_eq!(
+        go(
+            &mut view,
+            &sources,
+            Command::SetMusicVolume(UserId(JONAS), 900)
+        ),
+        [Effect::SetMusicVolume {
+            session: SESSION,
+            user: JONAS,
+            volume: 2.0,
+        }]
+    );
+    assert!(
+        go(
+            &mut view,
+            &sources,
+            Command::SetMusicVolume(UserId(JONAS), 100)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        go(
+            &mut view,
+            &sources,
+            Command::SetMusicMuted(UserId(JONAS), true)
+        ),
+        [Effect::SetMusicMuted {
+            session: SESSION,
+            user: JONAS,
+            muted: true,
+        }]
+    );
+
+    // The window shows what was set, apart from the voice of Jonas.
+    sources.audio.music.insert(
+        (SESSION, JONAS),
+        parties_core::UserAudio {
+            volume: 0.6,
+            muted: true,
+        },
+    );
+    let shown = project(&sources, &view, NOW);
+    assert_eq!(
+        shown.music_heard,
+        [crate::model::MusicHeard {
+            owner: UserId(JONAS),
+            volume: 60,
+            muted: true,
+        }]
+    );
+    assert_eq!(
+        sources.audio.user(SESSION, JONAS),
+        parties_core::UserAudio::default()
+    );
+
+    // The user's own music is not played back to them, and nobody else
+    // shares any: nothing to set.
+    for command in [
+        Command::SetMusicMuted(UserId(ME), true),
+        Command::SetMusicVolume(UserId(ME), 50),
+        Command::SetMusicMuted(UserId(99), true),
+        Command::SetMusicVolume(UserId(99), 50),
+    ] {
+        assert!(go(&mut view, &sources, command).is_empty());
+    }
 }

@@ -281,6 +281,13 @@ pub struct AudioState {
     /// [`Self::users`]: muting what a member says leaves the film they
     /// show.
     pub streams: Arc<BTreeMap<(SessionId, u64), UserAudio>>,
+    /// How the user hears the music a member shares
+    /// ([`VideoControl::share_music`](crate::VideoControl::share_music)),
+    /// by session and user id of that member. Only what differs from
+    /// [`UserAudio::default`] is held. It is apart from
+    /// [`Self::users`] and from [`Self::streams`]: music can be turned
+    /// down under the voices, and muting a member leaves their music.
+    pub music: Arc<BTreeMap<(SessionId, u64), UserAudio>>,
     /// Why nothing runs, if so.
     pub fault: Option<AudioFault>,
 }
@@ -300,6 +307,16 @@ impl AudioState {
     #[must_use]
     pub fn stream(&self, session: SessionId, user_id: u64) -> UserAudio {
         self.streams
+            .get(&(session, user_id))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// How the user hears the music a member shares: what was set, or
+    /// the default.
+    #[must_use]
+    pub fn music(&self, session: SessionId, user_id: u64) -> UserAudio {
+        self.music
             .get(&(session, user_id))
             .copied()
             .unwrap_or_default()
@@ -627,6 +644,57 @@ impl AudioControl {
             return Err(AudioError::NoSuchSession);
         }
         self.engine.audio.set_stream(session, user_id, change)
+    }
+
+    /// Sets the volume of the music one member of one server shares into
+    /// the room, between 0 and [`MAX_VOLUME`]. It multiplies with the
+    /// output volume, and is apart from the volume of the member's voice
+    /// and of the sound of their screen. It is kept for as long as the
+    /// session lasts, whether or not the member shares music right now.
+    ///
+    /// # Errors
+    ///
+    /// An [`AudioError`]; nothing changed.
+    pub fn set_music_volume(
+        &self,
+        session: SessionId,
+        user_id: u64,
+        volume: f32,
+    ) -> Result<(), AudioError> {
+        if volume.is_nan() {
+            return Err(AudioError::NotANumber);
+        }
+        self.set_music(session, user_id, |music| {
+            music.volume = volume.clamp(0.0, MAX_VOLUME);
+        })
+    }
+
+    /// Mutes the music one member shares for this user only, or ends
+    /// that. Muted music is not decoded. The member's voice is not
+    /// touched.
+    ///
+    /// # Errors
+    ///
+    /// An [`AudioError`]; nothing changed.
+    pub fn set_music_muted(
+        &self,
+        session: SessionId,
+        user_id: u64,
+        muted: bool,
+    ) -> Result<(), AudioError> {
+        self.set_music(session, user_id, |music| music.muted = muted)
+    }
+
+    fn set_music(
+        &self,
+        session: SessionId,
+        user_id: u64,
+        change: impl FnOnce(&mut UserAudio),
+    ) -> Result<(), AudioError> {
+        if !self.engine.has_session(session) {
+            return Err(AudioError::NoSuchSession);
+        }
+        self.engine.audio.set_music(session, user_id, change)
     }
 
     /// Writes the settings to the client database, once for all the

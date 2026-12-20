@@ -929,9 +929,14 @@ Three things did not, and they decide what comes next for video:
   `source::windows::preview`): while the user's own tile is on show, a
   pixel shader on the capture's device scales the frame into a box of
   1280 x 720 (aspect kept, never enlarged) and converts it to BT.709
-  limited-range NV12, at most 15 pictures a second; the two planes are
-  read back through a ring of two staging pairs mapped without waiting,
-  and copied into a bounded pool. The capture thread never waits for the
+  limited-range NV12, at the frame rate of the share; the two planes are
+  read back through a ring of four staging pairs mapped without waiting,
+  and copied into a bounded pool. (Until 2026-12-20 the preview was held
+  to 15 pictures a second and a ring of two, whatever the share's rate:
+  the owner saw his own share of 60 frames a second "as if a third of
+  the frames" while viewers saw all of them. The preview's pacer now
+  follows the rate the send pipeline starts its source with and every
+  change of it: `GpuPreview::set_fps`.) The capture thread never waits for the
   graphics card, and a share nobody previews reads nothing back. This is
   the third exception recorded in [02](02-target-architecture.md) section
   10. A reader that cannot be made or fails gives the preview up for the
@@ -1210,6 +1215,113 @@ handed out as the bytes of the PNG: the engine does not decode it. Previews
 are held in memory only, at most 32 for a session (the ones that are no
 longer shown go first), and leave with their stream, their room and their
 connection; nothing of them is written to disk.
+
+### 5.6 Small pictures of what can be shared
+
+"Share your screen" shows a small picture of every screen and every
+window it lists, and the icon of a window's application (2026-12-20; until
+then the tiles of the dialog were empty).
+
+| What | How | Why |
+|---|---|---|
+| The picture of a screen | The desktop's picture, scaled in one call from the screen's device context (`StretchBlt`) | It is what the compositor shows, and what a share of the screen would send: every window on it, the client's own too |
+| The picture of a window | `PrintWindow` with `PW_RENDERFULLCONTENT`, at the window's size, then scaled | It asks the compositor for the window's own picture: right for a window that draws with Direct3D, that is covered or partly off the screen |
+| Not Windows Graphics Capture | | A session, a frame pool and a device per target for one picture, and a yellow border flashing around every target where the system draws one (before Windows 11, and wherever borderless capture is not granted) |
+| Not DWM thumbnails | | The compositor draws them into a window of the caller: their pixels cannot be read, and the dialog draws its tiles itself |
+| The icon | What the window answers to `WM_GETICON` within 50 ms, else the icon of its class | Titles alone do not tell two windows of a kind apart |
+| Size | At most 432 x 244 pixels, in the proportions of the target, never scaled up; an icon is 48 x 48 | The tile of the dialog (204 x 112) on a display scaled to 200 % |
+
+Nothing is drawn on the screen for a picture: no border, no window. The
+pictures are taken by the video host (`VideoSources::thumbnail`, `icon`)
+on the blocking pool of the engine's runtime, one at a time for the whole
+engine (`parties_core::Thumbnails`), never on the window's thread. The
+window's driver holds a `Thumbnails` only while the dialog is open, goes
+round the sources of the tab on show about once a second
+(`THUMBNAIL_REFRESH`), and gives the window a picture only when it
+changed. When the dialog closes, or a share starts, every picture is let
+go: the window holds none and the engine nothing.
+
+| Target | What its tile shows |
+|---|---|
+| A window that is minimised | It draws nothing: the picture it had while the dialog was open, else its icon |
+| A window that keeps its content out of captures (a film, a password manager) | Its picture comes back black: its icon |
+| A window that does not answer | Not asked: the picture it had, else its icon |
+| A window that closed | The dialog lists again at once; otherwise it lists again every third round |
+| A window of more than 7680 x 4320 pixels | Its icon: it would have to be printed whole before it is scaled |
+| The client's own window | Not listed among the windows, as before; it is in the picture of its screen |
+
+One line of the log at INFO says how the pictures are taken when the
+dialog opens (`backend = "GDI (desktop picture, PrintWindow)"`), one for
+each target the first time and whenever the outcome changes (kind, id,
+size or the reason there is none, the time it took), and one when the
+dialog lets go. The code that draws was tested on a bitmap in memory and
+on a desk of the tests; the picture of a real screen was taken once
+(Windows 11, 2026-12-20), the pictures of real windows were not run.
+
+### 5.7 Music
+
+Music is what one application plays, or everything the computer plays,
+sent into the voice room as a track of its own next to the voice: the
+auxiliary audio track of the protocol ([03](03-protocol-v2.md) section
+6.2). 1.x had it as "VOICE2" with a mixer of its own and no make-up gain.
+Nothing was added to the protocol for it (2026-12-20).
+
+| | The voice | Music | The sound of a shared screen |
+|---|---|---|---|
+| Track kind | `VOICE` | `AUX_AUDIO` | `SCREEN_AUDIO`, linked to the screen |
+| Taken from | The microphone | What an application plays, or the system | What the shared window or screen plays |
+| Permission | `Speak` | `UseAuxAudio` | `StreamScreen` |
+| Who hears it | The room | The room | Who watches the stream |
+| Encoded as | Mono, 40 kbit/s, voice | Stereo, 96 kbit/s or `max_aux_audio_bitrate` where that is lower, music; 20 ms frames | Stereo, 96 kbit/s, music |
+| Listener's volume and mute | Per member | Per member, apart from the voice | Per member, apart from both |
+| The member's own mute | Stops it | Leaves it | Leaves it |
+| A server mute | Stops it | Stops it | Stops it |
+
+**Choosing.** The "Music" row of the Stream menu opens a small dialog
+that lists "Everything this PC plays" first and then the applications
+that have a window, one row a process, by the name of its program. The
+capture is the one a share's sound uses (section 5.1): the system's mix
+without the client's own process tree, so the voices and the music of the
+others do not go round, or the process tree of the chosen application.
+The user's microphone is never part of it.
+
+**Sending.** `VideoControl::share_music` starts the capture, asks the
+party for the track and encodes on the thread that encodes a share's
+sound, through the gate the voice goes through. A limit below 16 kbit/s
+leaves nothing to share: under that Opus has left its music modes. The
+`timestamp` of a packet counts samples; the capture clock flag is for a
+sound that belongs to pictures and is not set. One piece of music per
+session; a second is refused by the engine before the server would
+(`CONFLICT`).
+
+**Ends.** A second press of the row, or "Stop" on the user's own tile,
+stops it. It also ends when the application that plays it exits, when the
+party takes the track (the right was taken, the member was moved by
+somebody), and with the room and the connection. Music belongs to its
+room and its connection, like every share: after a reconnect it is not
+started again by itself, and the user is told that it stopped. This is a
+decision of the implementation, not of the owner: a capture of another
+program that restarts unasked minutes later is a surprise.
+
+**Receiving.** Music is decoded and mixed apart from the voices, in
+stereo, without the levelling the voices get, and played to everyone in
+the room who is not deafened. Each listener has a volume (0 to 200 %) and
+a mute for the music of each member, apart from that member's voice
+(`AudioControl::set_music_volume`, `set_music_muted`); muted music is not
+decoded. They hold for the session and are not kept between runs.
+
+**In the room.** Music has a tile without a picture on both sides: "Live"
+and a note where a stream has its picture, the name of who shares it and
+"Sharing music". It has no "Watch" and no way to the whole screen. The
+user's own tile has "Stop"; the tile of somebody else has the volume in
+steps of 10 % and a speaker that mutes it for this user.
+
+The log says at INFO what was asked of the capture (the scope, the
+backend: "WASAPI process loopback" on Windows, whether it started, how
+long it took), that music is shared (track, source, 48,000 Hz, 2
+channels, bitrate, frame) and that it is no longer shared, with the
+reason. The capture of Windows ran with a share's sound (section 5.1);
+with music it ran on the synthetic capture of the tests only.
 
 ## 6. User interface
 
@@ -1925,7 +2037,7 @@ has four parts, three of them pure:
   is shown without a picture, and the window says so once. The user's
   own preview of a captured screen or window, a Direct3D 11 texture, no
   longer is one: the engine reads it back small, as NV12 in memory, at
-  most 1280 x 720 and 15 pictures a second (section 5.2.1); only a
+  most 1280 x 720, at the frame rate of the share (section 5.2.1); only a
   preview whose reader failed still reaches the window as a texture.
   Every decoder hands out pictures in memory as long
   as the engine gives it no render device, and so do the cameras; once

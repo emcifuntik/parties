@@ -489,6 +489,11 @@ pub trait StreamAudioProvider: Send + Sync {
         scope: StreamAudioScope,
         sink: StreamAudioSink,
     ) -> Result<Box<dyn StreamAudioCapture>, StreamAudioError>;
+
+    /// What captures, for the log: "WASAPI process loopback".
+    fn backend(&self) -> &'static str {
+        "unnamed"
+    }
 }
 
 /// A capture that runs for as long as a handle is held.
@@ -584,6 +589,9 @@ struct SyntheticShared {
     started: AtomicU64,
     running: AtomicUsize,
     last_scope: Mutex<Option<StreamAudioScope>>,
+    /// Counts the calls of [`SyntheticStreamAudio::end_running`]: a
+    /// capture ends by itself when this moves.
+    ends: AtomicU64,
 }
 
 /// A provider without a device, for tests and for a client without
@@ -613,6 +621,7 @@ impl SyntheticStreamAudio {
                 started: AtomicU64::new(0),
                 running: AtomicUsize::new(0),
                 last_scope: Mutex::new(None),
+                ends: AtomicU64::new(0),
             }),
         }
     }
@@ -648,9 +657,21 @@ impl SyntheticStreamAudio {
     pub fn last_scope(&self) -> Option<StreamAudioScope> {
         *lock(&self.shared.last_scope)
     }
+
+    /// Makes every capture that runs end by itself, as when the
+    /// application that was captured exits: each closes its queue within
+    /// a block. They still count as [`Self::running`] until the engine
+    /// stops them.
+    pub fn end_running(&self) {
+        self.shared.ends.fetch_add(1, Ordering::AcqRel);
+    }
 }
 
 impl StreamAudioProvider for SyntheticStreamAudio {
+    fn backend(&self) -> &'static str {
+        "synthetic tone"
+    }
+
     fn start(
         &self,
         scope: StreamAudioScope,
@@ -662,8 +683,10 @@ impl StreamAudioProvider for SyntheticStreamAudio {
         let stop = Arc::new(AtomicBool::new(false));
         let tone = self.shared.tone;
         let flag = Arc::clone(&stop);
+        let shared = Arc::clone(&self.shared);
+        let ends = shared.ends.load(Ordering::Acquire);
         let thread = spawn_counted("parties-synthetic-audio", move || {
-            synthesize(tone, sink, &flag);
+            synthesize(tone, sink, &flag, &shared.ends, ends);
         })
         .map_err(|error| StreamAudioError::Failed(error.to_string()))?;
         self.shared.started.fetch_add(1, Ordering::AcqRel);
@@ -680,7 +703,13 @@ impl StreamAudioProvider for SyntheticStreamAudio {
 
 /// The body of a synthetic capture: what a device would have delivered by
 /// now, every [`SYNTHETIC_BLOCK`].
-fn synthesize(tone: SyntheticTone, mut sink: StreamAudioSink, stop: &AtomicBool) {
+fn synthesize(
+    tone: SyntheticTone,
+    mut sink: StreamAudioSink,
+    stop: &AtomicBool,
+    ends: &AtomicU64,
+    ends_at_start: u64,
+) {
     let start_us = now_us();
     let rate = f64::from(STREAM_AUDIO_RATE);
     let steps = [
@@ -689,7 +718,10 @@ fn synthesize(tone: SyntheticTone, mut sink: StreamAudioSink, stop: &AtomicBool)
     ];
     let mut delivered = 0u64;
     let mut block = vec![0.0_f32; SYNTHETIC_MAX_CATCH_UP_FRAMES as usize * STREAM_AUDIO_CHANNELS];
-    while !stop.load(Ordering::Acquire) && !sink.is_closed() {
+    while !stop.load(Ordering::Acquire)
+        && !sink.is_closed()
+        && ends.load(Ordering::Acquire) == ends_at_start
+    {
         std::thread::sleep(SYNTHETIC_BLOCK);
         let elapsed_us = now_us().saturating_sub(start_us).max(0) as u64;
         let due = elapsed_us * u64::from(STREAM_AUDIO_RATE) / 1_000_000;

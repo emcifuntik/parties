@@ -217,6 +217,8 @@ pub(super) enum Answer {
     },
     /// The session itself: the track of a share's sound.
     VideoSound { kind: ShareKind, attempt: u64 },
+    /// The session itself: the track of the music it shares.
+    Music { attempt: u64 },
     /// The session itself: the subscription to a stream.
     VideoSubscribe { track_id: u32 },
     /// The session itself: a track or a subscription that is given back.
@@ -1512,6 +1514,7 @@ impl SessionTask {
             Answer::VideoSound { kind, attempt } => {
                 self.video_sound_published(kind, attempt, result);
             }
+            Answer::Music { attempt } => self.music_published(attempt, result),
             Answer::VideoSubscribe { track_id } => self.video_subscribed(track_id, result),
             Answer::VideoGiveBack { again, attempt } => {
                 self.video_gave_back(again, attempt, &result);

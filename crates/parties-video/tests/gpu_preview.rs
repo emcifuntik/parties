@@ -21,10 +21,12 @@ use std::time::{Duration, Instant};
 use parties_encdec::{
     D3d11Texture, GpuFrame, NativeHandle, Nv12Frame, Nv12Pool, PixelFormat, Surface, SurfaceLayout,
 };
-use parties_video::PreviewReader;
-use parties_video::preview::{Collected, PREVIEW_POOL_BUFFERS, bt709_limited, preview_size};
+use parties_video::preview::{
+    Collected, PREVIEW_POOL_BUFFERS, PREVIEW_READBACK_SLOTS, bt709_limited, preview_size,
+};
 use parties_video::source::windows::create_d3d11_device;
 use parties_video::source::windows::preview::D3d11PreviewReader;
+use parties_video::{GpuPreview, PreviewReader, PreviewReaderFactory};
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP;
 use windows::Win32::Graphics::Direct3D11::{
@@ -195,20 +197,34 @@ fn a_4k_capture_is_read_back_as_a_small_nv12_picture() {
     let pool = Nv12Pool::new(PREVIEW_POOL_BUFFERS);
     assert!(matches!(reader.collect(&pool), Ok(Collected::Idle)));
 
-    // Two submissions fill the ring; a third waits for a collect.
+    // As many submissions as the ring is long fill it; one more waits for
+    // a collect.
     let started = Instant::now();
     assert!(reader.submit(&frame, size, 1).expect("submits"));
     let submit_time = started.elapsed();
-    assert!(reader.submit(&frame, size, 2).expect("submits"));
-    assert!(!reader.submit(&frame, size, 3).expect("refuses, not fails"));
-    assert_eq!(reader.memory_bytes(), 3 * (1280 * 720 * 3 / 2));
+    let ring = PREVIEW_READBACK_SLOTS as i64;
+    for tag in 2..=ring {
+        assert!(reader.submit(&frame, size, tag).expect("submits"));
+    }
+    assert!(
+        !reader
+            .submit(&frame, size, ring + 1)
+            .expect("refuses, not fails")
+    );
+    // The targets, and a staging pair for each slot of the ring.
+    assert_eq!(
+        reader.memory_bytes(),
+        (PREVIEW_READBACK_SLOTS as u64 + 1) * (1280 * 720 * 3 / 2)
+    );
 
     let (first, tag, not_ready) = picture(&mut reader, &pool);
     assert_eq!(tag, 1, "collected in the order submitted");
-    let (second, tag, _) = picture(&mut reader, &pool);
-    assert_eq!(tag, 2);
+    for expected in 2..=ring {
+        let (next, tag, _) = picture(&mut reader, &pool);
+        assert_eq!(tag, expected);
+        drop(next);
+    }
     assert!(matches!(reader.collect(&pool), Ok(Collected::Idle)));
-    drop(second);
 
     assert_eq!(first.timestamp, 1234);
     let picture_nv12 = first.as_nv12().expect("NV12 in memory");
@@ -263,4 +279,75 @@ fn a_4k_capture_is_read_back_as_a_small_nv12_picture() {
         assert!(close(got, want), "({x}, {y}): got {got:?}, want {want:?}");
     }
     println!("cropped: {:?} at {size:?}", yuv(green, 0, 0));
+}
+
+/// The measurement behind "the user's own preview is as smooth as the
+/// share": a 4K capture offered at the rate of a share, on the clock, to
+/// the preview with the real reader. Prints how many of the frames came
+/// back as pictures, and what a turn of the capture thread cost.
+#[test]
+#[ignore = "needs a Direct3D 11 device: the GPU, or WARP with PARTIES_SCALE_TEST_ADAPTER=warp"]
+fn the_preview_keeps_the_rate_of_the_share_on_a_real_device() {
+    let (device, name) = device();
+    println!("running on {name}: {}", adapter_name(&device));
+    let frame = GpuFrame {
+        timestamp: 0,
+        width: WIDTH,
+        height: HEIGHT,
+        surface: Surface::D3d11(D3d11Texture {
+            texture: NativeHandle::new(source_texture(&device)),
+            layout: SurfaceLayout::uncropped(WIDTH, HEIGHT, PixelFormat::Bgra8),
+        }),
+    };
+    for fps in [30_u32, 60] {
+        let reader_device = device.clone();
+        let mut preview = GpuPreview::new(Some(PreviewReaderFactory::new(move || {
+            D3d11PreviewReader::new(reader_device.clone())
+                .map(|reader| Box::new(reader) as Box<dyn PreviewReader>)
+        })));
+        preview.set_fps(fps);
+        let frames = 2 * i64::from(fps);
+        let interval = Duration::from_micros(1_000_000 / u64::from(fps));
+        let started = Instant::now();
+        let mut pictures = 0_u32;
+        let mut longest = Duration::ZERO;
+        let mut spent = Duration::ZERO;
+        for n in 0..frames {
+            let due = interval * u32::try_from(n).expect("a small count");
+            if let Some(wait) = due.checked_sub(started.elapsed()) {
+                std::thread::sleep(wait);
+            }
+            let turn = Instant::now();
+            // The picture is let go at once, as the slot's next replaces it.
+            pictures += u32::from(
+                preview
+                    .offer(&frame, n * 1_000_000 / i64::from(fps))
+                    .is_some(),
+            );
+            let took = turn.elapsed();
+            longest = longest.max(took);
+            spent += took;
+        }
+        let stats = preview.stats();
+        println!(
+            "{fps} fps for 2 s on {name}: {pictures} of {frames} frames came back; {} submitted, {} not ready, {} pool exhausted; a turn took {:?} on average, {longest:?} at most",
+            stats.submitted,
+            stats.not_ready,
+            stats.pool_exhausted,
+            spent / u32::try_from(frames).expect("a small count"),
+        );
+        assert!(!stats.given_up, "{stats:?}");
+        // On a GPU every frame but the last comes back. WARP draws on the
+        // CPU and may fall behind on a busy machine: it must still show
+        // far more than the 15 a second the preview was held to before.
+        let floor = if name == "WARP" {
+            frames * 2 / 3
+        } else {
+            frames - 4
+        };
+        assert!(
+            i64::from(pictures) >= floor,
+            "{pictures} of {frames} at {fps} fps: {stats:?}"
+        );
+    }
 }

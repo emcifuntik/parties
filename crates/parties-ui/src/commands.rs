@@ -294,8 +294,8 @@ pub enum Command {
     /// Send a short notice away, by its id.
     DismissToast(u32),
     /// Start sharing a source after asking what exactly, or stop sharing
-    /// it. A screen asks in the share dialog, a camera in the camera menu;
-    /// music starts at once.
+    /// it. A screen asks in the share dialog, a camera in the camera menu,
+    /// music in the music menu.
     ChooseShare(StreamSource),
     /// Show the sources of one kind in the share dialog.
     SetShareKind(ShareKind),
@@ -317,6 +317,18 @@ pub enum Command {
     StartCamera,
     /// Close the camera menu without turning a camera on.
     CloseCameraMenu,
+    /// Choose what to share as music in the music menu, by its id.
+    SelectMusicSource(u32),
+    /// Look again for what can be shared as music.
+    RefreshMusicSources,
+    /// Share what is chosen in the music menu into the room.
+    StartMusic,
+    /// Close the music menu without sharing.
+    CloseMusicMenu,
+    /// Do not hear the music a member shares, or hear it again.
+    SetMusicMuted(UserId, bool),
+    /// How loud the music a member shares is for the user, in percent.
+    SetMusicVolume(UserId, i32),
     /// Choose where the new key will live.
     SetKeyHome(KeyHome),
     /// Make an identity with the name in the field.

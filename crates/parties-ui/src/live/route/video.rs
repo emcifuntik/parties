@@ -75,6 +75,7 @@
 //! the room the user is in: when the room, the connection or the stream is
 //! gone, the stream on show and the share dialog close ([`stream_upkeep`]).
 
+use parties_core::video::music_targets;
 use parties_core::video::{Codec, MAX_SHARE_BITRATE, Scale};
 use parties_core::{
     ShareKind as VideoKind, SharePhase, ShareSettings, ShareSource, ShareTargets, WatchState,
@@ -85,13 +86,17 @@ use super::super::effect::{Effect, ShownStream, StreamKey};
 use super::super::limits::{
     MAX_SHARE_TARGETS, MAX_SHOWN_STILLS, MAX_SHOWN_STREAMS, MAX_TARGET_TEXT_CHARS,
 };
+use super::super::source::SessionKey;
 use super::super::source::{PartyData, Sources};
 use super::super::view::{
-    CameraPick, CameraTarget, SharePick, ShareTarget, StreamOnShow, ViewState,
+    CameraPick, CameraTarget, MusicPick, MusicTarget, SharePick, ShareTarget, StreamOnShow,
+    ViewState,
 };
 use super::{front, save, voice};
 use crate::commands::Command;
-use crate::model::{CenterView, PartyId, SettingsPage, ShareKind, StreamSource, UserId, View};
+use crate::model::{
+    CenterView, MusicHeard, PartyId, SettingsPage, ShareKind, StreamSource, UserId, View,
+};
 
 /// The scale of a share as the engine names it.
 const fn scale(scale: stored::ShareScale) -> Scale {
@@ -329,9 +334,50 @@ fn list_cameras(pick: &mut CameraPick, targets: &ShareTargets, remembered: Optio
     }
 }
 
+/// Puts what the engine listed into the music menu: everything the
+/// computer plays first, then the applications that have a window
+/// ([`music_targets`]). A source that was listed before keeps its number,
+/// and the choice stays on it while it is still there; else it goes to
+/// the first, which is the whole computer.
+fn list_music(pick: &mut MusicPick, targets: &ShareTargets) {
+    let before = core::mem::take(&mut pick.targets);
+    let mut last_id = pick.last_id;
+    let mut listed: Vec<MusicTarget> = Vec::new();
+    for target in music_targets(targets) {
+        if listed.len() >= MAX_SHARE_TARGETS {
+            break;
+        }
+        let id = before
+            .iter()
+            .find(|known| known.source == target.source)
+            .map_or_else(
+                || {
+                    last_id = last_id.wrapping_add(1);
+                    last_id
+                },
+                |known| known.id,
+            );
+        listed.push(MusicTarget {
+            id,
+            name: shown(&target.name),
+            source: target.source,
+        });
+    }
+    pick.targets = listed;
+    pick.last_id = last_id;
+    pick.listed = true;
+    if pick.chosen().is_none() {
+        pick.selected = pick.targets.first().map(|target| target.id);
+    }
+}
+
 /// The engine listed what can be shared: the share dialog takes its
-/// screens and windows, the camera menu its cameras, whichever is open.
+/// screens and windows, the camera menu its cameras, the music menu the
+/// applications, whichever is open.
 pub(super) fn listed(view: &mut ViewState, sources: &Sources, targets: ShareTargets) {
+    if let Some(pick) = &mut view.music {
+        list_music(pick, &targets);
+    }
     if let Some(pick) = &mut view.camera {
         list_cameras(
             pick,
@@ -357,8 +403,21 @@ fn choose_share(view: &mut ViewState, sources: &Sources, source: StreamSource) -
     let kind = match source {
         StreamSource::Screen => VideoKind::Screen,
         StreamSource::Camera => VideoKind::Camera,
-        // Nothing sends music yet.
-        StreamSource::Music => return Vec::new(),
+        // Music counts from the moment it was asked for, like a share: a
+        // second press stops it. Else "Music" opens the music menu, which
+        // lists what plays sound on this computer.
+        StreamSource::Music => {
+            if session.data.music.is_some() {
+                return vec![Effect::StopMusic {
+                    session: session.key,
+                }];
+            }
+            view.close_menus();
+            view.share = None;
+            view.camera = None;
+            view.music = Some(MusicPick::default());
+            return vec![Effect::ListShareTargets];
+        }
     };
     // A share counts from the moment it was asked for: a second press
     // stops one that is still starting.
@@ -374,6 +433,7 @@ fn choose_share(view: &mut ViewState, sources: &Sources, source: StreamSource) -
         // one chosen once they are listed. The windows are one tab away.
         VideoKind::Screen => {
             view.camera = None;
+            view.music = None;
             view.share = Some(SharePick::new(
                 ShareKind::Screen,
                 &sources.client.settings.video,
@@ -383,10 +443,53 @@ fn choose_share(view: &mut ViewState, sources: &Sources, source: StreamSource) -
         // and is not chosen where a screen is.
         VideoKind::Camera => {
             view.share = None;
+            view.music = None;
             view.camera = Some(CameraPick::default());
         }
     }
     vec![Effect::ListShareTargets]
+}
+
+/// "Share music": what is chosen in the music menu goes into the room.
+fn start_music(view: &mut ViewState, sources: &Sources, now_ms: i64) -> Vec<Effect> {
+    let Some(pick) = &view.music else {
+        return Vec::new();
+    };
+    let Some((_, session)) = voice(view, sources) else {
+        return Vec::new();
+    };
+    // Nothing is chosen yet: the menu stays, and says that it is looking.
+    let Some(target) = pick.chosen() else {
+        return Vec::new();
+    };
+    // The row of the Stream menu stops music that plays; the menu was
+    // open while it started some other way.
+    if session.data.music.is_some() {
+        view.music = None;
+        view.failed("You are sharing music already.", now_ms);
+        return Vec::new();
+    }
+    let source = target.source;
+    view.music = None;
+    vec![Effect::ShareMusic {
+        session: session.key,
+        source,
+    }]
+}
+
+/// Whether `user` shares music into the room the user's voice is in, as
+/// somebody else: music the user hears, and can turn down or mute.
+fn music_heard(sources: &Sources, view: &ViewState, user: u64) -> Option<SessionKey> {
+    let (_, session) = voice(view, sources)?;
+    let data = &session.data;
+    let room = data.own_room()?;
+    (user != data.user_id
+        && data.tracks.values().any(|track| {
+            track.kind == parties_proto::v2::TrackKind::AuxAudio as i32
+                && track.channel_id == room
+                && track.user_id == user
+        }))
+    .then_some(session.key)
 }
 
 /// "Start camera": the chosen camera becomes a stream of the room, in the
@@ -524,6 +627,52 @@ pub(super) fn route(
         Command::CloseCameraMenu => {
             view.camera = None;
             Vec::new()
+        }
+        Command::SelectMusicSource(id) => {
+            if let Some(pick) = &mut view.music
+                && pick.targets.iter().any(|target| target.id == id)
+            {
+                pick.selected = Some(id);
+            }
+            Vec::new()
+        }
+        Command::RefreshMusicSources => {
+            if view.music.is_some() {
+                vec![Effect::ListShareTargets]
+            } else {
+                Vec::new()
+            }
+        }
+        Command::StartMusic => start_music(view, sources, now_ms),
+        Command::CloseMusicMenu => {
+            view.music = None;
+            Vec::new()
+        }
+        Command::SetMusicMuted(UserId(user), muted) => {
+            // The music of a member of the user's room, for this user
+            // alone: not the user's own, which is not played back to them.
+            match music_heard(sources, view, user) {
+                Some(session) => vec![Effect::SetMusicMuted {
+                    session,
+                    user,
+                    muted,
+                }],
+                None => Vec::new(),
+            }
+        }
+        Command::SetMusicVolume(UserId(user), percent) => {
+            let Some(session) = music_heard(sources, view, user) else {
+                return Vec::new();
+            };
+            let percent = percent.clamp(0, MusicHeard::VOLUME_MAX);
+            if percent == super::volume_percent(sources.audio.music(session, user).volume) {
+                return Vec::new();
+            }
+            vec![Effect::SetMusicVolume {
+                session,
+                user,
+                volume: percent as f32 / 100.0,
+            }]
         }
         Command::WatchStream(UserId(owner), source) => {
             let Some((_, session)) = front(view, sources) else {
@@ -701,6 +850,7 @@ pub fn stream_upkeep(view: &mut ViewState, sources: &Sources) {
     if !voiced.is_some_and(|(_, session)| session.data.in_room()) {
         view.share = None;
         view.camera = None;
+        view.music = None;
     }
     // The card of a share closes with the share.
     if let Some(kind) = view.share_diagnostics

@@ -1,8 +1,9 @@
 //! Capture on Windows: Windows Graphics Capture for screens and windows
 //! ([`screen`]), Media Foundation for cameras ([`camera`]), the lists
 //! of what can be shared ([`enumerate`]), the scaler of captured
-//! textures ([`scaler`]), and the reader of the user's own preview of
-//! them ([`preview`]).
+//! textures ([`scaler`]), the reader of the user's own preview of
+//! them ([`preview`]), and the small pictures of the share picker
+//! ([`thumbnail`], taken with GDI).
 //!
 //! **Written without the screen, a camera or a GPU at hand**: the tests that
 //! would run them are `#[ignore]`d (`tests/capture.rs`). The capture of a
@@ -18,6 +19,7 @@ pub mod enumerate;
 pub mod preview;
 pub mod scaler;
 pub mod screen;
+pub mod thumbnail;
 
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;

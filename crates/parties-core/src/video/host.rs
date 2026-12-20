@@ -17,7 +17,7 @@
 //! session is first in a voice room.
 
 use core::time::Duration;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Instant;
 
 use tokio::sync::watch;
@@ -26,11 +26,13 @@ use parties_encdec::limits::MAX_FRAME_DIMENSION;
 use parties_encdec::{Codec, CodecSet, NativeHandle};
 use parties_proto::limits::TRACK_PREVIEW_INTERVAL;
 use parties_video::limits::{MAX_FPS, MIN_ENCODE_DIMENSION, MIN_FPS};
-use parties_video::source::synthetic::SyntheticSource;
+use parties_video::source::synthetic::{self, SyntheticSource};
+use parties_video::source::thumbnail::{thumbnail_from_i420, thumbnail_size};
 use parties_video::stream_audio::StreamAudioProvider;
 use parties_video::{Codecs, PreviewReaderFactory, ScalerFactory, SourceError, VideoSource};
 
 use super::capability::{HardwareCodecs, adjusted};
+use super::thumbnail::{Thumbnail, ThumbnailError};
 use super::{ShareKind, ShareSource, ShareTargets, SyntheticPattern, SyntheticTarget};
 
 /// A source that was opened for a share.
@@ -84,6 +86,34 @@ pub trait VideoSources: Send + Sync + 'static {
     ///
     /// Why the source cannot be captured here.
     fn open(&self, source: &ShareSource) -> Result<OpenedSource, SourceError>;
+
+    /// A small picture of a source as it is now, for a share picker
+    /// ([`Thumbnails`](super::Thumbnails)): at most 432 x 244, its aspect
+    /// kept. It opens no capture and leaves nothing open. A host that
+    /// takes none says so, which is what this does.
+    ///
+    /// # Errors
+    ///
+    /// Why there is no picture ([`ThumbnailError`]).
+    fn thumbnail(&self, source: &ShareSource) -> Result<Thumbnail, ThumbnailError> {
+        let _ = source;
+        Err(ThumbnailError::Unavailable(
+            "this host takes no pictures of what it lists",
+        ))
+    }
+
+    /// The icon of the application a source belongs to, when there is
+    /// one: a window's. None here.
+    fn icon(&self, source: &ShareSource) -> Option<Thumbnail> {
+        let _ = source;
+        None
+    }
+
+    /// How [`thumbnail`](Self::thumbnail) takes its pictures, for the
+    /// log.
+    fn thumbnail_backend(&self) -> &'static str {
+        "none"
+    }
 }
 
 /// The sources of a client without capture devices: test patterns. A
@@ -152,6 +182,43 @@ impl SyntheticSources {
             preview: None,
         })
     }
+
+    /// The small picture of a test pattern: the pattern itself, drawn at
+    /// the size of a thumbnail, as it would be `elapsed` after a share of
+    /// it started. Two pictures a moment apart differ, as two of a
+    /// screen do.
+    ///
+    /// # Errors
+    ///
+    /// [`ThumbnailError::Unavailable`] for anything but a pattern, and
+    /// for a pattern without a size.
+    pub fn pattern_thumbnail(
+        source: &ShareSource,
+        elapsed: Duration,
+    ) -> Result<Thumbnail, ThumbnailError> {
+        let ShareSource::Synthetic(pattern) = source else {
+            return Err(ThumbnailError::Unavailable(
+                "this client has no capture devices",
+            ));
+        };
+        let (width, height) = thumbnail_size(pattern.width, pattern.height).ok_or(
+            ThumbnailError::Unavailable("a pattern of this size has no picture"),
+        )?;
+        let fps = u128::from(pattern.fps.clamp(MIN_FPS, MAX_FPS));
+        let index = u32::try_from(elapsed.as_millis() * fps / 1000 % u128::from(u32::MAX))
+            .unwrap_or_default();
+        let frame = synthetic::render_detailed(index, width, height, pattern.detail)
+            .map_err(|_| ThumbnailError::Unavailable("the pattern cannot be drawn"))?;
+        thumbnail_from_i420(&frame)
+            .ok_or(ThumbnailError::Unavailable("the pattern cannot be drawn"))
+    }
+
+    /// The time since the first picture of a pattern was asked for in
+    /// this process: what the pictures of the patterns move by.
+    fn pattern_clock() -> Duration {
+        static STARTED: OnceLock<Instant> = OnceLock::new();
+        STARTED.get_or_init(Instant::now).elapsed()
+    }
 }
 
 impl VideoSources for SyntheticSources {
@@ -164,6 +231,14 @@ impl VideoSources for SyntheticSources {
 
     fn open(&self, source: &ShareSource) -> Result<OpenedSource, SourceError> {
         Self::open_pattern(source)
+    }
+
+    fn thumbnail(&self, source: &ShareSource) -> Result<Thumbnail, ThumbnailError> {
+        Self::pattern_thumbnail(source, Self::pattern_clock())
+    }
+
+    fn thumbnail_backend(&self) -> &'static str {
+        "test pattern"
     }
 }
 
@@ -395,10 +470,11 @@ mod system {
     use parties_video::source::windows::camera::CameraSource;
     use parties_video::source::windows::enumerate;
     use parties_video::source::windows::screen::{CaptureTarget, ScreenSource};
+    use parties_video::source::windows::thumbnail as gdi;
 
     use super::{
         Codec, CodecSet, Codecs, OpenedSource, ShareSource, ShareTargets, SourceError,
-        SyntheticSources, VideoHost, VideoSources,
+        SyntheticSources, Thumbnail, ThumbnailError, VideoHost, VideoSources,
     };
 
     /// The screens, windows and cameras of Windows: Windows Graphics
@@ -448,6 +524,30 @@ mod system {
                 }),
                 ShareSource::Synthetic(_) => SyntheticSources::open_pattern(source),
             }
+        }
+
+        fn thumbnail(&self, source: &ShareSource) -> Result<Thumbnail, ThumbnailError> {
+            match source {
+                ShareSource::Screen { id } => gdi::of_screen(*id),
+                ShareSource::Window { id, .. } => gdi::of_window(*id),
+                // A camera is not opened for a picture: its light would
+                // come on for a list.
+                ShareSource::Camera { .. } => Err(ThumbnailError::Unavailable(
+                    "a camera is not opened for a small picture",
+                )),
+                ShareSource::Synthetic(_) => SyntheticSources.thumbnail(source),
+            }
+        }
+
+        fn icon(&self, source: &ShareSource) -> Option<Thumbnail> {
+            match source {
+                ShareSource::Window { id, .. } => gdi::icon_of_window(*id),
+                _ => None,
+            }
+        }
+
+        fn thumbnail_backend(&self) -> &'static str {
+            gdi::BACKEND
         }
     }
 

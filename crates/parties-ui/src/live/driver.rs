@@ -174,7 +174,13 @@ use crate::commands::Command;
 use crate::model::{
     FileKind, KeyKind, KeyLinkState, KeyStorage, KeyTask, PartyLinkLine, Picture, UserId,
 };
-use crate::view_model::{ShellModel, StreamSurface};
+use crate::view_model::{ShareThumbnail, ShellModel, StreamSurface};
+
+mod thumbnails;
+
+pub use self::thumbnails::ThumbnailCounters;
+use self::thumbnails::WantedThumbnail;
+pub(super) use self::thumbnails::keep_thumbnails;
 
 /// Writes the display name the user typed at the first run.
 fn set_display_name(store: &mut Store, name: String) -> Result<(), String> {
@@ -578,6 +584,17 @@ pub(super) struct Shared {
     /// asked to fetch the preview pictures of these. The latest wish
     /// wins.
     stills_wanted: watch::Sender<Vec<StreamKey>>,
+    /// The sources the share dialog wants small pictures of: those of
+    /// the tab on show. `None` while the dialog is closed. The latest
+    /// wish wins (`thumbnails`).
+    thumbnails_wanted: watch::Sender<Option<Vec<WantedThumbnail>>>,
+    /// The small pictures a turn off the window's thread left for it.
+    thumbnails: Mutex<Option<Vec<ShareThumbnail>>>,
+    /// How many small pictures the window was given, how many rounds
+    /// over the sources ended, and how often the dialog listed again.
+    thumbnail_pictures: AtomicU64,
+    thumbnail_rounds: AtomicU64,
+    thumbnail_listings: AtomicU64,
     /// The copies of the stills the engine holds, by session.
     stills: Mutex<BTreeMap<u32, SessionStills>>,
     /// Whether the statistics of the video are on show: a new sample of
@@ -691,6 +708,11 @@ impl Shared {
             camera_asked: watch::Sender::new(Asked::default()),
             streams_shown: watch::Sender::new(Vec::new()),
             stills_wanted: watch::Sender::new(Vec::new()),
+            thumbnails_wanted: watch::Sender::new(None),
+            thumbnails: Mutex::new(None),
+            thumbnail_pictures: AtomicU64::new(0),
+            thumbnail_rounds: AtomicU64::new(0),
+            thumbnail_listings: AtomicU64::new(0),
             stills: Mutex::default(),
             stats_shown: AtomicBool::new(false),
             kept_shown: AtomicBool::new(false),
@@ -794,6 +816,7 @@ impl Shared {
         if let Some(surfaces) = lock(&self.surfaces).take() {
             model.set_stream_surfaces(surfaces);
         }
+        self.pump_thumbnails(model);
         if self.unapplied.swap(false, Ordering::AcqRel) {
             self.turn(model, Input::Refresh, Apply::OnWindowThread);
         }
@@ -986,6 +1009,9 @@ impl Shared {
             }
             changed
         });
+        // The small pictures of the share dialog are taken while it is
+        // open, of the sources it shows.
+        self.want_thumbnails(&core.view);
         // The statistics of the video start a turn only while they are on
         // show. When they come on show, what the engine has is read now.
         let stats = stats_in_view(&core.view, &core.sources);
@@ -2981,6 +3007,34 @@ impl Shared {
                         Outcome::NotSaved("This stream could not be muted for you.".to_owned())
                     })
             }
+            Effect::SetMusicVolume {
+                session,
+                user,
+                volume,
+            } => {
+                let id = Self::session_id(&engine, session)?;
+                engine
+                    .audio()
+                    .set_music_volume(id, user, volume)
+                    .err()
+                    .map(|_| {
+                        Outcome::NotSaved(
+                            "The volume of this music could not be changed.".to_owned(),
+                        )
+                    })
+            }
+            Effect::SetMusicMuted {
+                session,
+                user,
+                muted,
+            } => {
+                let id = Self::session_id(&engine, session)?;
+                engine
+                    .audio()
+                    .set_music_muted(id, user, muted)
+                    .err()
+                    .map(|_| Outcome::NotSaved("This music could not be muted for you.".to_owned()))
+            }
             Effect::SaveNickname { party, nickname } => {
                 let id = self.stored_party(party).await?;
                 // The name is the party's already; what may fail here is
@@ -3239,6 +3293,24 @@ impl Shared {
                 engine.picture_cache().clear().await;
                 self.background(model, Input::Refresh);
                 None
+            }
+            Effect::ShareMusic { session, source } => {
+                let id = Self::session_id(&engine, session)?;
+                // Returns once the capture runs and the party gave the
+                // track, or with the reason nothing is shared.
+                let shared = engine.video().share_music(id, source).await;
+                shared.err().map(|error| Outcome::VideoRefused {
+                    doing: "share music".to_owned(),
+                    error,
+                })
+            }
+            Effect::StopMusic { session } => {
+                let id = Self::session_id(&engine, session)?;
+                let stopped = engine.video().stop_music(id).await;
+                stopped.err().map(|error| Outcome::VideoRefused {
+                    doing: "stop the music".to_owned(),
+                    error,
+                })
             }
             Effect::StopShare { session, kind } => {
                 let id = Self::session_id(&engine, session)?;
@@ -4283,6 +4355,14 @@ pub(super) async fn follow(shared: Arc<Shared>, model: ShellModel) {
                                                     &model,
                                                     Input::Outcome(Outcome::ShareEnded {
                                                         kind: *kind,
+                                                        reason: reason.clone(),
+                                                    }),
+                                                );
+                                            }
+                                            Change::MusicEnded { reason } => {
+                                                shared.background(
+                                                    &model,
+                                                    Input::Outcome(Outcome::MusicEnded {
                                                         reason: reason.clone(),
                                                     }),
                                                 );

@@ -314,6 +314,18 @@ impl World {
         for track_id in shared {
             self.unpublish(track_id);
         }
+        // So does its music.
+        let music: Vec<u32> = self
+            .sound
+            .values()
+            .filter(|track| {
+                track.session_id == session_id && track.kind == TrackKind::AuxAudio as i32
+            })
+            .map(|track| track.id)
+            .collect();
+        for track_id in music {
+            self.unpublish(track_id);
+        }
         for watchers in self.subscribers.values_mut() {
             watchers.remove(&session_id);
         }
@@ -475,6 +487,43 @@ impl World {
                     );
                     return;
                 }
+                if publish.kind == TrackKind::AuxAudio as i32 {
+                    // The music of a session in a room, once. It is kept
+                    // with the sound of the screens, linked to nothing.
+                    let Some((user_id, channel_id)) = seat else {
+                        self.refuse(session_id, id, StatusCode::FailedPrecondition);
+                        return;
+                    };
+                    if self
+                        .sound
+                        .values()
+                        .any(|sound| sound.session_id == session_id && sound.kind == publish.kind)
+                    {
+                        self.refuse(session_id, id, StatusCode::Conflict);
+                        return;
+                    }
+                    self.next_track += 1;
+                    let track = Track {
+                        id: self.next_track,
+                        kind: publish.kind,
+                        session_id,
+                        user_id,
+                        channel_id,
+                        ..Track::default()
+                    };
+                    self.sound.insert(track.id, track);
+                    self.broadcast(event::Body::TrackPublished(v2::TrackPublished {
+                        track: Some(track),
+                    }));
+                    self.respond(
+                        session_id,
+                        id,
+                        Some(response::Payload::PublishTrack(PublishTrackResult {
+                            track: Some(track),
+                        })),
+                    );
+                    return;
+                }
                 if publish.kind == TrackKind::ScreenAudio as i32 {
                     // The sound of a screen the session shares, once.
                     let screen = self
@@ -615,10 +664,12 @@ impl World {
             .members
             .get(&user_id)
             .is_some_and(|member| member.server_muted);
-        let allowed = sender.track == Some(audio.header.track.0)
-            && sender.channel.is_some()
-            && !sender.self_muted
-            && !server_muted;
+        // The music of the session: the microphone's mute leaves it.
+        let music = self.sound.get(&audio.header.track.0).is_some_and(|track| {
+            track.session_id == session_id && track.kind == TrackKind::AuxAudio as i32
+        });
+        let voice = sender.track == Some(audio.header.track.0) && !sender.self_muted;
+        let allowed = (voice || music) && sender.channel.is_some() && !server_muted;
         if !allowed {
             return Vec::new();
         }

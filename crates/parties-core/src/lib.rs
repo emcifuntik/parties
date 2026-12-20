@@ -196,7 +196,7 @@
 //!   ([`VideoControl::frames`]), without waiting. The user's own share is
 //!   shown as it was captured, without the encoder and the network; a
 //!   capture on the GPU as a small copy read back to memory, at most
-//!   1280 x 720 and 15 pictures a second (`parties_video::preview`).
+//!   1280 x 720, at the frame rate of the share (`parties_video::preview`).
 //! - **A screen is shared with its sound, and watching is hearing.** The
 //!   sound of a shared screen or window is a track of its own, linked to
 //!   the share's: captured by the platform
@@ -356,14 +356,20 @@
 //!   refuses its size ([`ShareEnd::Limit`]). The system's video host
 //!   ([`VideoHost::system`]) shared a real screen and decoded it for a
 //!   viewer with NVDEC; its cameras have not run. A bound on
-//!   hardware decoders per device class. Thumbnails for the picker.
+//!   hardware decoders per device class. The small pictures of a share
+//!   picker ([`Thumbnails`]) are taken with GDI on Windows and are the
+//!   test patterns elsewhere; the pictures of real windows were not run.
 //!   Keeping the share settings between runs. A freeze is said with what
 //!   it was (the sender, the network, lost frames, the decoder:
 //!   `parties_video::freeze`); a stall of the window that draws the
 //!   pictures is not seen by the engine.
-//! - Of audio: sending auxiliary audio (music, a sound board); received
-//!   auxiliary tracks are played, at the output volume. Cues (the sounds
-//!   of joining, leaving, muting). Per-member compression. The
+//! - Of audio: a sound board. Music is sent
+//!   ([`VideoControl::share_music`]) and played with a volume and a mute
+//!   of its own for each member ([`AudioControl::set_music_volume`]); it
+//!   ran on the synthetic capture of the tests only, never on what a
+//!   real machine plays, and it is not started again after a reconnect.
+//!   Cues (the sounds of joining, leaving, muting). Per-member
+//!   compression. The
 //!   push-to-talk key and its release delay, which are the shell's
 //!   ([`AudioControl::set_talking`] is what it calls). Echo cancellation
 //!   and automatic gain are there ([`AudioSettings`]) and were never heard
@@ -478,9 +484,10 @@ pub use transfer::{
     NewUpload, Transfer, TransferError, TransferId, TransferKind, TransferStatus, UploadSource,
 };
 pub use video::{
-    AppliedSettings, FramePicture, SentStream, Share, ShareCeiling, ShareEnd, ShareKind,
-    SharePhase, SharePreview, ShareSettings, ShareSound, ShareSource, ShareTargets, SoundProblem,
-    StreamPreview, SyntheticPattern, SyntheticTarget, VideoControl, VideoCounters,
+    AppliedSettings, FramePicture, Music, MusicEnd, MusicPhase, MusicSource, MusicTarget,
+    SentStream, Share, ShareCeiling, ShareEnd, ShareKind, SharePhase, SharePreview, ShareSettings,
+    ShareSound, ShareSource, ShareTargets, SoundProblem, StreamPreview, SyntheticPattern,
+    SyntheticTarget, Thumbnail, ThumbnailError, Thumbnails, VideoControl, VideoCounters,
     VideoDiagnostics, VideoError, VideoFrames, VideoHost, VideoSources, VideoStream, WatchState,
     WatchedStream,
 };

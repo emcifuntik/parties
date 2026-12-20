@@ -58,7 +58,9 @@ tracing = { version = "0.1", default-features = false, features = ["std"] }
 rtrb = "0.4"
 
 # Capture on Windows (MIT OR Apache-2.0): Windows Graphics Capture for screens
-# and windows, Media Foundation for cameras, the window list for the picker.
+# and windows, Media Foundation for cameras, the window list for the picker,
+# GDI and `PrintWindow` (which the bindings file under Storage_Xps) for the
+# picker's thumbnails.
 # The version is the one `parties-encdec` uses, so that the Direct3D 11
 # texture a capture hands over is the type its encoders take.
 [target.'cfg(windows)'.dependencies.windows]
@@ -80,6 +82,7 @@ features = [
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
     "Win32_Media_MediaFoundation",
+    "Win32_Storage_Xps",
     "Win32_System_Com",
     "Win32_System_ProcessStatus",
     "Win32_System_Threading",

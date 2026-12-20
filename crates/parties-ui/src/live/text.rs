@@ -12,10 +12,10 @@
 use core::time::Duration;
 use std::sync::{Arc, PoisonError, RwLock};
 
-use parties_core::video::{Codec, LimitKind, SourceError};
+use parties_core::video::{Codec, LimitKind, SourceError, StreamAudioError};
 use parties_core::{
-    ChatError, ConnectError, DisconnectReason, LeaveCause, PictureError, RemovalKind, RequestError,
-    ShareEnd, ShareKind as VideoKind, TransferError, VideoError,
+    ChatError, ConnectError, DisconnectReason, LeaveCause, MusicEnd, PictureError, RemovalKind,
+    RequestError, ShareEnd, ShareKind as VideoKind, SoundProblem, TransferError, VideoError,
 };
 use parties_identity::{Fingerprint, PhraseError};
 use parties_proto::codes::CloseCode;
@@ -378,6 +378,7 @@ fn limit_text(limit: LimitKind) -> &'static str {
         LimitKind::MaxVideoBitrate => "Your roles allow too low a bitrate to share anything.",
         LimitKind::MaxVideoFps => "Your roles allow no frame rate to share with.",
         LimitKind::MaxPublishedVideoTracks => "Your roles do not allow another stream.",
+        LimitKind::MaxAuxAudioBitrate => "Your roles allow too low a bitrate for music.",
         _ => "A limit of your roles leaves nothing to share.",
     }
 }
@@ -420,6 +421,20 @@ pub fn video_error_text(error: &VideoError) -> String {
         VideoError::TooManyWatched => {
             "You watch as many streams as this client shows at once.".to_owned()
         }
+        VideoError::Sound(problem) => sound_problem_text(problem).to_owned(),
+    }
+}
+
+/// Why the sound of an application or of the computer could not be
+/// shared. What the system said about it is for a log, not for the user.
+const fn sound_problem_text(problem: &SoundProblem) -> &'static str {
+    match problem {
+        SoundProblem::NoCapture | SoundProblem::Capture(StreamAudioError::Unsupported) => {
+            "This device cannot capture what it plays."
+        }
+        SoundProblem::Capture(_) => "The system did not start the capture of the sound.",
+        SoundProblem::Refused => "The party did not take it.",
+        SoundProblem::Encoder(_) => "The sound could not be encoded on this device.",
     }
 }
 
@@ -480,6 +495,21 @@ pub fn share_ended_text(kind: VideoKind, reason: &ShareEnd) -> Option<String> {
         ShareEnd::Limit(limit) => limit_text(*limit),
     };
     Some(format!("{what} {why}"))
+}
+
+/// The sentences for music that ended without the user stopping it.
+/// `None` for music that ended with the room the user left: the user
+/// sees where they are, and the notice of a leave they did not make says
+/// what took them out ([`left_room_text`]).
+pub fn music_ended_text(reason: &MusicEnd) -> Option<String> {
+    let why = match reason {
+        MusicEnd::LeftRoom => return None,
+        MusicEnd::Disconnected => "The connection to the party was lost.",
+        MusicEnd::Unpublished => "The party ended it.",
+        MusicEnd::SourceEnded => "What played it was closed.",
+        MusicEnd::Limit(limit) => limit_text(*limit),
+    };
+    Some(format!("Your music stopped. {why}"))
 }
 
 /// The notice for a leave of the user's voice room they did not make in

@@ -122,6 +122,10 @@ pub(crate) struct Route {
     /// the member who shares each. At most
     /// [`MAX_WATCHED_STREAMS`](crate::limits::MAX_WATCHED_STREAMS).
     pub streams: Arc<BTreeMap<u32, u64>>,
+    /// The tracks of the music the members of the room share, with the
+    /// member each belongs to. Among the routed tracks: at most
+    /// [`MAX_ROUTED_TRACKS`](crate::limits::MAX_ROUTED_TRACKS).
+    pub music: Arc<BTreeMap<u32, u64>>,
 }
 
 /// What is wanted of the audio. See the module documentation.
@@ -138,6 +142,9 @@ pub(super) struct Wanted {
     /// How the user hears the sound of the stream each member shares. At
     /// most [`MAX_STREAM_AUDIO_ENTRIES`].
     pub streams: BTreeMap<(SessionId, u64), UserAudio>,
+    /// How the user hears the music each member shares. At most
+    /// [`MAX_STREAM_AUDIO_ENTRIES`].
+    pub music: BTreeMap<(SessionId, u64), UserAudio>,
     /// The lists of devices are to be read again.
     pub refresh: bool,
 }
@@ -369,6 +376,7 @@ impl AudioService {
             monitoring: false,
             users: Arc::default(),
             streams: Arc::default(),
+            music: Arc::default(),
             fault: None,
         };
         let io = Io::new();
@@ -410,10 +418,10 @@ impl AudioService {
             .sources()
             .into_iter()
             .map(|stats| {
-                let users = route.as_ref().and_then(|route| match stats.kind {
-                    MixKind::Voice => Some(&route.tracks),
-                    MixKind::Stream => Some(&route.streams),
-                    MixKind::Aux => None,
+                let users = route.as_ref().map(|route| match stats.kind {
+                    MixKind::Voice => &route.tracks,
+                    MixKind::Stream => &route.streams,
+                    MixKind::Aux => &route.music,
                 });
                 PlayedSource {
                     track_id: stats.track.0,
@@ -661,6 +669,42 @@ impl AudioService {
         )
     }
 
+    /// Changes how the user hears the music one member shares.
+    pub(crate) fn set_music(
+        &self,
+        session: SessionId,
+        user_id: u64,
+        change: impl FnOnce(&mut UserAudio),
+    ) -> Result<(), AudioError> {
+        self.change(
+            |wanted| {
+                let key = (session, user_id);
+                let mut music = wanted.music.get(&key).copied().unwrap_or_default();
+                change(&mut music);
+                if music == UserAudio::default() {
+                    wanted.music.remove(&key);
+                } else {
+                    if wanted.music.len() >= MAX_STREAM_AUDIO_ENTRIES
+                        && !wanted.music.contains_key(&key)
+                    {
+                        return Err(AudioError::TooManyUsers);
+                    }
+                    wanted.music.insert(key, music);
+                }
+                self.inner
+                    .io
+                    .users_generation
+                    .fetch_add(1, Ordering::Relaxed);
+                Ok(())
+            },
+            |wanted, state| {
+                if *state.music != wanted.music {
+                    state.music = Arc::new(wanted.music.clone());
+                }
+            },
+        )
+    }
+
     /// Marks a write of the settings as on its way. `false` when one is
     /// already.
     pub(crate) fn begin_persist(&self) -> bool {
@@ -729,6 +773,7 @@ impl AudioService {
                 .users
                 .keys()
                 .chain(wanted.streams.keys())
+                .chain(wanted.music.keys())
                 .any(|(owner, _)| *owner == session)
         };
         if has_users {
@@ -736,6 +781,7 @@ impl AudioService {
                 |wanted| {
                     wanted.users.retain(|(owner, _), _| *owner != session);
                     wanted.streams.retain(|(owner, _), _| *owner != session);
+                    wanted.music.retain(|(owner, _), _| *owner != session);
                     self.inner
                         .io
                         .users_generation
@@ -747,6 +793,9 @@ impl AudioService {
                     }
                     if *state.streams != wanted.streams {
                         state.streams = Arc::new(wanted.streams.clone());
+                    }
+                    if *state.music != wanted.music {
+                        state.music = Arc::new(wanted.music.clone());
                     }
                 },
             );
@@ -804,6 +853,17 @@ impl AudioService {
             .streams
             .range((session, 0)..=(session, u64::MAX))
             .filter(|(_, stream)| stream.muted)
+            .map(|((_, user_id), _)| *user_id)
+            .collect()
+    }
+
+    /// The members of a session whose music the user muted for
+    /// themselves.
+    pub(crate) fn muted_music(&self, session: SessionId) -> Vec<u64> {
+        lock(&self.inner.wanted)
+            .music
+            .range((session, 0)..=(session, u64::MAX))
+            .filter(|(_, music)| music.muted)
             .map(|((_, user_id), _)| *user_id)
             .collect()
     }
@@ -879,6 +939,7 @@ mod tests {
             play: true,
             tracks: Arc::default(),
             streams: Arc::default(),
+            music: Arc::default(),
         };
         let mut wanted = Wanted::default();
         assert!(!wanted.may_send(), "no session has a voice");
