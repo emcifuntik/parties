@@ -303,11 +303,45 @@ fn the_database_files_hold_no_secret() {
             NOW,
         )
         .unwrap();
-    for id in [first, second, third] {
+    // The key a hardware key gives: held for the run, with a phrase the
+    // derivation has and the record does not.
+    let (hardware_phrase, _) = parties_identity::passkey::unlock(&[0x77; 32], None).unwrap();
+    let hardware_secret = IdentitySecret::from_phrase(hardware_phrase);
+    let fourth = store
+        .add_key(
+            &keystore,
+            NewKey::HardwareKey {
+                secret: &hardware_secret,
+                credential_id: b"credential-id-of-the-hardware-key",
+                label: "YubiKey",
+            },
+            NOW,
+        )
+        .unwrap();
+    for id in [first, second, third, fourth] {
         store.signing_key(&keystore, id).unwrap();
         store.recovery_phrase(&keystore, id).unwrap();
     }
     store.restore_secret(&keystore, second, &v2_secret).unwrap();
+    store
+        .restore_secret(&keystore, fourth, &hardware_secret)
+        .unwrap();
+    // What is held has no phrase in it, and nothing of it is stored.
+    let held = keystore
+        .get(&entry_name(&hardware_secret.public_key()))
+        .unwrap()
+        .unwrap();
+    assert!(!contains(
+        &held,
+        hardware_secret.recovery_phrase().unwrap().entropy()
+    ));
+    assert!(
+        !keystore
+            .entry_names()
+            .contains(&entry_name(&hardware_secret.public_key()))
+    );
+    let printed = format!("{keystore:?} {keystore:#?}");
+    assert_clean("the keystore", &printed, &hardware_secret);
     store.set_primary_key(second).unwrap();
     store.remove_key(&keystore, third).unwrap();
     let party = store
@@ -332,7 +366,7 @@ fn the_database_files_hold_no_secret() {
 
     // While the database is open: the file, its write-ahead log and the
     // index of the log.
-    let all: Vec<(String, Vec<u8>)> = [&first_secret, &v2_secret, &bare]
+    let all: Vec<(String, Vec<u8>)> = [&first_secret, &v2_secret, &bare, &hardware_secret]
         .into_iter()
         .flat_map(needles)
         .collect();

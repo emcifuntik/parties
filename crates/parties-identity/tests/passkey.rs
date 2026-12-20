@@ -2,8 +2,11 @@
 
 mod common;
 
-use common::{array, key, list, public_key, text, to_hex, vectors};
-use parties_identity::passkey::{self, PASSKEY_INFO, PRF_OUTPUT_LEN, PasskeyMismatch};
+use common::{array, key, list, member, public_key, text, to_hex, vectors};
+use parties_identity::passkey::{
+    self, HMAC_SECRET_SALT_LEN, PASSKEY_INFO, PRF_INPUT, PRF_OUTPUT_LEN, PasskeyMismatch,
+    PrfOutput, RELYING_PARTY_ID, RELYING_PARTY_NAME, USER_HANDLE_LEN, WEBAUTHN_PRF_LABEL,
+};
 use parties_identity::phrase::RECOVERY_ENTROPY_LEN;
 use parties_identity::{Fingerprint, PhraseV2};
 
@@ -12,6 +15,73 @@ fn label_and_lengths_are_pinned() {
     assert_eq!(PASSKEY_INFO, b"parties/passkey/identity/v1");
     assert_eq!(PRF_OUTPUT_LEN, 32);
     assert_eq!(RECOVERY_ENTROPY_LEN, 16);
+    // What an authenticator keeps a credential under and what it is asked
+    // with: a change of either loses every identity kept this way.
+    assert_eq!(RELYING_PARTY_ID, "parties.internal");
+    assert_eq!(RELYING_PARTY_NAME, "Parties");
+    assert_eq!(PRF_INPUT, b"parties/passkey/prf-input/v1");
+    assert_eq!(WEBAUTHN_PRF_LABEL, b"WebAuthn PRF");
+    assert_eq!(HMAC_SECRET_SALT_LEN, 32);
+    assert_eq!(USER_HANDLE_LEN, 16);
+}
+
+/// The salt of `hmac-secret` is the hash WebAuthn makes of a PRF input,
+/// and an authenticator answers with an HMAC under the secret of the
+/// credential: both computed by `tests/vectors/generate.py`.
+#[test]
+fn the_prf_evaluation_matches_the_vectors() {
+    let file = vectors("identity.json");
+    let prf = member(&file, "passkey_prf");
+    assert_eq!(text(prf, "prf_input").as_bytes(), PRF_INPUT);
+    assert_eq!(
+        to_hex(&passkey::hmac_secret_salt()),
+        text(prf, "hmac_secret_salt")
+    );
+    let credentials = list(prf, "credentials");
+    assert!(credentials.len() >= 3);
+    for case in credentials {
+        let secret: [u8; 32] = array(case, "credential_secret");
+        let output = passkey::prf_output(&secret);
+        assert_eq!(to_hex(output.expose()), text(case, "prf_output"));
+        // Nothing of it is printed.
+        assert_eq!(format!("{output:?}"), "PrfOutput(..)");
+
+        // From the credential to the identity, the whole way.
+        let (_, signing_key) = passkey::unlock(output.expose(), None).expect("no record");
+        assert_eq!(signing_key.public_key(), public_key(case, "public_key"));
+        assert_eq!(
+            signing_key.fingerprint().to_string(),
+            text(case, "fingerprint")
+        );
+    }
+}
+
+/// The salt, typed in: SHA-256 of the label, a zero byte and the input.
+#[test]
+fn the_hmac_secret_salt_is_pinned() {
+    assert_eq!(
+        to_hex(&passkey::hmac_secret_salt()),
+        "0c0d9daf5ea4f599c3d0f74da16c0859be08d5d172bc72fc44593f667b91670d"
+    );
+}
+
+#[test]
+fn a_prf_output_has_32_bytes_or_is_none() {
+    assert!(PrfOutput::from_slice(&[7; 31]).is_none());
+    assert!(PrfOutput::from_slice(&[7; 33]).is_none());
+    assert!(PrfOutput::from_slice(&[]).is_none());
+    let output = PrfOutput::from_slice(&[7; 32]).expect("32 bytes");
+    assert_eq!(output.expose(), &[7; 32]);
+    assert_eq!(PrfOutput::new([7; 32]).expose(), output.expose());
+}
+
+#[cfg(feature = "os-rng")]
+#[test]
+fn user_handles_are_random() {
+    let first = passkey::new_user_handle();
+    let second = passkey::new_user_handle();
+    assert_eq!(first.len(), USER_HANDLE_LEN);
+    assert_ne!(first, second);
 }
 
 /// `HKDF-SHA256(prf_output, info = "parties/passkey/identity/v1")` cut to 16

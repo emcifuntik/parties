@@ -669,17 +669,7 @@ const FOUND: f32 = 16.0 + 6.0 + FOUND_BOX + 6.0 + 16.0;
 /// "Enter your recovery phrase": the phrase only, and "Use another
 /// identity" beside it.
 fn restore_card(tokens: &Tokens, model: &ShellModel, restore: &RestoreIdentity) -> Stack {
-    let (title, line) = if restore.missing.is_some() {
-        (
-            "Enter your recovery phrase",
-            "Your key is missing from this device's keystore. Its phrase brings it back.",
-        )
-    } else {
-        (
-            "Restore your identity",
-            "Bring back a key you already have. Choose how you kept it.",
-        )
-    };
+    let (title, line) = (restore.title(), restore.line());
     let mut content = Tall::new()
         .push(
             Row::new()
@@ -697,12 +687,8 @@ fn restore_card(tokens: &Tokens, model: &ShellModel, restore: &RestoreIdentity) 
             20.0,
         )
         .gap(15.0);
-    // The key on record is brought back by its phrase only.
-    let methods: &[RestoreMethod] = if restore.missing.is_some() {
-        &[RestoreMethod::Phrase]
-    } else {
-        &RestoreMethod::ALL
-    };
+    // The key on record is brought back by what keeps it only.
+    let methods = restore.methods();
     for (index, method) in methods.iter().copied().enumerate() {
         if index > 0 {
             content = content.gap(17.0);
@@ -781,11 +767,7 @@ fn restore_card(tokens: &Tokens, model: &ShellModel, restore: &RestoreIdentity) 
             .child(icon(Icon::Back, 14.0, tokens.text_secondary))
             .child(text(TextRole::Label, tokens.text, "Back"))
     };
-    let accept = if found.is_some() {
-        "Restore this key"
-    } else {
-        "Restore"
-    };
+    let accept = restore.accept();
     let (column, height) = content
         .gap(21.0)
         .push(

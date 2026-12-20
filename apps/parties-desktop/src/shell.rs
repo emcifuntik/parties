@@ -1005,6 +1005,7 @@ impl Shell {
             files,
             time_zone,
             window,
+            authenticator,
         } = services;
         let inner = Arc::new(Inner {
             runtime: runtime.clone(),
@@ -1057,6 +1058,9 @@ impl Shell {
         })));
 
         let options = LiveOptions {
+            // The dialogs of the system for a passkey or a hardware key
+            // belong to the main window.
+            authenticator,
             clipboard: Some({
                 let clipboard = Arc::clone(&inner.clipboard);
                 Arc::new(move |text: &str| {

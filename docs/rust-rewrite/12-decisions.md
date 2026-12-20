@@ -385,6 +385,16 @@ held on a YubiKey instead of a key held in software.
 YubiKey and with other security keys, with an account able to hold several
 keys so that losing one is not losing the account. Design and open points in
 [13](13-profiles-access-and-hardware-keys.md) section 6.
+**As built (2026-12-20, to be confirmed by the owner):** the mechanism of
+section 6.2 (the security key signs every sign-in) is not built: the server
+and the transport refuse its algorithms. So that the control in the client
+works, the 2.0 client derives the identity key from the security key
+(`hmac-secret`, as D-28 does from a passkey), asks the key once per start,
+and holds what it gives in memory only: never in the keystore, never on
+disk, and with no recovery phrase. This is weaker than the decision reads
+(the key is in the client's memory while it runs) and is said so in
+[13](13-profiles-access-and-hardware-keys.md) section 6.7. Q10 and Q11
+stay open for the mechanism of 6.2.
 
 ### D-27 — Ownership and removal are host operations
 **Decided by the owner (2026-11-11):** servers are self-hosted, so deleting a
@@ -415,6 +425,13 @@ the OS keystore, like a software key. Design, platform support and risks in
 [13](13-profiles-access-and-hardware-keys.md) section 7.
 **Open:** the relying-party domain (Q9); a Phase 0 spike must show that the
 derived key is identical across devices.
+**As built (2026-12-20):** on Windows through `webauthn.dll`, with the
+relying-party id `parties.internal` until Q9 is answered (a later change
+orphans the credentials made before it). The recovery phrase of such an
+identity is shown like any other. The spike has not been run: the code was
+written against the header and has not met a real authenticator
+([13](13-profiles-access-and-hardware-keys.md) section 7.5, "Windows, as
+built").
 
 ### D-29 — The user interface calls a server a "party"
 **Decided by the owner (2026-11-11):** everywhere in the client a server is a

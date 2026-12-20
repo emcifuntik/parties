@@ -295,6 +295,11 @@ pub struct ViewState {
     pub trust: Option<TrustDialog>,
     pub prompt: Option<Prompt>,
     pub key_dialog: Option<KeyDialog>,
+    /// The user closed the dialog that waits for the system's dialog:
+    /// the request that ends for it is not a failure to tell them about.
+    pub key_cancelled: bool,
+    /// The hardware key that was just added and is being given a name.
+    pub key_named: Option<u32>,
     /// The text of the field that renames the user in the party in front.
     pub renaming: Option<String>,
     /// The text in the composer.
@@ -597,6 +602,8 @@ impl ViewState {
             trust: None,
             prompt: None,
             key_dialog: None,
+            key_cancelled: false,
+            key_named: None,
             renaming: None,
             draft: String::new(),
             member_search: String::new(),

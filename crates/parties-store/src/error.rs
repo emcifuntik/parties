@@ -98,9 +98,16 @@ pub enum StoreError {
     /// another key the primary one first.
     #[error("the primary key cannot be removed")]
     PrimaryKey,
-    /// The key lives on a hardware key: there is no secret on this device.
-    #[error("the key is on a hardware key and has no secret on this device")]
+    /// The key is a credential that signs inside its hardware key: there is
+    /// no secret of it anywhere on this device. This version makes no such
+    /// key; the protocol names their algorithms.
+    #[error("the key signs inside its hardware key and has no secret on this device")]
     NoSecretOnDevice,
+    /// The key is the key of a hardware key, and the hardware key was not
+    /// asked in this run of the client: touching it brings the key back
+    /// until the client ends.
+    #[error("the hardware key was not asked for the key in this run")]
+    KeyLocked,
     /// The keystore has no entry for the key. The identity record is still
     /// there; the key has to come back from its recovery phrase or passkey.
     #[error("the keystore holds no secret for the key")]

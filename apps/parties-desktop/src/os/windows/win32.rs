@@ -29,6 +29,10 @@
 //!   one in front that answers the system's question about the new size
 //!   ([`shaped`], with the arithmetic of `parties_ui`).
 //!
+//! - **Passkeys and security keys**: `webauthn.dll`, in the module
+//!   [`webauthn`] below this one, which has its own account of what it
+//!   relies on.
+//!
 //! Every function here is safe to call: it takes plain values, checks what
 //! it gets back, and keeps no handle. A window handle is used in the same
 //! function that found it; if the window is destroyed in between, the
@@ -74,6 +78,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     UnhookWindowsHookEx, WH_CBT, WM_NCDESTROY, WM_SIZING, WMSZ_BOTTOM, WMSZ_BOTTOMLEFT,
     WMSZ_BOTTOMRIGHT, WMSZ_LEFT, WMSZ_RIGHT, WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT,
 };
+
+pub mod webauthn;
 
 /// The most top-level windows with the client's title that are looked at
 /// before the search gives up. There is one; the bound is against a chain

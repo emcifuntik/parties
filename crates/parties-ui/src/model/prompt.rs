@@ -1,7 +1,7 @@
 //! The small dialogs of a party: a few fields, a code shown once, or a
 //! question before something that cannot be taken back.
 
-use super::{AdminChannel, MessageId, NewJoinCode, PartyId, Picker, UserId};
+use super::{AdminChannel, KeyKind, MessageId, NewJoinCode, PartyId, Picker, UserId};
 
 /// A small dialog over the window. One is open at a time.
 #[derive(Clone, Debug, PartialEq)]
@@ -184,6 +184,21 @@ impl Confirm {
 }
 
 impl Confirm {
+    /// "Remove" of a key of "Your keys": the parties stop taking the key,
+    /// and this device forgets it.
+    pub fn remove_key(key: u32, name: &str, kind: KeyKind) -> Self {
+        let left = match kind {
+            KeyKind::Passkey => "The passkey itself stays with its provider: delete it there too.",
+            KeyKind::HardwareKey => "The hardware key itself keeps what is on it.",
+        };
+        Self {
+            action: ConfirmAction::RemoveKey(key),
+            title: format!("Remove {name}?"),
+            body: format!("Your parties stop taking this key, and this device forgets it. {left}"),
+            accept: "Remove".to_owned(),
+        }
+    }
+
     /// "Use another identity": the key leaves this device, and with it
     /// every membership unless its recovery phrase is kept.
     pub fn use_another_identity() -> Self {
@@ -203,6 +218,8 @@ impl Confirm {
 pub enum ConfirmAction {
     /// Remove the identity from this device: "Use another identity".
     RemoveIdentity,
+    /// Take a passkey or a hardware key out of the identity's keys.
+    RemoveKey(u32),
     /// Leave the party in view: the party ends the membership, and the
     /// party is taken off this device's list.
     LeaveParty,

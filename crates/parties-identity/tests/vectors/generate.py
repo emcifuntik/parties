@@ -14,7 +14,7 @@ It shares no code with the Rust crate. It uses:
 The RFC 8032 and BIP-39 entries are the published vectors, typed in below;
 the script only confirms them. Everything else is computed here from the
 formulas in `docs/rust-rewrite/` (03 section 4; 04 sections 4, 5.2 and 6.3;
-13 sections 5, 6.4 and 7.2).
+13 sections 5, 6.4, 6.7 and 7.2).
 
 Usage, from the repository root (Python 3.11+, cryptography 44+):
 
@@ -270,6 +270,15 @@ PASSKEY_PRF = [
     "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
 ]
 
+# The secret an authenticator keeps with a credential (CTAP: CredRandom).
+CREDENTIAL_SECRETS = [
+    "00" * 32,
+    "5a" * 32,
+    "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+]
+
+PRF_INPUT = b"parties/passkey/prf-input/v1"
+
 KEY_SEEDS = [
     "0707070707070707070707070707070707070707070707070707070707070707",
     "0000000000000000000000000000000000000000000000000000000000000000",
@@ -324,6 +333,29 @@ def identity() -> None:
             }
         )
 
+    # The PRF extension of WebAuthn: the salt of hmac-secret is a hash of
+    # the input, and the authenticator answers with an HMAC under the
+    # secret of the credential.
+    salt = sha256(b"WebAuthn PRF\x00" + PRF_INPUT)
+    credentials = []
+    for secret in CREDENTIAL_SECRETS:
+        prf = hmac.new(bytes.fromhex(secret), salt, hashlib.sha256).digest()
+        entropy = hkdf_sha256(prf, b"parties/passkey/identity/v1", 16)
+        public = public_key(v2_key_seed(mnemonic(entropy)))
+        credentials.append(
+            {
+                "credential_secret": secret,
+                "prf_output": prf.hex(),
+                "public_key": public.hex(),
+                "fingerprint": fingerprint(public),
+            }
+        )
+    prf_vectors = {
+        "prf_input": PRF_INPUT.decode(),
+        "hmac_secret_salt": salt.hex(),
+        "credentials": credentials,
+    }
+
     write(
         "identity.json",
         "Keys, fingerprints and key derivations of parties-identity, computed by "
@@ -335,8 +367,11 @@ def identity() -> None:
         "entropy, bip39_seed = PBKDF2-HMAC-SHA512(phrase, 'mnemonic', 2048, 64), "
         "seed = HKDF-SHA256(no salt, bip39_seed, 'parties/phrase/identity/v2', 32). "
         "'passkey': entropy = HKDF-SHA256(no salt, prf_output, "
-        "'parties/passkey/identity/v1', 16), then as v2.",
-        {"keys": keys, "v2": v2, "passkey": passkey},
+        "'parties/passkey/identity/v1', 16), then as v2. 'passkey_prf': what an "
+        "authenticator does before that: hmac_secret_salt = SHA-256('WebAuthn PRF' "
+        "|| 0x00 || prf_input), prf_output = HMAC-SHA256(credential_secret, "
+        "hmac_secret_salt), then as 'passkey'.",
+        {"keys": keys, "v2": v2, "passkey": passkey, "passkey_prf": prf_vectors},
     )
 
 

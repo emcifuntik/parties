@@ -32,7 +32,7 @@ fn every_dialog_has_the_size_of_its_frame() {
         ("unlock", 294.0, "Unlock with your passkey"),
         ("intro", 342.0, "Keep your key in a passkey"),
         ("linked", 320.0, "Passkey added"),
-        ("problem", 332.0, "This PC cannot keep a key in a passkey"),
+        ("problem", 332.0, "This passkey cannot hold your key"),
         ("touch", 294.0, "Touch your security key"),
         ("pin", 336.0, "Enter the PIN of your key"),
         ("name", 354.0, "Add a hardware key"),
@@ -195,7 +195,7 @@ fn a_problem_offers_another_try_and_a_way_around() {
     let mut shell = dialog_of("no-key");
     assert_eq!(
         open(&shell),
-        Some(KeyDialog::Problem(KeyProblem::NoHardwareKey))
+        Some(KeyDialog::Problem(KeyProblem::NO_HARDWARE_KEY))
     );
     shell.click("key-dialog-alternative");
     assert_eq!(open(&shell), None);

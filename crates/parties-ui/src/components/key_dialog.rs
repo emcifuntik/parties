@@ -22,7 +22,7 @@ use super::{
 use crate::{
     commands::Command,
     model::{
-        HardwareKeyName, KeyDialog, KeyKind, KeyLinkState, KeyPin, KeyProblem, KeyWait,
+        HardwareKeyName, KeyDialog, KeyFault, KeyKind, KeyLinkState, KeyPin, KeyProblem, KeyWait,
         PartyLinkLine,
     },
     theme::{
@@ -658,11 +658,14 @@ fn pin_entry(tokens: &Tokens, model: &ShellModel, column: Column, pin: &KeyPin) 
 // --- What went wrong ---
 
 fn trouble(tokens: &Tokens, model: &ShellModel, column: Column, problem: KeyProblem) -> Column {
-    let (glyph, marks) = match problem {
-        KeyProblem::PasskeyUnsupported => {
-            (Icon::Warning, [Icon::Overview, Icon::Key, Icon::Laptop])
+    // The marks of the three lines of advice follow what the lines of
+    // the two kinds of key are about.
+    let (glyph, marks) = match (problem.fault, problem.kind) {
+        (KeyFault::NoAuthenticator, KeyKind::HardwareKey) => {
+            (Icon::Plug, [Icon::Plug, Icon::Stream, Icon::Window])
         }
-        KeyProblem::NoHardwareKey => (Icon::Plug, [Icon::Plug, Icon::Stream, Icon::Window]),
+        (_, KeyKind::Passkey) => (Icon::Warning, [Icon::Overview, Icon::Key, Icon::Laptop]),
+        (_, KeyKind::HardwareKey) => (Icon::Warning, [Icon::Key, Icon::Plug, Icon::Overview]),
     };
     let advice = problem.advice();
     let entries: Vec<(Icon, &str)> = marks.into_iter().zip(advice).collect();
@@ -693,7 +696,7 @@ fn trouble(tokens: &Tokens, model: &ShellModel, column: Column, problem: KeyProb
         .child(line(
             tokens.text_secondary,
             TextRole::Body,
-            problem.line(),
+            &problem.line(),
             20.0,
             true,
         ))

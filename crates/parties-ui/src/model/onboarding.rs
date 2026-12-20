@@ -1,7 +1,7 @@
 //! The first run: making an identity, bringing one back, and writing down
 //! the recovery phrase of a key that lives on this device.
 
-use super::Picture;
+use super::{KeyKind, Picture};
 
 /// How many words a recovery phrase has.
 pub const PHRASE_WORDS: usize = 12;
@@ -77,8 +77,10 @@ impl KeyHome {
     }
 }
 
-/// "Restore your identity", or "Enter your recovery phrase" for an
-/// identity whose key is missing from this device's keystore.
+/// "Restore your identity", or the step that brings back the key of the
+/// identity on record: "Enter your recovery phrase" for a key that is
+/// missing from this device's keystore, "Unlock with your passkey",
+/// "Unlock with your hardware key".
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RestoreIdentity {
     pub method: RestoreMethod,
@@ -91,9 +93,13 @@ pub struct RestoreIdentity {
     /// saw its fingerprint and said that it is theirs: a phrase with a
     /// word out of place can still be a phrase, of another key.
     pub checked: Option<CheckedPhrase>,
-    /// The fingerprint of the identity on record whose key the keystore
-    /// no longer has: the step takes the phrase of that key only.
+    /// The fingerprint of the identity on record whose key is not at
+    /// hand: the step takes that key only.
     pub missing: Option<String>,
+    /// Where the key of the identity on record is kept, when it is not
+    /// this device alone: a passkey gives it back to the keystore, a
+    /// hardware key to this run of the client.
+    pub kept: Option<KeyKind>,
 }
 
 impl Default for RestoreIdentity {
@@ -120,6 +126,7 @@ impl RestoreIdentity {
             error: None,
             checked: None,
             missing: None,
+            kept: None,
         }
     }
 
@@ -129,6 +136,75 @@ impl RestoreIdentity {
         Self {
             missing: Some(fingerprint),
             ..Self::new()
+        }
+    }
+
+    /// "Unlock with your passkey" or "Unlock with your hardware key" for
+    /// the identity of `fingerprint`: its key is kept in one, and is not
+    /// at hand on this device or in this run.
+    pub fn locked(fingerprint: String, kept: KeyKind) -> Self {
+        Self {
+            method: match kept {
+                KeyKind::Passkey => RestoreMethod::Passkey,
+                KeyKind::HardwareKey => RestoreMethod::HardwareKey,
+            },
+            missing: Some(fingerprint),
+            kept: Some(kept),
+            ..Self::new()
+        }
+    }
+
+    /// The heading of the step.
+    pub const fn title(&self) -> &'static str {
+        match (&self.missing, self.kept) {
+            (None, _) => "Restore your identity",
+            (Some(_), None) => "Enter your recovery phrase",
+            (Some(_), Some(KeyKind::Passkey)) => "Unlock with your passkey",
+            (Some(_), Some(KeyKind::HardwareKey)) => "Unlock with your hardware key",
+        }
+    }
+
+    /// The line under the heading.
+    pub const fn line(&self) -> &'static str {
+        match (&self.missing, self.kept) {
+            (None, _) => "Bring back a key you already have. Choose how you kept it.",
+            (Some(_), None) => {
+                "Your key is missing from this device's keystore. Its phrase brings it back."
+            }
+            (Some(_), Some(KeyKind::Passkey)) => {
+                "Your key is kept in a passkey. This PC needs it once."
+            }
+            (Some(_), Some(KeyKind::HardwareKey)) => {
+                "Your key is on a hardware key. Each start of Parties needs it once."
+            }
+        }
+    }
+
+    /// The ways the step offers. The key on record is brought back by what
+    /// keeps it, and by nothing else.
+    pub const fn methods(&self) -> &'static [RestoreMethod] {
+        match (&self.missing, self.kept) {
+            (None, _) => &RestoreMethod::ALL,
+            (Some(_), None) => &[RestoreMethod::Phrase],
+            // The key of a passkey has a recovery phrase too.
+            (Some(_), Some(KeyKind::Passkey)) => &[RestoreMethod::Passkey, RestoreMethod::Phrase],
+            // A hardware key has none on record.
+            (Some(_), Some(KeyKind::HardwareKey)) => &[RestoreMethod::HardwareKey],
+        }
+    }
+
+    /// The label of the button that goes on.
+    pub fn accept(&self) -> &'static str {
+        let asks_a_key = matches!(
+            self.method,
+            RestoreMethod::Passkey | RestoreMethod::HardwareKey
+        );
+        if self.missing.is_some() && asks_a_key {
+            "Unlock"
+        } else if self.missing.is_none() && self.found().is_some() {
+            "Restore this key"
+        } else {
+            "Restore"
         }
     }
 
@@ -257,6 +333,38 @@ mod tests {
         // Two words swapped are another phrase.
         step.phrase = "b a c d e f g h i j k l".to_owned();
         assert_eq!(step.found(), None);
+    }
+
+    #[test]
+    fn the_step_offers_what_keeps_the_key_on_record() {
+        let new = RestoreIdentity::new();
+        assert_eq!(new.title(), "Restore your identity");
+        assert_eq!(new.methods(), RestoreMethod::ALL);
+        assert_eq!(new.accept(), "Restore");
+
+        let missing = RestoreIdentity::missing("71:08".to_owned());
+        assert_eq!(missing.title(), "Enter your recovery phrase");
+        assert_eq!(missing.methods(), [RestoreMethod::Phrase]);
+        assert_eq!(missing.method, RestoreMethod::Phrase);
+        assert_eq!(missing.accept(), "Restore");
+
+        let mut passkey = RestoreIdentity::locked("71:08".to_owned(), KeyKind::Passkey);
+        assert_eq!(passkey.title(), "Unlock with your passkey");
+        assert_eq!(
+            passkey.methods(),
+            [RestoreMethod::Passkey, RestoreMethod::Phrase]
+        );
+        assert_eq!(passkey.method, RestoreMethod::Passkey);
+        assert_eq!(passkey.accept(), "Unlock");
+        // Its phrase is the other way in.
+        passkey.method = RestoreMethod::Phrase;
+        assert_eq!(passkey.accept(), "Restore");
+
+        let hardware = RestoreIdentity::locked("71:08".to_owned(), KeyKind::HardwareKey);
+        assert_eq!(hardware.title(), "Unlock with your hardware key");
+        assert_eq!(hardware.methods(), [RestoreMethod::HardwareKey]);
+        assert_eq!(hardware.method, RestoreMethod::HardwareKey);
+        assert_eq!(hardware.accept(), "Unlock");
     }
 
     #[test]

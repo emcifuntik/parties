@@ -45,7 +45,7 @@ use crate::error::{ConnectError, KeyChange, NamedKey};
 use crate::limits::{CHANGE_STREAM_CAPACITY, COMMAND_QUEUE_CAPACITY, MAX_SESSIONS};
 use crate::session::link::{self, Credentials, JoinSecret, LinkError, SignedIn};
 use crate::session::task::{Outputs, SessionTask};
-use crate::session::{SessionHandle, SessionReader};
+use crate::session::{ChannelBinding, SessionHandle, SessionReader};
 use crate::state::{SessionState, VoiceDiagnostics};
 
 /// Which server to connect to, and what the caller brings along.
@@ -577,7 +577,8 @@ fn start(
         let (video_diagnostics, watched) = watch::channel(Arc::default());
         let (session_diagnostics, linked) = watch::channel(Arc::default());
         let reader = SessionReader::new(snapshots, subscription, sampled, counted, watched, linked);
-        let handle = SessionHandle::new(id, commands, reader, shared.pictures());
+        let binding = ChannelBinding::default();
+        let handle = SessionHandle::new(id, commands, reader, shared.pictures(), binding.clone());
         let outputs = Outputs {
             snapshot,
             changes,
@@ -587,7 +588,7 @@ fn start(
             session_diagnostics,
         };
         let task = SessionTask::new(id, Arc::clone(shared), queue, state, outputs);
-        let task = task.with_cache_key(cache_key);
+        let task = task.with_cache_key(cache_key).with_binding(binding);
         let task = if once { task.signed_in_once() } else { task };
         (handle, summary, task)
     })?;

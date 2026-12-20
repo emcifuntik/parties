@@ -1,5 +1,5 @@
 {
-  "about": "Keys, fingerprints and key derivations of parties-identity, computed by generate.py with hashlib and OpenSSL, independently of the Rust code. Binary values are hex. 'keys': Ed25519 seed to public key, its text form (unpadded base64url), its fingerprint (colon-separated SHA-256, as the C++ public_key_fingerprint) and the six words of a server identity (first 66 bits of the fingerprint as BIP-39 words). 'v2': BIP-39 phrase of the entropy, bip39_seed = PBKDF2-HMAC-SHA512(phrase, 'mnemonic', 2048, 64), seed = HKDF-SHA256(no salt, bip39_seed, 'parties/phrase/identity/v2', 32). 'passkey': entropy = HKDF-SHA256(no salt, prf_output, 'parties/passkey/identity/v1', 16), then as v2.",
+  "about": "Keys, fingerprints and key derivations of parties-identity, computed by generate.py with hashlib and OpenSSL, independently of the Rust code. Binary values are hex. 'keys': Ed25519 seed to public key, its text form (unpadded base64url), its fingerprint (colon-separated SHA-256, as the C++ public_key_fingerprint) and the six words of a server identity (first 66 bits of the fingerprint as BIP-39 words). 'v2': BIP-39 phrase of the entropy, bip39_seed = PBKDF2-HMAC-SHA512(phrase, 'mnemonic', 2048, 64), seed = HKDF-SHA256(no salt, bip39_seed, 'parties/phrase/identity/v2', 32). 'passkey': entropy = HKDF-SHA256(no salt, prf_output, 'parties/passkey/identity/v1', 16), then as v2. 'passkey_prf': what an authenticator does before that: hmac_secret_salt = SHA-256('WebAuthn PRF' || 0x00 || prf_input), prf_output = HMAC-SHA256(credential_secret, hmac_secret_salt), then as 'passkey'.",
   "keys": [
     {
       "seed": "0707070707070707070707070707070707070707070707070707070707070707",
@@ -132,5 +132,29 @@
       "public_key": "7292447aaccb41d82259c1c3081188a61d85405b02fd054cdf58e6c9fe805883",
       "fingerprint": "af:72:bb:0d:f2:46:70:0d:a4:3c:43:2b:18:28:de:a6:e2:29:40:7a:08:a3:e5:56:80:85:7f:91:ba:d5:0e:62"
     }
-  ]
+  ],
+  "passkey_prf": {
+    "prf_input": "parties/passkey/prf-input/v1",
+    "hmac_secret_salt": "0c0d9daf5ea4f599c3d0f74da16c0859be08d5d172bc72fc44593f667b91670d",
+    "credentials": [
+      {
+        "credential_secret": "0000000000000000000000000000000000000000000000000000000000000000",
+        "prf_output": "0dfa48966b9121a915882874a7254ec6cdc35b2301b0a532b59694d8e4b5cc9d",
+        "public_key": "86bc5afa6460a0e36fe4502341c0534890fc2d6063e6fec4cd0274677598bb65",
+        "fingerprint": "d0:67:44:95:95:fd:83:1d:02:7d:f9:49:a5:1b:eb:36:52:b9:d2:19:4a:92:9b:76:82:48:a6:84:5d:82:24:d3"
+      },
+      {
+        "credential_secret": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+        "prf_output": "564f6d98b96895c9384de134e05bcf31b3d2e11e7039faaf735456408cb81310",
+        "public_key": "e4a65b5dddc32f9a99d542d8740d99736e05e36ec73019c13611e8bca8ba80d7",
+        "fingerprint": "60:55:9b:dc:c2:62:47:8e:c0:b6:6f:31:e5:a5:ed:20:15:10:35:77:e3:6d:53:ca:11:fe:01:f4:42:c9:8f:38"
+      },
+      {
+        "credential_secret": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+        "prf_output": "f813d10c7776819d41886ac45838b293ebfd9f31c3ee9dcad247485e6c9334f3",
+        "public_key": "fb25ac7dd7d4fd3d6ac158c6a47cc5dc6642e01bc657ddb2aef6c95771e1c3b9",
+        "fingerprint": "f2:cd:09:24:c5:01:5e:ec:f6:e5:a2:8e:da:41:13:64:17:fe:b1:f3:0a:40:74:f9:8c:34:87:c7:d7:43:ed:0e"
+      }
+    ]
+  }
 }

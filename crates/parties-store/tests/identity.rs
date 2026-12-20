@@ -3,9 +3,9 @@
 
 mod common;
 
-use common::{NOW, address, later, signing_key};
+use common::{NOW, address, later};
 use parties_identity::{PhraseV2, PhraseVersion, SigningKey, passkey};
-use parties_store::limits::{MAX_CREDENTIAL_ID_LEN, MAX_KEYS, MAX_PUBLIC_KEY_LEN};
+use parties_store::limits::{MAX_CREDENTIAL_ID_LEN, MAX_KEYS};
 use parties_store::secret::entry_name;
 use parties_store::{
     IdentitySecret, KeyAlgorithm, KeyHome, KeyId, KeyLink, Keystore, KeystoreError, MemoryKeystore,
@@ -36,13 +36,19 @@ fn add_device(store: &mut Store, keystore: &dyn Keystore, seed: u8) -> KeyId {
         .expect("a device key")
 }
 
+/// What a hardware key gives for a credential that depends on `seed` only:
+/// the key of the passkey derivation, as the client makes it.
+fn hardware_secret(seed: u8) -> IdentitySecret {
+    let (phrase, _) = passkey::unlock(&[seed; 32], None).expect("no record");
+    IdentitySecret::from_phrase(phrase)
+}
+
 fn add_hardware(store: &mut Store, keystore: &dyn Keystore, seed: u8) -> KeyId {
     store
         .add_key(
             keystore,
             NewKey::HardwareKey {
-                algorithm: KeyAlgorithm::WebauthnEs256,
-                public_key: &[seed; 65],
+                secret: &hardware_secret(seed),
                 credential_id: &[seed; 32],
                 label: "YubiKey",
             },
@@ -71,6 +77,13 @@ impl Keystore for BrokenKeystore {
             return Err(KeystoreError::NoAccess("locked".to_owned()));
         }
         self.inner.put(entry, secret)
+    }
+
+    fn hold(&self, entry: &str, secret: &[u8]) -> Result<(), KeystoreError> {
+        if self.fail_put {
+            return Err(KeystoreError::NoAccess("locked".to_owned()));
+        }
+        self.inner.hold(entry, secret)
     }
 
     fn get(&self, entry: &str) -> Result<Option<Zeroizing<Vec<u8>>>, KeystoreError> {
@@ -305,66 +318,112 @@ fn a_passkey_key_records_its_credential_and_its_expected_fingerprint() {
 }
 
 #[test]
-fn a_hardware_key_has_a_record_and_no_secret() {
+fn the_key_of_a_hardware_key_is_held_for_the_run_and_never_stored() {
     let mut store = store();
     let keystore = MemoryKeystore::new();
     add_device(&mut store, &keystore, 1);
     let id = add_hardware(&mut store, &keystore, 9);
+    let secret = hardware_secret(9);
 
     let key = store.key(id).unwrap().unwrap();
     assert!(!key.primary);
     assert_eq!(key.home, KeyHome::HardwareKey);
     assert!(!key.home.has_secret_on_device());
-    assert_eq!(key.algorithm, KeyAlgorithm::WebauthnEs256);
-    assert_eq!(key.public_key, [9; 65]);
+    assert_eq!(key.algorithm, KeyAlgorithm::Ed25519);
+    assert_eq!(key.ed25519(), Some(secret.public_key()));
     assert_eq!(key.credential_id.as_deref(), Some([9; 32].as_slice()));
+    // No phrase is on record for it, though the derivation has one.
     assert_eq!(key.derivation, None);
-    assert_eq!(key.ed25519(), None);
-    assert_eq!(key.fingerprint(), None);
+    assert!(secret.recovery_phrase().is_some());
 
-    assert_eq!(keystore.len(), 1, "only the device key has an entry");
+    // Held, not stored: a real keystore keeps nothing of it.
+    let entry = entry_name(&secret.public_key());
+    assert_eq!(keystore.len(), 1, "only the device key is stored");
+    assert!(!keystore.entry_names().contains(&entry));
+    assert_eq!(keystore.held_names(), core::slice::from_ref(&entry));
+
+    // While the client runs it signs like any key, and shows no phrase.
+    assert_eq!(
+        store.signing_key(&keystore, id).unwrap().public_key(),
+        secret.public_key()
+    );
+    assert!(store.recovery_phrase(&keystore, id).unwrap().is_none());
+
+    // The next run: the hardware key has to be asked again.
+    keystore.forget_held();
     assert!(matches!(
         store.signing_key(&keystore, id),
-        Err(StoreError::NoSecretOnDevice)
+        Err(StoreError::KeyLocked)
     ));
     assert!(matches!(
-        store.restore_secret(&keystore, id, &phrase_secret(1)),
-        Err(StoreError::NoSecretOnDevice)
+        store.recovery_phrase(&keystore, id),
+        Err(StoreError::KeyLocked)
     ));
 
-    // An Ed25519 credential on a hardware key is checked as a key.
-    let ed25519 = signing_key(5).public_key();
-    let on_hardware = store
-        .add_key(
-            &keystore,
-            NewKey::HardwareKey {
-                algorithm: KeyAlgorithm::WebauthnEd25519,
-                public_key: ed25519.as_bytes(),
-                credential_id: &[1],
-                label: "Spare key",
-            },
-            NOW,
-        )
-        .unwrap();
-    assert_eq!(
-        store.key(on_hardware).unwrap().unwrap().ed25519(),
-        Some(ed25519)
-    );
+    // Another hardware key is not this key.
     assert!(matches!(
-        store.add_key(
-            &keystore,
-            NewKey::HardwareKey {
-                algorithm: KeyAlgorithm::WebauthnEd25519,
-                public_key: &[0; 32],
-                credential_id: &[1],
-                label: "Not a key",
-            },
-            NOW,
-        ),
-        Err(StoreError::Value {
-            field: "public key"
-        })
+        store.restore_secret(&keystore, id, &hardware_secret(8)),
+        Err(StoreError::KeyMismatch)
     ));
+    assert!(keystore.held_names().is_empty());
+
+    // The same one brings the key back, held again and still not stored.
+    store.restore_secret(&keystore, id, &secret).unwrap();
+    assert_eq!(
+        store.signing_key(&keystore, id).unwrap().public_key(),
+        secret.public_key()
+    );
+    assert_eq!(keystore.len(), 1);
+    assert_eq!(keystore.held_names(), [entry]);
+    assert_eq!(store.key(id).unwrap().unwrap().derivation, None);
+    assert!(store.recovery_phrase(&keystore, id).unwrap().is_none());
+
+    // Removing the key lets go of what is held.
+    store.remove_key(&keystore, id).unwrap();
+    assert!(keystore.held_names().is_empty());
+    assert_eq!(keystore.len(), 1);
+}
+
+#[test]
+fn a_hardware_key_can_be_the_only_key_of_an_identity() {
+    let mut store = store();
+    let keystore = MemoryKeystore::new();
+    let id = add_hardware(&mut store, &keystore, 9);
+
+    let identity = store.identity().unwrap().unwrap();
+    assert_eq!(identity.primary.id, id);
+    assert_eq!(identity.primary.home, KeyHome::HardwareKey);
+    assert_eq!(
+        identity.primary.fingerprint(),
+        Some(hardware_secret(9).signing_key().fingerprint())
+    );
+    assert!(keystore.is_empty(), "nothing of it is stored");
+    assert!(store.signing_key(&keystore, id).is_ok());
+
+    // Removing the identity lets go of the held key too.
+    store.remove_identity(&keystore).unwrap();
+    assert!(keystore.held_names().is_empty());
+    assert_eq!(store.identity().unwrap(), None);
+}
+
+#[test]
+fn a_key_that_cannot_be_held_is_not_recorded() {
+    let mut store = store();
+    let keystore = BrokenKeystore {
+        fail_put: true,
+        ..BrokenKeystore::default()
+    };
+    let added = store.add_key(
+        &keystore,
+        NewKey::HardwareKey {
+            secret: &hardware_secret(9),
+            credential_id: &[9; 32],
+            label: "YubiKey",
+        },
+        NOW,
+    );
+    assert!(matches!(added, Err(StoreError::Keystore(_))));
+    assert!(store.keys().unwrap().is_empty());
 }
 
 #[test]
@@ -524,44 +583,33 @@ fn a_key_is_added_once_and_within_the_bounds() {
     );
     assert!(matches!(again, Err(StoreError::KeyExists)));
 
-    let hardware = |public_key: &[u8], credential_id: &[u8], label: &str| {
+    let hardware = |credential_id: &[u8], label: &str| {
         let mut store = self::store();
         store.add_key(
             &MemoryKeystore::new(),
             NewKey::HardwareKey {
-                algorithm: KeyAlgorithm::WebauthnEs256,
-                public_key,
+                secret: &hardware_secret(4),
                 credential_id,
                 label,
             },
             NOW,
         )
     };
-    assert!(hardware(&[4; 65], &[1; MAX_CREDENTIAL_ID_LEN], "Key").is_ok());
+    assert!(hardware(&[1; MAX_CREDENTIAL_ID_LEN], "Key").is_ok());
     assert!(matches!(
-        hardware(&[4; 65], &[1; MAX_CREDENTIAL_ID_LEN + 1], "Key"),
+        hardware(&[1; MAX_CREDENTIAL_ID_LEN + 1], "Key"),
         Err(StoreError::Value {
             field: "credential id"
         })
     ));
     assert!(matches!(
-        hardware(&[4; 65], &[], "Key"),
+        hardware(&[], "Key"),
         Err(StoreError::Value {
             field: "credential id"
         })
     ));
     assert!(matches!(
-        hardware(&[4; MAX_PUBLIC_KEY_LEN + 1], &[1], "Key"),
-        Err(StoreError::Value {
-            field: "public key"
-        })
-    ));
-    assert!(matches!(
-        hardware(&[], &[1], "Key"),
-        Err(StoreError::Value { .. })
-    ));
-    assert!(matches!(
-        hardware(&[4; 65], &[1], ""),
+        hardware(&[1], ""),
         Err(StoreError::Text {
             field: "key label",
             ..

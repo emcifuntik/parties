@@ -48,7 +48,8 @@ use parties_store::{
 
 use super::diagnostics::DiagnosticsData;
 use crate::model::{
-    Avatar, KeyEntry, KeyKind, KeyStorage, MemberActions, PartyIcon, PartySettingsPage, Picture,
+    Avatar, KeyEntry, KeyKind, KeyStorage, MemberActions, Onboarding, PartyIcon, PartySettingsPage,
+    Picture, RestoreIdentity,
 };
 
 /// The profile pictures the engine has handed out, by their hash.
@@ -867,12 +868,12 @@ impl ClientData {
     pub fn load(store: &Store, keystore: &dyn Keystore) -> Result<Self, StoreError> {
         let identity = store.identity()?.map(|identity| IdentityData {
             fingerprint: identity.primary.fingerprint(),
-            // Only a key of this device is brought back by its phrase.
-            secret_missing: identity.primary.home == KeyHome::Device
-                && matches!(
-                    store.secret(keystore, identity.primary.id),
-                    Err(StoreError::SecretMissing)
-                ),
+            // Whatever keeps the key brings it back: its phrase, its
+            // passkey, its hardware key.
+            secret_missing: matches!(
+                store.secret(keystore, identity.primary.id),
+                Err(StoreError::SecretMissing | StoreError::KeyLocked)
+            ),
             storage: match identity.primary.home {
                 KeyHome::Device => KeyStorage::Device,
                 KeyHome::Passkey => KeyStorage::Passkey,
@@ -947,9 +948,12 @@ impl ClientData {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IdentityData {
     /// The fingerprint of the key the client signs in with; `None` for a
-    /// key whose fingerprint this version cannot compute (a hardware key).
+    /// key whose fingerprint this version cannot compute (a credential
+    /// that signs inside its hardware key).
     pub fingerprint: Option<Fingerprint>,
-    /// The key lives on this device and the keystore has no entry for it.
+    /// The key is not at hand: the keystore has no entry for a key that
+    /// lives on this device or in a passkey, or the hardware key was not
+    /// asked in this run of the client.
     pub secret_missing: bool,
     pub storage: KeyStorage,
     /// The passkeys and hardware keys of the identity.
@@ -964,6 +968,26 @@ pub struct StoredKey {
     pub label: String,
     pub added_at_ms: i64,
     pub last_used_at_ms: Option<i64>,
+}
+
+impl IdentityData {
+    /// The step the window opens with when the key is not at hand: what
+    /// keeps the key brings it back.
+    pub fn locked_step(&self) -> Option<Onboarding> {
+        if !self.secret_missing {
+            return None;
+        }
+        let fingerprint = self
+            .fingerprint
+            .as_ref()
+            .map(super::text::short_fingerprint)
+            .unwrap_or_default();
+        Some(Onboarding::Restore(match self.storage {
+            KeyStorage::Device => RestoreIdentity::missing(fingerprint),
+            KeyStorage::Passkey => RestoreIdentity::locked(fingerprint, KeyKind::Passkey),
+            KeyStorage::HardwareKey => RestoreIdentity::locked(fingerprint, KeyKind::HardwareKey),
+        }))
+    }
 }
 
 impl StoredKey {

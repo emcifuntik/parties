@@ -156,7 +156,7 @@ the work, then the topic documents as needed.
 | Performance | A requirement (decided): zero-copy media paths, no leaks, memory ceilings, all checked in CI |
 | Access | Single-use join codes admit a new identity; access is bound to the member's public key (D-34) |
 | Profiles | Members shown online and offline, pictures synchronised by SHA-512, rename yourself in place (decided) |
-| Hardware keys | Optional sign-in with a YubiKey (decided); FIDO2 proposed as the mechanism |
+| Hardware keys | Optional sign-in with a YubiKey (decided); FIDO2 proposed as the mechanism. The 2.0 client on Windows derives the key from the security key once per start instead ([13](13-profiles-access-and-hardware-keys.md) section 6.7) |
 | Passkeys | The identity key can be kept in a passkey (decided); proposed mechanism: the key is derived from the passkey, so servers and the protocol do not change |
 | Launch scope | The list in [09](09-feature-parity.md) section 11 |
 

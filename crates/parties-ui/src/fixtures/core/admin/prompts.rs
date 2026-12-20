@@ -113,6 +113,10 @@ impl AdminCore {
                     state.onboarding = Some(crate::fixtures::core::first_step());
                     None
                 }
+                ConfirmAction::RemoveKey(key) => {
+                    state.keys.remove(key);
+                    None
+                }
                 ConfirmAction::ForgetParty(party) => {
                     if state.switcher.connected == Some(party) {
                         leave_party(state);

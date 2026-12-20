@@ -628,10 +628,12 @@ fn key_dialog_accept(state: &mut ShellState) {
             }
         }
         // "Try again" starts over where the problem came up.
-        KeyDialog::Problem(KeyProblem::PasskeyUnsupported) => Some(KeyDialog::PasskeyIntro),
-        KeyDialog::Problem(KeyProblem::NoHardwareKey) => {
+        KeyDialog::Problem(KeyProblem::PASSKEY_UNSUPPORTED) => Some(KeyDialog::PasskeyIntro),
+        KeyDialog::Problem(KeyProblem::NO_HARDWARE_KEY) => {
             Some(KeyDialog::Waiting(hardware_key_wait()))
         }
+        // The fixtures show those two problems only.
+        KeyDialog::Problem(_) => None,
     };
 }
 

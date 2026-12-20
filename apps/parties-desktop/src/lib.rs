@@ -46,16 +46,21 @@
 //! notification, never read the keyboard, never write the clipboard or
 //! the registry, never open a sound device, never capture a screen, a
 //! window or a camera, never ask the graphics card to encode or decode,
-//! and never touch the credential store of the system. So the implementations in [`os`]
-//! and the window itself are compiled and not run; the report of this
-//! crate lists them one by one.
+//! never touch the credential store of the system, and never ask the
+//! system for a passkey or a security key (that opens a dialog and waits
+//! for a touch: the tests have credentials in memory instead,
+//! `parties_ui::live::authenticator::FakeAuthenticator`). So the
+//! implementations in [`os`] and the window itself are compiled and not
+//! run; the report of this crate lists them one by one.
 //!
 //! # `unsafe`
 //!
 //! One module, [`os::windows::win32`], calls Win32 directly: the state of
 //! a key, showing or hiding the client's own window, and what the window
 //! of a popped-out stream needs of the system (above the other windows,
-//! no focus when it opens, its proportions while it is resized). Every
+//! no focus when it opens, its proportions while it is resized); and,
+//! in the module below it ([`os::windows::win32::webauthn`]), the
+//! passkeys and security keys of the system. Every
 //! other module is checked to hold none (`unsafe_code = "deny"` in the
 //! crate's lint table).
 

@@ -3,7 +3,9 @@
 //! [`system`] puts them together for `main`. Some are the same on every
 //! desktop because a cross-platform crate does the work (the clipboard,
 //! the file dialogs, the time zone, the tray); the rest is in
-//! [`windows`]. On another system the Windows-only ones answer
+//! [`windows`], the passkeys and security keys of the system among it
+//! (`windows::webauthn`; another system has none yet, and the window says
+//! so when one is asked for). On another system the Windows-only ones answer
 //! [`ServiceError::Unsupported`], which the shell logs and lives with:
 //! adding macOS means writing those implementations, nothing above this
 //! module changes.
@@ -19,6 +21,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use parties_audio::device::cpal_backend::CpalBackend;
 use parties_audio::sounds::Cue;
+use parties_ui::live::authenticator::Authenticator;
 use parties_ui::window::{Host, PopOutPlatform};
 
 use crate::cues::{CueDevices, CueOutput};
@@ -374,6 +377,14 @@ pub fn system(options: &SystemOptions) -> (Services, Arc<SystemWindow>) {
         (None, autostart, links, notifier)
     };
 
+    // Nothing of the system is loaded or asked here: the first request
+    // for a passkey or a hardware key does that.
+    #[cfg(windows)]
+    let authenticator: Option<Arc<dyn Authenticator>> =
+        Some(Arc::new(windows::webauthn::SystemAuthenticator::new()));
+    #[cfg(not(windows))]
+    let authenticator: Option<Arc<dyn Authenticator>> = None;
+
     let services = Services {
         clipboard: Arc::new(SystemClipboard),
         dialogs: Arc::new(SystemDialogs),
@@ -385,6 +396,7 @@ pub fn system(options: &SystemOptions) -> (Services, Arc<SystemWindow>) {
         files: Arc::new(SystemFiles),
         time_zone: Arc::new(SystemZone),
         window: Arc::clone(&window) as Arc<dyn WindowControl>,
+        authenticator,
     };
     (services, window)
 }

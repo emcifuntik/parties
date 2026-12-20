@@ -118,8 +118,8 @@ Each feature gets a tier:
 | Presence (online, idle, in voice) and a full member list | Yes | Yes | In voice only | Launch | [13](13-profiles-access-and-hardware-keys.md) §2. Three states set by hand; status text, "Invisible" and automatic idle are left out (D-30) |
 | Several devices at once | Yes | One per identity per server | New login replaces old | Soon | Session model supports it from 2.0 |
 | Device keys with revocation | — | — | No | Soon | Wire field reserved |
-| Sign in with a hardware security key | Yes (as a second factor) | — | No | Launch, optional | [13](13-profiles-access-and-hardware-keys.md) §6 |
-| Identity key kept in a passkey | Yes (passkey login to an account) | — | No | Launch, optional | Decided (D-28); depends on the Phase 0 PRF spike. [13](13-profiles-access-and-hardware-keys.md) §7 |
+| Sign in with a hardware security key | Yes (as a second factor) | — | No | Launch, optional | [13](13-profiles-access-and-hardware-keys.md) §6. Built on Windows as §6.7: the key is derived from the security key once per start and held in memory; signing inside the key (§6.2) is not built |
+| Identity key kept in a passkey | Yes (passkey login to an account) | — | No | Launch, optional | Decided (D-28); depends on the Phase 0 PRF spike. [13](13-profiles-access-and-hardware-keys.md) §7. Built on Windows (§7.5), not yet tried with a real provider |
 | Friends, activity status | Yes | Contacts | No | Later / No | Activity tracking is not planned |
 
 ## 8. Platforms, administration, integrations

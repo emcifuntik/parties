@@ -14,7 +14,8 @@ publish.workspace = true
 # process's own, and keeping the window of a popped-out stream above the
 # others, without the focus and in proportion. They are a handful of
 # Win32 calls in
-# `src/os/windows/win32.rs`, the only module that allows `unsafe`; so the
+# `src/os/windows/win32.rs`, the only module that allows `unsafe` (with
+# `win32/webauthn.rs` below it, the calls into the system's passkeys); so the
 # crate cannot take the workspace table, which forbids it. Its own table
 # denies `unsafe` everywhere else, keeps the rest of the workspace rules, and
 # adds the ones that keep `unsafe` honest.
@@ -66,8 +67,10 @@ parties-video = { path = "../../crates/parties-video" }
 # The window, and `live`, which feeds it from the engine.
 parties-ui = { path = "../../crates/parties-ui" }
 # Join links: a `parties://` link from the command line or from a second
-# instance is checked before it reaches the join dialog.
-parties-identity = { path = "../../crates/parties-identity", default-features = false }
+# instance is checked before it reaches the join dialog. And what a
+# passkey or a hardware key is asked with: the relying party, the input of
+# the PRF, and (`os-rng`) the challenge of a request.
+parties-identity = { path = "../../crates/parties-identity", default-features = false, features = ["os-rng"] }
 # What the client says about itself in the handshake.
 parties-transport = { path = "../../crates/parties-transport" }
 # The kinds of track, to tell a stream that started from a microphone.
@@ -108,9 +111,13 @@ cap = { version = "0.1", optional = true }
 # the other windows, and (`Win32_UI_Shell`, the subclassing helpers of
 # comctl32) the procedure that keeps its proportions while an edge is
 # dragged; and (`Win32_System_ProcessStatus`) the memory of the process,
-# for the diagnostics overlay.
+# for the diagnostics overlay; and for passkeys and security keys
+# (`src/os/windows/win32/webauthn.rs`) the structures of `webauthn.dll`
+# (`Win32_Networking_WindowsWebServices`) and the two calls that load that
+# library when it is first needed (`Win32_System_LibraryLoader`), so that
+# a system without it still starts the client.
 # The version is one the workspace already resolves to.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_Pipes", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Networking_WindowsWebServices", "Win32_Security", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # The registry through a safe interface (MIT OR Apache-2.0, by Microsoft):
 # the per-user autostart entry and the `parties://` link handler.
 windows-registry = "0.6"

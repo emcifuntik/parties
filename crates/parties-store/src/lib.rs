@@ -23,7 +23,7 @@
 //! | Data | Where | Secret |
 //! |---|---|---|
 //! | The seed of every software identity key, and the entropy of its recovery phrase | The keystore, one entry per key. Nowhere else | Yes |
-//! | The key of a hardware key | Inside the hardware key | Yes, and it cannot be read |
+//! | The key a hardware key gives | With the hardware key, which gives it again at every start. While the client runs it is held in the memory of the process ([`Keystore::hold`]); it is never stored | Yes |
 //! | The secret of a passkey | With the passkey provider. The key derived from it is in the keystore once the passkey has been unlocked on the device | Yes |
 //! | Public keys, their labels, derivation version and home; credential ids of passkeys and hardware keys; which parties hold which key | The database | No |
 //! | Parties: addresses, names, pinned server keys and when they were pinned, last connection, last channel and voice room, nicknames | The database | No, but see below |
@@ -63,8 +63,11 @@
 //! of the same user, and the client's own memory holds the key while it
 //! runs. The keystore keeps the key out of files that get copied, backed
 //! up, synchronised or left on a discarded disk; it is not a defence
-//! against a compromised session. A key on a hardware key is: it has no
-//! keystore entry at all.
+//! against a compromised session. Neither is a key on a hardware key
+//! while the client runs: it is in the client's memory then. What the
+//! hardware key adds is that nothing on the disk leads to it: its key has
+//! no stored entry, and a copy of the whole machine that is taken while
+//! the client does not run holds no way to sign in.
 //!
 //! # Files
 //!
@@ -150,7 +153,9 @@ pub mod window;
 pub use db::{APPLICATION_ID, DATABASE_FILE_NAME, Store};
 pub use error::{StoreError, TextProblem};
 pub use identity::{Identity, IdentityKey, KeyAlgorithm, KeyHome, KeyId, KeyLink, NewKey};
-pub use keystore::{KEYSTORE_SERVICE, Keystore, KeystoreError, MemoryKeystore, OsKeystore};
+pub use keystore::{
+    HeldSecrets, KEYSTORE_SERVICE, Keystore, KeystoreError, MemoryKeystore, OsKeystore,
+};
 pub use migrations::SCHEMA_VERSION;
 pub use parties::{NewParty, Party, PartyAddress, PartyIcon, PartyId, Pin};
 pub use picture::{PictureInfo, PictureType, ProfilePicture};

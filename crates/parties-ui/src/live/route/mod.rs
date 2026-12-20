@@ -48,14 +48,14 @@ use crate::commands::Command;
 use crate::model::{
     AdminChannel, AppSwitch, CenterView, ChannelId, CodecChoice, Confirm, ConfirmAction,
     CreateChannel, CreateIdentity, HotkeyClash, InputMode, JoinDialog, JoinHolds, JoinServer,
-    KeyDialog, KeyHome, KeyProblem, ListField, NewJoinCode, Nickname, NicknameOf, Onboarding,
-    PHRASE_WORDS, PartyId, PartySettingsPage, PictureCrop, Presence, Prompt, RenameChannel,
-    RestoreIdentity, RestoreMethod, RoleId, RoomId, SettingsPage, TrustDialog, TrustKind, View,
-    VoiceBlockMenu,
+    KeyDialog, KeyHome, KeyKind, KeyTask, KeyWait, ListField, NewJoinCode, Nickname, NicknameOf,
+    Onboarding, PHRASE_WORDS, PartyId, PartySettingsPage, PictureCrop, Presence, Prompt,
+    RenameChannel, RestoreIdentity, RestoreMethod, RoleId, RoomId, SettingsPage, TrustDialog,
+    TrustKind, View, VoiceBlockMenu,
 };
 
-/// The first step of the first run. The key lives on this device: the
-/// other homes have no source yet.
+/// The first step of the first run. The key lives on this device until
+/// the user chooses another home for it.
 pub fn first_step() -> Onboarding {
     Onboarding::Create(CreateIdentity {
         name: String::new(),
@@ -652,6 +652,10 @@ fn accept_prompt(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
             action: ConfirmAction::RemoveIdentity,
             ..
         }) => return vec![Effect::RemoveIdentity],
+        Prompt::Confirm(Confirm {
+            action: ConfirmAction::RemoveKey(key),
+            ..
+        }) => return vec![Effect::RemoveKey { key }],
         other => other,
     };
     let Some((party, session)) = front(view, sources) else {
@@ -745,7 +749,9 @@ fn accept_prompt(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
                 }]
             }
             // Handled before the party in front was looked for.
-            ConfirmAction::ForgetParty(_) | ConfirmAction::RemoveIdentity => Vec::new(),
+            ConfirmAction::ForgetParty(_)
+            | ConfirmAction::RemoveIdentity
+            | ConfirmAction::RemoveKey(_) => Vec::new(),
             ConfirmAction::Kick(user) => vec![ask(
                 party,
                 session,
@@ -1009,26 +1015,179 @@ fn create_identity(view: &mut ViewState) -> Vec<Effect> {
     }
     match create.home {
         KeyHome::Device => vec![Effect::CreateIdentity { name }],
-        // Nothing can make a passkey or talk to a hardware key yet: the
-        // dialog says so, and offers the key on this device.
-        KeyHome::Passkey => {
-            view.key_dialog = Some(KeyDialog::Problem(KeyProblem::PasskeyUnsupported));
-            Vec::new()
-        }
-        KeyHome::HardwareKey => {
-            view.key_dialog = Some(KeyDialog::Problem(KeyProblem::NoHardwareKey));
-            Vec::new()
-        }
+        KeyHome::Passkey => ask_key(view, KeyKind::Passkey, KeyTask::Create),
+        KeyHome::HardwareKey => ask_key(view, KeyKind::HardwareKey, KeyTask::Create),
     }
+}
+
+/// Asks the system for a passkey or a hardware key: opens the dialog that
+/// waits for the system's own, and starts the request. Every request to a
+/// key starts here, and "Try again" starts the same one again.
+///
+/// One request at a time: the system shows one dialog, and a second
+/// request would wait behind it unseen.
+fn ask_key(view: &mut ViewState, kind: KeyKind, task: KeyTask) -> Vec<Effect> {
+    if matches!(view.key_dialog, Some(KeyDialog::Waiting(_))) {
+        return Vec::new();
+    }
+    let effect = match task {
+        KeyTask::Create => {
+            let Some(Onboarding::Create(create)) = &view.onboarding else {
+                return Vec::new();
+            };
+            let name = create.name.trim().to_owned();
+            if name.is_empty() {
+                return Vec::new();
+            }
+            Effect::CreateKeyIdentity { name, kind }
+        }
+        KeyTask::Restore | KeyTask::Unlock => {
+            // Both belong to the step that brings a key back.
+            let Some(Onboarding::Restore(restore)) = &view.onboarding else {
+                return Vec::new();
+            };
+            if restore.missing.is_some() {
+                Effect::UnlockKey { kind }
+            } else {
+                Effect::RestoreKeyIdentity { kind }
+            }
+        }
+        KeyTask::Add => {
+            // A key is added to an identity that is there and in use.
+            if view.onboarding.is_some() {
+                return Vec::new();
+            }
+            Effect::AddKey { kind }
+        }
+    };
+    view.key_cancelled = false;
+    view.key_named = None;
+    view.key_dialog = Some(KeyDialog::Waiting(KeyWait::of(kind, task)));
+    vec![effect]
+}
+
+/// "Try again", "Create passkey", "Add key", "Done": the button of the
+/// dialog about a key that goes on.
+fn accept_key_dialog(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
+    match view.key_dialog.take() {
+        Some(KeyDialog::PasskeyIntro) if sources.client.identity.is_some() => {
+            ask_key(view, KeyKind::Passkey, KeyTask::Add)
+        }
+        // "Try again" asks for the same thing again.
+        Some(KeyDialog::Problem(problem)) => ask_key(view, problem.kind, problem.task),
+        // The key is stored already; this gives it its name.
+        Some(KeyDialog::NameHardwareKey(name)) => {
+            let typed = name.name.trim().to_owned();
+            match view.key_named {
+                Some(_) if typed.is_empty() => {
+                    view.key_dialog = Some(KeyDialog::NameHardwareKey(name));
+                    Vec::new()
+                }
+                Some(key) => {
+                    view.key_named = None;
+                    vec![Effect::NameKey { key, name: typed }]
+                }
+                None => Vec::new(),
+            }
+        }
+        // The system's dialog is open: there is nothing to accept here.
+        Some(waiting @ KeyDialog::Waiting(_)) => {
+            view.key_dialog = Some(waiting);
+            Vec::new()
+        }
+        // The system asks for the PIN of a key itself: this dialog is
+        // never opened by the core, and going on closes it.
+        Some(KeyDialog::Pin(_))
+        // "Done": the words are gone with the dialog.
+        | Some(KeyDialog::RecoveryPhrase(_))
+        | Some(KeyDialog::PasskeyLinked(_))
+        | Some(KeyDialog::PasskeyIntro)
+        | None => Vec::new(),
+    }
+}
+
+/// The button beside "Try again": the way around what went wrong.
+fn key_dialog_alternative(view: &mut ViewState) -> Vec<Effect> {
+    match view.key_dialog.take() {
+        Some(KeyDialog::Problem(problem)) => match (&mut view.onboarding, problem.task) {
+            // "Keep it on this device".
+            (Some(Onboarding::Create(create)), KeyTask::Create) => {
+                create.home = KeyHome::Device;
+            }
+            // "Use recovery phrase instead", where the step takes one.
+            (Some(Onboarding::Restore(restore)), KeyTask::Restore | KeyTask::Unlock)
+                if restore.methods().contains(&RestoreMethod::Phrase) =>
+            {
+                restore.method = RestoreMethod::Phrase;
+                restore.error = None;
+            }
+            // "Close".
+            _ => {}
+        },
+        // Leaving the wait any other way than by its end is a cancel.
+        Some(KeyDialog::Waiting(_)) => return cancel_key(view),
+        _ => {}
+    }
+    Vec::new()
+}
+
+/// Closes the dialog about a key. While the system's dialog is open that
+/// ends the request, and its end is then nothing to tell the user about.
+fn cancel_key(view: &mut ViewState) -> Vec<Effect> {
+    let waiting = matches!(view.key_dialog, Some(KeyDialog::Waiting(_)));
+    view.key_dialog = None;
+    // A hardware key that was not named keeps the name it was stored with.
+    view.key_named = None;
+    if waiting {
+        view.key_cancelled = true;
+        vec![Effect::CancelKey]
+    } else {
+        Vec::new()
+    }
+}
+
+/// "Remove" of a row of "Your keys": asks first.
+fn ask_remove_key(view: &mut ViewState, sources: &Sources, key: u32) {
+    let Some(stored) = sources
+        .client
+        .identity
+        .iter()
+        .flat_map(|identity| &identity.keys)
+        .find(|stored| stored.id == key)
+    else {
+        return;
+    };
+    view.prompt = Some(Prompt::Confirm(Confirm::remove_key(
+        key,
+        &stored.label,
+        stored.kind,
+    )));
 }
 
 fn restore_identity(view: &mut ViewState) -> Vec<Effect> {
     let Some(Onboarding::Restore(restore)) = &mut view.onboarding else {
         return Vec::new();
     };
-    // The other ways need the system, which has no seam yet.
-    if restore.method != RestoreMethod::Phrase {
-        return Vec::new();
+    match restore.method {
+        RestoreMethod::Phrase => {}
+        // The system asks for the passkey or the hardware key: for the one
+        // on record, or for whichever the user has.
+        RestoreMethod::Passkey | RestoreMethod::HardwareKey => {
+            let kind = if restore.method == RestoreMethod::Passkey {
+                KeyKind::Passkey
+            } else {
+                KeyKind::HardwareKey
+            };
+            let task = if restore.missing.is_some() {
+                KeyTask::Unlock
+            } else {
+                KeyTask::Restore
+            };
+            restore.error = None;
+            return ask_key(view, kind, task);
+        }
+        // A key file is chosen in a dialog of the shell: no source yet.
+        RestoreMethod::KeyFile => return Vec::new(),
     }
     if restore.words().len() < PHRASE_WORDS {
         restore.error = Some(format!("A recovery phrase has {PHRASE_WORDS} words."));
@@ -1299,7 +1458,11 @@ pub fn route(
             Vec::new()
         }
         Command::SetRestoreMethod(method) => {
-            if let Some(Onboarding::Restore(restore)) = &mut view.onboarding {
+            // Only a way the step offers: the key on record comes back by
+            // what keeps it.
+            if let Some(Onboarding::Restore(restore)) = &mut view.onboarding
+                && restore.methods().contains(&method)
+            {
                 restore.method = method;
                 restore.error = None;
             }
@@ -1559,41 +1722,26 @@ pub fn route(
             settings.account.hardware_key_only = on;
         }),
         Command::AddPasskey => {
-            view.key_dialog = Some(KeyDialog::PasskeyIntro);
-            Vec::new()
-        }
-        // Nothing can talk to a hardware key yet.
-        Command::AddHardwareKey => {
-            view.key_dialog = Some(KeyDialog::Problem(KeyProblem::NoHardwareKey));
-            Vec::new()
-        }
-        Command::KeyDialogAccept => {
-            view.key_dialog = match view.key_dialog.take() {
-                // Nothing can make a passkey yet: going on says so.
-                Some(KeyDialog::PasskeyIntro) => {
-                    Some(KeyDialog::Problem(KeyProblem::PasskeyUnsupported))
-                }
-                // "Try again" finds what it found before.
-                Some(problem @ KeyDialog::Problem(_)) => Some(problem),
-                // "Done": the words are gone with the dialog.
-                Some(KeyDialog::RecoveryPhrase(_)) => None,
-                other => other,
-            };
-            Vec::new()
-        }
-        Command::KeyDialogAlternative => {
-            // "Keep it on this device" is the way around a passkey that
-            // cannot be made.
-            if view.key_dialog == Some(KeyDialog::Problem(KeyProblem::PasskeyUnsupported))
-                && let Some(Onboarding::Create(create)) = &mut view.onboarding
+            // What a passkey is, before the system is asked for one.
+            if sources.client.identity.is_some()
+                && !matches!(view.key_dialog, Some(KeyDialog::Waiting(_)))
             {
-                create.home = KeyHome::Device;
+                view.key_dialog = Some(KeyDialog::PasskeyIntro);
             }
-            view.key_dialog = None;
             Vec::new()
         }
-        Command::KeyDialogCancel => {
-            view.key_dialog = None;
+        Command::AddHardwareKey => {
+            if sources.client.identity.is_some() {
+                ask_key(view, KeyKind::HardwareKey, KeyTask::Add)
+            } else {
+                Vec::new()
+            }
+        }
+        Command::KeyDialogAccept => accept_key_dialog(view, sources),
+        Command::KeyDialogAlternative => key_dialog_alternative(view),
+        Command::KeyDialogCancel => cancel_key(view),
+        Command::RemoveKey(key) => {
+            ask_remove_key(view, sources, key);
             Vec::new()
         }
         Command::SetPinShown(shown) => {
@@ -1795,9 +1943,6 @@ pub fn route(
         //
         // A member's record does not carry their key.
         Command::CopyMemberFingerprint
-        // Passkeys and hardware keys cannot be added, so there is none to
-        // remove.
-        | Command::RemoveKey(_)
         // Audio devices.
         | Command::TestMicrophone
         | Command::TestOutput
@@ -1814,6 +1959,8 @@ pub fn route(
 mod chat_tests;
 #[cfg(test)]
 mod kept_tests;
+#[cfg(test)]
+mod key_tests;
 #[cfg(test)]
 mod lookup_tests;
 #[cfg(test)]

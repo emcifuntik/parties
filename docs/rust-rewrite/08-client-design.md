@@ -566,6 +566,7 @@ somebody looks. What the documents left open and the crate settles:
 |---|---|
 | Identity keys and recovery entropy | OS keystore only |
 | Identity key kept in a passkey | The passkey provider holds the secret; the client stores the passkey's id and the expected fingerprint in the database, and, after the first unlock on the device, the derived entropy in the OS keystore ([13](13-profiles-access-and-hardware-keys.md) section 7) |
+| Identity key on a hardware key | The security key holds the secret; the client stores the credential's id and the public key in the database, and the derived key **nowhere**: it is held in memory from "Unlock" until the client exits ([13](13-profiles-access-and-hardware-keys.md) section 6.7) |
 | Servers: name, address, pinned server key, order | Client database |
 | Preferences, the profile picture, per-user volumes and local mutes, window state, drafts | Client database |
 | The profile pictures of other members and the images of chats that were on show | Files in the folder `cache/pictures` of the data directory, one folder for each party, each file sealed with a key that party gives at sign-in, within the limit the user set (sections 2 and 6.4). A cache: the client works without it, and it may be deleted while the client does not run |
@@ -1349,9 +1350,15 @@ the scrim: a passkey being asked for, explained before it is made, and the
 parties it is then linked to; a hardware key being touched, unlocked with its
 PIN (masked, with the tries the key still allows) and named; and the two
 problems, each with "Try again" and a way around. "Add passkey" and "Add
-hardware key" on the Keys page open them. What starts them during the first
-run and during a sign-in is the core's to decide and is not wired; choosing a
-key file needs the system's file dialog. The "Screen" and "Camera" rows of the Stream menu open "Share your
+hardware key" on the Keys page open them, and so do the first run and
+"Restore your identity" when the key lives in a passkey or on a hardware key.
+With the live core they ask the system (on Windows, `webauthn.dll`): the wait
+is shown while the system's dialog is open, each failure has its own words,
+and an identity whose key is not at hand opens "Unlock with your passkey" or
+"Unlock with your hardware key" at the start
+([13](13-profiles-access-and-hardware-keys.md) sections 6.7 and 7.5). The
+PIN dialog is drawn and never opened: the system asks for the PIN itself.
+Choosing a key file needs the system's file dialog. The "Screen" and "Camera" rows of the Stream menu open "Share your
 screen" before anything goes out: screens, windows and cameras in tabs, the
 source to share, and how (resolution, frame rate, codec and whose sound);
 the same row stops a share that is live. A double click on the user's own name in the channel list turns it
@@ -2114,7 +2121,7 @@ has four parts, three of them pure:
   (pictures on the graphics card, a preview of a camera before it is
   shared, the still of a stream in a room the user is not in, the
   microphone and output
-  tests, passkeys and hardware keys, reactions beyond the two the model
+  tests, reactions beyond the two the model
   draws, the pictures of images beyond the bounds) is listed in one table
   in the documentation of the
   module, with the neutral value it shows. A list with no source does not
@@ -2269,8 +2276,10 @@ other systems do not hide it yet.
 | Secrets | DPAPI-backed credential | Keychain | Keychain |
 | Passkeys and hardware keys | System WebAuthn interface (`webauthn.dll`) | AuthenticationServices; the bundle is associated with the product's domain | AuthenticationServices; associated domain |
 
-`apps/parties-desktop` is the Windows column, without passkeys, hardware
-keys, sleep inhibit and updates. Everything of the operating system is
+`apps/parties-desktop` is the Windows column, without sleep inhibit and
+updates. Passkeys and hardware keys are written and have not met a real
+authenticator yet ([13](13-profiles-access-and-hardware-keys.md) section
+7.5). Everything of the operating system is
 behind small traits in it, so the macOS column is a second set of
 implementations. What the table leaves open and the shell settles:
 

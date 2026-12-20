@@ -72,7 +72,7 @@ use super::media::Media;
 use super::pictures::{OwnPicture, PictureJobs, PictureReply};
 use super::transfers::Transfers;
 use super::video::{SessionVideo, codec_set};
-use super::{Command, Reply};
+use super::{ChannelBinding, Command, Reply};
 use crate::cache::DiskCache;
 use crate::cache::seal::{CacheSecret, ServerKeys};
 use crate::chat::{ChatDiagnostics, MessageKey};
@@ -443,6 +443,9 @@ pub(crate) struct SessionTask {
     /// [`ServerRef::with_local_token`](crate::ServerRef::with_local_token)):
     /// when its connection ends it is over, and never reconnects.
     signed_in_once: bool,
+    /// Where the handles of the session read the channel binding of the
+    /// connection it is on.
+    binding: ChannelBinding,
     /// The origin of the clock the reconnect machine is given.
     origin: Instant,
     /// The video codecs the caller gave with the last `JoinVoice`, for the
@@ -551,6 +554,7 @@ impl SessionTask {
             batch: Vec::new(),
             reconnect,
             signed_in_once: false,
+            binding: ChannelBinding::default(),
             origin: Instant::now(),
             decode_codecs: Vec::new(),
             codecs_told: None,
@@ -575,6 +579,13 @@ impl SessionTask {
             diagnostics_wanted,
             session_diagnostics,
         }
+    }
+
+    /// Gives the task the place its handles read the channel binding
+    /// from.
+    pub(crate) fn with_binding(mut self, binding: ChannelBinding) -> Self {
+        self.binding = binding;
+        self
     }
 
     /// Gives the task the cache key the server sent with the snapshot of
@@ -660,7 +671,10 @@ impl SessionTask {
         // started; every later one replaces the mirror.
         let mut fresh_snapshot = false;
         loop {
-            let verdict = match self.serve(link, fresh_snapshot).await {
+            let ended = self.serve(link, fresh_snapshot).await;
+            // The connection is over, and so is what was bound to it.
+            self.binding.set(None);
+            let verdict = match ended {
                 Ended::Shutdown(done) => return done,
                 Ended::Lost(verdict) => verdict,
             };
@@ -915,6 +929,8 @@ impl SessionTask {
             mut ready,
             ..
         } = link;
+        // What a proof made for this connection names, until it ends.
+        self.binding.set(connection.exporter().ok());
         let mut live = Live {
             connection,
             control: control_tx,

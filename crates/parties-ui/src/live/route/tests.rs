@@ -2790,46 +2790,6 @@ fn the_first_run_makes_a_key_on_this_device() {
 }
 
 #[test]
-fn a_key_home_that_has_no_source_says_so_and_offers_this_device() {
-    let sources = sources(vec![]);
-    let mut view = ViewState::new(false, "");
-    let Some(Onboarding::Create(create)) = &mut view.onboarding else {
-        panic!("the first step is open");
-    };
-    create.name = "Mila".to_owned();
-    go(&mut view, &sources, Command::SetKeyHome(KeyHome::Passkey));
-
-    assert!(go(&mut view, &sources, Command::CreateIdentity).is_empty());
-    assert_eq!(
-        view.key_dialog,
-        Some(KeyDialog::Problem(KeyProblem::PasskeyUnsupported))
-    );
-    // "Try again" finds what it found before.
-    go(&mut view, &sources, Command::KeyDialogAccept);
-    assert!(view.key_dialog.is_some());
-    // "Keep it on this device".
-    go(&mut view, &sources, Command::KeyDialogAlternative);
-    assert_eq!(view.key_dialog, None);
-    assert!(matches!(
-        &view.onboarding,
-        Some(Onboarding::Create(create)) if create.home == KeyHome::Device
-    ));
-
-    go(
-        &mut view,
-        &sources,
-        Command::SetKeyHome(KeyHome::HardwareKey),
-    );
-    assert!(go(&mut view, &sources, Command::CreateIdentity).is_empty());
-    assert_eq!(
-        view.key_dialog,
-        Some(KeyDialog::Problem(KeyProblem::NoHardwareKey))
-    );
-    go(&mut view, &sources, Command::KeyDialogCancel);
-    assert_eq!(view.key_dialog, None);
-}
-
-#[test]
 fn an_identity_comes_back_from_its_phrase() {
     let sources = sources(vec![]);
     let mut view = ViewState::new(false, "");
@@ -2874,7 +2834,9 @@ fn an_identity_comes_back_from_its_phrase() {
     ));
     assert!(view.toasts.is_empty());
 
-    // The other ways need the system: they ask for nothing.
+    // A key file is chosen in a dialog of the shell: it asks for nothing
+    // here. The passkey and the hardware key have tests of their own
+    // (`key_tests`).
     go(
         &mut view,
         &sources,
@@ -3104,6 +3066,7 @@ fn commands_without_a_source_change_nothing() {
         Command::StartSharing,
         Command::CancelShare,
         Command::CopyMemberFingerprint,
+        // The identity has no such key.
         Command::RemoveKey(1),
         Command::TestMicrophone,
         Command::TestOutput,
@@ -3141,16 +3104,8 @@ fn commands_without_a_source_change_nothing() {
     assert!(view.camera_preview);
     go(&mut view, &sources, Command::AddPasskey);
     assert_eq!(view.key_dialog, Some(KeyDialog::PasskeyIntro));
-    go(&mut view, &sources, Command::KeyDialogAccept);
-    assert_eq!(
-        view.key_dialog,
-        Some(KeyDialog::Problem(KeyProblem::PasskeyUnsupported))
-    );
-    go(&mut view, &sources, Command::AddHardwareKey);
-    assert_eq!(
-        view.key_dialog,
-        Some(KeyDialog::Problem(KeyProblem::NoHardwareKey))
-    );
+    go(&mut view, &sources, Command::KeyDialogCancel);
+    assert_eq!(view.key_dialog, None);
     view.open_menu = Some(VoiceBlockMenu::Presence);
     go(&mut view, &sources, Command::ChangePicture);
     assert_eq!(view.open_menu, None);

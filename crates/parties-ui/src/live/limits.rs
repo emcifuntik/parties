@@ -35,6 +35,8 @@
 //! | [`MAX_KEPT_DRAFTS`] | What was being written is kept for this many chats that were left; one more drops the one left longest ago |
 //! | [`MAX_REVEALED_IMAGES`] | With "Show images in chat" off, the images the user asked to see are remembered up to this many; one more makes the one asked for longest ago a file card again |
 //! | [`MAX_UPLOAD_PICTURES`] | The images attached to the message being written have a small copy in their chip up to this many; one more keeps the sign of an image |
+//! | [`MAX_FAKE_CREDENTIALS`] | The authenticator of the tests ([`FakeAuthenticator`](super::authenticator::FakeAuthenticator)) answers that it is full, as a security key with every slot taken does |
+//! | [`MAX_LINK_LINES`] | "Passkey added" lists no more parties than this; the rest are linked without a line |
 //!
 //! How many queries the join dialog sends in a minute, how long one waits
 //! and how often the saved parties are asked are bounds of the engine
@@ -242,3 +244,11 @@ pub const MAX_UPLOAD_PICTURES: usize = 16;
 /// before the party it names is asked how it is: longer than the pause
 /// between two keystrokes of somebody who types an address.
 pub const LOOKUP_STILL: Duration = Duration::from_millis(700);
+
+/// How many credentials the authenticator of the tests keeps before it
+/// says that it is full: as many as a small security key.
+pub const MAX_FAKE_CREDENTIALS: usize = 25;
+
+/// How many parties the dialog that follows a new key lists with how far
+/// their link is: what fits the window at its smallest size.
+pub const MAX_LINK_LINES: usize = 8;

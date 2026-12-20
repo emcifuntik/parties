@@ -8,14 +8,16 @@
 //! ([`crate::cli::allow_keystore`]) and without `--data-dir`.
 //!
 //! It keeps the contract of every [`Keystore`]: the same entry names, the
-//! same lengths ([`check_entry_name`], [`check_secret_len`]).
+//! same lengths ([`check_entry_name`], [`check_secret_len`]), and what is
+//! held for one run ([`Keystore::hold`]: the key of a hardware key) is
+//! never written to the folder.
 
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
 use parties_store::keystore::{check_entry_name, check_secret_len};
 use parties_store::limits::MAX_SECRET_LEN;
-use parties_store::{Keystore, KeystoreError};
+use parties_store::{HeldSecrets, Keystore, KeystoreError};
 use zeroize::Zeroizing;
 
 /// What follows the name of an entry in the name of its file.
@@ -25,6 +27,8 @@ const EXTENSION: &str = "secret";
 #[derive(Debug)]
 pub struct FileKeystore {
     dir: PathBuf,
+    /// What is held for this run only: in memory, never in the folder.
+    held: HeldSecrets,
 }
 
 impl FileKeystore {
@@ -37,6 +41,7 @@ impl FileKeystore {
         std::fs::create_dir_all(dir).map_err(|error| KeystoreError::NoAccess(error.to_string()))?;
         Ok(Self {
             dir: dir.to_owned(),
+            held: HeldSecrets::new(),
         })
     }
 
@@ -72,8 +77,15 @@ impl Keystore for FileKeystore {
         written.map_err(|error| platform(&error))
     }
 
+    fn hold(&self, entry: &str, secret: &[u8]) -> Result<(), KeystoreError> {
+        self.held.hold(entry, secret)
+    }
+
     fn get(&self, entry: &str) -> Result<Option<Zeroizing<Vec<u8>>>, KeystoreError> {
         check_entry_name(entry)?;
+        if let Some(held) = self.held.get(entry) {
+            return Ok(Some(held));
+        }
         let file = match std::fs::File::open(self.file(entry)) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -93,6 +105,7 @@ impl Keystore for FileKeystore {
 
     fn remove(&self, entry: &str) -> Result<(), KeystoreError> {
         check_entry_name(entry)?;
+        self.held.remove(entry);
         match std::fs::remove_file(self.file(entry)) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -135,6 +148,34 @@ mod tests {
                 .count(),
             0
         );
+    }
+
+    /// The key of a hardware key: there for this run, in no file, and gone
+    /// in the next.
+    #[test]
+    fn what_is_held_never_reaches_the_folder() {
+        let temp = tempfile::tempdir().expect("a directory");
+        let keystore = FileKeystore::open(temp.path()).expect("opened");
+        keystore
+            .hold("identity.held", b"for this run")
+            .expect("held");
+        assert_eq!(
+            keystore
+                .get("identity.held")
+                .expect("readable")
+                .expect("held")
+                .as_slice(),
+            b"for this run"
+        );
+        assert_eq!(
+            std::fs::read_dir(temp.path()).expect("the folder").count(),
+            0
+        );
+        // The next run has nothing of it.
+        let again = FileKeystore::open(temp.path()).expect("opened");
+        assert_eq!(again.get("identity.held").expect("readable"), None);
+        keystore.remove("identity.held").expect("removed");
+        assert_eq!(keystore.get("identity.held").expect("readable"), None);
     }
 
     #[test]

@@ -48,7 +48,8 @@ pub use self::{
     hotkeys::{HotkeyAction, HotkeyClash, Hotkeys, Shortcut},
     inset::{CameraInset, Corner, InsetFrame, InsetMargins},
     key_dialog::{
-        HardwareKeyName, KeyDialog, KeyLinkState, KeyPin, KeyProblem, KeyWait, PartyLinkLine,
+        HardwareKeyName, KEY_INTERFACE_NEEDED, KeyDialog, KeyFault, KeyLinkState, KeyPin,
+        KeyProblem, KeyTask, KeyWait, PartyLinkLine,
     },
     list::{ListField, ListOption, OpenList},
     notice::{MAX_TOASTS, Reconnecting, Toast, ToastKind},

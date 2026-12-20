@@ -89,7 +89,7 @@ pub struct IdentityCard {
 pub enum KeyStorage {
     /// In the operating system's keystore on this device.
     Device,
-    /// On a hardware key; every sign-in asks for it.
+    /// On a hardware key; each start of the client asks for it once.
     HardwareKey,
     /// In a passkey, with a copy in this device's keystore.
     Passkey,

@@ -27,7 +27,10 @@ use parties_proto::media::{
 use parties_proto::stream::{StreamDirection, StreamType};
 use thiserror::Error;
 
+use parties_identity::handshake::Exporter;
+
 use crate::close::{ConnectionLost, close, lost};
+use crate::handshake::ExporterUnavailable;
 use crate::stats::{self, ConnectionStats};
 use crate::stream::{
     RecvStream, SendStream, StreamError, priority, read_exact, read_stream_type, read_varint,
@@ -192,6 +195,19 @@ impl Connection {
     #[must_use]
     pub fn close_reason(&self) -> Option<ConnectionLost> {
         self.inner.close_reason().map(lost)
+    }
+
+    /// The channel binding of this connection
+    /// (`docs/rust-rewrite/03-protocol-v2.md` section 4.1): what the
+    /// handshake signed, and what a proof that is made later for this
+    /// connection names, such as the proof of `LinkKey`.
+    ///
+    /// # Errors
+    ///
+    /// [`ExporterUnavailable`], which a connection whose TLS handshake is
+    /// complete does not give.
+    pub fn exporter(&self) -> Result<Exporter, ExporterUnavailable> {
+        crate::handshake::exporter(&self.inner)
     }
 
     // -----------------------------------------------------------------

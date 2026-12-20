@@ -16,7 +16,7 @@
 //! | [`join`] | 13, 5; 04, 4 | [`JoinLink`]: a join code, written as a code or as a link; [`JoinCode`], its secret; [`KeyHash`], how it names the server's key |
 //! | [`trust`] | 04, 4 | [`check_pin`] and [`RotationStatement`] |
 //! | [`level`] | 04, 6.3 | The identity level: [`identity_level`], [`search_identity_level`] |
-//! | [`passkey`] | 13, 7.2 | From a passkey's PRF output to the identity key |
+//! | [`passkey`] | 13, 6.7 and 7.2 | The relying-party id and the PRF input of passkeys and hardware keys, and from the PRF output to the identity key |
 //! | [`key_link`] | 13, 6.4 and 7.4 | [`LinkStatement`]: adding a second key to an account |
 //! | [`wordlist`] | | The BIP-39 English word list |
 //!

@@ -24,6 +24,7 @@ use parties_store::StoreError;
 use parties_transport::Refusal;
 
 use crate::model::permission_copy::copy_of;
+use crate::model::{KeyKind, KeyStorage, KeyTask};
 
 /// Milliseconds in a second, a minute, an hour and a day.
 const SECOND: i64 = 1000;
@@ -116,6 +117,10 @@ pub fn connect_error_text(error: &ConnectError) -> String {
     match error {
         ConnectError::UnknownParty => "This party is not in your list any more.".to_owned(),
         ConnectError::NoIdentity => "You have no identity to sign in with yet.".to_owned(),
+        // The hardware key gives the key to one run of the client.
+        ConnectError::Identity(StoreError::KeyLocked) => {
+            "Your hardware key has not been asked since Parties started. Restart Parties and unlock it.".to_owned()
+        }
         ConnectError::Identity(_) => {
             "Your key could not be read from this device's keystore.".to_owned()
         }
@@ -208,6 +213,53 @@ pub fn phrase_error_text(error: PhraseError) -> String {
         PhraseError::Checksum | PhraseError::EntropyLength { .. } => {
             "These words do not make a key. Check their order and spelling.".to_owned()
         }
+    }
+}
+
+/// The notice for a request to a passkey or a hardware key that the user
+/// ended in the dialog of the system: what was not done for it.
+pub const fn key_cancelled(task: KeyTask) -> &'static str {
+    match task {
+        KeyTask::Create => "Cancelled. No identity was made.",
+        KeyTask::Restore => "Cancelled. Nothing was restored.",
+        KeyTask::Unlock => "Cancelled. Your key is still locked.",
+        KeyTask::Add => "Cancelled. No key was added.",
+    }
+}
+
+/// The label a key is stored under until the user gives it another.
+pub const fn key_label(kind: KeyKind) -> &'static str {
+    match kind {
+        KeyKind::Passkey => "Passkey",
+        KeyKind::HardwareKey => "Hardware key",
+    }
+}
+
+/// The sentence for a recovery phrase that cannot be shown.
+pub const fn no_phrase_text(storage: KeyStorage) -> &'static str {
+    match storage {
+        KeyStorage::Device | KeyStorage::Passkey => {
+            "There is no recovery phrase on this device for your key."
+        }
+        KeyStorage::HardwareKey => {
+            "A key on a hardware key has no recovery phrase. Add a second key as a spare."
+        }
+    }
+}
+
+/// The sentence for a key of the identity that cannot be removed.
+pub fn remove_key_error_text(error: &StoreError) -> String {
+    match error {
+        StoreError::LastKey => {
+            "This is your only key: it cannot be removed. \"Use another identity\" removes the identity."
+                .to_owned()
+        }
+        StoreError::PrimaryKey => {
+            "This is the key you sign in with on this device: it cannot be removed here."
+                .to_owned()
+        }
+        StoreError::UnknownKey => "This key is not one of your keys any more.".to_owned(),
+        other => store_error_text(other),
     }
 }
 

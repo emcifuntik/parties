@@ -42,6 +42,7 @@ pub(crate) mod video;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use parties_identity::handshake::Exporter;
 use parties_proto::text;
 use parties_proto::v2::{self, Response, VideoCodec, client_frame::Body};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
@@ -115,6 +116,31 @@ pub(crate) enum Command {
     },
 }
 
+/// The channel binding of the connection a session is on, for as long as
+/// it is on one: the session task writes it when a connection signed in
+/// and takes it away when the connection ended.
+#[derive(Clone, Default)]
+pub(crate) struct ChannelBinding(Arc<std::sync::Mutex<Option<Exporter>>>);
+
+impl ChannelBinding {
+    /// The session is on a connection with this binding, or on none.
+    pub(crate) fn set(&self, binding: Option<Exporter>) {
+        *self.lock() = binding;
+    }
+
+    fn get(&self) -> Option<Exporter> {
+        *self.lock()
+    }
+
+    /// The value is replaced whole: a panic while the lock was held left
+    /// it as it was.
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<Exporter>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
 /// A handle to one session: requests in, state out. Cloning it is cheap.
 pub struct SessionHandle {
     id: SessionId,
@@ -122,6 +148,7 @@ pub struct SessionHandle {
     reader: SessionReader,
     /// The picture cache of the engine.
     pictures: Arc<PictureStore>,
+    binding: ChannelBinding,
 }
 
 impl Clone for SessionHandle {
@@ -131,6 +158,7 @@ impl Clone for SessionHandle {
             commands: self.commands.clone(),
             reader: self.reader.clone(),
             pictures: Arc::clone(&self.pictures),
+            binding: self.binding.clone(),
         }
     }
 }
@@ -149,12 +177,14 @@ impl SessionHandle {
         commands: mpsc::Sender<Command>,
         reader: SessionReader,
         pictures: Arc<PictureStore>,
+        binding: ChannelBinding,
     ) -> Self {
         Self {
             id,
             commands,
             reader,
             pictures,
+            binding,
         }
     }
 
@@ -174,6 +204,20 @@ impl SessionHandle {
     #[must_use]
     pub fn reader(&self) -> SessionReader {
         self.reader.clone()
+    }
+
+    /// The channel binding of the connection the session is on right now
+    /// (the TLS exporter, `docs/rust-rewrite/03-protocol-v2.md` section
+    /// 4.1), or `None` while it is on none. It is what a proof names that
+    /// is made for this connection after the sign-in: the proof of
+    /// `LinkKey`, which a key that is added to the account makes
+    /// (`parties_identity::key_link`).
+    ///
+    /// A session that reconnects has another binding afterwards: a proof
+    /// made for the old one is refused by the server, and is made again.
+    #[must_use]
+    pub fn channel_binding(&self) -> Option<Exporter> {
+        self.binding.get()
     }
 
     /// Sends a request and waits for its typed result.

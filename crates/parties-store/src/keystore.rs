@@ -17,6 +17,18 @@
 //! What this crate stores through the trait is described in
 //! [`crate::secret`]. Entry names are not secret: the name of an identity
 //! key's entry contains its public key.
+//!
+//! # Stored, or held
+//!
+//! A keystore keeps a secret in one of two ways. [`Keystore::put`] stores
+//! it: it is there in the next run. [`Keystore::hold`] keeps it in the
+//! memory of the process and nowhere else: it is gone when the client ends.
+//! The key a hardware key gives is held, never stored, so that the next run
+//! needs the hardware key again
+//! (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md` section
+//! 6.7). Reading does not tell the two apart: [`Keystore::get`] answers
+//! with what is held before it looks at what is stored. [`HeldSecrets`] is
+//! the held half, for every implementation to build on.
 
 use core::fmt;
 use std::collections::BTreeMap;
@@ -77,15 +89,27 @@ pub trait Keystore: Send + Sync {
     /// what the platform reports.
     fn put(&self, entry: &str, secret: &[u8]) -> Result<(), KeystoreError>;
 
-    /// The secret stored under `entry`, or `None` when there is none. The
-    /// copy is wiped when dropped.
+    /// Keeps `secret` under `entry` for as long as the keystore lives, in
+    /// the memory of the process and nowhere else: nothing is written to
+    /// the credential store, to a file or to anything that outlasts the
+    /// client. It replaces what was held under the name; what is stored
+    /// under it stays as it is, behind it.
+    ///
+    /// # Errors
+    ///
+    /// [`KeystoreError::EntryName`], [`KeystoreError::SecretLength`].
+    fn hold(&self, entry: &str, secret: &[u8]) -> Result<(), KeystoreError>;
+
+    /// The secret held under `entry`, or else the one stored under it, or
+    /// `None` when there is neither. The copy is wiped when dropped.
     ///
     /// # Errors
     ///
     /// [`KeystoreError::EntryName`], or what the platform reports.
     fn get(&self, entry: &str) -> Result<Option<Zeroizing<Vec<u8>>>, KeystoreError>;
 
-    /// Removes `entry`. Removing an entry that does not exist succeeds.
+    /// Removes `entry`, held and stored. Removing an entry that does not
+    /// exist succeeds.
     ///
     /// # Errors
     ///
@@ -121,13 +145,86 @@ pub fn check_secret_len(secret: &[u8]) -> Result<(), KeystoreError> {
     }
 }
 
+/// The secrets a keystore holds for this run only ([`Keystore::hold`]): a
+/// map in the memory of the process, wiped when it is dropped.
+///
+/// Every implementation of [`Keystore`] has one and looks into it first.
+/// `Debug` shows the entry names, never a secret.
+#[derive(Default)]
+pub struct HeldSecrets {
+    entries: Mutex<BTreeMap<String, Zeroizing<Vec<u8>>>>,
+}
+
+impl HeldSecrets {
+    /// Nothing held.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Holds `secret` under `entry`, replacing what was held there.
+    ///
+    /// # Errors
+    ///
+    /// [`KeystoreError::EntryName`], [`KeystoreError::SecretLength`].
+    pub fn hold(&self, entry: &str, secret: &[u8]) -> Result<(), KeystoreError> {
+        check_entry_name(entry)?;
+        check_secret_len(secret)?;
+        self.lock()
+            .insert(entry.to_owned(), Zeroizing::new(secret.to_vec()));
+        Ok(())
+    }
+
+    /// The secret held under `entry`.
+    #[must_use]
+    pub fn get(&self, entry: &str) -> Option<Zeroizing<Vec<u8>>> {
+        self.lock().get(entry).cloned()
+    }
+
+    /// Lets go of what is held under `entry`.
+    pub fn remove(&self, entry: &str) {
+        self.lock().remove(entry);
+    }
+
+    /// Lets go of everything, as the end of the client does.
+    pub fn clear(&self) {
+        self.lock().clear();
+    }
+
+    /// The names of what is held, sorted.
+    #[must_use]
+    pub fn names(&self) -> Vec<String> {
+        self.lock().keys().cloned().collect()
+    }
+
+    /// The map. A thread that panicked while holding the lock cannot have
+    /// left the map half changed, so a poisoned lock is still good.
+    fn lock(&self) -> MutexGuard<'_, BTreeMap<String, Zeroizing<Vec<u8>>>> {
+        self.entries.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl fmt::Debug for HeldSecrets {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HeldSecrets")
+            .field("entries", &self.names())
+            .finish()
+    }
+}
+
 /// A keystore that lives in the process and forgets everything when it is
 /// dropped.
+///
+/// It still tells what was stored from what is held: a test asks it which
+/// secrets a real keystore would have kept for the next run
+/// ([`MemoryKeystore::entry_names`]), and plays the end of a run with
+/// [`MemoryKeystore::forget_held`].
 ///
 /// `Debug` shows the entry names, never a secret.
 #[derive(Default)]
 pub struct MemoryKeystore {
     entries: Mutex<BTreeMap<String, Zeroizing<Vec<u8>>>>,
+    held: HeldSecrets,
 }
 
 impl MemoryKeystore {
@@ -137,19 +234,32 @@ impl MemoryKeystore {
         Self::default()
     }
 
-    /// The names of the entries, sorted.
+    /// The names of the stored entries, sorted: what a real keystore
+    /// would still have in the next run.
     #[must_use]
     pub fn entry_names(&self) -> Vec<String> {
         self.lock().keys().cloned().collect()
     }
 
-    /// How many entries there are.
+    /// The names of what is held for this run only, sorted.
+    #[must_use]
+    pub fn held_names(&self) -> Vec<String> {
+        self.held.names()
+    }
+
+    /// Lets go of everything that is held, as the end of the client does.
+    /// What was stored stays.
+    pub fn forget_held(&self) {
+        self.held.clear();
+    }
+
+    /// How many entries are stored.
     #[must_use]
     pub fn len(&self) -> usize {
         self.lock().len()
     }
 
-    /// Whether there is no entry.
+    /// Whether no entry is stored.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.lock().is_empty()
@@ -171,13 +281,21 @@ impl Keystore for MemoryKeystore {
         Ok(())
     }
 
+    fn hold(&self, entry: &str, secret: &[u8]) -> Result<(), KeystoreError> {
+        self.held.hold(entry, secret)
+    }
+
     fn get(&self, entry: &str) -> Result<Option<Zeroizing<Vec<u8>>>, KeystoreError> {
         check_entry_name(entry)?;
+        if let Some(held) = self.held.get(entry) {
+            return Ok(Some(held));
+        }
         Ok(self.lock().get(entry).cloned())
     }
 
     fn remove(&self, entry: &str) -> Result<(), KeystoreError> {
         check_entry_name(entry)?;
+        self.held.remove(entry);
         self.lock().remove(entry);
         Ok(())
     }
@@ -187,6 +305,7 @@ impl fmt::Debug for MemoryKeystore {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("MemoryKeystore")
             .field("entries", &self.entry_names())
+            .field("held", &self.held_names())
             .finish()
     }
 }
@@ -199,9 +318,13 @@ impl fmt::Debug for MemoryKeystore {
 /// | macOS, iOS | Keychain | Not yet: [`OsKeystore::open`] answers [`KeystoreError::Unsupported`] |
 /// | Others | | [`KeystoreError::Unsupported`] |
 ///
+/// What is held ([`Keystore::hold`]) never reaches the credential store: it
+/// lives in this value.
+///
 /// `Debug` shows the service name only.
 pub struct OsKeystore {
     inner: platform::Inner,
+    held: HeldSecrets,
 }
 
 impl OsKeystore {
@@ -218,6 +341,7 @@ impl OsKeystore {
         check_entry_name(service)?;
         Ok(Self {
             inner: platform::Inner::open(service)?,
+            held: HeldSecrets::new(),
         })
     }
 }
@@ -229,13 +353,21 @@ impl Keystore for OsKeystore {
         self.inner.put(entry, secret)
     }
 
+    fn hold(&self, entry: &str, secret: &[u8]) -> Result<(), KeystoreError> {
+        self.held.hold(entry, secret)
+    }
+
     fn get(&self, entry: &str) -> Result<Option<Zeroizing<Vec<u8>>>, KeystoreError> {
         check_entry_name(entry)?;
+        if let Some(held) = self.held.get(entry) {
+            return Ok(Some(held));
+        }
         self.inner.get(entry)
     }
 
     fn remove(&self, entry: &str) -> Result<(), KeystoreError> {
         check_entry_name(entry)?;
+        self.held.remove(entry);
         self.inner.remove(entry)
     }
 }

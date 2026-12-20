@@ -164,6 +164,27 @@
 //!   another identity" (Settings, and beside that step) asks first, ends
 //!   the sessions and removes the key from this device
 //!   (`Store::remove_identity`); the parties stay in the list.
+//! - **A key in a passkey or on a hardware key.** The key of the identity
+//!   is derived from the secret a credential gives for one fixed input
+//!   (the PRF of WebAuthn; `parties_identity::passkey`, document 13,
+//!   sections 6.7 and 7.2). The driver asks the shell's
+//!   [`authenticator::Authenticator`] for it: a new credential costs two
+//!   dialogs of the system, to make it and to read its secret, and one
+//!   that was made and not read is read at the next try instead of made
+//!   again. A passkey's key is then stored in the keystore with its
+//!   recovery phrase, and the passkey is asked once per device. A
+//!   hardware key's key is only held in memory for the run
+//!   (`Keystore::hold`): each start opens "Unlock with your hardware
+//!   key", the user presses "Unlock", the key is asked once, and every
+//!   party signs in with what is held. The system is never asked without
+//!   a press. A second key ("Add a passkey", "Add a hardware key") is
+//!   linked to each connected party with `LinkKey` and the proof the new
+//!   key makes over that connection (`SessionHandle::channel_binding`);
+//!   a party that was away gets it when it connects
+//!   ([`effect::Effect::LinkKeys`]). "Remove" tells every party that
+//!   holds the key first (`UnlinkKey`), and refuses while one of them is
+//!   away. Every failure of the system has its own words
+//!   ([`crate::model::KeyFault`]); a dialog the user closed is a notice.
 //! - **A mention is written with the list of the composer.** A mention is
 //!   what the lists of a message say; in the text the protocol writes its
 //!   place `<@id>` for a member and `<@&id>` for a role
@@ -621,8 +642,9 @@
 //! | `VideoSettings::encoder` while nothing is shared | Empty. While a share runs it names its encoder: "OpenH264, software" | An encoder the engine looks for before one is needed |
 //! | `hotkeys`; `CaptureHotkey`, `CancelHotkeyCapture`, `SetHotkey`, `ResetHotkeys`, `HotkeyClash`, `KeepHotkeyFor` | Kept in the view state only: not read from or written to the client database. A shell that keeps chords sees these commands ([`LiveOptions::observe`]), sends `SetHotkey` with the text of a chord it captured or read, and `HotkeyClash` when another action has the chord. A capture ends in the window when the page or the view changes ([`route::capture_upkeep`]); the shell ends it on a loss of focus and after ten seconds | Nothing in the window: the database keeps chords, the window shows text, and the shell stands between them |
 //! | Push to talk: the key itself | No command of the window carries a key going down or up. The input mode is the engine's; the shell calls [`LiveCore::set_talking`] for the key | Nothing: the key is the shell's |
-//! | `Keys::keys` beyond what the database lists; `AddPasskey`, `AddHardwareKey`, `KeyDialogAccept`, `RemoveKey`, `CreateIdentity` with a passkey or a hardware key, `RestoreIdentity` by anything but the phrase | The dialog that says it cannot be done | Passkeys and hardware keys in the shell |
-//! | `ShowRecoveryPhrase` with an identity behind a passkey or a hardware key | A notice that the phrase cannot be shown | The same |
+//! | A passkey or a hardware key (`CreateIdentity`, `RestoreIdentity`, `AddPasskey`, `AddHardwareKey`) in a core that was given no [`LiveOptions::authenticator`] | The dialog "Passkeys are not available here" (or "Hardware keys are not available here"), with the way around it | An [`authenticator::Authenticator`] from the shell: Windows has one, another system not yet |
+//! | `Keys::always_ask_hardware_key` | The switch is kept and changes nothing: an identity on a hardware key asks for the key at each start whatever it says, and no other identity can be made to | A decision on what the switch is for (document 13, section 6.7) |
+//! | `KeyDialog::Pin` | Never opened: the system asks for the PIN of a security key in its own dialog | Nothing: it is the system's |
 //! | A key that goes missing from the keystore while the client runs | Every connect fails with "Your key could not be read from this device's keystore."; the next start asks for the recovery phrase | A check of the keystore when a connect fails for it |
 //! | The Updates card of the App page | "Updates are not built into this version." beside the version that runs, and no control | An updater |
 //! | `OpenLogsFolder`, `ChooseKeyFile`, `SaveRecoveryPhrase` | Nothing in the window. A shell sees them ([`LiveOptions::observe`]), carries them out and says what came of it ([`LiveCore::notice`]) | Nothing: they are the shell's |
@@ -631,6 +653,7 @@
 //! | `PartyStats::storage_*` without `ManageServer` | Empty | Nothing: only who may ask sees them |
 //! | Dates and times | UTC, unless the shell gave the time zone ([`text::set_local_offset`]) | Nothing |
 
+pub mod authenticator;
 pub mod diagnostics;
 mod driver;
 pub mod effect;
@@ -670,7 +693,6 @@ pub use self::view::ViewState;
 use crate::Command;
 #[cfg(doc)]
 use crate::ShellState;
-use crate::model::{Onboarding, RestoreIdentity};
 use crate::view_model::ShellModel;
 
 /// Which thread gives the view model its state.
@@ -749,6 +771,11 @@ pub struct LiveOptions {
     /// send a command. Without it the stream fills the window, at the
     /// size the window has.
     pub full_screen: Option<FullScreen>,
+    /// The passkeys and the security keys of the system
+    /// ([`authenticator`]). Without it a key cannot be kept in a passkey
+    /// or on a hardware key, and the dialog that is asked for one says
+    /// that this build has no way to.
+    pub authenticator: Option<Arc<dyn authenticator::Authenticator>>,
 }
 
 impl core::fmt::Debug for LiveOptions {
@@ -760,6 +787,7 @@ impl core::fmt::Debug for LiveOptions {
             .field("observe", &self.observe.is_some())
             .field("files", &self.files.is_some())
             .field("full_screen", &self.full_screen.is_some())
+            .field("authenticator", &self.authenticator.is_some())
             .finish()
     }
 }
@@ -842,18 +870,14 @@ impl LiveCore {
         // The identity is on record and its key is not in the keystore:
         // the data was copied from another computer, or the system's
         // credential is gone. Its recovery phrase brings it back.
-        if let Some(identity) = client
+        // A key that is not at hand is brought back before anything else:
+        // by its phrase, its passkey or its hardware key.
+        if let Some(step) = client
             .identity
             .as_ref()
-            .filter(|identity| identity.secret_missing)
+            .and_then(source::IdentityData::locked_step)
         {
-            view.onboarding = Some(Onboarding::Restore(RestoreIdentity::missing(
-                identity
-                    .fingerprint
-                    .as_ref()
-                    .map(text::short_fingerprint)
-                    .unwrap_or_default(),
-            )));
+            view.onboarding = Some(step);
         }
         // The first use of the engine's audio lists the devices; none is
         // opened for it.

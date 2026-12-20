@@ -1,9 +1,11 @@
 //! What the keystore holds for one identity key.
 //!
-//! One entry per software key: the Ed25519 seed and, when the key comes from
-//! a recovery phrase, what is needed to show that phrase again
+//! One entry per key: the Ed25519 seed and, when the key comes from a
+//! recovery phrase, what is needed to show that phrase again
 //! (`docs/rust-rewrite/04-connection-security.md` section 9: "identity key
-//! and recovery entropy"). A key on a hardware key has no entry.
+//! and recovery entropy"). The key of a hardware key has no stored entry:
+//! its seed, without a phrase, is held while the client runs
+//! ([`crate::Keystore::hold`]).
 //!
 //! # The entry
 //!
@@ -152,6 +154,16 @@ impl IdentitySecret {
         entry.push(kind);
         entry.extend_from_slice(self.signing_key.to_seed().as_slice());
         entry.extend_from_slice(recovery);
+        entry
+    }
+
+    /// The content of the entry of the same key without its recovery
+    /// phrase: what is held for the key of a hardware key.
+    pub(crate) fn encode_key_only(&self) -> Zeroizing<Vec<u8>> {
+        let mut entry = Zeroizing::new(Vec::with_capacity(HEADER_LEN));
+        entry.push(FORMAT);
+        entry.push(RECOVERY_NONE);
+        entry.extend_from_slice(self.signing_key.to_seed().as_slice());
         entry
     }
 

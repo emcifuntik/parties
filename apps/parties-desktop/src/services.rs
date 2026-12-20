@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use parties_audio::sounds::Cue;
+use parties_ui::live::authenticator::Authenticator;
 
 use crate::hotkeys::KeySource;
 
@@ -277,6 +278,9 @@ pub struct Services {
     pub time_zone: Arc<dyn TimeZone>,
     /// The main window.
     pub window: Arc<dyn WindowControl>,
+    /// The passkeys and the security keys of the system; `None` on a
+    /// system that has none, where the window says so.
+    pub authenticator: Option<Arc<dyn Authenticator>>,
 }
 
 impl core::fmt::Debug for Services {
@@ -301,6 +305,7 @@ pub mod fake {
     use std::sync::{Mutex, MutexGuard, PoisonError};
 
     use parties_store::settings::{Key, Modifiers};
+    use parties_ui::live::authenticator::FakeAuthenticator;
 
     use super::*;
 
@@ -705,6 +710,9 @@ pub mod fake {
         pub files: Arc<FakeFiles>,
         /// The main window.
         pub window: Arc<FakeWindow>,
+        /// The passkeys and the security keys: credentials in memory,
+        /// and no dialog.
+        pub authenticator: FakeAuthenticator,
     }
 
     impl Fakes {
@@ -729,6 +737,7 @@ pub mod fake {
                 files: self.files.clone(),
                 time_zone: Arc::new(FixedZone(offset_seconds)),
                 window: self.window.clone(),
+                authenticator: Some(Arc::new(self.authenticator.clone())),
             }
         }
     }

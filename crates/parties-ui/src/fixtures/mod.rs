@@ -932,7 +932,7 @@ pub fn glass_key_dialog(pictures: &Pictures, name: &str) -> Option<ShellState> {
         "unlock" => KeyDialog::Waiting(passkey_wait()),
         "intro" => KeyDialog::PasskeyIntro,
         "linked" => KeyDialog::PasskeyLinked(passkey_links()),
-        "problem" => KeyDialog::Problem(KeyProblem::PasskeyUnsupported),
+        "problem" => KeyDialog::Problem(KeyProblem::PASSKEY_UNSUPPORTED),
         "touch" => KeyDialog::Waiting(hardware_key_wait()),
         "pin" => KeyDialog::Pin(KeyPin {
             party: "Night Shift".to_owned(),
@@ -943,7 +943,7 @@ pub fn glass_key_dialog(pictures: &Pictures, name: &str) -> Option<ShellState> {
         "name" => KeyDialog::NameHardwareKey(HardwareKeyName {
             name: "YubiKey 5C NFC".to_owned(),
         }),
-        "no-key" => KeyDialog::Problem(KeyProblem::NoHardwareKey),
+        "no-key" => KeyDialog::Problem(KeyProblem::NO_HARDWARE_KEY),
         _ => return None,
     };
     let mut state = glass_home(pictures);

@@ -15,11 +15,22 @@
 //! |---|---|---|
 //! | [`KeyHome::Device`] | Public key, derivation version, label, times | The seed and the recovery phrase |
 //! | [`KeyHome::Passkey`] | The same, and the passkey's credential id. The public key is the "expected fingerprint" a later unlock is checked against | The seed and the recovery phrase, once the passkey has been unlocked on this device |
-//! | [`KeyHome::HardwareKey`] | Algorithm, public key, credential id, label, times | Nothing: the key never leaves the hardware key |
+//! | [`KeyHome::HardwareKey`] | Public key, credential id, label, times. The public key is what a later unlock is checked against | Nothing stored. The seed is held in the memory of the process ([`Keystore::hold`]) from the moment the hardware key gave it until the client ends, without a phrase |
 //!
 //! The database never holds a seed or a phrase. Operations that need the
 //! secret take the [`Keystore`] as an argument and read or write the entry
 //! named by [`crate::secret::entry_name`].
+//!
+//! # A hardware key
+//!
+//! The key of a hardware key is derived from a secret the hardware key
+//! gives when it is touched (`parties_identity::passkey`, document 13
+//! section 6.7), like the key of a passkey. What differs is that it is
+//! never stored: [`Store::add_key`] and [`Store::restore_secret`] hold it,
+//! so it is gone when the client ends, and [`Store::signing_key`] answers
+//! [`StoreError::KeyLocked`] until the hardware key was asked again in
+//! the new run. It has no recovery phrase on record either: its spare is a
+//! second key.
 //!
 //! # Order of writes
 //!
@@ -101,7 +112,8 @@ pub enum KeyHome {
     /// In a passkey, and in the keystore of this device once the passkey
     /// has been unlocked here.
     Passkey,
-    /// Inside a hardware key; it never leaves.
+    /// With a hardware key, which gives it again at every start; in the
+    /// memory of the process until the client ends, and never stored.
     HardwareKey,
 }
 
@@ -127,8 +139,9 @@ impl KeyHome {
         }
     }
 
-    /// Whether a key with this home has its secret in this device's
-    /// keystore.
+    /// Whether a key with this home has its secret stored in this
+    /// device's keystore, for the next run to find. The key of a hardware
+    /// key is only ever held for one run.
     #[must_use]
     pub const fn has_secret_on_device(self) -> bool {
         matches!(self, Self::Device | Self::Passkey)
@@ -151,8 +164,8 @@ pub struct IdentityKey {
     /// Where the secret half is kept.
     pub home: KeyHome,
     /// The derivation of the key's recovery phrase. `None` for a key
-    /// without a phrase: one on a hardware key, or one imported as a bare
-    /// private key.
+    /// without a phrase on record: one of a hardware key, or one imported
+    /// as a bare private key.
     pub derivation: Option<PhraseVersion>,
     /// The id of the passkey or of the hardware-key credential.
     pub credential_id: Option<Vec<u8>>,
@@ -176,8 +189,8 @@ impl IdentityKey {
         }
     }
 
-    /// The fingerprint of a software key: what the user compares, and what
-    /// the key a passkey gives is checked against
+    /// The fingerprint of an Ed25519 key: what the user compares, and what
+    /// the key a passkey or a hardware key gives is checked against
     /// ([`parties_identity::passkey::unlock`]).
     #[must_use]
     pub fn fingerprint(&self) -> Option<Fingerprint> {
@@ -226,12 +239,12 @@ pub enum NewKey<'a> {
         /// The name the Keys page shows.
         label: &'a str,
     },
-    /// A key that lives on a hardware key.
+    /// A key derived from what a hardware key just gave
+    /// (`parties_identity::passkey`). It is held for this run and never
+    /// stored; a recovery phrase in `secret` is not kept.
     HardwareKey {
-        /// The algorithm of the credential.
-        algorithm: KeyAlgorithm,
-        /// The public key in the encoding of the algorithm.
-        public_key: &'a [u8],
+        /// The key, as the hardware key gave it.
+        secret: &'a IdentitySecret,
         /// The credential id.
         credential_id: &'a [u8],
         /// The name the Keys page shows.
@@ -441,26 +454,63 @@ fn read_key(conn: &Connection, id: KeyId) -> Result<IdentityKey, StoreError> {
     find_key(conn, id)?.ok_or(StoreError::UnknownKey)
 }
 
-/// The public key of a key whose secret is in this device's keystore.
+/// The public key of a key the client signs with itself: one whose secret
+/// the keystore stores or holds. A credential that signs inside its
+/// hardware key (the two WebAuthn algorithms) is none.
 fn software_key(key: &IdentityKey) -> Result<PublicKey, StoreError> {
-    if !key.home.has_secret_on_device() {
+    if key.algorithm != KeyAlgorithm::Ed25519 {
         return Err(StoreError::NoSecretOnDevice);
     }
     key.ed25519().ok_or(BAD_KEY)
 }
 
+/// Where the keystore keeps the secret of a key with a given home.
+#[derive(Clone, Copy)]
+enum Keep {
+    /// For the next run too.
+    Stored,
+    /// For this run only.
+    Held,
+}
+
+impl Keep {
+    const fn of(home: KeyHome) -> Self {
+        if home.has_secret_on_device() {
+            Self::Stored
+        } else {
+            Self::Held
+        }
+    }
+
+    /// Gives the keystore the secret, the way the home asks for.
+    fn keep(
+        self,
+        keystore: &dyn Keystore,
+        public_key: &PublicKey,
+        secret: &IdentitySecret,
+    ) -> Result<(), StoreError> {
+        let entry = entry_name(public_key);
+        match self {
+            Self::Stored => keystore.put(&entry, &secret.encode())?,
+            // Without the phrase: a hardware key has none on record.
+            Self::Held => keystore.hold(&entry, &secret.encode_key_only())?,
+        }
+        Ok(())
+    }
+}
+
 impl Store {
     /// Adds a key to the identity. The first key becomes the primary one.
     ///
-    /// For a software key the secret goes into the keystore first; the
-    /// database gets the public half.
+    /// The secret goes to the keystore first, stored or, for the key of a
+    /// hardware key, held for this run; the database gets the public half.
     ///
     /// # Errors
     ///
-    /// [`StoreError::Text`] and [`StoreError::Value`] for a label, public
-    /// key or credential id that does not fit, [`StoreError::Full`] at
+    /// [`StoreError::Text`] and [`StoreError::Value`] for a label or
+    /// credential id that does not fit, [`StoreError::Full`] at
     /// [`MAX_KEYS`], [`StoreError::KeyExists`], [`StoreError::Keystore`]
-    /// when the secret cannot be stored (the database is then unchanged).
+    /// when the secret cannot be kept (the database is then unchanged).
     pub fn add_key(
         &mut self,
         keystore: &dyn Keystore,
@@ -471,7 +521,7 @@ impl Store {
         let (row, secret) = match new {
             NewKey::Device { secret, label } => {
                 derived_key = secret.public_key();
-                (KeyRow::device(&derived_key, secret, label), Some(secret))
+                (KeyRow::device(&derived_key, secret, label), secret)
             }
             NewKey::Passkey {
                 secret,
@@ -484,44 +534,34 @@ impl Store {
                     credential_id: Some(credential_id),
                     ..KeyRow::device(&derived_key, secret, label)
                 };
-                (row, Some(secret))
+                (row, secret)
             }
             NewKey::HardwareKey {
-                algorithm,
-                public_key,
+                secret,
                 credential_id,
                 label,
             } => {
+                derived_key = secret.public_key();
                 let row = KeyRow {
-                    algorithm,
-                    public_key,
                     home: KeyHome::HardwareKey,
+                    // No phrase is kept for it.
                     derivation: None,
                     credential_id: Some(credential_id),
-                    label,
+                    ..KeyRow::device(&derived_key, secret, label)
                 };
-                (row, None)
+                (row, secret)
             }
         };
 
         let transaction = self.conn.transaction()?;
         check_new_key(&transaction, &row)?;
-        let entry = match secret {
-            Some(secret) => {
-                let entry = entry_name(&secret.public_key());
-                keystore.put(&entry, &secret.encode())?;
-                Some(entry)
-            }
-            None => None,
-        };
+        Keep::of(row.home).keep(keystore, &derived_key, secret)?;
         let inserted = insert_key(&transaction, &row, now)
             .and_then(|id| transaction.commit().map(|()| id).map_err(StoreError::from));
-        if inserted.is_err()
-            && let Some(entry) = &entry
-        {
+        if inserted.is_err() {
             // The row did not make it: take the entry back. If that fails
             // too, the entry stays until the key is added again.
-            let _ = keystore.remove(entry);
+            let _ = keystore.remove(&entry_name(&derived_key));
         }
         inserted
     }
@@ -645,16 +685,16 @@ impl Store {
         if key.primary {
             return Err(StoreError::PrimaryKey);
         }
-        if key.home.has_secret_on_device() {
-            keystore.remove(&entry_name(&software_key(&key)?))?;
+        if let Ok(public_key) = software_key(&key) {
+            keystore.remove(&entry_name(&public_key))?;
         }
         transaction.execute("DELETE FROM identity_keys WHERE id = ?1", [id.0])?;
         transaction.commit()?;
         Ok(())
     }
 
-    /// Removes the identity from this device: every keystore entry, then
-    /// every key record. What remains of the user's identity is the
+    /// Removes the identity from this device: every keystore entry, stored
+    /// or held, then every key record. What remains of the user's identity is the
     /// recovery phrase, the passkey or the hardware key they still have.
     ///
     /// # Errors
@@ -666,10 +706,9 @@ impl Store {
         let public_keys: Vec<Vec<u8>> = {
             // Read without the checks of `keys`: an identity whose records
             // are damaged must still be removable.
-            let mut statement = transaction
-                .prepare("SELECT public_key FROM identity_keys WHERE home IN (?1, ?2)")?;
-            let homes = [KeyHome::Device.number(), KeyHome::Passkey.number()];
-            let rows = statement.query_map(homes, |row| row.get(0))?;
+            let mut statement =
+                transaction.prepare("SELECT public_key FROM identity_keys WHERE algorithm = ?1")?;
+            let rows = statement.query_map([KeyAlgorithm::Ed25519.number()], |row| row.get(0))?;
             rows.collect::<Result<_, _>>()?
         };
         for public_key in &public_keys {
@@ -682,21 +721,28 @@ impl Store {
         Ok(())
     }
 
-    /// Reads the secret of a software key from the keystore and checks that
-    /// it is the secret of the key on record.
+    /// Reads the secret of a key from the keystore and checks that it is
+    /// the secret of the key on record.
     ///
     /// # Errors
     ///
-    /// [`StoreError::NoSecretOnDevice`] for a key on a hardware key,
-    /// [`StoreError::SecretMissing`] when the keystore has no entry,
+    /// [`StoreError::KeyLocked`] for the key of a hardware key that was
+    /// not asked in this run, [`StoreError::SecretMissing`] when the
+    /// keystore has no entry for another key,
+    /// [`StoreError::NoSecretOnDevice`] for a credential that signs inside
+    /// its hardware key,
     /// [`StoreError::Secret`] when the entry is not readable,
     /// [`StoreError::KeyMismatch`] when it holds another key,
     /// [`StoreError::UnknownKey`], [`StoreError::Keystore`].
     pub fn secret(&self, keystore: &dyn Keystore, id: KeyId) -> Result<IdentitySecret, StoreError> {
-        let public_key = software_key(&read_key(&self.conn, id)?)?;
+        let key = read_key(&self.conn, id)?;
+        let public_key = software_key(&key)?;
         let entry = keystore
             .get(&entry_name(&public_key))?
-            .ok_or(StoreError::SecretMissing)?;
+            .ok_or(match Keep::of(key.home) {
+                Keep::Stored => StoreError::SecretMissing,
+                Keep::Held => StoreError::KeyLocked,
+            })?;
         let secret = IdentitySecret::decode(&entry)?;
         if secret.public_key() != public_key {
             return Err(StoreError::KeyMismatch);
@@ -704,7 +750,7 @@ impl Store {
         Ok(secret)
     }
 
-    /// The signing key of a software key: what the client signs in with.
+    /// The signing key of a key: what the client signs in with.
     ///
     /// # Errors
     ///
@@ -717,8 +763,9 @@ impl Store {
         Ok(self.secret(keystore, id)?.into_parts().0)
     }
 
-    /// The recovery phrase of a software key, or `None` when the key has
-    /// none. The caller asks the operating system for user presence before
+    /// The recovery phrase of a key, or `None` when the key has none on
+    /// record: the key of a hardware key never has. The caller asks the
+    /// operating system for user presence before
     /// it shows the phrase
     /// (`docs/rust-rewrite/04-connection-security.md` section 9).
     ///
@@ -733,11 +780,12 @@ impl Store {
         Ok(self.secret(keystore, id)?.into_parts().1)
     }
 
-    /// Puts the secret of a software key back into the keystore: after the
-    /// user typed the recovery phrase again, or unlocked the passkey on a
-    /// device whose keystore no longer has the entry. The record's
-    /// derivation follows the secret, so a key that was imported bare gains
-    /// its phrase this way.
+    /// Gives the secret of a key back to the keystore: after the user typed
+    /// the recovery phrase again, unlocked the passkey on a device whose
+    /// keystore no longer has the entry, or touched the hardware key in a
+    /// new run. The secret of a hardware key is held for the run; any
+    /// other is stored, and its record's derivation follows the secret, so
+    /// a key that was imported bare gains its phrase this way.
     ///
     /// # Errors
     ///
@@ -752,15 +800,19 @@ impl Store {
         secret: &IdentitySecret,
     ) -> Result<(), StoreError> {
         let transaction = self.conn.transaction()?;
-        let public_key = software_key(&read_key(&transaction, id)?)?;
+        let key = read_key(&transaction, id)?;
+        let public_key = software_key(&key)?;
         if secret.public_key() != public_key {
             return Err(StoreError::KeyMismatch);
         }
-        keystore.put(&entry_name(&public_key), &secret.encode())?;
-        transaction.execute(
-            "UPDATE identity_keys SET derivation = ?2 WHERE id = ?1",
-            params![id.0, secret.derivation().map(PhraseVersion::number)],
-        )?;
+        let keep = Keep::of(key.home);
+        keep.keep(keystore, &public_key, secret)?;
+        if matches!(keep, Keep::Stored) {
+            transaction.execute(
+                "UPDATE identity_keys SET derivation = ?2 WHERE id = ?1",
+                params![id.0, secret.derivation().map(PhraseVersion::number)],
+            )?;
+        }
         transaction.commit()?;
         Ok(())
     }

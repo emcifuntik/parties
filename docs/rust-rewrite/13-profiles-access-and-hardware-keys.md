@@ -423,6 +423,59 @@ software key (strongest, needs a spare), or it is required in addition to it.
 No attestation checks (any FIDO2 key is accepted), no enterprise policies,
 and no use of the YubiKey for encrypting data at rest.
 
+### 6.7 As built in the 2.0 client: the key is derived from the security key
+
+Section 6.2 is **not built**. A 2.0 server and the transport refuse the
+WebAuthn algorithms at sign-in, the fingerprint of such a key is not defined,
+and nothing verifies an assertion. So that "On a hardware key" of the first
+run and "Add a hardware key" of the Keys page do what they say today, the
+client uses the security key the way section 7.2 uses a passkey, with one
+difference: what the key gives is never stored.
+
+| Step | What happens |
+|---|---|
+| Enrol | The client asks the system for a new credential on an authenticator **apart from the device** (cross-platform attachment: USB or NFC), discoverable, with user verification required and `hmac-secret` (the PRF) requested, for the relying-party id of 7.2 |
+| Unlock | Once per start of the client, after the user pressed "Unlock": an assertion with the fixed PRF input of 7.2. The security key verifies its user (its PIN, or a fingerprint on the key), is touched, and returns 32 bytes |
+| Derive | Exactly as in 7.2: the same label, the same 16 bytes of entropy, the same Ed25519 key |
+| Use | The key signs `Authenticate` like any software key, for every party and every reconnect of that run. It is **held in the memory of the client and nowhere else** (`Keystore::hold` in `parties-store`): not in the OS keystore, not in the database, not in a file. When the client exits it is gone |
+
+What follows, and where this is less than 6.1 promises:
+
+- **The private key exists outside the security key while the client runs.**
+  A program that can read the client's memory gets it. What a thief of the
+  device, of its disk or of its keystore gets is nothing: without the
+  security key and its PIN there is no key. Section 6.2 would keep the key
+  inside the security key at all times; this does not.
+- **One PIN and one touch per start**, not per sign-in. The system is asked
+  only after the user pressed "Unlock"; a client that starts with the system
+  shows the step and waits.
+- **A server sees an ordinary Ed25519 key.** It does not satisfy a role
+  flagged "requires a hardware key" (6.5), which stays for 6.2.
+- **No recovery phrase.** The entropy could be written as twelve words, but
+  the words would be a copy of the key outside the security key, which is
+  what this home is chosen to avoid. The client neither shows nor keeps one:
+  "Show recovery phrase" says "A key on a hardware key has no recovery
+  phrase. Add a second key as a spare." The spare is a second key of the
+  account (6.4): another security key, a passkey, or a key on a device.
+- **The same security key is the same identity on any device.** "I already
+  have a key", "On a hardware key" asks whichever credential of this
+  relying party the key holds, and the identity is there.
+- **A second key.** "Add a hardware key" on an identity that has a key makes
+  a second key of the account and links it as in 6.4. It is held for the run
+  it was added in; a later run can sign in with it only on a device where it
+  is the key of the identity.
+- **What "apart from the device" includes.** The system decides what it
+  offers for the cross-platform attachment; besides USB and NFC keys that
+  can be a phone. The structures the client is built against cannot narrow
+  it further.
+- **The switch "Always ask for hardware key"** of the Keys page is kept and
+  has no effect: an identity on a hardware key asks at each start whatever
+  it says, and an identity elsewhere has no hardware key to ask.
+
+When 6.2 is built, a key made this way stays what it is, an Ed25519 key of
+the account; a credential that signs inside the security key is another key,
+linked as in 6.4.
+
 ## 7. Identity key kept in a passkey
 
 ### 7.1 What it adds
@@ -438,6 +491,10 @@ keep their identity key in a passkey. That makes three homes for a key:
 | On this device | OS keystore | Only through the recovery phrase or a key file | Nothing |
 | In a passkey | In the passkey provider, and in the OS keystore of each device where it has been unlocked once | By itself, wherever the passkey is synchronised | Nothing; the passkey is asked once per device |
 | On a hardware key | Inside the YubiKey; it never leaves | By carrying the key | A touch |
+
+As built in the 2.0 client, the third row reads differently: the key is
+derived from the hardware key once per start and held in the client's
+memory until it exits (section 6.7).
 
 The purpose is stated by the owner: it is not a security feature, it exists
 so that people do not lose their key. A passkey is the copy of the key that
@@ -517,6 +574,73 @@ documentation and from secondary reports, not from a test.
 - Where the system cannot do it at all, the option is not offered.
 - The association file means the project must own a domain and serve one
   static file from it (question Q9; it is the only "service" this needs).
+
+**Windows, as built** (`apps/parties-desktop`, `os/windows/webauthn.rs` and
+`os/windows/win32/webauthn.rs`; written against `webauthn.h` and compiled,
+**never run against a real authenticator by its author**: the owner's first
+try is the test):
+
+- **The relying-party id is `parties.internal`**, a placeholder until Q9
+  names the domain. Windows takes it from a desktop application without an
+  association. Changing it later orphans every credential made before: the
+  constant is `RELYING_PARTY_ID` in `parties_identity::passkey`, and a change
+  needs the old id tried at unlock.
+- **Nothing is restricted for a passkey.** The attachment is "any", so the
+  system's dialog offers what the system has: Windows Hello, a phone over
+  the cross-device route, a security key, and each password manager that is
+  registered with Windows as a passkey manager and turned on (Windows 11
+  from the security update of November 2025: Settings > Accounts > Passkeys
+  > Advanced options). For a hardware key the attachment is
+  "cross-platform".
+- **A password manager that is not registered with Windows is not offered,
+  and the client cannot offer it.** One that keeps passkeys through its
+  browser extension only works for web pages, not for a desktop application.
+  At the time of writing 1Password and Bitwarden are registered; Enpass is
+  reported to work through its browser extension only (its users' forum, not
+  verified here). A registered manager must also implement the PRF, or the
+  client says "This passkey cannot hold your key".
+- **A new credential costs two dialogs**: one makes it, one reads its
+  secret. The structures of `windows-sys` 0.61 end at version 7 of the
+  interface, which cannot evaluate the PRF while it makes a credential (the
+  field for that came later), and a CTAP 2.1 security key cannot either. A
+  credential that was made and not read (the second dialog closed or timed
+  out) is read at the next try, not made again.
+- **The library is loaded at the first request**, from the system
+  directory, and its functions are found by name: a system without
+  `webauthn.dll` starts the client and says "Passkeys are not available
+  here".
+- **Versions.** `WebAuthNGetApiVersionNumber` decides which version of each
+  options structure is passed (`make_options_version`,
+  `ask_options_version`). The secret is asked through
+  `pHmacSecretSaltValues`, which needs version 4 of the interface; an older
+  system is told "Windows needs an update for this". The input of the PRF is
+  passed as it is and Windows hashes it into the salt
+  (`SHA-256("WebAuthn PRF" || 0x00 || input)`); the vectors of
+  `parties-identity` pin that salt. From version 6 the PRF is also asked when
+  the credential is made (`bEnablePrf`), and a credential that reports it
+  has none is given up without the second dialog.
+- **Discoverable, user verified.** Both are required when the credential is
+  made, and user verification again at each request: `hmac-secret` gives
+  another secret without it. A security key without a PIN is asked by
+  Windows to set one.
+- **The dialog belongs to the client's window** (its handle is passed), and
+  the calls run off the window's thread. "Cancel" in the client ends the
+  request (`WebAuthNCancelCurrentOperation`).
+- **What Windows does not report.** Its own dialog explains a missing key, a
+  wrong PIN and a locked key, and then the call says only that the user
+  closed the dialog. The client says "Cancelled" in that case and nothing
+  more specific. The codes that are told apart: a missing device, no
+  credential of this relying party on what answered, a credential the
+  authenticator already holds, a full key, a key that cannot keep a
+  discoverable credential or verify its user, a timeout (five minutes), and
+  two smart-card codes for a wrong and a locked PIN in case a system
+  reports them. Everything else is shown with its code.
+- **The log** (INFO) has each step: the version of the interface, the
+  attachment and the extensions asked, the versions of the structures, what
+  came back (whether `hmac-secret` and the PRF are on, the transport, the
+  lengths of the id and of the secret), and a failure with its `HRESULT` and
+  the name `WebAuthNGetErrorName` gives it. Never the secret, the id, or
+  anything derived from them.
 
 ### 7.6 What a server sees, and what a passkey does not give
 
