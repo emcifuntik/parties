@@ -137,6 +137,7 @@ how to get from one to the other.
 | 12 | [Decisions](12-decisions.md) | Decision log and the questions that need the owner's answer |
 | 13 | [Members, profiles, join codes, hardware keys, passkeys](13-profiles-access-and-hardware-keys.md) | Presence, profile pictures, renaming, join codes, YubiKey sign-in and keys kept in a passkey |
 | 14 | [Review for conflicting decisions](14-conflicts-review.md) | What was found on 2026-12-16 where two decisions, or a decision and the code, contradict each other; what was decided for each, what waits for the owner, and the state of every fix |
+| 15 | [End-to-end tests of the running client](15-end-to-end-tests.md) | The client driven through MCP as a person drives it: the test build, the runner `apps/parties-e2e`, what every screen is checked for, the rules |
 
 Suggested order: 12 for the open questions, then 01, 02, 10 for the shape of
 the work, then the topic documents as needed.

@@ -66,6 +66,8 @@
 
 pub mod cli;
 pub mod cues;
+#[cfg(feature = "mcp")]
+pub mod driven;
 pub mod facts;
 pub mod hotkeys;
 pub mod instance;

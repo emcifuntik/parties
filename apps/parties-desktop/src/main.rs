@@ -7,6 +7,10 @@
 // with it. A debug build keeps the console, for `--help` and for panics.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+// The MCP endpoint is for tests: a build that ships never has it.
+#[cfg(all(feature = "mcp", not(debug_assertions)))]
+compile_error!("the feature `mcp` is for tests: it does not go into a release build");
+
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
@@ -115,6 +119,7 @@ fn data_dir(options: &Options) -> Result<DataDir, String> {
 fn run(options: Options) -> Result<(), String> {
     cli::allow_keystore(options.keystore, cfg!(debug_assertions))
         .map_err(|error| error.to_string())?;
+    cli::allow_mcp(options.mcp, cfg!(feature = "mcp")).map_err(|error| error.to_string())?;
     let data = data_dir(&options)?;
     data.create()
         .map_err(|error| format!("the data directory could not be made: {error}"))?;
@@ -168,13 +173,22 @@ fn run(options: Options) -> Result<(), String> {
 
     let executable = std::env::current_exe().ok();
     let may_register = policy::may_register(data.is_default(), options.no_autostart_change);
-    let (services, window) = os::system(&SystemOptions {
+    #[cfg_attr(not(feature = "mcp"), expect(unused_mut, reason = "changed for --mcp"))]
+    let (mut services, window) = os::system(&SystemOptions {
         hotkeys: !options.no_hotkeys,
         sounds: options.audio == AudioArg::System,
         notifications: !options.no_notifications,
         may_register,
         executable,
     });
+    // A client a test drives leaves the user's desktop alone: the test
+    // plays the clipboard, the dialogs, the file manager and the
+    // notifications, and the window never comes to the front.
+    #[cfg(feature = "mcp")]
+    let (driven, mcp) = options
+        .mcp
+        .then(|| parties_desktop::driven::install(&mut services))
+        .unzip();
     let setup = Setup {
         data,
 
@@ -237,7 +251,36 @@ fn run(options: Options) -> Result<(), String> {
         })),
         on_start: Some(Box::new({
             let shell = shell.clone();
+            #[cfg(all(feature = "mcp", windows))]
+            let quiet = options.mcp && options.no_activate;
+            // A driven client that was told where to be stays off the
+            // main monitor, whatever is done to its windows.
+            #[cfg(all(feature = "mcp", windows))]
+            let fence = options.position.filter(|_| options.mcp);
+            #[cfg(all(feature = "mcp", windows))]
+            let driven = driven.clone();
             move |host: Host| {
+                // The windows of a driven client that was told not to
+                // take the focus never take it, whatever is done to them.
+                #[cfg(all(feature = "mcp", windows))]
+                if quiet && !os::windows::win32::never_take_focus() {
+                    tracing::warn!("the window may take the focus when it changes its mode");
+                }
+                #[cfg(all(feature = "mcp", windows))]
+                if let (Some(home), Some(driven)) = (fence, &driven)
+                    && os::windows::win32::keep_off_the_main_monitor(home)
+                {
+                    driven.set_fence(Arc::new(|| {
+                        os::windows::win32::fence_counts().map(|counts| {
+                            parties_desktop::driven::Fence {
+                                windows: counts.windows,
+                                showing: counts.showing,
+                                refused: counts.refused,
+                                breaches: counts.breaches,
+                            }
+                        })
+                    }));
+                }
                 window.attach(host.clone());
                 shell.window_started(Arc::new(move || host.wake()));
                 if hidden {
@@ -253,11 +296,27 @@ fn run(options: Options) -> Result<(), String> {
         })),
         on_moved: Some(Box::new({
             let shell = shell.clone();
-            move |x, y| shell.window_moved(x, y)
+            #[cfg(feature = "mcp")]
+            let driven = driven.clone();
+            move |x, y| {
+                #[cfg(feature = "mcp")]
+                if let Some(driven) = &driven {
+                    driven.window_moved(x, y);
+                }
+                shell.window_moved(x, y);
+            }
         })),
         on_resized: Some(Box::new({
             let shell = shell.clone();
-            move |width, height| shell.window_resized(width, height)
+            #[cfg(feature = "mcp")]
+            let driven = driven.clone();
+            move |width, height| {
+                #[cfg(feature = "mcp")]
+                if let Some(driven) = &driven {
+                    driven.window_resized(width, height);
+                }
+                shell.window_resized(width, height);
+            }
         })),
         renderer: match options.renderer {
             RendererArg::Wgpu => Renderer::Wgpu,
@@ -269,6 +328,8 @@ fn run(options: Options) -> Result<(), String> {
         // A stream that is popped out gets a window of its own, which
         // the system keeps above the others.
         pop_out: os::stream_window(),
+        #[cfg(feature = "mcp")]
+        mcp,
     };
     parties_ui::window::run_with(shell.model(), start);
 

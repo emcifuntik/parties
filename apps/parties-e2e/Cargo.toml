@@ -1,0 +1,30 @@
+[package]
+name = "parties-e2e"
+description = "The end-to-end runner of Parties 2.0: it starts a real server and real clients, drives the clients' windows through their MCP endpoints the way a person would, and writes a report with screenshots and contact sheets."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Not a test of `cargo test`: it opens windows and takes minutes. Run it
+# with `cargo run -p parties-e2e` (README.md).
+[[bin]]
+name = "parties-e2e"
+test = true
+
+[dependencies]
+# The tools of a client answer in JSON, and so does this program ask
+# (MIT OR Apache-2.0). The one crate it needs beyond the standard library:
+# the MCP calls are plain HTTP on the loopback interface, written out in
+# `src/mcp.rs`, because the client side of `rmcp` would bring a whole HTTP
+# and TLS stack for it.
+serde_json = { version = "1", default-features = false, features = ["std"] }
+# A join code read as a join link, the way a web page hands one on: the
+# workspace's own crate, without its use of the system's random numbers.
+parties-identity = { path = "../../crates/parties-identity", default-features = false }
+# Typed errors.
+thiserror = { version = "2", default-features = false, features = ["std"] }

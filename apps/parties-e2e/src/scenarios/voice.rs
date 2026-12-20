@@ -1,0 +1,414 @@
+//! A voice room from two clients.
+
+use std::time::Duration;
+
+use crate::client::{Area, Client, NETWORK, Res, State};
+use crate::known;
+use crate::press::{self, truthy};
+use crate::report::Outcome;
+use crate::screen::{self, Screen};
+use crate::world::World;
+
+use super::{calm, members, open_party};
+
+/// The user id of the client's own member.
+pub fn user_of(client: &Client) -> Res<u64> {
+    client
+        .state()?
+        .at("me.user")
+        .as_u64()
+        .ok_or_else(|| format!("[{}] has no user id", client.name).into())
+}
+
+/// The members of the first voice room, as the state lists them.
+fn room_members(state: &State) -> Vec<serde_json::Value> {
+    state.at("voice_rooms")[0]["members"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// What the state says a member of the room does: "Listening", "Muted".
+fn activity_of(state: &State, user: u64) -> String {
+    room_members(state)
+        .iter()
+        .find(|member| member["user"].as_u64() == Some(user))
+        .map(|member| member["activity"].to_string())
+        .unwrap_or_default()
+}
+
+/// Puts the client into the first voice room of the party, unless it is
+/// in a room already, and answers with the room's id.
+///
+/// # Errors
+///
+/// When the room is not joined.
+pub fn join_room(client: &Client) -> Res<u64> {
+    open_party(client)?;
+    let state = client.state()?;
+    let room = state.at("voice_rooms")[0]["id"]
+        .as_u64()
+        .ok_or_else(|| format!("[{}] the party has no voice room", client.name))?;
+    if !truthy(state.at("me.room")) {
+        client.click(&format!("room-{room}"))?;
+        client.wait_state("to be in the voice room", NETWORK, |state| {
+            truthy(state.at("me.room"))
+        })?;
+    }
+    if client.state()?.at("center") != "Room" {
+        client.click(&format!("room-{room}"))?;
+    }
+    client.wait_id("room-header")?;
+    Ok(room)
+}
+
+/// Leaves the voice room when the client is in one.
+///
+/// # Errors
+///
+/// When the room is not left.
+pub fn leave_room(client: &Client) -> Res<()> {
+    calm(client);
+    if truthy(client.state()?.at("me.room")) {
+        client.click("leave-button")?;
+        client.wait_state("to be out of the voice room", NETWORK, |state| {
+            !truthy(state.at("me.room"))
+        })?;
+    }
+    Ok(())
+}
+
+/// Presses a button of the voice block and checks what it sets and what
+/// the other member is told.
+fn toggle(
+    world: &World,
+    actor: &Client,
+    watcher: &Client,
+    button: &str,
+    field: &str,
+    told: &str,
+    what: &str,
+) -> Res<()> {
+    let user = user_of(actor)?;
+    let before = activity_of(&watcher.state()?, user);
+    let pressed = press::press(
+        actor,
+        button,
+        &format!("voice-{button}-{what}"),
+        &Area::Window,
+    )?;
+    let set = pressed.after.at(field) == true;
+    world.report.check(
+        &format!("\"{what}\" sets it for the one who pressed"),
+        set,
+        pressed.effect(),
+    );
+    screen::discard(&pressed.motion);
+    let seen = watcher.wait_state(
+        &format!("the other member to be told: {told}"),
+        NETWORK,
+        |state| activity_of(state, user).contains(told),
+    );
+    world.report.add(
+        &format!("\"{what}\" is shown to the other member"),
+        if seen.is_ok() {
+            Outcome::Pass
+        } else {
+            Outcome::Fail
+        },
+        format!(
+            "the other member saw {before} before and sees {} now",
+            activity_of(&watcher.state()?, user)
+        ),
+        None,
+        &watcher.shot_or_none(&format!("other-sees-{what}")),
+    );
+    // And back.
+    actor.click(button)?;
+    let back = actor.wait_state(&format!("{what} to be off again"), NETWORK, |state| {
+        state.at(field) == false
+    });
+    world
+        .report
+        .check(&format!("\"{what}\" can be taken back"), back.is_ok(), "");
+    watcher
+        .wait_state("the other member to be told it is over", NETWORK, |state| {
+            !activity_of(state, user).contains(told)
+        })
+        .map(|_| ())
+        .or_else(|fault| {
+            world.report.fail(
+                &format!("the end of \"{what}\" is shown to the other member"),
+                fault.to_string(),
+            );
+            Ok(())
+        })
+}
+
+/// Whether the field that renames oneself shows.
+fn renaming(client: &Client) -> Res<bool> {
+    Ok(client.layout()?.has("rename-self-input"))
+}
+
+/// A double click on one's own name renames oneself: in the list of the
+/// room at the left, and on the stage, which says so in words.
+fn rename(world: &World, a: &Client) -> Res<()> {
+    let me = user_of(a)?;
+    for (id, place) in [
+        ("own-room-row".to_owned(), "in the list of the room"),
+        (
+            format!("stage-person-{me}"),
+            "on the stage, which says \"Double-click your name to rename\"",
+        ),
+    ] {
+        if !a.layout()?.has(&id) {
+            world.report.fail(
+                &format!("one's own name is {place}"),
+                format!("there is no #{id}"),
+            );
+            continue;
+        }
+        // On the letters of the name itself, as the hint says.
+        a.reach(&id)?;
+        let layout = a.layout()?;
+        let Some(row) = layout.by_id(&id) else {
+            continue;
+        };
+        let name = layout
+            .descendants(row)
+            .find(|node| {
+                node.text
+                    .as_deref()
+                    .is_some_and(|text| text != "you" && !text.contains("Double-click"))
+            })
+            .unwrap_or(row);
+        let (x, y) = layout.visible_part(name).center();
+        a.double_click_at(x, y)?;
+        let field_came = |client: &Client| {
+            client
+                .wait_layout(
+                    "the field that renames",
+                    Duration::from_millis(1500),
+                    |layout| layout.has("rename-self-input"),
+                )
+                .is_ok()
+        };
+        let mut started = field_came(a);
+        if !started {
+            // Once more as two presses, one right after the other.
+            a.click_at(x, y)?;
+            a.click_at(x, y)?;
+            started = field_came(a);
+        }
+        world.report.add(
+            &format!("a double click on one's own name {place} starts a rename"),
+            if started {
+                Outcome::Pass
+            } else {
+                Outcome::Fail
+            },
+            if started {
+                ""
+            } else {
+                "no field to type a name into came"
+            },
+            None,
+            &a.shot_or_none("rename-self"),
+        );
+        if !started {
+            continue;
+        }
+        // Escape leaves the name as it was.
+        a.type_text(" Q")?;
+        a.escape()?;
+        world.report.check(
+            &format!("Escape ends the rename {place} and keeps the name"),
+            !renaming(a)? && !a.layout()?.text_in("left-panel").contains(" Q"),
+            a.layout()?.text_in("own-room-row"),
+        );
+        if renaming(a)? {
+            a.click_if_there("rename-self-input")?;
+            a.key("a", &["ctrl"])?;
+            a.key("Backspace", &[])?;
+            a.key("Enter", &[])?;
+        }
+    }
+    Ok(())
+}
+
+pub fn voice(world: &mut World) -> Res<()> {
+    let (a, b) = members(world)?;
+    leave_room(&a)?;
+    leave_room(&b)?;
+    open_party(&a)?;
+    let room = a.state()?.at("voice_rooms")[0]["id"]
+        .as_u64()
+        .ok_or("the party has no voice room")?;
+
+    let joined = press::press(
+        &a,
+        &format!("room-{room}"),
+        "join-voice-room",
+        &Area::Window,
+    )?;
+    let in_room = a.wait_state("the owner to be in the room", NETWORK, |state| {
+        truthy(state.at("me.room"))
+    });
+    world.report.check(
+        "a press on a voice room joins it",
+        in_room.is_ok(),
+        joined.effect(),
+    );
+    screen::expect_animated(
+        world,
+        "the change from the chat to the room is animated",
+        &joined.motion,
+        Some(known::OTHER_MOTION),
+    );
+    join_room(&b)?;
+    let a_user = user_of(&a)?;
+    let b_user = user_of(&b)?;
+    for (client, other) in [(&a, b_user), (&b, a_user)] {
+        let seen = client.wait("the other member in the room", NETWORK, |state, layout| {
+            room_members(state).len() == 2 && layout.has(&format!("stage-person-{other}"))
+        });
+        world.report.add(
+            &format!("client {} sees the other member in the room", client.name),
+            if seen.is_ok() {
+                Outcome::Pass
+            } else {
+                Outcome::Fail
+            },
+            format!(
+                "the room lists {} members",
+                room_members(&client.state()?).len()
+            ),
+            None,
+            &client.shot_or_none("room-of-two"),
+        );
+    }
+
+    join_room(&a)?;
+    screen::audit_layouts(
+        world,
+        &a,
+        &Screen {
+            name: "voice room",
+            ..Screen::default()
+        },
+    )?;
+
+    toggle(world, &a, &b, "mic-button", "me.muted", "Muted", "mute")?;
+    toggle(
+        world,
+        &a,
+        &b,
+        "sound-button",
+        "me.deafened",
+        "Deafened",
+        "deafen",
+    )?;
+
+    // The controls of the room's header, and the own line of the block.
+    let in_the_room = |client: &Client| -> Res<()> { join_room(client).map(|_| ()) };
+    for (name, root, skip) in [
+        ("voice room, header", "room-header", &[][..]),
+        (
+            "voice room, voice block",
+            "voice-block",
+            // Pressed above and below.
+            &[
+                "mic-button",
+                "sound-button",
+                "leave-button",
+                "stream-button",
+            ][..],
+        ),
+    ] {
+        join_room(&a)?;
+        screen::audit_controls(
+            world,
+            &a,
+            &Screen {
+                name,
+                root: Some(root),
+                skip,
+                ..Screen::default()
+            },
+            &in_the_room,
+        )?;
+    }
+
+    // The card of the other member: a volume of one's own for them.
+    join_room(&a)?;
+    let member = format!("member-{b_user}");
+    if !a.layout()?.has(&member) {
+        a.click("room-members")?;
+        a.wait_id(&member)?;
+    }
+    let card = press::press(&a, &member, "profile-card-opens", &Area::Window)?;
+    if truthy(card.after.at("profile_card")) {
+        world.report.pass(
+            "a press on a member in the members panel opens their card",
+            card.effect(),
+        );
+        screen::expect_animated(
+            world,
+            "the member's card comes in animated",
+            &card.motion,
+            Some(known::OTHER_MOTION),
+        );
+        let shot = a.shot_or_none("profile-card");
+        let seen: Vec<screen::Seen> = screen::overlay_findings(&card.layout, &Screen::default())
+            .into_iter()
+            .map(|finding| (finding, Vec::new(), shot.first().cloned()))
+            .collect();
+        screen::report_findings(world, "layout of the member's card", &seen, &shot);
+        if card.layout.has("profile-card-mute") {
+            let muted = press::press(&a, "profile-card-mute", "profile-card-mute", &Area::Window)?;
+            world.report.check(
+                "the card mutes the member for oneself",
+                muted.did_something(),
+                muted.effect(),
+            );
+            screen::discard(&muted.motion);
+            a.click("profile-card-mute")?;
+        }
+        a.escape()?;
+        world.report.check(
+            "Escape closes the member's card",
+            !truthy(a.state()?.at("profile_card")),
+            "",
+        );
+    } else {
+        world.report.add(
+            "a press on a member in the members panel opens their card",
+            Outcome::Fail,
+            card.effect(),
+            None,
+            std::slice::from_ref(&card.motion.sheet),
+        );
+    }
+
+    rename(world, &a)?;
+
+    // Leaving.
+    let left = press::press(&b, "leave-button", "leave-voice-room", &Area::Window)?;
+    let out = b.wait_state("the member to be out of the room", NETWORK, |state| {
+        !truthy(state.at("me.room"))
+    });
+    world
+        .report
+        .check("\"Leave\" leaves the room", out.is_ok(), left.effect());
+    screen::discard(&left.motion);
+    let seen = a.wait_state("the owner to be alone in the room", NETWORK, |state| {
+        room_members(state).len() == 1
+    });
+    world.report.check(
+        "the one who stays sees the other leave",
+        seen.is_ok(),
+        format!("the room lists {} members", room_members(&a.state()?).len()),
+    );
+    leave_room(&a)?;
+    Ok(())
+}

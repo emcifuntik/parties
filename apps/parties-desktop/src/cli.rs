@@ -67,6 +67,13 @@ Options:
                           what its renderer holds on the graphics card, and
                           the bytes on the heap in a build with the feature
                           `heap-count`.
+  --mcp                   For tests, in a debug build with the feature
+                          `mcp` only: serve the toolkit's MCP endpoint on
+                          127.0.0.1 behind a token, through which a test
+                          sees and drives the window. The clipboard, the
+                          file dialogs, the file manager and the
+                          notifications of the system are then not used:
+                          the test plays their part.
   -h, --help             Print this text.
   -V, --version           Print the version.
 ";
@@ -157,6 +164,8 @@ pub struct Options {
     pub renderer: RendererArg,
     /// `--log-memory`.
     pub log_memory: bool,
+    /// `--mcp`.
+    pub mcp: bool,
     /// The join link, checked. It holds a join code: it is never printed.
     pub link: Option<String>,
 }
@@ -179,6 +188,7 @@ impl core::fmt::Debug for Options {
             .field("verbose", &self.verbose)
             .field("renderer", &self.renderer)
             .field("log_memory", &self.log_memory)
+            .field("mcp", &self.mcp)
             .field("link", &self.link.as_ref().map(|_| "..."))
             .finish()
     }
@@ -230,6 +240,12 @@ pub enum CliError {
     /// `--keystore file` in a release build.
     #[error("--keystore file is refused by release builds: it keeps the identity key unencrypted")]
     FileKeystoreInRelease,
+    /// `--mcp` in a build without the feature.
+    #[error("--mcp needs a debug build with the feature `mcp`: this build cannot be driven")]
+    McpNotBuilt,
+    /// `--mcp` without `--data-dir`.
+    #[error("--mcp needs --data-dir: a client a test drives does not run on the user's data")]
+    McpNeedsDataDir,
 }
 
 /// Reads the arguments after the program's name.
@@ -333,6 +349,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Invocation, CliEr
             "--autostart" => options.autostart = true,
             "--verbose" => options.verbose = true,
             "--log-memory" => options.log_memory = true,
+            "--mcp" => options.mcp = true,
             link if links::looks_like_link(link) => {
                 if options.link.is_some() {
                     return Err(CliError::TwoLinks);
@@ -347,6 +364,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Invocation, CliEr
     }
     if options.keystore == KeystoreArg::File && options.data_dir.is_none() {
         return Err(CliError::FileKeystoreNeedsDataDir);
+    }
+    if options.mcp && options.data_dir.is_none() {
+        return Err(CliError::McpNeedsDataDir);
     }
     Ok(Invocation::Run(Box::new(options)))
 }
@@ -370,6 +390,20 @@ pub const fn allow_keystore(keystore: KeystoreArg, debug_build: bool) -> Result<
     match keystore {
         KeystoreArg::File if !debug_build => Err(CliError::FileKeystoreInRelease),
         KeystoreArg::Os | KeystoreArg::File => Ok(()),
+    }
+}
+
+/// Whether this build serves MCP: only one built with the feature `mcp`,
+/// which a release build refuses to compile with.
+///
+/// # Errors
+///
+/// [`CliError::McpNotBuilt`].
+pub const fn allow_mcp(asked: bool, built: bool) -> Result<(), CliError> {
+    if asked && !built {
+        Err(CliError::McpNotBuilt)
+    } else {
+        Ok(())
     }
 }
 
@@ -507,6 +541,7 @@ mod tests {
             "--verbose",
             "--log-memory",
             "--renderer",
+            "--mcp",
             "--help",
             "--version",
         ] {
@@ -627,5 +662,20 @@ mod tests {
         );
         assert_eq!(allow_keystore(KeystoreArg::Os, false), Ok(()));
         assert_eq!(allow_keystore(KeystoreArg::Os, true), Ok(()));
+    }
+
+    #[test]
+    fn a_driven_client_has_its_own_data_and_a_build_made_for_it() {
+        assert_eq!(run(&["--mcp"]), Err(CliError::McpNeedsDataDir));
+        assert!(options(&["--data-dir", "trial", "--mcp"]).mcp);
+        assert!(!options(&["--data-dir", "trial"]).mcp);
+        assert_eq!(allow_mcp(true, false), Err(CliError::McpNotBuilt));
+        assert_eq!(allow_mcp(true, true), Ok(()));
+        assert_eq!(allow_mcp(false, false), Ok(()));
+        // The system's link handler cannot ask for it.
+        assert_eq!(
+            run(&["--open-link", &link(), "--mcp"]),
+            Err(CliError::OpenLinkAlone)
+        );
     }
 }

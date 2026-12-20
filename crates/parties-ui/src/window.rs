@@ -391,6 +391,10 @@ pub struct StartOptions {
     /// The platform's part of the window of a popped-out stream. Without
     /// it that window is an ordinary one.
     pub pop_out: Option<PopOutPlatform>,
+    /// Serve lurq's MCP endpoint with the tools of [`crate::mcp`], for a
+    /// test that drives the window. Without it nothing listens.
+    #[cfg(feature = "mcp")]
+    pub mcp: Option<crate::mcp::McpOptions>,
 }
 
 impl core::fmt::Debug for StartOptions {
@@ -531,6 +535,8 @@ pub fn run_with(model: ShellModel, options: StartOptions) {
     let mut app = app();
     let mut tree = tree_with(options.renderer, options.on_gpu_memory);
     let slot = HostSlot::default();
+    #[cfg(feature = "mcp")]
+    let tree_model = model.clone();
     tree.mount_root::<Hosted>(
         &mut app,
         HostedProps {
@@ -542,6 +548,14 @@ pub fn run_with(model: ShellModel, options: StartOptions) {
         },
     );
     let host = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
+    #[cfg(feature = "mcp")]
+    if let Some(mcp) = options.mcp {
+        let window = host.as_ref().map(|host| host.window.clone());
+        let handle = crate::mcp::enable(&mut tree, &tree_model, window, mcp);
+        if handle.port() == 0 {
+            eprintln!("parties: the MCP endpoint could not start");
+        }
+    }
     if let Some(host) = host {
         if options.minimized {
             host.set_minimized(true);

@@ -28,6 +28,15 @@ live = [
     "dep:tokio",
     "dep:image",
 ]
+# The window as a test drives it: lurq's embedded MCP server (screenshots,
+# the element tree, synthetic input, on 127.0.0.1 behind a token) with the
+# tools of the module `mcp` on top: frames recorded into a contact sheet,
+# the state as JSON, the layout audit. Off by default and never in a build
+# that ships: `apps/parties-desktop` refuses it in a release build. The
+# end-to-end runner (`apps/parties-e2e`) is what it is for.
+# `lurq/perf_profile` is the toolkit's recorder of presented frames, which
+# the contact sheet is made from.
+mcp = ["window", "lurq/mcp", "lurq/perf_profile", "dep:serde_json", "dep:image", "dep:tokio"]
 
 [dependencies]
 # The permission sets of roles and channel overrides, and the catalogue
@@ -67,6 +76,9 @@ tokio = { version = "1.44", default-features = false, features = ["macros", "rt"
 # the chat draws (MIT OR Apache-2.0). lurq decodes pictures with the same
 # crate and the same four codecs, so this adds nothing to the build.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"], optional = true }
+# `mcp`: what the tools answer with (MIT OR Apache-2.0). lurq's MCP server
+# brings the crate already.
+serde_json = { version = "1", default-features = false, features = ["std"], optional = true }
 
 [dev-dependencies]
 # The example saves frames (`--capture`), prints frame timings (`--profile`)

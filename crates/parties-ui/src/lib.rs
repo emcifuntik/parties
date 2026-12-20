@@ -29,6 +29,8 @@ pub mod components;
 pub mod fixtures;
 #[cfg(feature = "live")]
 pub mod live;
+#[cfg(feature = "mcp")]
+pub mod mcp;
 pub mod model;
 pub mod theme;
 pub mod view_model;

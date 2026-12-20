@@ -48,6 +48,11 @@ av1-asm = ["parties-encdec/software-av1-asm"]
 # Counts the bytes on the heap, for `--log-memory`: a build to measure
 # with, not one to ship (every allocation pays an atomic add).
 heap-count = ["dep:cap"]
+# The window serves lurq's embedded MCP server when started with `--mcp`:
+# a test drives the running client through it (`apps/parties-e2e`). Never
+# in a build that ships: a release build with this feature does not
+# compile (`src/main.rs`).
+mcp = ["parties-ui/mcp", "dep:serde_json"]
 
 [dependencies]
 # Named here only to turn on its assembly (see `av1-asm` above): the
@@ -98,6 +103,9 @@ rfd = { version = "0.15", default-features = false }
 # The tray icon and its menu (MIT OR Apache-2.0), as the same section names
 # them. `muda`, the menu crate, comes re-exported by it.
 tray-icon = { version = "0.21", default-features = false }
+# `mcp`: what the tools of a driven client answer with (MIT OR
+# Apache-2.0). The toolkit's MCP server brings the crate already.
+serde_json = { version = "1", default-features = false, features = ["std"], optional = true }
 # `heap-count`: the system allocator with a count of the bytes it holds
 # (MIT OR Apache-2.0), so that the counting needs no `unsafe` here.
 cap = { version = "0.1", optional = true }
