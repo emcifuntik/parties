@@ -268,17 +268,43 @@ fn with_images_off_an_image_is_a_file_card_that_offers_to_show_it() {
 #[test]
 fn the_switch_of_the_images_stands_on_the_appearance_page() {
     let mut shell = Harness::settings(SettingsPage::Appearance);
-    // A card of its own, "Chat", under the glass: one setting of two
-    // lines, like the one above it.
-    let (glass, chat) = (
+    // A card of its own, "Chat", beside "Glass" and "Motion" under the
+    // lights: three of one size, with the gap of the cards between them,
+    // from the left edge of the page's cards to their right edge.
+    let (lights, glass, motion, chat) = (
+        shell.bounds("settings-lights"),
         shell.bounds("settings-glass"),
+        shell.bounds("settings-motion"),
         shell.bounds("settings-chat"),
     );
-    assert_eq!((chat.0, chat.2, chat.3), (glass.0, glass.2, glass.3));
-    assert!(close(chat.1, glass.1 + glass.3 + 12.0));
+    assert!(close(glass.1, lights.1 + lights.3 + 12.0));
+    assert_eq!((glass.1, glass.3), (motion.1, motion.3));
+    assert_eq!((glass.1, glass.3), (chat.1, chat.3));
+    assert!(close(glass.2, motion.2) && close(motion.2, chat.2));
+    assert_eq!(glass.0, lights.0);
+    assert!(close(motion.0, glass.0 + glass.2 + 12.0));
+    assert!(close(chat.0, motion.0 + motion.2 + 12.0));
+    assert!(close(chat.0 + chat.2, lights.0 + lights.2));
     // The page still fits the window of the design: nothing scrolls.
     let page = shell.bounds("settings-page");
     assert!(page.1 + page.3 <= common::HEIGHT as f32, "{page:?}");
+
+    // In a window too narrow for the three side by side they stand under
+    // each other, each as wide as the page's cards.
+    let mut narrow = Harness::settings(SettingsPage::Appearance);
+    narrow.tree.resize(1100, common::HEIGHT);
+    narrow.pass();
+    let (wide, one, two, three) = (
+        narrow.bounds("settings-lights"),
+        narrow.bounds("settings-glass"),
+        narrow.bounds("settings-motion"),
+        narrow.bounds("settings-chat"),
+    );
+    assert_eq!((one.0, one.2), (wide.0, wide.2));
+    assert_eq!((two.0, two.2, two.3), (one.0, one.2, one.3));
+    assert_eq!((three.0, three.2, three.3), (one.0, one.2, one.3));
+    assert!(close(two.1, one.1 + one.3 + 12.0));
+    assert!(close(three.1, two.1 + two.3 + 12.0));
 
     // On unless the user turned it off; a press on the row turns it.
     let row = "settings-show-chat-images";
@@ -292,6 +318,6 @@ fn the_switch_of_the_images_stands_on_the_appearance_page() {
     shell.click(row);
     assert!(shell.model.snapshot().show_chat_images);
     assert!(shell.has_class(row, "on"));
-    // The switch above it is its own.
+    // The switch of the glass is its own.
     assert!(shell.model.snapshot().backdrop_blur);
 }

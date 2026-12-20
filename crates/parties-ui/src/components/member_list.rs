@@ -18,7 +18,7 @@ use crate::{
     commands::Command,
     model::{Member, MemberGroup, Presence, name_matches},
     theme::{
-        TextRole, Tokens,
+        Animated, TextRole, Tokens,
         metrics::PANEL_PADDING,
         tokens::RADIUS_CONTROL,
         typography::{text, text_input},
@@ -163,7 +163,8 @@ fn member_row(tokens: &Tokens, model: &ShellModel, member: &Member, open: bool) 
         .align_items(Alignment::Center)
         .rounded(RADIUS_CONTROL)
         .cursor(CursorIcon::Pointer)
-        .hovered(move |style| style.background(hover))
+        .pressable()
+        .hover_fill(hover)
         .on_click(model.command(Command::ToggleProfileCard(member.user)))
         .child(avatar(tokens, &member.avatar, look))
         .child(
@@ -193,7 +194,8 @@ fn show_more(tokens: &Tokens, hidden: u32) -> Row {
         .align_items(Alignment::Center)
         .rounded(RADIUS_CONTROL)
         .cursor(CursorIcon::Pointer)
-        .hovered(move |style| style.background(hover))
+        .pressable()
+        .hover_fill(hover)
         .child(text(
             TextRole::Control,
             tokens.text_secondary,

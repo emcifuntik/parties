@@ -24,7 +24,7 @@ use crate::{
     commands::Command,
     model::{HotkeyAction, HotkeyClash, Hotkeys, Shortcut},
     theme::{
-        Surface, TextRole, Tokens,
+        Animated, Surface, TextRole, Tokens,
         tokens::{RADIUS_CHIP, RADIUS_CONTROL},
         typography::text,
     },
@@ -107,7 +107,8 @@ fn shortcut_field(
         .padding_horizontal(12.0)
         .spacing(8.0)
         .align_items(Alignment::Center)
-        .cursor(CursorIcon::Pointer);
+        .cursor(CursorIcon::Pointer)
+        .pressable();
     if capturing {
         return surfaced!(
             field.on_click(model.command(Command::CancelHotkeyCapture)),
@@ -125,7 +126,7 @@ fn shortcut_field(
     let field = surfaced!(
         field
             .on_click(model.command(Command::CaptureHotkey(shortcut.action)))
-            .hovered(move |style| style.background(hover)),
+            .hover_tint(hover),
         tokens.field
     );
     match &shortcut.keys {
@@ -189,7 +190,8 @@ fn unset_button(tokens: &Tokens, model: &ShellModel, shortcut: &Shortcut, captur
         .id(format!("hotkey-{}-unset", shortcut.action.slug()))
         .rounded(RADIUS_CHIP)
         .cursor(CursorIcon::Pointer)
-        .hovered(move |style| style.background(hover))
+        .pressable()
+        .hover_fill(hover)
         .on_click(model.command(Command::SetHotkey(shortcut.action, None)))
         .child(icon(Icon::Close, 12.0, tokens.text_muted))
 }
@@ -227,7 +229,8 @@ fn conflict_notice(tokens: &Tokens, model: &ShellModel, action: HotkeyAction, ke
                 .padding_horizontal(10.0)
                 .align_items(Alignment::Center)
                 .cursor(CursorIcon::Pointer)
-                .hovered(move |style| style.background(hover))
+                .pressable()
+                .hover_tint(hover)
                 .on_click(model.command(Command::CaptureHotkey(action))),
             Surface {
                 radius: RADIUS_CHIP,
@@ -250,7 +253,8 @@ fn clash_question(tokens: &Tokens, model: &ShellModel, clash: &HotkeyClash) -> R
                 .padding_horizontal(10.0)
                 .align_items(Alignment::Center)
                 .cursor(CursorIcon::Pointer)
-                .hovered(move |style| style.background(hover))
+                .pressable()
+                .hover_tint(hover)
                 .on_click(model.command(Command::KeepHotkeyFor(action))),
             Surface {
                 radius: RADIUS_CHIP,

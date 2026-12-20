@@ -13,8 +13,8 @@
 use lurq::{
     app::{component::Component, ctx::Ctx},
     components::{Column, Rect, Row, ScrollVertical, Spacer, Stack},
-    layout::{Alignment, layout_kind::Justify},
-    node::{CursorIcon, Element, Gradient, padding::Padding},
+    layout::Alignment,
+    node::{CursorIcon, Element, Gradient, padding::Padding, transform::Transform2D},
 };
 
 use super::{
@@ -26,17 +26,18 @@ use super::{
     settings_video::video_cards,
     settings_voice::voice_cards,
     surface::{FILL, glass, scrollbar, surfaced},
-    tokens,
+    swapped, tokens,
     voice_block::VoiceBlock,
 };
 use crate::{
     commands::Command,
     model::{SettingsGroup, SettingsPage},
     theme::{
-        LightId, Surface, TextRole, Tokens,
+        Animated, Enter, LightId, Surface, TextRole, Tokens,
         metrics::{PANEL_GAP, PANEL_PADDING, SIDE_PANEL_WIDTH},
-        tokens::{RADIUS_BLOCK, RADIUS_CONTROL},
-        typography::text,
+        motion,
+        tokens::RADIUS_BLOCK,
+        typography::{paragraph, text},
     },
     view_model::ShellModel,
 };
@@ -61,8 +62,24 @@ const LIGHT_PREVIEW_HEIGHT: f32 = 102.0;
 const LIGHT_GRID_GAP: (f32, f32) = (16.0, 20.0);
 /// Lights in one row of the grid.
 const LIGHTS_PER_ROW: usize = 4;
-/// Size of a switch.
+/// Size of a switch, the space around its knob, the knob, and how far the
+/// knob goes from one end to the other.
 const SWITCH: (f32, f32) = (36.0, 20.0);
+const SWITCH_INSET: f32 = 2.0;
+const SWITCH_KNOB: f32 = SWITCH.1 - SWITCH_INSET * 2.0;
+const SWITCH_TRAVEL: f32 = SWITCH.0 - SWITCH_INSET * 2.0 - SWITCH_KNOB;
+/// A card that is one switch: the name of the setting, what it does on
+/// one line, and the gap between the two.
+const SWITCH_ROW: f32 = 37.0;
+/// The lines what it does may take where such cards stand side by side,
+/// and the height of such a card's body: two lines more.
+const SWITCH_ROW_LINES: u32 = 3;
+const SWITCH_ROW_WRAPPED: f32 = SWITCH_ROW + 2.0 * 17.0;
+/// Between the words of such a card and its switch.
+const SWITCH_ROW_GAP: f32 = 16.0;
+/// The width of the window from which such cards stand side by side:
+/// below it, what a card says would need a fourth line.
+const BESIDE_FROM: f32 = 1280.0;
 
 pub(crate) struct Settings;
 
@@ -107,10 +124,28 @@ impl Component for Settings {
                 }
             }
             SettingsPage::Appearance => {
-                content = content
-                    .child(lights_card(&tokens, &model))
-                    .child(glass_card(&tokens, &model))
-                    .child(chat_card(&tokens, &model));
+                // The three switches stand side by side where the window
+                // has the width for it, so that the page does not scroll
+                // at the size the design is drawn at; in a narrow window
+                // they stand under each other.
+                let beside = ctx.window().logical_width() >= BESIDE_FROM;
+                let cards = [
+                    glass_card(&tokens, &model, beside),
+                    motion_card(&tokens, &model, beside),
+                    chat_card(&tokens, &model, beside),
+                ];
+                content = content.child(lights_card(&tokens, &model));
+                if beside {
+                    let mut row = Row::new().width(FILL).spacing(PANEL_GAP).overflow_visible();
+                    for card in cards {
+                        row = row.child(Column::new().flex(1.0).overflow_visible().child(card));
+                    }
+                    content = content.child(row);
+                } else {
+                    for card in cards {
+                        content = content.child(card);
+                    }
+                }
             }
             SettingsPage::AppAndNotifications => {
                 content = content.child(app_cards(&tokens, &model));
@@ -153,11 +188,17 @@ impl Component for Settings {
                     .padding_bottom(PANEL_GAP)
                     .child(navigation),
             )
+            // A page comes in over the one before it, which fades out.
             .child(
-                ScrollVertical::new(content)
-                    .scrollbar(scrollbar(&tokens))
-                    .flex(1.0)
-                    .height(FILL),
+                Stack::new().flex(1.0).height(FILL).child(swapped(
+                    tokens.motion,
+                    page.slug(),
+                    Enter::Page,
+                    ScrollVertical::new(content)
+                        .scrollbar(scrollbar(&tokens))
+                        .width(FILL)
+                        .height(FILL),
+                )),
             )
     }
 }
@@ -244,16 +285,12 @@ fn nav_row(tokens: &Tokens, model: &ShellModel, page: SettingsPage, current: boo
         .spacing(10.0)
         .align_items(Alignment::Center)
         .cursor(CursorIcon::Pointer)
+        .pressable()
         .on_click(model.command(Command::ShowSettingsPage(page)))
         .child(icon(page_icon(page), 16.0, icon_color))
         .child(text(TextRole::Label, label_color, page.label()));
-    if current {
-        surfaced!(row, tokens.row_selected).class("current")
-    } else {
-        let hover = tokens.row_hover.fill;
-        row.rounded(RADIUS_CONTROL)
-            .hovered(move |style| style.background(hover))
-    }
+    let row = row.selectable(current, tokens.row_selected, tokens.row_hover.fill);
+    if current { row.class("current") } else { row }
 }
 
 /// The title of a page and the line under it, on the backdrop.
@@ -320,23 +357,31 @@ pub(crate) fn card(
 }
 
 /// A switch. It shows `on`; the row around it carries the click.
+///
+/// The knob slides from one end to the other and the track blends between
+/// its two colours. The knob is laid out at the left end either way and
+/// moved by a transform, which is what can slide: where a row puts its
+/// child cannot.
 pub(crate) fn switch(tokens: &Tokens, on: bool) -> Row {
-    let (track, knob, justify) = if on {
-        (tokens.accent, tokens.on_accent, Justify::End)
+    let (track, knob, shift) = if on {
+        (tokens.accent, tokens.on_accent, SWITCH_TRAVEL)
     } else {
-        (tokens.switch_track, tokens.switch_knob, Justify::Start)
+        (tokens.switch_track, tokens.switch_knob, 0.0)
     };
     Row::new()
         .size(SWITCH.0, SWITCH.1)
-        .padding(2.0)
+        .padding(SWITCH_INSET)
         .align_items(Alignment::Center)
-        .justify(justify)
         .rounded(SWITCH.1 / 2.0)
         .background(track)
+        .transition(motion::state_fill())
         .child(
-            Rect::new(SWITCH.1 - 4.0, SWITCH.1 - 4.0)
-                .rounded((SWITCH.1 - 4.0) / 2.0)
-                .background(knob),
+            Rect::new(SWITCH_KNOB, SWITCH_KNOB)
+                .rounded(SWITCH_KNOB / 2.0)
+                .background(knob)
+                .transform(Transform2D::translate(shift, 0.0))
+                .transition(tokens.motion.slide())
+                .transition(motion::state_fill()),
         )
 }
 
@@ -402,6 +447,7 @@ fn light_tile(tokens: &Tokens, model: &ShellModel, light: LightId, current: bool
             // The name's line takes the rest of the tile, down to its edge.
             .padding_custom(Padding::new().top(8.0).right(8.0).left(8.0))
             .cursor(CursorIcon::Pointer)
+            .pressable()
             .on_click(model.command(Command::SetLight(light))),
         surface
     )
@@ -481,54 +527,120 @@ fn light_preview(colors: &Tokens) -> Stack {
 }
 
 /// "Glass": solid panels in place of blurred glass.
-fn glass_card(tokens: &Tokens, model: &ShellModel) -> Stack {
+fn glass_card(tokens: &Tokens, model: &ShellModel, beside: bool) -> Stack {
     let reduced = !model.backdrop_blur();
+    let (row, height) = switch_row(
+        tokens,
+        "settings-reduce-transparency",
+        (
+            "Reduce transparency",
+            "Solid panels instead of blurred glass. Easier to read and lighter on the graphics card.",
+        ),
+        reduced,
+        beside,
+    );
+    card(
+        tokens,
+        "settings-glass",
+        "Glass",
+        None,
+        None,
+        height,
+        // The command names what the glass does; the switch names its
+        // opposite.
+        row.on_click(model.command(Command::SetBackdropBlur(reduced))),
+    )
+}
+
+/// The body of a card that is one switch: what it is called, what it
+/// does, and the switch; a press anywhere on it turns it. In a card that
+/// stands `beside` others what it does wraps.
+fn switch_row(
+    tokens: &Tokens,
+    id: &'static str,
+    (label, detail): (&str, &str),
+    on: bool,
+    beside: bool,
+) -> (Row, f32) {
+    let detail: Element = if beside {
+        paragraph(TextRole::Detail, tokens.text_muted, detail)
+            .max_lines(SWITCH_ROW_LINES)
+            .width(FILL)
+            .into()
+    } else {
+        text(TextRole::Detail, tokens.text_muted, detail).into()
+    };
     let row = Row::new()
-        .id("settings-reduce-transparency")
+        .id(id)
         .width(FILL)
         .align_items(Alignment::Center)
+        .spacing(SWITCH_ROW_GAP)
         .cursor(CursorIcon::Pointer)
-        // The command names what the glass does; the switch names its opposite.
-        .on_click(model.command(Command::SetBackdropBlur(reduced)))
+        .pressable()
         .child(
             Column::new()
                 .flex(1.0)
                 .spacing(3.0)
-                .child(text(TextRole::Label, tokens.text, "Reduce transparency"))
-                .child(text(
-                    TextRole::Detail,
-                    tokens.text_muted,
-                    "Solid panels instead of blurred glass. Easier to read and lighter on the graphics card.",
-                )),
+                .child(text(TextRole::Label, tokens.text, label))
+                .child(detail),
         )
-        .child(switch(tokens, reduced));
-    let row = if reduced { row.class("on") } else { row };
-    // Two lines of text and the gap between them.
-    card(tokens, "settings-glass", "Glass", None, None, 37.0, row)
+        .child(switch(tokens, on));
+    let row = if on { row.class("on") } else { row };
+    (
+        row,
+        if beside {
+            SWITCH_ROW_WRAPPED
+        } else {
+            SWITCH_ROW
+        },
+    )
+}
+
+/// "Motion": whether the interface moves as designed or as little as it
+/// can. The system's own setting asks for the same without this switch.
+fn motion_card(tokens: &Tokens, model: &ShellModel, beside: bool) -> Stack {
+    let reduced = model.reduce_motion();
+    let (row, height) = switch_row(
+        tokens,
+        "settings-reduce-motion",
+        (
+            "Reduce motion",
+            "Things fade instead of sliding and growing. On whenever your system asks for it.",
+        ),
+        reduced,
+        beside,
+    );
+    card(
+        tokens,
+        "settings-motion",
+        "Motion",
+        None,
+        None,
+        height,
+        row.on_click(model.command(Command::SetReduceMotion(!reduced))),
+    )
 }
 
 /// "Chat": whether the images of a chat show by themselves.
-fn chat_card(tokens: &Tokens, model: &ShellModel) -> Stack {
+fn chat_card(tokens: &Tokens, model: &ShellModel, beside: bool) -> Stack {
     let shown = model.show_chat_images();
-    let row = Row::new()
-        .id("settings-show-chat-images")
-        .width(FILL)
-        .align_items(Alignment::Center)
-        .cursor(CursorIcon::Pointer)
-        .on_click(model.command(Command::SetShowChatImages(!shown)))
-        .child(
-            Column::new()
-                .flex(1.0)
-                .spacing(3.0)
-                .child(text(TextRole::Label, tokens.text, "Show images in chat"))
-                .child(text(
-                    TextRole::Detail,
-                    tokens.text_muted,
-                    "Pictures load and show by themselves. Off, an image stays a file until you ask to see it.",
-                )),
-        )
-        .child(switch(tokens, shown));
-    let row = if shown { row.class("on") } else { row };
-    // Two lines of text and the gap between them.
-    card(tokens, "settings-chat", "Chat", None, None, 37.0, row)
+    let (row, height) = switch_row(
+        tokens,
+        "settings-show-chat-images",
+        (
+            "Show images in chat",
+            "Pictures load and show by themselves. Off, an image stays a file until you ask to see it.",
+        ),
+        shown,
+        beside,
+    );
+    card(
+        tokens,
+        "settings-chat",
+        "Chat",
+        None,
+        None,
+        height,
+        row.on_click(model.command(Command::SetShowChatImages(!shown))),
+    )
 }

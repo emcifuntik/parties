@@ -110,6 +110,9 @@ pub const BACKDROP_BLUR: bool = true;
 /// The images of a chat are fetched and shown without being asked for.
 pub const SHOW_CHAT_IMAGES: bool = true;
 
+/// The interface moves as designed, unless the system asks for less.
+pub const REDUCE_MOTION: bool = false;
+
 // --- Storage ---
 
 /// 256 MiB of pictures on disk: some hundred photographs or a thousand

@@ -127,6 +127,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
         light: LightId::Night,
         backdrop_blur: true,
         show_chat_images: true,
+        reduce_motion: false,
         switcher: Switcher {
             view: View::Party(NIGHT_SHIFT),
             parties: vec![

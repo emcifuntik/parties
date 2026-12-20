@@ -20,6 +20,10 @@ use crate::theme::{Glass, Tokens};
 /// Applies a flat [`Surface`](crate::theme::Surface) (fill, 1 px inside
 /// border, radius) to any container builder. A macro because lurq's builders
 /// share their methods by name, not through a trait.
+///
+/// The fill and the border blend when a render gives the element another
+/// surface (a card that becomes the chosen one, a button that is lit), and
+/// when the pointer comes over it.
 macro_rules! surfaced {
     ($node:expr, $surface:expr) => {{
         let surface: $crate::theme::Surface = $surface;
@@ -27,6 +31,8 @@ macro_rules! surfaced {
             .background(surface.fill)
             .border_inside(1.0, surface.border)
             .rounded(surface.radius)
+            .transition($crate::theme::motion::fill())
+            .transition($crate::theme::motion::stroke())
     }};
 }
 pub(crate) use surfaced;
@@ -58,6 +64,27 @@ pub(crate) fn glass(glass: &Glass, content: impl Into<Element>) -> Stack {
         ))
         .child(content)
         .child(glass_border(glass))
+}
+
+/// A glass surface that is as wide as `content` makes it: a list whose
+/// longest row decides. The caller gives the height, as for [`glass`].
+/// The border is laid over the stack once the stack has its size; a
+/// border that is a child in the flow would ask for the whole width there
+/// is, and get it.
+pub(crate) fn glass_fitted(glass: &Glass, content: impl Into<Element>) -> Stack {
+    let shadow = glass.shadow;
+    Stack::new()
+        .rounded(glass.radius)
+        .backdrop_blur(glass.backdrop_blur)
+        .background_gradient(vertical(glass.fill_top, glass.fill_bottom))
+        .box_shadow(BoxShadow::new(
+            0.0,
+            shadow.offset_y,
+            shadow.blur,
+            shadow.color,
+        ))
+        .child(content)
+        .child(glass_border(glass).absolute(0.0, 0.0, FILL, FILL))
 }
 
 /// The fading border of a glass surface, as an overlay that takes no input.

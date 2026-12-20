@@ -28,7 +28,7 @@ use super::{
 use crate::{
     commands::Command,
     model::{InputMode, ListField, VoiceSettings},
-    theme::{Surface, TextRole, Tokens, tokens::RADIUS_CONTROL, typography::text},
+    theme::{Animated, Surface, TextRole, Tokens, tokens::RADIUS_CONTROL, typography::text},
     view_model::ShellModel,
 };
 
@@ -75,7 +75,8 @@ pub(crate) fn icon_text_button(tokens: &Tokens, glyph: Icon, label: &str) -> Row
             .spacing(7.0)
             .align_items(Alignment::Center)
             .cursor(CursorIcon::Pointer)
-            .hovered(move |style| style.background(hover)),
+            .pressable()
+            .hover_tint(hover),
         tokens.control
     )
     .child(icon(glyph, 13.0, tokens.text))
@@ -208,23 +209,30 @@ fn meter(tokens: &Tokens, voice: &VoiceSettings) -> Row {
     row
 }
 
-/// The mark of a choice among a few: a ring, filled when it is the one taken.
+/// The mark of a choice among a few: a ring, filled when it is the one
+/// taken. One element in both states: the ring blends and the dot fades.
 pub(crate) fn radio_mark(tokens: &Tokens, current: bool) -> Element {
-    if current {
-        Row::new()
-            .size(16.0, 16.0)
-            .align_items(Alignment::Center)
-            .justify(Justify::Center)
-            .rounded(8.0)
-            .border_inside(2.0, tokens.accent)
-            .child(Rect::new(8.0, 8.0).rounded(4.0).background(tokens.accent))
-            .into()
+    let (ring, shown) = if current {
+        (tokens.accent, 1.0)
     } else {
-        Rect::new(16.0, 16.0)
-            .rounded(8.0)
-            .border_inside(1.5, tokens.text_muted)
-            .into()
-    }
+        (tokens.text_muted, 0.0)
+    };
+    Row::new()
+        .size(16.0, 16.0)
+        .align_items(Alignment::Center)
+        .justify(Justify::Center)
+        .rounded(8.0)
+        .border_inside(if current { 2.0 } else { 1.5 }, ring)
+        .follows_state()
+        .child(
+            Row::new()
+                .size(8.0, 8.0)
+                .rounded(4.0)
+                .background(tokens.accent)
+                .opacity(shown)
+                .follows_state(),
+        )
+        .into()
 }
 
 /// One way of opening the microphone, as a card with a radio mark.
@@ -250,6 +258,7 @@ fn mode_card(tokens: &Tokens, model: &ShellModel, mode: InputMode, current: bool
             .padding(16.0)
             .spacing(10.0)
             .cursor(CursorIcon::Pointer)
+            .pressable()
             .on_click(model.command(Command::SetInputMode(mode))),
         surface
     )
@@ -278,6 +287,7 @@ pub(crate) fn switch_row(
         .height(SWITCH_ROW)
         .align_items(Alignment::Center)
         .cursor(CursorIcon::Pointer)
+        .pressable()
         .on_click(model.command(command))
         .child(
             Column::new()

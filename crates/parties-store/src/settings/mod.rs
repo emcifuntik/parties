@@ -503,6 +503,10 @@ pub struct AppearanceSettings {
     /// their messages are. Off, an image is a file like any other until
     /// the user asks to see it.
     pub show_chat_images: bool,
+    /// Whether the interface moves less ("Reduce motion"): what would
+    /// slide or grow fades or is there at once. The system's own setting
+    /// asks for the same without this.
+    pub reduce_motion: bool,
 }
 
 impl Default for AppearanceSettings {
@@ -511,6 +515,7 @@ impl Default for AppearanceSettings {
             light: defaults::LIGHT,
             backdrop_blur: defaults::BACKDROP_BLUR,
             show_chat_images: defaults::SHOW_CHAT_IMAGES,
+            reduce_motion: defaults::REDUCE_MOTION,
         }
     }
 }
@@ -522,6 +527,7 @@ impl Group for AppearanceSettings {
         access.choice("light", &mut self.light);
         access.bool("backdrop_blur", &mut self.backdrop_blur);
         access.bool("show_chat_images", &mut self.show_chat_images);
+        access.bool("reduce_motion", &mut self.reduce_motion);
     }
 }
 

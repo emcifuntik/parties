@@ -27,7 +27,7 @@ use crate::{
         IdentityCard, KeyEntry, KeyKind, KeyStorage, Keys, PartyIcon, PartyName, Profile, SelfState,
     },
     theme::{
-        Surface, TextRole, Tokens,
+        Animated, Surface, TextRole, Tokens,
         tokens::{RADIUS_CHIP, RADIUS_CONTROL},
         typography::{text, text_input},
     },
@@ -72,7 +72,8 @@ fn button(tokens: &Tokens, label: &str) -> Row {
             .padding_horizontal(12.0)
             .align_items(Alignment::Center)
             .cursor(CursorIcon::Pointer)
-            .hovered(move |style| style.background(hover)),
+            .pressable()
+            .hover_tint(hover),
         tokens.control
     )
     .child(text(TextRole::Label, tokens.text, label))
@@ -438,6 +439,7 @@ fn keys_card(tokens: &Tokens, model: &ShellModel, keys: &Keys) -> Stack {
                 .rounded(RADIUS_CONTROL)
                 .background(tokens.accent)
                 .cursor(CursorIcon::Pointer)
+                .pressable()
                 .on_click(model.command(Command::AddPasskey))
                 .child(icon(Icon::Plus, 14.0, tokens.on_accent))
                 .child(text(

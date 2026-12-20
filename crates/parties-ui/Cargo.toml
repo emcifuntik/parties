@@ -82,8 +82,9 @@ parties-audio = { path = "../parties-audio" }
 # The real server, in process: the tests of the chat, of files, of pictures
 # and of the ownership claim run against what it answers.
 parties-server = { path = "../parties-server" }
-# Makes the picture file a test hands to the "choose a picture" hook. The
-# crate is in the build already.
+# Makes the picture file a test hands to the "choose a picture" hook, and
+# lays the frames of the example's recording out on one sheet (`--record`).
+# The crate is in the build already.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 # The video the tests of `live` run on: small test patterns that carry
 # their number in every picture, and the software codecs. No screen, no

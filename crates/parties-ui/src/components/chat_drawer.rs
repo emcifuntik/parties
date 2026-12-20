@@ -20,7 +20,7 @@ use crate::{
     commands::Command,
     model::{ChatDrawer, ChatSearch, MessageSummary},
     theme::{
-        Surface, TextRole, Tokens,
+        Animated, Enter, Exit, Surface, TextRole, Tokens,
         typography::{text, text_input},
     },
     view_model::ShellModel,
@@ -75,6 +75,9 @@ pub(crate) fn drawer_layer(
         .padding_right(MARGIN.0)
         .padding_top(MARGIN.1)
         .on_click(model.command(Command::CloseChatDrawer))
+        // The panel drops in like a menu; the whole layer fades as it
+        // closes.
+        .leaving(tokens.motion, Exit::Fade)
         .child(
             glass(
                 &tokens.menu,
@@ -87,6 +90,7 @@ pub(crate) fn drawer_layer(
             .id("chat-drawer")
             .width(WIDTH)
             .height(height + PADDING * 2.0)
+            .entering(tokens.motion, Enter::MenuBelow)
             // A press inside the panel is not a press beside it.
             .on_click(|event: MouseEvent| event.stop_propagation()),
         )
@@ -201,7 +205,8 @@ fn summary(tokens: &Tokens, model: &ShellModel, entry: &MessageSummary) -> Row {
         .rounded(tokens.row_hover.radius)
         .align_items(Alignment::Center)
         .cursor(CursorIcon::Pointer)
-        .hovered(move |style| style.background(hover))
+        .pressable()
+        .hover_fill(hover)
         .on_click(model.command(Command::JumpToMessage(entry.message)))
         .child(avatar(tokens, &entry.avatar, AvatarLook::plain(28.0)))
         .child(
@@ -232,7 +237,11 @@ pub(crate) fn lit(tokens: &Tokens, button: Row) -> Row {
 /// The layer of the chat, with the open list over the messages. `Stack`
 /// is here so that callers need not name it.
 pub(crate) fn over(content: Column, layer: Option<Row>) -> Stack {
-    let stack = Stack::new().width(FILL).height(FILL).child(content);
+    let stack = Stack::new()
+        .width(FILL)
+        .height(FILL)
+        .keeps_leaving()
+        .child(content);
     match layer {
         Some(layer) => stack.child(layer),
         None => stack,

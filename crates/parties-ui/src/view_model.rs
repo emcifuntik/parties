@@ -38,6 +38,7 @@ struct Signals {
     light: Signal<LightId>,
     backdrop_blur: Signal<bool>,
     show_chat_images: Signal<bool>,
+    reduce_motion: Signal<bool>,
     switcher: Signal<Switcher>,
     /// The first run; the name and the phrase are stale here, their inputs
     /// own them.
@@ -455,6 +456,7 @@ impl ShellModel {
             light: Signal::new(state.light),
             backdrop_blur: Signal::new(state.backdrop_blur),
             show_chat_images: Signal::new(state.show_chat_images),
+            reduce_motion: Signal::new(state.reduce_motion),
             switcher: Signal::new(state.switcher),
             onboarding_name: Signal::new(match &state.onboarding {
                 Some(Onboarding::Create(create)) => create.name.clone(),
@@ -612,6 +614,7 @@ impl ShellModel {
             light: signals.light.get_untracked(),
             backdrop_blur: signals.backdrop_blur.get_untracked(),
             show_chat_images: signals.show_chat_images.get_untracked(),
+            reduce_motion: signals.reduce_motion.get_untracked(),
             switcher: signals.switcher.get_untracked(),
             onboarding: onboarding_now(
                 signals.onboarding.get_untracked(),
@@ -732,6 +735,7 @@ impl ShellModel {
         set_if_changed(&signals.light, state.light);
         set_if_changed(&signals.backdrop_blur, state.backdrop_blur);
         set_if_changed(&signals.show_chat_images, state.show_chat_images);
+        set_if_changed(&signals.reduce_motion, state.reduce_motion);
         set_if_changed(&signals.switcher, state.switcher);
         match &state.onboarding {
             Some(Onboarding::Create(create)) => {
@@ -886,6 +890,11 @@ impl ShellModel {
     /// Whether the images of a chat are shown by themselves.
     pub fn show_chat_images(&self) -> bool {
         self.inner.signals.show_chat_images.get()
+    }
+
+    /// Whether the user asked for less motion ("Reduce motion").
+    pub fn reduce_motion(&self) -> bool {
+        self.inner.signals.reduce_motion.get()
     }
 
     pub fn switcher(&self) -> Switcher {
@@ -1294,6 +1303,16 @@ impl ShellModel {
             .signals
             .open_list
             .with(|list: &Option<OpenList>| list.is_some())
+    }
+
+    /// Whether the list of `field` is open right now, without following
+    /// it: for the press on a field that closes its own list.
+    pub fn list_open_of(&self, field: ListField) -> bool {
+        let signals = &self.inner.signals;
+        signals.list_open.get_untracked()
+            && signals.open_list.with_untracked(|list: &Option<OpenList>| {
+                list.as_ref().is_some_and(|list| list.field == field)
+            })
     }
 
     /// Whether the list is open; see [`Self::stream_menu_signal`].
@@ -1731,6 +1750,7 @@ impl ShellModel {
         set_if_changed(&signals.light, state.light);
         set_if_changed(&signals.backdrop_blur, state.backdrop_blur);
         set_if_changed(&signals.show_chat_images, state.show_chat_images);
+        set_if_changed(&signals.reduce_motion, state.reduce_motion);
         set_if_changed(&signals.switcher, state.switcher);
         set_if_changed(&signals.onboarding, state.onboarding);
         set_if_changed(&signals.home_parties, state.home.parties);

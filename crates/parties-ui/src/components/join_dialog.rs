@@ -33,7 +33,7 @@ use crate::{
     commands::Command,
     model::{JoinDialog, JoinHolds, JoinServer},
     theme::{
-        TextRole, Tokens,
+        Animated, TextRole, Tokens,
         tokens::RADIUS_CONTROL,
         typography::{paragraph, text, text_input},
     },
@@ -452,7 +452,8 @@ pub(crate) fn content(
                             .padding_horizontal(14.0)
                             .align_items(Alignment::Center)
                             .cursor(CursorIcon::Pointer)
-                            .hovered(move |style| style.background(hover))
+                            .pressable()
+                            .hover_tint(hover)
                             .on_click(model.command(Command::CancelJoin)),
                         tokens.control
                     )
@@ -467,6 +468,7 @@ pub(crate) fn content(
                         .rounded(RADIUS_CONTROL)
                         .background(tokens.accent)
                         .cursor(CursorIcon::Pointer)
+                        .pressable()
                         .on_click(model.command(Command::ContinueJoin))
                         .child(text(TextRole::LabelStrong, tokens.on_accent, "Join")),
                 ),

@@ -21,22 +21,26 @@ use lurq::{
 };
 
 use super::{
-    camera_menu, join_dialog, key_dialog, picture_crop, prompts, share_picker,
+    camera_menu, join_dialog, key_dialog, layer_host, picture_crop, prompts, share_picker,
     surface::{FILL, glass},
     tokens, trust_dialog,
 };
 use crate::{
     commands::Command,
-    theme::{Glass, Tokens, metrics::TITLE_BAR_HEIGHT, tokens::RADIUS_PANEL},
+    theme::{
+        Animated, Enter, Exit, Glass, Tokens, metrics::TITLE_BAR_HEIGHT, tokens::RADIUS_PANEL,
+    },
     view_model::ShellModel,
 };
 
 /// How far above the middle of the window a dialog sits.
 const LIFT: f32 = 20.0;
 
-/// The layer over the window while a dialog is open. The shell mounts it;
-/// it follows the dialog's state itself, so that typing in a dialog redraws
-/// the dialog and not the window.
+/// The layer over the window while a dialog is open. The shell mounts it
+/// once and for all; it follows the dialog's state itself, so that typing
+/// in a dialog redraws the dialog and not the window, and so that a dialog
+/// that closes can leave: the scrim fades and the dialog sinks back while
+/// the window under them already takes the pointer.
 pub(crate) struct DialogLayer {
     /// The text input of the join dialog's code.
     join_code: ElementRef,
@@ -63,7 +67,7 @@ impl Component for DialogLayer {
         let window = (window.logical_width(), window.logical_height());
         let join = model.join_dialog();
         let opens = !self.join_open.swap(join.is_some(), Ordering::Relaxed);
-        if let Some(dialog) = join {
+        let shown = if let Some(dialog) = join {
             if opens {
                 ctx.focus(&self.join_code);
             }
@@ -131,9 +135,10 @@ impl Component for DialogLayer {
                 Command::CancelPrompt,
             )
         } else {
-            // Closed between two state updates: nothing to draw.
-            Stack::new()
-        }
+            // No dialog: the one that was open leaves from the host.
+            return layer_host(None);
+        };
+        layer_host(Some(shown.into()))
     }
 }
 
@@ -153,9 +158,16 @@ fn layer(
     let y = ((window.1 - height) / 2.0 - LIFT)
         .round()
         .max(TITLE_BAR_HEIGHT);
+    let motion = tokens.motion;
     Stack::new()
         .id("dialog-layer")
         .absolute(0.0, 0.0, FILL, FILL)
+        // The scrim fades; the dialog rises into place on it. A dialog
+        // that follows another (the check of a key after a code) comes in
+        // over the one that leaves.
+        .entering(motion, Enter::Layer)
+        .leaving(motion, Exit::Layer)
+        .keeps_leaving()
         // Over the title bar the scrim only dims: presses go through to it.
         .child(
             Rect::new(FILL, TITLE_BAR_HEIGHT)
@@ -179,7 +191,10 @@ fn layer(
                 content,
             )
             .id(id)
+            .key(id)
             .absolute(x, y, width, height)
+            .entering(motion, Enter::Dialog)
+            .leaving(motion, Exit::Dialog)
             // A press inside the dialog is not a press on the scrim.
             .on_click(|event: MouseEvent| event.stop_propagation()),
         )

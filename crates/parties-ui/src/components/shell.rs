@@ -27,14 +27,16 @@ use super::{
     settings::Settings,
     stream_view::StreamFullscreen,
     surface::{FILL, glass},
+    swapped,
     title_bar::TitleBar,
     voice_block::VoiceBlock,
 };
 use crate::{
     model::{CenterView, View},
     theme::{
-        Tokens,
+        Animated, Enter, Exit, Motion, Tokens,
         metrics::{PANEL_GAP, PANEL_PADDING, RESIZE_ZONE, SIDE_PANEL_WIDTH, TITLE_BAR_HEIGHT},
+        motion::SIDE_PANEL_SLOT,
         tokens::{Backdrop, Wash},
     },
     view_model::ShellModel,
@@ -62,6 +64,10 @@ impl Component for Shell {
         } else {
             tokens.without_backdrop_blur()
         };
+        // And the one place that decides how much the window moves: less
+        // when the system asks for it, or the user did.
+        let motion = Motion::reduced_if(ctx.reduced_motion() || model.reduce_motion());
+        let tokens = tokens.with_motion(motion);
         ctx.provide_if_changed(tokens);
 
         let window = ctx.window();
@@ -77,20 +83,29 @@ impl Component for Shell {
         let root = if model.stream_fullscreen() {
             backdrop.child(ctx.mount::<StreamFullscreen>(model.clone()))
         } else {
-            // The first run takes the place of every view.
-            let body: Element = if model.onboarding_shown() {
-                ctx.mount::<OnboardingView>(model.clone())
+            // The first run takes the place of every view. A view comes in
+            // over the one it replaces, which fades out under it.
+            let (key, body): (String, Element) = if model.onboarding_shown() {
+                (
+                    "first-run".to_owned(),
+                    ctx.mount::<OnboardingView>(model.clone()),
+                )
             } else {
                 match model.switcher().view {
-                    View::Home => ctx.mount::<Home>(model.clone()),
-                    View::Settings => ctx.mount::<Settings>(model.clone()),
-                    View::Party(_) if model.party_settings().is_some() => {
-                        ctx.mount::<PartySettings>(model.clone())
-                    }
-                    View::Party(_) => party_view(ctx, &tokens, &model).into(),
+                    View::Home => ("home".to_owned(), ctx.mount::<Home>(model.clone())),
+                    View::Settings => ("settings".to_owned(), ctx.mount::<Settings>(model.clone())),
+                    View::Party(party) if model.party_settings().is_some() => (
+                        format!("party-settings-{}", party.0),
+                        ctx.mount::<PartySettings>(model.clone()),
+                    ),
+                    View::Party(party) => (
+                        format!("party-{}", party.0),
+                        party_view(ctx, &tokens, &model).into(),
+                    ),
                 }
             };
-            backdrop.child(chrome(ctx, &model, body))
+            let body = swapped(motion, &key, Enter::View, body);
+            backdrop.child(chrome(ctx, &model, body.into()))
         };
         // The diagnostics overlay lies over the view and under everything
         // the window says or asks.
@@ -99,25 +114,18 @@ impl Component for Shell {
         } else {
             root
         };
+        // The three layers that follow stay mounted, and draw nothing
+        // while they have nothing to show: what they showed leaves with its
+        // exit, which a layer that is unmounted with its content could not
+        // play ([`super::layer_host`]).
+        //
         // The card of a member lies over the view, like a menu.
-        let root = if model.profile_card_user().is_some() {
-            root.child(ctx.mount::<ProfileCardLayer>(model.clone()))
-        } else {
-            root
-        };
+        let root = root.child(ctx.mount::<ProfileCardLayer>(model.clone()));
         // What the window says without being asked lies over the view and
         // under a dialog.
-        let root = if model.notices_shown() {
-            root.child(ctx.mount::<Notices>(model.clone()))
-        } else {
-            root
-        };
+        let root = root.child(ctx.mount::<Notices>(model.clone()));
         // A dialog lies over everything, the title bar included.
-        let root = if model.dialog_open() {
-            root.child(ctx.mount::<DialogLayer>(model.clone()))
-        } else {
-            root
-        };
+        let root = root.child(ctx.mount::<DialogLayer>(model.clone()));
         // The list of a field hangs under it, wherever the field is.
         if model.list_shown() {
             root.child(ctx.mount::<ListLayer>(model.clone()))
@@ -171,19 +179,63 @@ fn party_view(ctx: &mut Ctx, tokens: &Tokens, model: &ShellModel) -> Row {
     .width(SIDE_PANEL_WIDTH)
     .height(FILL);
 
-    // The middle panel: the chat, or the voice room the user is in.
+    // The middle panel: the chat, or the voice room the user is in. The
+    // glass stays; what is on it comes in over what was.
+    let motion = tokens.motion;
     let chat = match model.center() {
-        CenterView::Chat => {
-            glass(&tokens.panel_reading, ctx.mount::<ChatPanel>(model.clone())).id("chat-panel")
-        }
-        CenterView::Room => {
-            glass(&tokens.panel_reading, ctx.mount::<RoomStage>(model.clone())).id("room-panel")
-        }
+        CenterView::Chat => glass(
+            &tokens.panel_reading,
+            swapped(
+                motion,
+                "chat",
+                Enter::Page,
+                ctx.mount::<ChatPanel>(model.clone()),
+            ),
+        )
+        .id("chat-panel"),
+        CenterView::Room => glass(
+            &tokens.panel_reading,
+            swapped(
+                motion,
+                "room",
+                Enter::Page,
+                ctx.mount::<RoomStage>(model.clone()),
+            ),
+        )
+        .id("room-panel"),
     }
     .flex(1.0)
     .height(FILL);
 
-    let mut body = Row::new()
+    // The members panel takes its width as it comes and gives it back as
+    // it goes, so the middle panel follows it without a jump. The gap
+    // that parts the two belongs to the slot of the members panel: a
+    // panel that is gone leaves no gap behind. The panel keeps its own
+    // width whatever the slot has, and its place from the slot's left
+    // edge: it slides in from past the right edge of the window, and no
+    // line of it is laid out twice.
+    let mut beside = Row::new()
+        .flex(1.0)
+        .height(FILL)
+        .keeps_leaving()
+        .child(chat);
+    if model.members_panel_open() {
+        beside = beside.child(
+            Stack::new()
+                .key("members-slot")
+                .width(SIDE_PANEL_SLOT)
+                .height(FILL)
+                .overflow_visible()
+                .entering(motion, Enter::SidePanel)
+                .leaving(motion, Exit::SidePanel)
+                .child(
+                    glass(&tokens.panel, ctx.mount::<MemberList>(model.clone()))
+                        .id("members-panel")
+                        .absolute(PANEL_GAP, 0.0, SIDE_PANEL_WIDTH, FILL),
+                ),
+        );
+    }
+    Row::new()
         .width(FILL)
         .height(FILL)
         .padding_left(PANEL_GAP)
@@ -191,16 +243,7 @@ fn party_view(ctx: &mut Ctx, tokens: &Tokens, model: &ShellModel) -> Row {
         .padding_bottom(PANEL_GAP)
         .spacing(PANEL_GAP)
         .child(left)
-        .child(chat);
-    if model.members_panel_open() {
-        body = body.child(
-            glass(&tokens.panel, ctx.mount::<MemberList>(model.clone()))
-                .id("members-panel")
-                .width(SIDE_PANEL_WIDTH)
-                .height(FILL),
-        );
-    }
-    body
+        .child(beside)
 }
 
 /// The window backdrop: the base colour and the two radial washes.

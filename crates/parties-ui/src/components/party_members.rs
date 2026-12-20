@@ -12,7 +12,7 @@ use lurq::{
 use super::{
     avatar::{AvatarLook, avatar},
     icon::{Icon, icon},
-    icon_button,
+    icon_button, menu_below,
     party_settings::{Tall, filter_chip, role_badge},
     surface::{FILL, glass, surfaced},
 };
@@ -20,7 +20,7 @@ use crate::{
     commands::AdminCommand,
     model::{MemberFilter, MemberKey, MemberRow, PartyAdmin, PartyMembers, Presence, Roles},
     theme::{
-        Surface, TextRole, Tokens,
+        Animated, Surface, TextRole, Tokens,
         tokens::RADIUS_CHIP,
         typography::{text, text_input},
     },
@@ -108,10 +108,13 @@ pub(crate) fn page(
         .filter(|row| row.actions.any())
     {
         column = column.child(
-            Popup::new(anchor.clone(), member_menu(tokens, model, row))
-                .open_signal(model.member_menu_signal())
-                .placement(Placement::BottomEnd)
-                .offset(0.0, 6.0),
+            Popup::new(
+                anchor.clone(),
+                menu_below(tokens, member_menu(tokens, model, row)),
+            )
+            .open_signal(model.member_menu_signal())
+            .placement(Placement::BottomEnd)
+            .offset(0.0, 6.0),
         );
     }
     glass(&tokens.panel_reading, column)
@@ -193,6 +196,7 @@ fn toolbar(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Row {
             .spacing(7.0)
             .align_items(Alignment::Center)
             .cursor(CursorIcon::Pointer)
+            .pressable()
             .on_click(model.admin(AdminCommand::CycleMemberRoleFilter)),
         surface
     )
@@ -206,7 +210,7 @@ fn toolbar(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Row {
     let chip = if lit {
         chip.class("current")
     } else {
-        chip.hovered(move |style| style.background(hover))
+        chip.hover_tint(hover)
     };
 
     row.child(chip).child(Spacer::new().flex(1.0)).child(
@@ -369,7 +373,8 @@ fn footer(tokens: &Tokens, model: &ShellModel, members: &PartyMembers, visible: 
                     .spacing(7.0)
                     .align_items(Alignment::Center)
                     .cursor(CursorIcon::Pointer)
-                    .hovered(move |style| style.background(hover))
+                    .pressable()
+                    .hover_tint(hover)
                     .on_click(model.admin(AdminCommand::LoadMoreMembers)),
                 Surface {
                     radius: 10.0,
@@ -405,7 +410,8 @@ fn menu_row(tokens: &Tokens, id: String, glyph: Icon, label: &str, danger: bool)
         .align_items(Alignment::Center)
         .rounded(tokens.menu_row_current.radius)
         .cursor(CursorIcon::Pointer)
-        .hovered(move |style| style.background(hover))
+        .pressable()
+        .hover_fill(hover)
         .child(icon(glyph, 16.0, icon_color))
         .child(text(TextRole::Label, label_color, label))
 }

@@ -5,6 +5,8 @@
 //! column that sticks to the bottom. A real channel history wants lurq's
 //! `VirtualizedList`.
 
+use std::collections::HashSet;
+
 use lurq::{
     app::events::{MouseButton, MouseEvent},
     components::{Column, Image, Rect, Row, ScrollVertical, Spacer, Stack, TextOverflow},
@@ -32,7 +34,7 @@ use crate::{
         ReactionKind, ReplyReference, SystemLine, SystemPart, Transfer,
     },
     theme::{
-        TextRole, Tokens,
+        Animated, Enter, TextRole, Tokens,
         tokens::{RADIUS_CHIP, RADIUS_CONTROL},
         typography::{paragraph, text},
     },
@@ -62,17 +64,33 @@ const CAPTION_NAME_LEAST: usize = 10;
 const FILE_GAP: f32 = 5.0;
 /// Width of the menu of a message.
 const MENU_WIDTH: f32 = 208.0;
+/// How much of a message shows while it is being sent.
+const SENDING: f32 = 0.6;
 /// The line that says who is typing.
 pub(crate) const TYPING_LINE: f32 = 20.0;
 
+/// The messages the chat has now, for [`message_list`] to tell the ones
+/// that come later from.
+pub(crate) fn listed(chat: &Chat) -> HashSet<MessageId> {
+    chat.items
+        .iter()
+        .filter_map(|item| match item {
+            ChatItem::Message(entry) => Some(entry.id),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The messages. `menu` is what the menu of a message hangs from: the
-/// message whose menu is open takes it.
+/// message whose menu is open takes it. A message that is not among
+/// `opened_with`, the ones the chat was first drawn with, comes in with a
+/// motion.
 pub(crate) fn message_list(
     tokens: &Tokens,
     model: &ShellModel,
     chat: &Chat,
-    scroll: &ScrollState,
-    menu: &ElementRef,
+    (scroll, menu): (&ScrollState, &ElementRef),
+    opened_with: &HashSet<MessageId>,
 ) -> Column {
     let mut rows = Column::new()
         .id("messages")
@@ -88,7 +106,8 @@ pub(crate) fn message_list(
             ChatItem::Message(entry) => {
                 let anchor = (chat.menu == Some(entry.id)).then_some(menu);
                 let lit = chat.highlighted == Some(entry.id);
-                rows.child(message(tokens, model, entry, anchor, lit))
+                let came = !opened_with.contains(&entry.id);
+                rows.child(message(tokens, model, entry, anchor, (lit, came)))
             }
             ChatItem::System(line) => rows.child(system_line(tokens, line)),
             ChatItem::NewMessages => rows.child(new_messages(tokens)),
@@ -175,7 +194,8 @@ fn load_older(tokens: &Tokens, model: &ShellModel) -> Row {
             .align_items(Alignment::Center)
             .rounded(RADIUS_CHIP)
             .cursor(CursorIcon::Pointer)
-            .hovered(move |style| style.background(hover))
+            .pressable()
+            .hover_fill(hover)
             .on_click(model.command(Command::LoadOlderMessages))
             .child(text(
                 TextRole::Control,
@@ -199,13 +219,14 @@ fn opens_menu(
     }
 }
 
-/// A message. `lit` marks the one a list of the header led to.
+/// A message. `lit` marks the one a list of the header led to; one that
+/// `came` after the chat was opened rises into its place.
 fn message(
     tokens: &Tokens,
     model: &ShellModel,
     entry: &Message,
     anchor: Option<&ElementRef>,
-    lit: bool,
+    (lit, came): (bool, bool),
 ) -> Column {
     let mut heading = Row::new()
         .spacing(8.0)
@@ -301,6 +322,7 @@ fn message(
                         Row::new()
                             .id(format!("message-{}-retry", entry.id.0))
                             .cursor(CursorIcon::Pointer)
+                            .pressable()
                             .on_click(model.command(Command::RetryMessage(entry.id)))
                             .child(text(
                                 TextRole::CaptionStrong,
@@ -323,8 +345,16 @@ fn message(
         .width(FILL)
         .spacing(5.0)
         .on_mouse_down(opens_menu(model, entry.id));
+    if came {
+        block = block.entering(tokens.motion, Enter::Row);
+    }
+    // What is on its way is dimmed, and brightens when it has arrived. The
+    // dimming is on what the message holds and not on the message: the
+    // motion a message comes in with ends at its full strength.
+    let mut content = Column::new().width(FILL).spacing(5.0).follows_state();
     if entry.delivery == Delivery::Sending {
-        block = block.opacity(0.6).class("sending");
+        block = block.class("sending");
+        content = content.opacity(SENDING);
     }
     if entry.mentions_me {
         block = block.class("mentions-me");
@@ -345,9 +375,9 @@ fn message(
         block = block.ref_element(anchor.clone());
     }
     if let Some(reply) = &entry.reply_to {
-        block = block.child(reply_reference(tokens, reply));
+        content = content.child(reply_reference(tokens, reply));
     }
-    block.child(row)
+    block.child(content.child(row))
 }
 
 fn reply_reference(tokens: &Tokens, reply: &ReplyReference) -> Row {
@@ -406,6 +436,7 @@ fn image_attachment(
     let frame = match &press {
         Some(command) => frame
             .cursor(CursorIcon::Pointer)
+            .pressable()
             .on_click(model.command(command.clone())),
         None => frame,
     };
@@ -522,6 +553,7 @@ fn file_card(
         about = about.child(
             Row::new()
                 .cursor(CursorIcon::Pointer)
+                .pressable()
                 .on_click(model.command(Command::ShowImage(id)))
                 .child(
                     text(TextRole::CaptionStrong, tokens.accent_text, "Show image")
@@ -585,7 +617,8 @@ fn reaction_chip(tokens: &Tokens, reaction: &Reaction) -> Row {
             .padding_custom(Padding::new().right(8.0).left(7.0))
             .spacing(6.0)
             .align_items(Alignment::Center)
-            .cursor(CursorIcon::Pointer),
+            .cursor(CursorIcon::Pointer)
+            .pressable(),
         surface
     )
     .child(icon(reaction_icon(reaction.kind), 14.0, icon_color))

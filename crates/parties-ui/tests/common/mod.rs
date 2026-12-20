@@ -1,10 +1,20 @@
 //! The headless harness the test files share: the tree is built and laid
 //! out without a window, and driven with the same pointer input a person
 //! gives it.
+//!
+//! The window of [`Harness::with`] moves as little as a window can
+//! (reduced motion): what a test finds after a pass is where it stays. A
+//! test of the motion itself takes [`Harness::moving`], whose clock stands
+//! still until the test moves it with [`Harness::advance`].
 
 #![allow(dead_code, reason = "each test file uses its own part of the harness")]
 
-use lurq::app::{App, Tree, events::MouseButton};
+use std::time::{Duration, Instant};
+
+use lurq::{
+    app::{App, Tree, events::MouseButton},
+    layout::quad::Quad,
+};
 use parties_ui::{
     Shell, ShellModel,
     fixtures::{self, Pictures},
@@ -19,6 +29,19 @@ pub struct Harness {
     pub app: App,
     pub tree: Tree,
     pub model: ShellModel,
+    /// The time the animations of a moving window are drawn at; `None`
+    /// for a still one, which goes by the wall clock.
+    clock: Option<Instant>,
+}
+
+/// A tree for the views, as the window gives it to them: with the
+/// keyframes of the interface's motion. `moving` says whether the window
+/// moves as designed, or as little as it can.
+pub fn tree_for(app: &App, moving: bool) -> Tree {
+    app.theme().set_reduced_motion(Some(!moving));
+    let mut tree = Tree::new();
+    theme::motion::install(&mut tree);
+    tree
 }
 
 impl Harness {
@@ -61,19 +84,62 @@ impl Harness {
     }
 
     pub fn with(state: ShellState) -> Self {
+        Self::on_model(ShellModel::new(state), false)
+    }
+
+    /// The window with all of its motion, at a clock that only
+    /// [`Self::advance`] moves.
+    pub fn moving(state: ShellState) -> Self {
+        Self::on_model(ShellModel::new(state), true)
+    }
+
+    /// The window on `model`, which a test made with a handler of its own.
+    pub fn on_model(model: ShellModel, moving: bool) -> Self {
         let mut app = App::new();
         theme::install(&mut app);
-        let model = ShellModel::new(state);
-        let mut tree = Tree::new();
+        let mut tree = tree_for(&app, moving);
+        let clock = moving.then(Instant::now);
+        tree.set_animation_clock(clock);
         tree.resize(WIDTH, HEIGHT);
         tree.mount_root::<Shell>(&mut app, model.clone());
-        let mut harness = Self { app, tree, model };
+        let mut harness = Self {
+            app,
+            tree,
+            model,
+            clock,
+        };
         harness.pass();
+        if moving {
+            // What comes in with the window has come in: a test begins
+            // with a window at rest.
+            harness.settle();
+        }
         harness
     }
 
     pub fn pass(&mut self) {
         self.tree.pass_headless(&mut self.app);
+    }
+
+    /// Moves the clock of a moving window on by `millis` and draws.
+    pub fn advance(&mut self, millis: u64) {
+        let clock = self.clock.as_mut().expect("a moving window");
+        *clock += Duration::from_millis(millis);
+        self.tree.set_animation_clock(Some(*clock));
+        self.pass();
+    }
+
+    /// Lets everything that moves come to rest: longer than the slowest
+    /// step of the motion, and a pass more for what leaves to be dropped.
+    pub fn settle(&mut self) {
+        self.advance(1000);
+        self.advance(1000);
+    }
+
+    /// Everything the window draws right now, in logical pixels.
+    pub fn quads(&mut self) -> Vec<Quad> {
+        let layout = self.tree.last_layout().expect("a pass was made");
+        self.tree.resolve_quads(layout)
     }
 
     /// The bounds of the element with `id`: x, y, width, height.

@@ -17,15 +17,27 @@
 //!
 //! On the whole screen ([`StreamFullscreen`]) the stream is all the window
 //! draws: no title bar, no lists, no strip of people. What lies on the
-//! picture (who shares it, the bar of controls) comes when the pointer
-//! moves and leaves [`FULLSCREEN_BAR_LINGER`] after it stopped; Escape and
-//! the button of the bar go back into the window.
+//! picture (who shares it, the bar of controls) fades in when the pointer
+//! moves and fades out [`FULLSCREEN_BAR_LINGER`] after it stopped, and the
+//! pointer of the mouse is hidden with it; Escape and the button of the
+//! bar go back into the window.
+//!
+//! Beside the right end of the bar, in the corner of the screen, is the
+//! *cursor parking slot*: a faint dashed square. A pointer that comes to
+//! rest in it is hidden at once, and so is everything on the picture,
+//! without the wait; it all comes back when the pointer leaves the square.
+//! The slot reaches into the very corner, so a pointer thrown there lands
+//! in it.
 //!
 //! A stream that was moved to a window of its own
 //! ([`PopOut`](super::pop_out::PopOut)) is not drawn here: its place says
 //! where it is, and brings it back.
 
 use core::time::Duration;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 use lurq::{
     app::{
@@ -37,7 +49,11 @@ use lurq::{
     core::Signal,
     images::{ImageKey, ImageSource},
     layout::{Alignment, layout_kind::Justify},
-    node::{BoxShadow, CursorIcon, Element, HitTestBehavior, color::Color},
+    node::{
+        BoxShadow, CursorIcon, Element, HitTestBehavior,
+        border::{Border, BorderPlacement},
+        color::Color,
+    },
 };
 
 use super::{
@@ -55,7 +71,7 @@ use crate::{
         StreamSource, StreamView, UserId, VoiceRoom,
     },
     theme::{
-        Surface, TextRole, Tokens,
+        Animated, Enter, Exit, Surface, TextRole, Tokens,
         tokens::{RADIUS_BLOCK, RADIUS_CHIP, RADIUS_CONTROL, RADIUS_MENU},
         typography::{paragraph, text},
     },
@@ -94,6 +110,26 @@ const CAMERA_MARGINS: InsetMargins = InsetMargins {
 /// How long what lies on a stream on the whole screen stays after the
 /// pointer last moved: who shares it, and the bar of controls.
 pub const FULLSCREEN_BAR_LINGER: Duration = Duration::from_secs(3);
+
+/// Between the bar of controls and the cursor parking slot beside it.
+const SLOT_GAP: f32 = 8.0;
+/// Between the dashed square of the slot and the edges of the screen.
+const SLOT_EDGE: f32 = 4.0;
+/// The corner the slot takes the pointer in: from the top of the bar to
+/// the edges of the screen. It lies in the band the bar has along the
+/// bottom, which the small picture of a camera keeps clear of.
+const SLOT_CORNER: f32 = BAR + INSET;
+/// The dashed square drawn in that corner.
+const SLOT: f32 = SLOT_CORNER - SLOT_EDGE;
+/// What the slot says, a word to a line.
+const SLOT_LABEL: [&str; 3] = ["Cursor", "parking", "slot"];
+
+/// What the cursor parking slot does when the pointer comes into it and
+/// when it leaves again. Only a stream on the whole screen has the slot.
+pub(crate) struct Parking {
+    enter: Arc<dyn Fn() + Send + Sync>,
+    leave: Arc<dyn Fn() + Send + Sync>,
+}
 
 /// The picture of a stream in its box: the live picture while the stream
 /// has one ([`ShellModel::stream_surface`]), which shows whatever frame
@@ -186,7 +222,7 @@ pub(crate) fn stream_view(
         .flex(1.0)
         .spacing(GAP)
         .child(
-            picture(tokens, model, stream, owner, view, true)
+            picture(tokens, model, stream, owner, view, (true, None))
                 .width(FILL)
                 .flex(1.0),
         )
@@ -195,16 +231,18 @@ pub(crate) fn stream_view(
 
 /// The stream itself with everything that lies on it. Without `overlays`
 /// the chip of who shares it and the bar of controls are left out: on the
-/// whole screen they come and go with the pointer. The diagnostics card
-/// stays while it is open: it was asked for.
+/// whole screen they come and go with the pointer, and fade as they do.
+/// The diagnostics card stays while it is open: it was asked for. With
+/// `parking`, the bar ends in the cursor parking slot.
 fn picture(
     tokens: &Tokens,
     model: &ShellModel,
     stream: &RoomStream,
     owner: Option<&RoomMember>,
     view: &StreamView,
-    overlays: bool,
+    (overlays, parking): (bool, Option<&Parking>),
 ) -> Stack {
+    let motion = tokens.motion;
     let mut stack = surfaced!(
         Stack::new()
             .id("stream-view")
@@ -234,11 +272,24 @@ fn picture(
     // One layer over the picture holds everything that lies on it, so that
     // no overlay covers another's buttons: the chip and the diagnostics card
     // along the top, the bar along the bottom.
-    let mut top = Row::new().width(FILL).align_items(Alignment::Start);
+    //
+    // What comes and goes has a place of its own that stays (a stack as
+    // large as what it holds): the one that fades out and the one that
+    // fades in lie in it over each other, and nothing beside them moves.
+    let mut chip_place = Stack::new().keeps_leaving();
     if overlays {
-        top = top.child(owner_chip(tokens, stream, owner));
+        chip_place = chip_place.child(
+            owner_chip(tokens, stream, owner)
+                .key("stream-owner-chip")
+                .entering(motion, Enter::Fade)
+                .leaving(motion, Exit::Linger),
+        );
     }
-    top = top.child(Spacer::new().flex(1.0));
+    let mut top = Row::new()
+        .width(FILL)
+        .align_items(Alignment::Start)
+        .child(chip_place)
+        .child(Spacer::new().flex(1.0));
     if view.diagnostics_open
         && let Some(card) = super::diagnostics::stream_card(tokens, model, &stream.note)
     {
@@ -250,11 +301,31 @@ fn picture(
         .padding(INSET)
         .child(top)
         .child(Spacer::new().flex(1.0));
-    let stack = stack.child(if overlays {
-        layer.child(control_bar(tokens, model, stream, view))
-    } else {
-        layer
-    });
+    let mut bar_place = Stack::new().flex(1.0).height(BAR).keeps_leaving();
+    if overlays {
+        bar_place = bar_place.child(
+            control_bar(tokens, model, stream, view)
+                .entering(motion, Enter::Fade)
+                .leaving(motion, Exit::Linger),
+        );
+    }
+    let mut bottom = Row::new().width(FILL).height(BAR).child(bar_place);
+    if parking.is_some() {
+        // The bar ends before the corner the slot has.
+        bottom = bottom.child(Spacer::new().width(SLOT_GAP + SLOT_CORNER - INSET));
+    }
+    let stack = stack.child(layer.child(bottom));
+    let stack = match parking {
+        Some(parking) => stack.child(
+            Column::new()
+                .absolute(0.0, 0.0, FILL, FILL)
+                .align_items(Alignment::End)
+                .justify(Justify::End)
+                .hit_test(HitTestBehavior::ContentOnly)
+                .child(parking_slot(tokens, parking, overlays)),
+        ),
+        None => stack,
+    };
     // The camera of the one who shares lies over all of it, so that it can
     // be taken hold of wherever it is.
     match view.camera {
@@ -264,6 +335,40 @@ fn picture(
         },
         _ => stack,
     }
+}
+
+/// The cursor parking slot: the corner of the screen beside the bar, which
+/// hides the pointer, and everything on the picture, while the pointer is
+/// in it.
+///
+/// The corner itself is always there and takes the pointer, or a parked
+/// pointer would be under nothing and count as gone. What is drawn of it
+/// (a dashed square and three faint words) is shown with the bar,
+/// `marked`, and fades with it.
+fn parking_slot(tokens: &Tokens, parking: &Parking, marked: bool) -> Stack {
+    let (enter, leave) = (Arc::clone(&parking.enter), Arc::clone(&parking.leave));
+    let slot = Stack::new()
+        .id("cursor-parking-slot")
+        .size(SLOT_CORNER, SLOT_CORNER)
+        .keeps_leaving()
+        .on_mouse_enter(move || enter())
+        .on_mouse_leave(move || leave());
+    if !marked {
+        return slot;
+    }
+    let mut words = Column::new()
+        .id("cursor-parking-mark")
+        .absolute(0.0, 0.0, SLOT, SLOT)
+        .align_items(Alignment::Center)
+        .justify(Justify::Center)
+        .rounded(RADIUS_CONTROL)
+        .border(Border::new(1.0, tokens.parking_line, BorderPlacement::Inside).dashed())
+        .entering(tokens.motion, Enter::Fade)
+        .leaving(tokens.motion, Exit::Linger);
+    for word in SLOT_LABEL {
+        words = words.child(text(TextRole::Micro, tokens.parking_label, word));
+    }
+    slot.child(words)
 }
 
 /// What stands where the stream would be while it is in a window of its
@@ -510,6 +615,7 @@ fn sound_controls(
     let mute = if view.has_sound {
         let mute = mute
             .cursor(CursorIcon::Pointer)
+            .pressable()
             .on_click(model.command(Command::SetStreamMuted(!view.muted)));
         if view.muted { mute.class("on") } else { mute }
     } else {
@@ -629,34 +735,98 @@ fn control_bar(tokens: &Tokens, model: &ShellModel, stream: &RoomStream, view: &
 ///
 /// Mounted by the shell in place of every panel while
 /// [`ShellModel::stream_fullscreen`] holds. Who shares the stream and the
-/// bar of controls are there when it opens, come back whenever the pointer
-/// moves, and leave [`FULLSCREEN_BAR_LINGER`] after it stopped. Escape goes
+/// bar of controls are there when it opens, fade in whenever the pointer
+/// moves, and fade out [`FULLSCREEN_BAR_LINGER`] after it stopped, or at
+/// once when it comes to rest in the cursor parking slot. Escape goes
 /// back into the window, unless a dialog or a list is open over the
 /// stream, which takes the key first.
+///
+/// The pointer of the mouse goes with them: it is hidden while nothing
+/// lies on the picture and the pointer is over it, and shown again by
+/// whatever brings the controls back, by leaving the window, and when the
+/// stream leaves the whole screen. The pointer on the screen is the
+/// shell's: this says [`Command::SetPointerHidden`] and no more.
 pub(crate) struct StreamFullscreen {
+    model: ShellModel,
     /// Whether what lies on the picture is shown.
     overlays: Signal<bool>,
     /// Hides it again.
     hide: Timeout,
+    /// The pointer rests in the cursor parking slot.
+    parked: Arc<AtomicBool>,
+    pointer: Arc<Pointer>,
+}
+
+/// The pointer of the mouse over the stream: whether the shell was asked
+/// to hide it, so that it is asked once for each change, and where the
+/// pointer last was.
+struct Pointer {
+    model: ShellModel,
+    hidden: AtomicBool,
+    place: std::sync::Mutex<Option<(f32, f32)>>,
+}
+
+impl Pointer {
+    fn hide(&self, hide: bool) {
+        if self.hidden.swap(hide, Ordering::AcqRel) != hide {
+            self.model.dispatch(Command::SetPointerHidden(hide));
+        }
+    }
+
+    /// Whether the pointer is somewhere else than at the last report. A
+    /// window is told that the pointer moved when nothing did (what is
+    /// under it changed, another window went away): that brings nothing
+    /// back.
+    fn moved_to(&self, place: (f32, f32)) -> bool {
+        let mut last = self
+            .place
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let moved = *last != Some(place);
+        *last = Some(place);
+        moved
+    }
 }
 
 impl Component for StreamFullscreen {
     type Props = ShellModel;
 
     fn create(ctx: &mut Ctx) -> Self {
+        let model = ctx.props::<ShellModel>().clone();
         let overlays = ctx.signal(true);
+        let parked = Arc::new(AtomicBool::new(false));
+        let pointer = Arc::new(Pointer {
+            model: model.clone(),
+            hidden: AtomicBool::new(false),
+            place: std::sync::Mutex::new(None),
+        });
         let hide = ctx.create_timeout(FULLSCREEN_BAR_LINGER, {
-            let overlays = overlays.clone();
-            move || overlays.set(false)
+            let (overlays, pointer) = (overlays.clone(), Arc::clone(&pointer));
+            move || {
+                overlays.set(false);
+                pointer.hide(true);
+            }
         });
         // They are there when the stream opens, to say how to get back.
         hide.start();
-        Self { overlays, hide }
+        Self {
+            model,
+            overlays,
+            hide,
+            parked,
+            pointer,
+        }
+    }
+
+    fn on_unmounted(&self) {
+        // Back in the window, or the stream ended: the pointer is the
+        // user's again wherever it is.
+        self.pointer.hide(false);
     }
 
     fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
         let tokens = tokens(ctx);
-        let model = ctx.props::<ShellModel>().clone();
+        let model = self.model.clone();
         let me = model.me();
         let rooms = model.voice_rooms();
         let room = me
@@ -669,28 +839,68 @@ impl Component for StreamFullscreen {
                 .find(|stream| stream.owner == view.owner && stream.source == view.source)
                 .map(|stream| (stream, view))
         });
+        let parking = Parking {
+            enter: Arc::new({
+                let (overlays, hide) = (self.overlays.clone(), self.hide.clone());
+                let (parked, pointer) = (Arc::clone(&self.parked), Arc::clone(&self.pointer));
+                move || {
+                    parked.store(true, Ordering::Release);
+                    hide.cancel();
+                    overlays.set(false);
+                    pointer.hide(true);
+                }
+            }),
+            leave: Arc::new({
+                let (overlays, hide) = (self.overlays.clone(), self.hide.clone());
+                let (parked, pointer) = (Arc::clone(&self.parked), Arc::clone(&self.pointer));
+                move || {
+                    parked.store(false, Ordering::Release);
+                    overlays.set(true);
+                    hide.restart();
+                    pointer.hide(false);
+                }
+            }),
+        };
         let stage = match (room, watched) {
             (Some(room), Some((stream, view))) => {
                 let owner = room
                     .members
                     .iter()
                     .find(|member| member.user == stream.owner);
-                picture(&tokens, &model, stream, owner, &view, self.overlays.get())
+                picture(
+                    &tokens,
+                    &model,
+                    stream,
+                    owner,
+                    &view,
+                    (self.overlays.get(), Some(&parking)),
+                )
             }
             // Between two updates of the state there is nothing to draw.
             _ => Stack::new().id("stream-view").background(tokens.well.fill),
         };
         let (overlays, hide) = (self.overlays.clone(), self.hide.clone());
+        let (parked, pointer) = (Arc::clone(&self.parked), Arc::clone(&self.pointer));
+        let gone = Arc::clone(&self.pointer);
         let leave = model.clone();
         stage
             .width(FILL)
             .height(FILL)
-            .on_mouse_move(move |_: MouseEvent| {
+            .on_mouse_move(move |event: MouseEvent| {
+                // A parked pointer brings nothing back until it leaves
+                // its slot, and neither does one that did not move.
+                if !pointer.moved_to((event.x, event.y)) || parked.load(Ordering::Acquire) {
+                    return;
+                }
                 if !overlays.get_untracked() {
                     overlays.set(true);
                 }
                 hide.restart();
+                pointer.hide(false);
             })
+            // Over another window, or another screen, the pointer is not
+            // this window's to hide.
+            .on_mouse_leave(move || gone.hide(false))
             .on_key_down(move |event: KeyboardEvent| {
                 if event.key == "Escape" && !leave.dialog_open() && !leave.list_shown() {
                     event.prevent_default();

@@ -30,7 +30,7 @@ use crate::{
         PickRow, Picker, Prompt, RenameChannel, Role,
     },
     theme::{
-        Surface, TextRole, Tokens,
+        Animated, Surface, TextRole, Tokens, motion,
         tokens::{RADIUS_CHIP, RADIUS_CONTROL},
         typography::{paragraph, text, text_input},
     },
@@ -247,6 +247,7 @@ fn create_channel(
             .spacing(12.0)
             .align_items(Alignment::Center)
             .cursor(CursorIcon::Pointer)
+            .pressable()
             .on_click(model.command(Command::SetPromptPrivate(!create.private)))
             .child(
                 Column::new()
@@ -473,6 +474,7 @@ fn join_code(
                     .rounded(RADIUS_CONTROL)
                     .background(tokens.accent)
                     .cursor(CursorIcon::Pointer)
+                    .pressable()
                     .on_click(model.admin(AdminCommand::CopyNewJoinCode))
                     .child(icon(Icon::Copy, 14.0, tokens.on_accent))
                     .child(text(TextRole::LabelStrong, tokens.on_accent, "Copy code")),
@@ -503,6 +505,7 @@ fn question(tokens: &Tokens, model: &ShellModel, column: Column, confirm: &Confi
             .padding_horizontal(14.0)
             .align_items(Alignment::Center)
             .cursor(CursorIcon::Pointer)
+            .pressable()
             .on_click(model.command(Command::AcceptPrompt)),
         tokens.control_danger
     )
@@ -637,28 +640,34 @@ fn pick_row(tokens: &Tokens, model: &ShellModel, multiple: bool, row: &PickRow) 
     } else {
         let hover = tokens.row_hover.fill;
         line.cursor(CursorIcon::Pointer)
-            .hovered(move |style| style.background(hover))
+            .pressable()
+            .hover_fill(hover)
             .on_click(model.command(Command::Pick(row.id)))
     }
 }
 
-/// The box at the end of a row that can be ticked.
+/// The box at the end of a row that can be ticked. One element in both
+/// states: the fill and the border blend, and the tick fades.
 fn tick(tokens: &Tokens, on: bool) -> Element {
-    if on {
-        Row::new()
-            .size(18.0, 18.0)
-            .align_items(Alignment::Center)
-            .justify(Justify::Center)
-            .rounded(5.0)
-            .background(tokens.accent)
-            .child(icon(Icon::Check, 12.0, tokens.on_accent))
-            .into()
+    let (fill, border, shown) = if on {
+        (tokens.accent, tokens.accent, 1.0)
     } else {
-        Rect::new(18.0, 18.0)
-            .rounded(5.0)
-            .border_inside(1.5, tokens.text_muted)
-            .into()
-    }
+        (motion::clear(tokens.accent), tokens.text_muted, 0.0)
+    };
+    Row::new()
+        .size(18.0, 18.0)
+        .align_items(Alignment::Center)
+        .justify(Justify::Center)
+        .rounded(5.0)
+        .background(fill)
+        .border_inside(1.5, border)
+        .follows_state()
+        .child(Row::new().opacity(shown).follows_state().child(icon(
+            Icon::Check,
+            12.0,
+            tokens.on_accent,
+        )))
+        .into()
 }
 
 /// The name someone goes by in a party: a field, and what an empty one

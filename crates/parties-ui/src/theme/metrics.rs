@@ -21,3 +21,10 @@ pub const PANEL_PADDING: f32 = 8.0;
 pub const SIDE_BLOCK_WIDTH: f32 = SIDE_PANEL_WIDTH - 2.0 * PANEL_PADDING;
 /// Thickness of the invisible resize zones along the window edge.
 pub const RESIZE_ZONE: f32 = 6.0;
+
+/// The space under a notice in the column of notices.
+pub const TOAST_GAP: f32 = 8.0;
+/// The heights a notice has: of one, two and three lines, and the banner
+/// of a reconnect. The column and the motion of a notice
+/// ([`NoticeLines`](super::motion::NoticeLines)) both go by them.
+pub const TOAST_HEIGHTS: [f32; 4] = [44.0, 62.0, 80.0, 56.0];

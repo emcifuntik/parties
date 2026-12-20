@@ -22,7 +22,7 @@ use crate::{
     commands::Command,
     model::{TrustDialog, TrustKind},
     theme::{
-        Surface, TextRole, Tokens,
+        Animated, Surface, TextRole, Tokens,
         tokens::RADIUS_CONTROL,
         typography::{paragraph, text},
     },
@@ -123,6 +123,7 @@ fn primary(tokens: &Tokens, id: &'static str, label: &str) -> Row {
         .rounded(RADIUS_CONTROL)
         .background(tokens.accent)
         .cursor(CursorIcon::Pointer)
+        .pressable()
         .child(text(TextRole::LabelStrong, tokens.on_accent, label))
 }
 
@@ -177,6 +178,7 @@ fn first_contact(
         .spacing(6.0)
         .align_items(Alignment::Center)
         .cursor(CursorIcon::Pointer)
+        .pressable()
         .on_click(model.command(Command::CopyPartyKey))
         .child(icon(Icon::Copy, 13.0, tokens.accent_text))
         .child(text(TextRole::Control, tokens.accent_text, "Copy"));
@@ -215,6 +217,7 @@ fn first_contact(
         .spacing(10.0)
         .align_items(Alignment::Center)
         .cursor(CursorIcon::Pointer)
+        .pressable()
         .on_click(model.command(Command::SetRememberKey(!remember)))
         .child(checkbox)
         .child(text(TextRole::Label, tokens.text, "Remember this key"));
@@ -288,7 +291,8 @@ fn first_contact(
                             .padding_horizontal(14.0)
                             .align_items(Alignment::Center)
                             .cursor(CursorIcon::Pointer)
-                            .hovered(move |style| style.background(hover))
+                            .pressable()
+                            .hover_tint(hover)
                             .on_click(model.command(Command::CancelTrust)),
                         tokens.control
                     )
@@ -486,7 +490,8 @@ fn new_key_in_code(
                             .padding_horizontal(14.0)
                             .align_items(Alignment::Center)
                             .cursor(CursorIcon::Pointer)
-                            .hovered(move |style| style.background(hover))
+                            .pressable()
+                            .hover_tint(hover)
                             .on_click(model.command(Command::CancelTrust)),
                         tokens.control
                     )

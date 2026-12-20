@@ -24,7 +24,7 @@ use crate::{
         RestoreMethod,
     },
     theme::{
-        Surface, TextRole, Tokens,
+        Animated, Surface, TextRole, Tokens,
         tokens::{RADIUS_CHIP, RADIUS_CONTROL},
         typography::{paragraph, text, text_input},
     },
@@ -255,7 +255,8 @@ fn choice_card(
             .padding_horizontal(14.0)
             .spacing(12.0)
             .align_items(Alignment::Center)
-            .cursor(CursorIcon::Pointer),
+            .cursor(CursorIcon::Pointer)
+            .pressable(),
         surface
     )
     .child(radio_mark(tokens, chosen))
@@ -326,6 +327,7 @@ fn create_card(tokens: &Tokens, model: &ShellModel, create: &CreateIdentity) -> 
                 .size(64.0, 64.0)
                 .overflow_visible()
                 .cursor(CursorIcon::Pointer)
+                .pressable()
                 .on_click(model.command(Command::ChangePicture))
                 .child(avatar(tokens, &picture, AvatarLook::plain(64.0)))
                 .child(
@@ -469,6 +471,7 @@ fn create_card(tokens: &Tokens, model: &ShellModel, create: &CreateIdentity) -> 
     let button = if can_create {
         button
             .cursor(CursorIcon::Pointer)
+            .pressable()
             .on_click(model.command(Command::CreateIdentity))
     } else {
         button.class("inert")
@@ -487,6 +490,7 @@ fn create_card(tokens: &Tokens, model: &ShellModel, create: &CreateIdentity) -> 
                     Row::new()
                         .id("create-restore")
                         .cursor(CursorIcon::Pointer)
+                        .pressable()
                         .on_click(model.command(Command::ShowRestore))
                         .child(text(
                             TextRole::Label,
@@ -758,7 +762,8 @@ fn restore_card(tokens: &Tokens, model: &ShellModel, restore: &RestoreIdentity) 
             .align_items(Alignment::Center)
             .rounded(RADIUS_CONTROL)
             .cursor(CursorIcon::Pointer)
-            .hovered(move |style| style.background(hover))
+            .pressable()
+            .hover_fill(hover)
             .on_click(model.command(Command::UseAnotherIdentity))
             .child(text(TextRole::Label, tokens.text, "Use another identity"))
     } else {
@@ -770,7 +775,8 @@ fn restore_card(tokens: &Tokens, model: &ShellModel, restore: &RestoreIdentity) 
             .align_items(Alignment::Center)
             .rounded(RADIUS_CONTROL)
             .cursor(CursorIcon::Pointer)
-            .hovered(move |style| style.background(hover))
+            .pressable()
+            .hover_fill(hover)
             .on_click(model.command(Command::BackToCreate))
             .child(icon(Icon::Back, 14.0, tokens.text_secondary))
             .child(text(TextRole::Label, tokens.text, "Back"))
@@ -828,7 +834,8 @@ fn backup_card(tokens: &Tokens, model: &ShellModel, backup: &BackupPhrase) -> St
                 .spacing(8.0)
                 .align_items(Alignment::Center)
                 .cursor(CursorIcon::Pointer)
-                .hovered(move |style| style.background(hover)),
+                .pressable()
+                .hover_tint(hover),
             tokens.control
         )
         .child(icon(glyph, 14.0, tokens.text))
@@ -853,6 +860,7 @@ fn backup_card(tokens: &Tokens, model: &ShellModel, backup: &BackupPhrase) -> St
         .spacing(10.0)
         .align_items(Alignment::Center)
         .cursor(CursorIcon::Pointer)
+        .pressable()
         .on_click(model.command(Command::SetPhraseWritten(!written)))
         .child(check)
         .child(text(TextRole::Label, tokens.text, "I wrote it down"));

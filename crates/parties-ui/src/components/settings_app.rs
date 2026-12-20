@@ -23,7 +23,7 @@ use super::{
 use crate::{
     commands::Command,
     model::{AppSettings, AppSwitch, ListField},
-    theme::{TextRole, Tokens, metrics::PANEL_GAP, typography::text},
+    theme::{Animated, TextRole, Tokens, metrics::PANEL_GAP, typography::text},
     view_model::ShellModel,
 };
 
@@ -136,6 +136,7 @@ fn switch_setting(
     )
     .id(format!("app-{}", which.slug()))
     .cursor(CursorIcon::Pointer)
+    .pressable()
     .on_click(model.command(Command::SetAppSwitch(which, !on)));
     let row = if on { row.class("on") } else { row };
     (row.into(), ROW)

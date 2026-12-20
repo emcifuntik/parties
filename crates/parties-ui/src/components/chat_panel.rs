@@ -11,17 +11,18 @@ use lurq::{
 };
 
 use super::{
+    Arrivals,
     chat_drawer::{drawer_layer, lit, over},
     composer::Composer,
     icon::{Icon, icon},
-    icon_button,
-    message_list::{message_list, message_menu, typing_line},
+    icon_button, menu_below,
+    message_list::{listed, message_list, message_menu, typing_line},
     surface::{FILL, surfaced},
     tokens,
 };
 use crate::{
     commands::Command,
-    model::{ChannelId, Chat, ChatDrawer},
+    model::{ChannelId, Chat, ChatDrawer, MessageId},
     theme::{TextRole, Tokens, tokens::RADIUS_CONTROL, typography::text},
     view_model::ShellModel,
 };
@@ -38,6 +39,9 @@ pub(crate) struct ChatPanel {
     shown: Mutex<Option<(ChannelId, usize)>>,
     /// The message the menu of a message hangs from.
     menu: ElementRef,
+    /// The messages the channel was opened with: the ones that come
+    /// later come in with a motion.
+    arrivals: Arrivals<ChannelId, MessageId>,
 }
 
 impl Component for ChatPanel {
@@ -48,6 +52,7 @@ impl Component for ChatPanel {
             scroll: ScrollState::new(),
             shown: Mutex::new(None),
             menu: ElementRef::new(),
+            arrivals: Arrivals::new(),
         }
     }
 
@@ -75,8 +80,8 @@ impl Component for ChatPanel {
                 &tokens,
                 &model,
                 &chat,
-                &self.scroll,
-                &self.menu,
+                (&self.scroll, &self.menu),
+                &self.arrivals.opened_with(chat.channel, || listed(&chat)),
             ));
         if let Some(line) = chat.typing_line() {
             column = column.child(typing_line(&tokens, &line));
@@ -86,7 +91,7 @@ impl Component for ChatPanel {
             column = column.child(
                 Popup::new(
                     self.menu.clone(),
-                    message_menu(&tokens, &model, &chat, entry),
+                    menu_below(&tokens, message_menu(&tokens, &model, &chat, entry)),
                 )
                 .open_signal(model.message_menu_signal())
                 .placement(Placement::BottomStart)

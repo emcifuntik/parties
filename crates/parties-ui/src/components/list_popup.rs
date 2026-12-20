@@ -1,26 +1,30 @@
 //! The list behind a field that shows one of several choices: a device, a
 //! format, a sound, a language.
 //!
-//! [`opens_list`] makes the closed field open its list; [`ListLayer`] is
-//! the list itself, which the shell mounts once and which hangs under
-//! whichever field is open.
+//! [`opens_list`] makes the closed field open its list, and close it on
+//! the next press; [`ListLayer`] is the list itself, which the shell mounts
+//! once and which hangs under whichever field is open.
+//!
+//! The list is as wide as its longest choice needs and never narrower than
+//! its field: a choice is read whole, whatever the width of the field.
 
 use lurq::{
-    app::{component::Component, ctx::Ctx},
+    app::{component::Component, ctx::Ctx, events::MouseEvent},
     components::{Column, Placement, Popup, Row, ScrollVertical, Spacer, Stack},
-    layout::Alignment,
+    layout::{Alignment, layout_kind::Justify},
     node::{CursorIcon, Element},
 };
 
 use super::{
     icon::{Icon, icon},
-    surface::{FILL, glass, scrollbar},
+    menu_below,
+    surface::{FILL, glass_fitted, scrollbar},
     tokens,
 };
 use crate::{
     commands::Command,
     model::{ListField, ListOption, OpenList},
-    theme::{TextRole, Tokens, typography::text},
+    theme::{Animated, TextRole, Tokens, typography::text},
     view_model::ShellModel,
 };
 
@@ -30,16 +34,33 @@ const PADDING: f32 = 6.0;
 const VISIBLE_ROWS: usize = 8;
 /// From the field to its list.
 const GAP: f32 = 4.0;
+/// The mark of the choice in use.
+const MARK: f32 = 14.0;
 
-/// The closed field `row`, made to open the list of `field` on a press.
+/// The closed field `row`, made to open the list of `field` on a press,
+/// and to close it on the next one.
+///
+/// The toolkit closes a list on Escape and on a press outside it, but a
+/// press on the field the list hangs from is not one outside: it comes
+/// here. The list is closed the way the toolkit closes it, through the
+/// signal it follows, and the owner of the state learns of it the same way.
 pub(crate) fn opens_list(model: &ShellModel, field: ListField, row: Row) -> Row {
+    let model_of_press = model.clone();
     row.ref_element(model.list_anchor(field))
         .cursor(CursorIcon::Pointer)
-        .on_click(model.command(Command::OpenList(field)))
+        .pressable()
+        .on_click(move |_: MouseEvent| {
+            let model = &model_of_press;
+            if model.list_open_of(field) {
+                model.list_open_signal().set(false);
+            } else {
+                model.dispatch(Command::OpenList(field));
+            }
+        })
 }
 
-/// The open list, under its field and as wide. The shell mounts it; it
-/// follows the list's state itself.
+/// The open list, under its field and at least as wide. The shell mounts
+/// it; it follows the list's state itself.
 pub(crate) struct ListLayer;
 
 impl Component for ListLayer {
@@ -56,22 +77,25 @@ impl Component for ListLayer {
             // Closed between two state updates: nothing to draw.
             return Stack::new();
         };
+        let anchor = model.list_anchor(list.field);
+        // The field was laid out before its list could be opened.
+        let field_width = anchor.bounds().width;
         Stack::new().child(
             Popup::new(
-                model.list_anchor(list.field),
-                options(&tokens, &model, &list),
+                anchor,
+                menu_below(&tokens, options(&tokens, &model, &list, field_width)),
             )
             .open_signal(model.list_open_signal())
             .placement(Placement::BottomStart)
-            .offset(0.0, GAP)
-            .match_anchor_width(true),
+            .offset(0.0, GAP),
         )
     }
 }
 
-/// The choices, on the glass of a menu.
-fn options(tokens: &Tokens, model: &ShellModel, list: &OpenList) -> Stack {
-    let mut rows = Column::new().width(FILL);
+/// The choices, on the glass of a menu: as wide as the longest of them
+/// needs, and no narrower than `field_width`.
+fn options(tokens: &Tokens, model: &ShellModel, list: &OpenList, field_width: f32) -> Stack {
+    let mut rows = Column::new().align_items(Alignment::Stretch);
     for (index, entry) in list.options.iter().enumerate() {
         rows = rows.child(option(tokens, model, index, entry));
     }
@@ -80,7 +104,6 @@ fn options(tokens: &Tokens, model: &ShellModel, list: &OpenList) -> Stack {
     let content: Element = if count > VISIBLE_ROWS {
         ScrollVertical::new(rows)
             .scrollbar(scrollbar(tokens))
-            .width(FILL)
             .height(shown)
             .into()
     } else {
@@ -88,41 +111,46 @@ fn options(tokens: &Tokens, model: &ShellModel, list: &OpenList) -> Stack {
     };
     // A popup is measured without a height limit, so the glass needs its
     // height spelled out.
-    glass(
+    glass_fitted(
         &tokens.menu,
         Column::new()
-            .width(FILL)
+            .min_width(field_width)
             .height(FILL)
             .padding(PADDING)
+            .align_items(Alignment::Stretch)
             .child(content),
     )
     .id("list-popup")
-    .width(FILL)
+    .min_width(field_width)
     .height(shown + PADDING * 2.0)
 }
 
+/// One choice. The row is as wide as its words and the room of the mark
+/// need; the column stretches it to the widest of them. The mark of the
+/// choice in use has its room in every row, so that a list is as wide
+/// whichever of its choices is in use.
 fn option(tokens: &Tokens, model: &ShellModel, index: usize, entry: &ListOption) -> Row {
     let hover = tokens.row_hover.fill;
-    let mut row = Row::new()
+    let row = Row::new()
         .id(format!("list-option-{index}"))
-        .width(FILL)
         .height(ROW)
         .padding_horizontal(8.0)
         .spacing(8.0)
         .rounded(tokens.row_hover.radius)
         .align_items(Alignment::Center)
+        .justify(Justify::SpaceBetween)
         .cursor(CursorIcon::Pointer)
-        .hovered(move |style| style.background(hover))
+        .pressable()
+        .hover_fill(hover)
         .on_click(model.command(Command::ChooseListOption(index)))
         .child(
             text(TextRole::Body, tokens.text, &entry.label)
                 .id(format!("list-option-{index}-label")),
-        )
-        .child(Spacer::new().flex(1.0));
+        );
     if entry.selected {
-        row = row
-            .class("selected")
-            .child(icon(Icon::Check, 14.0, tokens.accent));
+        row.class("selected")
+            .child(icon(Icon::Check, MARK, tokens.accent))
+    } else {
+        row.child(Spacer::new().width(MARK))
     }
-    row
 }

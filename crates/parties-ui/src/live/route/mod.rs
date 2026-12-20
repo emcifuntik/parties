@@ -1515,6 +1515,9 @@ pub fn route(
         Command::SetBackdropBlur(blur) => save(sources, |settings| {
             settings.appearance.backdrop_blur = blur;
         }),
+        Command::SetReduceMotion(on) => save(sources, |settings| {
+            settings.appearance.reduce_motion = on;
+        }),
         // The chat on show follows in the same turn: the projection and
         // the wish for pictures both read the row.
         Command::SetShowChatImages(on) => save(sources, |settings| {
@@ -1801,7 +1804,9 @@ pub fn route(
         // File dialogs and the file manager belong to the shell.
         | Command::ChooseKeyFile
         | Command::SaveRecoveryPhrase
-        | Command::OpenLogsFolder => Vec::new(),
+        | Command::OpenLogsFolder
+        // The pointer on the screen belongs to the shell too.
+        | Command::SetPointerHidden(_) => Vec::new(),
     }
 }
 

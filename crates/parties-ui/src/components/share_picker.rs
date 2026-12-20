@@ -24,7 +24,7 @@ use crate::{
     commands::Command,
     model::{ListField, ShareKind, SharePicker, ShareSource},
     theme::{
-        Surface, TextRole, Tokens,
+        Animated, Surface, TextRole, Tokens,
         tokens::{RADIUS_CHIP, RADIUS_CONTROL},
         typography::text,
     },
@@ -79,21 +79,20 @@ fn tabs(tokens: &Tokens, model: &ShellModel, current: ShareKind) -> Row {
             .spacing(8.0)
             .align_items(Alignment::Center)
             .cursor(CursorIcon::Pointer)
+            .pressable()
             .on_click(model.command(Command::SetShareKind(kind)))
             .child(icon(kind_icon(kind), 15.0, color))
             .child(text(TextRole::Label, color, kind.label()));
-        tabs = tabs.child(if chosen {
-            surfaced!(
-                tab,
-                Surface {
-                    radius: RADIUS_CONTROL - 3.0,
-                    ..tokens.control_lit
-                }
-            )
-            .class("current")
-        } else {
-            tab.rounded(RADIUS_CONTROL - 3.0)
-        });
+        // The lit surface blends from one tab to the other.
+        let tab = tab.selectable(
+            chosen,
+            Surface {
+                radius: RADIUS_CONTROL - 3.0,
+                ..tokens.control_lit
+            },
+            tokens.row_hover.fill,
+        );
+        tabs = tabs.child(if chosen { tab.class("current") } else { tab });
     }
     tabs
 }
@@ -139,6 +138,7 @@ fn tile(tokens: &Tokens, model: &ShellModel, source: &ShareSource, chosen: bool)
             .height(FILL)
             .padding(6.0)
             .cursor(CursorIcon::Pointer)
+            .pressable()
             .on_click(model.command(Command::SelectShareSource(source.id))),
         surface
     )
@@ -165,11 +165,7 @@ fn tile(tokens: &Tokens, model: &ShellModel, source: &ShareSource, chosen: bool)
                     .id(format!("share-source-{}-detail", source.id)),
             ),
     );
-    let card = if chosen {
-        card
-    } else {
-        card.hovered(move |style| style.background(hover))
-    };
+    let card = if chosen { card } else { card.hover_tint(hover) };
     let mut tile = Stack::new()
         .id(format!("share-source-{}", source.id))
         .size(TILE.0, TILE.1)
@@ -308,6 +304,7 @@ pub(crate) fn content(tokens: &Tokens, model: &ShellModel, picker: &SharePicker)
             let toggle = Row::new()
                 .id("share-audio")
                 .cursor(CursorIcon::Pointer)
+                .pressable()
                 .on_click(model.command(Command::SetShareWithAudio(!picker.share_audio)))
                 .child(switch(tokens, picker.share_audio));
             if picker.share_audio {

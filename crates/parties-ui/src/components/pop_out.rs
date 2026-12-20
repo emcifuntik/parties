@@ -49,7 +49,7 @@ use super::{
 use crate::{
     commands::Command,
     model::{Edge, PopOutPlace, Proportions, RoomStream, StreamView},
-    theme::{Surface, Tokens, tokens::RADIUS_CONTROL},
+    theme::{Animated, Enter, Exit, Motion, Surface, Tokens, tokens::RADIUS_CONTROL},
     view_model::ShellModel,
 };
 
@@ -213,6 +213,10 @@ impl Component for PopOut {
         } else {
             tokens.without_backdrop_blur()
         };
+        // And how much it moves, as in the shell.
+        let tokens = tokens.with_motion(Motion::reduced_if(
+            ctx.reduced_motion() || model.reduce_motion(),
+        ));
         ctx.provide_if_changed(tokens);
         let window = ctx.window();
 
@@ -255,6 +259,8 @@ impl Component for PopOut {
             .height(FILL)
             .background(tokens.well.fill)
             .clip()
+            // The controls fade as they come and go.
+            .keeps_leaving()
             .cursor(CursorIcon::Move)
             // The picture is what the window is moved by.
             .on_mouse_down({
@@ -418,7 +424,8 @@ fn controls(tokens: &Tokens, model: &ShellModel, width: f32) -> Row {
                 .align_items(Alignment::Center)
                 .justify(Justify::Center)
                 .cursor(CursorIcon::Pointer)
-                .hovered(move |style| style.background(hover))
+                .pressable()
+                .hover_tint(hover)
                 // A press on a control does not move the window.
                 .on_mouse_down(swallow_press)
                 .on_click(model.command(command))
@@ -439,6 +446,8 @@ fn controls(tokens: &Tokens, model: &ShellModel, width: f32) -> Row {
             CONTROL,
         )
         .spacing(6.0)
+        .entering(tokens.motion, Enter::Fade)
+        .leaving(tokens.motion, Exit::Fade)
         .child(button("pop-out-return", Icon::PopIn, Command::ReturnStream))
         .child(button("pop-out-close", Icon::Close, Command::CloseStream))
 }

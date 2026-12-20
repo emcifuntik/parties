@@ -42,6 +42,29 @@
 //!   of the stream the user watches (ivan's screen), the card of the
 //!   user's own screen share over the tiles of the room, or the overlay
 //!   that shows the session as a whole. The overlay goes with any view.
+//! - `--record <dir>`: record frames of the window into `<dir>` and
+//!   exit: `frame-00.png` and so on, and `sheet.png`, all of them side by
+//!   side in the order they were drawn, with a bar under each that says
+//!   how far into the recording it is. This is how a movement is looked
+//!   at: what `--act` does starts it, and the frames follow at even steps
+//!   of the animations' time, however long a frame takes to save.
+//! - `--frames <n>`: how many frames a recording has (12 when omitted).
+//! - `--every <ms>`: the animations' time between two frames (20).
+//! - `--act "<step> <step> ..."`: what happens before a recording, in
+//!   order: `click:<id>`, `hover:<id>`, `down:<id>` and `up` (a press that
+//!   is held), `move:<x>,<y>` (logical pixels), `leave` (the pointer
+//!   leaves the window), `key:<name>`, `wait:<ms>`, `open:<what>` (as
+//!   `--open`), `toast` (a notice) and `freeze`. The animations' clock
+//!   stops at `freeze`, or else before the last step: the recording
+//!   begins with what the steps after it start.
+//! - `--crop <id>[:<margin>]` or `--crop <x>,<y>,<width>,<height>`: record
+//!   only the element with that id and so many logical pixels around it
+//!   (24 when omitted), as it lies when the clock stops, or that area.
+//! - `--tile <px>`: how wide a frame is on the sheet (480 at most when
+//!   omitted).
+//! - `--reduce-motion`: start with "Reduce motion" on.
+//! - `--names "<name>|<name>|..."`: other names for the voice rooms and
+//!   then the text channels of the party, to see how a script is drawn.
 //! - `--light <name>`: Night, Ember, Smoke, Ocean, Dusk, Rose, Honey or Moss.
 //! - `--profile`: print the timings of every presented frame, and a summary
 //!   at exit (with the GPU time of the frames, where the renderer measures
@@ -75,10 +98,12 @@ use std::{
 
 use lurq::{
     app::{
-        Tree,
+        ScreenshotRegion, Tree,
         component::Component,
         ctx::{Ctx, Interval, Timeout},
+        events::MouseButton,
         profiler::{RecordingOptions, SampleData},
+        window::WindowHandle,
         winit_shell::WinitWindow,
     },
     node::Element,
@@ -119,6 +144,35 @@ struct HarnessProps {
     /// Draw what the window of a popped-out stream draws, in place of the
     /// shell.
     pop_out: bool,
+    /// Where a recording finds the window, to ask it for its frames.
+    window: Option<WindowSlot>,
+}
+
+/// The window of the harness, for what runs outside its components: the
+/// recorder asks it for frames from the loop's tick.
+#[derive(Clone, Default)]
+struct WindowSlot(Arc<Mutex<Option<WindowHandle>>>);
+
+impl PartialEq for WindowSlot {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl WindowSlot {
+    fn get(&self) -> Option<WindowHandle> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn set(&self, window: WindowHandle) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(window);
+    }
 }
 
 /// Where a `--capture` run stands.
@@ -148,6 +202,9 @@ impl Component for Harness {
         let props = ctx.props::<HarnessProps>().clone();
         let mut timeouts = Vec::new();
         let mut intervals = Vec::new();
+        if let Some(slot) = &props.window {
+            slot.set(ctx.window());
+        }
 
         if let Some(path) = props.capture {
             // Pictures decode on worker threads. Capture once none is
@@ -342,6 +399,410 @@ impl Sweep {
     }
 }
 
+/// One step of `--act`.
+#[derive(Clone, Debug)]
+enum Act {
+    Click(String),
+    Hover(String),
+    Down(String),
+    Up,
+    Move(f32, f32),
+    Leave,
+    Key(String),
+    Wait(Duration),
+    Open(String),
+    Toast,
+    Freeze,
+}
+
+impl Act {
+    fn parse(step: &str) -> Self {
+        let (name, value) = step.split_once(':').unwrap_or((step, ""));
+        let needs = |what: &str| {
+            if value.is_empty() {
+                usage(&format!("--act {name} needs {what}: {name}:<{what}>"));
+            }
+            value.to_owned()
+        };
+        match name {
+            "click" => Self::Click(needs("id")),
+            "hover" => Self::Hover(needs("id")),
+            "down" => Self::Down(needs("id")),
+            "up" => Self::Up,
+            "move" => {
+                let place = needs("x,y");
+                let parsed = place
+                    .split_once(',')
+                    .and_then(|(x, y)| Some((x.trim().parse().ok()?, y.trim().parse().ok()?)));
+                match parsed {
+                    Some((x, y)) => Self::Move(x, y),
+                    None => usage("--act move takes a place: move:<x>,<y>"),
+                }
+            }
+            "leave" => Self::Leave,
+            "key" => Self::Key(needs("name")),
+            "wait" => match needs("ms").parse() {
+                Ok(millis) => Self::Wait(Duration::from_millis(millis)),
+                Err(_) => usage("--act wait takes milliseconds: wait:<ms>"),
+            },
+            "open" => Self::Open(needs("what")),
+            "toast" => Self::Toast,
+            "freeze" => Self::Freeze,
+            other => usage(&format!(
+                "unknown step {other}: use click:<id>, hover:<id>, down:<id>, up, move:<x>,<y>, leave, key:<name>, wait:<ms>, open:<what>, toast or freeze"
+            )),
+        }
+    }
+}
+
+/// What `--crop` names.
+#[derive(Clone, Debug)]
+enum Crop {
+    Around(String, f32),
+    Area(ScreenshotRegion),
+}
+
+/// What `--record` and its companions ask for.
+#[derive(Clone)]
+struct Recording {
+    dir: PathBuf,
+    frames: usize,
+    every: Duration,
+    acts: Vec<Act>,
+    crop: Option<Crop>,
+    tile: Option<u32>,
+}
+
+/// How long a step of `--act` gets to be drawn before the next one.
+const ACT_SETTLE: Duration = Duration::from_millis(350);
+/// The same once the clock of the animations stands: a few turns of the
+/// loop, in which what the step started is rendered.
+const FROZEN_SETTLE: Duration = Duration::from_millis(120);
+/// How long a recording gets on top of what its steps wait for. A window
+/// that is never drawn (its screen is off, the driver lost the device)
+/// writes no frame: the recording then ends with an error, it does not
+/// stay.
+const RECORD_LIMIT: Duration = Duration::from_secs(45);
+/// The space between the frames of a sheet, the height of the bar under
+/// each, and the colours of the sheet, of a bar and of its filled part.
+const SHEET_GAP: u32 = 8;
+const SHEET_BAR: u32 = 4;
+const SHEET_PAPER: [u8; 4] = [40, 40, 46, 255];
+const SHEET_BAR_EMPTY: [u8; 4] = [70, 70, 78, 255];
+const SHEET_BAR_FILLED: [u8; 4] = [143, 220, 255, 255];
+/// The widest a sheet gets, in pixels: more frames make more rows.
+const SHEET_WIDTH: u32 = 2400;
+
+/// Where a recording stands.
+enum RecordStage {
+    /// Waiting for the first frames and for the pictures to decode.
+    Settling,
+    /// The step at this index runs when its time has come.
+    Acting(usize, Instant),
+    /// The frame at this index; whether it was asked for.
+    Shooting(usize, bool),
+    /// Every frame was asked for; the sheet is made once the last is read.
+    Composing(Instant),
+    Done,
+}
+
+/// Records what `--act` starts, from the loop's tick: there the tree takes
+/// the pointer and the animations' clock.
+struct Recorder {
+    recording: Recording,
+    model: ShellModel,
+    window: WindowSlot,
+    started: Instant,
+    stage: RecordStage,
+    /// The moment the animations' clock stopped at.
+    frozen: Option<Instant>,
+    region: Option<ScreenshotRegion>,
+    /// Where the steps left the pointer, in physical pixels.
+    pointer: Option<(f32, f32)>,
+}
+
+impl Recorder {
+    fn new(recording: Recording, model: ShellModel, window: WindowSlot) -> Self {
+        let waits: Duration = recording
+            .acts
+            .iter()
+            .map(|act| match act {
+                Act::Wait(wait) => *wait,
+                _ => ACT_SETTLE,
+            })
+            .sum();
+        std::thread::spawn(move || {
+            std::thread::sleep(RECORD_LIMIT + waits);
+            eprintln!("--record: the window drew no frame to record in time");
+            std::process::exit(2);
+        });
+        Self {
+            recording,
+            model,
+            window,
+            started: Instant::now(),
+            stage: RecordStage::Settling,
+            frozen: None,
+            region: None,
+            pointer: None,
+        }
+    }
+
+    fn frame_path(&self, frame: usize) -> PathBuf {
+        self.recording.dir.join(format!("frame-{frame:02}.png"))
+    }
+
+    /// The step the clock stops before: `freeze`, or the last one.
+    fn freeze_at(&self) -> usize {
+        let acts = &self.recording.acts;
+        acts.iter()
+            .position(|act| matches!(act, Act::Freeze))
+            .unwrap_or(acts.len().saturating_sub(1))
+    }
+
+    fn center(tree: &mut Tree, id: &str) -> (f32, f32) {
+        let Some(bounds) = tree
+            .get_element_by_id_mut(id)
+            .and_then(|element| element.bounds())
+        else {
+            eprintln!("--act: the window has no element with the id {id}");
+            std::process::exit(1);
+        };
+        // The tree takes the pointer in physical pixels.
+        let scale = tree.scale_factor();
+        (
+            (bounds.x + bounds.width / 2.0) * scale,
+            (bounds.y + bounds.height / 2.0) * scale,
+        )
+    }
+
+    fn run(&mut self, tree: &mut Tree, act: &Act) {
+        match act {
+            Act::Click(id) | Act::Hover(id) | Act::Down(id) => {
+                let (x, y) = Self::center(tree, id);
+                self.pointer = Some((x, y));
+                tree.mouse_move(x, y);
+                if !matches!(act, Act::Hover(_)) {
+                    tree.mouse_down(x, y, MouseButton::Left);
+                }
+                if matches!(act, Act::Click(_)) {
+                    tree.mouse_up(x, y, MouseButton::Left);
+                }
+            }
+            Act::Up => {
+                if let Some((x, y)) = self.pointer {
+                    tree.mouse_up(x, y, MouseButton::Left);
+                }
+            }
+            Act::Move(x, y) => {
+                let scale = tree.scale_factor();
+                self.pointer = Some((x * scale, y * scale));
+                tree.mouse_move(x * scale, y * scale);
+            }
+            Act::Leave => {
+                self.pointer = None;
+                tree.mouse_leave_window();
+            }
+            Act::Key(name) => {
+                tree.key_down(name.clone(), name.clone(), false, false, false);
+                tree.key_up(name.clone(), name.clone(), false, false, false);
+            }
+            Act::Open(what) => open_at_start(&self.model, what),
+            Act::Toast => self.model.dispatch(Command::CopyFingerprint),
+            Act::Wait(_) | Act::Freeze => {}
+        }
+        tree.request_redraw();
+    }
+
+    /// The area `--crop` names, as the window is laid out now.
+    fn crop(&self, tree: &mut Tree) -> Option<ScreenshotRegion> {
+        match self.recording.crop.as_ref()? {
+            Crop::Area(region) => Some(*region),
+            Crop::Around(id, margin) => {
+                let bounds = tree.get_element_by_id_mut(id)?.bounds()?;
+                Some(ScreenshotRegion {
+                    x: (bounds.x - margin).max(0.0),
+                    y: (bounds.y - margin).max(0.0),
+                    width: bounds.width + margin * 2.0,
+                    height: bounds.height + margin * 2.0,
+                })
+            }
+        }
+    }
+
+    fn tick(&mut self, tree: &mut Tree) {
+        let now = Instant::now();
+        match self.stage {
+            RecordStage::Settling => {
+                let decoded = lurq::images::wait_for_decoded_images(Duration::ZERO);
+                if decoded && self.started.elapsed() >= CAPTURE_AFTER + CAPTURE_SETTLE {
+                    self.stage = RecordStage::Acting(0, now);
+                }
+            }
+            RecordStage::Acting(next, due) => {
+                if now < due {
+                    return;
+                }
+                if next == self.freeze_at() && self.frozen.is_none() {
+                    // From here on the animations are drawn at the times
+                    // the frames ask for.
+                    self.frozen = Some(now);
+                    tree.set_animation_clock(Some(now));
+                    self.region = self.crop(tree);
+                }
+                let Some(act) = self.recording.acts.get(next).cloned() else {
+                    if self.frozen.is_none() {
+                        self.frozen = Some(now);
+                        tree.set_animation_clock(Some(now));
+                    }
+                    // What a step brought on show is found now.
+                    if self.region.is_none() {
+                        self.region = self.crop(tree);
+                        if self.region.is_none() && self.recording.crop.is_some() {
+                            eprintln!("--crop: the window has no such element");
+                            std::process::exit(1);
+                        }
+                    }
+                    self.stage = RecordStage::Shooting(0, false);
+                    return;
+                };
+                self.run(tree, &act);
+                let settle = match act {
+                    Act::Wait(wait) => wait,
+                    _ if self.frozen.is_some() => FROZEN_SETTLE,
+                    _ => ACT_SETTLE,
+                };
+                self.stage = RecordStage::Acting(next + 1, now + settle);
+            }
+            RecordStage::Shooting(frame, asked) => {
+                let path = self.frame_path(frame);
+                if !asked {
+                    let Some(window) = self.window.get() else {
+                        return;
+                    };
+                    let step = u32::try_from(frame).unwrap_or(u32::MAX);
+                    let at = self.frozen.unwrap_or(now) + self.recording.every * step;
+                    tree.set_animation_clock(Some(at));
+                    tree.request_redraw();
+                    match self.region {
+                        Some(region) => window.screenshot_region(path, region),
+                        None => window.screenshot(path),
+                    }
+                    self.stage = RecordStage::Shooting(frame, true);
+                } else if std::fs::metadata(&path).is_ok_and(|file| file.len() > 0) {
+                    self.stage = if frame + 1 < self.recording.frames {
+                        RecordStage::Shooting(frame + 1, false)
+                    } else {
+                        RecordStage::Composing(now)
+                    };
+                }
+            }
+            RecordStage::Composing(since) => {
+                // A frame that is still being written does not decode yet.
+                if since.elapsed() < CAPTURE_POLL {
+                    return;
+                }
+                match self.sheet() {
+                    Ok(sheet) => {
+                        println!(
+                            "recorded {} frames, {} ms of the animations apart: {}",
+                            self.recording.frames,
+                            self.recording.every.as_millis(),
+                            sheet.display()
+                        );
+                        if let Some(region) = self.region {
+                            println!(
+                                "the area recorded: {},{},{},{}",
+                                region.x, region.y, region.width, region.height
+                            );
+                        }
+                    }
+                    Err(error) if since.elapsed() < Duration::from_secs(5) => {
+                        let _ = error;
+                        self.stage = RecordStage::Composing(since);
+                        return;
+                    }
+                    Err(error) => {
+                        eprintln!("the sheet could not be made: {error}");
+                        std::process::exit(1);
+                    }
+                }
+                tree.set_animation_clock(None);
+                self.stage = RecordStage::Done;
+                if let Some(window) = self.window.get() {
+                    window.close();
+                }
+            }
+            RecordStage::Done => {}
+        }
+    }
+
+    /// Lays the frames out side by side, row after row, each with a bar
+    /// under it that is filled as far as the recording has come.
+    fn sheet(&self) -> Result<PathBuf, image::ImageError> {
+        let count = self.recording.frames;
+        let mut frames = Vec::with_capacity(count);
+        for frame in 0..count {
+            frames.push(image::open(self.frame_path(frame))?.into_rgba8());
+        }
+        let Some(first) = frames.first() else {
+            return Ok(self.recording.dir.clone());
+        };
+        let tile_width = self
+            .recording
+            .tile
+            .unwrap_or_else(|| first.width().min(480))
+            .max(1);
+        let tile_height = (first.height() * tile_width).div_ceil(first.width()).max(1);
+        let count = u32::try_from(count).unwrap_or(u32::MAX);
+        let columns = ((SHEET_WIDTH - SHEET_GAP) / (tile_width + SHEET_GAP)).clamp(1, count);
+        let rows = count.div_ceil(columns);
+        let cell = (tile_width + SHEET_GAP, tile_height + SHEET_BAR + SHEET_GAP);
+        let mut sheet = image::RgbaImage::from_pixel(
+            columns * cell.0 + SHEET_GAP,
+            rows * cell.1 + SHEET_GAP,
+            image::Rgba(SHEET_PAPER),
+        );
+        for (index, frame) in (0_u32..).zip(&frames) {
+            let (x, y) = (
+                SHEET_GAP + (index % columns) * cell.0,
+                SHEET_GAP + (index / columns) * cell.1,
+            );
+            let tile = if frame.width() == tile_width {
+                frame.clone()
+            } else {
+                image::imageops::resize(
+                    frame,
+                    tile_width,
+                    tile_height,
+                    image::imageops::FilterType::Triangle,
+                )
+            };
+            // Over the paper as it would be over a window: a frame of a
+            // window that is see-through keeps its own colours.
+            image::imageops::replace(&mut sheet, &tile, i64::from(x), i64::from(y));
+            let filled = if count > 1 {
+                tile_width * index / (count - 1)
+            } else {
+                tile_width
+            };
+            for bar_x in 0..tile_width {
+                let color = if bar_x < filled.max(1) {
+                    SHEET_BAR_FILLED
+                } else {
+                    SHEET_BAR_EMPTY
+                };
+                for bar_y in 0..SHEET_BAR {
+                    sheet.put_pixel(x + bar_x, y + tile_height + bar_y, image::Rgba(color));
+                }
+            }
+        }
+        let path = self.recording.dir.join("sheet.png");
+        sheet.save(&path)?;
+        Ok(path)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Renderer {
     Wgpu,
@@ -401,6 +862,16 @@ struct Options {
     renderer: Renderer,
     size: Option<(u32, u32)>,
     position: Option<(i32, i32)>,
+    record: Option<PathBuf>,
+    frames: usize,
+    every: Duration,
+    acts: Vec<Act>,
+    crop: Option<Crop>,
+    tile: Option<u32>,
+    reduce_motion: bool,
+    /// Names for the rooms and channels of the party, in place of the
+    /// fixture's.
+    names: Vec<String>,
 }
 
 fn usage(problem: &str) -> ! {
@@ -408,7 +879,8 @@ fn usage(problem: &str) -> ! {
     eprintln!(
         "usage: glass_shell [--capture <path>] [--view home|settings|party|room|stream|join|trust|key-changed] [--page <settings page>] [--parties <n>] [--party-page <party settings page>] [--menu \
          stream|presence] [--light <name>] [--profile] [--seconds <n>] [--exercise] [--sweep] [--no-blur] \
-         [--renderer wgpu|dx12] [--size <width>x<height>] [--position <x>,<y>]"
+         [--renderer wgpu|dx12] [--size <width>x<height>] [--position <x>,<y>] [--reduce-motion] [--names \"<name>|...\"] \
+         [--record <dir> [--frames <n>] [--every <ms>] [--act \"<step> ...\"] [--crop <id>[:<margin>]|<x>,<y>,<w>,<h>] [--tile <px>]]"
     );
     std::process::exit(2);
 }
@@ -431,6 +903,14 @@ fn parse_options() -> Options {
         renderer: Renderer::Wgpu,
         size: None,
         position: None,
+        record: None,
+        frames: 12,
+        every: Duration::from_millis(20),
+        acts: Vec::new(),
+        crop: None,
+        tile: None,
+        reduce_motion: false,
+        names: Vec::new(),
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -440,6 +920,53 @@ fn parse_options() -> Options {
         };
         match arg.as_str() {
             "--capture" => options.capture = Some(PathBuf::from(value("--capture"))),
+            "--record" => options.record = Some(PathBuf::from(value("--record"))),
+            "--frames" => match value("--frames").parse() {
+                Ok(frames) if frames > 0 => options.frames = frames,
+                _ => usage("--frames takes a number of frames"),
+            },
+            "--every" => match value("--every").parse() {
+                Ok(millis) => options.every = Duration::from_millis(millis),
+                Err(_) => usage("--every takes milliseconds"),
+            },
+            "--act" => {
+                let steps = value("--act");
+                options
+                    .acts
+                    .extend(steps.split_whitespace().map(Act::parse));
+            }
+            "--crop" => {
+                let named = value("--crop");
+                let numbers: Vec<f32> = named
+                    .split(',')
+                    .filter_map(|number| number.trim().parse().ok())
+                    .collect();
+                options.crop = Some(match numbers[..] {
+                    [x, y, width, height] if named.split(',').count() == 4 => {
+                        Crop::Area(ScreenshotRegion {
+                            x,
+                            y,
+                            width,
+                            height,
+                        })
+                    }
+                    _ => match named.split_once(':') {
+                        Some((id, margin)) => match margin.parse() {
+                            Ok(margin) => Crop::Around(id.to_owned(), margin),
+                            Err(_) => usage("--crop takes <id>:<margin> with a number of pixels"),
+                        },
+                        None => Crop::Around(named, 24.0),
+                    },
+                });
+            }
+            "--tile" => match value("--tile").parse() {
+                Ok(tile) if tile > 0 => options.tile = Some(tile),
+                _ => usage("--tile takes a width in pixels"),
+            },
+            "--reduce-motion" => options.reduce_motion = true,
+            "--names" => {
+                options.names = value("--names").split('|').map(str::to_owned).collect();
+            }
             "--view" => {
                 options.view = match value("--view").as_str() {
                     "home" => StartView::Home,
@@ -700,6 +1227,15 @@ fn main() {
     state.light = options.light;
     state.open_menu = options.menu;
     state.backdrop_blur = options.backdrop_blur;
+    state.reduce_motion = options.reduce_motion;
+    // The rooms first, then the channels, as the list shows them.
+    let mut names = options.names.iter();
+    for (room, name) in state.voice_rooms.iter_mut().zip(names.by_ref()) {
+        room.name.clone_from(name);
+    }
+    for (channel, name) in state.text_channels.iter_mut().zip(names) {
+        channel.name.clone_from(name);
+    }
     let model = ShellModel::new(state);
     if let Some(open) = &options.open {
         open_at_start(&model, open);
@@ -709,6 +1245,25 @@ fn main() {
         // The harness waits for this file to appear.
         let _ = std::fs::remove_file(path);
     }
+    let recording = options.record.as_ref().map(|dir| {
+        // The recorder waits for each frame's file to appear.
+        let _ = std::fs::remove_dir_all(dir);
+        if let Err(error) = std::fs::create_dir_all(dir) {
+            usage(&format!(
+                "--record: {} cannot be made: {error}",
+                dir.display()
+            ));
+        }
+        Recording {
+            dir: dir.clone(),
+            frames: options.frames,
+            every: options.every,
+            acts: options.acts.clone(),
+            crop: options.crop.clone(),
+            tile: options.tile,
+        }
+    });
+    let window_slot = recording.as_ref().map(|_| WindowSlot::default());
 
     let mut app = window::app();
     let mut tree = window::tree();
@@ -717,7 +1272,7 @@ fn main() {
     }
     // A recording of lurq's profiler has the GPU time of the frames, which
     // arrives a frame or more after each of them.
-    let recording = options.profile.then(|| {
+    let profile_recording = options.profile.then(|| {
         let profiling = tree.profiling_handle();
         let session = profiling
             .start_recording(RecordingOptions::default())
@@ -727,11 +1282,12 @@ fn main() {
     tree.mount_root::<Harness>(
         &mut app,
         HarnessProps {
-            model,
+            model: model.clone(),
             capture: options.capture.clone(),
             close_after: options.close_after,
             exercise: options.exercise,
             pop_out: options.view == StartView::PopOut,
+            window: window_slot.clone(),
         },
     );
 
@@ -749,10 +1305,16 @@ fn main() {
     let mut shell = shell
         // A run that ends by itself should not take the keyboard from whoever
         // is working.
-        .with_start_without_focus(options.capture.is_some() || options.close_after.is_some());
+        .with_start_without_focus(
+            options.capture.is_some() || options.close_after.is_some() || recording.is_some(),
+        );
     if options.sweep {
         let mut sweep = Sweep::new();
         shell = shell.on_tick(move |tree, _since_last| sweep.tick(tree));
+    }
+    if let (Some(recording), Some(slot)) = (recording, window_slot) {
+        let mut recorder = Recorder::new(recording, model, slot);
+        shell = shell.on_tick(move |tree, _since_last| recorder.tick(tree));
     }
 
     let stats = Arc::new(Mutex::new(FrameStats::default()));
@@ -812,7 +1374,7 @@ fn main() {
         );
     }
 
-    if let Some((profiling, session)) = recording {
+    if let Some((profiling, session)) = profile_recording {
         match session.and_then(|id| profiling.end(id)) {
             Ok(report) => {
                 // The first frame is left out here too.

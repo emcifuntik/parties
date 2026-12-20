@@ -7,9 +7,9 @@ mod common;
 use std::sync::{Arc, Mutex};
 
 use common::Harness;
-use lurq::app::{App, Tree, events::MouseButton};
+use lurq::app::{App, events::MouseButton};
 use parties_ui::{
-    Command, PopOut, Shell, ShellModel,
+    Command, PopOut, ShellModel,
     components::pop_out::PopOutProps,
     fixtures::{self, FixtureCore, Pictures},
     model::{CameraInset, Corner, ShellState, StreamSource, StreamStats, StreamView, UserId},
@@ -73,7 +73,7 @@ fn no_view_of_a_stream_has_a_choice_of_quality() {
     let shell = Harness::with(fixtures::glass_pop_out(&Pictures::none()));
     let mut app = App::new();
     theme::install(&mut app);
-    let mut tree = Tree::new();
+    let mut tree = common::tree_for(&app, false);
     tree.resize(480, 270);
     tree.mount_root::<PopOut>(&mut app, PopOutProps::plain(shell.model.clone()));
     tree.pass_headless(&mut app);
@@ -138,13 +138,7 @@ fn recorded(state: ShellState) -> (Harness, Arc<Mutex<Vec<Command>>>) {
             model.apply(state);
         })
     });
-    let mut app = App::new();
-    theme::install(&mut app);
-    let mut tree = Tree::new();
-    tree.resize(common::WIDTH, common::HEIGHT);
-    tree.mount_root::<Shell>(&mut app, model.clone());
-    let mut shell = Harness { app, tree, model };
-    shell.pass();
+    let mut shell = Harness::on_model(model, false);
     shell.pass();
     (shell, sent)
 }

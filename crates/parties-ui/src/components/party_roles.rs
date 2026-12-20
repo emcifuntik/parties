@@ -25,7 +25,7 @@ use crate::{
         permission_copy::{PermissionCopy, PermissionSection, ROLE_COLUMNS},
     },
     theme::{
-        Surface, TextRole, Tokens,
+        Animated, Surface, TextRole, Tokens,
         metrics::PANEL_GAP,
         tokens::{RADIUS_CHIP, RADIUS_CONTROL},
         typography::{paragraph, text, text_input},
@@ -152,14 +152,10 @@ fn role_row(
     }
     let row = row
         .cursor(CursorIcon::Pointer)
+        .pressable()
         .on_click(model.admin(AdminCommand::SelectRole(role.id)));
-    if current {
-        surfaced!(row, tokens.row_selected).class("current")
-    } else {
-        let hover = tokens.row_hover.fill;
-        row.rounded(RADIUS_CONTROL)
-            .hovered(move |style| style.background(hover))
-    }
+    let row = row.selectable(current, tokens.row_selected, tokens.row_hover.fill);
+    if current { row.class("current") } else { row }
 }
 
 fn holder_row(tokens: &Tokens, model: &ShellModel, holder: &RoleHolder) -> Row {
@@ -244,7 +240,8 @@ fn roles_card(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> Stack {
                     .align_items(Alignment::Center)
                     .justify(Justify::Center)
                     .cursor(CursorIcon::Pointer)
-                    .hovered(move |style| style.background(hover))
+                    .pressable()
+                    .hover_tint(hover)
                     .on_click(model.admin(AdminCommand::NewRole)),
                 tokens.control
             )
@@ -306,7 +303,8 @@ fn roles_card(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> Stack {
                 .align_items(Alignment::Center)
                 .rounded(RADIUS_CONTROL)
                 .cursor(CursorIcon::Pointer)
-                .hovered(move |style| style.background(hover))
+                .pressable()
+                .hover_fill(hover)
                 .on_click(model.admin(AdminCommand::AddRoleHolder))
                 .child(icon(Icon::Plus, 14.0, tokens.text_muted))
                 .child(text(TextRole::Label, tokens.text_secondary, "Add member")),
@@ -363,6 +361,7 @@ fn swatch(tokens: &Tokens, model: &ShellModel, color: RoleColor, current: bool) 
         .background(tokens.control.fill)
         .border_inside(if current { 2.0 } else { 1.0 }, ring)
         .cursor(CursorIcon::Pointer)
+        .pressable()
         .on_click(model.admin(AdminCommand::SetRoleColor(color)))
         .child(
             Rect::new(10.0, 10.0)
@@ -390,6 +389,7 @@ fn half_switch(
         .height(24.0)
         .align_items(Alignment::Center)
         .cursor(CursorIcon::Pointer)
+        .pressable()
         .on_click(toggle)
         .child(text(TextRole::Label, tokens.text, label))
         .child(Spacer::new().flex(1.0))
@@ -484,7 +484,8 @@ fn editor_card(tokens: &Tokens, model: &ShellModel, draft: &Role) -> Stack {
                     .spacing(8.0)
                     .align_items(Alignment::Center)
                     .cursor(CursorIcon::Pointer)
-                    .hovered(move |style| style.background(hover))
+                    .pressable()
+                    .hover_tint(hover)
                     .on_click(model.admin(AdminCommand::ViewAsRole)),
                 tokens.control
             )
@@ -500,6 +501,7 @@ fn editor_card(tokens: &Tokens, model: &ShellModel, draft: &Role) -> Stack {
                     .align_items(Alignment::Center)
                     .justify(Justify::Center)
                     .cursor(CursorIcon::Pointer)
+                    .pressable()
                     .on_click(model.admin(AdminCommand::DeleteRole)),
                 tokens.control_danger
             )
@@ -640,6 +642,7 @@ fn permission_row(
     let row = Row::new()
         .id(format!("role-perm-{slug}"))
         .cursor(CursorIcon::Pointer)
+        .pressable()
         .on_click(model.admin(AdminCommand::SetRolePermission(entry.flag, !on)));
     let row = if on { row.class("on") } else { row };
     let mut controls: Vec<Element> = Vec::new();

@@ -4,6 +4,11 @@
 //! The column is as wide as a notice and as tall as what it holds, and no
 //! more: a layer over the whole window would take the presses meant for the
 //! panels under it.
+//!
+//! A notice takes its place as it comes (its height grows, it comes down
+//! and fades in) and gives it back as it goes, so the ones under it move
+//! up without a jump. The column stays mounted for that: a notice that was
+//! sent away is still drawn while it leaves, and takes no press.
 
 use lurq::{
     app::{component::Component, ctx::Ctx},
@@ -23,8 +28,9 @@ use crate::{
     commands::Command,
     model::{Reconnecting, Toast, ToastKind},
     theme::{
-        Glass, Surface, TextRole, Tokens,
-        metrics::TITLE_BAR_HEIGHT,
+        Animated, Enter, Exit, Glass, Surface, TextRole, Tokens,
+        metrics::{TITLE_BAR_HEIGHT, TOAST_GAP},
+        motion::NoticeLines,
         tokens::RADIUS_CONTROL,
         typography::{paragraph, text},
     },
@@ -35,16 +41,12 @@ use crate::{
 pub(crate) const WIDTH: f32 = 416.0;
 /// Space between the title bar and the first notice.
 const TOP: f32 = 8.0;
-const GAP: f32 = 8.0;
-const BANNER: f32 = 56.0;
-const TOAST: f32 = 44.0;
+const GAP: f32 = TOAST_GAP;
 /// About how many characters of a notice fit one line of the column: the
 /// column less the mark and the padding, in the label's size. Fewer than
 /// really fit, so that a long notice gets a line too many rather than one
 /// too few.
 const LINE_CHARS: usize = 44;
-/// What a further line adds to the height of a notice.
-const LINE: f32 = 18.0;
 /// The most lines a notice is given.
 const MAX_LINES: u32 = 3;
 
@@ -58,13 +60,27 @@ fn toast_lines(toast: &Toast) -> u32 {
         .clamp(1, MAX_LINES)
 }
 
-/// The height of a notice of so many lines.
-fn toast_height(lines: u32) -> f32 {
+/// The size of a notice of so many lines.
+fn toast_size(lines: u32) -> NoticeLines {
     match lines {
-        0 | 1 => TOAST,
-        2 => TOAST + LINE,
-        _ => TOAST + 2.0 * LINE,
+        0 | 1 => NoticeLines::One,
+        2 => NoticeLines::Two,
+        _ => NoticeLines::Three,
     }
+}
+
+/// The place of one notice in the column: as high as the notice with the
+/// gap under it, which comes and goes with it.
+fn slot(tokens: &Tokens, key: String, size: NoticeLines, notice: impl Into<Element>) -> Row {
+    Row::new()
+        .key(key)
+        .width(FILL)
+        .height(size.slot_height())
+        .align_items(Alignment::Start)
+        .overflow_visible()
+        .entering(tokens.motion, Enter::Notice(size))
+        .leaving(tokens.motion, Exit::Notice(size))
+        .child(notice)
 }
 
 pub(crate) struct Notices;
@@ -83,27 +99,45 @@ impl Component for Notices {
         let toasts = model.toasts();
         let width = ctx.window().logical_width();
 
-        let mut column = Column::new().width(FILL).spacing(GAP);
+        // What comes, what leaves and what moves up into a freed place are
+        // drawn past the edge of the column, which is as high as the
+        // notices that stay.
+        let mut column = Column::new().width(FILL).overflow_visible().keeps_leaving();
         let mut height = 0.0;
         if let Some(banner) = &reconnecting {
-            column = column.child(reconnect_banner(&tokens, &model, banner));
-            height += BANNER + GAP;
+            let size = NoticeLines::Banner;
+            column = column.child(slot(
+                &tokens,
+                "reconnecting".to_owned(),
+                size,
+                reconnect_banner(&tokens, &model, banner),
+            ));
+            height += size.slot_height();
         }
         for toast in &toasts {
-            column = column.child(toast_row(&tokens, &model, toast));
-            height += toast_height(toast_lines(toast)) + GAP;
+            let size = toast_size(toast_lines(toast));
+            column = column.child(slot(
+                &tokens,
+                format!("toast-{}", toast.id),
+                size,
+                toast_row(&tokens, &model, toast, size),
+            ));
+            height += size.slot_height();
         }
-        let height = (height - GAP).max(0.0);
-        Stack::new()
-            .id("notices")
+        // As high as what it holds, less the gap under the last notice;
+        // with nothing to show it has no height and no name, and what
+        // leaves is drawn past its edge.
+        let shown = height > 0.0;
+        let frame = Stack::new()
             .absolute(
                 ((width - WIDTH) / 2.0).max(0.0),
                 TITLE_BAR_HEIGHT + TOP,
                 WIDTH,
-                height,
+                (height - GAP).max(0.0),
             )
             .overflow_visible()
-            .child(column)
+            .child(column);
+        if shown { frame.id("notices") } else { frame }
     }
 }
 
@@ -142,13 +176,13 @@ fn reconnect_banner(tokens: &Tokens, model: &ShellModel, banner: &Reconnecting) 
     )
     .id("reconnecting")
     .width(FILL)
-    .height(BANNER)
+    .height(NoticeLines::Banner.height())
 }
 
 /// One notice: as wide as its text, in the middle of the column; a
 /// sentence longer than the column is wrapped and the notice is as wide
 /// as the column. A click sends it away.
-fn toast_row(tokens: &Tokens, model: &ShellModel, toast: &Toast) -> Row {
+fn toast_row(tokens: &Tokens, model: &ShellModel, toast: &Toast, size: NoticeLines) -> Row {
     let (surface, color, mark): (Surface, _, Element) = match &toast.kind {
         ToastKind::Done => (
             tokens.overlay_panel,
@@ -172,7 +206,7 @@ fn toast_row(tokens: &Tokens, model: &ShellModel, toast: &Toast) -> Row {
         ),
     };
     let lines = toast_lines(toast);
-    let height = toast_height(lines);
+    let height = size.height();
     let words: Element = if lines == 1 {
         text(TextRole::Label, color, &toast.text)
             .id(format!("toast-{}-text", toast.id))
@@ -202,6 +236,7 @@ fn toast_row(tokens: &Tokens, model: &ShellModel, toast: &Toast) -> Row {
                     .spacing(10.0)
                     .align_items(Alignment::Center)
                     .cursor(CursorIcon::Pointer)
+                    .pressable()
                     .on_click(model.command(Command::DismissToast(toast.id))),
                 Surface {
                     radius: RADIUS_CONTROL + 2.0,

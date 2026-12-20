@@ -93,6 +93,7 @@ fn changed() -> Settings {
             light: Light::Moss,
             backdrop_blur: false,
             show_chat_images: false,
+            reduce_motion: true,
         },
         storage: StorageSettings {
             picture_cache_mib: 1024,
@@ -107,7 +108,7 @@ const ROWS: [(&str, i64); 7] = [
     ("video", 8),
     ("hotkeys", 7),
     ("app", 11),
-    ("appearance", 3),
+    ("appearance", 4),
     ("storage", 1),
 ];
 
@@ -325,6 +326,7 @@ fn every_named_value_reads_back() {
                 backdrop_blur,
                 // The other way round, so that each is seen both ways.
                 show_chat_images: !backdrop_blur,
+                reduce_motion: backdrop_blur,
             };
             store.set_appearance_settings(&appearance).unwrap();
             assert_eq!(store.appearance_settings().unwrap(), appearance);

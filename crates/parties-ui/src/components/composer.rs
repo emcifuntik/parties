@@ -45,7 +45,7 @@ use crate::{
     commands::Command,
     model::{MentionPicker, MentionQuery, MentionRow, Transfer, Upload},
     theme::{
-        TextRole, Tokens,
+        Animated, TextRole, Tokens,
         tokens::RADIUS_CHIP,
         typography::{text, text_input},
     },
@@ -298,6 +298,7 @@ impl Component for Composer {
                 .rounded(tokens.send.radius)
                 .background(tokens.send.fill)
                 .cursor(CursorIcon::Pointer)
+                .pressable()
                 .on_click(move |_: MouseEvent| send.dispatch(Command::SendDraft))
                 .child(icon(Icon::Send, 16.0, tokens.on_accent))
                 // A file still on its way holds the message back.
@@ -470,8 +471,9 @@ fn mention_row(
         .rounded(tokens.row_hover.radius)
         .align_items(Alignment::Center)
         .cursor(CursorIcon::Pointer)
+        .pressable()
         .focusable(false)
-        .hovered(move |style| style.background(hover))
+        .selectable(chosen, tokens.row_selected, hover)
         .on_click(move |event: MouseEvent| {
             event.stop_propagation();
             pick_mention(&model, &input, Some(index));
@@ -485,11 +487,7 @@ fn mention_row(
                 .text_overflow(TextOverflow::Elipsis)
                 .flex(1.0),
         );
-    if chosen {
-        surfaced!(entry, tokens.row_selected).class("chosen")
-    } else {
-        entry
-    }
+    if chosen { entry.class("chosen") } else { entry }
 }
 
 /// What stands at the start of the chip of an attached file: the small

@@ -75,12 +75,14 @@ pub enum Renderer {
     Dx12,
 }
 
-/// An empty tree that renders with `renderer`. With `on_gpu_memory`, the
-/// wgpu renderer gives it what it holds on the graphics card, at most
-/// every [`GPU_MEMORY_INTERVAL`] while the window draws; the Direct3D 12
+/// An empty tree that renders with `renderer` and has the keyframes of the
+/// interface's motion. With `on_gpu_memory`, the wgpu renderer gives it
+/// what it holds on the graphics card, at most every
+/// [`GPU_MEMORY_INTERVAL`] while the window draws; the Direct3D 12
 /// renderer has no such report and never calls it.
 pub fn tree_with(renderer: Renderer, on_gpu_memory: Option<OnGpuMemory>) -> Tree {
     let mut tree = Tree::new();
+    theme::motion::install(&mut tree);
     #[cfg(windows)]
     if renderer == Renderer::Dx12 {
         tree.set_render_engine_factory(
@@ -338,6 +340,8 @@ fn open_pop_out(ctx: &mut Ctx, model: &ShellModel, platform: Option<&PopOutPlatf
         logical(place.width),
         logical(place.height),
         move |app, tree| {
+            // The window of a stream fades its controls like the main one.
+            theme::motion::install(tree);
             tree.mount_root::<PopOut>(app, props);
         },
     );

@@ -19,7 +19,10 @@ use super::{
 use crate::{
     commands::Command,
     model::{PartyIcon, PartyTab, Switcher, View},
-    theme::{TextRole, Tokens, metrics::TITLE_BAR_HEIGHT, tokens::RADIUS_CHIP, typography::text},
+    theme::{
+        Animated, Enter, TextRole, Tokens, metrics::TITLE_BAR_HEIGHT, motion, tokens::RADIUS_CHIP,
+        typography::text,
+    },
     view_model::ShellModel,
 };
 
@@ -82,6 +85,7 @@ fn brand(tokens: &Tokens, model: &ShellModel) -> Row {
                 .rounded(RADIUS_CHIP)
                 .background(tokens.accent)
                 .cursor(CursorIcon::Pointer)
+                .pressable()
                 .on_mouse_down(swallow_press)
                 .on_click(model.command(Command::CycleLight))
                 .child(icon(Icon::Brand, 13.0, tokens.on_accent)),
@@ -136,7 +140,12 @@ fn switcher_bar(tokens: &Tokens, model: &ShellModel, switcher: &Switcher) -> Row
         );
     }
 
-    bar.child(tile(tokens, Icon::Plus, 14.0, tokens.text_muted).id("switch-add"))
+    // "+" asks for a join code, like "Join a party" on Home.
+    bar.child(
+        tile(tokens, Icon::Plus, 14.0, tokens.text_muted)
+            .id("switch-add")
+            .on_click(model.command(Command::JoinWithCode)),
+    )
 }
 
 /// A switcher item that is one icon.
@@ -161,10 +170,21 @@ fn wide_item(contents: Row) -> Row {
         .spacing(7.0)
         .align_items(Alignment::Center)
         .cursor(CursorIcon::Pointer)
+        .pressable()
         .on_mouse_down(swallow_press)
 }
 
+/// What an item shows only while its view is the one in the window: it
+/// fades in beside the icon, which was there before.
+fn in_view_only(tokens: &Tokens, content: impl Into<Element>) -> Row {
+    Row::new()
+        .align_items(Alignment::Center)
+        .entering(tokens.motion, Enter::Fade)
+        .child(content)
+}
+
 /// Home or Settings: a tile, or the wide item with its label when in view.
+/// The fill of the item in view blends in from the tile it was.
 fn view_item(tokens: &Tokens, glyph: Icon, label: &str, in_view: bool) -> Row {
     if !in_view {
         return tile(tokens, glyph, 16.0, tokens.text_secondary);
@@ -173,8 +193,12 @@ fn view_item(tokens: &Tokens, glyph: Icon, label: &str, in_view: bool) -> Row {
         Row::new()
             .rounded(tokens.tile.radius)
             .background(tokens.tile.fill)
+            .transition(motion::fill())
             .child(icon(glyph, 16.0, tokens.text))
-            .child(text(TextRole::Label, tokens.text, label)),
+            .child(in_view_only(
+                tokens,
+                text(TextRole::Label, tokens.text, label),
+            )),
     )
 }
 
@@ -209,8 +233,14 @@ fn party_item(tokens: &Tokens, party: &PartyTab, connected: bool, in_view: bool)
     wide_item(
         surfaced!(Row::new(), surface)
             .child(icon(glyph, 15.0, icon_color))
-            .child(text(TextRole::Label, tokens.text, &party.name))
-            .child(icon(Icon::CaretDown, 11.0, tokens.text_muted)),
+            .child(in_view_only(
+                tokens,
+                text(TextRole::Label, tokens.text, &party.name),
+            ))
+            .child(in_view_only(
+                tokens,
+                icon(Icon::CaretDown, 11.0, tokens.text_muted),
+            )),
     )
 }
 

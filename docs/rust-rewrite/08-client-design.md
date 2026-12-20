@@ -1510,6 +1510,20 @@ The typography contract in `AGENTS.md` (semantic roles, two font families,
 Inter as primary) carries over unchanged in intent; the file is updated at
 cutover to name the new modules.
 
+The interface family is named, not asked for by kind. On Windows it is
+Segoe UI Variable where the system has it and Segoe UI elsewhere. Asking
+lurq for the generic "sans-serif" made cosmic-text look for a face it
+could not find at the weight of the label and control roles (500), and it
+took the letters of Cyrillic and Greek from the first face that had them
+at exactly that weight, an East Asian one with full-width letters: a
+channel named in Cyrillic was drawn with a gap after every letter. A
+named family that is installed has every script of its own at every
+weight, and a script it lacks (Chinese, Japanese, Korean, emoji) still
+falls back to the system's face for it. `tests/typography.rs` measures
+every role in Cyrillic, Greek and accented Latin against Latin, and checks
+that a script the family lacks is still drawn. The other systems keep the
+generic family until their shells are built.
+
 ### 6.3 New for a public product
 
 - **Accessibility:** keyboard navigation everywhere, screen-reader labels,
@@ -1933,10 +1947,10 @@ has four parts, three of them pure:
   move to another room and leaving the room. What the window reports of
   itself while it fills the screen is not kept as its place. Seen in
   the window on 2026-11-16: the button, the end of the share and Escape
-  each brought the window back to its place and size. Open: the
-  pointer stays visible (lurq has no hidden cursor), and a window that
-  did not have the focus when it went full screen stays behind the
-  windows above it.
+  each brought the window back to its place and size. The pointer is
+  hidden with the controls, and at once in the cursor parking slot
+  (section 6.5). Open: a window that did not have the focus when it went
+  full screen stays behind the windows above it.
 - **Sharing.** A row of the Stream menu stops a share that runs. The
   "Screen" row otherwise opens the share dialog, for which the engine
   lists what there is: screens and windows, or the test pattern of a
@@ -2116,6 +2130,129 @@ has four parts, three of them pure:
   and the user's time zone for dates. The client has no updater: the
   Updates card of the App page says so and has no control. The clipboard
   was the first such hook.
+
+### 6.5 Motion
+
+Every change of state the window shows is drawn in steps: nothing appears,
+leaves, moves or changes its colour in one frame, unless the user asked for
+less motion. The rules, in the order they bind:
+
+1. **Motion is drawn, never waited for.** A state changes with the click
+   that changes it. What comes in takes the pointer and the keyboard from
+   its first frame; what leaves stops taking them at once and is only drawn
+   a little longer. No command and no layout waits for an animation.
+2. **A motion ends where the window would be without it.** A headless test
+   steps the clock through each motion and compares the end with a window
+   that has reduced motion on (`tests/motion.rs`).
+3. **A window at rest runs nothing.** After the last step no animation is
+   active (`Tree::has_active_timeline` is false), so an idle window is not
+   drawn again. The same test checks it for every view and page.
+4. **One module chooses.** `theme::motion` holds every duration, curve,
+   distance and keyframe. A component names what happens (`Enter::Dialog`,
+   `Exit::Fade`, `motion::fill()`); it never writes a number.
+
+The tokens:
+
+| Token | Value | For |
+|---|---|---|
+| `duration::FAST` | 120 ms | A colour that follows the pointer or a state, a focus ring, a press, the way out of a menu or a view |
+| `duration::BASE` | 180 ms | The way in of a menu, a row, a tile, a page; a switch; the way out of a dialog |
+| `duration::SLOW` | 240 ms | The way in of a dialog, a view, a side panel, a notice |
+| `duration::SLOWER` | 320 ms | The controls over a stream that fills the screen, going |
+| `easing::STANDARD` | cubic-bezier(0.4, 0, 0.2, 1) | Between two states it can return from |
+| `easing::ENTER` | cubic-bezier(0.16, 1, 0.3, 1) | A way in: fast, then settling |
+| `easing::EXIT` | cubic-bezier(0.4, 0, 1, 1) | A way out: it gathers speed |
+| `easing::SPRING` | lurq's spring, no start velocity, no overshoot | What has weight: a dialog, a panel, a notice, the thumb of a switch |
+
+Distances are as small as the durations: a view rises 10 px into place, a
+page, a row or a menu 6 px, a dialog and a menu grow from 96%, a tile from
+94%, a notice comes down 8 px.
+
+lurq has two means and both are used. A *transition* follows a value a
+render changed and can turn round at any moment, so everything with two
+states uses one. A *keyframe animation* plays when an element is mounted
+or, as its exit, when it is removed; the keyframes are registered in the
+tree (`theme::motion::install`, called for the main window and for the
+window of a popped-out stream).
+
+Where each applies:
+
+| What changes | How it is drawn |
+|---|---|
+| The pointer over a row, a button, a tile, a tab | The fill blends in and out (`hover_fill`, `hover_tint`), 120 ms |
+| A press on anything that can be clicked | It dims to 72% while held (`pressable`) |
+| The keyboard on a control it can stand on | A ring fades in around it (`ringed`) |
+| A switch | The thumb slides on the spring and the track blends; a second click turns it where it is |
+| A checkbox, a radio mark | The fill and the border blend, the tick or the dot fades |
+| The selected row of a list, a tab, a segment, the item of the party switcher | Both the old and the new one keep the same shape, clear or filled, so the selection blends from one to the other (`selectable`); the label of the switcher's item fades in |
+| A card or a button that is lit or chosen (a codec, an input mode, a filter chip, the members button) | Its surface blends: every `surfaced!` element carries the two transitions |
+| A list of a field, the menus of a party, a channel, a message, a member, the presence and the stream menu, the list of mentions | Drop in from the control they hang from, or lift when they open upwards; leave half that way, fading |
+| A dialog | The scrim fades; the dialog grows from 96% and rises 10 px on the spring, and shrinks away in 180 ms |
+| A notice | Comes down into a slot that opens for it, so the ones under it are pushed down; when one leaves, its slot closes and the ones under it move up |
+| The members panel | Its slot opens from nothing to its width on the spring while the panel fades in, so the middle of the window narrows with it; the reverse when it closes |
+| Home, a party, Settings, the party's settings | The new view rises 10 px and fades in over the old one, which fades out in the same place (`swapped`) |
+| Chat and room in the middle panel; the pages of Settings and of the party's settings | The same with 6 px |
+| The list of pinned messages and the search of a chat; the profile card; the bar under a page with unsaved changes | Drop in or fade, and fade out |
+| A message that arrives; somebody joining the room; a stream that starts | The row rises 6 px, the tile grows from 94%. Only what comes after its list was first drawn: the rows a view opens with stand still |
+| A message on its way and then delivered | Dimmed, and it brightens |
+| Somebody starts or stops speaking | The ring around the picture fades in and out; the tile's surface blends |
+| The controls over a stream on the whole screen | Fade in 180 ms and out in 320 ms |
+| The two buttons of a popped-out stream, as the pointer comes over its window and leaves it | Fade in 180 ms and out in 120 ms |
+
+**Reduced motion.** `Motion::Reduced` is in force when the system asks for
+less motion (lurq reads the setting) or when "Reduce motion" is on, a
+switch of Settings > Appearance kept with the other appearance settings
+(`appearance.reduce_motion`, off by default); the switch can only add to
+what the system says. Then nothing slides, grows or scales. What lies over
+the window (a dialog, a menu, the controls of a stream) and a view or a
+page fade in 120 ms; what is part of the layout (a side panel, a notice, a
+row, a tile, the thumb of a switch) is there or gone at once. Colours
+still blend: a blend is no motion. The headless tests of every other file
+run in this mode, so what they find after a pass is where it stays.
+
+The switch has a card of its own, "Motion", between "Glass" and "Chat".
+In a window at least 1280 px wide the three stand side by side under the
+lights, so that the page does not scroll at the size the design is drawn
+at; in a narrower one they stand under each other.
+
+**Looking at a motion.** The example `glass_shell` records one:
+`--record <dir> --act "click:chat-members" --frames 12 --every 20` stops
+the animations' clock, does the steps of `--act`, draws the window at
+twelve moments 20 ms of that clock apart and lays the frames out on one
+sheet (`sheet.png`, a bar under each frame says how far it is).
+`--crop <id>` or `--crop x,y,w,h` records a part of the window, and
+`--reduce-motion` starts with the switch on. A recording that the window
+never draws a frame for ends with an error after 45 seconds.
+
+What is not animated, and why: the colour of a text or an icon (lurq can
+blend a text's colour, but a transition on every text keeps the tree's
+animation walk from skipping them); a width that follows its content,
+such as the party switcher's item getting its label; a fill that is a
+gradient; a tile or a row *leaving* a list, because what leaves keeps its
+place in the layout until it is gone and would push the grid of the room
+out of shape. The level meter of the microphone follows the sound and has
+no motion of its own.
+
+**The cursor parking slot.** On a stream that fills the screen the pointer
+of the mouse is hidden together with the controls: three seconds after it
+last moved, and again shown by the move that brings them back. For a
+pointer that should go at once there is a place to put it: the *cursor
+parking slot*, a dashed square with the faint words "Cursor parking slot"
+in the bottom right corner, beside the bar (the bar ends 8 px before it).
+The slot takes the pointer from the top of the bar to the very corner of
+the screen, so a pointer thrown into the corner lands in it. While the
+pointer is in the slot it is hidden and everything on the picture fades
+out, without the wait, and small moves inside the slot bring nothing
+back; leaving the slot brings both back. The square is drawn only while
+the controls are: it fades with them, at 22% white for the line and 32%
+for the words. The pointer is also shown again when it leaves the window,
+and when the stream leaves the whole screen. lurq cannot hide a pointer,
+so the window only says what it wants (`Command::SetPointerHidden`, never
+twice the same in a row) and the shell does it, as it does the other
+things that are the system's: on Windows `ShowCursor` on the window's
+thread, whose count the shell keeps between zero and minus one; over
+another program's window the pointer shows as ever. The shells of the
+other systems do not hide it yet.
 
 ## 7. Platform shells
 

@@ -16,7 +16,7 @@ use lurq::{
 use super::{
     avatar::{AvatarLook, avatar},
     icon::{Icon, icon},
-    icon_button,
+    icon_button, menu_below,
     surface::{FILL, glass, scrollbar, surfaced},
     tokens,
 };
@@ -27,7 +27,7 @@ use crate::{
         TextChannel, UserId, VoiceRoom,
     },
     theme::{
-        TextRole, Tokens,
+        Animated, TextRole, Tokens,
         tokens::RADIUS_CONTROL,
         typography::{text, text_input},
     },
@@ -131,7 +131,10 @@ impl Component for ChannelList {
         let channel_popup = menu_of.map(|channel| {
             Popup::new(
                 self.channel_menu.clone(),
-                channel_menu(&tokens, &model, channel, (own_room, manage)),
+                menu_below(
+                    &tokens,
+                    channel_menu(&tokens, &model, channel, (own_room, manage)),
+                ),
             )
             .open_signal(model.channel_menu_signal())
             .placement(Placement::BottomStart)
@@ -149,10 +152,13 @@ impl Component for ChannelList {
             // The menu hangs under the header, from the left edge of the
             // panel's content to a little past its right edge.
             .child(
-                Popup::new(self.menu.clone(), party_menu(&tokens, &model, &party))
-                    .open_signal(model.party_menu_signal())
-                    .placement(Placement::BottomEnd)
-                    .offset(MENU_OFFSET.0, MENU_OFFSET.1),
+                Popup::new(
+                    self.menu.clone(),
+                    menu_below(&tokens, party_menu(&tokens, &model, &party)),
+                )
+                .open_signal(model.party_menu_signal())
+                .placement(Placement::BottomEnd)
+                .offset(MENU_OFFSET.0, MENU_OFFSET.1),
             )
             .child(
                 ScrollVertical::new(list)
@@ -255,7 +261,8 @@ pub(crate) fn menu_row(
         .align_items(Alignment::Center)
         .rounded(tokens.menu_row_current.radius)
         .cursor(CursorIcon::Pointer)
-        .hovered(move |style| style.background(hover))
+        .pressable()
+        .hover_fill(hover)
         .on_click(move |event: MouseEvent| {
             event.stop_propagation();
             model.dispatch(Command::CloseMenus);
@@ -518,6 +525,7 @@ fn voice_room(
         .align_items(Alignment::Center)
         .rounded(RADIUS_CONTROL)
         .cursor(CursorIcon::Pointer)
+        .pressable()
         // The room the user is in comes into view; another one is joined.
         .on_click(model.command(if lit {
             Command::ShowRoom
@@ -533,7 +541,7 @@ fn voice_room(
     }
     if !lit {
         let hover = tokens.row_hover.fill;
-        row = row.hovered(move |style| style.background(hover));
+        row = row.hover_fill(hover);
     }
     if !room.members.is_empty() {
         row = row.child(text(
@@ -722,6 +730,7 @@ fn text_channel(
         .spacing(8.0)
         .align_items(Alignment::Center)
         .cursor(CursorIcon::Pointer)
+        .pressable()
         .on_click(model.command(Command::SelectChannel(channel.id)))
         .on_mouse_down(opens_menu(model, AdminChannel::Text(channel.id)))
         .child(icon(Icon::Hash, 16.0, icon_color))
@@ -756,11 +765,10 @@ fn text_channel(
     if let Some(anchor) = anchor {
         row = row.ref_element(anchor.clone());
     }
+    let row = row.selectable(selected, tokens.row_selected, tokens.row_hover.fill);
     if selected {
-        surfaced!(row, tokens.row_selected).class("selected-channel")
+        row.class("selected-channel")
     } else {
-        let hover = tokens.row_hover.fill;
-        row.rounded(RADIUS_CONTROL)
-            .hovered(move |style| style.background(hover))
+        row
     }
 }

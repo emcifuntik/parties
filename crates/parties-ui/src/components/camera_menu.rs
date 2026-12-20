@@ -26,7 +26,7 @@ use crate::{
     commands::Command,
     model::{CameraChoice, CameraMenu, ListField},
     theme::{
-        Surface, TextRole, Tokens,
+        Animated, Surface, TextRole, Tokens,
         tokens::{RADIUS_CHIP, RADIUS_CONTROL},
         typography::text,
     },
@@ -97,6 +97,7 @@ fn camera_row(tokens: &Tokens, model: &ShellModel, camera: &CameraChoice, chosen
             .spacing(10.0)
             .align_items(Alignment::Center)
             .cursor(CursorIcon::Pointer)
+            .pressable()
             .on_click(model.command(Command::SelectCamera(camera.id))),
         Surface {
             radius: RADIUS_CONTROL,
@@ -123,7 +124,7 @@ fn camera_row(tokens: &Tokens, model: &ShellModel, camera: &CameraChoice, chosen
         row.class("current")
             .child(icon(Icon::Check, 14.0, tokens.accent))
     } else {
-        row.hovered(move |style| style.background(hover))
+        row.hover_tint(hover)
     }
 }
 

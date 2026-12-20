@@ -10,7 +10,7 @@ use lurq::{
 
 use crate::{
     model::{Avatar, Presence},
-    theme::{TextRole, Tokens, typography::text},
+    theme::{Animated, Enter, Exit, TextRole, Tokens, typography::text},
 };
 
 /// Diameter of the presence dot, ring included.
@@ -141,12 +141,17 @@ pub(crate) fn avatar(tokens: &Tokens, avatar: &Avatar, look: AvatarLook) -> Stac
     if look.speaking {
         // Outside the picture, as the design strokes it.
         let outer = size + RING * 2.0;
-        stack = stack.child(
-            Rect::new(outer, outer)
+        // It fades as the voice comes and goes: a voice that breaks off
+        // between two words does not make it blink.
+        stack = stack.keeps_leaving().child(
+            Stack::new()
+                .key("speaking-ring")
                 .absolute(-RING, -RING, outer, outer)
                 .rounded(outer / 2.0)
                 .border_inside(RING, tokens.accent)
-                .pointer_events_none(),
+                .pointer_events_none()
+                .entering(tokens.motion, Enter::Fade)
+                .leaving(tokens.motion, Exit::Fade),
         );
     }
 

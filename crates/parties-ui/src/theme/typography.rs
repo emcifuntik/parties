@@ -8,9 +8,26 @@
 //!
 //! The design uses three typefaces: Bricolage Grotesque (titles), Hanken
 //! Grotesk (text) and Geist Mono (codes). Their files are not in the
-//! repository yet, so the three family names below are aliases of the
-//! platform's generic families. To drop the real fonts in, load the files
-//! with `App::load_font` and point the aliases at them in [`install`].
+//! repository yet, so the three family names below are aliases: titles and
+//! text of the platform's own interface family ([`interface_family`]),
+//! codes of the platform's monospaced one. That is two families on screen.
+//! To drop the real fonts in, load the files with `App::load_font` and
+//! point the aliases at them in [`install`].
+//!
+//! # Why the aliases name a family
+//!
+//! The text engine takes a face only at exactly the weight it is asked for
+//! (or a variable face whose axis covers it). The toolkit first finds the
+//! nearest weight the *named* family has and asks for that; but the generic
+//! `sans-serif` names a family Windows does not ship, so nothing was found,
+//! the weight stayed as asked, and a role of weight 500, which Segoe UI
+//! has no face for, was drawn glyph by glyph in whichever installed face
+//! happens to have that weight: Latin in one, Cyrillic and Greek in an
+//! East Asian face whose letters of those scripts are a full cell wide.
+//! With a family that is installed, every role is drawn in it at the
+//! nearest weight it has, in every script it covers, and a script it does
+//! not cover (Chinese, Japanese, Korean, emoji) falls back to the system's
+//! face for that script at a weight that face has.
 
 use lurq::{
     app::{App, theme::TypographyStyle},
@@ -27,9 +44,47 @@ pub const FAMILY_TEXT: &str = "parties-text";
 /// Family alias of codes and fingerprints (Geist Mono in the design).
 pub const FAMILY_CODE: &str = "parties-code";
 
-/// The generic families the aliases point at until the real fonts are bundled.
-const FALLBACK_SANS: &str = "sans-serif";
+/// The generic family codes are drawn in until the real font is bundled:
+/// the toolkit names the platform's monospaced font for it.
 const FALLBACK_MONO: &str = "monospace";
+
+/// The family titles and text are drawn in until the real fonts are
+/// bundled: the platform's own interface family, by name.
+///
+/// On Windows that is Segoe UI Variable where the system has it (Windows
+/// 11), whose weight axis has every weight of the type scale, and Segoe UI
+/// before it, where a weight of 500 is drawn in the regular face. Both
+/// cover Latin with its accents, Cyrillic and Greek. Elsewhere the generic
+/// `sans-serif` stays: no other platform was looked at yet.
+fn interface_family() -> &'static str {
+    #[cfg(windows)]
+    {
+        if windows_has_font_file("SegUIVar.ttf") {
+            "Segoe UI Variable"
+        } else {
+            "Segoe UI"
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        "sans-serif"
+    }
+}
+
+/// Whether the fonts folder of Windows holds `file`. The toolkit does not
+/// say which families it loaded, and a system font is a file there.
+#[cfg(windows)]
+fn windows_has_font_file(file: &str) -> bool {
+    ["SystemRoot", "WINDIR"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .any(|root| {
+            std::path::Path::new(&root)
+                .join("Fonts")
+                .join(file)
+                .is_file()
+        })
+}
 
 /// A semantic text role. The names follow the type scale of `design.pen`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -204,8 +259,9 @@ impl TextRole {
 /// Registers the family aliases and every role in `app`'s theme. Call once
 /// before the first tree is built.
 pub fn install(app: &mut App) {
-    app.register_font(FAMILY_TITLE, FALLBACK_SANS);
-    app.register_font(FAMILY_TEXT, FALLBACK_SANS);
+    let interface = interface_family();
+    app.register_font(FAMILY_TITLE, interface);
+    app.register_font(FAMILY_TEXT, interface);
     app.register_font(FAMILY_CODE, FALLBACK_MONO);
     let theme = app.theme();
     for role in TextRole::ALL {

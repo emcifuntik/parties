@@ -57,6 +57,7 @@ pub fn project(sources: &Sources, view: &ViewState, now_ms: i64) -> ShellState {
         light: light_id(settings.appearance.light),
         backdrop_blur: settings.appearance.backdrop_blur,
         show_chat_images: settings.appearance.show_chat_images,
+        reduce_motion: settings.appearance.reduce_motion,
         switcher: Switcher {
             view: shown,
             parties: sources

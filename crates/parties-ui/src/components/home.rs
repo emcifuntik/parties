@@ -29,7 +29,7 @@ use super::{
     avatar::{AvatarLook, avatar},
     channel_list::{MENU_PADDING, MENU_ROW, menu_row},
     icon::{Icon, icon},
-    icon_button,
+    icon_button, menu_below,
     surface::{FILL, glass, scrollbar, surfaced},
     tokens,
 };
@@ -40,7 +40,7 @@ use crate::{
         View,
     },
     theme::{
-        Surface, TextRole, Tokens,
+        Animated, Surface, TextRole, Tokens,
         metrics::{PANEL_GAP, TITLE_BAR_HEIGHT},
         tokens::{RADIUS_CHIP, RADIUS_CONTROL},
         typography::{paragraph, text},
@@ -256,10 +256,13 @@ impl Component for Home {
         // The menu of a row hangs under its button.
         let page = match menu_of {
             Some(party) => page.child(
-                Popup::new(self.menu.clone(), party_menu(&tokens, &model, party))
-                    .open_signal(model.home_menu_signal())
-                    .placement(Placement::BottomEnd)
-                    .offset(0.0, 4.0),
+                Popup::new(
+                    self.menu.clone(),
+                    menu_below(&tokens, party_menu(&tokens, &model, party)),
+                )
+                .open_signal(model.home_menu_signal())
+                .placement(Placement::BottomEnd)
+                .offset(0.0, 4.0),
             ),
             None => page,
         };
@@ -299,7 +302,8 @@ fn row_button(surface: Surface, label: &str, glyph: Icon, color: Color, label_co
             .spacing(6.0)
             .align_items(Alignment::Center)
             .justify(Justify::Center)
-            .cursor(CursorIcon::Pointer),
+            .cursor(CursorIcon::Pointer)
+            .pressable(),
         Surface {
             radius: ROW_BUTTON.1 / 2.0,
             ..surface
@@ -386,7 +390,7 @@ fn party_row(
                 tokens.text,
             )
             .id(format!("party-retry-{}", party.id.0))
-            .hovered(move |style| style.background(hover))
+            .hover_tint(hover)
             .on_click(model.command(Command::RetryParty(party.id)))
             .into()
         }
@@ -403,7 +407,7 @@ fn party_row(
                 tokens.text,
             )
             .id(format!("party-check-{}", party.id.0))
-            .hovered(move |style| style.background(hover))
+            .hover_tint(hover)
             .on_click(model.command(Command::RetryParty(party.id)))
             .into()
         }
@@ -451,12 +455,14 @@ fn party_row(
         surfaced!(row, tokens.block_lit)
             .class("connected")
             .cursor(CursorIcon::Pointer)
+            .pressable()
             .on_click(model.command(open))
     } else if party.link.is_online() {
         let hover = tokens.row_hover.fill;
         row.rounded(tokens.block_lit.radius)
             .cursor(CursorIcon::Pointer)
-            .hovered(move |style| style.background(hover))
+            .pressable()
+            .hover_fill(hover)
             .on_click(model.command(open))
     } else {
         row
@@ -742,7 +748,8 @@ fn card_button(surface: Surface, label: &str, label_color: Color) -> Row {
             .height(36.0)
             .align_items(Alignment::Center)
             .justify(Justify::Center)
-            .cursor(CursorIcon::Pointer),
+            .cursor(CursorIcon::Pointer)
+            .pressable(),
         Surface {
             radius: RADIUS_CONTROL,
             ..surface

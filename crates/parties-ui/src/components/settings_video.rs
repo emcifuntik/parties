@@ -25,7 +25,7 @@ use crate::{
     commands::Command,
     model::{CodecChoice, ListField, VideoSettings},
     theme::{
-        Surface, TextRole, Tokens,
+        Animated, Surface, TextRole, Tokens,
         tokens::{RADIUS_BLOCK, RADIUS_CONTROL},
         typography::text,
     },
@@ -244,6 +244,7 @@ fn codec_choice(tokens: &Tokens, model: &ShellModel, codec: CodecChoice, current
             .spacing(10.0)
             .align_items(Alignment::Center)
             .cursor(CursorIcon::Pointer)
+            .pressable()
             .on_click(model.command(Command::SetPreferredCodec(codec))),
         surface
     )

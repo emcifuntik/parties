@@ -21,7 +21,7 @@ use super::{
     settings::card,
     settings_voice::{caption, field_label},
     surface::{FILL, glass, scrollbar, surfaced},
-    tokens,
+    swapped, tokens,
     voice_block::VoiceBlock,
 };
 use crate::{
@@ -31,7 +31,7 @@ use crate::{
         RoleColor,
     },
     theme::{
-        Surface, TextRole, Tokens,
+        Animated, Enter, Exit, Surface, TextRole, Tokens,
         metrics::{PANEL_GAP, PANEL_PADDING, SIDE_PANEL_WIDTH},
         tokens::RADIUS_CONTROL,
         typography::{paragraph, text, text_area, text_input},
@@ -123,7 +123,8 @@ pub(crate) fn filter_chip(
             .padding_horizontal(10.0)
             .spacing(8.0)
             .align_items(Alignment::Center)
-            .cursor(CursorIcon::Pointer),
+            .cursor(CursorIcon::Pointer)
+            .pressable(),
         surface
     )
     .child(text(TextRole::Label, tokens.text, label));
@@ -139,7 +140,7 @@ pub(crate) fn filter_chip(
         chip.class("current")
     } else {
         let hover = tokens.control_hover.fill;
-        chip.hovered(move |style| style.background(hover))
+        chip.hover_tint(hover)
     }
 }
 
@@ -180,7 +181,8 @@ pub(crate) fn plain_button(tokens: &Tokens, id: impl Into<String>, label: &str) 
             .padding_horizontal(14.0)
             .align_items(Alignment::Center)
             .cursor(CursorIcon::Pointer)
-            .hovered(move |style| style.background(hover)),
+            .pressable()
+            .hover_tint(hover),
         tokens.control
     )
     .child(text(TextRole::Label, tokens.text, label))
@@ -201,7 +203,8 @@ pub(crate) fn primary_button(
         .align_items(Alignment::Center)
         .rounded(RADIUS_CONTROL)
         .background(tokens.accent)
-        .cursor(CursorIcon::Pointer);
+        .cursor(CursorIcon::Pointer)
+        .pressable();
     if let Some(glyph) = glyph {
         button = button.child(icon(glyph, 14.0, tokens.on_accent));
     }
@@ -324,15 +327,25 @@ impl Component for PartySettings {
         }
 
         // The page scrolls; a bar under it stays in view.
-        let mut page_column = Column::new().flex(1.0).height(FILL).child(
-            ScrollVertical::new(content)
-                .scrollbar(scrollbar(&tokens))
-                .width(FILL)
-                .flex(1.0),
+        // A page comes in over the one before it, which fades out; the
+        // bar fades as it comes and goes.
+        let mut page_column = Column::new().flex(1.0).height(FILL).keeps_leaving().child(
+            Stack::new().width(FILL).flex(1.0).child(swapped(
+                tokens.motion,
+                page.slug(),
+                Enter::Page,
+                ScrollVertical::new(content)
+                    .scrollbar(scrollbar(&tokens))
+                    .width(FILL)
+                    .height(FILL),
+            )),
         );
         if let Some(bar) = bar {
             page_column = page_column.child(
                 Column::new()
+                    .key("party-settings-bar")
+                    .entering(tokens.motion, Enter::Fade)
+                    .leaving(tokens.motion, Exit::Fade)
                     .width(FILL)
                     .padding_custom(
                         Padding::new()
@@ -427,7 +440,8 @@ fn navigation(
                 .align_items(Alignment::Center)
                 .rounded(RADIUS_CONTROL)
                 .cursor(CursorIcon::Pointer)
-                .hovered(move |style| style.background(hover))
+                .pressable()
+                .hover_fill(hover)
                 .on_click(model.command(Command::ClosePartySettings))
                 .child(icon(Icon::Back, 16.0, tokens.text_secondary))
                 .child(text(TextRole::Label, tokens.text, "Back to channels")),
@@ -481,16 +495,12 @@ fn nav_row(tokens: &Tokens, model: &ShellModel, page: PartySettingsPage, current
         .spacing(10.0)
         .align_items(Alignment::Center)
         .cursor(CursorIcon::Pointer)
+        .pressable()
         .on_click(model.command(Command::ShowPartySettings(page)))
         .child(icon(page_icon(page), 16.0, icon_color))
         .child(text(TextRole::Label, label_color, page.label()));
-    if current {
-        surfaced!(row, tokens.row_selected).class("current")
-    } else {
-        let hover = tokens.row_hover.fill;
-        row.rounded(RADIUS_CONTROL)
-            .hovered(move |style| style.background(hover))
-    }
+    let row = row.selectable(current, tokens.row_selected, tokens.row_hover.fill);
+    if current { row.class("current") } else { row }
 }
 
 /// The title of a page and the line under it, on the backdrop.
@@ -677,7 +687,8 @@ fn profile_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Stac
                     .padding_horizontal(14.0)
                     .align_items(Alignment::Center)
                     .cursor(CursorIcon::Pointer)
-                    .hovered(move |style| style.background(hover))
+                    .pressable()
+                    .hover_tint(hover)
                     .on_click(model.admin(AdminCommand::ChangePartyPicture)),
                 tokens.control
             )

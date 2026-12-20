@@ -656,8 +656,12 @@ fn settings_has_its_navigation_and_the_voice_block() {
         shell.bounds("settings-lights"),
         (288.0, 160.0, 1140.0, 432.0)
     );
-    let (x, y, width, _) = shell.bounds("settings-glass");
-    assert_eq!((x, y, width), (288.0, 604.0, 1140.0));
+    // Under the lights the three switches of the page stand side by
+    // side: the glass first, the chat's last and at the same edge.
+    let (x, y, _, _) = shell.bounds("settings-glass");
+    assert_eq!((x, y), (288.0, 604.0));
+    let (x, y, width, _) = shell.bounds("settings-chat");
+    assert_eq!((x + width, y), (288.0 + 1140.0, 604.0));
 }
 
 #[test]
@@ -2123,4 +2127,20 @@ fn a_code_that_names_a_new_key_shows_both_keys_and_asks() {
 
     shell.click("trust-cancel");
     assert_eq!(shell.model.snapshot().trust, None);
+}
+
+#[test]
+fn the_plus_of_the_switcher_asks_for_a_join_code() {
+    // From a party and from Home: the same dialog "Join with a code" of
+    // Home opens, with the keyboard in its field.
+    for mut shell in [Harness::new(), Harness::home()] {
+        assert!(!shell.exists("join-dialog"));
+        shell.click("switch-add");
+        assert!(shell.model.snapshot().join.is_some());
+        assert!(shell.exists("join-dialog"));
+        assert!(shell.exists("join-code-input"));
+        // And it closes again.
+        shell.click("join-cancel");
+        assert!(!shell.exists("join-dialog"));
+    }
 }

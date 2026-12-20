@@ -233,6 +233,11 @@ pub trait WindowControl: Send + Sync {
     /// maximised state it had before.
     fn set_full_screen(&self, full_screen: bool);
 
+    /// Hides the pointer of the mouse while it is over the window, or
+    /// shows it again: a stream on the whole screen hides it with its
+    /// controls. Called on the window's thread.
+    fn set_pointer_hidden(&self, hidden: bool);
+
     /// Closes the window for good, which ends the client.
     fn quit(&self);
 }
@@ -583,6 +588,7 @@ pub mod fake {
         shown: AtomicU32,
         full_screen: AtomicBool,
         full_screen_changes: AtomicU32,
+        pointer_hidden: AtomicBool,
     }
 
     impl Default for FakeWindow {
@@ -594,6 +600,7 @@ pub mod fake {
                 shown: AtomicU32::new(0),
                 full_screen: AtomicBool::new(false),
                 full_screen_changes: AtomicU32::new(0),
+                pointer_hidden: AtomicBool::new(false),
             }
         }
     }
@@ -629,6 +636,11 @@ pub mod fake {
         pub fn full_screen_changes(&self) -> u32 {
             self.full_screen_changes.load(Ordering::Acquire)
         }
+
+        /// Whether the pointer of the mouse is hidden over the window.
+        pub fn pointer_hidden(&self) -> bool {
+            self.pointer_hidden.load(Ordering::Acquire)
+        }
     }
 
     impl WindowControl for FakeWindow {
@@ -661,6 +673,10 @@ pub mod fake {
         fn set_full_screen(&self, full_screen: bool) {
             self.full_screen.store(full_screen, Ordering::Release);
             self.full_screen_changes.fetch_add(1, Ordering::AcqRel);
+        }
+
+        fn set_pointer_hidden(&self, hidden: bool) {
+            self.pointer_hidden.store(hidden, Ordering::Release);
         }
 
         fn quit(&self) {

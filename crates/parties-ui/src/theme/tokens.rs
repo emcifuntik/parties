@@ -10,6 +10,7 @@ use lurq::node::color::Color;
 use super::{
     color::{Rgb, over, rgba},
     lights::LightId,
+    motion::Motion,
 };
 
 /// Corner radius of a glass panel.
@@ -165,6 +166,9 @@ pub struct Backdrop {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tokens {
     pub light: LightId,
+    /// How much the interface moves: all of [`motion`](super::motion), or
+    /// fades only. It travels with the colours so that every view has it.
+    pub motion: Motion,
     pub backdrop: Backdrop,
 
     // Accent.
@@ -263,6 +267,11 @@ pub struct Tokens {
     pub meter_above: Color,
     /// The thumb of a slider. Its track is `switch_track`, its fill the accent.
     pub slider_thumb: Color,
+    /// The cursor parking slot of a stream on the whole screen: its dashed
+    /// line and its words. Barely there: it lies on a picture somebody is
+    /// watching.
+    pub parking_line: Color,
+    pub parking_label: Color,
 
     /// The colours a role can take, in the order of the swatches of the
     /// role editor: amber, pink, blue, violet, teal, green, red, grey. The
@@ -297,6 +306,7 @@ impl Tokens {
         );
         Self {
             light,
+            motion: Motion::Full,
             backdrop: Backdrop {
                 base: colors.base.opaque(),
                 wash_top_left: Wash {
@@ -412,6 +422,8 @@ impl Tokens {
             meter_below: accent.alpha(0x73),
             meter_above: accent.opaque(),
             slider_thumb: rgba(0xF4F4_F6FF),
+            parking_line: rgba(0xFFFF_FF38),
+            parking_label: rgba(0xFFFF_FF52),
 
             role_colors: [
                 rgba(0xF5B9_42FF),
@@ -440,6 +452,12 @@ impl Tokens {
         self.menu = self.menu.unblurred().opaque();
         self.menu_stream = self.menu_stream.unblurred().opaque();
         self.switcher_blur = 0.0;
+        self
+    }
+
+    /// These tokens for a window that moves as `motion` says.
+    pub const fn with_motion(mut self, motion: Motion) -> Self {
+        self.motion = motion;
         self
     }
 }

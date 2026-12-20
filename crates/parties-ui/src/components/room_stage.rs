@@ -31,6 +31,7 @@ use lurq::{
 };
 
 use super::{
+    Arrivals,
     avatar::{AvatarLook, avatar},
     icon::{Icon, icon},
     icon_button,
@@ -40,9 +41,9 @@ use super::{
 };
 use crate::{
     commands::Command,
-    model::{RoomActivity, RoomMember, RoomStream, StreamSource, UserId, VoiceRoom},
+    model::{RoomActivity, RoomId, RoomMember, RoomStream, StreamSource, UserId, VoiceRoom},
     theme::{
-        Surface, TextRole, Tokens,
+        Animated, Enter, Surface, TextRole, Tokens,
         metrics::{PANEL_GAP, TITLE_BAR_HEIGHT},
         tokens::{RADIUS_CHIP, RADIUS_CONTROL, RADIUS_MENU},
         typography::text,
@@ -149,13 +150,19 @@ fn rows_for(tiles: &[Tile<'_>]) -> usize {
     rows
 }
 
-pub(crate) struct RoomStage;
+pub(crate) struct RoomStage {
+    /// The tiles the room was first drawn with: the ones that come later
+    /// (somebody joins, somebody starts to share) come in with a motion.
+    arrivals: Arrivals<RoomId, String>,
+}
 
 impl Component for RoomStage {
     type Props = ShellModel;
 
     fn create(_ctx: &mut Ctx) -> Self {
-        Self
+        Self {
+            arrivals: Arrivals::new(),
+        }
     }
 
     fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
@@ -192,21 +199,33 @@ impl Component for RoomStage {
             }
             None => {
                 let tiles = tiles(room);
+                let name = |tile: &Tile<'_>| match tile {
+                    Tile::Person(member) => person_id(member),
+                    Tile::Stream(stream, _) => tile_id(room, stream),
+                };
+                let opened_with = self
+                    .arrivals
+                    .opened_with(room.id, || tiles.iter().map(name).collect());
                 let mut grid = Grid::with_columns(COLUMNS)
                     .rows(vec![GridTrack::Fr(1.0); rows_for(&tiles)])
                     .gap(GAP)
                     .width(FILL)
                     .flex(1.0);
                 for tile in &tiles {
-                    grid = match tile {
+                    let built = match tile {
                         Tile::Person(member) => {
-                            grid.child(person_tile(&tokens, member, member.user == me.user))
+                            person_tile(&tokens, member, member.user == me.user)
                         }
-                        Tile::Stream(stream, owner) => grid.child(
+                        Tile::Stream(stream, owner) => {
                             stream_tile(&tokens, &model, &tile_id(room, stream), stream, owner)
-                                .column_span(STREAM_SPAN),
-                        ),
+                                .column_span(STREAM_SPAN)
+                        }
                     };
+                    grid = grid.child(if opened_with.contains(&name(tile)) {
+                        built
+                    } else {
+                        built.entering(tokens.motion, Enter::Tile)
+                    });
                 }
                 grid.into()
             }
@@ -317,6 +336,11 @@ fn activity_line(tokens: &Tokens, member: &RoomMember, is_self: bool) -> Row {
 
 /// A person in the room: picture, name and what they are doing. The tile of
 /// whoever is speaking is lit.
+/// The name of the tile of somebody in the room.
+fn person_id(member: &RoomMember) -> String {
+    format!("stage-person-{}", member.user.0)
+}
+
 fn person_tile(tokens: &Tokens, member: &RoomMember, is_self: bool) -> Column {
     let speaking = member.activity == RoomActivity::Speaking;
     let surface = Surface {
@@ -336,7 +360,7 @@ fn person_tile(tokens: &Tokens, member: &RoomMember, is_self: bool) -> Column {
     }
     let tile = surfaced!(
         Column::new()
-            .id(format!("stage-person-{}", member.user.0))
+            .id(person_id(member))
             .align_items(Alignment::Center)
             .justify(Justify::Center),
         surface
@@ -545,6 +569,7 @@ fn stream_tile(
             .rounded(RADIUS_CONTROL)
             .background(tokens.accent)
             .cursor(CursorIcon::Pointer)
+            .pressable()
             .on_click(model.command(watch))
             .child(icon(Icon::Screen, 14.0, tokens.on_accent))
             .child(text(TextRole::LabelStrong, tokens.on_accent, "Watch")),
@@ -752,6 +777,7 @@ fn grid_tile(
         tile
     } else {
         tile.cursor(CursorIcon::Pointer)
+            .pressable()
             .on_click(model.command(Command::WatchStream(stream.owner, stream.source)))
     }
 }

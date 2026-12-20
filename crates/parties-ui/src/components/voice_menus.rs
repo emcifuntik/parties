@@ -16,7 +16,7 @@ use super::{
 use crate::{
     commands::Command,
     model::{Presence, StreamSource, Streams},
-    theme::{TextRole, Tokens, metrics::SIDE_BLOCK_WIDTH, typography::text},
+    theme::{Animated, TextRole, Tokens, metrics::SIDE_BLOCK_WIDTH, typography::text},
     view_model::ShellModel,
 };
 
@@ -43,7 +43,8 @@ fn menu_row(tokens: &Tokens, id: String) -> Row {
         .align_items(Alignment::Center)
         .rounded(tokens.menu_row_current.radius)
         .cursor(CursorIcon::Pointer)
-        .hovered(move |style| style.background(hover))
+        .pressable()
+        .hover_fill(hover)
 }
 
 const fn stream_icon(source: StreamSource) -> Icon {

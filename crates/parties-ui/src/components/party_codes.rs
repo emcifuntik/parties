@@ -26,7 +26,7 @@ use crate::{
         CodeFilter, CodeStatus, JoinCodeRow, JoinCodes, ListField, NewJoinCode, PartyAdmin, Roles,
     },
     theme::{
-        Surface, TextRole, Tokens,
+        Animated, Surface, TextRole, Tokens,
         metrics::PANEL_GAP,
         tokens::{RADIUS_CHIP, RADIUS_CONTROL},
         typography::{paragraph, text, text_input},
@@ -160,7 +160,8 @@ fn code_row(tokens: &Tokens, model: &ShellModel, roles: &Roles, code: &JoinCodeR
                     .padding_horizontal(10.0)
                     .align_items(Alignment::Center)
                     .cursor(CursorIcon::Pointer)
-                    .hovered(move |style| style.background(hover))
+                    .pressable()
+                    .hover_tint(hover)
                     .on_click(model.admin(AdminCommand::RevokeJoinCode(id))),
                 Surface {
                     radius: RADIUS_CHIP,
@@ -518,6 +519,7 @@ fn new_code_panel(
                 .rounded(RADIUS_CONTROL)
                 .background(tokens.accent)
                 .cursor(CursorIcon::Pointer)
+                .pressable()
                 .on_click(model.admin(AdminCommand::CopyNewJoinCode))
                 .child(icon(Icon::Copy, 14.0, tokens.on_accent))
                 .child(text(TextRole::LabelStrong, tokens.on_accent, "Copy code")),

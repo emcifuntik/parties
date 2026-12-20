@@ -151,6 +151,178 @@ fn one_list_is_open_at_a_time() {
     assert_eq!(open(&shell), None);
 }
 
+/// Every choice of the open list is drawn whole: its words end inside its
+/// row with the padding to spare, and its row inside the list.
+fn reads_whole(shell: &mut Harness, list: &OpenList) {
+    let popup = shell.bounds("list-popup");
+    for index in 0..list.options.len().min(8) {
+        let row = shell.bounds(&format!("list-option-{index}"));
+        let label = shell.bounds(&format!("list-option-{index}-label"));
+        let words = &list.options[index].label;
+        assert!(
+            label.0 >= row.0 + 8.0 - 0.01 && label.0 + label.2 <= row.0 + row.2 - 8.0 + 0.01,
+            "{words}: the words at {label:?} leave the row at {row:?}"
+        );
+        assert!(
+            row.0 >= popup.0 + 6.0 - 0.01 && row.0 + row.2 <= popup.0 + popup.2 - 6.0 + 0.01,
+            "{words}: the row at {row:?} leaves the list at {popup:?}"
+        );
+    }
+}
+
+/// The owner's report: a second press on an open list did not close it.
+#[test]
+fn a_second_press_on_a_field_closes_its_list() {
+    let mut shell = Harness::settings(SettingsPage::VoiceAndAudio);
+    let before = shell.model.snapshot().voice;
+    shell.click("voice-input-device");
+    assert_eq!(
+        open(&shell).map(|list| list.field),
+        Some(ListField::InputDevice)
+    );
+    assert!(shell.exists("list-popup"));
+
+    shell.click("voice-input-device");
+    assert_eq!(open(&shell), None, "the second press closes the list");
+    assert!(!shell.exists("list-popup"));
+    assert_eq!(shell.model.snapshot().voice, before, "and chooses nothing");
+
+    // The third opens it again, and so on.
+    shell.click("voice-input-device");
+    assert_eq!(
+        open(&shell).map(|list| list.field),
+        Some(ListField::InputDevice)
+    );
+    assert!(shell.exists("list-popup"));
+    shell.click("voice-input-device");
+    assert_eq!(open(&shell), None);
+
+    // A press on another field while a list is open is a press outside
+    // the list: it closes the list, as a press anywhere else does, and
+    // the next press opens the list of that field.
+    shell.click("voice-input-device");
+    shell.click("voice-output-device");
+    assert_eq!(open(&shell), None);
+    shell.click("voice-output-device");
+    assert_eq!(
+        open(&shell).map(|list| list.field),
+        Some(ListField::OutputDevice)
+    );
+    shell.click("voice-output-device");
+    assert_eq!(open(&shell), None);
+    assert!(!shell.exists("list-popup"));
+}
+
+#[test]
+fn escape_closes_the_list_and_chooses_nothing() {
+    let mut shell = Harness::settings(SettingsPage::VoiceAndAudio);
+    let before = shell.model.snapshot().voice;
+    shell.click("voice-input-device");
+    assert!(open(&shell).is_some());
+
+    shell.tree.key_down(
+        "Escape".to_owned(),
+        "Escape".to_owned(),
+        false,
+        false,
+        false,
+    );
+    shell.pass();
+    assert_eq!(open(&shell), None);
+    assert!(!shell.exists("list-popup"));
+    assert_eq!(shell.model.snapshot().voice, before);
+    // The field opens its list again afterwards.
+    shell.click("voice-input-device");
+    assert!(open(&shell).is_some());
+}
+
+/// The owner's report: "120 fps (your roles allo" in a list as narrow as
+/// its field. A list is as wide as its longest choice needs, and never
+/// narrower than its field.
+#[test]
+fn a_list_is_as_wide_as_its_longest_choice_and_no_narrower_than_its_field() {
+    for (page, id, longest) in [
+        // A wide field: the list keeps the width of the field.
+        (
+            SettingsPage::VoiceAndAudio,
+            "voice-input-device",
+            "Microphone (a name that is long)",
+        ),
+        // Narrow fields at the right edge of the window: the list grows,
+        // and stays inside the window.
+        (
+            SettingsPage::VideoAndSharing,
+            "video-share-frame-rate",
+            "120 fps (your roles allow 60)",
+        ),
+        (
+            SettingsPage::Storage,
+            "storage-picture-limit",
+            "A limit that takes many words to say, and then some more",
+        ),
+    ] {
+        let mut shell = Harness::settings(page);
+        shell.click(id);
+        let field = shell.bounds(id);
+        let short = shell.bounds("list-popup");
+        assert!(close(short.2, field.2), "{id}: as wide as its field");
+
+        // The same list with a choice that is longer than the field.
+        let mut state = shell.model.snapshot();
+        let list = state.open_list.as_mut().expect("the list is open");
+        list.options[1].label = longest.to_owned();
+        let list = list.clone();
+        shell.model.apply(state);
+        shell.pass();
+
+        let popup = shell.bounds("list-popup");
+        assert!(popup.2 > field.2 - 0.01, "{id}: no narrower than its field");
+        assert!(
+            popup.0 >= 0.0 && popup.0 + popup.2 <= common::WIDTH as f32 + 0.01,
+            "{id}: the list at {popup:?} leaves the window"
+        );
+        reads_whole(&mut shell, &list);
+        // The mark of the choice in use has its room in every row: the
+        // list is as wide whichever choice is in use.
+        let mut state = shell.model.snapshot();
+        let list = state.open_list.as_mut().expect("the list is open");
+        for (index, option) in list.options.iter_mut().enumerate() {
+            option.selected = index == 1;
+        }
+        shell.model.apply(state);
+        shell.pass();
+        assert!(close(shell.bounds("list-popup").2, popup.2), "{id}");
+    }
+}
+
+/// A list of more choices than it shows scrolls, and is as wide as the
+/// longest of all of them.
+#[test]
+fn a_list_that_scrolls_is_as_wide_as_its_longest_choice() {
+    let mut shell = Harness::settings(SettingsPage::Storage);
+    shell.click("storage-picture-limit");
+    let field = shell.bounds("storage-picture-limit");
+    let mut state = shell.model.snapshot();
+    let list = state.open_list.as_mut().expect("the list is open");
+    let mut options = list.options.clone();
+    options.extend(list.options.clone());
+    assert!(options.len() > 8);
+    options[10].label = "The longest of them all, far down the list".to_owned();
+    list.options = options;
+    let list = list.clone();
+    shell.model.apply(state);
+    shell.pass();
+
+    let popup = shell.bounds("list-popup");
+    assert!(close(popup.3, 8.0 * 32.0 + 12.0), "eight rows are shown");
+    assert!(popup.2 > field.2 + 100.0, "{popup:?}");
+    reads_whole(&mut shell, &list);
+    let far = shell.bounds("list-option-10");
+    let label = shell.bounds("list-option-10-label");
+    assert!(label.0 + label.2 <= far.0 + far.2 - 8.0 + 0.01);
+    assert!(far.0 + far.2 <= popup.0 + popup.2 - 6.0 + 0.01);
+}
+
 #[test]
 fn every_field_lists_its_value_among_its_choices() {
     let shell = Harness::settings(SettingsPage::VoiceAndAudio);
@@ -220,10 +392,15 @@ fn choose(shell: &mut Harness, id: &str, field: ListField, index: usize) -> Stri
         1,
         "{id} marks the value in use"
     );
-    // The list hangs from its field, below or above it.
+    // The list hangs from its field, below or above it, and is as wide
+    // as the field or as its longest choice needs.
     let anchor = shell.bounds(id);
     let popup = shell.bounds("list-popup");
-    assert!(close(popup.0, anchor.0) && close(popup.2, anchor.2), "{id}");
+    assert!(
+        close(popup.0, anchor.0) && popup.2 > anchor.2 - 0.01,
+        "{id}"
+    );
+    reads_whole(shell, &list);
     assert!(
         close(popup.1, anchor.1 + anchor.3 + 4.0) || close(popup.1 + popup.3 + 4.0, anchor.1),
         "{id}: the list is at {popup:?}, the field at {anchor:?}"

@@ -38,6 +38,13 @@
 //!   [`party_codes`], [`party_audit`].
 //! - [`surface`], [`avatar`], [`icon`]: the pieces they are built from.
 //!
+//! How the views move is not theirs to decide: they name an entrance, an
+//! exit or a transition of [`theme::motion`](crate::theme::motion), which
+//! has every duration and curve. Two shapes recur, and are here:
+//! [`layer_host`], the place of a layer that lies over the window and
+//! leaves with an animation, and [`swapped`], a place whose content changes
+//! as a whole.
+//!
 //! Views hold no state of their own beyond element references: everything
 //! they show comes from [`ShellModel`](crate::view_model::ShellModel) and
 //! everything the user does leaves as a
@@ -89,15 +96,24 @@ pub mod trust_dialog;
 pub mod voice_block;
 pub mod voice_menus;
 
-use lurq::{
-    app::{ctx::Ctx, events::MouseEvent},
-    components::Row,
-    layout::{Alignment, layout_kind::Justify},
-    node::{CursorIcon, color::Color},
+use std::{
+    collections::HashSet,
+    hash::Hash,
+    sync::{Arc, Mutex, PoisonError},
 };
 
-use self::icon::{Icon, icon};
-use crate::theme::{LightId, Tokens};
+use lurq::{
+    app::{ctx::Ctx, events::MouseEvent},
+    components::{Row, Stack},
+    layout::{Alignment, layout_kind::Justify},
+    node::{CursorIcon, Element, HitTestBehavior, color::Color},
+};
+
+use self::{
+    icon::{Icon, icon},
+    surface::FILL,
+};
+use crate::theme::{Animated, Enter, Exit, LightId, Motion, Tokens};
 
 /// The tokens the shell provided for the current light. Reading them
 /// subscribes the component, so it renders again when the light changes.
@@ -128,6 +144,95 @@ pub(crate) fn icon_button(
         .justify(Justify::Center)
         .rounded(radius)
         .cursor(CursorIcon::Pointer)
-        .hovered(move |style| style.background(hover))
+        .pressable()
+        .hover_fill(hover)
         .child(icon(glyph, icon_size, color))
+}
+
+/// The place of a layer that lies over the whole window while it has
+/// something to show: a dialog with its scrim, the card of a member, the
+/// notices. The component of the layer stays mounted and gives its host
+/// the layer, or nothing; a layer that is no longer given leaves with the
+/// exit it names ([`Animated::leaving`]), which is why it needs an id.
+///
+/// The host itself takes no pointer: what is under it stays within reach
+/// wherever the layer is not.
+pub(crate) fn layer_host(layer: Option<Element>) -> Stack {
+    let host = Stack::new()
+        .absolute(0.0, 0.0, FILL, FILL)
+        .hit_test(HitTestBehavior::ContentOnly)
+        .keeps_leaving();
+    match layer {
+        Some(layer) => host.child(layer),
+        None => host,
+    }
+}
+
+/// The content of a menu that hangs under what opened it: it drops into
+/// place and grows a little as it opens, and fades as it closes. A popup
+/// plays the way out of its content when it closes.
+pub(crate) fn menu_below(tokens: &Tokens, menu: Stack) -> Stack {
+    menu.entering(tokens.motion, Enter::MenuBelow)
+        .leaving(tokens.motion, Exit::MenuBelow)
+}
+
+/// The same for a menu that opens upwards.
+pub(crate) fn menu_above(tokens: &Tokens, menu: Stack) -> Stack {
+    menu.entering(tokens.motion, Enter::MenuAbove)
+        .leaving(tokens.motion, Exit::MenuAbove)
+}
+
+/// Which rows of a list came after the list was first drawn. A row the list
+/// opened with stands still; one that comes later comes in with a motion.
+/// It is told so on every render it is drawn in, not only the first: what
+/// a row is told must not change in the middle of its motion.
+pub(crate) struct Arrivals<L, K> {
+    opened: Mutex<Option<(L, Arc<HashSet<K>>)>>,
+}
+
+impl<L: PartialEq, K: Eq + Hash> Arrivals<L, K> {
+    pub(crate) const fn new() -> Self {
+        Self {
+            opened: Mutex::new(None),
+        }
+    }
+
+    /// The rows `list` was first drawn with: `rows`, when this is the
+    /// first time, or when another list was drawn before.
+    pub(crate) fn opened_with(
+        &self,
+        list: L,
+        rows: impl FnOnce() -> HashSet<K>,
+    ) -> Arc<HashSet<K>> {
+        let mut opened = self.opened.lock().unwrap_or_else(PoisonError::into_inner);
+        match opened.as_ref() {
+            Some((known, first)) if *known == list => Arc::clone(first),
+            _ => {
+                let first = Arc::new(rows());
+                *opened = Some((list, Arc::clone(&first)));
+                first
+            }
+        }
+    }
+}
+
+/// A place whose content changes as a whole: a view, a page, the middle
+/// panel. The content `key` names comes in with `enter` over the one
+/// before it, which fades out in the same place; the two never push each
+/// other. The place fills what it is given.
+pub(crate) fn swapped(
+    motion: Motion,
+    key: &str,
+    enter: Enter,
+    content: impl Into<Element>,
+) -> Stack {
+    Stack::new().width(FILL).height(FILL).keeps_leaving().child(
+        Stack::new()
+            .key(key)
+            .width(FILL)
+            .height(FILL)
+            .entering(motion, enter)
+            .leaving(motion, Exit::Fade)
+            .child(content),
+    )
 }

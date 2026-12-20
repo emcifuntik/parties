@@ -16,7 +16,7 @@ use lurq::{
 use super::{
     avatar::{AvatarLook, avatar},
     icon::{Icon, icon},
-    icon_button,
+    icon_button, layer_host,
     party_settings::{Tall, role_color},
     settings_voice::slider,
     surface::{FILL, glass, surfaced},
@@ -26,7 +26,7 @@ use crate::{
     commands::{AdminCommand, Command},
     model::{MemberKey, Presence, ProfileCard, Role},
     theme::{
-        Surface, TextRole, Tokens,
+        Animated, Enter, Exit, Surface, TextRole, Tokens,
         metrics::{PANEL_GAP, SIDE_PANEL_WIDTH, TITLE_BAR_HEIGHT},
         typography::text,
     },
@@ -83,7 +83,8 @@ fn action(tokens: &Tokens, id: &'static str, glyph: Icon, label: &str, danger: b
             .spacing(8.0)
             .align_items(Alignment::Center)
             .justify(Justify::Center)
-            .cursor(CursorIcon::Pointer),
+            .cursor(CursorIcon::Pointer)
+            .pressable(),
         surface
     )
     .child(icon(glyph, 14.0, color))
@@ -91,7 +92,7 @@ fn action(tokens: &Tokens, id: &'static str, glyph: Icon, label: &str, danger: b
     if danger {
         button
     } else {
-        button.hovered(move |style| style.background(hover))
+        button.hover_tint(hover)
     }
 }
 
@@ -109,9 +110,10 @@ impl Component for ProfileCardLayer {
         let tokens = tokens(ctx);
         let model = ctx.props::<ShellModel>().clone();
         let Some(open) = model.profile_card() else {
-            // Closed between two state updates: nothing to draw.
-            return Stack::new();
+            // Closed: the card that was open leaves from the host.
+            return layer_host(None);
         };
+        let motion = tokens.motion;
         let roles = model.party_admin().roles;
         let role = open.role.and_then(|role| roles.get(role));
         let (content, height) = card(&tokens, &model, &open, role);
@@ -123,9 +125,11 @@ impl Component for ProfileCardLayer {
             0.0
         };
         let x = (width - PANEL_GAP - panel - GAP - WIDTH).max(0.0);
-        Stack::new()
+        let layer = Stack::new()
             .id("profile-card-layer")
             .absolute(0.0, 0.0, FILL, FILL)
+            .leaving(motion, Exit::Fade)
+            .keeps_leaving()
             .child(
                 Rect::new(FILL, FILL)
                     .id("profile-card-outside")
@@ -134,10 +138,15 @@ impl Component for ProfileCardLayer {
             )
             .child(
                 content
+                    // The card of another member comes in anew.
+                    .key(format!("profile-card-{}", open.user.0))
                     .absolute(x, TITLE_BAR_HEIGHT + TOP, WIDTH, height)
+                    .entering(motion, Enter::MenuBelow)
+                    .leaving(motion, Exit::Fade)
                     // A press inside the card is not a press outside it.
                     .on_click(|event: MouseEvent| event.stop_propagation()),
-            )
+            );
+        layer_host(Some(layer.into()))
     }
 }
 
@@ -266,6 +275,7 @@ fn card(
                 .align_items(Alignment::Center)
                 .justify(Justify::Center)
                 .cursor(CursorIcon::Pointer)
+                .pressable()
                 .on_click(model.command(Command::SetMutedForMe(!muted))),
             if muted {
                 tokens.control_lit

@@ -16,7 +16,7 @@ use super::{
 use crate::{
     commands::AdminCommand,
     model::{AuditActor, AuditEntry, AuditFilter, AuditLog, AuditPart, Avatar, Ban},
-    theme::{Surface, TextRole, Tokens, tokens::RADIUS_CHIP, typography::text},
+    theme::{Animated, Surface, TextRole, Tokens, tokens::RADIUS_CHIP, typography::text},
     view_model::ShellModel,
 };
 
@@ -158,7 +158,8 @@ pub(crate) fn audit_card(tokens: &Tokens, model: &ShellModel, audit: &AuditLog) 
                             .padding_horizontal(11.0)
                             .align_items(Alignment::Center)
                             .cursor(CursorIcon::Pointer)
-                            .hovered(move |style| style.background(hover))
+                            .pressable()
+                            .hover_tint(hover)
                             .on_click(model.admin(AdminCommand::LoadOlderAudit)),
                         Surface {
                             radius: 10.0,
@@ -230,7 +231,8 @@ fn ban_row(tokens: &Tokens, model: &ShellModel, ban: &Ban, first: bool) -> Colum
                             .padding_horizontal(10.0)
                             .align_items(Alignment::Center)
                             .cursor(CursorIcon::Pointer)
-                            .hovered(move |style| style.background(hover))
+                            .pressable()
+                            .hover_tint(hover)
                             .on_click(model.admin(AdminCommand::Unban(ban.id))),
                         Surface {
                             radius: RADIUS_CHIP,

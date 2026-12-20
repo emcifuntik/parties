@@ -1,6 +1,6 @@
 //! The Win32 calls of the shell: the only `unsafe` of this crate.
 //!
-//! Three things have no safe wrapper in the crates the shell builds on:
+//! These things have no safe wrapper in the crates the shell builds on:
 //!
 //! - **The state of a key** while another program has the focus
 //!   (`GetAsyncKeyState`), which is what push to talk reads.
@@ -15,6 +15,9 @@
 //! - **The memory of the process** as the system counts it
 //!   (`GetProcessMemoryInfo`), which the diagnostics overlay shows
 //!   ([`private_working_set`]).
+//! - **The pointer of the mouse**: lurq cannot hide it, and a stream on
+//!   the whole screen hides it with its controls
+//!   ([`set_pointer_hidden`]).
 //! - **The window of a popped-out stream**: lurq opens a further window
 //!   with a title and a size and nothing else. Three things it cannot do
 //!   are done here. The window must not take the keyboard focus when it
@@ -36,6 +39,7 @@
 
 #![allow(unsafe_code)]
 
+use core::cell::Cell;
 use core::ffi::c_void;
 use core::ptr;
 use core::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
@@ -66,9 +70,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, FindWindowExW, GetClientRect, GetForegroundWindow, GetWindowRect,
     GetWindowThreadProcessId, HCBT_ACTIVATE, HWND_TOPMOST, IsIconic, IsWindowVisible, SW_HIDE,
     SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SetForegroundWindow, SetWindowPos, SetWindowsHookExW, ShowWindow, UnhookWindowsHookEx, WH_CBT,
-    WM_NCDESTROY, WM_SIZING, WMSZ_BOTTOM, WMSZ_BOTTOMLEFT, WMSZ_BOTTOMRIGHT, WMSZ_LEFT, WMSZ_RIGHT,
-    WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT,
+    SetForegroundWindow, SetWindowPos, SetWindowsHookExW, ShowCursor, ShowWindow,
+    UnhookWindowsHookEx, WH_CBT, WM_NCDESTROY, WM_SIZING, WMSZ_BOTTOM, WMSZ_BOTTOMLEFT,
+    WMSZ_BOTTOMRIGHT, WMSZ_LEFT, WMSZ_RIGHT, WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT,
 };
 
 /// The most top-level windows with the client's title that are looked at
@@ -180,6 +184,28 @@ pub fn own_window_visible(title: &str) -> bool {
     // SAFETY: both calls take a handle `own_window` just returned and fail
     // cleanly (they answer "no") when it is no longer a window.
     unsafe { IsWindowVisible(window) != 0 && IsIconic(window) == 0 }
+}
+
+/// Hides the pointer of the mouse over the windows of the calling thread,
+/// or shows it again. To be called on the thread the window lives on: the
+/// system keeps, for each thread, a count of how often the pointer was
+/// asked to show and to hide, and draws it while the count is not below
+/// zero. Over another program's window that program's count decides, so
+/// the pointer is hidden over the client only.
+///
+/// `ShowCursor` moves the count by one each time. What was asked last is
+/// kept here, for the thread, and the same thing asked twice is passed on
+/// once: the count goes to minus one and back to zero, and never further.
+pub fn set_pointer_hidden(hidden: bool) {
+    thread_local! {
+        static HIDDEN: Cell<bool> = const { Cell::new(false) };
+    }
+    if HIDDEN.replace(hidden) == hidden {
+        return;
+    }
+    // SAFETY: `ShowCursor` takes a flag by value and returns the new
+    // count; it has no precondition and keeps nothing of the caller's.
+    unsafe { ShowCursor(i32::from(!hidden)) };
 }
 
 /// Whether a point of the virtual screen is on a monitor.

@@ -44,6 +44,10 @@ impl Window {
         let mut app = App::new();
         theme::install(&mut app);
         let mut tree = Tree::new();
+        // As the window gives it to the views; and as still as a window
+        // can be, so that what a pass lays out is where it stays.
+        theme::motion::install(&mut tree);
+        app.theme().set_reduced_motion(Some(true));
         tree.resize(SIZE.0, SIZE.1);
         tree.mount_root::<PopOut>(&mut app, props);
         let mut window = Self { app, tree };

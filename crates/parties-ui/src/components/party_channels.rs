@@ -30,9 +30,10 @@ use crate::{
         },
     },
     theme::{
-        Surface, TextRole, Tokens,
+        Animated, Surface, TextRole, Tokens,
         metrics::PANEL_GAP,
-        tokens::{RADIUS_CHIP, RADIUS_CONTROL},
+        motion,
+        tokens::RADIUS_CHIP,
         typography::{paragraph, text, text_input},
     },
     view_model::ShellModel,
@@ -102,16 +103,12 @@ fn channel_row(
         .spacing(10.0)
         .align_items(Alignment::Center)
         .cursor(CursorIcon::Pointer)
+        .pressable()
         .on_click(model.admin(AdminCommand::SelectAdminChannel(channel)))
         .child(icon(glyph, 16.0, icon_color))
         .child(text(TextRole::Label, name_color, name));
-    if current {
-        surfaced!(row, tokens.row_selected).class("current")
-    } else {
-        let hover = tokens.row_hover.fill;
-        row.rounded(RADIUS_CONTROL)
-            .hovered(move |style| style.background(hover))
-    }
+    let row = row.selectable(current, tokens.row_selected, tokens.row_hover.fill);
+    if current { row.class("current") } else { row }
 }
 
 /// The heading of a kind of channel, with the button that adds one.
@@ -213,7 +210,8 @@ fn list_card(
                     .align_items(Alignment::Center)
                     .justify(Justify::Center)
                     .cursor(CursorIcon::Pointer)
-                    .hovered(move |style| style.background(hover))
+                    .pressable()
+                    .hover_tint(hover)
                     // The dialog asks for one kind: this button makes a text
                     // channel, the "+" of a heading its own kind.
                     .on_click(model.command(Command::AskCreateChannel { voice: false })),
@@ -466,18 +464,20 @@ fn tri_state(
             .align_items(Alignment::Center)
             .justify(Justify::Center)
             .cursor(CursorIcon::Pointer)
+            .pressable()
             .on_click(model.admin(AdminCommand::SetOverride(entry.flag, state)))
             .child(icon(state_glyph(state), 12.0, color));
-        control = control.child(match surface {
-            Some(surface) => surfaced!(
-                segment,
-                Surface {
-                    radius: RADIUS_CHIP - 1.0,
-                    ..surface
-                }
-            )
-            .class("current"),
-            None => segment,
+        // The surface of the chosen state blends from one segment to the
+        // other: each has one, clear while another is chosen.
+        let lit = Surface {
+            radius: RADIUS_CHIP - 1.0,
+            ..surface.unwrap_or(tokens.control)
+        };
+        let segment = segment.selectable(chosen, lit, motion::clear(lit.fill));
+        control = control.child(if chosen {
+            segment.class("current")
+        } else {
+            segment
         });
     }
     control
@@ -541,6 +541,7 @@ fn role_chip(
             .spacing(7.0)
             .align_items(Alignment::Center)
             .cursor(CursorIcon::Pointer)
+            .pressable()
             .on_click(model.admin(AdminCommand::SelectOverrideRole(role.id))),
         surface
     )
@@ -562,7 +563,7 @@ fn role_chip(
         chip.class("current")
     } else {
         let hover = tokens.control_hover.fill;
-        chip.hovered(move |style| style.background(hover))
+        chip.hover_tint(hover)
     }
 }
 
@@ -612,6 +613,7 @@ fn effective_line(tokens: &Tokens, model: &ShellModel, check: &EffectiveCheck) -
                 .spacing(7.0)
                 .align_items(Alignment::Center)
                 .cursor(CursorIcon::Pointer)
+                .pressable()
                 .on_click(model.admin(AdminCommand::PickEffectiveMember)),
             Surface {
                 radius: RADIUS_CHIP,
@@ -701,7 +703,8 @@ fn overrides_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> St
                     .spacing(7.0)
                     .align_items(Alignment::Center)
                     .cursor(CursorIcon::Pointer)
-                    .hovered(move |style| style.background(hover))
+                    .pressable()
+                    .hover_tint(hover)
                     .on_click(model.admin(AdminCommand::AddOverrideRole)),
                 Surface {
                     radius: 10.0,

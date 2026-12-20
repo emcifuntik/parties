@@ -26,7 +26,7 @@ use crate::{
     commands::Command,
     model::PictureCrop,
     theme::{
-        TextRole, Tokens,
+        Animated, TextRole, Tokens,
         tokens::RADIUS_CONTROL,
         typography::{paragraph, text},
     },
@@ -206,7 +206,8 @@ fn zoom_row(tokens: &Tokens, model: &ShellModel, crop: &PictureCrop) -> Row {
         let hover = tokens.control_hover.fill;
         reset
             .cursor(CursorIcon::Pointer)
-            .hovered(move |style| style.background(hover))
+            .pressable()
+            .hover_tint(hover)
             .on_click(model.command(Command::ResetCrop))
             .into()
     } else {

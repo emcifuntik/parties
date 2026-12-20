@@ -371,6 +371,10 @@ impl Inner {
                 self.register();
             }
             Command::SetAppSwitch(AppSwitch::StartWithSystem, on) => self.set_autostart(*on),
+            // A stream on the whole screen hides the pointer with its
+            // controls. This is the window's thread, the one the system
+            // keeps the pointer's state for.
+            Command::SetPointerHidden(hidden) => self.window.set_pointer_hidden(*hidden),
             _ => {}
         }
     }

@@ -23,6 +23,7 @@ use lurq::{
 use super::{
     avatar::{AvatarLook, avatar},
     icon::{Icon, icon},
+    menu_above,
     surface::{FILL, surfaced},
     tokens,
     voice_menus::{presence_menu, stream_menu},
@@ -30,7 +31,7 @@ use super::{
 use crate::{
     commands::Command,
     model::{SelfState, StreamSource},
-    theme::{Surface, TextRole, Tokens, typography::text},
+    theme::{Animated, Surface, TextRole, Tokens, tokens::RADIUS_CHIP, typography::text},
     view_model::ShellModel,
 };
 
@@ -87,7 +88,7 @@ impl Component for VoiceBlock {
             .child(
                 Popup::new(
                     self.profile.clone(),
-                    presence_menu(&tokens, &model, me.presence),
+                    menu_above(&tokens, presence_menu(&tokens, &model, me.presence)),
                 )
                 .open_signal(model.presence_menu_signal())
                 .placement(Placement::TopStart)
@@ -96,7 +97,7 @@ impl Component for VoiceBlock {
             .child(
                 Popup::new(
                     self.stream.clone(),
-                    stream_menu(&tokens, &model, me.streams),
+                    menu_above(&tokens, stream_menu(&tokens, &model, me.streams)),
                 )
                 .open_signal(model.stream_menu_signal())
                 .placement(Placement::Top)
@@ -125,9 +126,14 @@ impl VoiceBlock {
                     .align_items(Alignment::Center)
                     .overflow_visible()
                     .cursor(CursorIcon::Pointer)
+                    .pressable()
                     // Focusable, so lurq takes it for a menu trigger: a press on
                     // it while the other menu is open switches menus at once.
                     .focusable(true)
+                    // Rounded for the ring the keyboard's focus draws
+                    // around it; it has no fill of its own.
+                    .corner_radius(RADIUS_CHIP)
+                    .ringed(tokens.accent_line)
                     .ref_element(self.profile.clone())
                     .on_click(model.command(Command::TogglePresenceMenu))
                     .child(avatar(
@@ -190,6 +196,7 @@ impl VoiceBlock {
             // Focusable for the same reason as the profile line.
             button
                 .focusable(true)
+                .ringed(tokens.accent_line)
                 .on_click(model.command(Command::ToggleStreamMenu))
         } else {
             button.opacity(INERT).cursor(CursorIcon::Default)
@@ -205,12 +212,13 @@ fn button(tokens: &Tokens, surface: Surface, hover: bool) -> Row {
             .height(BUTTON)
             .align_items(Alignment::Center)
             .justify(Justify::Center)
-            .cursor(CursorIcon::Pointer),
+            .cursor(CursorIcon::Pointer)
+            .pressable(),
         surface
     );
     if hover {
         let fill = tokens.control_hover.fill;
-        row.hovered(move |style| style.background(fill))
+        row.hover_tint(fill)
     } else {
         row
     }

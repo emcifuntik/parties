@@ -124,6 +124,10 @@ impl Window {
         let mut app = App::new();
         theme::install(&mut app);
         let mut tree = Tree::new();
+        // As the window gives it to the views; and as still as a window
+        // can be, so that what a pass lays out is where it stays.
+        theme::motion::install(&mut tree);
+        app.theme().set_reduced_motion(Some(true));
         tree.resize(1440, 900);
         tree.mount_root::<Shell>(&mut app, model.clone());
         Self { app, tree }

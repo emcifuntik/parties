@@ -196,6 +196,19 @@ impl WindowControl for SystemWindow {
         }
     }
 
+    fn set_pointer_hidden(&self, hidden: bool) {
+        // lurq has no way to hide the pointer, and does not hand out the
+        // window it would be asked of: the system is asked.
+        #[cfg(windows)]
+        {
+            windows::win32::set_pointer_hidden(hidden);
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = hidden;
+        }
+    }
+
     fn on_screen(&self, x: i32, y: i32) -> bool {
         #[cfg(windows)]
         {

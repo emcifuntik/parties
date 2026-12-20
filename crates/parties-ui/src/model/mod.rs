@@ -119,6 +119,10 @@ pub struct ShellState {
     /// ("Show images in chat" on the Appearance page). Off, an image is a
     /// file card until the user asks to see it.
     pub show_chat_images: bool,
+    /// Whether the interface moves less ("Reduce motion" on the Appearance
+    /// page): what would slide or grow fades or is there at once. The
+    /// window reduces its motion without this while the system asks for it.
+    pub reduce_motion: bool,
     pub switcher: Switcher,
     /// The first run, while the user has no identity. It takes the place
     /// of every view, and the title bar has no switcher.
