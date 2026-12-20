@@ -21,6 +21,7 @@ pub mod scaler;
 pub mod screen;
 pub mod thumbnail;
 
+use parties_encdec::NativeHandle;
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::{
@@ -89,4 +90,16 @@ pub fn create_d3d11_device() -> Result<ID3D11Device, SourceError> {
     }
     .map_err(|error| platform_error("D3D11CreateDevice", &error))?;
     device.ok_or(SourceError::Unavailable("no Direct3D 11 device"))
+}
+
+/// A device like the one a capture of a screen or a window makes for
+/// itself ([`create_d3d11_device`]), as the encoders take it: what a probe
+/// of the encoders is given, so that it is answered as such a share is
+/// ([`crate::encoder_probe`]). Nothing is captured with it.
+///
+/// # Errors
+///
+/// [`SourceError::Platform`] when no device can be made.
+pub fn capture_device_handle() -> Result<NativeHandle, SourceError> {
+    create_d3d11_device().map(NativeHandle::new)
 }

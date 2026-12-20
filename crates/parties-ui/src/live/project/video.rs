@@ -4,6 +4,7 @@
 //! The pictures themselves are not here: a frame is not state. They reach
 //! the screen on their own way (`super::super::video`).
 
+use parties_core::video::Codec;
 use parties_core::{
     ShareKind as VideoKind, SharePhase, ShareSound, SoundProblem, VideoDiagnostics, VideoStream,
 };
@@ -18,7 +19,7 @@ use super::super::view::{SharePick, ViewState};
 use crate::model::{
     CameraChoice, CameraInset, CameraMenu, CodecChoice, MusicChoice, MusicHeard, MusicMenu,
     RoomStream, ShareKind, SharePicker, ShareSource, StreamSource, StreamStats, StreamView,
-    Streams, UserId,
+    Streams, UserId, VideoSettings,
 };
 
 /// What stands where a number does not apply: the decode time of the
@@ -571,11 +572,16 @@ pub(super) fn camera_menu(
     })
 }
 
-/// The encoder the Video and sharing page names: the one of a share that
-/// runs, "OpenH264, software". Empty while nothing is shared: no encoder
-/// is looked for before one is needed.
+/// The encoder the Video and sharing page names.
+///
+/// While a share runs, its encoder: "OpenH264, software". Otherwise the
+/// one a share with the chosen codec gets on this machine, as the engine
+/// found it when the client started
+/// ([`text::probed_encoder`](super::super::text::probed_encoder)); while
+/// the engine still looks, and on a machine that encodes nothing, the
+/// page says so.
 pub(super) fn encoder(sources: &Sources) -> String {
-    sources
+    let running = sources
         .sessions
         .iter()
         .filter(|session| {
@@ -588,17 +594,25 @@ pub(super) fn encoder(sources: &Sources) -> String {
         .flat_map(|session| &session.data.video.diagnostics.sent)
         .find_map(|sent| {
             let encoder = sent.stats.encoder?;
-            Some(format!(
-                "{}, {}",
-                encoder.backend,
-                if sent.hardware() {
-                    "hardware"
-                } else {
-                    "software"
-                }
-            ))
-        })
-        .unwrap_or_default()
+            Some(text::encoder(encoder.backend, None, sent.hardware()))
+        });
+    if let Some(running) = running {
+        return running;
+    }
+    let Some(survey) = &sources.encoders else {
+        return VideoSettings::LOOKING_FOR_ENCODER.to_owned();
+    };
+    let choice = codec_choice(sources.client.settings.video.codec);
+    // "Automatic" asks for the best codec there is, as a share does.
+    let wanted = match choice {
+        CodecChoice::Automatic | CodecChoice::Av1 => Codec::Av1,
+        CodecChoice::H265 => Codec::H265,
+        CodecChoice::H264 => Codec::H264,
+    };
+    survey.preferring(wanted).map_or_else(
+        || VideoSettings::NO_ENCODER.to_owned(),
+        |probed| text::probed_encoder(choice == CodecChoice::Automatic, probed),
+    )
 }
 
 #[cfg(test)]
@@ -798,7 +812,11 @@ mod tests {
         let state = project(&sources, &on_party(), NOW);
         assert!(state.me.streams.camera, "a second press stops it");
         assert!(state.voice_rooms[0].streams.is_empty());
-        assert_eq!(state.video.encoder, "", "no encoder before it is live");
+        assert_eq!(
+            state.video.encoder,
+            VideoSettings::LOOKING_FOR_ENCODER,
+            "not the encoder of a share before it is live"
+        );
     }
 
     #[test]
@@ -1060,8 +1078,9 @@ mod tests {
                 freezes: String::new(),
             }
         );
-        // Statistics without an encoder name none.
-        assert_eq!(state.video.encoder, "");
+        // Statistics without an encoder name none: the page says what
+        // the machine has, once the engine has looked.
+        assert_eq!(state.video.encoder, VideoSettings::LOOKING_FOR_ENCODER);
         // Nothing holds the share: its tile says what it is.
         assert_eq!(state.voice_rooms[0].streams[0].note, "");
     }

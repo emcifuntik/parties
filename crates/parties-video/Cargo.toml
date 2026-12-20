@@ -12,7 +12,8 @@ publish.workspace = true
 # docs/rust-rewrite/11-quality-and-release.md section 3), so it declares its
 # own lint table instead of `workspace = true`: the workspace table with
 # `unsafe_code` lowered from `forbid` to `deny`. Every block that needs it is
-# in the Windows capture modules, carries `#[allow(unsafe_code)]` and a
+# in the Windows capture modules or in the list of display adapters
+# (`encoder_probe`), carries `#[allow(unsafe_code)]` and a
 # `SAFETY:` comment that states the invariant; `undocumented_unsafe_blocks`
 # keeps the comment mandatory. The pipelines themselves have none.
 [lints.rust]

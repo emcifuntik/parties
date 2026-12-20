@@ -15,7 +15,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use parties_core::{ChatMessage, MusicSource, PictureHash, ShareKind as VideoKind, ShareSource};
+use parties_core::{
+    Camera, ChatMessage, MusicSource, PictureHash, ShareKind as VideoKind, ShareSource,
+};
 use parties_proto::v2;
 use parties_store::settings as stored;
 
@@ -273,6 +275,31 @@ impl MusicPick {
     }
 }
 
+/// The cameras the Video and sharing page chooses from, while the page is
+/// in view: the engine lists them when the page comes into view and when
+/// its list of cameras opens, and keeps no list.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CameraList {
+    /// The engine has answered. Until then the page says that it is
+    /// looking; after that an empty list means that there is no camera.
+    pub listed: bool,
+    /// The cameras, as the engine last listed them, each with the modes
+    /// it offers.
+    pub cameras: Vec<Camera>,
+}
+
+impl CameraList {
+    /// The camera the page is about: the one that was chosen last
+    /// (`remembered`, the name the client database keeps), while it is
+    /// there, else the first. `None` without a camera.
+    pub fn chosen(&self, remembered: Option<&str>) -> Option<&Camera> {
+        self.cameras
+            .iter()
+            .find(|camera| Some(camera.name.as_str()) == remembered)
+            .or_else(|| self.cameras.first())
+    }
+}
+
 /// What the line of the party in the join dialog speaks of.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JoinLine {
@@ -354,7 +381,10 @@ pub struct ViewState {
     /// The Hotkeys page. Not kept between runs yet.
     pub hotkeys: Hotkeys,
     /// The camera preview of the Video and sharing page is asked for.
+    /// It is on only while that page is in view.
     pub camera_preview: bool,
+    /// The cameras of the Video and sharing page, while it is in view.
+    pub cameras: Option<CameraList>,
     /// The picture being adjusted, while its dialog is open.
     pub crop: Option<PictureCrop>,
     /// The field whose list is open. What the list offers is the
@@ -655,6 +685,7 @@ impl ViewState {
             last_toast: 0,
             hotkeys: Hotkeys::defaults(),
             camera_preview: false,
+            cameras: None,
             crop: None,
             open_list: None,
             chat_drawer: None,

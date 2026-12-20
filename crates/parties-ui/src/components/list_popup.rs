@@ -1,5 +1,5 @@
 //! The list behind a field that shows one of several choices: a device, a
-//! format, a sound, a language.
+//! format, a sound.
 //!
 //! [`opens_list`] makes the closed field open its list, and close it on
 //! the next press; [`ListLayer`] is the list itself, which the shell mounts

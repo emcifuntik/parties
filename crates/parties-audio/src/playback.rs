@@ -8,6 +8,8 @@
 //! packets -> jitter buffer and decoder per track -> auxiliary mix ---+-> limiter -> out
 //! packets -> deeper jitter buffer and decoder per track -> stream mix +       |
 //! cues ---------------------------------------------------------------+       |
+//! the user's own microphone, while it is tested -> monitor mix -------+       |
+//! the test sound -----------------------------------------------------+       |
 //!                                                                              +-> far end of echo cancellation
 //! ```
 //!
@@ -44,6 +46,23 @@
 //! - A packet marked as end-to-end encrypted is dropped, as
 //!   `docs/rust-rewrite/03-protocol-v2.md` section 6.1 requires of a
 //!   receiver without a key.
+//!
+//! # The two tests of the settings page
+//!
+//! - **The microphone test** plays the user's own microphone back to
+//!   them: the packets the capture chain made are given to a mix of their
+//!   own ([`PlaybackChain::push_monitor`]), besides going wherever they
+//!   go anyway. It is
+//!   set up like the voice mix (a jitter buffer, a decoder, the make-up
+//!   gain), so the user hears what a listener in a room would: after the
+//!   input volume, echo cancellation, noise suppression, automatic gain,
+//!   the gate and Opus. It is heard while deafened, since deafening is
+//!   about the others, and it has the volume of everything that is played
+//!   ([`PlaybackChain::set_monitor_volume`]).
+//! - **The test sound** ([`PlaybackChain::play_test_sound`]) is two notes
+//!   that are computed, not read from a file: [`TEST_SOUND_MS`] long, on
+//!   both channels, at the volume it is asked for with, heard while
+//!   deafened. It says that the output device plays and how loud.
 
 use std::sync::Arc;
 
@@ -51,7 +70,10 @@ use parties_proto::ids::TrackId;
 use parties_proto::media::{AudioFlags, AudioHeader};
 
 use crate::codec::ChannelLayout;
-use crate::constants::{FRAME_SIZE, SILENCE_RMS, clamp_position};
+use crate::constants::{
+    FRAME_SIZE, SAMPLE_RATE, SILENCE_RMS, VOLUME_MAX_POSITION, clamp_position,
+    volume_position_to_gain,
+};
 use crate::echo::EchoStage;
 use crate::level::rms;
 use crate::mixer::{MixerConfig, MixerPush, VoiceMixer};
@@ -68,6 +90,72 @@ const NORMALIZE_SMOOTHING: f32 = 0.05;
 /// The range of the normalisation gain (`std::clamp(desired_gain, 0.1f,
 /// 10.0f)`).
 const NORMALIZE_GAIN_RANGE: (f32, f32) = (0.1, 10.0);
+
+/// How long the test sound is, in milliseconds
+/// ([`PlaybackChain::play_test_sound`]).
+pub const TEST_SOUND_MS: u32 = 900;
+
+/// The two notes of the test sound: when each starts, in milliseconds, and
+/// its pitch in Hz. The second starts while the first still rings.
+const TEST_SOUND_NOTES: [(u32, f32); 2] = [(0, 659.26), (300, 880.0)];
+
+/// How long a note of the test sound rises, in samples: 5 ms, so that it
+/// does not click.
+const TEST_SOUND_ATTACK: f32 = SAMPLE_RATE as f32 * 0.005;
+
+/// The time in which a note of the test sound falls to a third, in
+/// samples: 150 ms.
+const TEST_SOUND_DECAY: f32 = SAMPLE_RATE as f32 * 0.15;
+
+/// The peak of one note of the test sound at unity volume: -14 dB, so that
+/// the two notes together stay well within full scale at twice that.
+const TEST_SOUND_PEAK: f32 = 0.2;
+
+/// The test sound while it plays: where it is, and how loud.
+#[derive(Clone, Copy, Debug)]
+struct TestSound {
+    /// The sample that is rendered next.
+    at: u32,
+    /// The gain of the volume it was asked for with.
+    gain: f32,
+}
+
+impl TestSound {
+    const SAMPLES: u32 = SAMPLE_RATE / 1_000 * TEST_SOUND_MS;
+
+    /// The sample at `at`, at unity volume.
+    fn sample(at: u32) -> f32 {
+        let mut sum = 0.0;
+        for (start_ms, pitch) in TEST_SOUND_NOTES {
+            let start = SAMPLE_RATE / 1_000 * start_ms;
+            let Some(since) = at.checked_sub(start) else {
+                continue;
+            };
+            let since = since as f32;
+            let envelope = (since / TEST_SOUND_ATTACK).min(1.0) * (-since / TEST_SOUND_DECAY).exp();
+            let phase = since * pitch / SAMPLE_RATE as f32;
+            sum += TEST_SOUND_PEAK * envelope * (phase.fract() * core::f32::consts::TAU).sin();
+        }
+        // The last 10 ms fall to nothing, whatever still rings.
+        let left = (Self::SAMPLES - at) as f32;
+        sum * (left / (SAMPLE_RATE as f32 * 0.01)).min(1.0)
+    }
+
+    /// Adds the next frames of the sound to both channels of `block`.
+    /// Returns whether the sound goes on after them.
+    fn mix_into(&mut self, block: &mut [f32]) -> bool {
+        for frame in block.chunks_exact_mut(2) {
+            if self.at >= Self::SAMPLES {
+                return false;
+            }
+            let sample = Self::sample(self.at) * self.gain;
+            frame[0] += sample;
+            frame[1] += sample;
+            self.at += 1;
+        }
+        self.at < Self::SAMPLES
+    }
+}
 
 /// Which mix a track belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -115,6 +203,10 @@ pub struct PlaybackChain {
     voice: VoiceMixer,
     aux: VoiceMixer,
     streams: VoiceMixer,
+    /// The user's own microphone while it is tested: one source at most.
+    monitor: VoiceMixer,
+    /// The test sound, while it plays.
+    test_sound: Option<TestSound>,
     cues: Option<CuePlayer>,
     deafened: bool,
     normalize_enabled: bool,
@@ -138,6 +230,8 @@ impl PlaybackChain {
                 ..MixerConfig::AUX
             }),
             streams: VoiceMixer::new(MixerConfig::STREAM),
+            monitor: VoiceMixer::new(MixerConfig::VOICE),
+            test_sound: None,
             cues: None,
             deafened: false,
             normalize_enabled: false,
@@ -284,6 +378,57 @@ impl PlaybackChain {
         ))
     }
 
+    /// Takes a packet of the user's own microphone, to be played back to
+    /// them: the microphone test of the settings page. It is a packet of
+    /// the capture chain as it leaves for a room, and it is
+    /// played as a voice of a room is, in a mix of its own that is heard
+    /// while deafened too. The first packet creates the one source of that
+    /// mix; [`PlaybackChain::clear_monitor`] ends the test.
+    pub fn push_monitor(&mut self, header: &AudioHeader, payload: &[u8]) -> MixerPush {
+        self.monitor.push_packet(header.track, header.seq, payload)
+    }
+
+    /// Ends the microphone test: forgets its source and what it has
+    /// queued, so that nothing of it is heard after the test, or at the
+    /// start of the next one.
+    pub fn clear_monitor(&mut self) {
+        self.monitor.clear();
+    }
+
+    /// The volume the tested microphone is played back at, as a slider
+    /// position from 0 to 2: the volume of everything that is played.
+    pub fn set_monitor_volume(&mut self, position: f32) {
+        self.monitor.set_master_volume(position);
+    }
+
+    /// The mix of the microphone test, for levels and counters.
+    #[must_use]
+    pub const fn monitor(&self) -> &VoiceMixer {
+        &self.monitor
+    }
+
+    /// Starts the test sound of the settings page, from its beginning, at
+    /// the volume of the slider position `position` (0 to 2). One that
+    /// plays is started over. A position that is not a number plays
+    /// nothing.
+    pub fn play_test_sound(&mut self, position: f32) {
+        self.test_sound = clamp_position(position, VOLUME_MAX_POSITION).map(|position| TestSound {
+            at: 0,
+            gain: volume_position_to_gain(position),
+        });
+    }
+
+    /// Ends the test sound where it is.
+    pub fn stop_test_sound(&mut self) {
+        self.test_sound = None;
+    }
+
+    /// Whether the test sound plays.
+    #[must_use]
+    pub const fn test_sound_playing(&self) -> bool {
+        self.test_sound.is_some()
+    }
+
     /// For every source of the stream mix, the capture time of the sample
     /// the next [`render`](Self::render) begins with, in samples at 48 kHz
     /// on the clock of the stream's pictures
@@ -310,6 +455,14 @@ impl PlaybackChain {
                 self.render_voice(block, frames, now_us);
                 self.render_aux(block, frames, now_us);
                 self.render_streams(block, frames, now_us);
+            }
+            // The two tests of the settings page are the user's own: they
+            // are heard while deafened, like the cues.
+            self.render_monitor(block, frames, now_us);
+            if let Some(sound) = &mut self.test_sound
+                && !sound.mix_into(&mut block[..frames * 2])
+            {
+                self.test_sound = None;
             }
             if let Some(cues) = &mut self.cues {
                 cues.mix_into(&mut block[..frames * 2], 2);
@@ -344,6 +497,21 @@ impl PlaybackChain {
         for (frame, &sample) in block.chunks_exact_mut(2).zip(mono.iter()) {
             frame[0] = sample;
             frame[1] = sample;
+        }
+    }
+
+    /// The microphone test, added on top on both channels: the user's own
+    /// voice as a room would hear it.
+    fn render_monitor(&mut self, block: &mut [f32], frames: usize, now_us: i64) {
+        // No test runs: nothing to mix.
+        if self.monitor.source_count() == 0 {
+            return;
+        }
+        let mono = &mut self.voice_block[..frames];
+        self.monitor.mix_output(mono, now_us);
+        for (frame, &sample) in block.chunks_exact_mut(2).zip(mono.iter()) {
+            frame[0] += sample;
+            frame[1] += sample;
         }
     }
 

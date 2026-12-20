@@ -45,6 +45,7 @@
 //! | [`MAX_STREAM_AUDIO_ENTRIES`] | The same for the sound of one more member's stream |
 //! | [`MAX_LISTED_DEVICES`] | Devices beyond it are not listed in the state. They can still be the default |
 //! | [`LEVEL_INTERVAL`] | The input meter is published at most this often |
+//! | [`TEST_SOUND`], [`TEST_SOUND_TAIL`] | The output device stays open this long for the test sound when nothing else needs it; a second sound asked for meanwhile starts the first over |
 //! | [`SETTINGS_PERSIST_DELAY`] | Every change of the settings within it is one write to the client database |
 //!
 //! # Chat
@@ -306,6 +307,16 @@ pub const MAX_USER_AUDIO_ENTRIES: usize = 4_096;
 
 /// How many devices of one direction the state lists.
 pub const MAX_LISTED_DEVICES: usize = 64;
+
+/// How long the test sound of the settings page is
+/// ([`AudioControl::play_test_sound`](crate::AudioControl::play_test_sound)).
+pub const TEST_SOUND: Duration =
+    Duration::from_millis(parties_audio::playback::TEST_SOUND_MS as u64);
+
+/// How long after the test sound the output device stays open for it:
+/// what the audio worker keeps ahead of the device, the ring between them
+/// and the device's own buffer have to play out.
+pub const TEST_SOUND_TAIL: Duration = Duration::from_millis(250);
 
 /// How long the audio settings wait before they are written to the client
 /// database, so that a slider that is dragged is one write.

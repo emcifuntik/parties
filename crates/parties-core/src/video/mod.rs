@@ -18,7 +18,8 @@
 //! | `preview` | The user's own stream, as captured, and the one picture of it a preview for the others is made of |
 //! | `still` | Pure: when a share sends a preview picture of itself |
 //! | [`thumbnail`] | [`Thumbnails`]: the small pictures of what can be shared, for a share picker: one at a time, on the blocking pool, logged once per target |
-//! | `service` | What the sessions and the callers share: the host and the picture slots |
+//! | [`camera`] | The cameras outside a room: the list with the modes of each, and the preview of a settings page |
+//! | `service` | What the sessions and the callers share: the host, the picture slots, the camera preview and the encoders that were found |
 //!
 //! The session's side (requests, frame streams, keyframe requests,
 //! statistics) is `session::video`.
@@ -87,6 +88,13 @@
 //!   voice, each listener sets its volume apart from the voice of the
 //!   member, and the limit of the roles on auxiliary audio holds its
 //!   bitrate.
+//! - **Two things need no room.** A settings page lists the cameras with
+//!   what each offers and previews one ([`VideoControl::cameras`],
+//!   [`VideoControl::start_camera_preview`]), and names the encoder a
+//!   share would get ([`VideoControl::encoders`]): looked for once, off
+//!   the caller's thread, by making an encoder of each codec as a share
+//!   would. A camera that is shared into a room is taken from the
+//!   preview first.
 //! - **Nothing survives its room or its connection.** Leaving the room,
 //!   losing the connection or dropping the engine stops every share, the
 //!   music and every subscription. After a reconnect the session is back
@@ -94,6 +102,7 @@
 //!   nothing until asked again, as in 1.x.
 
 pub(crate) mod backoff;
+pub mod camera;
 pub(crate) mod capability;
 pub mod host;
 pub mod music;
@@ -113,18 +122,21 @@ use parties_proto::v2::VideoCodec;
 use thiserror::Error;
 use tokio::sync::oneshot;
 
-pub use parties_encdec::{Codec, GpuFrame};
+pub use parties_encdec::{Backend, BackendKind, Codec, GpuFrame};
 pub use parties_perm::LimitKind;
 pub use parties_video::sizing::Scale;
+pub use parties_video::source::camera_format::{CameraMode, CameraPixelFormat};
 pub use parties_video::source::targets::{CameraTarget, ScreenTarget, WindowTarget};
 pub use parties_video::{
     CapturedFrame, DisplayFrame, Freeze, FreezeCause, FreezeLog, LatestFrame, PreviewStats,
-    ReceiveDrop, ReceiveStats, SendDrop, SendStats, SourceError,
+    ProbedEncoder, ReceiveDrop, ReceiveStats, SendDrop, SendStats, SourceError,
 };
 
+pub use self::camera::{CAMERA_PREVIEW_POLL, Camera, CameraFormat, CameraPreviewState};
 pub use self::capability::{HARDWARE_CODEC_RETRY, MAX_HARDWARE_CODEC_WITHDRAWALS};
 pub use self::host::{
-    HardwareDecodeProbe, OpenedSource, SyntheticSources, VideoHost, VideoSources,
+    EncoderProbe, EncoderSurvey, HardwareDecodeProbe, OpenedSource, SyntheticSources, VideoHost,
+    VideoSources,
 };
 pub use self::music::{
     Music, MusicEnd, MusicPhase, MusicSource, MusicTarget, music_bitrate, music_targets,
@@ -1006,6 +1018,83 @@ impl VideoControl {
         )
     }
 
+    /// The cameras, each with the modes it offers: what a settings page
+    /// lists outside a room ([`Camera`]). No screen and no window is
+    /// listed for it. The list is read on the blocking pool; a client
+    /// without a video host lists the test pattern that stands for a
+    /// camera.
+    pub async fn cameras(&self) -> Vec<Camera> {
+        let host = self.engine.video.host();
+        self.engine
+            .runtime
+            .spawn_blocking(move || host.sources.cameras())
+            .await
+            .unwrap_or_default()
+    }
+
+    /// Starts the preview of a camera outside a room, in place of the one
+    /// that runs: the camera is opened on a thread of its own, and its
+    /// pictures are read from [`VideoControl::camera_preview_frames`]. No
+    /// encoder runs and nothing is sent. Where it stands is
+    /// [`VideoControl::camera_preview`]: a camera that does not open is
+    /// [`CameraPreviewState::Failed`] there, not an error here.
+    ///
+    /// The preview ends with [`VideoControl::stop_camera_preview`], and by
+    /// itself when a camera is shared into a room
+    /// ([`VideoControl::share`]).
+    ///
+    /// # Errors
+    ///
+    /// [`SourceError::Unavailable`] for a source that is no camera, and
+    /// when no thread can be started; nothing is opened then.
+    pub fn start_camera_preview(
+        &self,
+        camera: &Camera,
+        format: CameraFormat,
+    ) -> Result<(), SourceError> {
+        self.engine
+            .video
+            .cameras
+            .start(self.engine.video.host(), camera, format)
+    }
+
+    /// Ends the camera preview. The camera is released on the preview's
+    /// thread, within [`CAMERA_PREVIEW_POLL`] and what the camera takes to
+    /// stop; [`CameraPreviewState::Off`] is said after that. Nothing
+    /// happens without a preview.
+    pub fn stop_camera_preview(&self) {
+        self.engine.video.cameras.stop();
+    }
+
+    /// Where the camera preview stands, and a way to wait for it to
+    /// change.
+    #[must_use]
+    pub fn camera_preview(&self) -> tokio::sync::watch::Receiver<CameraPreviewState> {
+        self.engine.video.cameras.subscribe()
+    }
+
+    /// Where the pictures of the camera preview are read, as they were
+    /// captured. `None` without a preview. The slot is there as soon as
+    /// the preview was started, and has pictures once the camera runs and
+    /// somebody reads it ([`PreviewSlot`]). Never waits.
+    #[must_use]
+    pub fn camera_preview_frames(&self) -> Option<VideoFrames> {
+        self.engine.video.cameras.frames()
+    }
+
+    /// The encoder a share of a screen would get on this machine, for
+    /// each codec a user can prefer: `None` until they were looked for.
+    /// The first call starts to look, on the blocking pool: an encoder of
+    /// each codec is made as such a share would make it, hardware first,
+    /// on a device like the one the share hands its encoder
+    /// ([`VideoSources::encoder_device`]), and let go of at once. It
+    /// happens once per run. A share of a camera has no such device and
+    /// is encoded by software.
+    #[must_use]
+    pub fn encoders(&self) -> tokio::sync::watch::Receiver<Option<Arc<EncoderSurvey>>> {
+        self.engine.video.encoders(&self.engine.runtime)
+    }
+
     /// The video codecs this client can decode, best first: what
     /// [`SessionHandle::join_voice`](crate::SessionHandle::join_voice) is
     /// to be given, so that the publishers of the room pick a codec this
@@ -1031,6 +1120,10 @@ impl VideoControl {
     /// [`SessionState::streams`](crate::SessionState::streams) once the
     /// server gave it a track.
     ///
+    /// A camera that is shared is taken from the camera preview
+    /// ([`VideoControl::start_camera_preview`]): the preview ends and its
+    /// camera is released before the share opens one.
+    ///
     /// # Errors
     ///
     /// A [`VideoError`]; nothing is shared then. The server refuses with
@@ -1043,6 +1136,11 @@ impl VideoControl {
         source: ShareSource,
         settings: ShareSettings,
     ) -> Result<(), VideoError> {
+        // The room gets the camera: a preview of the settings page lets
+        // go of it first, and is over.
+        if source.kind() == ShareKind::Camera {
+            self.engine.video.cameras.release().await;
+        }
         self.ask(session, |reply| VideoCommand::Share {
             source,
             settings,

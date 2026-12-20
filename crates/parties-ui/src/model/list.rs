@@ -18,8 +18,6 @@ pub enum ListField {
     ShareFrameRate,
     /// The sound played with notifications, on the App page.
     NotificationSound,
-    /// The language of the interface.
-    Language,
     /// How much room the pictures kept on this computer may take, on the
     /// Storage page.
     PictureCacheLimit,
@@ -55,7 +53,7 @@ pub enum ListField {
 }
 
 impl ListField {
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 26] = [
         Self::InputDevice,
         Self::OutputDevice,
         Self::Camera,
@@ -64,7 +62,6 @@ impl ListField {
         Self::ShareResolution,
         Self::ShareFrameRate,
         Self::NotificationSound,
-        Self::Language,
         Self::PictureCacheLimit,
         Self::JoinPolicy,
         Self::DefaultChannel,

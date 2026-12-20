@@ -157,6 +157,11 @@ struct Signals {
     /// open. Not part of the state, like the live pictures of the
     /// streams ([`ShellModel::set_share_thumbnails`]).
     share_thumbnails: Signal<Vec<ShareThumbnail>>,
+    /// The picture of the camera preview of the Video and sharing page,
+    /// while the camera delivers one. Outside [`ShellState`] like the
+    /// pictures of the streams
+    /// ([`ShellModel::set_camera_preview_surface`]).
+    camera_preview_surface: Signal<Option<ImageData>>,
     /// Where the small picture of a camera is while it is dragged over
     /// its stream: its top left corner in the stream's area. `None` while
     /// it rests in its corner. Not part of the state: the drag is the
@@ -611,6 +616,7 @@ impl ShellModel {
             diagnostics: Signal::new(state.diagnostics),
             stream_surfaces: Signal::new(Vec::new()),
             share_thumbnails: Signal::new(Vec::new()),
+            camera_preview_surface: Signal::new(None),
             camera_drag: Signal::new(None),
             stream_area_size: Signal::new((0.0, 0.0)),
         };
@@ -1661,6 +1667,35 @@ impl ShellModel {
     /// reads them: nothing follows this read.
     pub fn share_thumbnails(&self) -> Vec<ShareThumbnail> {
         self.inner.signals.share_thumbnails.get_untracked()
+    }
+
+    /// The picture of the camera preview of the Video and sharing page,
+    /// by itself, or `None` to take it away.
+    ///
+    /// Like a surface of a stream it is not part of the state: its
+    /// pixels change with every frame of the camera, in place. This is
+    /// written when the camera delivers its first picture, when the size
+    /// of its picture changes, and when the preview ends. May be called
+    /// from any thread.
+    pub fn set_camera_preview_surface(&self, picture: Option<ImageData>) {
+        let signal = &self.inner.signals.camera_preview_surface;
+        // Two pictures of the toolkit with the same id are the same one.
+        let id = |picture: &Option<ImageData>| picture.as_ref().map(ImageData::id);
+        if signal.with_untracked(|current| id(current) != id(&picture)) {
+            signal.set(picture);
+        }
+    }
+
+    /// The picture of the camera preview, when there is one. A view that
+    /// reads it is drawn again when the picture comes or leaves.
+    pub fn camera_preview_surface(&self) -> Option<ImageData> {
+        self.inner.signals.camera_preview_surface.get()
+    }
+
+    /// The same, as an owner of the state or a test reads it: nothing
+    /// follows this read.
+    pub fn camera_preview_picture(&self) -> Option<ImageData> {
+        self.inner.signals.camera_preview_surface.get_untracked()
     }
 }
 

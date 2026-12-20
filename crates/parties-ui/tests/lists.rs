@@ -15,7 +15,7 @@ use parties_ui::{
 };
 
 /// The fields of the pages of Settings.
-const SETTINGS_FIELDS: [ListField; 9] = [
+const SETTINGS_FIELDS: [ListField; 8] = [
     ListField::InputDevice,
     ListField::OutputDevice,
     ListField::Camera,
@@ -24,7 +24,6 @@ const SETTINGS_FIELDS: [ListField; 9] = [
     ListField::ShareResolution,
     ListField::ShareFrameRate,
     ListField::NotificationSound,
-    ListField::Language,
 ];
 
 fn open(shell: &Harness) -> Option<OpenList> {
@@ -42,7 +41,6 @@ fn value(state: &ShellState, field: ListField) -> &str {
         ListField::ShareResolution => &state.video.share_resolution,
         ListField::ShareFrameRate => &state.video.share_frame_rate,
         ListField::NotificationSound => &state.app.notification_sound,
-        ListField::Language => &state.app.language,
         other => panic!("{other:?} is not a field of Settings"),
     }
 }
@@ -362,10 +360,7 @@ fn the_fields_of_the_other_pages_open_their_lists() {
         ),
         (
             SettingsPage::AppAndNotifications,
-            vec![
-                ("app-sound", ListField::NotificationSound),
-                ("app-language", ListField::Language),
-            ],
+            vec![("app-sound", ListField::NotificationSound)],
         ),
     ] {
         for (id, field) in fields {

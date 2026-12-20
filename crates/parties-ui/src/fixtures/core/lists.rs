@@ -91,8 +91,6 @@ fn choices(state: &ShellState, field: ListField) -> Vec<String> {
         | ListField::PickerFrameRate
         | ListField::MenuCameraFrameRate => owned(FRAME_RATES),
         ListField::NotificationSound => owned(&["Soft chime", "Off"]),
-        // The one language there is until the interface is translated.
-        ListField::Language => owned(&["English"]),
         ListField::PictureCacheLimit => StorageSettings::LIMITS_MIB
             .into_iter()
             .map(StorageSettings::limit_label)
@@ -161,7 +159,6 @@ fn current(state: &ShellState, field: ListField) -> Option<String> {
         ListField::ShareResolution => state.video.share_resolution.clone(),
         ListField::ShareFrameRate => state.video.share_frame_rate.clone(),
         ListField::NotificationSound => state.app.notification_sound.clone(),
-        ListField::Language => state.app.language.clone(),
         ListField::PictureCacheLimit => state.storage.picture_limit.clone(),
         ListField::JoinPolicy => admin.join_policy.label().to_owned(),
         ListField::DefaultChannel => admin.default_channel.clone(),
@@ -214,7 +211,6 @@ fn set(state: &mut ShellState, field: ListField, index: usize, label: String) {
             state.app.sounds = label != "Off";
             state.app.notification_sound = label;
         }
-        ListField::Language => state.app.language = label,
         ListField::PictureCacheLimit => state.storage.picture_limit = label,
         ListField::JoinPolicy => {
             if let Some(policy) = JOIN_POLICIES.get(index) {

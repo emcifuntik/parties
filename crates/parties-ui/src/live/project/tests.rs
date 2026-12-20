@@ -891,7 +891,8 @@ fn what_has_no_source_is_neutral() {
     assert_eq!(state.share, None);
     assert_eq!(state.me.streams, Streams::default());
     assert_eq!(state.voice.input_level, 0.0);
-    assert_eq!(state.video.encoder, "");
+    // The engine has not said yet which encoders the machine has.
+    assert_eq!(state.video.encoder, VideoSettings::LOOKING_FOR_ENCODER);
     assert_eq!(state.profile.picture, None);
     assert!(state.me.avatar.picture.is_none());
 }
@@ -1424,12 +1425,6 @@ fn an_open_list_offers_what_its_field_has_and_marks_the_choice_in_use() {
     assert!(project(&sources, &view, NOW).open_list.is_some());
     view.front = None;
     assert_eq!(project(&sources, &view, NOW).open_list, None);
-}
-
-#[test]
-fn the_language_is_the_one_there_is() {
-    let state = project(&one_party(), &ViewState::new(true, "Mila"), NOW);
-    assert_eq!(state.app.language, "English");
 }
 
 #[test]

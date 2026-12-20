@@ -83,6 +83,13 @@
 //! is, it sleeps until one comes. A copy runs on the thread of the runtime
 //! the task is on, never on the window's, and holds no lock of the core.
 //!
+//! The camera preview of the Video and sharing page is not a stream of a
+//! room, and has a task of its own ([`keep_camera_preview`]): it follows
+//! where the engine's preview stands, which is a turn, and copies its
+//! pictures into the one picture the page draws, which is none. The
+//! encoders the engine finds on this machine come once, as a turn
+//! ([`follow_encoders`]).
+//!
 //! # The chat on show
 //!
 //! Which chat is open is not an effect in the queue: a turn says which chat
@@ -121,11 +128,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use parties_core::{
-    Change, ChatError, Connect, ConnectError, DeviceChoice, DeviceId, Engine, InlineLookup,
-    MessageKey, NamedKey, NewMessage, NewUpload, PictureHash, PictureLookup, PlatformServices,
-    QueryFailure, RequestError, SearchQuery, SessionHandle, SessionId, SessionState,
-    ShareKind as VideoKind, TransferId, TrustPrompt, Update, VideoDiagnostics, VideoError,
-    VideoFrames,
+    CameraPreviewState, Change, ChatError, Connect, ConnectError, DeviceChoice, DeviceId,
+    EncoderSurvey, Engine, InlineLookup, MessageKey, NamedKey, NewMessage, NewUpload, PictureHash,
+    PictureLookup, PlatformServices, QueryFailure, RequestError, SearchQuery, SessionHandle,
+    SessionId, SessionState, ShareKind as VideoKind, TransferId, TrustPrompt, Update,
+    VideoDiagnostics, VideoError, VideoFrames,
 };
 use parties_identity::key_link::LinkStatement;
 use parties_identity::{PhraseV2, passkey};
@@ -155,11 +162,11 @@ use super::picture;
 use super::preview;
 use super::project::{NoteBasis, note_basis, project, stream_source};
 use super::route::{
-    DiagnosticsWish, StreamWish, audio_changed, camera_wish, capture_upkeep, chat_changed,
-    chat_upkeep, diagnostics_in_view, full_screen, join_upkeep, kept_in_view, meter_effect, route,
-    sessions_changed, settle, shown_streams, slider_settings, stats_in_view, stream_upkeep,
-    stream_wish, wanted_chat, wanted_lookup, wanted_previews, wanted_stills, watch_effect,
-    watch_steps, write_through,
+    DiagnosticsWish, StreamWish, audio_changed, camera_preview_changed, camera_wish,
+    capture_upkeep, chat_changed, chat_upkeep, devices_upkeep, diagnostics_in_view, full_screen,
+    join_upkeep, kept_in_view, meter_effect, route, sessions_changed, settle, shown_streams,
+    slider_settings, stats_in_view, stream_upkeep, stream_wish, wanted_chat, wanted_lookup,
+    wanted_previews, wanted_stills, watch_effect, watch_steps, write_through,
 };
 use super::source::{
     AudioData, ClientData, Pictures, Previews, SessionKey, SessionRead, SessionSource, Sources,
@@ -175,6 +182,7 @@ use crate::model::{
     FileKind, KeyKind, KeyLinkState, KeyStorage, KeyTask, PartyLinkLine, Picture, UserId,
 };
 use crate::view_model::{ShareThumbnail, ShellModel, StreamSurface};
+use lurq::images::ImageData;
 
 mod thumbnails;
 
@@ -315,6 +323,10 @@ pub(super) enum Input {
     /// The diagnostics were sampled, or left the show: what they are
     /// projected from now.
     Diagnostics(Arc<DiagnosticsData>),
+    /// Where the engine's camera preview stands now.
+    CameraPreview(CameraPreviewState),
+    /// The engine has looked for the encoders of this machine.
+    Encoders(Arc<EncoderSurvey>),
     /// Nothing but a new projection.
     Refresh,
 }
@@ -634,6 +646,10 @@ pub(super) struct Shared {
     /// The live pictures a host that applies on its own thread has not
     /// been given yet.
     surfaces: Mutex<Option<Vec<StreamSurface>>>,
+    /// The picture of the camera preview a host that applies on its own
+    /// thread has not been given yet: `Some(None)` takes the picture
+    /// away.
+    preview_surface: Mutex<Option<Option<ImageData>>>,
     /// Pictures copied into a surface, and pictures that could not be
     /// drawn.
     pictures_copied: AtomicU64,
@@ -724,6 +740,7 @@ impl Shared {
             held: Mutex::default(),
             undecodable: Mutex::default(),
             surfaces: Mutex::new(None),
+            preview_surface: Mutex::new(None),
             pictures_copied: AtomicU64::new(0),
             pictures_undrawable: AtomicU64::new(0),
             lookup_wanted: watch::Sender::new(None),
@@ -817,6 +834,9 @@ impl Shared {
             model.set_stream_surfaces(surfaces);
         }
         self.pump_thumbnails(model);
+        if let Some(picture) = lock(&self.preview_surface).take() {
+            model.set_camera_preview_surface(picture);
+        }
         if self.unapplied.swap(false, Ordering::AcqRel) {
             self.turn(model, Input::Refresh, Apply::OnWindowThread);
         }
@@ -916,12 +936,30 @@ impl Shared {
                 // says of the sessions with it.
                 self.take_sessions(core, now_ms)
             }
+            Input::CameraPreview(state) => {
+                let before = core::mem::replace(&mut core.sources.camera_preview, state);
+                camera_preview_changed(
+                    &mut core.view,
+                    &before,
+                    &core.sources.camera_preview,
+                    now_ms,
+                )
+            }
+            Input::Encoders(survey) => {
+                core.sources.encoders = Some(survey);
+                Vec::new()
+            }
             Input::Refresh => Vec::new(),
         };
         write_through(&mut core.sources, &asked);
         effects.extend(asked);
         // A capture of a shortcut ends with the page it was started on.
         capture_upkeep(&mut core.view, place);
+        // So do the microphone test and the camera preview, each with its
+        // page; and the cameras are asked for when theirs comes into view.
+        let kept = devices_upkeep(&mut core.view, &core.sources);
+        write_through(&mut core.sources, &kept);
+        effects.extend(kept);
         // What the engine keeps on disk: read by every turn, which costs
         // two looks at numbers in memory, and never the disk. A change of
         // it starts a turn of its own only while its page is in view.
@@ -1284,6 +1322,20 @@ impl Shared {
             model.set_stream_surfaces(surfaces);
         } else {
             *lock(&self.surfaces) = Some(surfaces);
+            self.unapplied.store(true, Ordering::Release);
+            if let Some(wake) = &self.options.wake {
+                wake();
+            }
+        }
+    }
+
+    /// Gives the window the picture of the camera preview, or takes it
+    /// away. Like the pictures of the streams it takes no turn.
+    fn show_preview(&self, model: &ShellModel, picture: Option<ImageData>) {
+        if self.options.apply == ApplyOn::Driver {
+            model.set_camera_preview_surface(picture);
+        } else {
+            *lock(&self.preview_surface) = Some(picture);
             self.unapplied.store(true, Ordering::Release);
             if let Some(wake) = &self.options.wake {
                 wake();
@@ -2904,16 +2956,10 @@ impl Shared {
                         // The engine follows this row: when the limit of
                         // the pictures on disk went down, what is over it
                         // is gone by the time the write returns.
-                        store.set_storage_settings(&settings.storage)?;
                         // The row of the Voice and audio page is the
-                        // engine's to write: the devices, the input mode,
-                        // the sensitivity, noise suppression, the output
-                        // volume. The window writes into it only the two
-                        // switches the engine does not have.
-                        let mut voice = store.voice_settings()?;
-                        voice.echo_cancellation = settings.voice.echo_cancellation;
-                        voice.automatic_gain = settings.voice.automatic_gain;
-                        store.set_voice_settings(&voice)
+                        // engine's to write: the window sets what is in it
+                        // through the engine's audio.
+                        store.set_storage_settings(&settings.storage)
                     })
                     .await?;
                 saved
@@ -2945,6 +2991,14 @@ impl Shared {
             }
             Effect::SetMonitoring(on) => {
                 engine.audio().set_monitoring(on);
+                None
+            }
+            Effect::SetMicrophoneTest(on) => {
+                engine.audio().set_microphone_test(on);
+                None
+            }
+            Effect::PlayTestSound => {
+                engine.audio().play_test_sound();
                 None
             }
             Effect::SetUserVolume {
@@ -3261,6 +3315,19 @@ impl Shared {
             // The engine lists them on its blocking pool: the system may
             // take its time over its windows and cameras.
             Effect::ListShareTargets => Some(Outcome::ShareTargets(engine.video().targets().await)),
+            Effect::ListCameras => Some(Outcome::Cameras(engine.video().cameras().await)),
+            // The camera opens on a thread of the engine: where the
+            // preview stands, and why it failed, comes with its state
+            // ([`keep_camera_preview`]).
+            Effect::StartCameraPreview { camera, format } => engine
+                .video()
+                .start_camera_preview(&camera, format)
+                .err()
+                .map(Outcome::CameraPreviewRefused),
+            Effect::StopCameraPreview => {
+                engine.video().stop_camera_preview();
+                None
+            }
             Effect::Share {
                 session,
                 source,
@@ -4173,6 +4240,107 @@ pub(super) async fn keep_pictures(shared: Arc<Shared>, model: ShellModel) {
     }
     // The pictures leave the window with the core.
     shared.show_surfaces(&model, Vec::new());
+}
+
+/// Follows the camera preview of the engine: where it stands is a turn,
+/// and its pictures are copied into the picture the Video and sharing
+/// page draws, as the pictures of a stream are ([`keep_pictures`]).
+///
+/// While a preview runs its slot is looked at every [`PICTURE_POLL`];
+/// while none does, the task waits for the engine to say that one was
+/// started. The picture leaves the window when the preview ends, and when
+/// another one takes its place: the last picture of a camera is never
+/// shown as the first of the next.
+pub(super) async fn keep_camera_preview(shared: Arc<Shared>, model: ShellModel) {
+    let Some(engine) = shared.engine() else {
+        return;
+    };
+    let mut state = engine.video().camera_preview();
+    drop(engine);
+    let mut stopped = shared.stopped();
+    let mut surface: Option<Surface> = None;
+    // Whether the window has a picture of the preview.
+    let mut shown = false;
+    // Whether the engine said something since its word was last read:
+    // what it says before anything changed is read too.
+    let mut told = true;
+    loop {
+        if *stopped.borrow() {
+            break;
+        }
+        // Looked at when the engine said something, and never for a
+        // frame: every start says so, a start in place of another too.
+        if told {
+            told = false;
+            let now = state.borrow_and_update().clone();
+            let frames = now
+                .active()
+                .then(|| shared.engine()?.video().camera_preview_frames())
+                .flatten();
+            let same = match (&surface, &frames) {
+                (Some(surface), Some(frames)) => surface.reads(frames),
+                (None, None) => true,
+                _ => false,
+            };
+            if !same {
+                surface = frames.map(Surface::new);
+                if shown {
+                    shown = false;
+                    shared.show_preview(&model, None);
+                }
+            }
+            shared.background(&model, Input::CameraPreview(now));
+        }
+        if let Some(surface) = &mut surface {
+            match surface.look() {
+                Look::Remade => {
+                    shown = true;
+                    shared.pictures_copied.fetch_add(1, Ordering::Relaxed);
+                    shared.show_preview(&model, surface.image());
+                }
+                Look::Drawn => {
+                    shared.pictures_copied.fetch_add(1, Ordering::Relaxed);
+                }
+                // A camera's pictures are in memory; one that cannot be
+                // drawn is skipped, and the next one is looked at.
+                Look::Nothing | Look::Undrawable { .. } => {}
+            }
+        }
+        tokio::select! {
+            _ = stopped.changed() => break,
+            changed = state.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+                told = true;
+            }
+            () = tokio::time::sleep(PICTURE_POLL), if surface.is_some() => {}
+        }
+    }
+    // The picture leaves the window with the core.
+    shared.show_preview(&model, None);
+}
+
+/// Asks the engine once which encoders this machine has, and gives the
+/// window what it found: the engine looks on its blocking pool, which may
+/// take a moment on a machine with hardware encoders.
+pub(super) async fn follow_encoders(shared: Arc<Shared>, model: ShellModel) {
+    let Some(engine) = shared.engine() else {
+        return;
+    };
+    let mut encoders = engine.video().encoders();
+    drop(engine);
+    let mut stopped = shared.stopped();
+    let found = tokio::select! {
+        _ = stopped.changed() => return,
+        found = encoders.wait_for(Option::is_some) => match found {
+            Ok(found) => found.clone(),
+            Err(_) => return,
+        },
+    };
+    if let Some(survey) = found {
+        shared.background(&model, Input::Encoders(survey));
+    }
 }
 
 /// Samples the engine for the diagnostics while a card or the overlay is

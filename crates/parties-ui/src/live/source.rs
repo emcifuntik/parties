@@ -33,10 +33,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use parties_core::{
-    AudioSettings, AudioState, CacheUsage, Chat, ChatMessage, ConnectionState, DeviceState,
-    EngineState, MessageKey, Music, PictureHash, QueryState, Reach, SessionState, SessionSummary,
-    Share, ShareKind as VideoKind, Table, Transfer, TransferKind, TransferStatus, UserAudio,
-    VideoDiagnostics, VideoStream, VoiceIntent,
+    AudioSettings, AudioState, CacheUsage, CameraPreviewState, Chat, ChatMessage, ConnectionState,
+    DeviceState, EncoderSurvey, EngineState, MessageKey, Music, PictureHash, QueryState, Reach,
+    SessionState, SessionSummary, Share, ShareKind as VideoKind, Table, Transfer, TransferKind,
+    TransferStatus, UserAudio, VideoDiagnostics, VideoStream, VoiceIntent,
 };
 use parties_identity::{Fingerprint, PublicKey};
 use parties_perm::{Permissions, RoleLimits};
@@ -261,6 +261,13 @@ pub struct Sources {
     /// the values of the last minute. Empty while no diagnostics are on
     /// show: nothing is sampled then.
     pub diagnostics: Arc<DiagnosticsData>,
+    /// Where the camera preview of the engine stands: off, opening its
+    /// camera, running, or failed with the reason.
+    pub camera_preview: CameraPreviewState,
+    /// The encoder a share would get on this machine, for each codec that
+    /// can be preferred. `None` until the engine has looked, which it is
+    /// asked to once, when the window starts.
+    pub encoders: Option<Arc<EncoderSurvey>>,
 }
 
 /// What the engine's server query knows of the saved parties, by the id
@@ -298,6 +305,10 @@ pub struct AudioData {
     /// and 1. It has its own path into the window; here it is what a whole
     /// projection carries so that it agrees with that path.
     pub level: f32,
+    /// The microphone test is on: the user hears their own microphone.
+    pub microphone_test: bool,
+    /// The test sound plays right now.
+    pub output_test: bool,
 }
 
 impl AudioData {
@@ -311,6 +322,8 @@ impl AudioData {
             streams: BTreeMap::new(),
             music: BTreeMap::new(),
             level: 0.0,
+            microphone_test: false,
+            output_test: false,
         }
     }
 
@@ -336,17 +349,20 @@ impl AudioData {
                 .map(|((session, user), audio)| ((SessionKey(session.get()), *user), *audio))
                 .collect(),
             level,
+            microphone_test: state.microphone_test,
+            output_test: state.output_test,
         }
     }
 
     /// The engine's audio with what the window set and the engine has
-    /// not been told yet: the settings, the chosen devices and how single
-    /// members are heard stay as `set` has them; what only the engine
-    /// knows (the devices there are, the ones that run, what went wrong)
-    /// is the engine's.
+    /// not been told yet: the settings, the chosen devices, the microphone
+    /// test and how single members are heard stay as `set` has them; what
+    /// only the engine knows (the devices there are, the ones that run,
+    /// what went wrong, whether the test sound plays) is the engine's.
     #[must_use]
     pub fn keeping_what_was_set(mut self, set: &Self) -> Self {
         self.settings = set.settings;
+        self.microphone_test = set.microphone_test;
         for (state, set) in [
             (&mut self.input, &set.input),
             (&mut self.output, &set.output),
@@ -398,6 +414,8 @@ impl Sources {
             reach: BTreeMap::new(),
             kept: None,
             diagnostics: Arc::default(),
+            camera_preview: CameraPreviewState::Off,
+            encoders: None,
         }
     }
 

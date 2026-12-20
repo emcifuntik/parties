@@ -284,16 +284,23 @@ impl PreviewTee {
         reader: Option<PreviewReaderFactory>,
     ) -> (Self, Arc<PreviewSlot>) {
         let slot = Arc::new(PreviewSlot::default());
-        (
-            Self {
-                source,
-                slot: Arc::clone(&slot),
-                gpu: GpuPreview::new(reader),
-                last_capture_us: None,
-                still_floor: None,
-            },
+        (Self::with_slot(source, reader, Arc::clone(&slot)), slot)
+    }
+
+    /// The tee of `source` into a slot that exists already: one that was
+    /// handed to a reader before the source was open.
+    pub(crate) fn with_slot(
+        source: Box<dyn VideoSource>,
+        reader: Option<PreviewReaderFactory>,
+        slot: Arc<PreviewSlot>,
+    ) -> Self {
+        Self {
+            source,
             slot,
-        )
+            gpu: GpuPreview::new(reader),
+            last_capture_us: None,
+            still_floor: None,
+        }
     }
 
     /// Shows the slot what the source gave this turn: `None` when it gave

@@ -5,6 +5,7 @@ mod common;
 
 use common::{Harness, all_close, close};
 use lurq::app::events::MouseButton;
+use lurq::images::StreamingImage;
 use parties_ui::{
     Command,
     fixtures::{
@@ -973,10 +974,10 @@ fn the_app_page_stands_in_two_columns_of_cards() {
         shell.bounds("settings-start-up"),
         (864.0, 160.0, 564.0, 267.0)
     );
-    let (x, y, width, height) = shell.bounds("settings-language");
-    assert_eq!((x, y, width, height), (864.0, 439.0, 564.0, 139.0));
     let (x, y, _, _) = shell.bounds("settings-diagnostics");
-    assert_eq!((x, y), (864.0, 590.0));
+    assert_eq!((x, y), (864.0, 439.0));
+    // No language to choose: the interface has one.
+    assert!(!shell.exists("settings-language"));
 
     // A list is 200 x 44 at the end of its setting.
     assert_eq!(shell.bounds("app-sound"), (624.0, 431.0, 200.0, 44.0));
@@ -1097,14 +1098,67 @@ fn the_preview_button_starts_and_stops_the_camera_preview() {
     let mut shell = Harness::settings(SettingsPage::VideoAndSharing);
     assert_eq!(shell.text("video-preview-state"), "Preview is off");
 
+    // On, and no picture yet: the box says that the camera is starting.
     shell.click("video-preview-toggle");
     assert!(shell.model.snapshot().video.camera_preview);
-    assert_eq!(shell.text("video-preview-state"), "Preview is on");
+    assert_eq!(shell.text("video-preview-state"), "Starting the camera");
     assert!(shell.has_class("video-preview", "on"));
+    assert!(!shell.exists("video-preview-live"));
+    let place = shell.bounds("video-preview");
 
+    // The camera delivers: its picture fills the box, which stays where
+    // it was, and the button lies over the lower edge of the picture.
+    let (width, height) = (320, 180);
+    let luma = width * height;
+    shell.model.set_camera_preview_surface(Some(
+        StreamingImage::new_nv12(vec![128; luma + luma / 2], width as u32, height as u32)
+            .image_data(),
+    ));
+    shell.pass();
+    assert_eq!(shell.bounds("video-preview"), place);
+    assert_eq!(shell.bounds("video-preview-live"), place);
+    assert!(shell.has_class("video-preview", "on"));
+    assert!(!shell.exists("video-preview-state"));
+    let (_, y, _, button) = shell.bounds("video-preview-toggle");
+    assert_eq!(y + button + 12.0, place.1 + place.3);
+
+    // Off: the picture is not drawn any more, though the model still
+    // holds it until its owner takes it away.
     shell.click("video-preview-toggle");
     assert!(!shell.model.snapshot().video.camera_preview);
     assert!(!shell.has_class("video-preview", "on"));
+    assert!(!shell.exists("video-preview-live"));
+    assert_eq!(shell.text("video-preview-state"), "Preview is off");
+    assert_eq!(shell.bounds("video-preview"), place);
+}
+
+#[test]
+fn the_test_of_the_microphone_shows_that_it_runs() {
+    let mut shell = Harness::settings(SettingsPage::VoiceAndAudio);
+    assert!(!shell.has_class("voice-test-microphone", "on"));
+    let place = shell.bounds("voice-test-output");
+
+    shell.click("voice-test-microphone");
+    assert!(shell.model.snapshot().voice.microphone_test);
+    assert!(shell.has_class("voice-test-microphone", "on"));
+
+    shell.click("voice-test-microphone");
+    assert!(!shell.model.snapshot().voice.microphone_test);
+    assert!(!shell.has_class("voice-test-microphone", "on"));
+
+    // The test sound: its button says so while the sound plays, and
+    // stands where it stood.
+    assert!(!shell.has_class("voice-test-output", "on"));
+    let mut state = shell.model.snapshot();
+    state.voice.output_test = true;
+    shell.model.apply(state);
+    shell.pass();
+    assert!(shell.has_class("voice-test-output", "on"));
+    let (x, y, width, height) = shell.bounds("voice-test-output");
+    assert_eq!(
+        (x + width, y, height),
+        (place.0 + place.2, place.1, place.3)
+    );
 }
 
 #[test]

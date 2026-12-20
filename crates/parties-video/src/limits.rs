@@ -42,6 +42,7 @@
 //! | [`FREEZE_LOG_LEN`] | 32 | The statistics of a watched stream carry its last freezes with what each was; an older one leaves the log and stays counted |
 //! | [`MAX_SOURCE_WAIT`] | 100 ms | The longest a capture thread waits on its source before it looks at its stop flag |
 //! | [`MAX_SHARE_TARGETS`] | 256 | Enumeration lists at most this many screens, windows or cameras of each kind |
+//! | [`MAX_CAMERA_MODES`] | 512 | The modes a camera reports beyond it are not read |
 
 use core::time::Duration;
 
@@ -249,3 +250,9 @@ pub const MAX_SOURCE_WAIT: Duration = Duration::from_millis(100);
 
 /// Enumeration lists at most this many targets of each kind.
 pub const MAX_SHARE_TARGETS: usize = 256;
+
+/// The most modes of one camera that are listed
+/// ([`CameraDevice::modes`](crate::source::targets::CameraDevice::modes)):
+/// a webcam offers some dozens, one mode for each size, rate and pixel
+/// format it has. What a camera reports beyond that is not read.
+pub const MAX_CAMERA_MODES: usize = 512;

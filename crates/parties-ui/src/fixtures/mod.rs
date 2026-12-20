@@ -264,6 +264,8 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
             echo_cancellation: true,
             automatic_gain: false,
             output_volume: 80,
+            microphone_test: false,
+            output_test: false,
         },
         video: VideoSettings {
             camera: "Logitech C920 HD Pro".to_owned(),
@@ -271,7 +273,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
             camera_frame_rate: "30 fps".to_owned(),
             camera_preview: false,
             codec: CodecChoice::Automatic,
-            encoder: "NVIDIA NVENC, hardware".to_owned(),
+            encoder: "AV1 with NVENC (GeForce RTX 4070), hardware".to_owned(),
             share_resolution: "Same as source (2560 \u{d7} 1440)".to_owned(),
             share_frame_rate: "60 fps".to_owned(),
             share_bitrate_mbps: 8,
@@ -291,7 +293,6 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
             sound_volume: 100,
             do_not_disturb: false,
             version: "0.8.0".to_owned(),
-            language: "English".to_owned(),
             build: "Parties 0.8.0 \u{b7} protocol 2.0".to_owned(),
         },
         storage: StorageSettings {

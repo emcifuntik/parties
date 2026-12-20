@@ -10,7 +10,7 @@ mod live_support;
 use core::time::Duration;
 
 use live_support::room::RoomServer;
-use live_support::sound::tone;
+use live_support::sound::{HEARD, SILENT, amplitude, peak, tone};
 use live_support::{LOBBY, Live, POLL, Setup, soon};
 use parties_audio::device::virtual_device::VirtualBackend;
 use parties_audio::device::{DeviceId, DeviceInfo, DeviceList, Direction};
@@ -301,4 +301,155 @@ async fn the_level_reaches_the_page_only_while_it_is_in_view() {
     assert_eq!(live.state().voice.input_level, 0.0);
     tokio::time::sleep(Duration::from_millis(150)).await;
     assert_eq!(live.state().voice.input_level, 0.0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_microphone_test_is_heard_on_the_speakers_and_ends_with_its_page() {
+    let (live, devices) = with_audio(9, "Mila").await;
+    live.dispatch(Command::SetNoiseSuppression(false));
+    live.settled().await;
+    devices.record_playback(true);
+    live.dispatch(Command::ShowView(View::Settings));
+    assert_eq!(live.state().settings_page, SettingsPage::VoiceAndAudio);
+    soon(async {
+        while devices.opened(Direction::Capture) == 0 {
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await;
+
+    // The page alone plays nothing of the microphone: the meter moves,
+    // and the speakers are silent.
+    assert!(!live.state().voice.microphone_test);
+    devices.feed_capture(&tone(HZ, 0.4));
+    live.until("the level of the tone", |state| {
+        state.voice.input_level > 0.3
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(amplitude(&devices.take_played(), HZ) < SILENT);
+
+    // "Test microphone": shown as on at once, and the tone of the
+    // microphone comes out of the speakers.
+    live.dispatch(Command::TestMicrophone);
+    assert!(live.state().voice.microphone_test);
+    soon(async {
+        loop {
+            // Whole periods of the tone: one block follows the other
+            // without a step.
+            devices.feed_capture(&tone(HZ, 0.2));
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            if amplitude(&devices.take_played(), HZ) > HEARD {
+                break;
+            }
+        }
+    })
+    .await;
+    // The engine has said so by now, and the page still shows it.
+    live.settled().await;
+    assert!(live.state().voice.microphone_test);
+
+    // Another page: the test is off at once, and the speakers fall
+    // silent though the microphone still hears the tone.
+    live.dispatch(Command::ShowSettingsPage(SettingsPage::Keys));
+    assert!(!live.state().voice.microphone_test);
+    live.settled().await;
+    // What was on its way to the speakers is played out first.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let _ = devices.take_played();
+    devices.feed_capture(&tone(HZ, 0.4));
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(amplitude(&devices.take_played(), HZ) < SILENT);
+
+    // Back on the page the test is not on again by itself.
+    live.dispatch(Command::ShowSettingsPage(SettingsPage::VoiceAndAudio));
+    live.settled().await;
+    assert!(!live.state().voice.microphone_test);
+    devices.feed_capture(&tone(HZ, 0.4));
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(amplitude(&devices.take_played(), HZ) < SILENT);
+
+    // On, and off again with the same button.
+    live.dispatch(Command::TestMicrophone);
+    assert!(live.state().voice.microphone_test);
+    live.dispatch(Command::TestMicrophone);
+    assert!(!live.state().voice.microphone_test);
+    live.settled().await;
+    assert!(!live.state().voice.microphone_test);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_test_sound_is_played_on_the_speakers() {
+    let (live, devices) = with_audio(9, "Mila").await;
+    devices.record_playback(true);
+    live.dispatch(Command::ShowView(View::Settings));
+    live.settled().await;
+    assert!(!live.state().voice.output_test);
+    assert_eq!(peak(&devices.take_played()), 0.0);
+
+    // "Test output": the button says that the sound plays, for as long
+    // as it does, and the speakers played it.
+    live.dispatch(Command::TestOutput);
+    live.until("that the sound plays", |state| state.voice.output_test)
+        .await;
+    live.until("that the sound is over", |state| !state.voice.output_test)
+        .await;
+    let played = devices.take_played();
+    assert!(peak(&played) > 0.05, "the sound was played");
+
+    // Quieter speakers play it quieter: the output volume is the
+    // slider's.
+    let loud = peak(&played);
+    live.model.output_volume_signal().set(25);
+    live.dispatch(Command::TestOutput);
+    live.until("that the sound plays again", |state| {
+        state.voice.output_test
+    })
+    .await;
+    live.until("that the sound is over again", |state| {
+        !state.voice.output_test
+    })
+    .await;
+    let quiet = peak(&devices.take_played());
+    assert!(quiet > 0.0 && quiet < loud * 0.6, "{quiet} against {loud}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn echo_cancellation_and_automatic_gain_are_the_engines_and_kept() {
+    let (live, _devices) = with_audio(9, "Mila").await;
+    live.dispatch(Command::ShowView(View::Settings));
+    let voice = live.state().voice;
+    assert!(!voice.echo_cancellation && !voice.automatic_gain);
+
+    live.dispatch(Command::SetEchoCancellation(true));
+    live.dispatch(Command::SetAutomaticGain(true));
+    let voice = live.state().voice;
+    assert!(
+        voice.echo_cancellation && voice.automatic_gain,
+        "shown at once"
+    );
+    // The engine took both: it keeps them for the next run, and the page
+    // still shows them once the engine has said so.
+    let kept = soon(async {
+        loop {
+            let voice = live
+                .store(|store| store.voice_settings().expect("the settings"))
+                .await;
+            if voice.echo_cancellation && voice.automatic_gain {
+                break voice;
+            }
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await;
+    // What else the row holds is as it was.
+    assert!(kept.noise_suppression);
+    live.settled().await;
+    let voice = live.state().voice;
+    assert!(voice.echo_cancellation && voice.automatic_gain);
+
+    live.dispatch(Command::SetAutomaticGain(false));
+    live.settled().await;
+    let voice = live.state().voice;
+    assert!(voice.echo_cancellation && !voice.automatic_gain);
 }

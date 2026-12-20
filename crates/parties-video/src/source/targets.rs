@@ -20,8 +20,14 @@
 //! to right.
 //!
 //! A list is capped at [`MAX_SHARE_TARGETS`].
+//!
+//! A camera is listed twice: as a row of the picker ([`CameraTarget`]),
+//! and with the modes it offers ([`CameraDevice`], at most
+//! [`MAX_CAMERA_MODES`] of them) for the settings that choose its size and
+//! frame rate.
 
-pub use crate::limits::MAX_SHARE_TARGETS;
+pub use crate::limits::{MAX_CAMERA_MODES, MAX_SHARE_TARGETS};
+use crate::source::camera_format::CameraMode;
 
 /// A display that can be shared.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -111,6 +117,31 @@ pub struct CameraTarget {
     pub id: String,
     /// The device's friendly name.
     pub name: String,
+}
+
+/// A camera with the modes it offers: what a settings page lists the
+/// cameras by, and reads the sizes and frame rates of each from
+/// ([`camera_reaches`](crate::source::camera_format::camera_reaches)).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct CameraDevice {
+    /// The platform's identifier of the device ([`CameraTarget::id`]).
+    pub id: String,
+    /// The device's friendly name.
+    pub name: String,
+    /// The modes the camera reports, in its order: at most
+    /// [`MAX_CAMERA_MODES`]. Empty when they could not be read.
+    pub modes: Vec<CameraMode>,
+}
+
+impl From<CameraTarget> for CameraDevice {
+    /// The camera of a picker's row, with no modes read.
+    fn from(target: CameraTarget) -> Self {
+        Self {
+            id: target.id,
+            name: target.name,
+            modes: Vec::new(),
+        }
+    }
 }
 
 /// One top-level window as the platform reports it, before filtering.
@@ -437,6 +468,22 @@ mod tests {
         assert_eq!(
             arranged.last().map(|screen| screen.name.clone()),
             Some(format!("Screen {MAX_SHARE_TARGETS}"))
+        );
+    }
+
+    #[test]
+    fn a_camera_of_the_picker_is_a_device_without_modes() {
+        let device = CameraDevice::from(CameraTarget {
+            id: "usb#vid_046d".to_owned(),
+            name: "HD Pro Webcam".to_owned(),
+        });
+        assert_eq!(
+            device,
+            CameraDevice {
+                id: "usb#vid_046d".to_owned(),
+                name: "HD Pro Webcam".to_owned(),
+                modes: Vec::new(),
+            }
         );
     }
 }

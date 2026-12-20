@@ -8,9 +8,14 @@
 //! the choice for the share the dialog starts. The two lists of the camera
 //! menu are the ones of the Video and sharing page, and write the same
 //! settings. A frame rate above what the user's roles allow where the user
-//! shares is marked in its list ([`frame_rate_choice`]). The lists of
-//! cameras on that page and of whose sound a share carries have no source
-//! yet: [`listed`] gives `None` for them.
+//! shares is marked in its list ([`frame_rate_choice`]).
+//!
+//! The list of cameras of the Video and sharing page offers the cameras
+//! the engine listed for the page, and the two lists under it offer the
+//! sizes and the frame rates the chosen camera reaches
+//! ([`super::cameras`]); a preview that runs follows a choice in any of
+//! the three. The list of whose sound a share carries has no source yet:
+//! [`listed`] gives `None` for it.
 
 use core::time::Duration;
 
@@ -19,9 +24,10 @@ use parties_perm::RoleLimits;
 use parties_proto::v2::{self, ChannelKind};
 use parties_store::settings as stored;
 
+use super::cameras;
 use super::effect::{Effect, PartyRequest, Then};
 use super::project::{admin_channel, channel_row, codec_choice, picker_resolution, role_list};
-use super::route::{ask, front, save, voice};
+use super::route::{ask, chosen_camera, follow_preview, front, save, voice};
 use super::source::{PartyData, Sources};
 use super::view::ViewState;
 use crate::model::{
@@ -82,9 +88,6 @@ pub fn sound_label(name: &str) -> &'static str {
         .find(|(known, _)| *known == name)
         .map_or(SOUNDS[0].1, |(_, label)| *label)
 }
-
-/// The language of the interface: the one there is until it is translated.
-pub const LANGUAGE: &str = "English";
 
 /// "1280 \u{d7} 720 (720p)".
 pub fn camera_resolution_label(resolution: stored::CameraResolution) -> String {
@@ -303,10 +306,18 @@ pub fn listed(field: ListField, sources: &Sources, view: &ViewState) -> Option<L
     let listed = match field {
         ListField::InputDevice => devices(&sources.audio.input)?,
         ListField::OutputDevice => devices(&sources.audio.output)?,
-        // The camera is chosen in the camera menu; the engine has one scope
-        // for the sound of a share.
-        ListField::Camera
-        | ListField::PickerAudioScope
+        // The cameras the engine listed for the page: nothing to open
+        // before it has, and nothing without a camera.
+        ListField::Camera => {
+            let list = view.cameras.as_ref()?;
+            let chosen = list.chosen(settings.video.camera_device.as_deref())?;
+            of(
+                list.cameras.iter().map(|camera| camera.name.as_str()),
+                chosen.name.as_str(),
+            )
+        }
+        // The engine has one scope for the sound of a share.
+        ListField::PickerAudioScope
         // A channel has no voice bitrate on the wire, and how long a code
         // lives when nobody chooses is the protocol's seven days.
         | ListField::ChannelBitrate
@@ -340,13 +351,35 @@ pub fn listed(field: ListField, sources: &Sources, view: &ViewState) -> Option<L
         {
             return None;
         }
-        ListField::CameraResolution | ListField::MenuCameraResolution => of(
+        // The page offers what its camera reaches, and marks what the
+        // camera gives for the wish the database keeps.
+        ListField::CameraResolution => {
+            let camera = chosen_camera(view, settings);
+            of(
+                cameras::resolutions(camera)
+                    .into_iter()
+                    .map(camera_resolution_label),
+                camera_resolution_label(cameras::fit(camera, &settings.video).0),
+            )
+        }
+        ListField::CameraFrameRate => {
+            let camera = chosen_camera(view, settings);
+            let (resolution, rate) = cameras::fit(camera, &settings.video);
+            let limits = video_limits(view, sources);
+            of(
+                cameras::frame_rates(camera, resolution)
+                    .into_iter()
+                    .map(|rate| frame_rate_choice(rate, limits)),
+                frame_rate_choice(rate, limits),
+            )
+        }
+        ListField::MenuCameraResolution => of(
             stored::CameraResolution::ALL
                 .iter()
                 .map(|resolution| camera_resolution_label(*resolution)),
             camera_resolution_label(settings.video.camera_resolution),
         ),
-        ListField::CameraFrameRate | ListField::MenuCameraFrameRate => {
+        ListField::MenuCameraFrameRate => {
             let limits = video_limits(view, sources);
             of(
                 stored::FrameRate::ALL
@@ -374,7 +407,6 @@ pub fn listed(field: ListField, sources: &Sources, view: &ViewState) -> Option<L
             SOUNDS.iter().map(|(_, label)| *label),
             sound_label(&settings.app.notification_sound),
         ),
-        ListField::Language => of([LANGUAGE], LANGUAGE),
         // A client that keeps no pictures on disk has no limit to choose.
         ListField::PictureCacheLimit => {
             sources.kept?;
@@ -502,19 +534,51 @@ pub fn choose(view: &mut ViewState, sources: &Sources, index: usize) -> Vec<Effe
         Some(device) => vec![Effect::SetDevice { input, device }],
         None => Vec::new(),
     };
+    // A choice of the camera, its size or its rate: it is remembered, and
+    // a preview that runs is started again with it.
+    let camera = |change: &dyn Fn(&mut stored::VideoSettings)| {
+        let mut settings = sources.client.settings.clone();
+        change(&mut settings.video);
+        if settings == sources.client.settings {
+            return Vec::new();
+        }
+        let preview = follow_preview(view, &settings);
+        let mut effects = vec![Effect::SaveSettings(Box::new(settings))];
+        effects.extend(preview);
+        effects
+    };
     match field {
         ListField::InputDevice => device(true, &sources.audio.input),
         ListField::OutputDevice => device(false, &sources.audio.output),
+        // The camera is remembered by its name, as a device of the audio
+        // is.
+        ListField::Camera => camera(&|video| video.camera_device = Some(label.clone())),
+        // The lists of the page offer what its camera reaches, so a place
+        // in them is a place among those.
+        ListField::CameraResolution => {
+            let offered = cameras::resolutions(chosen_camera(view, &sources.client.settings));
+            match offered.get(index) {
+                Some(resolution) => camera(&|video| video.camera_resolution = *resolution),
+                None => Vec::new(),
+            }
+        }
+        ListField::CameraFrameRate => {
+            let settings = &sources.client.settings;
+            let chosen = chosen_camera(view, settings);
+            let (resolution, _) = cameras::fit(chosen, &settings.video);
+            match cameras::frame_rates(chosen, resolution).get(index) {
+                Some(rate) => camera(&|video| video.camera_frame_rate = *rate),
+                None => Vec::new(),
+            }
+        }
         // What the camera menu chooses is the setting of the page: it is
         // remembered, and a camera that runs follows it.
-        ListField::CameraResolution | ListField::MenuCameraResolution => {
-            save(sources, |settings| {
-                if let Some(resolution) = stored::CameraResolution::ALL.get(index) {
-                    settings.video.camera_resolution = *resolution;
-                }
-            })
-        }
-        ListField::CameraFrameRate | ListField::MenuCameraFrameRate => save(sources, |settings| {
+        ListField::MenuCameraResolution => save(sources, |settings| {
+            if let Some(resolution) = stored::CameraResolution::ALL.get(index) {
+                settings.video.camera_resolution = *resolution;
+            }
+        }),
+        ListField::MenuCameraFrameRate => save(sources, |settings| {
             if let Some(rate) = stored::FrameRate::ALL.get(index) {
                 settings.video.camera_frame_rate = *rate;
             }
@@ -528,10 +592,6 @@ pub fn choose(view: &mut ViewState, sources: &Sources, index: usize) -> Vec<Effe
             if let Some(rate) = stored::FrameRate::ALL.get(index) {
                 settings.video.share_frame_rate = *rate;
             }
-        }),
-        // The language tag of the one language there is.
-        ListField::Language => save(sources, |settings| {
-            settings.app.language = Some("en".to_owned());
         }),
         // The engine follows the row: a lower limit removes at once what
         // is over it.
@@ -642,9 +702,8 @@ pub fn choose(view: &mut ViewState, sources: &Sources, index: usize) -> Vec<Effe
             }
         }),
         // No list of these opens, so there is no choice to take.
-        ListField::Camera
-        | ListField::ChannelBitrate
-        | ListField::CodeDefaultExpiry
-        | ListField::PickerAudioScope => Vec::new(),
+        ListField::ChannelBitrate | ListField::CodeDefaultExpiry | ListField::PickerAudioScope => {
+            Vec::new()
+        }
     }
 }

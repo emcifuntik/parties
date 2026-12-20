@@ -1234,3 +1234,166 @@ fn the_jitter_counters_are_copied_only_while_somebody_looks() {
     assert_eq!(table.sources(), sources);
     assert!(core.playback().voice().decode_stats().normal > counted.normal);
 }
+
+#[test]
+fn the_microphone_test_plays_the_microphone_back_and_stops() {
+    let backend = VirtualBackend::null();
+    let (mut core, mut handles, _manager) = connect(&backend, WorkerConfig::new(MIC));
+    backend.record_playback(true);
+    let mut now_us = 0;
+    let mut sent: Vec<AudioPacket> = Vec::new();
+    let mut run = |core: &mut WorkerCore, handles: &mut WorkerHandles, ms: usize| {
+        run_for(&backend, core, handles, &mut sent, &mut now_us, ms, 48_000);
+        sent.len()
+    };
+
+    // Without the test the user never hears their own microphone.
+    backend.feed_capture(&speech(50));
+    let packets = run(&mut core, &mut handles, 1_200);
+    assert!(packets > 40, "{packets} packets");
+    assert_eq!(energy(&backend.take_played()), 0.0);
+    assert_eq!(core.playback().monitor().source_count(), 0);
+
+    // With it they do, deafened or not: deafening is about the others.
+    handles
+        .commands
+        .push(Command::SetDeafened(true))
+        .expect("room for a command");
+    handles
+        .commands
+        .push(Command::SetLoopback(true))
+        .expect("room for a command");
+    backend.feed_capture(&speech(50));
+    let with_test = run(&mut core, &mut handles, 1_200) - packets;
+    let heard = energy(&backend.take_played());
+    assert!(heard > 1.0, "energy {heard}");
+    assert_eq!(core.playback().monitor().source_count(), 1);
+    // The packets still go where they went: a room hears the test too.
+    assert!(with_test > 40, "{with_test} packets");
+    // What is heard went through the codec, not past it.
+    assert!(core.playback().monitor().decode_stats().normal > 40);
+
+    // A quieter output volume is a quieter test.
+    handles
+        .commands
+        .push(Command::SetMasterVolume {
+            kind: MixKind::Voice,
+            position: 0.5,
+        })
+        .expect("room for a command");
+    backend.feed_capture(&speech(50));
+    run(&mut core, &mut handles, 1_200);
+    let quiet = energy(&backend.take_played());
+    assert!(quiet > 0.0 && quiet < heard / 10.0, "{quiet} of {heard}");
+
+    // Off, in the middle of a word: what the test had queued is gone with
+    // it. The 20 ms that were on their way to the device are still
+    // played; nothing after them, and none of the next words.
+    backend.feed_capture(&speech(10));
+    run(&mut core, &mut handles, 100);
+    handles
+        .commands
+        .push(Command::SetLoopback(false))
+        .expect("room for a command");
+    run(&mut core, &mut handles, 40);
+    let _ = backend.take_played();
+    run(&mut core, &mut handles, 400);
+    assert_eq!(energy(&backend.take_played()), 0.0);
+    backend.feed_capture(&speech(50));
+    run(&mut core, &mut handles, 1_200);
+    assert_eq!(energy(&backend.take_played()), 0.0);
+    assert_eq!(core.playback().monitor().source_count(), 0);
+}
+
+#[test]
+fn the_test_sound_plays_once_at_the_volume_asked_for() {
+    use parties_audio::playback::TEST_SOUND_MS;
+
+    let backend = VirtualBackend::null();
+    let (mut core, mut handles, _manager) = connect(&backend, WorkerConfig::new(MIC));
+    backend.record_playback(true);
+    let mut now_us = 0;
+    let mut sent: Vec<AudioPacket> = Vec::new();
+    let mut play = |core: &mut WorkerCore, handles: &mut WorkerHandles, position: f32| {
+        handles
+            .commands
+            .push(Command::PlayTestSound(position))
+            .expect("room for a command");
+        // The sound, and what the worker keeps ahead of the device.
+        let ms = TEST_SOUND_MS as usize + 100;
+        run_for(&backend, core, handles, &mut sent, &mut now_us, 2, 48_000);
+        let started = handles.shared.test_sound_playing();
+        run_for(&backend, core, handles, &mut sent, &mut now_us, ms, 48_000);
+        (started, backend.take_played())
+    };
+
+    // Deafened, as outside a voice room: the sound is the user's own.
+    handles
+        .commands
+        .push(Command::SetDeafened(true))
+        .expect("room for a command");
+    let (started, played) = play(&mut core, &mut handles, 1.0);
+    assert!(started);
+    assert!(!handles.shared.test_sound_playing());
+    let loud = energy(&played);
+    assert!(loud > 10.0, "energy {loud}");
+    assert!(played.iter().all(|sample| sample.abs() < 0.5));
+    // Both channels carry it.
+    assert!(played.chunks_exact(2).all(|frame| frame[0] == frame[1]));
+    // It ends: the last tenth of a second is silence.
+    let tail = &played[played.len() - 2 * 4_800..];
+    assert_eq!(energy(tail), 0.0);
+
+    // Half the slider is 20 dB less; nothing at all is silence.
+    let (_, played) = play(&mut core, &mut handles, 0.5);
+    let soft = energy(&played);
+    assert!((loud / soft - 100.0).abs() < 5.0, "{loud} to {soft}");
+    let (started, played) = play(&mut core, &mut handles, 0.0);
+    assert!(started);
+    assert_eq!(energy(&played), 0.0);
+    // A volume that is not a number plays nothing.
+    let (started, played) = play(&mut core, &mut handles, f32::NAN);
+    assert!(!started);
+    assert_eq!(energy(&played), 0.0);
+
+    // Stopped in the middle, nothing of it is left for later.
+    handles
+        .commands
+        .push(Command::PlayTestSound(1.0))
+        .expect("room for a command");
+    run_for(
+        &backend,
+        &mut core,
+        &mut handles,
+        &mut sent,
+        &mut now_us,
+        200,
+        48_000,
+    );
+    assert!(handles.shared.test_sound_playing());
+    handles
+        .commands
+        .push(Command::StopTestSound)
+        .expect("room for a command");
+    run_for(
+        &backend,
+        &mut core,
+        &mut handles,
+        &mut sent,
+        &mut now_us,
+        40,
+        48_000,
+    );
+    assert!(!handles.shared.test_sound_playing());
+    assert!(energy(&backend.take_played()) > 1.0);
+    run_for(
+        &backend,
+        &mut core,
+        &mut handles,
+        &mut sent,
+        &mut now_us,
+        400,
+        48_000,
+    );
+    assert_eq!(energy(&backend.take_played()), 0.0);
+}

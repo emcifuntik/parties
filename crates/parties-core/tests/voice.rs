@@ -21,9 +21,11 @@ use core::time::Duration;
 use std::sync::Arc;
 
 use parties_audio::device::virtual_device::VirtualBackend;
+use parties_audio::device::{DeviceList, Direction};
 use parties_core::{
-    AudioControl, Change, ChangeStream, ConnectionState, InputMode, LeaveCause, RequestError,
-    SessionId, SessionState, Update, VoiceDiagnostics,
+    AudioControl, Change, ChangeStream, ConnectionState, DeviceChoice, DeviceId, DeviceInfo,
+    DeviceProblem, InputMode, LeaveCause, RequestError, SessionId, SessionState, Update,
+    VoiceDiagnostics,
 };
 use parties_proto::bytes::{BufMut, Bytes, BytesMut};
 use parties_proto::codes::CloseCode;
@@ -1010,4 +1012,149 @@ async fn a_member_without_a_track_listens() {
     assert_eq!(bob.diagnostics().track, None);
     assert_eq!(server.track(bob.user_id), None);
     alice.hears_no(B_HZ).await;
+}
+
+/// A list of devices as an operating system would give it.
+fn devices(listed: &[(&str, &str)], default: &str) -> DeviceList {
+    DeviceList {
+        devices: listed
+            .iter()
+            .map(|(id, name)| DeviceInfo::new(*id, *name))
+            .collect(),
+        default: Some(DeviceId::new(default)),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn devices_chosen_in_a_call_take_over_and_the_call_goes_on() {
+    let server = RoomServer::start(1, "Night Shift");
+    let alice = Voice::in_lobby(71, &server).await;
+    let bob = Voice::in_lobby(72, &server).await;
+    alice.talk(A_HZ);
+    bob.talk(B_HZ);
+    bob.hears(A_HZ).await;
+    alice.hears(B_HZ).await;
+    let mut audio = bob.audio.clone();
+    let active = |state: &parties_core::AudioState| {
+        (
+            state
+                .input
+                .active
+                .as_ref()
+                .map(|device| device.name.clone()),
+            state
+                .output
+                .active
+                .as_ref()
+                .map(|device| device.name.clone()),
+        )
+    };
+    let named = |input: &str, output: &str| (Some(input.to_owned()), Some(output.to_owned()));
+    // The call as the server and the session see it: Bob is in the room,
+    // connected, and the session has the microphone.
+    let in_the_call = || {
+        let state = bob.state();
+        assert_eq!(state.connection, ConnectionState::Connected);
+        assert_eq!(
+            state.own_voice_state().map(|own| own.channel_id),
+            Some(LOBBY)
+        );
+        assert_eq!(bob.client.engine.microphone_owner(), Some(bob.session));
+    };
+
+    // Bob plugs a headset in while he talks: it is listed without a
+    // restart, and nothing changes for the call.
+    bob.devices.set_devices(
+        Direction::Capture,
+        devices(
+            &[("desk", "Desk microphone"), ("headset", "Headset")],
+            "desk",
+        ),
+    );
+    bob.devices.set_devices(
+        Direction::Playback,
+        devices(
+            &[("speakers", "Speakers"), ("phones", "Headphones")],
+            "speakers",
+        ),
+    );
+    let state = soon(audio.wait_for(|state| {
+        state.input.devices.len() == 2
+            && state.output.devices.len() == 2
+            && active(state) == named("Desk microphone", "Speakers")
+    }))
+    .await;
+    assert_eq!(state.input.devices[1].name, "Headset");
+    drop(state);
+    bob.hears(A_HZ).await;
+    alice.hears(B_HZ).await;
+
+    // He chooses its two ends: they take over at once, both ways.
+    audio.set_output_device(DeviceChoice::Specific(DeviceId::new("phones")));
+    soon(audio.wait_for(|state| active(state) == named("Desk microphone", "Headphones"))).await;
+    bob.hears(A_HZ).await;
+    audio.set_input_device(DeviceChoice::Specific(DeviceId::new("headset")));
+    let state = soon(audio.wait_for(|state| active(state) == named("Headset", "Headphones"))).await;
+    assert_eq!(
+        (&state.input.problem, &state.output.problem),
+        (&None, &None)
+    );
+    drop(state);
+    alice.hears(B_HZ).await;
+    bob.hears(A_HZ).await;
+    in_the_call();
+
+    // The microphone test in a call: Bob hears himself as well, and Alice
+    // hears him as before.
+    audio.set_microphone_test(true);
+    bob.hears(B_HZ).await;
+    alice.hears(B_HZ).await;
+    bob.hears(A_HZ).await;
+    audio.set_microphone_test(false);
+    tokio::time::sleep(SETTLE).await;
+    let own = bob.listen(LISTEN).await;
+    assert!(amplitude(&own, B_HZ) < SILENT);
+    assert!(amplitude(&own, A_HZ) > HEARD);
+    alice.hears(B_HZ).await;
+
+    // The headset is pulled out: the default devices take over, the state
+    // says so, and the call goes on.
+    bob.devices.set_devices(
+        Direction::Capture,
+        devices(&[("desk", "Desk microphone")], "desk"),
+    );
+    bob.devices.set_devices(
+        Direction::Playback,
+        devices(&[("speakers", "Speakers")], "speakers"),
+    );
+    let state = soon(audio.wait_for(|state| {
+        active(state) == named("Desk microphone", "Speakers")
+            && state.input.problem.is_some()
+            && state.output.problem.is_some()
+    }))
+    .await;
+    assert_eq!(
+        state.input.problem,
+        Some(DeviceProblem::FellBack {
+            wanted: "Headset".to_owned(),
+            error: None,
+        })
+    );
+    assert_eq!(
+        state.output.problem,
+        Some(DeviceProblem::FellBack {
+            wanted: "Headphones".to_owned(),
+            error: None,
+        })
+    );
+    drop(state);
+    alice.hears(B_HZ).await;
+    bob.hears(A_HZ).await;
+    in_the_call();
+    // The same session all along: the server never saw Bob leave.
+    let before = server.traffic(bob.user_id).received;
+    eventually("Bob still sends", || {
+        server.traffic(bob.user_id).received > before
+    })
+    .await;
 }

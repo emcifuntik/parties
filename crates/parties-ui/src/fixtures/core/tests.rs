@@ -325,8 +325,11 @@ fn the_voice_settings_follow_their_commands() {
     assert!(!state.voice.echo_cancellation);
     assert!(state.voice.automatic_gain);
 
-    // A test of a device changes no setting.
+    // A test of a device changes no setting: the test of the microphone
+    // is on until it is pressed again.
     let changed = state.voice.clone();
+    core.handle(&mut state, Command::TestMicrophone);
+    assert!(state.voice.microphone_test);
     core.handle(&mut state, Command::TestMicrophone);
     core.handle(&mut state, Command::TestOutput);
     assert_eq!(state.voice, changed);

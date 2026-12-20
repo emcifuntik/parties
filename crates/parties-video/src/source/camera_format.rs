@@ -114,6 +114,20 @@ pub fn choose_camera_mode(modes: &[CameraMode], max_w: u32, max_h: u32, fps: u32
     best.map(|(index, _)| index)
 }
 
+/// Whether a camera with these modes delivers pictures at least `height`
+/// pixels high at `fps` frames a second: some usable mode is that high and
+/// reaches the rate, as [`choose_camera_mode`] counts reaching it (29.97
+/// reaches 30). A list of settings offers a height and a rate only where
+/// this holds, so that what is chosen is what the camera then runs at.
+/// `false` for a camera without modes: nothing is known to hold.
+#[must_use]
+pub fn camera_reaches(modes: &[CameraMode], height: u32, fps: u32) -> bool {
+    let fps = f64::from(fps);
+    modes
+        .iter()
+        .any(|mode| mode.usable() && mode.height >= height && mode.rate() + 0.5 >= fps)
+}
+
 /// `width` x `height` fitted into the box with its aspect kept, never
 /// scaled up; both sides even and at least 2.
 #[must_use]
@@ -207,6 +221,48 @@ mod tests {
         ];
         // 29.97 counts as reaching 30.
         assert_eq!(choose_camera_mode(&modes, 1280, 720, 30), Some(0));
+    }
+
+    #[test]
+    fn a_height_and_a_rate_are_reached_by_one_mode_or_not_at_all() {
+        // 720p30 and 1080p30 through MJPEG; 480p30 through anything.
+        for height in [480, 720, 1080] {
+            assert!(camera_reaches(&WEBCAM, height, 30), "{height}p30");
+            assert!(camera_reaches(&WEBCAM, height, 15), "{height}p15");
+            // No mode of this camera runs at 60.
+            assert!(!camera_reaches(&WEBCAM, height, 60), "{height}p60");
+        }
+        // Nothing is as high as 1440 pixels, at any rate.
+        assert!(!camera_reaches(&WEBCAM, 1440, 5));
+        // The height and the rate must come from the same mode: this camera
+        // has 1080 pixels at 5 a second and 30 a second at 480 pixels.
+        let split = [mode(1920, 1080, 5, Yuy2), mode(640, 480, 30, Yuy2)];
+        assert!(camera_reaches(&split, 1080, 5));
+        assert!(camera_reaches(&split, 480, 30));
+        assert!(!camera_reaches(&split, 1080, 30));
+        assert!(!camera_reaches(&split, 720, 15));
+    }
+
+    #[test]
+    fn nothing_is_reached_without_a_usable_mode() {
+        assert!(!camera_reaches(&[], 480, 15));
+        let broken = [
+            CameraMode {
+                rate_den: 0,
+                ..mode(1920, 1080, 30, Nv12)
+            },
+            mode(0, 1080, 30, Nv12),
+        ];
+        assert!(!camera_reaches(&broken, 480, 15));
+        // 29.97 counts as reaching 30, and 59.94 as reaching 60.
+        let fractional = [CameraMode {
+            rate_num: 60_000,
+            rate_den: 1_001,
+            ..mode(1280, 720, 0, Mjpeg)
+        }];
+        assert!(camera_reaches(&fractional, 720, 60));
+        assert!(camera_reaches(&fractional, 720, 30));
+        assert!(!camera_reaches(&fractional, 720, 120));
     }
 
     #[test]

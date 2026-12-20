@@ -704,14 +704,13 @@ impl Engine {
     /// connection itself; a pin is replaced only here, by the deliberate
     /// [`Store::repin_party`].
     ///
-    /// Three settings a caller changes here are followed at once. Echo
-    /// cancellation and automatic gain of the row "Voice and audio": when
-    /// `work` left either of them other than it found it, the engine
-    /// brings the audio to what the row says now
-    /// ([`AudioSettings`](crate::AudioSettings)). And the limit of the
-    /// pictures kept on disk (`parties_store::StorageSettings`): when
-    /// `work` changed it, the cache has the new limit, and has removed
-    /// what is over it, by the time this returns.
+    /// One setting a caller changes here is followed at once: the limit
+    /// of the pictures kept on disk (`parties_store::StorageSettings`).
+    /// When `work` changed it, the cache has the new limit, and has
+    /// removed what is over it, by the time this returns. The row "Voice
+    /// and audio" is the engine's own to write
+    /// ([`AudioControl::set_settings`](crate::AudioControl::set_settings)):
+    /// what a caller writes into it here is read at the next start.
     ///
     /// The list of parties is followed as well, by an engine that keeps
     /// pictures on disk: when `work` took a party off the list (the user
@@ -728,12 +727,6 @@ impl Engine {
         let shared = Arc::clone(&self.shared);
         self.shared
             .with_store(move |store, _| {
-                let switches = |store: &Store| {
-                    store
-                        .voice_settings()
-                        .ok()
-                        .map(|voice| (voice.echo_cancellation, voice.automatic_gain))
-                };
                 let kept = |store: &Store| {
                     store
                         .storage_settings()
@@ -753,23 +746,14 @@ impl Engine {
                             .collect(),
                     )
                 };
-                let before = (switches(store), kept(store));
+                let before = kept(store);
                 let pinned_before = pinned(store);
                 let result = work(store);
-                // Still holding the store, so that this and the engine's
-                // own write of the row cannot cross. Only a change is
-                // followed: the row may be behind what the engine was told
-                // and has not written yet.
-                if let Some((echo_cancellation, automatic_gain)) = switches(store)
-                    && before.0 != Some((echo_cancellation, automatic_gain))
-                {
-                    shared.audio.follow_store(echo_cancellation, automatic_gain);
-                }
-                // Still holding the store as well, so that two changes of
-                // the limit reach the cache in the order they were
-                // written. Files are deleted here, on the blocking pool.
+                // Still holding the store, so that two changes of the
+                // limit reach the cache in the order they were written.
+                // Files are deleted here, on the blocking pool.
                 if let Some(limit) = kept(store)
-                    && before.1 != Some(limit)
+                    && before != Some(limit)
                     && let Some(disk) = &shared.pictures.disk
                 {
                     disk.set_limit(mib(limit));

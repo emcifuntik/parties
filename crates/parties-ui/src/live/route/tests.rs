@@ -1633,12 +1633,6 @@ fn a_setting_is_written_and_shown_at_once() {
             Command::SetBackdropBlur(false),
             (|settings| !settings.appearance.backdrop_blur) as fn(&Settings) -> bool,
         ),
-        (Command::SetEchoCancellation(true), |settings| {
-            settings.voice.echo_cancellation
-        }),
-        (Command::SetAutomaticGain(true), |settings| {
-            settings.voice.automatic_gain
-        }),
         (Command::SetPreferredCodec(CodecChoice::Av1), |settings| {
             settings.video.codec == stored::CodecChoice::Av1
         }),
@@ -3072,8 +3066,10 @@ fn commands_without_a_source_change_nothing() {
         Command::CopyMemberFingerprint,
         // The identity has no such key.
         Command::RemoveKey(1),
+        // The test of the microphone and the camera preview belong to
+        // their pages, which are not in view.
         Command::TestMicrophone,
-        Command::TestOutput,
+        Command::SetCameraPreview(true),
         Command::ChooseKeyFile,
         Command::SaveRecoveryPhrase,
         Command::OpenLogsFolder,
@@ -3082,8 +3078,10 @@ fn commands_without_a_source_change_nothing() {
         Command::CancelCrop,
         Command::ChooseListOption(0),
         Command::Pick(8),
-        // The lists that have no source do not open.
+        // The list of cameras opens on its page, once the engine has
+        // listed them.
         Command::OpenList(ListField::Camera),
+        // The lists that have no source do not open.
         Command::OpenList(ListField::ChannelBitrate),
         Command::OpenList(ListField::CodeDefaultExpiry),
         Command::OpenList(ListField::PickerAudioScope),
@@ -3104,8 +3102,6 @@ fn commands_without_a_source_change_nothing() {
         assert_eq!(view, before, "{command:?}");
     }
     // What is the window's own still follows the command.
-    go(&mut view, &sources, Command::SetCameraPreview(true));
-    assert!(view.camera_preview);
     go(&mut view, &sources, Command::AddPasskey);
     assert_eq!(view.key_dialog, Some(KeyDialog::PasskeyIntro));
     go(&mut view, &sources, Command::KeyDialogCancel);
@@ -3778,9 +3774,6 @@ fn a_list_of_settings_offers_what_the_database_keeps_and_saves_the_choice() {
         (ListField::ShareResolution, 2, |settings| {
             settings.video.share_scale == stored::ShareScale::Half
         }),
-        (ListField::Language, 0, |settings| {
-            settings.app.language.as_deref() == Some("en")
-        }),
         (ListField::NotificationSound, 1, |settings| {
             settings.app.notification_sound == stored::defaults::NO_SOUND
         }),
@@ -3795,8 +3788,12 @@ fn a_list_of_settings_offers_what_the_database_keeps_and_saves_the_choice() {
 
     // The choice in use again writes nothing; a place the list does not
     // have chooses nothing; both close the list.
-    go(&mut view, &sources, Command::OpenList(ListField::Language));
-    assert!(go(&mut view, &sources, Command::ChooseListOption(0)).is_empty());
+    go(
+        &mut view,
+        &sources,
+        Command::OpenList(ListField::NotificationSound),
+    );
+    assert!(go(&mut view, &sources, Command::ChooseListOption(1)).is_empty());
     go(
         &mut view,
         &sources,

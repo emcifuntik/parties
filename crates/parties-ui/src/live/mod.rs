@@ -82,11 +82,13 @@
 //! # Audio
 //!
 //! The Voice and audio page shows the engine's audio, not the rows of the
-//! client database: the input mode, the sensitivity, the noise suppression
-//! and the output volume are set of the engine
-//! ([`Effect::SetAudio`]), which keeps them between runs itself. The
-//! window does not write those rows as well. The same holds for the two
-//! devices. How loud a member is, and whether they are muted for the user
+//! client database: the input mode, the sensitivity, noise suppression,
+//! echo cancellation, automatic gain and the output volume are set of the
+//! engine ([`Effect::SetAudio`]), which keeps them between runs itself.
+//! The window does not write that row at all. The same holds for the two
+//! devices: the lists offer what the engine lists, a choice is the
+//! engine's device at once, in a call too, and a device that is gone
+//! makes a notice once the engine has fallen back. How loud a member is, and whether they are muted for the user
 //! alone, is set of the engine too, which holds it while the session
 //! lasts: the client database has no row for it.
 //!
@@ -101,6 +103,22 @@
 //! The input meter follows its page: the engine listens to the microphone
 //! for it while the page is in view ([`Effect::SetMonitoring`]) and stops
 //! when the page is left.
+//!
+//! The two tests of the page are the engine's as well
+//! ([`route::devices_upkeep`]). "Test microphone" turns the engine's
+//! microphone test on ([`Effect::SetMicrophoneTest`]): the user hears
+//! their own microphone on the output device, through the chain a room
+//! hears (noise suppression, the gate, the gains), until the button is
+//! pressed again or the page leaves the view. A room the user is in hears
+//! them as before meanwhile, so the test and a call do not fight over the
+//! devices, and nothing has to end the test for a call. "Test output"
+//! plays the engine's test sound once ([`Effect::PlayTestSound`]), on the
+//! output device, at the output volume; the button says so while the
+//! engine says that it plays
+//! ([`VoiceSettings::output_test`](crate::model::VoiceSettings::output_test)).
+//! Echo cancellation and automatic gain were tested on computed signals
+//! only, never on a microphone and loudspeakers (decisions D-16 and D-32
+//! of `docs/rust-rewrite/12-decisions.md`).
 //!
 //! The level of the microphone comes up to twenty times a second, and it
 //! does not take a turn: nothing is read, nothing is projected, nothing is
@@ -455,8 +473,7 @@
 //!   camera and writes its name to that row. While the camera is on, the
 //!   row of the Stream menu stops it. A screen and a camera run at once:
 //!   the engine has a share of each kind for a session. The menu has no
-//!   preview: the engine has pictures of a camera only once it is
-//!   shared.
+//!   preview: the Video and sharing page has one.
 //! - **A share that goes out lower than it was set says so**, to the one
 //!   who shares, in one line ([`RoomStream::note`](crate::model::RoomStream::note)):
 //!   on the tile of the share in place of "Sharing a screen", and whole
@@ -472,6 +489,31 @@
 //!   statistics are on show.
 //! - **The Video and sharing page is for the next share only**: a change of
 //!   it is saved and never reaches a share that runs.
+//! - **The camera of that page** needs no room ([`route::devices_upkeep`],
+//!   [`cameras`]). The engine lists the cameras, each with the modes it
+//!   offers, when the page comes into view and when its list of cameras
+//!   opens ([`Effect::ListCameras`]): no screen and no window is listed
+//!   for it, and no camera is opened. The page is about the camera the
+//!   client database names, while it is there, else the first; its two
+//!   lists offer the sizes and the frame rates that camera reaches, and
+//!   the page shows what the camera gives for the size and rate that were
+//!   wished for. The wish stays in the database as it was made. "Start
+//!   preview" opens the camera in the engine, outside a room
+//!   ([`Effect::StartCameraPreview`]), in what the page shows; the
+//!   picture has its own way to the page, like the pictures of a stream
+//!   ([`ShellModel::camera_preview_surface`]). The preview follows a
+//!   choice in any of the three lists, ends with "Stop preview" and when
+//!   the page leaves the view, and is refused while the user's camera is
+//!   on in a room. What the engine says of it is the truth: a camera
+//!   that does not open, or is pulled out, is said once, and a preview
+//!   the engine ended because the camera went to a room is shown as off.
+//! - **The encoder that page names** is the one a share of a screen with
+//!   the chosen codec gets on this machine: the engine is asked once,
+//!   when the window starts, and looks off every thread of the window
+//!   ([`parties_core::VideoControl::encoders`]). "Automatic" names the
+//!   codec it picks; a codec this machine has no encoder for names the
+//!   one a share runs on instead ([`text::probed_encoder`]). While a
+//!   share runs, the page names its encoder.
 //! - **A share that ended without the user** (the room was left, the
 //!   connection lost, the window that was shared closed, a role changed)
 //!   is said once, with its reason. The state only says that the share is
@@ -627,7 +669,7 @@
 //! | What echo cancellation and automatic gain do while they run (the delay found, the gain applied) | The overlay says whether each is on | Numbers of the audio worker the engine does not publish |
 //! | The window of a popped-out stream above the other windows, opened without the keyboard focus, and in the proportions of its picture while an edge is dragged | Without the host's `window::PopOutPlatform`: an ordinary window, which takes the focus when it opens. With it (the desktop shell on Windows) all three | A window level, a start without the focus and an aspect ratio for a further window in the toolkit |
 //! | The place of the window of a popped-out stream, the corner of the camera's small picture and whether it was put away, in the next run | Remembered while the client runs; a new run starts from the bottom right corner | Rows in the client database |
-//! | A preview in the camera menu | None: the menu lists names | A camera the engine opens outside a share |
+//! | A preview in the camera menu | None: the menu lists names. The Video and sharing page previews a camera | A place for the picture in the menu; the engine has the preview |
 //! | `SetStreamFullscreen` without [`LiveOptions::full_screen`] | The window draws the stream alone, at the size the window has | Nothing in the window: the window on the screen is the shell's |
 //! | The pointer over a stream on the whole screen | Stays visible when the bar has left | A way to hide the pointer over one element in the toolkit |
 //! | Music after a reconnect, and on a client whose host captures no sound (every system but Windows today) | Not started again: a notice says that it stopped. Without a capture the music menu opens and "Share music" says "This device cannot capture what it plays." | Nothing for the first (decided so: `08-client-design.md` section 5.7); a capture of what the system plays on the other systems |
@@ -651,13 +693,10 @@
 //! | `JoinCodeRow::prefix` | Empty | The server keeps a code hashed and sends no part of it |
 //! | `ChannelSettings::bitrate`; the list `ChannelBitrate` | Empty; does not open | A voice bitrate of a channel on the wire |
 //! | The list `CodeDefaultExpiry` | Does not open | A setting of the party: a code nobody chose a lifetime for lives the protocol's seven days |
-//! | `VoiceSettings::echo_cancellation`, `automatic_gain`; `SetEchoCancellation`, `SetAutomaticGain` | Read from and written to the client database by the window itself; the engine follows a change of the row at once, so both are heard: what the client plays is taken out of the microphone, and the user's speech is brought to one level | Nothing in the engine. Both were tested on computed signals only, never on a microphone and loudspeakers (decisions D-16 and D-32 of `docs/rust-rewrite/12-decisions.md`); and the window would better set them through the engine's audio settings, as it does noise suppression |
 //! | `ProfileCard::volume`, `ProfileCard::muted_for_me` in the next run | Set of the engine and heard at once; a new session starts from the default | A row in the client database |
-//! | `TestMicrophone`, `TestOutput` | Nothing | A loopback of the microphone and a test sound in the engine |
 //! | The list `NotificationSound` | "Soft chime", the one set of cues there is, and "Off" | More sets of cues |
 //! | `StorageSettings` with an engine that was given no folder for pictures (`EngineConfig::picture_cache`) | "Pictures are not kept on this computer"; the list `PictureCacheLimit` does not open, and `ClearPictureCache` does nothing | Nothing in the window: the host names the folder, and the desktop client does |
-//! | `VideoSettings::camera_preview`; `SetCameraPreview`; the list `Camera` of the Video and sharing page | The preview is kept in the view state only, and the list does not open: the page shows the camera that was last started from the camera menu of the Stream menu, which is where a camera is chosen | A list of cameras the engine gives without listing screens and windows too, and a preview outside a room |
-//! | `VideoSettings::encoder` while nothing is shared | Empty. While a share runs it names its encoder: "OpenH264, software" | An encoder the engine looks for before one is needed |
+//! | The modes of a camera the system would not say (`Camera::modes` empty) | The two lists of the Video and sharing page offer every size and rate, and the camera runs at the closest it has | Nothing: the system is the one that knows |
 //! | `hotkeys`; `CaptureHotkey`, `CancelHotkeyCapture`, `SetHotkey`, `ResetHotkeys`, `HotkeyClash`, `KeepHotkeyFor` | Kept in the view state only: not read from or written to the client database. A shell that keeps chords sees these commands ([`LiveOptions::observe`]), sends `SetHotkey` with the text of a chord it captured or read, and `HotkeyClash` when another action has the chord. A capture ends in the window when the page or the view changes ([`route::capture_upkeep`]); the shell ends it on a loss of focus and after ten seconds | Nothing in the window: the database keeps chords, the window shows text, and the shell stands between them |
 //! | Push to talk: the key itself | No command of the window carries a key going down or up. The input mode is the engine's; the shell calls [`LiveCore::set_talking`] for the key | Nothing: the key is the shell's |
 //! | A passkey or a hardware key (`CreateIdentity`, `RestoreIdentity`, `AddPasskey`, `AddHardwareKey`) in a core that was given no [`LiveOptions::authenticator`] | The dialog "Passkeys are not available here" (or "Hardware keys are not available here"), with the way around it | An [`authenticator::Authenticator`] from the shell: Windows has one, another system not yet |
@@ -666,12 +705,12 @@
 //! | A key that goes missing from the keystore while the client runs | Every connect fails with "Your key could not be read from this device's keystore."; the next start asks for the recovery phrase | A check of the keystore when a connect fails for it |
 //! | The Updates card of the App page | "Updates are not built into this version." beside the version that runs, and no control | An updater |
 //! | `OpenLogsFolder`, `ChooseKeyFile`, `SaveRecoveryPhrase` | Nothing in the window. A shell sees them ([`LiveOptions::observe`]), carries them out and says what came of it ([`LiveCore::notice`]) | Nothing: they are the shell's |
-//! | `AppSettings::language`; the list `Language` | "English"; the list has that one choice | Translations |
 //! | `CopyFingerprint`, `CopyPartyKey`, `CopyRecoveryPhrase`, `CopyMessage`, `AdminCommand::CopyPartyAddress`, `CopyNewJoinCode`, `CopyJoinLink` | Nothing, unless the host gave [`LiveOptions::clipboard`]: then the text is copied and the notice says so | A clipboard in `PlatformServices` |
 //! | `PartyStats::storage_*` without `ManageServer` | Empty | Nothing: only who may ask sees them |
 //! | Dates and times | UTC, unless the shell gave the time zone ([`text::set_local_offset`]) | Nothing |
 
 pub mod authenticator;
+pub mod cameras;
 pub mod diagnostics;
 mod driver;
 pub mod effect;
@@ -911,6 +950,10 @@ impl LiveCore {
             reach: std::collections::BTreeMap::new(),
             kept: engine.picture_cache().usage(),
             diagnostics: Arc::default(),
+            camera_preview: engine.video().camera_preview().borrow().clone(),
+            // The engine is asked for its encoders when the driver
+            // starts; what it finds comes as a turn of its own.
+            encoders: None,
         };
         let first = project(&sources, &view, platform.now().unix_millis());
         let (effects, queue) = mpsc::channel(EFFECT_QUEUE_CAPACITY);
@@ -943,6 +986,11 @@ impl LiveCore {
             tokio::spawn(driver::keep_stills(Arc::clone(&shared))),
             tokio::spawn(driver::keep_pictures(Arc::clone(&shared), model.clone())),
             tokio::spawn(driver::keep_thumbnails(Arc::clone(&shared), model.clone())),
+            tokio::spawn(driver::keep_camera_preview(
+                Arc::clone(&shared),
+                model.clone(),
+            )),
+            tokio::spawn(driver::follow_encoders(Arc::clone(&shared), model.clone())),
             tokio::spawn(driver::keep_diagnostics(Arc::clone(&shared), model.clone())),
             tokio::spawn(driver::keep_previews(Arc::clone(&shared))),
             tokio::spawn(driver::follow_queries(Arc::clone(&shared), model.clone())),

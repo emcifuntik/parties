@@ -185,9 +185,10 @@ pub enum Command {
     SetNoiseSuppression(bool),
     SetEchoCancellation(bool),
     SetAutomaticGain(bool),
-    /// Play the microphone back to the user for a moment.
+    /// Turn the test of the microphone on, or off again: while it is on
+    /// the user hears their own microphone on the output device.
     TestMicrophone,
-    /// Play a sound on the output device.
+    /// Play the test sound once on the output device.
     TestOutput,
     /// Start or stop the camera preview on the Video and sharing page.
     SetCameraPreview(bool),

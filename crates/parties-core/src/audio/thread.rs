@@ -11,10 +11,11 @@
 //!
 //! | Thing | Wanted | Brought there by |
 //! |---|---|---|
-//! | Whether anything runs | A session has a voice, or the input meter is on | Starting or parking the worker; opening or closing the streams |
+//! | Whether anything runs | A session has a voice, the input meter is on, the microphone is tested, or the test sound plays | Starting or parking the worker; opening or closing the streams |
 //! | The devices | The user's choice, the system's default, or what is left when a device goes away | `DeviceManager` of `parties-audio`, polled every second |
 //! | The worker's settings | Mute, deafen, gate, suppression, echo cancellation, automatic gain, volumes, the microphone's track | Its command queue; a command the queue has no room for is told again in the next round |
 //! | The sources of the mixes | The voices of the room, and the sound of the streams the session watches, each at the volume the user set | The same queue: a source whose track is no longer routed is removed, one a round |
+//! | The tests of the settings page | The microphone test on or off; a test sound that was asked for and not played yet | The same queue. The sound is told once the output device runs, and the devices stay open until it has ended |
 //!
 //! While nothing runs the thread sleeps until it is woken, the worker's
 //! thread does not exist and no device is open.
@@ -44,7 +45,10 @@ use super::host::{AudioHost, AudioHostFactory, HostBackend};
 use super::service::{Inner, Route, Wish, lock};
 use super::{AudioFault, AudioLevels, AudioSettings, DeviceProblem, DeviceState, InputMode};
 use crate::engine::SessionId;
-use crate::limits::{AUDIO_TICK, LEVEL_INTERVAL, MAX_LISTED_DEVICES, SYNTHETIC_AUDIO_TICK};
+use crate::limits::{
+    AUDIO_TICK, LEVEL_INTERVAL, MAX_LISTED_DEVICES, SYNTHETIC_AUDIO_TICK, TEST_SOUND,
+    TEST_SOUND_TAIL,
+};
 
 /// The audio worker: not made yet, made and without a thread, or running.
 #[derive(Default)]
@@ -70,6 +74,8 @@ struct Told {
     input_volume: Option<f32>,
     gate: Option<(bool, f32)>,
     volume: Option<f32>,
+    /// The microphone test.
+    loopback: Option<bool>,
 }
 
 /// The sources of one mix of the worker: the voices of the room, or the
@@ -113,6 +119,8 @@ struct View {
     settings: AudioSettings,
     talking: bool,
     monitoring: bool,
+    testing: bool,
+    test_sounds: u64,
     route: Option<Route>,
     refresh: bool,
 }
@@ -147,6 +155,15 @@ struct Control {
     /// The worker's step count at the last poll: a worker that stops
     /// stepping is gone.
     steps: u64,
+    /// How many test sounds were served: played, or given up because no
+    /// output opens.
+    sounds_served: u64,
+    /// Until when the devices stay open for the test sound that plays.
+    sound_until: Option<Instant>,
+    /// Whether the microphone is needed: a session has a voice, the meter
+    /// is on, or the microphone is tested. The test sound alone opens the
+    /// output only.
+    microphone: bool,
 }
 
 /// How a switch of device ended: the end of the new stream, and the error
@@ -230,6 +247,9 @@ impl Control {
             levels_at: now,
             polled_at: now,
             steps: 0,
+            sounds_served: 0,
+            sound_until: None,
+            microphone: false,
         }
     }
 
@@ -310,6 +330,8 @@ impl Control {
             settings: wanted.settings,
             talking: wanted.talking,
             monitoring: wanted.monitoring,
+            testing: wanted.testing,
+            test_sounds: wanted.test_sounds,
             route: self.seen_route.clone(),
             refresh,
         }
@@ -318,7 +340,17 @@ impl Control {
     /// One round: brings what runs to what is wanted.
     fn reconcile(&mut self) {
         let view = self.view();
-        let wanted_running = view.route.is_some() || view.monitoring;
+        // A test sound that has ended no longer holds the devices open.
+        if self
+            .sound_until
+            .is_some_and(|until| Instant::now() >= until)
+        {
+            self.sound_until = None;
+            self.inner.update_state(|state| state.output_test = false);
+        }
+        let sound_due = view.test_sounds != self.sounds_served;
+        self.microphone = view.route.is_some() || view.monitoring || view.testing;
+        let wanted_running = self.microphone || sound_due || self.sound_until.is_some();
         if wanted_running && !self.running {
             self.start();
         } else if !wanted_running && self.running {
@@ -331,14 +363,67 @@ impl Control {
             }
         }
         if !self.running {
+            // No worker: the sound is given up, so that it is not played
+            // out of nowhere when a worker starts for something else.
+            self.sounds_served = view.test_sounds;
             return;
         }
         for direction in [Direction::Capture, Direction::Playback] {
-            if self.dir(direction).applied.as_ref() != Some(self.wish(direction)) {
+            if direction == Direction::Capture && !self.microphone {
+                self.rest_microphone();
+            } else if self.dir(direction).applied.as_ref() != Some(self.wish(direction)) {
                 self.open(direction);
             }
         }
         self.configure(&view);
+        if sound_due {
+            self.play_test_sound(&view);
+        }
+    }
+
+    /// Nothing needs the microphone while the devices run: only the test
+    /// sound holds them open. A microphone that is open is closed, so that
+    /// a sound on the speakers never listens.
+    fn rest_microphone(&mut self) {
+        if self.manager.device(Direction::Capture).is_none() {
+            return;
+        }
+        self.manager.close(Direction::Capture);
+        // A worker that was not told keeps the ring of a closed stream,
+        // which gives it nothing; the next open replaces it.
+        let _ = self.tell(Command::SetCapture(None));
+        self.capture.applied = None;
+        self.capture.problem = None;
+        tracing::info!("the microphone was closed: only the test sound plays");
+        self.publish(Direction::Capture);
+    }
+
+    /// Plays the test sound that was asked for, on the output device that
+    /// runs. Without one the sound is given up: the state says why nothing
+    /// is played ([`DeviceState::problem`]).
+    fn play_test_sound(&mut self, view: &View) {
+        let Some(device) = self.manager.device(Direction::Playback).cloned() else {
+            // The output did not open, and the round said so. A direction
+            // whose ring the worker has not taken yet is tried again.
+            if self.playback.applied.is_some() || self.playback.problem.is_some() {
+                self.sounds_served = view.test_sounds;
+                tracing::warn!(
+                    problem = ?self.playback.problem,
+                    "the test sound was not played: no output device runs"
+                );
+            }
+            return;
+        };
+        if self.playback.applied.is_none() {
+            return;
+        }
+        let volume = view.settings.output_volume;
+        if self.tell(Command::PlayTestSound(volume)) {
+            self.sounds_served = view.test_sounds;
+            self.sound_until = Some(Instant::now() + TEST_SOUND + TEST_SOUND_TAIL);
+            self.inner.update_state(|state| state.output_test = true);
+            tracing::info!(device = %device.name, volume, "the test sound is played");
+        }
     }
 
     /// Tells the worker what differs from what it was told.
@@ -375,9 +460,10 @@ impl Control {
             self.told.track = Some(track);
         }
 
-        // The chain runs when its packets leave, or for the input meter.
-        // A muted microphone is not suppressed, measured or encoded.
-        let muted = !(may_send || view.monitoring);
+        // The chain runs when its packets leave, for the input meter, or
+        // for the microphone test. A muted microphone is not suppressed,
+        // measured or encoded.
+        let muted = !(may_send || view.monitoring || view.testing);
         if self.told.muted != Some(muted) && self.tell(Command::SetMuted(muted)) {
             self.told.muted = Some(muted);
         }
@@ -439,6 +525,13 @@ impl Control {
             })
         {
             self.told.volume = Some(volume);
+        }
+
+        // The microphone test: the worker plays the packets of the capture
+        // chain back as well.
+        if self.told.loopback != Some(view.testing) && self.tell(Command::SetLoopback(view.testing))
+        {
+            self.told.loopback = Some(view.testing);
         }
 
         self.configure_sources(MixKind::Voice, route.map(|route| &*route.tracks));
@@ -592,6 +685,8 @@ impl Control {
     fn stop(&mut self) {
         // Applied before anything else when the worker next runs.
         let _ = self.tell(Command::ClearTracks);
+        let _ = self.tell(Command::SetLoopback(false));
+        let _ = self.tell(Command::StopTestSound);
         let _ = self.tell(Command::SetCapture(None));
         let _ = self.tell(Command::SetPlayback(None));
         self.manager.stop();
@@ -620,6 +715,7 @@ impl Control {
         self.capture.applied = None;
         self.playback.applied = None;
         self.running = false;
+        self.sound_until = None;
         // Nothing is left to send what the worker had queued.
         self.inner.io.discard_outgoing();
         self.inner.levels.send_if_modified(|levels| {
@@ -629,6 +725,7 @@ impl Control {
         });
         self.inner.update_state(|state| {
             state.running = false;
+            state.output_test = false;
             state.input.active = None;
             state.output.active = None;
             if lost {
@@ -656,6 +753,21 @@ impl Control {
                 }
                 if wished.is_some() {
                     dir.wished = wished;
+                }
+                if dir.list != list {
+                    let names: Vec<&str> = list
+                        .devices
+                        .iter()
+                        .take(MAX_LISTED_DEVICES)
+                        .map(|device| device.name.as_str())
+                        .collect();
+                    let default = list.default.as_ref().and_then(|id| {
+                        list.devices
+                            .iter()
+                            .find(|device| device.id == *id)
+                            .map(|device| device.name.as_str())
+                    });
+                    tracing::info!(?direction, devices = ?names, ?default, "the audio devices");
                 }
                 dir.list = list;
             }
@@ -717,20 +829,39 @@ impl Control {
                 .find(|device| device.id == *id)
                 .map_or_else(|| id.0.clone(), |device| device.name.clone()),
         };
-        let (told, problem) = match direction {
+        let (told, problem, sample_rate) = match direction {
             Direction::Capture => {
                 let manager = &mut self.manager;
                 let (end, problem) =
                     open_with(&choice, name, |choice| manager.switch_capture(choice));
-                (self.tell(Command::SetCapture(end)), problem)
+                let sample_rate = end.as_ref().map(|end| end.sample_rate);
+                (self.tell(Command::SetCapture(end)), problem, sample_rate)
             }
             Direction::Playback => {
                 let manager = &mut self.manager;
                 let (end, problem) =
                     open_with(&choice, name, |choice| manager.switch_playback(choice));
-                (self.tell(Command::SetPlayback(end)), problem)
+                let sample_rate = end.as_ref().map(|end| end.sample_rate);
+                (self.tell(Command::SetPlayback(end)), problem, sample_rate)
             }
         };
+        // For whoever reads the log of a user's machine: what runs now.
+        match (self.manager.device(direction), sample_rate) {
+            (Some(device), Some(sample_rate)) => tracing::info!(
+                ?direction,
+                device = %device.name,
+                sample_rate,
+                chosen = ?wish,
+                fell_back = problem.is_some(),
+                "an audio device was opened"
+            ),
+            _ => tracing::warn!(
+                ?direction,
+                chosen = ?wish,
+                ?problem,
+                "no audio device was opened"
+            ),
+        }
         let dir = self.dir_mut(direction);
         // A device that is gone is called by the name it last had.
         let missing = missing.map(|wanted| match (&wish, &dir.wished) {
@@ -752,6 +883,11 @@ impl Control {
     /// its devices: opens it anew when it should run somewhere else.
     fn revisit(&mut self, direction: Direction) {
         self.list(direction);
+        if direction == Direction::Capture && !self.microphone {
+            // The microphone rests: its list is all there is to follow.
+            self.publish(direction);
+            return;
+        }
         let dir = self.dir(direction);
         let (choice, _) = self.wish(direction).resolve(&dir.list);
         let active = self.manager.device(direction);

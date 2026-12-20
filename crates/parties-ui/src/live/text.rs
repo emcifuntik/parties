@@ -12,7 +12,9 @@
 use core::time::Duration;
 use std::sync::{Arc, PoisonError, RwLock};
 
-use parties_core::video::{Codec, LimitKind, SourceError, StreamAudioError};
+use parties_core::video::{
+    Backend, Codec, LimitKind, ProbedEncoder, SourceError, StreamAudioError,
+};
 use parties_core::{
     ChatError, ConnectError, DisconnectReason, LeaveCause, MusicEnd, PictureError, RemovalKind,
     RequestError, ShareEnd, ShareKind as VideoKind, SoundProblem, TransferError, VideoError,
@@ -396,6 +398,17 @@ fn source_error_text(error: &SourceError) -> &'static str {
     }
 }
 
+/// What the window says of a camera preview that ended by itself: the
+/// camera did not open, or broke while it ran.
+pub fn camera_preview_failed(error: &SourceError) -> &'static str {
+    match error {
+        SourceError::Closed(_) | SourceError::DeviceLost => {
+            "The camera is not there any more. The preview has stopped."
+        }
+        _ => "The camera could not be opened. Another app may be using it.",
+    }
+}
+
 /// The sentence for something about video that was not done: a share that
 /// did not start, a stream that could not be watched.
 pub fn video_error_text(error: &VideoError) -> String {
@@ -449,6 +462,51 @@ pub const fn codec_name(codec: Codec) -> &'static str {
         Codec::Av1 => "AV1",
         Codec::H265 => "H.265",
         Codec::H264 => "H.264",
+    }
+}
+
+/// An encoder as the Video and sharing page names it: what encodes, the
+/// graphics card it runs on when that is known, and whether it is
+/// hardware: "NVENC (GeForce RTX 5090), hardware", "OpenH264, software".
+///
+/// The name of a graphics card is text of the system. The maker's name at
+/// its start is left out where the encoder says it already: NVENC is
+/// NVIDIA's, AMF is AMD's.
+pub fn encoder(backend: Backend, device: Option<&str>, hardware: bool) -> String {
+    let name = match backend {
+        Backend::MediaFoundation => "Media Foundation",
+        other => other.name(),
+    };
+    let device = device
+        .map(|device| {
+            let maker = match backend {
+                Backend::Nvenc => "NVIDIA ",
+                Backend::Amf => "AMD ",
+                _ => "",
+            };
+            device.strip_prefix(maker).unwrap_or(device).trim()
+        })
+        .filter(|device| !device.is_empty());
+    let kind = if hardware { "hardware" } else { "software" };
+    match device {
+        Some(device) => format!("{name} ({device}), {kind}"),
+        None => format!("{name}, {kind}"),
+    }
+}
+
+/// The encoder a share would get, as the engine found it on this machine.
+///
+/// The codec is named with it when the user did not choose it: with
+/// "Automatic" (`automatic`), which says what it picks ("AV1 with NVENC
+/// (GeForce RTX 5090), hardware"), and when this machine has no encoder
+/// of the codec that was chosen, where the share runs on another one
+/// ("H.264 with OpenH264, software").
+pub fn probed_encoder(automatic: bool, probed: &ProbedEncoder) -> String {
+    let encoder = encoder(probed.backend, probed.device.as_deref(), probed.hardware());
+    if automatic || probed.codec != probed.preferred {
+        format!("{} with {encoder}", codec_name(probed.codec))
+    } else {
+        encoder
     }
 }
 

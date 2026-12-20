@@ -12,9 +12,10 @@
 //! | [`VideoHost::system`] (Windows) | Windows Graphics Capture, Media Foundation cameras, test patterns | Hardware first; H.265 decoded while a hardware decoder of it can be made | Shared a real monitor and decoded it with NVDEC (2026-11-15); windows and cameras have not run. Its tests need the screen, a camera and the GPU; its H.265 probe ran in `parties-encdec`'s hardware tests |
 //!
 //! Making a host touches nothing: no device is listed, opened or asked for
-//! before a caller lists the targets or starts a share, and a codec only
+//! before a caller lists the targets or starts a share, a codec only
 //! hardware decodes ([`VideoHost::with_hardware_decode`]) is probed when a
-//! session is first in a voice room.
+//! session is first in a voice room, and the encoders are looked for when
+//! a caller first asks which there are ([`EncoderSurvey`]).
 
 use core::time::Duration;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -29,8 +30,12 @@ use parties_video::limits::{MAX_FPS, MIN_ENCODE_DIMENSION, MIN_FPS};
 use parties_video::source::synthetic::{self, SyntheticSource};
 use parties_video::source::thumbnail::{thumbnail_from_i420, thumbnail_size};
 use parties_video::stream_audio::StreamAudioProvider;
-use parties_video::{Codecs, PreviewReaderFactory, ScalerFactory, SourceError, VideoSource};
+use parties_video::{
+    Codecs, PreviewReaderFactory, ProbedEncoder, ScalerFactory, SourceError, VideoSource,
+    graphics_adapters, probe_encoder,
+};
 
+use super::camera::{Camera, cameras_of};
 use super::capability::{HardwareCodecs, adjusted};
 use super::thumbnail::{Thumbnail, ThumbnailError};
 use super::{ShareKind, ShareSource, ShareTargets, SyntheticPattern, SyntheticTarget};
@@ -72,12 +77,30 @@ impl core::fmt::Debug for OpenedSource {
 
 /// The things a platform can capture.
 ///
-/// Both calls run on the blocking pool of the engine's runtime, never on
-/// a session's task: listing windows and opening a capture may take their
-/// time.
+/// The calls run on the blocking pool of the engine's runtime or on a
+/// thread of their own, never on a session's task: listing windows and
+/// opening a capture may take their time.
 pub trait VideoSources: Send + Sync + 'static {
     /// What can be shared right now.
     fn targets(&self) -> ShareTargets;
+
+    /// The cameras, each with the modes it offers, for a page that
+    /// chooses one outside a room. No screen and no window is listed for
+    /// it. A host that says nothing more lists the cameras of
+    /// [`VideoSources::targets`] without modes, and the test patterns
+    /// that stand for a camera.
+    fn cameras(&self) -> Vec<Camera> {
+        cameras_of(&self.targets())
+    }
+
+    /// A device like the one a share of a screen hands its encoder
+    /// ([`OpenedSource::device`]), made for the look at the encoders of
+    /// the machine ([`EncoderSurvey::probe`]): the hardware encoders of
+    /// Windows make nothing without one. `None`, the default, where a
+    /// share has none. Nothing is captured with it.
+    fn encoder_device(&self) -> Option<NativeHandle> {
+        None
+    }
 
     /// Opens a source for a share. It is not started: the send pipeline
     /// does that.
@@ -334,6 +357,52 @@ impl DecodeOffer {
     }
 }
 
+/// The encoder a share of a screen gets on this machine, for each codec a
+/// user can prefer: what a settings page names before anything is shared.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EncoderSurvey {
+    /// One entry for each codec of [`EncoderSurvey::CODECS`] an encoder
+    /// could be made for, in that order. Empty on a machine that encodes
+    /// nothing.
+    pub encoders: Vec<ProbedEncoder>,
+}
+
+impl EncoderSurvey {
+    /// The codecs a share can be set to prefer, best first.
+    pub const CODECS: [Codec; 3] = [Codec::Av1, Codec::H265, Codec::H264];
+
+    /// The encoder of a share that prefers `codec`, when every member of
+    /// its room decodes everything. Its codec is another one when this
+    /// machine has no encoder of `codec`
+    /// ([`ProbedEncoder::codec`]). `None` when no encoder can be made at
+    /// all.
+    #[must_use]
+    pub fn preferring(&self, codec: Codec) -> Option<&ProbedEncoder> {
+        self.encoders
+            .iter()
+            .find(|encoder| encoder.preferred == codec)
+    }
+
+    /// Looks through `codecs`: makes an encoder for each codec a share
+    /// can prefer, as a share of a screen would on `device`
+    /// ([`VideoSources::encoder_device`]), and lets go of it at once
+    /// ([`probe_encoder`]). It touches the GPU when `codecs` has hardware
+    /// encoders, and may take a moment.
+    #[must_use]
+    pub fn probe(codecs: &Codecs, device: Option<&NativeHandle>) -> Self {
+        let adapters = graphics_adapters();
+        let encoders = Self::CODECS
+            .into_iter()
+            .filter_map(|codec| probe_encoder(codecs, codec, CodecSet::ALL, device, &adapters).ok())
+            .collect();
+        Self { encoders }
+    }
+}
+
+/// Finds the encoders of this machine ([`EncoderSurvey`]). It runs on the
+/// blocking pool of the engine's runtime, once per run.
+pub type EncoderProbe = Arc<dyn Fn() -> EncoderSurvey + Send + Sync>;
+
 /// The video an engine runs on: the sources, the codecs, what this client
 /// can decode, and the capture of a share's sound. Cloning it is cheap:
 /// the clones share all of it.
@@ -345,6 +414,8 @@ pub struct VideoHost {
     pub(crate) sources: Arc<dyn VideoSources>,
     pub(crate) stream_audio: Option<Arc<dyn StreamAudioProvider>>,
     pub(crate) preview_interval: Duration,
+    /// `None`: the encoders are looked for in `codecs`.
+    pub(crate) encoder_probe: Option<EncoderProbe>,
 }
 
 impl core::fmt::Debug for VideoHost {
@@ -370,6 +441,28 @@ impl VideoHost {
             sources: Arc::new(sources),
             stream_audio: None,
             preview_interval: TRACK_PREVIEW_INTERVAL,
+            encoder_probe: None,
+        }
+    }
+
+    /// The same host, whose encoders are found by `probe` instead of by
+    /// making one of each codec ([`EncoderSurvey::probe`]): what a test
+    /// runs without a GPU.
+    #[must_use]
+    pub fn with_encoder_probe(mut self, probe: EncoderProbe) -> Self {
+        self.encoder_probe = Some(probe);
+        self
+    }
+
+    /// Finds the encoders of this machine: with the probe the host was
+    /// given, or in its codecs.
+    pub(crate) fn survey_encoders(&self) -> EncoderSurvey {
+        match &self.encoder_probe {
+            Some(probe) => probe(),
+            None => {
+                let device = self.sources.encoder_device();
+                EncoderSurvey::probe(&self.codecs, device.as_ref())
+            }
         }
     }
 
@@ -468,13 +561,14 @@ mod system {
     //! test runs it: everything here opens the screen, a camera or the GPU.
 
     use parties_video::source::windows::camera::CameraSource;
+    use parties_video::source::windows::capture_device_handle;
     use parties_video::source::windows::enumerate;
     use parties_video::source::windows::screen::{CaptureTarget, ScreenSource};
     use parties_video::source::windows::thumbnail as gdi;
 
     use super::{
-        Codec, CodecSet, Codecs, OpenedSource, ShareSource, ShareTargets, SourceError,
-        SyntheticSources, Thumbnail, ThumbnailError, VideoHost, VideoSources,
+        Camera, Codec, CodecSet, Codecs, NativeHandle, OpenedSource, ShareSource, ShareTargets,
+        SourceError, SyntheticSources, Thumbnail, ThumbnailError, VideoHost, VideoSources,
     };
 
     /// The screens, windows and cameras of Windows: Windows Graphics
@@ -509,6 +603,49 @@ mod system {
                 // offer.
                 cameras: enumerate::cameras().unwrap_or_default(),
                 synthetic: Vec::new(),
+            }
+        }
+
+        /// The cameras of Media Foundation with the modes each reports.
+        /// Reading the modes makes the device source of each camera and
+        /// shuts it down again; no stream is started and no picture is
+        /// read. **Never run**: it needs a camera.
+        fn cameras(&self) -> Vec<Camera> {
+            let devices = match enumerate::camera_devices() {
+                Ok(devices) => devices,
+                Err(error) => {
+                    // A machine whose cameras cannot be listed has none
+                    // to offer.
+                    tracing::warn!(%error, "the cameras could not be listed");
+                    Vec::new()
+                }
+            };
+            devices
+                .into_iter()
+                .map(|device| {
+                    tracing::info!(
+                        camera = %device.name,
+                        modes = device.modes.len(),
+                        "a camera was listed"
+                    );
+                    Camera {
+                        name: device.name,
+                        source: ShareSource::Camera { id: device.id },
+                        modes: device.modes,
+                    }
+                })
+                .collect()
+        }
+
+        fn encoder_device(&self) -> Option<NativeHandle> {
+            match capture_device_handle() {
+                Ok(device) => Some(device),
+                Err(error) => {
+                    // Without a device a share of a screen does not open
+                    // either; the look says what is left.
+                    tracing::warn!(%error, "no Direct3D 11 device for the look at the encoders");
+                    None
+                }
             }
         }
 
@@ -584,6 +721,110 @@ mod tests {
     use parties_video::SourceRequest;
 
     use super::*;
+
+    /// A backend that, like the hardware encoders of Windows, makes
+    /// nothing without the device of the share.
+    struct NeedsDevice;
+
+    struct Idle(parties_encdec::EncoderInfo);
+
+    impl parties_encdec::VideoEncoder for Idle {
+        fn encode(
+            &mut self,
+            _frame: &parties_encdec::GpuFrame,
+            _force_keyframe: bool,
+        ) -> Result<Option<parties_encdec::EncodedFrame>, parties_encdec::EncodeError> {
+            Ok(None)
+        }
+
+        fn set_bitrate(&mut self, _bits_per_second: u32) {}
+
+        fn info(&self) -> parties_encdec::EncoderInfo {
+            self.0
+        }
+    }
+
+    impl parties_encdec::EncoderFactory for NeedsDevice {
+        fn backend(&self) -> parties_encdec::Backend {
+            parties_encdec::Backend::Nvenc
+        }
+
+        fn codecs(&self) -> Option<CodecSet> {
+            Some(CodecSet::ALL)
+        }
+
+        fn create(
+            &self,
+            config: &parties_encdec::EncoderConfig,
+            codec: Codec,
+        ) -> Result<Box<dyn parties_encdec::VideoEncoder>, parties_encdec::CreateError> {
+            if config.device.is_none() {
+                return Err(parties_encdec::CreateError::Unavailable {
+                    backend: self.backend(),
+                    reason: "the configuration has no device",
+                });
+            }
+            Ok(Box::new(Idle(parties_encdec::EncoderInfo {
+                backend: self.backend(),
+                codec,
+                width: config.width,
+                height: config.height,
+            })))
+        }
+    }
+
+    /// Sources whose shares hand their encoder a device, or none.
+    struct Desk {
+        device: bool,
+    }
+
+    impl VideoSources for Desk {
+        fn targets(&self) -> ShareTargets {
+            ShareTargets::default()
+        }
+
+        fn encoder_device(&self) -> Option<NativeHandle> {
+            // Any payload stands for the device: the backend only looks
+            // whether there is one.
+            self.device.then(|| NativeHandle::new(7_u8))
+        }
+
+        fn open(&self, _source: &ShareSource) -> Result<OpenedSource, SourceError> {
+            Err(SourceError::Unavailable("nothing opens here"))
+        }
+    }
+
+    #[test]
+    fn the_look_at_the_encoders_runs_on_the_device_of_a_share() {
+        let codecs = || {
+            let mut hardware = parties_encdec::Registry::new(parties_encdec::Platform::Windows);
+            hardware
+                .register_encoder(Box::new(NeedsDevice))
+                .expect("a backend of the Windows chain, once");
+            let software = parties_encdec::Registry::new(parties_encdec::Platform::Windows);
+            Codecs::new(Arc::new(hardware), Arc::new(software))
+        };
+        // With the device of a share the hardware encoder answers, for
+        // every codec a user can prefer.
+        let host = VideoHost::new(codecs(), CodecSet::EMPTY, Desk { device: true });
+        let survey = host.survey_encoders();
+        assert_eq!(survey.encoders.len(), EncoderSurvey::CODECS.len());
+        for codec in EncoderSurvey::CODECS {
+            let found = survey.preferring(codec).expect("an encoder of the codec");
+            assert_eq!(
+                (found.codec, found.backend),
+                (codec, parties_encdec::Backend::Nvenc)
+            );
+            assert!(found.hardware());
+        }
+        // Without one it refuses, as it refuses a share without one: the
+        // look does not name an encoder no share would get.
+        let host = VideoHost::new(codecs(), CodecSet::EMPTY, Desk { device: false });
+        assert!(host.survey_encoders().encoders.is_empty());
+        // A probe of the caller's takes the place of all of it.
+        let host = host.with_encoder_probe(Arc::new(EncoderSurvey::default));
+        assert_eq!(host.survey_encoders(), EncoderSurvey::default());
+    }
 
     #[test]
     fn the_default_host_offers_patterns_and_refuses_devices() {

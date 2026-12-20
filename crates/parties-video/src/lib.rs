@@ -46,6 +46,14 @@
 //! was: the one who shares, the network, lost frames or the decoder
 //! ([`freeze`], the classifier of the C++ client's diagnostics).
 //!
+//! # Before a share
+//!
+//! What can be shared is listed as plain data ([`source::targets`]): the
+//! displays, the windows, the cameras with the modes of each. Which encoder
+//! a share would get on this machine is asked with [`probe_encoder`], and
+//! the display adapters are named by [`graphics_adapters`]
+//! ([`encoder_probe`]).
+//!
 //! # Bounds
 //!
 //! Every queue has a named bound in [`limits`], with what happens when it
@@ -58,7 +66,8 @@
 //! (`source::windows`) call Direct3D, Windows Graphics Capture, Media
 //! Foundation and the window list, and the Direct3D 11 scaler and preview
 //! reader (`source::windows::scaler`, `source::windows::preview`) the
-//! shader compiler, the draw and the mapping of staging textures; each block is allowed
+//! shader compiler, the draw and the mapping of staging textures, and the
+//! list of display adapters ([`encoder_probe`]) calls DXGI; each block is allowed
 //! one at a time and
 //! carries a `SAFETY:` comment.
 
@@ -67,6 +76,7 @@
 pub mod clock;
 pub mod codecs;
 pub mod display;
+pub mod encoder_probe;
 pub mod freeze;
 pub mod keyframe;
 pub mod limits;
@@ -87,6 +97,9 @@ pub mod transport;
 
 pub use codecs::Codecs;
 pub use display::{DisplayFrame, LatestFrame, PictureQueue};
+pub use encoder_probe::{
+    GraphicsAdapter, ProbedEncoder, adapter_of, graphics_adapters, probe_encoder,
+};
 pub use freeze::{Freeze, FreezeCause, FreezeLog};
 pub use keyframe::KeyframeDecision;
 pub use preview::{GpuPreview, PreviewError, PreviewReader, PreviewReaderFactory, PreviewStats};

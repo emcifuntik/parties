@@ -29,8 +29,10 @@ use self::party::PartyView;
 pub(in crate::live) use self::video::{
     NoteBasis, codec_choice, note_basis, picker_resolution, stream_source,
 };
+use super::cameras;
 use super::limits::ROOM_PREVIEW_AVATARS;
 use super::lists;
+use super::route;
 use super::source::{PartyData, SessionSource, Sources};
 use super::text;
 use super::view::ViewState;
@@ -91,12 +93,7 @@ pub fn project(sources: &Sources, view: &ViewState, now_ms: i64) -> ShellState {
             always_ask_hardware_key: settings.account.hardware_key_only,
         },
         voice: voice_settings(sources, view),
-        video: video_settings(
-            &settings.video,
-            view.camera_preview,
-            video::encoder(sources),
-            lists::video_limits(view, sources),
-        ),
+        video: video_settings(sources, view),
         hotkeys: view.hotkeys.clone(),
         app: app_settings(&settings.app),
         storage: storage_settings(&settings.storage, sources.kept),
@@ -515,12 +512,6 @@ pub fn stored_light(light: LightId) -> stored::Light {
     stored::Light::from_name(&light.name().to_ascii_lowercase()).unwrap_or(stored::defaults::LIGHT)
 }
 
-/// What the name of a device setting shows: the device, or that the
-/// system's default is followed.
-fn device(name: Option<&String>) -> String {
-    name.cloned().unwrap_or_else(|| "System default".to_owned())
-}
-
 /// The sensitivity of the input gate in dB, as its slider holds it: the
 /// engine has it as a position on the meter, whose floor is -60 dB.
 pub fn sensitivity_db(position: f32) -> i32 {
@@ -553,7 +544,6 @@ fn no_microphone(input: &DeviceState) -> bool {
 
 fn voice_settings(sources: &Sources, view: &ViewState) -> VoiceSettings {
     let audio = &sources.audio;
-    let stored = &sources.client.settings.voice;
     // Nothing to list and nothing that opens: the field says so in place
     // of a device nobody can choose.
     let no_microphone = no_microphone(&audio.input);
@@ -578,27 +568,40 @@ fn voice_settings(sources: &Sources, view: &ViewState) -> VoiceSettings {
         },
         sensitivity_db: sensitivity_db(audio.settings.sensitivity),
         noise_suppression: audio.settings.noise_suppression,
-        // Kept by the database and not yet used by the engine.
-        echo_cancellation: stored.echo_cancellation,
-        automatic_gain: stored.automatic_gain,
+        echo_cancellation: audio.settings.echo_cancellation,
+        automatic_gain: audio.settings.automatic_gain,
         output_volume: volume_percent(audio.settings.output_volume),
+        microphone_test: audio.microphone_test,
+        output_test: audio.output_test,
     }
 }
 
-fn video_settings(
-    video: &stored::VideoSettings,
-    camera_preview: bool,
-    encoder: String,
-    limits: Option<&parties_perm::RoleLimits>,
-) -> VideoSettings {
+fn video_settings(sources: &Sources, view: &ViewState) -> VideoSettings {
+    let video = &sources.client.settings.video;
+    let limits = lists::video_limits(view, sources);
+    // The camera the page is about, once the engine has listed the
+    // cameras for it; until then the one that was chosen last.
+    let chosen = route::chosen_camera(view, &sources.client.settings);
+    let camera = match &view.cameras {
+        Some(list) if list.listed => chosen.map_or_else(
+            || VideoSettings::NO_CAMERA.to_owned(),
+            |camera| camera.name.clone(),
+        ),
+        _ => video
+            .camera_device
+            .clone()
+            .unwrap_or_else(|| VideoSettings::LOOKING_FOR_CAMERAS.to_owned()),
+    };
+    // What that camera gives for the size and the rate that were wished
+    // for: the page shows what a preview and a share run at.
+    let (resolution, rate) = cameras::fit(chosen, video);
     VideoSettings {
-        camera: device(video.camera_device.as_ref()),
-        camera_resolution: lists::camera_resolution_label(video.camera_resolution),
-        camera_frame_rate: lists::frame_rate_label(video.camera_frame_rate),
-        camera_preview,
+        camera,
+        camera_resolution: lists::camera_resolution_label(resolution),
+        camera_frame_rate: lists::frame_rate_label(rate),
+        camera_preview: view.camera_preview,
         codec: video::codec_choice(video.codec),
-        // The encoder of a share that runs; none is looked for before.
-        encoder,
+        encoder: video::encoder(sources),
         share_resolution: lists::share_scale_label(video.share_scale).to_owned(),
         share_frame_rate: lists::frame_rate_label(video.share_frame_rate),
         share_bitrate_mbps: mbps(video.share_bitrate_kbps),
@@ -664,8 +667,6 @@ fn app_settings(app: &stored::AppSettings) -> AppSettings {
         sound_volume: i32::from(app.notification_volume),
         do_not_disturb: app.do_not_disturb,
         version: version.to_owned(),
-        // The one language there is until the interface is translated.
-        language: lists::LANGUAGE.to_owned(),
         build: format!("Parties {version}"),
     }
 }

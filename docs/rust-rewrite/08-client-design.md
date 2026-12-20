@@ -146,8 +146,9 @@ somebody looks. What the documents left open and the crate settles:
   mute and server deafen are read from the member's own record and close
   the same two paths, whatever the user set.
 - **The devices are open only in a voice room**, as in 1.x, or while the
-  settings page asks for the input meter. Outside of that the audio worker
-  has no thread and no device is open.
+  settings page asks for the input meter or one of its two tests (section
+  4). Outside of that the audio worker has no thread and no device is
+  open.
 - **Who is speaking** comes from the level byte of the audio datagrams: of
   those that arrive for a member, and of those that leave for the user. A
   row turns on with the first audible packet, off 250 ms after the last
@@ -160,8 +161,11 @@ somebody looks. What the documents left open and the crate settles:
 - **The audio settings** start from the row of the client database
   ([section 3](#3-persistence-and-secrets)) and are written back to it:
   devices by name, the input mode, the sensitivity as the level at which
-  the gate opens, noise suppression and the output volume. The input
-  volume, the volumes of members and local mutes have no row yet.
+  the gate opens, noise suppression, echo cancellation, automatic gain and
+  the output volume. The row is the engine's to write: a caller sets all
+  of it through the engine's audio, and what is written into the row past
+  the engine is read at the next start. The input volume, the volumes of
+  members and local mutes have no row yet.
 - **A chat is a window, and only of the chats that are open.** At most
   eight chats are open in a session (the one used longest ago closes), and
   a window holds at most 400 messages. New messages grow it at its newest
@@ -621,6 +625,32 @@ lock screen; it is isolated in the host so it can be disabled for regions
 where CallKit is not permitted.
 
 Target: mouth-to-ear delay of at most 150 ms on a good connection.
+
+**The two tests of the settings page** (2026-12-20) run in the engine, on
+the devices and through the chains a call uses.
+
+- *The microphone test.* While it is on, every packet the capture chain
+  makes is also decoded into a mix of its own in the playback chain, which
+  is the voice mix's kind and has the output volume: the user hears their
+  microphone as a room would, after noise suppression, the gate, the
+  gains and the codec, late by the jitter buffer of a voice. Nothing is
+  taken from the outgoing side: a room the user is in hears them as
+  before, so the test
+  runs across joining and leaving a room and needs no rule for a call.
+  It opens the gate of push to talk for itself, not for the room. The
+  test holds the devices open like the input meter does. What it plays is
+  part of the far-end reference of echo cancellation, like everything the
+  client plays, and it is heard while deafened: it is the user's own.
+- *The test sound.* Two notes, 0.9 s, computed, at the output volume. It
+  opens the output device alone, never the microphone, and lets go of it
+  a quarter of a second after the sound. A request while it plays starts
+  it again; a client whose output does not open gives the request up
+  instead of keeping it for later. The audio state says while it plays.
+- *What is logged.* Every device that is opened is logged at INFO with its
+  name, its rate and whether it is the one that was chosen, and so are the
+  lists of devices when they change, the test that is turned on or off and
+  the sound that is played: a report from a real machine can be read
+  against the log.
 
 Echo cancellation and automatic gain are built (2026-11-16) and are off
 unless the user turns them on. They were tested on computed signals only:
@@ -1450,6 +1480,64 @@ channels, bitrate, frame) and that it is no longer shared, with the
 reason. The capture of Windows ran with a share's sound (section 5.1);
 with music it ran on the synthetic capture of the tests only.
 
+### 5.8 Cameras and encoders outside a room
+
+Two things a settings page needs before anything is shared (2026-12-20).
+
+**The cameras.** `VideoControl::cameras` lists the cameras with the modes
+each offers (size, frame rate, pixel format; at most 512 a camera), on the
+blocking pool, and lists no screen and no window. On Windows it reads the
+native media types of each device through Media Foundation, which starts
+no capture; a camera whose types cannot be read is listed without modes
+and is then taken to offer everything. `Camera::offers` says whether a
+camera reaches a height at a rate, which is what a page builds its lists
+of sizes and rates from. A host without capture devices lists its test
+pattern, with the one mode it has.
+
+**The preview.** `VideoControl::start_camera_preview` opens one camera
+outside a room, through the host, as a share would, on a thread of its
+own, and puts what it captures where a renderer reads it
+(`camera_preview_frames`, a picture slot like the one of a share's own
+preview). No encoder runs and nothing is sent. The camera is asked for
+the box a share of the same height asks for, so a preview runs in the
+mode a share runs in. There is one preview at a time: a second start
+takes the place of the first, and waits until the first has let go of its
+camera, since both may be the same device. The state says where it
+stands (`Off`, `Starting`, `Running`, `Failed` with the reason); `Off` is
+said only after the source is stopped and dropped, so it means that the
+camera is released. A camera that is shared into a room is taken from the
+preview first: `VideoControl::share` of a camera waits for that. A
+dropped engine ends its preview. Opening, the first picture with its
+size, and the release are logged at INFO.
+
+**The encoders.** `VideoControl::encoders` says which encoder a share
+gets on this machine for each codec a user can prefer (AV1, H.265,
+H.264). The first call starts the look on the blocking pool and returns
+at once; it happens once per run. For each codec an encoder is made as a
+share of a screen makes its first one (1280 x 720, 30 fps, the default
+bitrate, hardware first) and dropped at once, so the answer is the
+selection a share runs, not a list of what is installed. The hardware
+encoders of Windows take textures and refuse a configuration without the
+Direct3D 11 device those live on, so the look makes a device like the one
+a capture of a screen makes for itself (`VideoSources::encoder_device`)
+and hands it to the encoders; nothing is captured with it. A share of a
+camera has no such device today: its pictures are in memory, and it is
+encoded by software whatever the look says of a screen. A codec no backend makes on
+this machine answers with the codec and the backend a share falls back
+to. The name of the graphics card comes from the adapters the system
+lists: the NVIDIA one for NVENC, the AMD one for AMF, and for Media
+Foundation the hardware adapter when there is exactly one. Each answer is
+logged at INFO. A video host can be given another probe, which is how the
+tests name encoders without a graphics card.
+
+The look ran once on the development machine (2026-12-20), with nothing
+shared: NVENC on a GeForce RTX 5090 for AV1, H.265 and H.264, in 0.1 s for
+the three. Without the device it had answered OpenH264 for each, which is
+how the need for the device was found. Not run on real hardware yet: the
+listing of a real camera's modes and a preview of a real camera. The
+tests use cameras with scripted modes that open as test patterns, and
+encoders and probes of their own.
+
 ## 6. User interface
 
 ### 6.1 Toolkit: lurq
@@ -1627,8 +1715,8 @@ preview, and the notification settings of a party. The QR button next to
 the link of a new join code shows the link as a QR code for a phone to
 scan; the window makes the code from the link itself (`qrcode`, drawn as
 rectangles, dark on white whatever the light). A field that shows one of several choices (in Settings:
-the devices, the camera and its format, the format of a share, the sound,
-the language; in a party: who can join, the default room, the bitrate and
+the devices, the camera and its format, the format of a share, the
+sound; in a party: who can join, the default room, the bitrate and
 the limit of a room, the defaults of join codes, the role and the lifetime
 of a new code; and the lists of the small dialogs and of "Share your
 screen") opens its list under itself: one layer of the shell draws
@@ -1819,9 +1907,13 @@ has four parts, three of them pure:
   notice. Writes to the client database and what is set of the engine's
   audio run in the order they were asked for.
 - **Audio.** The Voice and audio page shows the engine's audio. The input
-  mode, the sensitivity, the noise suppression, the output volume and the
-  two devices are set of the engine, which keeps them between runs: the
-  window does not write them a second time. How loud a member is, and
+  mode, the sensitivity, noise suppression, echo cancellation, automatic
+  gain, the output volume and the two devices are set of the engine, which
+  keeps them between runs: the window does not write them a second time.
+  The lists of devices offer what the engine lists, read again each time
+  a list opens; a choice is the engine's device at once, in a call too,
+  and a chosen device that is gone is said in a notice when the engine
+  has fallen back to the default. How loud a member is, and
   whether they are muted for the user alone, is set of the engine as well
   and lasts as long as the session: nothing keeps it between runs yet. What the
   window set is shown at once; while the effect that tells the engine is
@@ -1830,6 +1922,12 @@ has four parts, three of them pure:
   effect takes the engine's word for everything again. The engine listens
   to the microphone for the input meter only while the page with the meter
   is in view.
+- **The two tests.** "Test microphone" turns the engine's microphone test
+  on (section 4) and reads "Stop test" while it is on; the test ends with
+  a second press and when the Voice and audio page leaves the view. "Test
+  output" plays the engine's test sound once and reads "Playing" while the
+  engine says that it plays. Neither is offered a reason to stop for a
+  call: the test takes nothing from what a room hears.
 - **The level.** The level of the microphone comes up to twenty times a
   second. It does not take a turn and nothing is projected for it: the
   task that follows the engine's levels writes the one number into the one
@@ -2234,11 +2332,41 @@ has four parts, three of them pure:
   the page does. Until the engine has answered it says that it is
   looking; a machine without a camera is told so there ("No camera found
   on this PC") and is offered no start. "Start camera" shares the camera
-  and writes its name to that row. It has no preview: the engine has
-  pictures of a camera only once it is shared. A screen and a camera
+  and writes its name to that row. It has no preview; the Video and
+  sharing page has one. A screen and a camera
   run at once (section 2: one screen and one camera per session). The
   engine lists everything that can be shared in one call, so the menu
   asks for all of it and keeps the cameras.
+- **The camera of the Video and sharing page.** The page lists the
+  cameras through the engine (section 5.8) when it comes into view and
+  again when its list of cameras opens, so a camera that was plugged in
+  shows up without a restart; it forgets them when it leaves the view.
+  It is about the camera the client database names, while that one is
+  there, else the first: "No camera" without one. Its two lists offer the
+  sizes and the frame rates the chosen camera reaches, and the page shows
+  what the camera gives for the size and rate that were wished for (the
+  wish itself, the highest size below it, else the lowest there is; the
+  same for the rate at that size). The database keeps the wish as it was
+  made, so it counts again with a camera that reaches it. "Start preview"
+  opens the camera in the engine in what the page shows; the box says
+  "Starting the camera" until the first picture, then draws the camera
+  with "Stop preview" over its lower edge. The preview follows a choice
+  in any of the three lists, ends with the button and when the page
+  leaves the view, and is refused with a notice while the user's camera
+  is on in a room. The engine's word on the preview is what the page
+  shows: a camera that does not open ("The camera could not be opened.
+  Another app may be using it.") or is pulled out is said once, and a
+  preview the engine ended for a share is shown as off.
+- **The encoder of the Video and sharing page.** The window asks the
+  engine for the encoders of the machine once, when it starts (section
+  5.6), and the page reads "Checking this PC" until the answer is there.
+  Then it names the encoder a share of a screen with the chosen codec
+  gets: "NVENC (GeForce RTX 5090), hardware". "Automatic" names the codec it picks
+  with it ("AV1 with NVENC (GeForce RTX 5090), hardware"), and a codec
+  this machine has no encoder for names what a share runs on instead
+  ("H.264 with OpenH264, software"). The maker's name at the start of a
+  card's name is left out where the encoder says it. While a share runs,
+  the page names the encoder of that share.
 - **A share that goes out lower than it was set says so** to the one who
   shares, in one line on the tile of the share and, whole, in its
   diagnostics card. The server refused frames of the share for a limit
@@ -2357,11 +2485,9 @@ has four parts, three of them pure:
   every membership unless the phrase is kept; it ends the sessions and
   removes the key. The parties stay in the list.
 - **No source yet.** What the window shows that nothing can give yet
-  (pictures on the graphics card, a preview of a camera before it is
-  shared, the still of a stream in a room the user is not in, the
-  microphone and output
-  tests, reactions beyond the two the model
-  draws, the pictures of images beyond the bounds) is listed in one table
+  (pictures on the graphics card, the still of a stream in a room the
+  user is not in, reactions beyond the two the model draws, the pictures
+  of images beyond the bounds) is listed in one table
   in the documentation of the
   module, with the neutral value it shows. A list with no source does not
   open.

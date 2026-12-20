@@ -7,6 +7,12 @@
 //! ([`filter_windows`](crate::source::targets::filter_windows)); this
 //! module only reads what the system reports. The small pictures of
 //! what it lists are taken by [`super::thumbnail`].
+//!
+//! The modes of a camera ([`camera_modes`], [`camera_devices`]) are
+//! **written and compiled, never run**: reading them takes the camera for
+//! the time of the call (its device source is made, asked for its media
+//! types and shut down; no stream is started and no sample is read), and
+//! that needs a camera.
 
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
@@ -30,13 +36,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, GUID, PWSTR};
 
-use super::camera::ensure_media_foundation;
+use super::camera::{OpenedCamera, ensure_media_foundation, open_camera, shut_down};
 use super::platform_error;
 use crate::limits::MAX_SHARE_TARGETS;
 use crate::source::SourceError;
+use crate::source::camera_format::CameraMode;
 use crate::source::targets::{
-    CameraTarget, ScreenInfo, ScreenTarget, WindowInfo, WindowTarget, arrange_screens,
-    filter_windows,
+    CameraDevice, CameraTarget, ScreenInfo, ScreenTarget, WindowInfo, WindowTarget,
+    arrange_screens, filter_windows,
 };
 
 /// `MONITORINFOF_PRIMARY`.
@@ -250,4 +257,59 @@ pub fn cameras() -> Result<Vec<CameraTarget>, SourceError> {
         CoTaskMemFree(Some(devices.cast()));
     }
     Ok(list)
+}
+
+/// The modes the camera `id` ([`CameraTarget::id`], its symbolic link)
+/// offers, in the order of the device: at most
+/// [`MAX_CAMERA_MODES`](crate::limits::MAX_CAMERA_MODES).
+///
+/// The device source of the camera is made, the media types of its first
+/// stream are read, and the source is shut down again, which releases the
+/// camera: no stream is started and no sample is read. A camera another
+/// program holds exclusively answers with an error. The call waits for the
+/// driver, so it belongs off any thread that must not wait.
+///
+/// Written and compiled, never run: it needs a camera.
+///
+/// # Errors
+///
+/// [`SourceError::Platform`] when the device cannot be made or does not
+/// list its media types.
+pub fn camera_modes(id: &str) -> Result<Vec<CameraMode>, SourceError> {
+    let OpenedCamera { source, modes, .. } = open_camera(id)?;
+    shut_down(&source);
+    Ok(modes)
+}
+
+/// The video capture devices with the modes of each ([`cameras`], then
+/// [`camera_modes`] one camera at a time). A camera whose modes cannot be
+/// read is listed without any.
+///
+/// Written and compiled, never run: it needs a camera.
+///
+/// # Errors
+///
+/// [`SourceError::Platform`] when Media Foundation cannot list the devices.
+pub fn camera_devices() -> Result<Vec<CameraDevice>, SourceError> {
+    let devices = cameras()?
+        .into_iter()
+        .map(|target| {
+            let modes = match camera_modes(&target.id) {
+                Ok(modes) => modes,
+                Err(error) => {
+                    tracing::debug!(
+                        camera = %target.name,
+                        %error,
+                        "the modes of a camera could not be read"
+                    );
+                    Vec::new()
+                }
+            };
+            CameraDevice {
+                modes,
+                ..CameraDevice::from(target)
+            }
+        })
+        .collect();
+    Ok(devices)
 }

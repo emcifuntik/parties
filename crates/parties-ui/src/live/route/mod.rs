@@ -13,6 +13,7 @@
 
 mod admin;
 mod chat;
+mod devices;
 mod lookup;
 mod picks;
 mod settle;
@@ -25,6 +26,9 @@ use parties_store::settings as stored;
 
 pub use self::chat::{
     chat_changed, chat_upkeep, in_view, kept_mentions, wanted_chat, wanted_previews, written,
+};
+pub use self::devices::{
+    camera_preview_changed, chosen_camera, devices_upkeep, follow_preview, video_page_in_view,
 };
 pub use self::lookup::{join_upkeep, parties_watched, wanted_lookup, watch_effect};
 pub use self::settle::{sessions_changed, settle};
@@ -146,6 +150,7 @@ pub fn write_through(sources: &mut Sources, effects: &[Effect]) {
             // the engine takes it without waiting and says so a moment
             // later.
             Effect::SetAudio(settings) => sources.audio.settings = *settings,
+            Effect::SetMicrophoneTest(on) => sources.audio.microphone_test = *on,
             Effect::SetDevice { input, device } => {
                 let state = if *input {
                     &mut sources.audio.input
@@ -1646,11 +1651,12 @@ pub fn route(
                 view.open_list = Some(field);
             }
             // The devices are read again for the next time: one that was
-            // plugged in since shows up.
-            if matches!(field, ListField::InputDevice | ListField::OutputDevice) {
-                vec![Effect::RefreshDevices]
-            } else {
-                Vec::new()
+            // plugged in since shows up. So are the cameras, and their
+            // list follows while it is open.
+            match field {
+                ListField::InputDevice | ListField::OutputDevice => vec![Effect::RefreshDevices],
+                ListField::Camera => devices::camera_list_opened(view),
+                _ => Vec::new(),
             }
         }
         Command::ChooseListOption(index) => lists::choose(view, sources, index),
@@ -1783,16 +1789,17 @@ pub fn route(
         Command::SetNoiseSuppression(on) => set_audio(sources, |audio| {
             audio.noise_suppression = on;
         }),
-        Command::SetEchoCancellation(on) => save(sources, |settings| {
-            settings.voice.echo_cancellation = on;
+        Command::SetEchoCancellation(on) => set_audio(sources, |audio| {
+            audio.echo_cancellation = on;
         }),
-        Command::SetAutomaticGain(on) => save(sources, |settings| {
-            settings.voice.automatic_gain = on;
+        Command::SetAutomaticGain(on) => set_audio(sources, |audio| {
+            audio.automatic_gain = on;
         }),
-        Command::SetCameraPreview(on) => {
-            view.camera_preview = on;
-            Vec::new()
-        }
+        Command::SetCameraPreview(on) => devices::set_camera_preview(view, sources, on, now_ms),
+        Command::TestMicrophone => devices::test_microphone(view, sources),
+        // Nothing to play it on, nothing to say: the notice that the
+        // speakers cannot be used is there already.
+        Command::TestOutput => vec![Effect::PlayTestSound],
         Command::SetPreferredCodec(codec) => save(sources, |settings| {
             settings.video.codec = match codec {
                 CodecChoice::Automatic => stored::CodecChoice::Automatic,
@@ -1973,9 +1980,6 @@ pub fn route(
         //
         // A member's record does not carry their key.
         Command::CopyMemberFingerprint
-        // Audio devices.
-        | Command::TestMicrophone
-        | Command::TestOutput
         // File dialogs and the file manager belong to the shell.
         | Command::ChooseKeyFile
         | Command::SaveRecoveryPhrase
@@ -1987,6 +1991,8 @@ pub fn route(
 
 #[cfg(test)]
 mod chat_tests;
+#[cfg(test)]
+mod devices_tests;
 #[cfg(test)]
 mod kept_tests;
 #[cfg(test)]

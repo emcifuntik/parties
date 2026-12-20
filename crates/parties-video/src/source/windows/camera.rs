@@ -26,7 +26,7 @@ use std::time::Duration;
 
 use parties_encdec::{GpuFrame, I420Frame};
 use windows::Win32::Media::MediaFoundation::{
-    IMFAttributes, IMFMediaSource, IMFMediaType, IMFSourceReader,
+    IMFAttributes, IMFMediaSource, IMFMediaType, IMFMediaTypeHandler, IMFSourceReader,
     MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID,
     MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK, MF_MT_DEFAULT_STRIDE,
     MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE,
@@ -41,6 +41,7 @@ use windows::core::{GUID, HSTRING};
 
 use super::{ensure_com, platform_error};
 use crate::clock::now_us;
+use crate::limits::MAX_CAMERA_MODES;
 use crate::source::camera_format::{CameraMode, CameraPixelFormat, choose_camera_mode, fit_box};
 use crate::source::{CapturedFrame, SourceError, SourceKind, SourceRequest, VideoSource};
 
@@ -101,6 +102,125 @@ fn mode_of(media_type: &IMFMediaType) -> Option<CameraMode> {
     })
 }
 
+/// The device source of a camera and the modes of its first stream, before
+/// a mode is chosen and before anything is read: what a capture and the
+/// listing of a camera's modes
+/// ([`camera_modes`](super::enumerate::camera_modes)) both start from.
+pub(crate) struct OpenedCamera {
+    /// The device source. Whoever holds it shuts it down ([`shut_down`]):
+    /// that is what releases the camera.
+    pub(crate) source: IMFMediaSource,
+    /// The handler of the media types of its first stream.
+    pub(crate) handler: IMFMediaTypeHandler,
+    /// The media types that describe a mode, in the order of the device:
+    /// at most [`MAX_CAMERA_MODES`].
+    pub(crate) types: Vec<IMFMediaType>,
+    /// The mode of each of `types`, at the same place.
+    pub(crate) modes: Vec<CameraMode>,
+}
+
+/// Shuts a device source down, which releases its camera.
+pub(crate) fn shut_down(source: &IMFMediaSource) {
+    // SAFETY: a live source; shutting it down releases the camera, and a
+    // second shutdown only returns an error.
+    #[allow(unsafe_code)]
+    let _ = unsafe { source.Shutdown() };
+}
+
+/// Makes the device source of the camera `id` (its symbolic link) and
+/// reads the modes of its first stream. No mode is set, no reader is made
+/// and no sample is read. A source whose modes cannot be read is shut down
+/// again before the error is returned.
+///
+/// # Errors
+///
+/// [`SourceError::Platform`] with the call that failed.
+pub(crate) fn open_camera(id: &str) -> Result<OpenedCamera, SourceError> {
+    ensure_com();
+    ensure_media_foundation()?;
+    let mut attributes = None;
+    // SAFETY: `attributes` is valid to write the new store to.
+    #[allow(unsafe_code)]
+    unsafe { MFCreateAttributes(&mut attributes, 2) }
+        .map_err(|error| platform_error("MFCreateAttributes", &error))?;
+    let attributes = attributes.ok_or(SourceError::Unavailable("no attribute store"))?;
+    let link = HSTRING::from(id);
+    // SAFETY: valid keys and values; the store copies them.
+    #[allow(unsafe_code)]
+    unsafe {
+        attributes.SetGUID(
+            &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
+            &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID,
+        )
+    }
+    .map_err(|error| platform_error("IMFAttributes::SetGUID", &error))?;
+    // SAFETY: as above; `link` outlives the call.
+    #[allow(unsafe_code)]
+    unsafe {
+        attributes.SetString(
+            &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
+            &link,
+        )
+    }
+    .map_err(|error| platform_error("IMFAttributes::SetString", &error))?;
+    // SAFETY: a complete attribute store for a video capture device.
+    #[allow(unsafe_code)]
+    let source = unsafe { MFCreateDeviceSource(&attributes) }
+        .map_err(|error| platform_error("MFCreateDeviceSource", &error))?;
+    match device_modes(&source) {
+        Ok((handler, types, modes)) => Ok(OpenedCamera {
+            source,
+            handler,
+            types,
+            modes,
+        }),
+        Err(error) => {
+            shut_down(&source);
+            Err(error)
+        }
+    }
+}
+
+/// The media types of the first stream of a device source that describe a
+/// mode, with the mode of each, and the handler they came from.
+fn device_modes(
+    source: &IMFMediaSource,
+) -> Result<(IMFMediaTypeHandler, Vec<IMFMediaType>, Vec<CameraMode>), SourceError> {
+    let handler = (|| -> windows::core::Result<_> {
+        // SAFETY: `source` is a live media source; the calls only read
+        // its descriptors, and the outputs are valid to write to.
+        #[allow(unsafe_code)]
+        unsafe {
+            let descriptor = source.CreatePresentationDescriptor()?;
+            let mut selected = windows::core::BOOL::default();
+            let mut stream = None;
+            descriptor.GetStreamDescriptorByIndex(0, &mut selected, &mut stream)?;
+            stream
+                .ok_or_else(windows::core::Error::empty)?
+                .GetMediaTypeHandler()
+        }
+    })()
+    .map_err(|error| platform_error("GetMediaTypeHandler", &error))?;
+    // SAFETY: as above.
+    #[allow(unsafe_code)]
+    let count = unsafe { handler.GetMediaTypeCount() }
+        .map_err(|error| platform_error("GetMediaTypeCount", &error))?;
+    let mut types = Vec::new();
+    let mut modes = Vec::new();
+    for index in 0..count.min(MAX_CAMERA_MODES as u32) {
+        // SAFETY: `index` is below the count the handler reported.
+        #[allow(unsafe_code)]
+        let Ok(media_type) = (unsafe { handler.GetMediaTypeByIndex(index) }) else {
+            continue;
+        };
+        if let Some(mode) = mode_of(&media_type) {
+            types.push(media_type);
+            modes.push(mode);
+        }
+    }
+    Ok((handler, types, modes))
+}
+
 /// What the reader delivers now.
 #[derive(Clone, Copy, Debug)]
 struct Output {
@@ -148,70 +268,13 @@ impl CameraSource {
     }
 
     fn open(&mut self, request: &SourceRequest) -> Result<(), SourceError> {
-        ensure_media_foundation()?;
-        let mut attributes = None;
-        // SAFETY: `attributes` is valid to write the new store to.
-        #[allow(unsafe_code)]
-        unsafe { MFCreateAttributes(&mut attributes, 2) }
-            .map_err(|error| platform_error("MFCreateAttributes", &error))?;
-        let attributes = attributes.ok_or(SourceError::Unavailable("no attribute store"))?;
-        let link = HSTRING::from(self.id.as_str());
-        // SAFETY: valid keys and values; the store copies them.
-        #[allow(unsafe_code)]
-        unsafe {
-            attributes.SetGUID(
-                &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
-                &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID,
-            )
-        }
-        .map_err(|error| platform_error("IMFAttributes::SetGUID", &error))?;
-        // SAFETY: as above; `link` outlives the call.
-        #[allow(unsafe_code)]
-        unsafe {
-            attributes.SetString(
-                &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
-                &link,
-            )
-        }
-        .map_err(|error| platform_error("IMFAttributes::SetString", &error))?;
-        // SAFETY: a complete attribute store for a video capture device.
-        #[allow(unsafe_code)]
-        let source = unsafe { MFCreateDeviceSource(&attributes) }
-            .map_err(|error| platform_error("MFCreateDeviceSource", &error))?;
-
         // The device's modes, and the one to open.
-        let handler = (|| -> windows::core::Result<_> {
-            // SAFETY: `source` is a live media source; the calls only read
-            // its descriptors, and the outputs are valid to write to.
-            #[allow(unsafe_code)]
-            unsafe {
-                let descriptor = source.CreatePresentationDescriptor()?;
-                let mut selected = windows::core::BOOL::default();
-                let mut stream = None;
-                descriptor.GetStreamDescriptorByIndex(0, &mut selected, &mut stream)?;
-                stream
-                    .ok_or_else(windows::core::Error::empty)?
-                    .GetMediaTypeHandler()
-            }
-        })()
-        .map_err(|error| platform_error("GetMediaTypeHandler", &error))?;
-        // SAFETY: as above.
-        #[allow(unsafe_code)]
-        let count = unsafe { handler.GetMediaTypeCount() }
-            .map_err(|error| platform_error("GetMediaTypeCount", &error))?;
-        let mut types = Vec::new();
-        let mut modes = Vec::new();
-        for index in 0..count.min(512) {
-            // SAFETY: `index` is below the count the handler reported.
-            #[allow(unsafe_code)]
-            let Ok(media_type) = (unsafe { handler.GetMediaTypeByIndex(index) }) else {
-                continue;
-            };
-            if let Some(mode) = mode_of(&media_type) {
-                types.push(media_type);
-                modes.push(mode);
-            }
-        }
+        let OpenedCamera {
+            source,
+            handler,
+            types,
+            modes,
+        } = open_camera(&self.id)?;
         let (box_w, box_h) = request.max_size.unwrap_or(DEFAULT_CAMERA_BOX);
         let chosen = choose_camera_mode(&modes, box_w, box_h, request.fps)
             .ok_or(SourceError::Unavailable("the camera offers no usable mode"))?;
@@ -421,9 +484,7 @@ impl VideoSource for CameraSource {
     fn stop(&mut self) {
         self.reader = None;
         if let Some(source) = self.source.take() {
-            // SAFETY: a live source; shutting it down releases the camera.
-            #[allow(unsafe_code)]
-            let _ = unsafe { source.Shutdown() };
+            shut_down(&source);
         }
     }
 }

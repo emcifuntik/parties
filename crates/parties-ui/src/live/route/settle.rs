@@ -4,7 +4,8 @@
 use core::time::Duration;
 
 use parties_core::{
-    ConnectionState, DisconnectReason, KeyChange, NamedKey, RequestError, VideoError,
+    CameraPreviewState, ConnectionState, DisconnectReason, KeyChange, NamedKey, RequestError,
+    VideoError,
 };
 use parties_identity::{JoinLink, KeyHash};
 use parties_perm::Permissions;
@@ -18,7 +19,7 @@ use super::super::project::role_color;
 use super::super::source::{PartyData, SessionSource, Sources};
 use super::super::text;
 use super::super::view::{JoinLine, PartyPages, ViewState};
-use super::{ask, chat, lookup, show_party, stream_on_show, video};
+use super::{ask, chat, devices, lookup, show_party, stream_on_show, video};
 use crate::model::{
     AdminChannel, ChannelId, CheckedPhrase, HardwareKeyName, JoinDialog, JoinHolds, JoinServer,
     KeyDialog, KeyFault, KeyKind, KeyProblem, NewJoinCode, Onboarding, PartyId, Prompt, Role,
@@ -713,6 +714,15 @@ pub fn settle(
         }
         Outcome::ShareTargets(targets) => {
             video::listed(view, sources, targets);
+            Vec::new()
+        }
+        Outcome::Cameras(cameras) => devices::cameras_listed(view, sources, cameras, now_ms),
+        Outcome::CameraPreviewRefused(error) => {
+            view.camera_preview = false;
+            // A preview that failed is said where the engine says so.
+            if !matches!(sources.camera_preview, CameraPreviewState::Failed(_)) {
+                view.failed(text::camera_preview_failed(&error), now_ms);
+            }
             Vec::new()
         }
         Outcome::VideoRefused { doing, error } => {

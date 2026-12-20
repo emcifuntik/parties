@@ -348,6 +348,8 @@ pub fn sources(parties: Vec<(u64, &str, Option<PartyData>)>) -> Sources {
         reach: BTreeMap::new(),
         kept: None,
         diagnostics: Arc::default(),
+        camera_preview: parties_core::CameraPreviewState::Off,
+        encoders: None,
     }
 }
 

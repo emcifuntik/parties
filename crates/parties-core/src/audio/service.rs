@@ -136,6 +136,11 @@ pub(super) struct Wanted {
     pub output: Wish,
     pub talking: bool,
     pub monitoring: bool,
+    /// The microphone test: the user hears their own microphone.
+    pub testing: bool,
+    /// How many test sounds were asked for since the engine was made. The
+    /// audio thread plays one when it has played fewer.
+    pub test_sounds: u64,
     pub route: Option<Route>,
     /// At most [`MAX_USER_AUDIO_ENTRIES`].
     pub users: BTreeMap<(SessionId, u64), UserAudio>,
@@ -374,6 +379,8 @@ impl AudioService {
             running: false,
             talking: false,
             monitoring: false,
+            microphone_test: false,
+            output_test: false,
             users: Arc::default(),
             streams: Arc::default(),
             music: Arc::default(),
@@ -532,28 +539,6 @@ impl AudioService {
         )
     }
 
-    /// Follows the two switches the window writes into the client
-    /// database itself: echo cancellation and automatic gain as the row
-    /// holds them now. Called with the store held, when a caller of
-    /// [`Engine::with_store`](crate::Engine::with_store) changed either.
-    pub(crate) fn follow_store(&self, echo_cancellation: bool, automatic_gain: bool) {
-        let differs = {
-            let wanted = lock(&self.inner.wanted);
-            wanted.settings.echo_cancellation != echo_cancellation
-                || wanted.settings.automatic_gain != automatic_gain
-        };
-        // What the row says is mostly what the engine wrote there.
-        if differs {
-            self.change(
-                |wanted| {
-                    wanted.settings.echo_cancellation = echo_cancellation;
-                    wanted.settings.automatic_gain = automatic_gain;
-                },
-                |wanted, state| state.settings = wanted.settings,
-            );
-        }
-    }
-
     /// Sets the device of a direction. Returns whether the wish changed.
     pub(crate) fn set_device(&self, direction: Direction, wish: Wish) -> bool {
         self.change(
@@ -593,6 +578,27 @@ impl AudioService {
         self.change(
             |wanted| wanted.monitoring = monitoring,
             |wanted, state| state.monitoring = wanted.monitoring,
+        );
+    }
+
+    pub(crate) fn set_microphone_test(&self, testing: bool) {
+        let changed = self.change(
+            |wanted| {
+                let changed = wanted.testing != testing;
+                wanted.testing = testing;
+                changed
+            },
+            |wanted, state| state.microphone_test = wanted.testing,
+        );
+        if changed {
+            tracing::info!(on = testing, "the microphone test was turned on or off");
+        }
+    }
+
+    pub(crate) fn play_test_sound(&self) {
+        self.change(
+            |wanted| wanted.test_sounds = wanted.test_sounds.wrapping_add(1),
+            |_, _| {},
         );
     }
 
@@ -991,7 +997,7 @@ mod tests {
     }
 
     #[test]
-    fn the_two_switches_of_the_row_are_followed() {
+    fn echo_cancellation_and_automatic_gain_are_settings_like_the_others() {
         let service = AudioService::new(
             &VoiceSettings::default(),
             Box::new(super::super::AudioHost::silent),
@@ -1003,13 +1009,17 @@ mod tests {
         let before = state.borrow_and_update().settings;
         assert!(!before.echo_cancellation && !before.automatic_gain);
 
-        // The row as the engine has it: nothing changes, and nobody is
-        // told.
-        service.follow_store(false, false);
+        // The settings as the engine has them: nothing changes, and
+        // nobody is told.
+        assert!(!service.set_settings(before));
         assert!(!state.has_changed().expect("the service lives"));
 
-        // The window turned both on.
-        service.follow_store(true, true);
+        // Both are turned on.
+        assert!(service.set_settings(AudioSettings {
+            echo_cancellation: true,
+            automatic_gain: true,
+            ..before
+        }));
         assert!(state.has_changed().expect("the service lives"));
         let after = state.borrow_and_update().settings;
         assert!(after.echo_cancellation && after.automatic_gain);
@@ -1026,7 +1036,10 @@ mod tests {
         let (saved, _, _) = service.saved();
         assert!(saved.echo_cancellation && saved.automatic_gain);
         // And one of them off again.
-        service.follow_store(true, false);
+        assert!(service.set_settings(AudioSettings {
+            automatic_gain: false,
+            ..after
+        }));
         let last = state.borrow_and_update().settings;
         assert!(last.echo_cancellation && !last.automatic_gain);
     }

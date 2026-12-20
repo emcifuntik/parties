@@ -13,13 +13,13 @@ use core::time::Duration;
 use parties_audio::device::virtual_device::VirtualBackend;
 use parties_audio::device::{DeviceList, Direction, StreamStatus};
 use parties_core::audio::MAX_VOLUME;
-use parties_core::limits::LEVEL_INTERVAL;
+use parties_core::limits::{LEVEL_INTERVAL, TEST_SOUND, TEST_SOUND_TAIL};
 use parties_core::{
     AudioControl, AudioSettings, AudioState, DeviceChoice, DeviceError, DeviceId, DeviceInfo,
     DeviceProblem, InputMode,
 };
 use parties_store::settings::VoiceSettings;
-use support::sound::tone;
+use support::sound::{HEARD, amplitude, peak, tone};
 use support::{Client, config, soon};
 
 fn device(id: &str, name: &str) -> DeviceInfo {
@@ -426,7 +426,7 @@ async fn automatic_gain_brings_a_quiet_microphone_up_on_the_meter() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_two_switches_the_window_writes_into_the_database_are_followed() {
+async fn echo_cancellation_and_automatic_gain_are_followed_at_once_and_kept() {
     let (client, devices, mut audio) = engine();
     audio.update_settings(|settings| settings.noise_suppression = false);
     devices.feed_capture(&words(0.01, 40));
@@ -434,17 +434,12 @@ async fn the_two_switches_the_window_writes_into_the_database_are_followed() {
     soon(audio.wait_for(|state| state.running)).await;
     assert!(!audio.state().settings.automatic_gain);
 
-    // The window's way: it reads the row, sets its two switches and
-    // writes the row, through the engine's store.
-    client
-        .store(|store| {
-            let mut voice = store.voice_settings()?;
-            voice.automatic_gain = true;
-            voice.echo_cancellation = true;
-            store.set_voice_settings(&voice)
-        })
-        .await
-        .expect("the row is written");
+    // The two switches of the page are settings of the engine's audio
+    // like the others.
+    audio.update_settings(|settings| {
+        settings.automatic_gain = true;
+        settings.echo_cancellation = true;
+    });
     // The engine's settings say so, and the microphone is levelled.
     let state = until(&mut audio, |state| state.settings.automatic_gain).await;
     assert!(state.settings.echo_cancellation);
@@ -458,8 +453,8 @@ async fn the_two_switches_the_window_writes_into_the_database_are_followed() {
     })
     .await;
 
-    // A setting of the engine's is changed and written a moment later:
-    // the two switches are still in the row, and the other change too.
+    // Another setting is changed and written a moment later: the two
+    // switches are in the row, and the other change too.
     audio.update_settings(|settings| settings.output_volume = 0.5);
     let stored = soon(async {
         loop {
@@ -476,15 +471,8 @@ async fn the_two_switches_the_window_writes_into_the_database_are_followed() {
     .await;
     assert!(stored.automatic_gain && stored.echo_cancellation);
 
-    // The window turns one off again.
-    client
-        .store(|store| {
-            let mut voice = store.voice_settings()?;
-            voice.automatic_gain = false;
-            store.set_voice_settings(&voice)
-        })
-        .await
-        .expect("the row is written");
+    // One is turned off again.
+    audio.update_settings(|settings| settings.automatic_gain = false);
     let state = until(&mut audio, |state| !state.settings.automatic_gain).await;
     assert!(state.settings.echo_cancellation);
     assert!((state.settings.output_volume - 0.5).abs() < 1e-6);
@@ -572,4 +560,189 @@ async fn settings_are_reported_and_kept_in_the_client_database() {
         }
     })
     .await;
+}
+
+/// Waits until the virtual output plays a tone of `hz`.
+async fn hears(devices: &VirtualBackend, hz: f64) {
+    soon(async {
+        loop {
+            let _ = devices.take_played();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            if amplitude(&devices.take_played(), hz) > HEARD {
+                break;
+            }
+        }
+    })
+    .await;
+}
+
+/// A peak below which nothing is heard: -60 dB, a three-hundredth of the
+/// tone a test feeds.
+const FAINT: f32 = 0.001;
+
+/// What the virtual output plays in the next `time`, as its largest
+/// sample, after what was on its way to it has been played.
+async fn loudest(devices: &VirtualBackend, time: Duration) -> f32 {
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let _ = devices.take_played();
+    tokio::time::sleep(time).await;
+    peak(&devices.take_played())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_microphone_test_plays_the_microphone_on_the_chosen_output() {
+    const HZ: f64 = 440.0;
+    let (_client, devices, mut audio) = engine();
+    devices.record_playback(true);
+    // A sine is noise to the suppressor: it would be taken out.
+    audio.update_settings(|settings| settings.noise_suppression = false);
+    devices.feed_capture(&tone(HZ, 120.0));
+
+    // The input meter alone plays nothing: the microphone is measured.
+    audio.set_monitoring(true);
+    let state = until(&mut audio, |state| state.running).await;
+    assert!(!state.microphone_test);
+    assert_eq!(loudest(&devices, Duration::from_millis(500)).await, 0.0);
+
+    // The test: the microphone is heard on the output, with no session.
+    audio.set_microphone_test(true);
+    let state = until(&mut audio, |state| state.microphone_test).await;
+    assert_eq!(active(&state), (Some("Desk microphone"), Some("Speakers")));
+    hears(&devices, HZ).await;
+
+    // Another output and another microphone are chosen while it runs:
+    // they take over, and the test goes on.
+    audio.set_output_device(specific("phones"));
+    audio.set_input_device(specific("headset"));
+    let state = until(&mut audio, |state| {
+        active(state) == (Some("Headset"), Some("Headphones"))
+    })
+    .await;
+    assert!(state.microphone_test && state.running);
+    hears(&devices, HZ).await;
+
+    // The chain is the one of a call. With the input volume all the way
+    // down nothing is heard, but what the codec makes of silence;
+    // push-to-talk does not ask for its key.
+    audio.update_settings(|settings| settings.input_volume = 0.0);
+    let left = loudest(&devices, Duration::from_millis(500)).await;
+    assert!(left < FAINT, "a peak of {left}");
+    audio.update_settings(|settings| {
+        settings.input_volume = 1.0;
+        settings.input_mode = InputMode::PushToTalk;
+    });
+    hears(&devices, HZ).await;
+
+    // The output volume is the volume of the test.
+    audio.update_settings(|settings| settings.output_volume = 0.0);
+    let left = loudest(&devices, Duration::from_millis(500)).await;
+    assert!(left < FAINT, "a peak of {left}");
+    audio.update_settings(|settings| settings.output_volume = 1.0);
+    hears(&devices, HZ).await;
+
+    // The meter is turned off: the test alone keeps the devices open.
+    audio.set_monitoring(false);
+    until(&mut audio, |state| !state.monitoring).await;
+    hears(&devices, HZ).await;
+    assert!(audio.state().running);
+
+    // Off: everything closes, and nothing more is heard.
+    audio.set_microphone_test(false);
+    let state = until(&mut audio, |state| !state.running).await;
+    assert!(!state.microphone_test);
+    assert_eq!(active(&state), (None, None));
+    assert_eq!(loudest(&devices, Duration::from_millis(500)).await, 0.0);
+
+    // The meter again, after a test: the microphone is not heard.
+    audio.set_monitoring(true);
+    until(&mut audio, |state| state.running).await;
+    assert_eq!(loudest(&devices, Duration::from_millis(500)).await, 0.0);
+}
+
+/// The sum of squares of what was played.
+fn energy(played: &[f32]) -> f64 {
+    played
+        .iter()
+        .map(|&sample| f64::from(sample) * f64::from(sample))
+        .sum()
+}
+
+/// Asks for the test sound and waits until it has been played. Returns
+/// the state while it played and what the output was given.
+async fn test_sound(devices: &VirtualBackend, audio: &mut AudioControl) -> (AudioState, Vec<f32>) {
+    let _ = devices.take_played();
+    audio.play_test_sound();
+    let playing = until(audio, |state| state.output_test).await;
+    until(audio, |state| !state.output_test).await;
+    (playing, devices.take_played())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_test_sound_plays_on_the_chosen_output_at_its_volume() {
+    let (_client, devices, mut audio) = engine();
+    devices.record_playback(true);
+    audio.set_output_device(specific("phones"));
+
+    // Nothing runs: the output is opened for the sound, the microphone is
+    // not, and everything closes after it.
+    let started = tokio::time::Instant::now();
+    let (playing, played) = test_sound(&devices, &mut audio).await;
+    assert!(playing.running);
+    assert_eq!(active(&playing), (None, Some("Headphones")));
+    assert!(started.elapsed() >= TEST_SOUND + TEST_SOUND_TAIL);
+    let state = until(&mut audio, |state| !state.running).await;
+    assert_eq!(active(&state), (None, None));
+    assert_eq!(devices.opened(Direction::Capture), 0);
+    assert_eq!(devices.opened(Direction::Playback), 1);
+    let loud = energy(&played);
+    assert!(loud > 10.0, "energy {loud}");
+    assert!(peak(&played) < 0.5);
+
+    // Half the output volume is 20 dB less.
+    audio.update_settings(|settings| settings.output_volume = 0.5);
+    let (_, played) = test_sound(&devices, &mut audio).await;
+    let soft = energy(&played);
+    assert!((50.0..200.0).contains(&(loud / soft)), "{loud} to {soft}");
+    until(&mut audio, |state| !state.running).await;
+
+    // With the meter on, as on the settings page: the microphone runs, the
+    // sound plays, and the devices stay open after it.
+    audio.update_settings(|settings| settings.output_volume = 1.0);
+    audio.set_monitoring(true);
+    until(&mut audio, |state| state.input.active.is_some()).await;
+    let opened = devices.opened(Direction::Playback);
+    let (playing, played) = test_sound(&devices, &mut audio).await;
+    assert_eq!(
+        active(&playing),
+        (Some("Desk microphone"), Some("Headphones"))
+    );
+    assert!(energy(&played) > loud / 2.0);
+    let state = audio.state();
+    assert!(state.running && state.input.active.is_some());
+    assert_eq!(devices.opened(Direction::Playback), opened);
+    audio.set_monitoring(false);
+    until(&mut audio, |state| !state.running).await;
+
+    // No output at all: nothing is played, the state says why, and the
+    // sound is not kept for later.
+    devices.set_devices(Direction::Playback, DeviceList::default());
+    let _ = devices.take_played();
+    audio.play_test_sound();
+    let state = until(&mut audio, |state| {
+        !state.running
+            && state.output.problem
+                == Some(DeviceProblem::Unavailable(DeviceError::NoDevice(
+                    Direction::Playback,
+                )))
+    })
+    .await;
+    assert!(!state.output_test);
+    devices.set_devices(
+        Direction::Playback,
+        list(&[device("speakers", "Speakers")], "speakers"),
+    );
+    audio.set_monitoring(true);
+    until(&mut audio, |state| state.output.active.is_some()).await;
+    assert_eq!(loudest(&devices, Duration::from_millis(500)).await, 0.0);
+    assert!(!audio.state().output_test);
 }

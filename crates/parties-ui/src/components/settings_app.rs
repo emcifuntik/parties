@@ -1,5 +1,5 @@
 //! The App and notifications page of Settings: notifications, updates,
-//! start-up and window, language, diagnostics.
+//! start-up and window, diagnostics.
 //!
 //! Its cards stand in two columns. Every card is a list of settings: a name
 //! and a line about it on the left, the control on the right, a hairline
@@ -63,7 +63,6 @@ pub(crate) fn app_cards(tokens: &Tokens, model: &ShellModel) -> Row {
                 .spacing(PANEL_GAP)
                 .overflow_visible()
                 .child(start_up(tokens, model, &app))
-                .child(language(tokens, model, &app))
                 .child(diagnostics(tokens, model, &app)),
         )
 }
@@ -260,22 +259,6 @@ fn start_up(tokens: &Tokens, model: &ShellModel, app: &AppSettings) -> Stack {
             switch_setting(tokens, model, app, AppSwitch::StartMinimised),
             switch_setting(tokens, model, app, AppSwitch::CloseToTray),
         ],
-    )
-}
-
-fn language(tokens: &Tokens, model: &ShellModel, app: &AppSettings) -> Stack {
-    settings_card(
-        tokens,
-        "settings-language",
-        "Language",
-        vec![list_setting(
-            tokens,
-            model,
-            ("app-language", ListField::Language),
-            ("App language", "Applies right away."),
-            Icon::Globe,
-            &app.language,
-        )],
     )
 }
 

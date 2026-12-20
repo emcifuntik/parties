@@ -454,8 +454,10 @@ impl FixtureCore {
             Command::SetNoiseSuppression(on) => state.voice.noise_suppression = on,
             Command::SetEchoCancellation(on) => state.voice.echo_cancellation = on,
             Command::SetAutomaticGain(on) => state.voice.automatic_gain = on,
-            // There are no audio devices behind a fixture.
-            Command::TestMicrophone | Command::TestOutput => {}
+            // There are no audio devices behind a fixture: the test of
+            // the microphone is on or off, and nothing is heard.
+            Command::TestMicrophone => state.voice.microphone_test = !state.voice.microphone_test,
+            Command::TestOutput => {}
             Command::SetCameraPreview(on) => state.video.camera_preview = on,
             Command::SetPreferredCodec(codec) => state.video.codec = codec,
             Command::SetShareAudio(on) => state.video.share_audio = on,

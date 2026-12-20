@@ -6,6 +6,11 @@
 //! else leaves as a [`Command`]. The device fields show the device in use
 //! and open the list to pick another from.
 //!
+//! The two tests in the heads of the cards say that they run: "Test
+//! microphone" reads "Stop test" while the user hears their microphone
+//! ([`VoiceSettings::microphone_test`]), and "Test output" reads "Playing"
+//! while the test sound plays ([`VoiceSettings::output_test`]).
+//!
 //! Without a microphone ([`VoiceSettings::no_microphone`]) the field of the
 //! input device says so and opens nothing, and what only a microphone gives
 //! (its test, its level, the sensitivity) is dimmed and inert, as controls
@@ -83,6 +88,29 @@ pub(crate) fn icon_text_button(tokens: &Tokens, glyph: Icon, label: &str) -> Row
     .child(text(TextRole::Label, tokens.text, label))
 }
 
+/// The button of a device test, in the head of its card: what starts the
+/// test (`idle`), and while the test runs what it says then (`running`),
+/// with its icon in the accent colour and the class `on`.
+fn test_button(tokens: &Tokens, on: bool, idle: (Icon, &str), running: (Icon, &str)) -> Row {
+    if !on {
+        return icon_text_button(tokens, idle.0, idle.1);
+    }
+    let hover = tokens.control_hover.fill;
+    surfaced!(
+        Row::new()
+            .class("on")
+            .height(34.0)
+            .padding_horizontal(12.0)
+            .spacing(7.0)
+            .align_items(Alignment::Center)
+            .cursor(CursorIcon::Pointer)
+            .hovered(move |style| style.background(hover)),
+        tokens.control
+    )
+    .child(icon(running.0, 13.0, tokens.accent))
+    .child(text(TextRole::Label, tokens.text, running.1))
+}
+
 pub(crate) fn field_label(tokens: &Tokens, label: &str) -> Row {
     Row::new()
         .height(LABEL)
@@ -102,7 +130,7 @@ pub(crate) fn labelled(tokens: &Tokens, label: &str, read_out: impl Into<Element
 }
 
 /// The value in use, drawn as the closed field of a list: a device here, a
-/// sound or a language on other pages.
+/// format or a sound on other pages.
 pub(crate) fn device_field(tokens: &Tokens, id: &'static str, glyph: Icon, device: &str) -> Row {
     surfaced!(
         Row::new()
@@ -449,8 +477,15 @@ fn input_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> Sta
             Command::SetAutomaticGain(!voice.automatic_gain),
         ));
 
-    // There is nothing to test without a microphone.
-    let test = icon_text_button(tokens, Icon::Play, "Test microphone").id("voice-test-microphone");
+    // There is nothing to test without a microphone. While the test runs
+    // the button says how to end it.
+    let test = test_button(
+        tokens,
+        voice.microphone_test,
+        (Icon::Play, "Test microphone"),
+        (Icon::Mic, "Stop test"),
+    )
+    .id("voice-test-microphone");
     let test = if voice.no_microphone {
         test.opacity(UNAVAILABLE)
             .class("inert")
@@ -487,10 +522,15 @@ fn output_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> St
         "Output",
         None,
         Some(
-            icon_text_button(tokens, Icon::Play, "Test output")
-                .id("voice-test-output")
-                .on_click(model.command(Command::TestOutput))
-                .into(),
+            test_button(
+                tokens,
+                voice.output_test,
+                (Icon::Play, "Test output"),
+                (Icon::Speaker, "Playing"),
+            )
+            .id("voice-test-output")
+            .on_click(model.command(Command::TestOutput))
+            .into(),
         ),
         OUTPUT_BODY,
         Row::new()

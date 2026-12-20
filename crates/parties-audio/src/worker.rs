@@ -64,7 +64,8 @@
 //! # Allocation
 //!
 //! A step does not allocate, except in four cases that are not steady
-//! state: the first packet of a track creates its decoder and buffers;
+//! state: the first packet of a track creates its decoder and buffers
+//! (the first packet of a microphone test is one, [`Command::SetLoopback`]);
 //! taking a new device stream builds a sample-rate converter when the
 //! device does not run at 48 kHz; dropping a replaced stream end frees
 //! its ring; and echo cancellation builds its canceller when it is turned
@@ -205,6 +206,18 @@ pub enum Command {
     ClearTracks,
     /// Play a cue.
     PlayCue(Cue),
+    /// The microphone test of the settings page: on, every packet the
+    /// capture chain makes is also played back to the user, as a room
+    /// would hear it ([`PlaybackChain::push_monitor`]). The packets go to
+    /// the network queue as before. Off, what the test had queued is
+    /// forgotten.
+    SetLoopback(bool),
+    /// Play the test sound of the settings page at this slider position,
+    /// 0 to 2 ([`PlaybackChain::play_test_sound`]).
+    PlayTestSound(f32),
+    /// End the test sound where it is: nothing of it is left for a
+    /// playback stream that is opened later.
+    StopTestSound,
     /// The volume of the cues as a slider position, 0 to 2.
     SetCueVolume(f32),
 }
@@ -260,6 +273,7 @@ pub struct WorkerShared {
     capture_blocks: AtomicU64,
     playback_blocks: AtomicU64,
     packets_sent: AtomicU64,
+    test_sound: AtomicBool,
 }
 
 impl WorkerShared {
@@ -310,6 +324,15 @@ impl WorkerShared {
     #[must_use]
     pub fn packets_sent(&self) -> u64 {
         self.packets_sent.load(Ordering::Relaxed)
+    }
+
+    /// Whether the test sound plays ([`Command::PlayTestSound`]): from the
+    /// step that took the command to the step that rendered its last
+    /// sample. Without a playback stream nothing renders, and it stays
+    /// set.
+    #[must_use]
+    pub fn test_sound_playing(&self) -> bool {
+        self.test_sound.load(Ordering::Relaxed)
     }
 }
 
@@ -412,6 +435,8 @@ pub struct WorkerCore {
     converted_scratch: Box<[f32]>,
     render: [f32; FRAME_SIZE * 2],
     was_transmitting: bool,
+    /// The microphone test is on: packets are also played back.
+    loopback: bool,
     commands: QueueConsumer<Command>,
     incoming: QueueConsumer<IncomingPacket>,
     outgoing: QueueProducer<AudioPacket>,
@@ -462,6 +487,7 @@ impl WorkerCore {
             converted_scratch: vec![0.0; CAPTURE_CONVERTED].into_boxed_slice(),
             render: [0.0; FRAME_SIZE * 2],
             was_transmitting: false,
+            loopback: false,
             commands: command_rx,
             incoming: incoming_rx,
             outgoing: outgoing_tx,
@@ -681,6 +707,10 @@ impl WorkerCore {
                 .set_track_compression(track, enabled, target),
             Command::SetMasterVolume { kind, position } => {
                 self.playback.mixer_mut(kind).set_master_volume(position);
+                // The tested microphone is as loud as the voices.
+                if kind == MixKind::Voice {
+                    self.playback.set_monitor_volume(position);
+                }
             }
             Command::RemoveTrack { kind, track } => self.playback.mixer_mut(kind).remove(track),
             Command::ClearTracks => {
@@ -697,6 +727,22 @@ impl WorkerCore {
                 if let Some(cues) = self.playback.cues_mut() {
                     cues.set_volume(position);
                 }
+            }
+            Command::SetLoopback(on) => {
+                self.loopback = on;
+                if !on {
+                    self.playback.clear_monitor();
+                }
+            }
+            Command::PlayTestSound(position) => {
+                self.playback.play_test_sound(position);
+                self.shared
+                    .test_sound
+                    .store(self.playback.test_sound_playing(), Ordering::Relaxed);
+            }
+            Command::StopTestSound => {
+                self.playback.stop_test_sound();
+                self.shared.test_sound.store(false, Ordering::Relaxed);
             }
         }
     }
@@ -717,11 +763,15 @@ impl WorkerCore {
         self.shared.capture_blocks.fetch_add(1, Ordering::Relaxed);
         let transmitting = outcome.transmitting;
         let mut sent = false;
-        if let Some(packet) = outcome.packet
-            && let Some(queued) = AudioPacket::new(packet.header, packet.payload)
-        {
+        if let Some(packet) = outcome.packet {
+            // The microphone test: the user hears the packet a room gets.
+            if self.loopback {
+                self.playback.push_monitor(&packet.header, packet.payload);
+            }
             // A full queue drops the packet; the queue counts it.
-            if self.outgoing.push(queued).is_ok() {
+            if let Some(queued) = AudioPacket::new(packet.header, packet.payload)
+                && self.outgoing.push(queued).is_ok()
+            {
                 self.shared.packets_sent.fetch_add(1, Ordering::Relaxed);
                 sent = true;
             }
@@ -861,6 +911,9 @@ impl WorkerCore {
             let at_us = now_us.saturating_add(i64::try_from(ahead_us).unwrap_or(i64::MAX));
             self.stream_clocks
                 .publish(at_us, self.playback.stream_playheads());
+            if !self.playback.test_sound_playing() {
+                self.shared.test_sound.store(false, Ordering::Relaxed);
+            }
         }
         self.output = Some(output);
     }

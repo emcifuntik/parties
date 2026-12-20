@@ -2,12 +2,15 @@
 //! and its format) and the defaults of a screen share (codec, encoder,
 //! format, bitrate, audio).
 //!
-//! The lists show the value in use: picking another is not built yet. The
-//! preview box has no picture until the video pipeline exists; it shows
-//! whether the preview is on.
+//! The camera's three lists offer the cameras there are and what the
+//! chosen one reaches. The preview box draws the camera while the preview
+//! runs ([`ShellModel::camera_preview_surface`]); until the camera
+//! delivers its first picture it says that the camera is starting. The
+//! encoder is a read-out: what a share with the chosen codec gets on this
+//! machine.
 
 use lurq::{
-    components::{Column, Row, Spacer, Stack},
+    components::{Column, Row, Spacer, Stack, Video},
     layout::{Alignment, layout_kind::Justify},
     node::{CursorIcon, Element},
 };
@@ -124,10 +127,60 @@ fn labelled_field(tokens: &Tokens, label: &str, field: Row) -> Column {
         .child(field)
 }
 
-/// "Camera": the preview and the device.
-fn camera_card(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) -> Stack {
+/// What the preview box says while the preview is on and its camera has
+/// delivered no picture yet.
+pub(crate) const PREVIEW_STARTING: &str = "Starting the camera";
+
+/// The preview box of the camera card: the picture of the camera with
+/// "Stop preview" over its lower edge while the camera delivers one, else
+/// whether the preview is on and the button that turns it.
+fn camera_preview(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) -> Element {
+    let toggle = |action: &str| {
+        icon_text_button(tokens, Icon::Play, action)
+            .id("video-preview-toggle")
+            .height(36.0)
+            .on_click(model.command(Command::SetCameraPreview(!video.camera_preview)))
+    };
+    // Read only while the preview is on: the picture of a preview that
+    // was stopped is nothing to draw.
+    let live = video
+        .camera_preview
+        .then(|| model.camera_preview_surface())
+        .flatten();
+    if let Some(live) = live {
+        return Stack::new()
+            .id("video-preview")
+            .class("on")
+            .flex(1.0)
+            .height(PREVIEW_HEIGHT)
+            .rounded(RADIUS_BLOCK)
+            .clip()
+            .background(tokens.well.fill)
+            .child(
+                Video::new(live)
+                    .contain()
+                    .id("video-preview-live")
+                    .width(FILL)
+                    .height(FILL),
+            )
+            .child(
+                Column::new()
+                    .width(FILL)
+                    .height(FILL)
+                    .align_items(Alignment::Center)
+                    .child(Spacer::new().flex(1.0))
+                    .child(toggle("Stop preview"))
+                    .child(Spacer::new().height(12.0)),
+            )
+            .into();
+    }
     let (glyph, glyph_color, state, action) = if video.camera_preview {
-        (Icon::Camera, tokens.accent, "Preview is on", "Stop preview")
+        (
+            Icon::Camera,
+            tokens.accent,
+            PREVIEW_STARTING,
+            "Stop preview",
+        )
     } else {
         (
             Icon::CameraOff,
@@ -152,17 +205,17 @@ fn camera_card(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) -> St
     .child(Spacer::new().height(12.0))
     .child(text(TextRole::Caption, tokens.text_muted, state).id("video-preview-state"))
     .child(Spacer::new().height(16.0))
-    .child(
-        icon_text_button(tokens, Icon::Play, action)
-            .id("video-preview-toggle")
-            .height(36.0)
-            .on_click(model.command(Command::SetCameraPreview(!video.camera_preview))),
-    );
-    let preview = if video.camera_preview {
-        preview.class("on")
+    .child(toggle(action));
+    if video.camera_preview {
+        preview.class("on").into()
     } else {
-        preview
-    };
+        preview.into()
+    }
+}
+
+/// "Camera": the preview and the device.
+fn camera_card(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) -> Stack {
+    let preview = camera_preview(tokens, model, video);
 
     let device = Column::new()
         .flex(1.0)

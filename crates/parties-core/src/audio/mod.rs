@@ -47,8 +47,22 @@
 //!   automatic gain are off unless the user turned them on, and a stage
 //!   that is off costs nothing.
 //! - **Idle costs nothing.** The devices are open and the worker runs
-//!   while the user is in a voice room or the input meter is on
-//!   ([`AudioControl::set_monitoring`]), and at no other time, as in 1.x.
+//!   while the user is in a voice room, the input meter is on
+//!   ([`AudioControl::set_monitoring`]), the microphone is tested
+//!   ([`AudioControl::set_microphone_test`]) or the test sound plays
+//!   ([`AudioControl::play_test_sound`]), and at no other time, as in
+//!   1.x.
+//! - **The two tests of the settings page are the worker's as well.** The
+//!   microphone test plays the packets the capture chain makes back to
+//!   the user, through a jitter buffer and a decoder as a room would hear
+//!   them, at the output volume, on the output device that is chosen. The
+//!   packets go where they went: in a voice room the room still hears
+//!   the user, and nothing about the call changes. The test sound is two
+//!   notes the worker computes, at the output volume. Both are heard
+//!   while deafened. Neither needs a session.
+//! - **What was opened is in the log**, at INFO: the device of each
+//!   direction with its sample rate whenever one is opened, the lists of
+//!   devices whenever they change, a fallback with its reason, each test.
 //!
 //! # What is kept between runs
 //!
@@ -58,14 +72,9 @@
 //! input mode, the sensitivity, noise suppression, echo cancellation,
 //! automatic gain and the output volume.
 //! The input volume, the volumes of members and the local mutes have no
-//! row yet: keeping those is the caller's business.
-//!
-//! Echo cancellation and automatic gain have a second way in. The window
-//! writes these two into the row itself
-//! ([`Engine::with_store`](crate::Engine::with_store)), as it did when the
-//! engine had no use for them. So that its switches work, the engine
-//! looks at the two in the row before and after every such call, and
-//! follows them when the call changed either.
+//! row yet: keeping those is the caller's business. The row is the
+//! service's to write: what another caller writes into it is read at the
+//! next start, and may be written over before that.
 
 pub mod host;
 pub(crate) mod service;
@@ -265,13 +274,22 @@ pub struct AudioState {
     pub input: DeviceState,
     /// The speakers and headphones.
     pub output: DeviceState,
-    /// Whether the devices are open: the user is in a voice room, or the
-    /// input meter is on.
+    /// Whether the devices are open: the user is in a voice room, the
+    /// input meter is on, the microphone is tested, or the test sound
+    /// plays.
     pub running: bool,
     /// Whether the push-to-talk key is held.
     pub talking: bool,
     /// Whether the input meter is on outside a voice room.
     pub monitoring: bool,
+    /// Whether the microphone test is on: the user hears their own
+    /// microphone ([`AudioControl::set_microphone_test`]). It stays on
+    /// until it is turned off.
+    pub microphone_test: bool,
+    /// Whether the test sound plays right now
+    /// ([`AudioControl::play_test_sound`]): from the moment the output
+    /// device has it until it has ended.
+    pub output_test: bool,
     /// How the user hears single members, by session and user id. Only
     /// what differs from [`UserAudio::default`] is held.
     pub users: Arc<BTreeMap<(SessionId, u64), UserAudio>>,
@@ -544,6 +562,34 @@ impl AudioControl {
         self.engine.audio.set_monitoring(monitoring);
     }
 
+    /// The microphone test of the settings page: while it is on the user
+    /// hears their own microphone on the output device that is chosen, at
+    /// the output volume, as a room would hear it: after the input volume,
+    /// echo cancellation, noise suppression, automatic gain, the gate and
+    /// the codec, each as it is set. With push-to-talk the key is not
+    /// asked for: the test is about the microphone.
+    ///
+    /// The devices are opened for it when they are not open. A voice room
+    /// is not in its way: the room hears the user as before, and the test
+    /// goes on when a room is joined or left. It ends when it is turned
+    /// off; a caller turns it off when its page is left.
+    pub fn set_microphone_test(&self, testing: bool) {
+        self.engine.audio.set_microphone_test(testing);
+    }
+
+    /// Plays the test sound of the settings page once: two notes of
+    /// together [`TEST_SOUND`](crate::limits::TEST_SOUND), on the output
+    /// device that is chosen, at the output volume. The output device is
+    /// opened for it when it is not open, and closed after it when nothing
+    /// else needs it; the microphone is not opened for it.
+    /// [`AudioState::output_test`] says while it plays; an
+    /// output that does not open says so in [`DeviceState::problem`], and
+    /// nothing is played. A sound asked for while one plays starts it
+    /// over.
+    pub fn play_test_sound(&self) {
+        self.engine.audio.play_test_sound();
+    }
+
     /// Sets the volume of one member of one server, between 0 and
     /// [`MAX_VOLUME`].
     ///
@@ -711,9 +757,8 @@ impl AudioControl {
             let audio = Arc::clone(&engine);
             let written = engine
                 .with_store(move |store, _| {
-                    // Read while the store is held, as the engine follows
-                    // the row while it is held: whichever of the two comes
-                    // second sees what the first did.
+                    // Read while the store is held: of two writes, the one
+                    // that comes second carries the newer settings.
                     let (settings, input, output) = audio.audio.saved();
                     let mut voice = store.voice_settings()?;
                     settings.to_store(&mut voice);

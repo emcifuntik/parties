@@ -160,7 +160,7 @@ pub(super) fn camera_settings(video: &stored::VideoSettings) -> ShareSettings {
 /// A text of the system, or of another program, as the share dialog keeps
 /// it: without control characters, and no longer than a line of the
 /// dialog shows.
-fn shown(text: &str) -> String {
+pub(super) fn shown(text: &str) -> String {
     text.chars()
         .filter(|character| !character.is_control())
         .take(MAX_TARGET_TEXT_CHARS)

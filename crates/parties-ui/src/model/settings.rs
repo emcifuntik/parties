@@ -113,6 +113,11 @@ pub struct VoiceSettings {
     pub automatic_gain: bool,
     /// Output volume in percent.
     pub output_volume: i32,
+    /// The microphone test is on: the user hears their own microphone on
+    /// the output device, as a room would hear it.
+    pub microphone_test: bool,
+    /// The test sound plays on the output device right now.
+    pub output_test: bool,
 }
 
 impl VoiceSettings {
@@ -173,15 +178,20 @@ impl InputMode {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VideoSettings {
     /// The name of the camera in use, and its format, ready to show:
-    /// "1280 \u{d7} 720 (720p)", "30 fps".
+    /// "1280 \u{d7} 720 (720p)", "30 fps". Where there is no camera the
+    /// name says so ([`VideoSettings::NO_CAMERA`]).
     pub camera: String,
     pub camera_resolution: String,
     pub camera_frame_rate: String,
-    /// The preview on the page is running.
+    /// The preview on the page is on: its camera runs, or is being
+    /// opened. The picture has its own way to the page
+    /// ([`ShellModel::camera_preview_surface`](crate::view_model::ShellModel::camera_preview_surface)).
     pub camera_preview: bool,
     /// The codec a screen share asks for.
     pub codec: CodecChoice,
-    /// The encoder found on this machine: "NVIDIA NVENC, hardware".
+    /// The encoder a share with that codec gets on this machine:
+    /// "NVENC (GeForce RTX 5090), hardware". While the machine is
+    /// still asked it says so ([`VideoSettings::LOOKING_FOR_ENCODER`]).
     pub encoder: String,
     /// The format a screen share starts with, ready to show.
     pub share_resolution: String,
@@ -193,6 +203,21 @@ pub struct VideoSettings {
     pub share_bitrate_limit_mbps: Option<i32>,
     /// A share sends the sound of what is shared, unless turned off.
     pub share_audio: bool,
+}
+
+impl VideoSettings {
+    /// What the field of the camera says where there is none.
+    pub const NO_CAMERA: &'static str = "No camera";
+
+    /// What the field of the camera says until the cameras were listed.
+    pub const LOOKING_FOR_CAMERAS: &'static str = "Looking for cameras";
+
+    /// What the encoder read-out says until the encoders of the machine
+    /// were found.
+    pub const LOOKING_FOR_ENCODER: &'static str = "Checking this PC";
+
+    /// What it says on a machine that encodes nothing.
+    pub const NO_ENCODER: &'static str = "No encoder was found";
 }
 
 /// The codec a screen share asks for.
@@ -255,8 +280,6 @@ pub struct AppSettings {
     pub do_not_disturb: bool,
     /// The version that runs: "0.8.0".
     pub version: String,
-    /// The name of the language of the interface.
-    pub language: String,
     /// What a bug report should quote: "Parties 0.8.0 · protocol 2.0".
     pub build: String,
 }
@@ -379,7 +402,6 @@ mod tests {
             sound_volume: 100,
             do_not_disturb: false,
             version: String::new(),
-            language: String::new(),
             build: String::new(),
         };
         assert!(app.is_on(AppSwitch::CloseToTray));
@@ -407,6 +429,8 @@ mod tests {
             echo_cancellation: true,
             automatic_gain: false,
             output_volume: 80,
+            microphone_test: false,
+            output_test: false,
         };
         assert!((voice.input_level_db() + 24.0).abs() < 1e-4);
         assert_eq!(voice.sensitivity_position(), 0.4);

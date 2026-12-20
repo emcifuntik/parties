@@ -2,11 +2,11 @@
 //! ([`Outcome`]). Both are plain values, so that routing and the handling of
 //! outcomes are tested without an engine.
 
-use parties_core::video::Codec;
+use parties_core::video::{Codec, SourceError};
 use parties_core::{
-    AudioSettings, ChatError, ChatMessage, KeyChange, LeaveCause, MusicEnd, MusicSource, NamedKey,
-    PictureHash, RequestError, ServerAnswer, ShareEnd, ShareKind as VideoKind, ShareSettings,
-    ShareSource, ShareTargets, TransferError, VideoError,
+    AudioSettings, Camera, CameraFormat, ChatError, ChatMessage, KeyChange, LeaveCause, MusicEnd,
+    MusicSource, NamedKey, PictureHash, RequestError, ServerAnswer, ShareEnd,
+    ShareKind as VideoKind, ShareSettings, ShareSource, ShareTargets, TransferError, VideoError,
 };
 use parties_identity::{Fingerprint, KeyHash, PublicKey};
 use parties_proto::v2;
@@ -135,6 +135,12 @@ pub enum Effect {
     /// Turn the input meter on outside a voice room, or off: the Voice and
     /// audio page came into view, or left it.
     SetMonitoring(bool),
+    /// Turn the microphone test on or off: the user hears their own
+    /// microphone on the output device, as a room would.
+    SetMicrophoneTest(bool),
+    /// Play the test sound once, on the output device, at the output
+    /// volume.
+    PlayTestSound,
     /// How loud one member is for the user, between 0 and 2.
     SetUserVolume {
         session: SessionKey,
@@ -186,6 +192,17 @@ pub enum Effect {
     RemovePicture,
     /// List what can be shared: the share dialog opened, or asks again.
     ListShareTargets,
+    /// List the cameras with what each offers: the Video and sharing page
+    /// came into view, or its list of cameras opens.
+    ListCameras,
+    /// Open a camera for the preview of the Video and sharing page, in
+    /// place of the one that is open for it.
+    StartCameraPreview {
+        camera: Box<Camera>,
+        format: CameraFormat,
+    },
+    /// End the camera preview: its camera is released.
+    StopCameraPreview,
     /// Share a source into the voice room the session is in.
     Share {
         session: SessionKey,
@@ -231,6 +248,13 @@ impl Effect {
                 | Self::SetDevice { .. }
                 | Self::RefreshDevices
                 | Self::SetMonitoring(_)
+                | Self::SetMicrophoneTest(_)
+                | Self::PlayTestSound
+                // Neither waits for the camera: a thread of the engine
+                // opens and releases it. In order, so that the preview
+                // that was asked for last is the one that runs.
+                | Self::StartCameraPreview { .. }
+                | Self::StopCameraPreview
                 | Self::SetUserVolume { .. }
                 | Self::SetUserMuted { .. }
                 | Self::SetStreamVolume { .. }
@@ -253,6 +277,7 @@ impl Effect {
             self,
             Self::SetAudio(_)
                 | Self::SetDevice { .. }
+                | Self::SetMicrophoneTest(_)
                 | Self::SetUserVolume { .. }
                 | Self::SetUserMuted { .. }
                 | Self::SetStreamVolume { .. }
@@ -743,6 +768,10 @@ pub enum Outcome {
     PictureRemoved(Result<(), String>),
     /// What can be shared, as the engine listed it.
     ShareTargets(ShareTargets),
+    /// The cameras, as the engine listed them, each with what it offers.
+    Cameras(Vec<Camera>),
+    /// The engine did not start the camera preview: nothing was opened.
+    CameraPreviewRefused(SourceError),
     /// Something about video was refused: "share your screen", and why.
     VideoRefused { doing: String, error: VideoError },
     /// The stream the window wanted to watch could not be watched.
