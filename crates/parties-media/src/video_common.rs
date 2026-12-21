@@ -31,9 +31,10 @@ pub const fn video_seq_distance(a: u32, b: u32) -> i32 {
     a.wrapping_sub(b).cast_signed()
 }
 
-/// The highest bitrate of a video track, in bits per second: 20 Mbps
-/// (`VIDEO_MAX_BITRATE`, `video_common.h`).
-pub const VIDEO_MAX_BITRATE: u32 = 20_000_000;
+/// The highest bitrate of a video track, in bits per second: 50 Mbps. The
+/// C++ client stops at 20 (`VIDEO_MAX_BITRATE`, `video_common.h`), which is
+/// little for 2160 lines at 60 frames a second.
+pub const VIDEO_MAX_BITRATE: u32 = 50_000_000;
 
 /// The bitrate of a video track unless the user chooses another, in bits
 /// per second: 2 Mbps (`VIDEO_DEFAULT_BITRATE`, `video_common.h`).

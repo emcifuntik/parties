@@ -915,7 +915,7 @@ a mostly still screen), the server and the viewer's picture all worked.
 Three things did not, and they decide what comes next for video:
 
 - **A screen larger than the role limit could not be shared.** The
-  default role allows 1080 lines. Captured frames stay on the graphics
+  default role allowed 1080 lines then (1440 since D-39). Captured frames stay on the graphics
   card, the send pipeline did not scale such frames, and the share ended
   at once (`ShareEnd::Limit(MaxVideoHeight)`). Since then the screen
   source gives the pipeline a scaler of its device
@@ -1102,7 +1102,7 @@ window showed one of them:
 
 | | What decides it | In the report |
 |---|---|---|
-| Asked | The slider of the settings page, 1 to 20 Mbit/s | 20 |
+| Asked | The slider of the settings page, then 1 to 20 Mbit/s, since D-39 1 to 50 | 20 |
 | Allowed | `max_video_bitrate` of the member's roles, clamped in `apply_limits` | 8 |
 | Ceiling | The allowed bitrate, lowered by 0.7 per refusal of the server and raised again when it is quiet (`LimitBackoff`) | 8 |
 | Encoder | What the send controller sets the encoder to: the ceiling from the first frame, less after a queue that stands (times 0.85 or 0.9 of what arrived), plus 10 % a second on a clean link | 8 |

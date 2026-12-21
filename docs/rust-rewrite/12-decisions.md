@@ -771,6 +771,18 @@ a new server; the offline commands never make a key.
 [14](14-conflicts-review.md) (the refusal to start with a database and no
 key file, `--new-identity`, and the `.key` copy beside each backup).
 
+### D-39 — Video limits: 1440 lines for everyone, a Streamer role for more
+**Accepted by the owner (2026-12-21).** A new server gives `@everyone`
+12 Mbit/s and 1440 lines (it was 8 Mbit/s and 1080), and starts with a
+fourth role, Streamer, with 40 Mbit/s and 2160 lines and no permission of
+its own ([05](05-permissions-and-roles.md) sections 6 and 9). The client
+sends at most 50 Mbit/s per video track; it was 20, as in 1.x. The numbers
+come from the owner's own share: 20 Mbit/s asked, held at 8 by the role.
+An existing server keeps its roles as they are; its owner changes them in
+the party's settings or with `partiesctl role edit`. The server forwards
+what a publisher sends to every viewer, so a stream of 40 Mbit/s costs its
+host that much upload per viewer: that is why it takes a role.
+
 ## 2. Questions for the project owner
 
 | # | Question | Why it matters |

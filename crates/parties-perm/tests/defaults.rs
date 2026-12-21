@@ -92,13 +92,18 @@ fn the_friends_preset_is_the_table_as_written() {
     assert_eq!(defaults.everyone.permissions, EVERYONE_PERMISSIONS);
     assert_eq!(defaults.everyone.limits, RoleLimits::EVERYONE_DEFAULT);
 
+    assert_eq!(defaults.streamer.name, "Streamer");
+    assert_eq!(defaults.streamer.position, 1);
+    assert_eq!(defaults.streamer.permissions, Permissions::EMPTY);
+    assert_eq!(defaults.streamer.limits, RoleLimits::STREAMER_DEFAULT);
+
     assert_eq!(defaults.moderator.name, "Moderator");
-    assert_eq!(defaults.moderator.position, 1);
+    assert_eq!(defaults.moderator.position, 2);
     assert_eq!(defaults.moderator.permissions, MODERATOR_PERMISSIONS);
     assert_eq!(defaults.moderator.limits, RoleLimits::NONE);
 
     assert_eq!(defaults.admin.name, "Admin");
-    assert_eq!(defaults.admin.position, 2);
+    assert_eq!(defaults.admin.position, 3);
     assert_eq!(defaults.admin.permissions, ADMIN_PERMISSIONS);
     assert_eq!(defaults.admin.limits, RoleLimits::NONE);
 
@@ -111,10 +116,10 @@ fn the_friends_preset_is_the_table_as_written() {
         }
     );
     let roles = defaults.roles();
-    assert_eq!(roles.map(|role| role.position), [0, 1, 2]);
+    assert_eq!(roles.map(|role| role.position), [0, 1, 2, 3]);
     assert_eq!(
         roles.map(|role| role.name),
-        ["@everyone", "Moderator", "Admin"]
+        ["@everyone", "Streamer", "Moderator", "Admin"]
     );
 }
 
@@ -146,6 +151,7 @@ fn the_community_preset_tightens_everyone_and_restricts_new_members() {
 
     // Everything else is the same as in the Friends preset.
     assert_eq!(community.everyone.limits, friends.everyone.limits);
+    assert_eq!(community.streamer, friends.streamer);
     assert_eq!(community.moderator, friends.moderator);
     assert_eq!(community.admin, friends.admin);
 }
@@ -153,6 +159,7 @@ fn the_community_preset_tightens_everyone_and_restricts_new_members() {
 /// The default server, instantiated the way the server crate will do it.
 struct NewServer {
     everyone: Role,
+    streamer: Role,
     moderator: Role,
     admin: Role,
     policy: NewMemberPolicy,
@@ -163,6 +170,7 @@ impl NewServer {
         let defaults = ServerDefaults::new(preset);
         Self {
             everyone: defaults.everyone.to_role(RoleId(10)),
+            streamer: defaults.streamer.to_role(RoleId(13)),
             moderator: defaults.moderator.to_role(RoleId(11)),
             admin: defaults.admin.to_role(RoleId(12)),
             policy: defaults.new_members,
@@ -262,6 +270,22 @@ fn a_default_server_behaves_as_the_table_promises() {
     assert_eq!(
         effective_limits(&moderator, &server, None),
         RoleLimits::EVERYONE_DEFAULT
+    );
+    // A streamer may send a larger picture at a higher bitrate, and has
+    // the rest of `@everyone`.
+    let streamer_roles: &[&Role] = &[&new.streamer];
+    let streamer = MemberView::new(UserId(7), streamer_roles);
+    assert_eq!(
+        effective_limits(&streamer, &server, None),
+        RoleLimits {
+            max_video_bitrate: 40_000,
+            max_video_height: 2160,
+            ..RoleLimits::EVERYONE_DEFAULT
+        }
+    );
+    assert_eq!(
+        effective(&streamer, &server, None, NOW),
+        EVERYONE_PERMISSIONS
     );
     assert_eq!(
         effective_limits(&admin, &server, None),

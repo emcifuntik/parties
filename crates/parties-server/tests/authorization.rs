@@ -1191,14 +1191,14 @@ fn role_limits_bound_video_tracks_and_their_height() {
             ..Default::default()
         })
     };
-    // `@everyone` starts with 1080 pixels and two video tracks.
+    // `@everyone` starts with 1440 pixels and two video tracks.
     let status = f.h.refused(
         f.actor,
-        publish(v2::TrackKind::Screen, 1440),
+        publish(v2::TrackKind::Screen, 2160),
         StatusCode::LimitExceeded,
     );
     assert!(status.message.contains("max_video_height"));
-    f.h.ok(f.actor, publish(v2::TrackKind::Screen, 1080));
+    f.h.ok(f.actor, publish(v2::TrackKind::Screen, 1440));
     let camera = match f.h.ok(f.actor, publish(v2::TrackKind::Camera, 720)) {
         Some(Payload::PublishTrack(result)) => result.track.expect("the track").id,
         other => panic!("not a track: {other:?}"),

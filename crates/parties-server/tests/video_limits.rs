@@ -23,7 +23,7 @@ const OWNER: u8 = 1;
 const PUBLISHER: u8 = 2;
 
 /// The `max_video_bitrate` of the everyone role of a new server, in kbit/s.
-const DEFAULT_BITRATE_KBPS: f64 = 8000.0;
+const DEFAULT_BITRATE_KBPS: f64 = 12_000.0;
 
 fn header(
     track: u32,
@@ -167,7 +167,7 @@ async fn frames_unlike_the_announcement_are_refused_until_a_keyframe() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_publisher_over_its_bitrate_is_held_to_it() {
     // 200 kB keyframes as fast as the server takes them: far over the
-    // 8000 kbit/s of the everyone role.
+    // 12 000 kbit/s of the everyone role.
     const FRAME: usize = 200_000;
     const FRAMES: u32 = 40;
     let dir = TempDir::new("video-bitrate");

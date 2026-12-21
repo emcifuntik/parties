@@ -3807,7 +3807,7 @@ fn a_frame_rate_or_bitrate_above_the_limit_of_the_roles_is_marked() {
     let listed = |sources: &Sources, field| {
         super::super::lists::listed(field, sources, &view).expect("the list opens")
     };
-    // The defaults of `everyone`: 60 fps and 8 Mbit/s.
+    // The defaults of `everyone`: 60 fps and 12 Mbit/s.
     for field in [ListField::ShareFrameRate, ListField::CameraFrameRate] {
         assert_eq!(
             listed(&sources, field).options,
@@ -3822,11 +3822,11 @@ fn a_frame_rate_or_bitrate_above_the_limit_of_the_roles_is_marked() {
     }
     assert_eq!(
         project(&sources, &view, NOW).video.share_bitrate_limit_mbps,
-        Some(8)
+        Some(12)
     );
     assert_eq!(
         project(&sources, &view, NOW).video.share_height_limit,
-        Some(1080)
+        Some(1440)
     );
 
     // The default chosen above the limit is marked where it is in use.
@@ -3840,7 +3840,7 @@ fn a_frame_rate_or_bitrate_above_the_limit_of_the_roles_is_marked() {
     // the room, mark lower rates.
     data(&mut sources).video_limits = parties_perm::RoleLimits {
         max_video_fps: 30,
-        max_video_bitrate: 25_000,
+        max_video_bitrate: 60_000,
         ..parties_perm::RoleLimits::EVERYONE_DEFAULT
     };
     assert_eq!(

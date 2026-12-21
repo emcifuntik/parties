@@ -622,7 +622,12 @@ fn a_stream_without_sound_has_no_sound_and_no_sync() {
 
 #[test]
 fn the_card_of_a_share_shows_what_is_captured_encoded_and_sent() {
-    let sources = sampled_twice(room());
+    let mut sources = sampled_twice(room());
+    data(&mut sources).video_limits = parties_perm::RoleLimits {
+        max_video_bitrate: 8_000,
+        max_video_height: 1080,
+        ..parties_perm::RoleLimits::EVERYONE_DEFAULT
+    };
     let mut view = on_party();
     view.share_diagnostics = Some(VideoKind::Screen);
     let shown = project(&sources, &view, NOW).diagnostics;

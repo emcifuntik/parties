@@ -539,8 +539,11 @@ mod tests {
 
     #[test]
     fn a_share_scaled_under_the_height_of_the_roles_says_so() {
-        // The defaults of the roles: 1080 pixels.
-        let limits = RoleLimits::EVERYONE_DEFAULT;
+        // Roles that allow 1080 pixels.
+        let limits = RoleLimits {
+            max_video_height: 1080,
+            ..RoleLimits::EVERYONE_DEFAULT
+        };
         let applied = apply_limits(&settings(), &limits).expect("something is left");
         assert_eq!(applied.max_height, 1080);
         let held = height_held_by_roles;
@@ -613,13 +616,13 @@ mod tests {
     #[test]
     fn the_limits_clamp_rate_bitrate_and_height() {
         let limits = RoleLimits::EVERYONE_DEFAULT;
-        // 60 fps, 8000 kbit/s, 1080 pixels.
+        // 60 fps, 12 000 kbit/s, 1440 pixels.
         assert_eq!(
             apply_limits(&settings(), &limits),
             Ok(AppliedSettings {
                 fps: 60,
-                bitrate_bps: 8_000_000,
-                max_height: 1080,
+                bitrate_bps: 12_000_000,
+                max_height: 1440,
             })
         );
         // What the user asks for below the limits stays.
@@ -665,7 +668,7 @@ mod tests {
         assert_eq!(
             apply_limits(&settings(), &RoleLimits::EVERYONE_DEFAULT)
                 .map(|applied| applied.height_limit()),
-            Ok(Some(1080))
+            Ok(Some(1440))
         );
         let tight = RoleLimits {
             max_video_fps: 5,

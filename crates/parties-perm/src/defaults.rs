@@ -96,9 +96,12 @@ pub const COMMUNITY_NEW_MEMBER_PERIOD_MS: u64 = 10 * 60 * 1000;
 pub struct ServerDefaults {
     /// The built-in role, position 0.
     pub everyone: RoleTemplate,
-    /// The Moderator role, position 1.
+    /// The Streamer role, position 1: higher video limits and no
+    /// permission of its own.
+    pub streamer: RoleTemplate,
+    /// The Moderator role, position 2.
     pub moderator: RoleTemplate,
-    /// The Admin role, position 2.
+    /// The Admin role, position 3.
     pub admin: RoleTemplate,
     /// The restrictions on members who are not yet trusted.
     pub new_members: NewMemberPolicy,
@@ -124,15 +127,21 @@ impl ServerDefaults {
                 permissions: everyone_permissions,
                 limits: RoleLimits::EVERYONE_DEFAULT,
             },
+            streamer: RoleTemplate {
+                name: "Streamer",
+                position: 1,
+                permissions: Permissions::EMPTY,
+                limits: RoleLimits::STREAMER_DEFAULT,
+            },
             moderator: RoleTemplate {
                 name: "Moderator",
-                position: 1,
+                position: 2,
                 permissions: MODERATOR_PERMISSIONS,
                 limits: RoleLimits::NONE,
             },
             admin: RoleTemplate {
                 name: "Admin",
-                position: 2,
+                position: 3,
                 permissions: ADMIN_PERMISSIONS,
                 limits: RoleLimits::NONE,
             },
@@ -144,9 +153,9 @@ impl ServerDefaults {
         }
     }
 
-    /// The three roles, lowest position first.
+    /// The four roles, lowest position first.
     #[must_use]
-    pub const fn roles(&self) -> [&RoleTemplate; 3] {
-        [&self.everyone, &self.moderator, &self.admin]
+    pub const fn roles(&self) -> [&RoleTemplate; 4] {
+        [&self.everyone, &self.streamer, &self.moderator, &self.admin]
     }
 }

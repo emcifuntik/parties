@@ -125,13 +125,21 @@ impl RoleLimits {
 
     /// The default limits of `@everyone` on a new server.
     pub const EVERYONE_DEFAULT: Self = Self {
-        max_video_bitrate: 8000,
-        max_video_height: 1080,
+        max_video_bitrate: 12_000,
+        max_video_height: 1440,
         max_video_fps: 60,
         max_aux_audio_bitrate: 128,
         max_upload_size: 50,
         daily_upload_quota: 500,
         max_published_video_tracks: 2,
+    };
+
+    /// The limits of the default Streamer role: a screen of 2160 lines at
+    /// a bitrate that carries it. The rest is what `@everyone` has.
+    pub const STREAMER_DEFAULT: Self = Self {
+        max_video_bitrate: 40_000,
+        max_video_height: 2160,
+        ..Self::NONE
     };
 
     /// Reads one limit.

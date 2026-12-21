@@ -35,13 +35,13 @@ fn names_units_and_defaults_are_pinned() {
             LimitKind::MaxVideoBitrate,
             "max_video_bitrate",
             "kbit/s",
-            8000,
+            12_000,
         ),
         (
             LimitKind::MaxVideoHeight,
             "max_video_height",
             "pixels",
-            1080,
+            1440,
         ),
         (LimitKind::MaxVideoFps, "max_video_fps", "frames/s", 60),
         (

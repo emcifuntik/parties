@@ -294,15 +294,18 @@ administrators too.
 
 Numeric limits answer "how much", where a bit can only answer "whether".
 
-| Limit | Unit | Default for `@everyone` |
-|---|---|---|
-| `max_video_bitrate` | kbit/s | 8000 |
-| `max_video_height` | pixels | 1080 |
-| `max_video_fps` | frames/s | 60 |
-| `max_aux_audio_bitrate` | kbit/s | 128 |
-| `max_upload_size` | MiB | 50 |
-| `daily_upload_quota` | MiB | 500 |
-| `max_published_video_tracks` | count | 2 |
+| Limit | Unit | Default for `@everyone` | Default for Streamer |
+|---|---|---|---|
+| `max_video_bitrate` | kbit/s | 12 000 | 40 000 |
+| `max_video_height` | pixels | 1440 | 2160 |
+| `max_video_fps` | frames/s | 60 | not set |
+| `max_aux_audio_bitrate` | kbit/s | 128 | not set |
+| `max_upload_size` | MiB | 50 | not set |
+| `daily_upload_quota` | MiB | 500 | not set |
+| `max_published_video_tracks` | count | 2 | not set |
+
+Whatever a role allows, the client sends no video track above 50 Mbit/s
+(`VIDEO_MAX_BITRATE`).
 
 A member's limit is the **maximum** over their roles, `@everyone` included. A
 role that does not set a limit holds 0 for it and so contributes nothing. The
@@ -453,8 +456,9 @@ entry: actor, action, target, before and after values, optional reason.
 | Role | Position | Permissions |
 |---|---|---|
 | `@everyone` | 0 | `ViewChannel`, `CreateJoinCodes`, `ChangeNickname`, `SendMessages`, `ReadMessageHistory`, `AttachFiles`, `EmbedLinks`, `AddReactions`, `Connect`, `Speak`, `StreamScreen`, `StreamCamera`, `UseAuxAudio`, `RequestToSpeak` |
-| Moderator | 1 | Adds `KickMembers`, `TimeoutMembers`, `ManageNicknames`, `ManageMessages`, `PinMessages`, `MuteMembers`, `DeafenMembers`, `MoveMembers`, `DisconnectMembers`, `ViewAuditLog`, `ApproveMembers` |
-| Admin | 2 | `Administrator` |
+| Streamer | 1 | None of its own; it raises the video limits (section 6) |
+| Moderator | 2 | Adds `KickMembers`, `TimeoutMembers`, `ManageNicknames`, `ManageMessages`, `PinMessages`, `MuteMembers`, `DeafenMembers`, `MoveMembers`, `DisconnectMembers`, `ViewAuditLog`, `ApproveMembers` |
+| Admin | 3 | `Administrator` |
 
 A role's mask holds only what the role adds: every member also has
 `@everyone`, so Moderator does not repeat its bits. `@everyone` carries the

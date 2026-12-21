@@ -55,7 +55,7 @@ const FRAME_RATE_WIDTH: f32 = 160.0;
 const SHARING_BODY: f32 =
     LABEL + LABEL_GAP + FIELD + 24.0 + LABEL + 11.0 + 16.0 + 10.0 + LABEL + 24.0 + 36.0;
 /// The bitrates the slider reaches, in Mbps.
-const BITRATE_RANGE: (i32, i32) = (1, 20);
+const BITRATE_RANGE: (i32, i32) = (1, 50);
 
 /// The line under the bitrate: what the user's roles allow of a share,
 /// in words. A bitrate set above theirs is said as what it is, "Your

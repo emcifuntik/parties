@@ -100,7 +100,7 @@ pub const SENSITIVITY_RANGE: RangeInclusive<i32> = -60..=0;
 pub const PUSH_TO_TALK_RELEASE_RANGE: RangeInclusive<u16> = 0..=1000;
 
 /// The range of the average bitrate of a screen share, in kbit/s.
-pub const SHARE_BITRATE_RANGE: RangeInclusive<u32> = 500..=20_000;
+pub const SHARE_BITRATE_RANGE: RangeInclusive<u32> = 500..=50_000;
 
 /// The range of the limit of the picture cache on disk, in mebibytes.
 ///

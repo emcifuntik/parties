@@ -410,8 +410,8 @@ fn a_number_outside_its_range_is_brought_to_the_nearest_bound() {
         (0, 500),
         (499, 500),
         (500, 500),
-        (20_000, 20_000),
-        (u32::MAX, 20_000),
+        (50_000, 50_000),
+        (u32::MAX, 50_000),
     ] {
         let video = VideoSettings {
             share_bitrate_kbps: asked,
